@@ -46,6 +46,8 @@ pub struct MockState {
     in_flight: AtomicUsize,
     peak_in_flight: AtomicUsize,
     prompts: Mutex<Vec<String>>,
+    clients_created: AtomicUsize,
+    usage: Mutex<Option<(u64, u64)>>,
 }
 
 impl MockState {
@@ -57,6 +59,11 @@ impl MockState {
     /// Highest number of calls that were in flight at the same time.
     pub fn peak_in_flight(&self) -> usize {
         self.peak_in_flight.load(Ordering::SeqCst)
+    }
+
+    /// Number of clients the provider built.
+    pub fn clients_created(&self) -> usize {
+        self.clients_created.load(Ordering::SeqCst)
     }
 
     /// The user prompt of every call, in call order.
@@ -98,6 +105,12 @@ impl MockLlm {
     /// Queue `reply` for the next unanswered call.
     pub fn push(&self, reply: Reply) {
         self.state.script.lock().unwrap().push_back(reply);
+    }
+
+    /// Report `input`/`output` token usage with every text answer.
+    pub fn with_usage(self, input: u64, output: u64) -> Self {
+        *self.state.usage.lock().unwrap() = Some((input, output));
+        self
     }
 
     /// Answer with `reply` once the script is exhausted.
@@ -142,6 +155,7 @@ impl Provider for MockProvider {
         _base_url: Option<&str>,
         _options: &HashMap<String, serde_json::Value>,
     ) -> anyhow::Result<Box<dyn LlmClient>> {
+        self.state.clients_created.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(MockClient {
             state: self.state.clone(),
         }))
@@ -181,10 +195,15 @@ impl LlmClient for MockClient {
         match reply {
             Reply::Fail(message) => Err(anyhow::anyhow!(message)),
             Reply::Text(text, reason) => {
-                let events = vec![
-                    StreamEvent::TextDelta { text },
-                    StreamEvent::Finish { reason },
-                ];
+                let mut events = vec![StreamEvent::TextDelta { text }];
+                let usage = *state.usage.lock().unwrap();
+                if let Some((input_tokens, output_tokens)) = usage {
+                    events.push(StreamEvent::Usage {
+                        input_tokens,
+                        output_tokens,
+                    });
+                }
+                events.push(StreamEvent::Finish { reason });
                 Ok(Box::pin(futures::stream::iter(events)))
             }
         }

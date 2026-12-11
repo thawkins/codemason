@@ -111,6 +111,7 @@ mod test_findings_diagram_section_skeleton;
 mod test_hit_author_propagation;
 #[path = "test_hyperresearch_manual.rs"]
 mod test_hyperresearch_manual;
+mod test_llm_completion;
 #[path = "test_max_queries.rs"]
 mod test_max_queries;
 #[path = "test_ms04_source_neutralisation.rs"]

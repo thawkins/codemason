@@ -155,6 +155,10 @@ pub enum AnalysisOutcome {
     /// [`AnalysisEngine::analyze_with_outcome`] generally return
     /// [`AnalysisOutcome::FallbackEmpty`] instead.
     FallbackError,
+    /// The model's structured answer parsed cleanly but stopped at the
+    /// output-token limit, so its later sections may be missing. Reported as
+    /// an LLM synthesis with a warning rather than silently (R-16).
+    LlmTruncated,
 }
 
 /// Analysis engine that returns empty/default content, preserving the legacy
@@ -221,6 +225,101 @@ pub struct LlmAnalysisEngine {
     /// prompt (FR-004 / T-004). When `Some`, the prompt preamble includes the
     /// brief and instructs the model to treat it as the guiding mission.
     brief: Option<String>,
+    /// Provider client, built on the first call and reused by every later
+    /// one (and by every clone of this engine), instead of one per call.
+    client: Arc<tokio::sync::OnceCell<Arc<dyn codemason_llm::llm::LlmClient>>>,
+    /// Token usage of every call made through this engine and its clones.
+    usage: Arc<LlmUsage>,
+    /// Delay before the first retry of a transient provider error; doubled
+    /// for each further retry.
+    retry_backoff: std::time::Duration,
+}
+
+/// Token usage accumulated across an engine's calls.
+#[derive(Debug, Default)]
+pub struct LlmUsage {
+    calls: std::sync::atomic::AtomicU64,
+    input_tokens: std::sync::atomic::AtomicU64,
+    output_tokens: std::sync::atomic::AtomicU64,
+}
+
+/// A snapshot of [`LlmUsage`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LlmUsageTotals {
+    /// Completed calls (each retry counts once).
+    pub calls: u64,
+    /// Prompt tokens the provider reported.
+    pub input_tokens: u64,
+    /// Answer tokens the provider reported.
+    pub output_tokens: u64,
+}
+
+impl LlmUsage {
+    fn snapshot(&self) -> LlmUsageTotals {
+        use std::sync::atomic::Ordering::Relaxed;
+        LlmUsageTotals {
+            calls: self.calls.load(Relaxed),
+            input_tokens: self.input_tokens.load(Relaxed),
+            output_tokens: self.output_tokens.load(Relaxed),
+        }
+    }
+}
+
+/// The text of one completion and whether the provider cut it short.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Completion {
+    /// The answer text.
+    pub text: String,
+    /// `true` when the answer stopped at the output-token limit.
+    pub truncated: bool,
+}
+
+/// Downgrade a clean parse to [`AnalysisOutcome::LlmTruncated`] when the
+/// answer behind it stopped at the output-token limit.
+fn mark_truncated(outcome: AnalysisOutcome, truncated: bool) -> AnalysisOutcome {
+    match outcome {
+        AnalysisOutcome::Llm if truncated => AnalysisOutcome::LlmTruncated,
+        AnalysisOutcome::Llm
+        | AnalysisOutcome::LlmTruncated
+        | AnalysisOutcome::FallbackEmpty
+        | AnalysisOutcome::FallbackError => outcome,
+    }
+}
+
+/// Most attempts at one completion: the first call plus two retries.
+const LLM_MAX_ATTEMPTS: u32 = 3;
+
+/// Delay before the first retry of a transient provider error.
+const LLM_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a provider error is worth retrying: a rate limit, an overload, a
+/// timeout or a dropped connection, as opposed to a bad key, an unknown
+/// model or a rejected request.
+fn is_transient_llm_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    let status_transient = lower
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|t| t.len() == 3)
+        .filter_map(|t| t.parse::<u16>().ok())
+        .any(|code| code == 408 || code == 429 || (500..=599).contains(&code));
+    status_transient
+        || [
+            "rate limit",
+            "rate_limit",
+            "too many requests",
+            "overloaded",
+            "temporarily unavailable",
+            "timed out",
+            "timeout",
+            "stall",
+            "connection reset",
+            "connection closed",
+            "broken pipe",
+            "unexpected eof",
+            "stream ended unexpectedly",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
 }
 
 impl std::fmt::Debug for LlmAnalysisEngine {
@@ -253,6 +352,9 @@ impl LlmAnalysisEngine {
             output_format: None,
             source_summary_budget: None,
             synthesis_chunk_threshold: None,
+            client: Arc::new(tokio::sync::OnceCell::new()),
+            usage: Arc::new(LlmUsage::default()),
+            retry_backoff: LLM_RETRY_BACKOFF,
             brief: None,
         }
     }
@@ -260,6 +362,7 @@ impl LlmAnalysisEngine {
     #[must_use]
     pub fn with_api_key(mut self, api_key: Option<String>) -> Self {
         self.api_key = api_key;
+        self.client = Arc::new(tokio::sync::OnceCell::new());
         self
     }
 
@@ -274,6 +377,7 @@ impl LlmAnalysisEngine {
     #[must_use]
     pub fn with_base_url(mut self, base_url: Option<String>) -> Self {
         self.base_url = base_url;
+        self.client = Arc::new(tokio::sync::OnceCell::new());
         self
     }
 
@@ -386,8 +490,10 @@ impl AnalysisEngine for LlmAnalysisEngine {
         let budget = self.synthesis_source_budget(topic);
         let total: usize = prepared.iter().map(source_prompt_chars).sum();
         if total <= budget {
-            let text = self.stream_synthesis(topic, prepared).await?;
-            return Ok(parse_analysis_response_with_outcome(&text, prepared));
+            let completion = self.stream_synthesis(topic, prepared).await?;
+            let (result, outcome) =
+                parse_analysis_response_with_outcome(&completion.text, prepared);
+            return Ok((result, mark_truncated(outcome, completion.truncated)));
         }
 
         // Chunked path: split sources into chunks that each fit the budget,
@@ -404,13 +510,13 @@ impl AnalysisEngine for LlmAnalysisEngine {
         // `async_trait` future.
         let mut calls: Vec<
             std::pin::Pin<
-                Box<dyn std::future::Future<Output = anyhow::Result<String>> + Send + '_>,
+                Box<dyn std::future::Future<Output = anyhow::Result<Completion>> + Send + '_>,
             >,
         > = Vec::with_capacity(chunks.len());
         for chunk in &chunks {
             calls.push(Box::pin(self.stream_synthesis(topic, chunk)));
         }
-        let answers: Vec<anyhow::Result<String>> = futures::stream::iter(calls)
+        let answers: Vec<anyhow::Result<Completion>> = futures::stream::iter(calls)
             .buffered(SYNTHESIS_CHUNK_CONCURRENCY)
             .collect()
             .await;
@@ -420,10 +526,13 @@ impl AnalysisEngine for LlmAnalysisEngine {
         let mut parts: Vec<AnalysisResult> = Vec::with_capacity(chunks.len());
         let mut all_clean = true;
         let mut first_error: Option<anyhow::Error> = None;
+        let mut any_truncated = false;
         for (chunk, answer) in chunks.iter().zip(answers) {
             match answer {
-                Ok(text) => {
-                    let (result, outcome) = parse_analysis_response_with_outcome(&text, chunk);
+                Ok(completion) => {
+                    any_truncated |= completion.truncated;
+                    let (result, outcome) =
+                        parse_analysis_response_with_outcome(&completion.text, chunk);
                     if outcome == AnalysisOutcome::FallbackEmpty {
                         all_clean = false;
                     }
@@ -452,7 +561,7 @@ impl AnalysisEngine for LlmAnalysisEngine {
         } else {
             AnalysisOutcome::FallbackEmpty
         };
-        Ok((merged, outcome))
+        Ok((merged, mark_truncated(outcome, any_truncated)))
     }
 }
 
@@ -470,12 +579,7 @@ impl LlmAnalysisEngine {
     /// parsed. Callers should fall back to their local heuristics when
     /// `None` is returned so the feature degrades gracefully without an LLM.
     pub async fn summarize_subject(&self, body: &str) -> Option<(String, String)> {
-        let provider = self.provider_registry.get(&self.provider_id)?;
-        let api_key = self.api_key.as_deref().unwrap_or("");
-        let client = match provider
-            .create_client(api_key, self.base_url.as_deref(), &HashMap::new())
-            .await
-        {
+        let client = match self.client().await {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(error = %e, "summarize_subject: failed to create client");
@@ -551,7 +655,7 @@ impl LlmAnalysisEngine {
         &self,
         topic: &str,
         sources: &[SourceBody],
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Completion> {
         let prompt = SynthesisPromptBuilder::new(topic)
             .sources(sources)
             .output_format(self.output_format.unwrap_or(OutputFormat::Report))
@@ -569,7 +673,7 @@ impl LlmAnalysisEngine {
                     .to_string(),
             )
         });
-        self.complete_raw(&prompt, system_persona.as_deref(), SYNTHESIS_MAX_TOKENS)
+        self.complete_raw_detailed(&prompt, system_persona.as_deref(), SYNTHESIS_MAX_TOKENS)
             .await
     }
 
@@ -666,36 +770,127 @@ impl LlmAnalysisEngine {
 
     /// Send a raw prompt to the wired provider/model and return the full
     /// response text. This is the shared low-level completion path for the
-    /// synthesis stream and the `/research create` concept-extraction step:
-    /// it resolves the provider client from the registry, streams the reply,
-    /// and accumulates the text deltas into one string.
+    /// synthesis stream, page summaries, concept extraction and titles; see
+    /// [`Self::complete_raw_detailed`]. An answer cut off at `max_tokens` is
+    /// logged as a warning.
     ///
     /// # Errors
     ///
-    /// Returns an error when the provider is unknown, the client cannot be
-    /// created, or the stream reports a provider-level error.
+    /// As [`Self::complete_raw_detailed`].
     pub async fn complete_raw(
         &self,
         prompt: &str,
         system: Option<&str>,
         max_tokens: u32,
     ) -> anyhow::Result<String> {
-        let provider = self
-            .provider_registry
-            .get(&self.provider_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown provider '{}'", self.provider_id))?;
-        let api_key = self.api_key.as_deref().unwrap_or("");
-        let client = provider
-            .create_client(api_key, self.base_url.as_deref(), &HashMap::new())
-            .await
-            .map_err(|e| {
-                anyhow::anyhow!(
-                    "failed to create LLM client for {}/{}: {e}",
-                    self.provider_id,
-                    self.model_id
-                )
-            })?;
+        let completion = self
+            .complete_raw_detailed(prompt, system, max_tokens)
+            .await?;
+        if completion.truncated {
+            tracing::warn!(
+                provider = %self.provider_id,
+                model = %self.model_id,
+                max_tokens,
+                "research: LLM answer stopped at the output-token limit"
+            );
+        }
+        Ok(completion.text)
+    }
 
+    /// Send a raw prompt and return the answer with its truncation flag.
+    ///
+    /// The provider client is built once per engine and reused. A transient
+    /// provider error (rate limit, overload, timeout, dropped connection) is
+    /// retried up to [`LLM_MAX_ATTEMPTS`] times with doubling backoff, so one
+    /// blip does not turn a whole report into the mechanical fallback. Token
+    /// usage the provider reports is added to [`Self::usage`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the provider is unknown, the client cannot be
+    /// created, or the call fails with a non-transient error or with a
+    /// transient one on every attempt.
+    pub async fn complete_raw_detailed(
+        &self,
+        prompt: &str,
+        system: Option<&str>,
+        max_tokens: u32,
+    ) -> anyhow::Result<Completion> {
+        let client = self.client().await?;
+        let mut attempt: u32 = 1;
+        loop {
+            match self
+                .complete_once(client.as_ref(), prompt, system, max_tokens)
+                .await
+            {
+                Ok(completion) => return Ok(completion),
+                Err(e) if attempt < LLM_MAX_ATTEMPTS && is_transient_llm_error(&e.to_string()) => {
+                    let delay = self.retry_backoff * 2_u32.pow(attempt - 1);
+                    tracing::warn!(
+                        error = %e,
+                        attempt,
+                        delay_ms = delay.as_millis() as u64,
+                        "research: transient LLM error; retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Token usage of every call made through this engine and its clones.
+    #[must_use]
+    pub fn usage(&self) -> LlmUsageTotals {
+        self.usage.snapshot()
+    }
+
+    /// Set the delay before the first retry of a transient error (doubled for
+    /// each further retry). Tests shorten it; production keeps the default.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_retry_backoff(mut self, backoff: std::time::Duration) -> Self {
+        self.retry_backoff = backoff;
+        self
+    }
+
+    /// The provider client, built on first use.
+    async fn client(&self) -> anyhow::Result<Arc<dyn codemason_llm::llm::LlmClient>> {
+        let client = self
+            .client
+            .get_or_try_init(|| async {
+                let provider = self
+                    .provider_registry
+                    .get(&self.provider_id)
+                    .ok_or_else(|| anyhow::anyhow!("unknown provider '{}'", self.provider_id))?;
+                let api_key = self.api_key.as_deref().unwrap_or("");
+                provider
+                    .create_client(api_key, self.base_url.as_deref(), &HashMap::new())
+                    .await
+                    .map(Arc::from)
+                    .map_err(|e| {
+                        anyhow::anyhow!(
+                            "failed to create LLM client for {}/{}: {e}",
+                            self.provider_id,
+                            self.model_id
+                        )
+                    })
+            })
+            .await?;
+        Ok(client.clone())
+    }
+
+    /// One completion attempt: stream the answer, note a length stop, and
+    /// record the reported token usage.
+    async fn complete_once(
+        &self,
+        client: &dyn codemason_llm::llm::LlmClient,
+        prompt: &str,
+        system: Option<&str>,
+        max_tokens: u32,
+    ) -> anyhow::Result<Completion> {
+        use std::sync::atomic::Ordering::Relaxed;
         let request = ChatRequest {
             model: self.model_id.clone(),
             messages: Arc::new(vec![ChatMessage {
@@ -715,16 +910,27 @@ impl LlmAnalysisEngine {
         };
 
         let mut stream = client.chat(request).await?;
-        let mut text = String::new();
+        let mut completion = Completion::default();
         while let Some(event) = stream.next().await {
             match event {
-                StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
+                StreamEvent::TextDelta { text: delta } => completion.text.push_str(&delta),
                 StreamEvent::Error { message } => anyhow::bail!("provider error: {message}"),
-                StreamEvent::Finish { .. } => break,
+                StreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => {
+                    self.usage.input_tokens.fetch_add(input_tokens, Relaxed);
+                    self.usage.output_tokens.fetch_add(output_tokens, Relaxed);
+                }
+                StreamEvent::Finish { reason } => {
+                    completion.truncated = reason == codemason_llm::llm::LlmFinishReason::Length;
+                    break;
+                }
                 _ => {}
             }
         }
-        Ok(text)
+        self.usage.calls.fetch_add(1, Relaxed);
+        Ok(completion)
     }
 }
 

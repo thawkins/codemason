@@ -1342,10 +1342,19 @@ impl std::fmt::Debug for ResearchSession {
 /// `SynthesizeOutcome` emitted in the `SynthesizeResult` session event.
 fn map_analysis_outcome(outcome: AnalysisOutcome) -> SynthesizeOutcome {
     match outcome {
-        AnalysisOutcome::Llm => SynthesizeOutcome::Llm,
+        AnalysisOutcome::Llm | AnalysisOutcome::LlmTruncated => SynthesizeOutcome::Llm,
         AnalysisOutcome::FallbackEmpty => SynthesizeOutcome::FallbackEmpty,
         AnalysisOutcome::FallbackError => SynthesizeOutcome::FallbackError,
     }
+}
+
+/// The run-visible note for a synthesis whose answer was cut short, if any.
+fn truncation_detail(outcome: AnalysisOutcome) -> Option<String> {
+    (outcome == AnalysisOutcome::LlmTruncated).then(|| {
+        "the model's answer stopped at its output-token limit; \
+         later report sections may be missing"
+            .to_string()
+    })
 }
 
 impl ResearchSession {
@@ -1887,9 +1896,11 @@ impl ResearchSession {
             ),
         );
         let (analysis, synth_outcome, synth_detail) = match synthesized {
-            Ok((analysis, engine_outcome)) => {
-                (analysis, map_analysis_outcome(engine_outcome), None)
-            }
+            Ok((analysis, engine_outcome)) => (
+                analysis,
+                map_analysis_outcome(engine_outcome),
+                truncation_detail(engine_outcome),
+            ),
             Err(e) => {
                 tracing::error!(
                     error = %e,
@@ -3284,15 +3295,11 @@ impl ResearchSession {
             // so the UI is transparent about the provenance.
             Ok((result, engine_outcome)) => {
                 let synth = if has_llm_engine {
-                    match engine_outcome {
-                        AnalysisOutcome::Llm => SynthesizeOutcome::Llm,
-                        AnalysisOutcome::FallbackEmpty => SynthesizeOutcome::FallbackEmpty,
-                        AnalysisOutcome::FallbackError => SynthesizeOutcome::FallbackError,
-                    }
+                    map_analysis_outcome(engine_outcome)
                 } else {
                     SynthesizeOutcome::NoLlm
                 };
-                (result, synth, None)
+                (result, synth, truncation_detail(engine_outcome))
             }
             Err(e) => {
                 // Log at error level (not warn) so it's visible by default
