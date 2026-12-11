@@ -466,3 +466,39 @@ fn spec_status_parses_with_and_without_a_new_status() {
     };
     assert_eq!(status.as_deref(), Some("in_review"));
 }
+
+/// R-20 review: Ctrl-C at the clarification prompt ends the wait even though
+/// the read itself cannot be interrupted.
+#[tokio::test]
+async fn read_answer_or_cancel_returns_none_on_cancel() {
+    let cancel = codemason_research::RunCancel::new();
+    let (_hold, release) = std::sync::mpsc::channel::<()>();
+    let blocked_read = move || {
+        // Never answers: the receiver waits until the test is over.
+        let _ = release.recv();
+        Ok(String::from("too late"))
+    };
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        trigger.cancel();
+    });
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        super::read_answer_or_cancel(blocked_read, &cancel),
+    )
+    .await
+    .expect("the cancel ends the wait")
+    .expect("no read error");
+    assert_eq!(answer, None);
+}
+
+/// R-20 review: an answer typed before any cancel is returned.
+#[tokio::test]
+async fn read_answer_or_cancel_returns_the_answer() {
+    let cancel = codemason_research::RunCancel::new();
+    let answer = super::read_answer_or_cancel(|| Ok(String::from("tokio\n")), &cancel)
+        .await
+        .expect("no read error");
+    assert_eq!(answer.as_deref(), Some("tokio\n"));
+}
