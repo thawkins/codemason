@@ -57,7 +57,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use codemason_app_core::deck_progress::{DeckStepStatus, DeckTracker};
-use codemason_app_core::research_progress::{ResearchProgress, StepStatus, is_table_row};
+use codemason_app_core::research_progress::{
+    ResearchProgress, SessionPhase, StepStatus, is_table_row,
+};
 use egui::{RichText, Role, Sense, WidgetInfo};
 use egui_commonmark::CommonMarkCache;
 
@@ -65,6 +67,7 @@ use crate::icons::{Icon, icon_label};
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::card::{CardKind, card_frame};
 use crate::material::feedback::{circular_progress_sized, linear_progress};
+use crate::material::icon_button::{IconButtonKind, icon_button_dense};
 use crate::material::label_large;
 use crate::material::list::{Disclosure, dense_item};
 use crate::material::stepper::{Step, StepState, stepper};
@@ -95,6 +98,12 @@ pub const COMPLETE_WORD: &str = "Complete";
 
 /// The word a failed run's badge carries.
 pub const FAILED_WORD: &str = "Failed";
+
+/// The word a cancelled run's badge carries.
+pub const CANCELLED_WORD: &str = "Cancelled";
+
+/// Accessible name and hover text of a running card's Stop button.
+pub const STOP_LABEL: &str = "Stop this research run";
 
 /// What the activity line says before the run has reported a step.
 pub const STARTING: &str = "Starting";
@@ -134,6 +143,8 @@ pub enum Outcome {
     Complete,
     /// The run stopped on an error.
     Failed,
+    /// The run was stopped by the reader (R-20).
+    Cancelled,
 }
 
 /// One phase of a research run, as the rail and the activity line see it.
@@ -158,7 +169,9 @@ pub struct PhaseRow {
 /// # Returns
 ///
 /// [`Outcome::Running`] while it is going, else [`Outcome::Failed`] when its
-/// last step is an error and [`Outcome::Complete`] otherwise.
+/// last step is an error, [`Outcome::Cancelled`] when it ended on the
+/// finalize-phase skip a cancel publishes, and [`Outcome::Complete`]
+/// otherwise.
 #[must_use]
 pub fn outcome(progress: &ResearchProgress) -> Outcome {
     if progress.is_running() {
@@ -167,12 +180,20 @@ pub fn outcome(progress: &ResearchProgress) -> Outcome {
     if let Some(deck) = &progress.deck {
         return if deck.failure.is_some() {
             Outcome::Failed
+        } else if deck.cancelled {
+            Outcome::Cancelled
         } else {
             Outcome::Complete
         };
     }
-    match progress.steps.last().map(|step| step.status) {
-        Some(StepStatus::Error) => Outcome::Failed,
+    match progress.steps.last() {
+        Some(step) if step.status == StepStatus::Error => Outcome::Failed,
+        Some(step)
+            if step.status == StepStatus::Skipped
+                && step.phase == SessionPhase::Finalize.as_str() =>
+        {
+            Outcome::Cancelled
+        }
         _ => Outcome::Complete,
     }
 }
@@ -481,18 +502,23 @@ fn disclosure_word(count: usize, noun: &str) -> String {
 /// * `markdown` - the transcript's markdown cache, which draws a table in the
 ///   run's log.
 /// * `root` - the folder a relative path in the log is read from.
+///
+/// # Returns
+///
+/// `true` when the reader pressed the card's Stop button this frame.
 pub fn run_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     progress: &ResearchProgress,
     markdown: &mut CommonMarkCache,
     root: &Path,
-) {
+) -> bool {
     let outcome = outcome(progress);
+    let mut stop = false;
     let frame = card_frame(CardKind::Filled, palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = space::SM;
-        header(ui, palette, progress, outcome);
+        stop = header(ui, palette, progress, outcome);
         line(
             ui,
             palette,
@@ -514,6 +540,7 @@ pub fn run_ui(
     );
     let name = headline(progress);
     response.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
+    stop
 }
 
 /// The words the card's headline draws, and the accessible name it carries.
@@ -530,11 +557,20 @@ fn headline(progress: &ResearchProgress) -> String {
 }
 
 /// The card's first row: a marker, the run's name and, once it has stopped, the
-/// word that says how it ended.
+/// word that says how it ended; while it runs, a Stop button at the end.
 ///
 /// A running card carries no badge: the marker turns, and a word beside it
 /// would say the same thing twice.
-fn header(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress, outcome: Outcome) {
+///
+/// # Returns
+///
+/// `true` when the reader pressed Stop this frame.
+fn header(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    progress: &ResearchProgress,
+    outcome: Outcome,
+) -> bool {
     ui.horizontal(|ui| {
         marker(ui, palette, outcome);
         ui.add_space(space::SM);
@@ -547,7 +583,22 @@ fn header(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress, out
             ui.add_space(space::SM);
             badge(ui, palette, tone, word);
         }
-    });
+        outcome == Outcome::Running
+            && ui
+                .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    icon_button_dense(
+                        ui,
+                        palette,
+                        IconButtonKind::Standard,
+                        Icon::Stop,
+                        STOP_LABEL,
+                        None,
+                    )
+                    .clicked()
+                })
+                .inner
+    })
+    .inner
 }
 
 /// The turning marker while a run is going, and the mark it ended on.
@@ -562,6 +613,14 @@ fn marker(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
         Outcome::Failed => {
             ui.label(icon_label(ui.ctx(), Icon::Cross, MARKER, palette.error));
         }
+        Outcome::Cancelled => {
+            ui.label(icon_label(
+                ui.ctx(),
+                Icon::Stop,
+                MARKER,
+                rgb(palette.m3.on_surface_variant),
+            ));
+        }
     }
 }
 
@@ -571,6 +630,7 @@ fn state_badge(outcome: Outcome) -> Option<(BadgeTone, &'static str)> {
         Outcome::Running => None,
         Outcome::Complete => Some((BadgeTone::Success, COMPLETE_WORD)),
         Outcome::Failed => Some((BadgeTone::Error, FAILED_WORD)),
+        Outcome::Cancelled => Some((BadgeTone::Secondary, CANCELLED_WORD)),
     }
 }
 

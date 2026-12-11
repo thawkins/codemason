@@ -141,6 +141,8 @@ mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]
 mod test_research_config_fallbacks;
 
+#[path = "test_research_cancel.rs"]
+mod test_research_cancel;
 mod test_research_concepts_overlap;
 mod test_research_corpus_offload;
 #[path = "test_research_create_synthesis.rs"]
@@ -158,6 +160,8 @@ mod test_research_invocation_replay;
 mod test_research_limits;
 #[path = "test_research_output_limit_args.rs"]
 mod test_research_output_limit_args;
+#[path = "test_research_resume.rs"]
+mod test_research_resume;
 #[path = "test_research_run_request.rs"]
 mod test_research_run_request;
 #[path = "test_scoreboard.rs"]

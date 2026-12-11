@@ -390,6 +390,7 @@ impl App {
             row_action_confirm: None,
             research_progress: Vec::new(),
             research_live_runs: std::sync::Arc::default(),
+            research_cancels: std::sync::Arc::default(),
             research_runs_launched: std::sync::atomic::AtomicU64::new(0),
             trigger_runtime: None,
         }; // end Self { ... }

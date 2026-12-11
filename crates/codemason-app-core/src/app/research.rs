@@ -79,6 +79,7 @@ async fn ask_user_clarification(
     event_bus: &Arc<EventBus>,
     session_id: &str,
     question: &str,
+    cancel: Option<&codemason_research::RunCancel>,
 ) -> Option<String> {
     let request_id = uuid::Uuid::new_v4().to_string();
     // Subscribe before publishing so the reply cannot be missed.
@@ -93,8 +94,29 @@ async fn ask_user_clarification(
         // A clarification answer is ordinary prose, not a credential.
         secret: false,
     });
+    let cancelled = async {
+        match cancel {
+            Some(cancel) => cancel.cancelled().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(cancelled);
     loop {
-        match rx.recv().await {
+        let received = tokio::select! {
+            received = rx.recv() => received,
+            () = &mut cancelled => {
+                // The run was stopped while the question waited (R-20):
+                // settle the question with no answer so its card closes.
+                event_bus.publish(Event::QuestionAnswered {
+                    session_id: session_id.to_string(),
+                    request_id,
+                    response: String::new(),
+                    secret: false,
+                });
+                return None;
+            }
+        };
+        match received {
             Ok(Event::QuestionAnswered {
                 session_id: ref answered_session,
                 request_id: ref answered_request,
@@ -135,6 +157,24 @@ fn publish_run_failed(event_bus: &EventBus, session_id: &str, name: &str, error:
             SessionPhase::Finalize,
             "error",
             &format!("{name} failed: {error}"),
+        ),
+    });
+}
+
+/// Close research run `name`'s card as cancelled rather than failed (R-20).
+///
+/// A finalize-phase skip is the cancel marker the progress handler ends the
+/// run on; the sources the run gathered stay on disk.
+fn publish_run_cancelled(event_bus: &EventBus, session_id: &str, name: &str) {
+    use crate::research_progress::{SessionPhase, encode_cluster_progress_event};
+    event_bus.publish(Event::AgentNotice {
+        session_id: session_id.to_string(),
+        message: encode_cluster_progress_event(
+            name,
+            name,
+            SessionPhase::Finalize,
+            "skipped",
+            &format!("{name} cancelled; sources gathered so far are kept"),
         ),
     });
 }
@@ -180,13 +220,47 @@ fn code_block(lang: &str, body: &str) -> String {
 /// panic alike.
 struct LiveRunGuard {
     runs: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    cancels: ResearchCancels,
     name: String,
+    cancel: codemason_research::RunCancel,
+}
+
+/// The cancel handle of each live `/research` run, by name (R-20).
+type ResearchCancels =
+    Arc<std::sync::Mutex<std::collections::HashMap<String, codemason_research::RunCancel>>>;
+
+impl LiveRunGuard {
+    /// The handle that stops this run.
+    fn cancel(&self) -> codemason_research::RunCancel {
+        self.cancel.clone()
+    }
 }
 
 impl Drop for LiveRunGuard {
     fn drop(&mut self) {
+        // The cancel handle goes first: while the name is still claimed no
+        // new run can register its own handle, which this removal would
+        // otherwise delete, leaving that run uncancellable.
+        crate::app::session_ops::recover_poisoned(self.cancels.lock(), "research_cancels")
+            .remove(&self.name);
         crate::app::session_ops::recover_poisoned(self.runs.lock(), "research_live_runs")
             .remove(&self.name);
+    }
+}
+
+/// Run `work` unless `cancel` fires first, in which case the run's card is
+/// closed as cancelled (R-20). For runs with no item status to restore
+/// (cluster, deck); a research session handles its own cancel.
+async fn run_unless_cancelled(
+    cancel: codemason_research::RunCancel,
+    event_bus: &EventBus,
+    session_id: &str,
+    name: &str,
+    work: impl std::future::Future<Output = ()>,
+) {
+    tokio::select! {
+        () = work => {}
+        () = cancel.cancelled() => publish_run_cancelled(event_bus, session_id, name),
     }
 }
 
@@ -206,6 +280,8 @@ struct ResearchRunContext {
     config: Option<Arc<codemason_agent::Config>>,
     provider_registry: Arc<ProviderRegistry>,
     active_model: Option<ModelRef>,
+    /// Stops the run's session (R-20); `None` when the run was not claimed.
+    cancel: Option<codemason_research::RunCancel>,
 }
 
 impl ResearchRunContext {
@@ -215,7 +291,7 @@ impl ResearchRunContext {
         name: &str,
         config: &codemason_research::SessionConfig,
     ) -> codemason_research::ResearchSession {
-        crate::research_adapter::build_research_session(
+        let session = crate::research_adapter::build_research_session(
             &self.tool_registry,
             self.manager.clone(),
             self.session_id.clone(),
@@ -227,7 +303,28 @@ impl ResearchRunContext {
             self.active_model.clone(),
             Some(name),
             config.web.max_queries,
-        )
+        );
+        match &self.cancel {
+            Some(cancel) => session.with_cancel(cancel.clone()),
+            None => session,
+        }
+    }
+
+    /// Close run `name`'s card with its outcome: the result line, a
+    /// cancellation, or the failure.
+    fn publish_outcome(
+        &self,
+        verb: &str,
+        name: &str,
+        outcome: Result<codemason_research::RunOutcome, String>,
+    ) {
+        match outcome {
+            Ok(o) => self.publish_result(verb, name, &o),
+            Err(_) if self.cancel.as_ref().is_some_and(|c| c.is_cancelled()) => {
+                publish_run_cancelled(&self.event_bus, &self.session_id, name);
+            }
+            Err(e) => publish_run_failed(&self.event_bus, &self.session_id, name, &e),
+        }
     }
 
     /// Record a finished run's result (`verb` is `Created`, `Continued` or
@@ -279,11 +376,12 @@ async fn run_with_clarification(
     observer: Arc<dyn codemason_research::SessionObserver>,
     event_bus: &Arc<EventBus>,
     session_id: &str,
+    cancel: Option<&codemason_research::RunCancel>,
 ) -> Result<codemason_research::RunOutcome, String> {
     match session.run(name, title, config, observer.clone()).await {
         Ok(outcome) => Ok(outcome),
         Err(codemason_research::ResearchError::NeedsClarification { question }) => {
-            let answer = ask_user_clarification(event_bus, session_id, &question).await;
+            let answer = ask_user_clarification(event_bus, session_id, &question, cancel).await;
             let Some(answer) = answer.filter(|a| clarification_answered(a)) else {
                 return Err("clarification cancelled".to_string());
             };
@@ -701,12 +799,10 @@ impl App {
                         observer,
                         &ctx.event_bus,
                         &ctx.session_id,
+                        ctx.cancel.as_ref(),
                     )
                     .await;
-                    match outcome {
-                        Ok(o) => ctx.publish_result("Created", &name, &o),
-                        Err(e) => publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e),
-                    }
+                    ctx.publish_outcome("Created", &name, outcome);
                 });
             }
             ResearchCliCommand::List { all, json } => {
@@ -844,10 +940,10 @@ impl App {
                     ));
                     return;
                 }
-                let guard = LiveRunGuard {
-                    runs: self.research_live_runs.clone(),
-                    name: name.clone(),
-                };
+                // A delete cannot be stopped part-way, so its guard registers
+                // no cancel handle and `/research cancel` reports it as not
+                // running.
+                let guard = self.live_run_guard_without_cancel(&name);
                 self.status = format!("research: deleting '{name}'...");
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
@@ -907,8 +1003,11 @@ impl App {
                             title: Some(title.clone()),
                             ..Default::default()
                         };
-                        let config =
+                        let mut config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
+                        // A run stopped after gathering picks up from its
+                        // checkpoint instead of fetching again (R-21).
+                        config.resume = true;
                         let session = ctx.build_session(&name, &config);
                         run_with_clarification(
                             &session,
@@ -918,14 +1017,12 @@ impl App {
                             ctx.observer(&name, &topic),
                             &ctx.event_bus,
                             &ctx.session_id,
+                            ctx.cancel.as_ref(),
                         )
                         .await
                     }
                     .await;
-                    match run_result {
-                        Ok(o) => ctx.publish_result("Continued", &name, &o),
-                        Err(e) => publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e),
-                    }
+                    ctx.publish_outcome("Continued", &name, run_result);
                 });
             }
             ResearchCliCommand::Update { name } => {
@@ -983,14 +1080,12 @@ impl App {
                             ctx.observer(&name, &req.topic),
                             &ctx.event_bus,
                             &ctx.session_id,
+                            ctx.cancel.as_ref(),
                         )
                         .await
                     }
                     .await;
-                    match run_result {
-                        Ok(o) => ctx.publish_result("Updated", &name, &o),
-                        Err(e) => publish_run_failed(&ctx.event_bus, &ctx.session_id, &name, &e),
-                    }
+                    ctx.publish_outcome("Updated", &name, run_result);
                 });
             }
             ResearchCliCommand::Cluster { name, force, .. } => match ResearchName::try_new(&name) {
@@ -1094,26 +1189,33 @@ impl App {
                         let session_id = session_id.clone();
 
                         tokio::spawn(async move {
+                            let cancel = live.cancel();
                             let _live = live;
-                            match run_cluster_extraction(
-                                &root,
-                                &valid_name,
-                                &name,
-                                model_ref,
-                                &model_label,
-                                context_window,
-                                provider_registry,
-                                storage,
-                                event_bus.clone(),
-                                session_id.clone(),
-                            )
-                            .await
-                            {
-                                // Success already published its final
-                                // progress step, which carries the result.
-                                Ok(_) => {}
-                                Err(e) => publish_run_failed(&event_bus, &session_id, &name, &e),
-                            }
+                            let work = async {
+                                match run_cluster_extraction(
+                                    &root,
+                                    &valid_name,
+                                    &name,
+                                    model_ref,
+                                    &model_label,
+                                    context_window,
+                                    provider_registry,
+                                    storage,
+                                    event_bus.clone(),
+                                    session_id.clone(),
+                                )
+                                .await
+                                {
+                                    // Success already published its final
+                                    // progress step, which carries the result.
+                                    Ok(_) => {}
+                                    Err(e) => {
+                                        publish_run_failed(&event_bus, &session_id, &name, &e);
+                                    }
+                                }
+                            };
+                            run_unless_cancelled(cancel, &event_bus, &session_id, &name, work)
+                                .await;
                         });
                     }
                 }
@@ -1126,6 +1228,13 @@ impl App {
                     );
                 }
             },
+            ResearchCliCommand::Cancel { name } => {
+                if !self.request_research_cancel(&name) {
+                    self.append_assistant_text(&format!(
+                        "From: /research cancel\n\nNo research run for `{name}` is in progress."
+                    ));
+                }
+            }
             ResearchCliCommand::Reindex => {
                 self.status = "research: rebuilding the index...".to_string();
                 let mgr = manager.clone();
@@ -1146,14 +1255,6 @@ impl App {
                      (`codemason.json` over built-in defaults; per-run flags override these):\n\n{}",
                     code_block("json", &body)
                 ));
-            }
-            ResearchCliCommand::Resume { name, .. } => {
-                self.append_assistant_text(&format!(
-                    "From: /research resume\n\nResuming `{name}` is not yet implemented in the TUI."
-                ));
-            }
-            ResearchCliCommand::Export { name, .. } => {
-                self.append_assistant_text(&format!("From: /research export\n\nExporting `{name}` is not yet implemented in the TUI."));
             }
             ResearchCliCommand::Deck {
                 name,
@@ -1176,9 +1277,6 @@ impl App {
                 },
                 invocation,
             ),
-            ResearchCliCommand::Import { path, .. } => {
-                self.append_assistant_text(&format!("From: /research import\n\nImporting `{path}` is not yet implemented in the TUI."));
-            }
             ResearchCliCommand::Invalid(arg) => {
                 // A run command that names its item is refused on that run's
                 // card, as a refusal after parsing is; only a command with no
@@ -1543,10 +1641,80 @@ impl App {
         // tell a launch of its own from another run's completion.
         self.research_runs_launched
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(LiveRunGuard {
+        Some(self.live_run_guard(name))
+    }
+
+    /// The guard for run `name`, whose name is already in
+    /// [`App::research_live_runs`]; registers its cancel handle (R-20).
+    fn live_run_guard(&self, name: &str) -> LiveRunGuard {
+        let cancel = codemason_research::RunCancel::new();
+        crate::app::session_ops::recover_poisoned(self.research_cancels.lock(), "research_cancels")
+            .insert(name.to_string(), cancel.clone());
+        LiveRunGuard {
             runs: self.research_live_runs.clone(),
+            cancels: self.research_cancels.clone(),
             name: name.to_string(),
-        })
+            cancel,
+        }
+    }
+
+    /// Stop this session's newest research run in progress: the ribbon's
+    /// Research > Cancel, which names no run (R-20). Returns `false`, with a
+    /// status line saying so, when the session has none.
+    pub fn cancel_latest_research_run(&mut self) -> bool {
+        let owner = self.session.session_id.clone();
+        let latest = self
+            .research_progress
+            .iter()
+            .rev()
+            .find(|p| p.is_running() && p.session_id == owner)
+            .map(|p| p.name.clone());
+        match latest {
+            Some(name) => self.request_research_cancel(&name),
+            None => {
+                self.status = "research: no run in progress".to_string();
+                false
+            }
+        }
+    }
+
+    /// Ask the live `/research` run `name` to stop and say so on the status
+    /// line: the `/research cancel` command and a card's Stop button (R-20).
+    /// Returns `false` when no run of that name is in progress.
+    pub fn request_research_cancel(&mut self, name: &str) -> bool {
+        let cancelled = self.cancel_research_run(name);
+        self.status = if cancelled {
+            format!("research: cancelling '{name}'...")
+        } else {
+            format!("research: '{name}' is not running")
+        };
+        cancelled
+    }
+
+    /// The guard for a task holding `name` that cannot be cancelled.
+    fn live_run_guard_without_cancel(&self, name: &str) -> LiveRunGuard {
+        LiveRunGuard {
+            runs: self.research_live_runs.clone(),
+            cancels: self.research_cancels.clone(),
+            name: name.to_string(),
+            cancel: codemason_research::RunCancel::new(),
+        }
+    }
+
+    /// Stop the live `/research` run `name` (R-20). Returns `false` when no
+    /// run of that name is in progress.
+    pub fn cancel_research_run(&self, name: &str) -> bool {
+        let cancel = crate::app::session_ops::recover_poisoned(
+            self.research_cancels.lock(),
+            "research_cancels",
+        )
+        .get(name)
+        .cloned();
+        let Some(cancel) = cancel else {
+            return false;
+        };
+        cancel.cancel();
+        true
     }
 
     /// How many `/research` runs this app has ever launched.
@@ -1656,6 +1824,12 @@ impl App {
             config: self.load_research_config(Some(name)).map(Arc::new),
             provider_registry: self.provider_registry.clone(),
             active_model: self.session.agent_info.model.clone(),
+            cancel: crate::app::session_ops::recover_poisoned(
+                self.research_cancels.lock(),
+                "research_cancels",
+            )
+            .get(name)
+            .cloned(),
         }
     }
 
@@ -1767,32 +1941,41 @@ impl App {
         let model = self.deck_model(&name);
 
         tokio::spawn(async move {
+            let cancel = live.cancel();
             let _live = live;
-            // The model is borrowed for the run rather than cloned into it:
-            // the trait object is behind an `Arc`, so the call keeps it alive
-            // across the await without duplicating provider state.
-            let model_ref = model.as_deref();
-            let sink_ref = deck_sink.as_deref();
-            match manager
-                .deck_with_progress(&name, &options, model_ref, sink_ref, Some(&progress))
-                .await
-            {
-                Ok(outcome) => {
-                    // Close the run's stage list in the message window before the
-                    // outcome lands, so the tracker never shows an export stage
-                    // still in flight beside a finished deck.
-                    // The result is that closing stage's detail, so the run's
-                    // card is its only output.
-                    codemason_research::deck_progress::DeckProgress::report(
-                        &progress,
-                        &codemason_research::deck_progress::DeckEvent::done(
-                            codemason_research::deck_progress::DeckStage::Export,
-                            format_deck_success_line(&name, &outcome.path, &outcome.pair, &outcome),
-                        ),
-                    );
+            let work = async {
+                // The model is borrowed for the run rather than cloned into it:
+                // the trait object is behind an `Arc`, so the call keeps it alive
+                // across the await without duplicating provider state.
+                let model_ref = model.as_deref();
+                let sink_ref = deck_sink.as_deref();
+                match manager
+                    .deck_with_progress(&name, &options, model_ref, sink_ref, Some(&progress))
+                    .await
+                {
+                    Ok(outcome) => {
+                        // Close the run's stage list in the message window before the
+                        // outcome lands, so the tracker never shows an export stage
+                        // still in flight beside a finished deck.
+                        // The result is that closing stage's detail, so the run's
+                        // card is its only output.
+                        codemason_research::deck_progress::DeckProgress::report(
+                            &progress,
+                            &codemason_research::deck_progress::DeckEvent::done(
+                                codemason_research::deck_progress::DeckStage::Export,
+                                format_deck_success_line(
+                                    &name,
+                                    &outcome.path,
+                                    &outcome.pair,
+                                    &outcome,
+                                ),
+                            ),
+                        );
+                    }
+                    Err(e) => publish_run_failed(&event_bus, &session_id, &name, &e.to_string()),
                 }
-                Err(e) => publish_run_failed(&event_bus, &session_id, &name, &e.to_string()),
-            }
+            };
+            run_unless_cancelled(cancel, &event_bus, &session_id, &name, work).await;
         });
     }
 }

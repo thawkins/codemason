@@ -324,7 +324,9 @@ pub enum ResearchCommands {
         /// Research name
         name: String,
     },
-    /// Resume an in-progress research item, optionally with a follow-up message
+    /// Continue a stopped research item, optionally with a follow-up message;
+    /// a run stopped after gathering resumes from its checkpoint
+    #[command(alias = "resume")]
     Continue {
         /// Research name
         name: String,
@@ -537,6 +539,63 @@ fn parse_deck_elements_arg(
     // user listed them in, so the selection is normalised here too.
     selected.sort_unstable();
     Ok(selected)
+}
+
+/// A cancel handle that fires on the first Ctrl-C (R-20).
+///
+/// A research run is cancelled rather than killed, so the item is put back to
+/// the status it had and no `InProgress` is left on disk. Only the commands
+/// that run a research session install it: the handler replaces the default
+/// SIGINT exit for the rest of the process.
+fn cancel_on_ctrl_c() -> codemason_research::RunCancel {
+    let cancel = codemason_research::RunCancel::new();
+    let on_signal = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            cliprintln_err!("codemason-research: cancelling (Ctrl-C again to quit)...");
+            on_signal.cancel();
+        }
+        // The handler stays installed, so without this a second Ctrl-C would
+        // be swallowed instead of ending a command that is slow to stop.
+        if tokio::signal::ctrl_c().await.is_ok() {
+            std::process::exit(130);
+        }
+    });
+    cancel
+}
+
+/// Read a clarification answer from `read`, or `None` when `cancel` fires
+/// first (Ctrl-C at the prompt).
+///
+/// The blocking read runs on its own thread so the cancel can win: a plain
+/// `read_line` on the runtime thread cannot be interrupted, and the run's
+/// cancel token is never consulted at the prompt.
+///
+/// # Errors
+///
+/// Returns the read's I/O error.
+async fn read_answer_or_cancel<F>(
+    read: F,
+    cancel: &codemason_research::RunCancel,
+) -> std::io::Result<Option<String>>
+where
+    F: FnOnce() -> std::io::Result<String> + Send + 'static,
+{
+    let reader = tokio::task::spawn_blocking(read);
+    tokio::select! {
+        answer = reader => match answer {
+            Ok(answer) => answer.map(Some),
+            Err(e) => Err(std::io::Error::other(e)),
+        },
+        () = cancel.cancelled() => Ok(None),
+    }
+}
+
+/// Read one line from stdin.
+fn read_stdin_line() -> std::io::Result<String> {
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer)
 }
 
 /// Dispatch `codemason research ...` sub-commands to the `codemason-research`
@@ -938,6 +997,7 @@ pub async fn handle_research_command_with_model(
             let tool_registry = Arc::new(codemason_agent::tool::create_default_registry());
             let event_bus = Arc::new(EventBus::new(256));
             let storage = research_storage.clone();
+            let cancel = cancel_on_ctrl_c();
             let session = codemason_agent::research_adapter::build_research_session(
                 &tool_registry,
                 manager.clone(),
@@ -952,7 +1012,8 @@ pub async fn handle_research_command_with_model(
                 active_model,
                 Some(name.as_str()),
                 config.web.max_queries,
-            );
+            )
+            .with_cancel(cancel.clone());
             match session
                 .run(&name, &title, &config, Arc::new(CliObserver))
                 .await
@@ -986,8 +1047,11 @@ pub async fn handle_research_command_with_model(
                 Err(codemason_research::ResearchError::NeedsClarification { question }) => {
                     cliprintln_err!("codemason-research: {}", question);
                     cliprint_err!("Answer: ");
-                    let mut answer = String::new();
-                    std::io::stdin().read_line(&mut answer)?;
+                    let Some(answer) = read_answer_or_cancel(read_stdin_line, &cancel).await?
+                    else {
+                        cliprintln_err!("codemason-research: cancelled");
+                        return Err(CliExit::failure().into());
+                    };
                     let answer = answer.trim();
                     if answer.is_empty() {
                         cliprintln_err!("codemason-research: clarification cancelled");
@@ -1063,8 +1127,11 @@ pub async fn handle_research_command_with_model(
                     };
                     // Apply `codemason.json` here too, as `create` does.
                     let config_arc = Some(Arc::clone(&startup_config));
-                    let config =
+                    let mut config =
                         codemason_research::build_session_config(&req, config_arc.as_deref());
+                    // A run stopped after gathering picks up from its
+                    // checkpoint instead of fetching again (R-21).
+                    config.resume = true;
                     let tool_registry = Arc::new(codemason_agent::tool::create_default_registry());
                     let event_bus = Arc::new(EventBus::new(256));
                     let storage = research_storage.clone();
@@ -1082,7 +1149,8 @@ pub async fn handle_research_command_with_model(
                         active_model.clone(),
                         Some(name.as_str()),
                         config.web.max_queries,
-                    );
+                    )
+                    .with_cancel(cancel_on_ctrl_c());
                     match session
                         .run(&name, &title, &config, Arc::new(CliObserver))
                         .await
@@ -1144,6 +1212,7 @@ pub async fn handle_research_command_with_model(
             let tool_registry = Arc::new(codemason_agent::tool::create_default_registry());
             let event_bus = Arc::new(EventBus::new(256));
             let storage = research_storage.clone();
+            let cancel = cancel_on_ctrl_c();
             let session = codemason_agent::research_adapter::build_research_session(
                 &tool_registry,
                 manager.clone(),
@@ -1158,7 +1227,8 @@ pub async fn handle_research_command_with_model(
                 active_model,
                 Some(name.as_str()),
                 config.web.max_queries,
-            );
+            )
+            .with_cancel(cancel.clone());
             match session
                 .run(&name, &item.title, &config, Arc::new(CliObserver))
                 .await
@@ -1174,8 +1244,11 @@ pub async fn handle_research_command_with_model(
                 Err(codemason_research::ResearchError::NeedsClarification { question }) => {
                     cliprintln_err!("codemason-research: {}", question);
                     cliprint_err!("Answer: ");
-                    let mut answer = String::new();
-                    std::io::stdin().read_line(&mut answer)?;
+                    let Some(answer) = read_answer_or_cancel(read_stdin_line, &cancel).await?
+                    else {
+                        cliprintln_err!("codemason-research: cancelled");
+                        return Err(CliExit::failure().into());
+                    };
                     let answer = answer.trim();
                     if answer.is_empty() {
                         cliprintln_err!("codemason-research: clarification cancelled");
@@ -1334,15 +1407,15 @@ pub async fn handle_research_command_with_model(
             let research = &startup_config.research;
             cliprintln!("{}", serde_json::to_string_pretty(&research)?);
         }
+        ResearchCliCommand::Cancel { name } => {
+            cliprintln!(
+                "codemason-research: cancel '{name}' stops a run in the app; \
+                 press Ctrl-C to stop a CLI run."
+            );
+        }
         ResearchCliCommand::Reindex => {
             manager.refresh_index().await?;
             cliprintln!("Rebuilt research/INDEX.md and research/.index.json from disk.");
-        }
-        ResearchCliCommand::Resume { name } => {
-            cliprintln!("codemason-research: resume '{name}' is not implemented in the CLI.");
-        }
-        ResearchCliCommand::Export { name, .. } => {
-            cliprintln!("codemason-research: export '{name}' is not implemented in the CLI.");
         }
         ResearchCliCommand::Deck {
             name,
@@ -1476,9 +1549,6 @@ pub async fn handle_research_command_with_model(
                     )
                 }
             }
-        }
-        ResearchCliCommand::Import { path, .. } => {
-            cliprintln!("codemason-research: import '{path}' is not implemented in the CLI.");
         }
         ResearchCliCommand::Invalid(arg) => {
             cliprintln_err!("codemason-research: {arg}. Try `codemason research help`.");

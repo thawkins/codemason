@@ -2,7 +2,7 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
-use super::CreateResearchRequest;
+use super::{CreateResearchRequest, SessionEvent, terminal_step};
 
 #[test]
 fn to_run_request_maps_new_mode_and_summarization_and_evaluate() {
@@ -224,4 +224,49 @@ fn invocation_summary_omits_the_age_span_when_unset() {
         !summary.contains("--age"),
         "summary must omit the age span when unset: {summary}"
     );
+}
+
+/// R-20: a cancelled run's stream ends with a `cancelled` step, not `failed`.
+#[test]
+fn terminal_step_reports_a_cancel_as_cancelled() {
+    let status = |e: &codemason_research::ResearchError| match terminal_step("run", e) {
+        SessionEvent::RunStep { status, .. } => status,
+        other => panic!("expected a run step, got {other:?}"),
+    };
+    assert_eq!(
+        status(&codemason_research::ResearchError::Cancelled),
+        "cancelled"
+    );
+    assert_eq!(
+        status(&codemason_research::ResearchError::EngineRunFailed(
+            "x".into()
+        )),
+        "failed"
+    );
+}
+
+/// R-22: a subscriber that falls behind the live channel is told how many
+/// events it missed, as JSON, and the stream still ends on the terminal one.
+#[tokio::test]
+async fn run_event_stream_reports_a_lag_as_json() {
+    use futures::StreamExt;
+    let (tx, rx) = tokio::sync::broadcast::channel(2);
+    let event = |id, kind| super::RunEvent {
+        id,
+        kind,
+        data: std::sync::Arc::from("{}"),
+    };
+    for id in 1..=4 {
+        tx.send(event(id, super::RESEARCH_EVENT)).unwrap();
+    }
+    tx.send(event(5, super::DONE_EVENT)).unwrap();
+    let frames: Vec<String> = super::run_event_stream(Vec::new(), rx)
+        .map(|frame| format!("{:?}", frame.unwrap()))
+        .collect()
+        .await;
+    assert!(
+        frames[0].contains("lagged") && frames[0].contains("missed\\\":3"),
+        "{frames:?}"
+    );
+    assert!(frames.last().unwrap().contains("done"), "{frames:?}");
 }

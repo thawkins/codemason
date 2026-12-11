@@ -541,6 +541,8 @@ pub fn build_session_config(
         evaluate: req
             .evaluate
             .unwrap_or_else(|| cfg_research.is_some_and(|r| r.evaluate.enabled)),
+        // A fresh run gathers; `continue` opts in to the checkpoint (R-21).
+        resume: false,
     }
 }
 

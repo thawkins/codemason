@@ -2041,6 +2041,7 @@ result or the reason it failed (or was refused) are all inside the card.
 /research create rust-async async/await idioms --depth deep --iterations 5
 /research create rust-async --from-url https://example.com/article
 /research continue rust-async focus on io_uring integration
+/research cancel rust-async          # stop a run; Stop on its card does the same
 /research create fireworks "Compare Fireworks AI, Together.ai and Groq" --mode competitive   # --format comparison-table is implied
 /research create rust-async "async/await idioms" --mode supervisor --summarization-model ollama:phi4 --max-concurrent-research-units 3
 /research create rust-async "async/await idioms" --evaluate
@@ -2118,7 +2119,11 @@ cdmn research delete rust-async --yes
 The HTTP API exposes the same surface at `GET /research`, `POST /research`,
 `GET /research/<name>`, and `DELETE /research/<name>` (auth-protected).
 `POST /research` returns `202 Accepted` with a `Location` header pointing to
-`GET /research/<name>/events` (SSE stream of live research events).
+`GET /research/<name>/events` (SSE stream of the run's events: a late client
+gets the earlier ones replayed, and the stream ends with `done` or `failed`).
+`POST /research/<name>/cancel` stops a run. A run stopped after gathering
+continues from its checkpoint with `research continue <name>`, without fetching
+again; Ctrl-C stops a CLI run the same way.
 `GET /research/<name>` supports `?full=true` to include `topic`, `queries`,
 `output_format`, `model`, `mode`, `summarization_model`, `evaluate`, and `brief` metadata.
 

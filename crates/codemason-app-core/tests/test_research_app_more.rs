@@ -49,32 +49,22 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// Not-yet-implemented subcommands
+// Removed stubs (R-21)
 // ---------------------------------------------------------------------------
 
+/// `export` and `import` were stubs; they are unknown commands until they
+/// exist, rather than commands that say they do nothing.
 #[tokio::test]
-async fn research_resume_reports_not_implemented() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research resume topic-a").await;
-    assert!(joined_text(&app).contains("not yet implemented in the TUI"));
-}
-
-#[tokio::test]
-async fn research_export_reports_not_implemented() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research export topic-a").await;
-    let text = joined_text(&app);
-    assert!(text.contains("Exporting"), "got: {text}");
-    assert!(text.contains("not yet implemented"), "got: {text}");
-}
-
-#[tokio::test]
-async fn research_import_reports_not_implemented() {
-    let mut app = app_with_session("s1");
-    app.execute_slash_command("/research import some/path.json")
-        .await;
-    let text = joined_text(&app);
-    assert!(text.contains("Importing"), "got: {text}");
+async fn research_export_and_import_are_unknown() {
+    for command in [
+        "/research export topic-a",
+        "/research import some/path.json",
+    ] {
+        let mut app = app_with_session("s1");
+        app.execute_slash_command(command).await;
+        let text = joined_text(&app);
+        assert!(text.contains("unknown subcommand"), "{command}: {text}");
+    }
 }
 
 #[tokio::test]
@@ -351,4 +341,73 @@ async fn research_list_is_read_only_and_reindex_rebuilds() {
     report_of(&mut bus, "reindex").await;
     let index = std::fs::read_to_string(research.join("INDEX.md")).unwrap();
     assert!(index.contains("alpha"), "got: {index}");
+}
+
+/// R-23: starting runs under many names keeps at most 16 finished trackers,
+/// dropping the oldest, and never drops a running one.
+#[tokio::test]
+async fn begin_research_progress_prunes_old_finished_trackers() {
+    use codemason_app_core::research_progress::ResearchProgress;
+    let mut app = app_with_session("s1");
+    let mut running = ResearchProgress::new("still-running", "topic");
+    running.session_id = Some("s1".to_string());
+    app.research_progress.push(running);
+    for i in 0..30 {
+        app.begin_research_progress(ResearchProgress::new(format!("run-{i:02}"), "topic"));
+        if let Some(last) = app.research_progress.last_mut() {
+            last.fail();
+        }
+    }
+    app.begin_research_progress(ResearchProgress::new("latest", "topic"));
+
+    let finished: Vec<&str> = app
+        .research_progress
+        .iter()
+        .filter(|p| p.done)
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(finished.len(), 16);
+    assert_eq!(
+        finished.first(),
+        Some(&"run-14"),
+        "the oldest finished go first"
+    );
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "still-running")
+    );
+    assert!(app.research_progress.iter().any(|p| p.name == "latest"));
+}
+
+/// R-23 review: runs that start together and then finish are pruned when they
+/// finish, and a completed deck run counts as finished.
+#[tokio::test]
+async fn finished_deck_runs_are_pruned_when_they_end() {
+    use codemason_app_core::deck_progress::{DeckTracker, DecodedDeckProgress};
+    use codemason_app_core::research_progress::ResearchProgress;
+    use codemason_research::deck_progress::{DeckStage, DeckStepStatus};
+    let mut app = app_with_session("s1");
+    for i in 0..30 {
+        let mut progress = ResearchProgress::new(format!("deck-{i:02}"), "topic");
+        progress.deck = Some(DeckTracker::new());
+        app.begin_research_progress(progress);
+    }
+    for i in 0..30 {
+        app.apply_deck_progress(DecodedDeckProgress {
+            name: format!("deck-{i:02}"),
+            stage: DeckStage::Export,
+            status: DeckStepStatus::Done,
+            detail: "written".to_string(),
+            completed: 0,
+            total: None,
+        });
+    }
+    assert_eq!(app.research_progress.len(), 16);
+    assert!(app.research_progress.iter().all(|p| !p.is_running()));
+    assert_eq!(
+        app.research_progress.first().map(|p| p.name.as_str()),
+        Some("deck-14"),
+        "the oldest finished go first"
+    );
 }

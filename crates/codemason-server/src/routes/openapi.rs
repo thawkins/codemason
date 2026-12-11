@@ -406,6 +406,16 @@ pub const ROUTES: &[Operation] = &[
         sse: true,
     },
     Operation {
+        path: "/research/{name}/cancel",
+        method: "POST",
+        summary: "Stop a research run in progress",
+        tag: "research",
+        auth: true,
+        body_schema: None,
+        response_schema: None,
+        sse: false,
+    },
+    Operation {
         path: "/v1/models",
         method: "GET",
         summary: "OpenAI-compatible model list",

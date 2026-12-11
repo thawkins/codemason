@@ -45,6 +45,8 @@
 pub mod adaptive;
 pub mod analysis;
 pub mod brief;
+pub mod cancel;
+pub mod checkpoint;
 pub mod cite_checker;
 pub mod clarify;
 pub mod cli;
@@ -105,6 +107,7 @@ pub use analysis::{
     summarize_source_bodies, total_body_chars,
 };
 pub use brief::generate_research_brief;
+pub use cancel::RunCancel;
 pub use cite_checker::{CitationCheckResult, check_citations};
 pub use clarify::needs_clarification;
 pub use cli::{

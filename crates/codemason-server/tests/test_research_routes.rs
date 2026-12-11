@@ -335,8 +335,10 @@ async fn test_research_delete_refuses_a_live_run() {
     create_test_item(&root, &name, "topic").await;
 
     let state = research_state("tok", &root);
-    let (tx, _rx) = tokio::sync::broadcast::channel(4);
-    state.research_runs.lock().await.insert(name.clone(), tx);
+    state.research_runs.lock().await.insert(
+        name.clone(),
+        codemason_server::routes::research::ResearchRunEntry::new(),
+    );
     let app = router(state);
     let resp = app
         .oneshot(auth_delete(
@@ -657,8 +659,10 @@ async fn test_research_update_conflicts_with_in_flight_run() {
     // Simulate an in-flight run by pre-registering the name.
     {
         let mut runs = state.research_runs.lock().await;
-        let (tx, _rx) = tokio::sync::broadcast::channel(16);
-        runs.insert(name.clone(), tx);
+        runs.insert(
+            name.clone(),
+            codemason_server::routes::research::ResearchRunEntry::new(),
+        );
     }
     let app = router(state);
     let resp = app
@@ -705,4 +709,178 @@ async fn test_research_events_not_found() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// R-20: `POST /research/{name}/cancel` stops the live run through its handle
+/// and answers 404 when no run of that name is in progress.
+#[tokio::test]
+async fn test_research_cancel_route_stops_a_live_run() {
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let state = research_state("tok", &root);
+    let entry = codemason_server::routes::research::ResearchRunEntry::new();
+    let cancel = entry.cancel.clone();
+    state.research_runs.lock().await.insert(name.clone(), entry);
+
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &format!("/research/{name}/cancel"), ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert!(cancel.is_cancelled(), "the run's handle was cancelled");
+
+    let resp = router(state)
+        .oneshot(auth_post("tok", "/research/no-such-run/cancel", ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// R-22: a client that subscribes after a run's first events still receives
+/// every one, numbered, and the terminal event; a reconnect with
+/// `Last-Event-ID` receives only what followed it.
+#[tokio::test]
+async fn test_research_events_replay_to_a_late_subscriber() {
+    use codemason_server::routes::research::{DONE_EVENT, RESEARCH_EVENT, ResearchRunEntry};
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let state = research_state("tok", &root);
+    let entry = ResearchRunEntry::new();
+    for n in 1..=10 {
+        entry.publish(RESEARCH_EVENT, format!("{{\"n\":{n}}}"));
+    }
+    entry.publish(DONE_EVENT, "{\"outcome\":\"complete\"}".to_string());
+    state.research_runs.lock().await.insert(name.clone(), entry);
+
+    let resp = router(state.clone())
+        .oneshot(auth_get("tok", &format!("/research/{name}/events")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_string(resp).await;
+    for n in 1..=10 {
+        assert!(
+            body.contains(&format!("id: {n}\n")),
+            "event {n} missing: {body}"
+        );
+        assert!(body.contains(&format!("data: {{\"n\":{n}}}")), "{body}");
+    }
+    assert!(
+        body.contains("id: 11\nevent: done\n"),
+        "terminal event: {body}"
+    );
+    assert_eq!(body.matches("event: research").count(), 10, "{body}");
+
+    let mut request = auth_get("tok", &format!("/research/{name}/events"));
+    request
+        .headers_mut()
+        .insert("last-event-id", "7".parse().unwrap());
+    let body = body_string(router(state).oneshot(request).await.unwrap()).await;
+    assert!(!body.contains("id: 7\n"), "{body}");
+    assert_eq!(body.matches("event: research").count(), 3, "{body}");
+    assert!(body.contains("event: done"), "{body}");
+}
+
+/// R-22: an item with no live run still gets a stream that ends with `done`.
+#[tokio::test]
+async fn test_research_events_finished_run_ends_with_done() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "topic").await;
+    let resp = router(research_state("tok", &root))
+        .oneshot(auth_get("tok", &format!("/research/{name}/events")))
+        .await
+        .unwrap();
+    let content_type = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(content_type.contains("text/event-stream"), "{content_type}");
+    let body = body_string(resp).await;
+    assert!(body.contains("event: done"), "{body}");
+    delete_test_item(&root, &name).await;
+}
+
+/// R-22 review: a run that has ended still answers its events route with
+/// what it published, ending with its terminal event, after its live entry
+/// is gone; a client already past that event gets an empty stream.
+#[tokio::test]
+async fn test_research_events_replay_a_finished_run() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let state = research_state("tok", &root);
+    let body = format!(r#"{{"name":"{name}","topic":"test topic for a finished run"}}"#);
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", "/research", &body))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    for _ in 0..200 {
+        if !state.research_runs.lock().await.contains_key(&name) {
+            break;
+        }
+        tokio::time::sleep(tokio::time::Duration::from_millis(25)).await;
+    }
+    assert!(
+        !state.research_runs.lock().await.contains_key(&name),
+        "the run ended"
+    );
+
+    let resp = router(state.clone())
+        .oneshot(auth_get("tok", &format!("/research/{name}/events")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let events = body_string(resp).await;
+    assert!(
+        events.contains("event: research"),
+        "the run's own events are replayed: {events}"
+    );
+    let terminal = events
+        .lines()
+        .filter(|l| *l == "event: done" || *l == "event: failed")
+        .count();
+    assert_eq!(terminal, 1, "{events}");
+    let last_id = events
+        .lines()
+        .filter_map(|l| l.strip_prefix("id: "))
+        .next_back()
+        .unwrap()
+        .to_string();
+
+    let mut request = auth_get("tok", &format!("/research/{name}/events"));
+    request
+        .headers_mut()
+        .insert("last-event-id", last_id.parse().unwrap());
+    let resp = router(state).oneshot(request).await.unwrap();
+    let rest = tokio::time::timeout(std::time::Duration::from_secs(5), body_string(resp))
+        .await
+        .expect("a client past the end gets a stream that ends");
+    assert!(!rest.contains("event:"), "{rest}");
+    delete_test_item(&root, &name).await;
+}
+
+/// R-22 review: the finished-run cache keeps the newest runs, one per name.
+#[test]
+fn test_research_finished_runs_are_bounded() {
+    use codemason_server::routes::research::{
+        FINISHED_RUNS_CAPACITY, FinishedRuns, ResearchRunEntry,
+    };
+    let mut finished = FinishedRuns::new();
+    for i in 0..FINISHED_RUNS_CAPACITY + 5 {
+        finished.insert(&format!("run-{i}"), ResearchRunEntry::new());
+    }
+    finished.insert("run-10", ResearchRunEntry::new());
+    assert_eq!(finished.len(), FINISHED_RUNS_CAPACITY);
+    assert!(finished.get("run-0").is_none(), "the oldest went first");
+    assert!(finished.get("run-10").is_some());
+    assert!(
+        finished
+            .get(&format!("run-{}", FINISHED_RUNS_CAPACITY + 4))
+            .is_some()
+    );
 }

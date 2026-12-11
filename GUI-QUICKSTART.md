@@ -718,6 +718,11 @@ codemason will:
 MODIFIED) in a preformatted block so the columns are not distorted by
 markdown rendering; `/research search` prints a bullet list of matches.
 
+A running research card has a **Stop** button in its header; the ribbon's
+Research tab has **Stop** too, for the newest run. `/research cancel <name>`
+does the same. A stopped run's card reads **Cancelled**. If it had finished
+gathering, `/research continue <name>` picks it up without fetching again.
+
 The `create` form supports a number of optional flags:
 
 - `--from-url <URL>` — fetch the URL and use its content as the research subject.

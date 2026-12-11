@@ -295,7 +295,8 @@ fn test_research_tab_sits_after_spec_and_before_help_with_create_and_list() {
         help,
         "Research sits immediately before Help: {labels:?}"
     );
-    assert_eq!(research_tab_labels(), ["Create", "List"]);
+    // R-20 added Stop, which stops the session's newest research run.
+    assert_eq!(research_tab_labels(), ["Create", "List", "Stop"]);
 }
 
 #[test]
@@ -314,6 +315,7 @@ fn test_research_tab_entries_are_the_research_menus_own_actions() {
         [
             RibbonAction::Menu(MenuAction::ResearchCreate),
             RibbonAction::Menu(MenuAction::ResearchList),
+            RibbonAction::Menu(MenuAction::ResearchCancel),
         ]
     );
     assert_eq!(tab.groups.len(), 1, "one Research group");

@@ -4686,6 +4686,12 @@ pub struct App {
     /// guard that removes its name when the task ends, so the set never
     /// depends on a final progress event arriving.
     pub research_live_runs: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// The cancel handle of each live `/research` run, by name (R-20). An
+    /// entry lives exactly as long as the run's name in
+    /// [`Self::research_live_runs`].
+    pub research_cancels: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, codemason_research::RunCancel>>,
+    >,
     /// How many `/research` runs this app has ever launched.
     ///
     /// Monotonic: only a launch bumps it, and a run finishing never decrements

@@ -489,6 +489,9 @@ impl Shell {
                 Some(MenuAction::ResearchList) => {
                     dialogs::research_list::open(ctx, &mut self.app);
                 }
+                Some(MenuAction::ResearchCancel) => {
+                    self.app.cancel_latest_research_run();
+                }
                 None => tracing::debug!(?command, "menu command without an action"),
             }
             ctx.request_repaint();
@@ -923,6 +926,9 @@ impl Shell {
                 runtime.block_on(self.app.spec_list_from_menu());
             }
             MenuAction::ResearchList => dialogs::research_list::open(ctx, &mut self.app),
+            MenuAction::ResearchCancel => {
+                self.app.cancel_latest_research_run();
+            }
         }
         ctx.request_repaint();
     }
