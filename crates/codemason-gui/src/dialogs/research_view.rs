@@ -82,9 +82,30 @@ struct Viewer {
     /// from: its path and length, since app-core replaces the text when it
     /// opens another report or reloads this one.
     prepared: Option<((std::path::PathBuf, usize), PreparedDocument)>,
-    /// Each section's height when last drawn, so a section out of view is
-    /// skipped and only its space is kept (R-25).
+    /// Each section's measured height, so a section out of view is skipped
+    /// and only its space is kept (R-25).
+    layout: SectionLayout,
+}
+
+/// The measured height of each section of a prepared report (R-25).
+///
+/// Heights hold for one wrapping width and text size; a change to either
+/// discards them, so a narrowed viewer does not keep heights from its old
+/// width for sections it has not redrawn.
+#[derive(Debug, Default)]
+pub struct SectionLayout {
+    /// The width and body text height the heights were measured at.
+    key: Option<(f32, f32)>,
+    /// Each section's height, spacing after it included, once drawn.
     heights: Vec<Option<f32>>,
+}
+
+impl SectionLayout {
+    /// Forget every measured height.
+    pub fn clear(&mut self) {
+        self.key = None;
+        self.heights.clear();
+    }
 }
 
 /// How far beyond the visible part of the report sections are still drawn,
@@ -93,22 +114,34 @@ const DRAW_MARGIN: f32 = 400.0;
 
 /// Draw `prepared` into the scroll area's `viewport`, laying out only the
 /// sections in or near it and keeping the measured space of the rest.
-fn draw_sections(
+///
+/// Public for tests that measure the laid-out height; the viewer is its only
+/// caller.
+#[doc(hidden)]
+pub fn draw_sections(
     ui: &mut egui::Ui,
     cache: &mut CommonMarkCache,
     prepared: &PreparedDocument,
-    heights: &mut Vec<Option<f32>>,
+    layout: &mut SectionLayout,
     viewport: egui::Rect,
     root: &std::path::Path,
 ) {
-    heights.resize(prepared.sections.len(), None);
-    let visible = viewport.expand2(egui::vec2(0.0, DRAW_MARGIN));
     let width = ui.available_width();
+    let key = (width, ui.text_style_height(&egui::TextStyle::Body));
+    if layout.key != Some(key) {
+        layout.key = Some(key);
+        layout.heights.clear();
+    }
+    layout.heights.resize(prepared.sections.len(), None);
+    let spacing = ui.spacing().item_spacing.y;
+    let visible = viewport.expand2(egui::vec2(0.0, DRAW_MARGIN));
     let mut top = 0.0;
-    for (section, height) in prepared.sections.iter().zip(heights.iter_mut()) {
+    for (section, height) in prepared.sections.iter().zip(layout.heights.iter_mut()) {
         match *height {
             Some(h) if top + h < visible.min.y || top > visible.max.y => {
-                ui.allocate_space(egui::vec2(width, h));
+                // `allocate_space` adds the item spacing itself, and `h`
+                // already counts it.
+                ui.allocate_space(egui::vec2(width, (h - spacing).max(0.0)));
                 top += h;
             }
             _ => {
@@ -119,7 +152,7 @@ fn draw_sections(
                     .response
                     .rect
                     .height()
-                    + ui.spacing().item_spacing.y;
+                    + spacing;
                 *height = Some(drawn);
                 top += drawn;
             }
@@ -228,15 +261,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     let Viewer {
                         cache,
                         prepared,
-                        heights,
+                        layout,
                         ..
                     } = &mut *state;
                     if prepared.as_ref().is_none_or(|(k, _)| *k != key) {
                         *prepared = Some((key, prepare_document(&view.markdown)));
-                        heights.clear();
+                        layout.clear();
                     }
                     if let Some((_, document)) = prepared.as_ref() {
-                        draw_sections(ui, cache, document, heights, viewport, &view.base_dir);
+                        draw_sections(ui, cache, document, layout, viewport, &view.base_dir);
                     }
                 });
                 settled = Some((output, row));
