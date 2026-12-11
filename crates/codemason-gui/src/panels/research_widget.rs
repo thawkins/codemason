@@ -180,6 +180,8 @@ pub fn outcome(progress: &ResearchProgress) -> Outcome {
     if let Some(deck) = &progress.deck {
         return if deck.failure.is_some() {
             Outcome::Failed
+        } else if deck.cancelled {
+            Outcome::Cancelled
         } else {
             Outcome::Complete
         };

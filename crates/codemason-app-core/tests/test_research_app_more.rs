@@ -379,3 +379,35 @@ async fn begin_research_progress_prunes_old_finished_trackers() {
     );
     assert!(app.research_progress.iter().any(|p| p.name == "latest"));
 }
+
+/// R-23 review: runs that start together and then finish are pruned when they
+/// finish, and a completed deck run counts as finished.
+#[tokio::test]
+async fn finished_deck_runs_are_pruned_when_they_end() {
+    use codemason_app_core::deck_progress::{DeckTracker, DecodedDeckProgress};
+    use codemason_app_core::research_progress::ResearchProgress;
+    use codemason_research::deck_progress::{DeckStage, DeckStepStatus};
+    let mut app = app_with_session("s1");
+    for i in 0..30 {
+        let mut progress = ResearchProgress::new(format!("deck-{i:02}"), "topic");
+        progress.deck = Some(DeckTracker::new());
+        app.begin_research_progress(progress);
+    }
+    for i in 0..30 {
+        app.apply_deck_progress(DecodedDeckProgress {
+            name: format!("deck-{i:02}"),
+            stage: DeckStage::Export,
+            status: DeckStepStatus::Done,
+            detail: "written".to_string(),
+            completed: 0,
+            total: None,
+        });
+    }
+    assert_eq!(app.research_progress.len(), 16);
+    assert!(app.research_progress.iter().all(|p| !p.is_running()));
+    assert_eq!(
+        app.research_progress.first().map(|p| p.name.as_str()),
+        Some("deck-14"),
+        "the oldest finished go first"
+    );
+}

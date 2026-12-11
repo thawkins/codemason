@@ -416,3 +416,13 @@ fn test_research_widget_stop_button_reports_a_click_while_running() {
     );
     harness.get_by_label(CANCELLED_WORD);
 }
+
+/// R-20 review: a cancelled deck run reads as cancelled.
+#[test]
+fn test_research_widget_outcome_reads_a_cancelled_deck_as_cancelled() {
+    let mut progress = ResearchProgress::new("deck", "deck");
+    let mut deck = codemason_app_core::deck_progress::DeckTracker::new();
+    deck.cancel();
+    progress.deck = Some(deck);
+    assert_eq!(outcome(&progress), Outcome::Cancelled);
+}

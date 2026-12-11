@@ -1826,6 +1826,9 @@ impl App {
                 && decoded.status == crate::research_progress::StepStatus::Skipped
             {
                 progress.fail();
+                if let Some(deck) = progress.deck.as_mut() {
+                    deck.cancel();
+                }
             }
             if decoded.phase == crate::research_progress::SessionPhase::Finalize
                 && decoded.status == crate::research_progress::StepStatus::Error
@@ -1845,6 +1848,8 @@ impl App {
             }
             let name_for_refresh = decoded.name.clone();
             self.refresh_research_progress_message(&name_for_refresh);
+            // A run may have just ended; its final card is saved by now.
+            self.prune_finished_research_progress();
             return;
         }
         self.push_log_no_agent(LogLevel::Info, format!("agent notice: {}", message));
@@ -3862,6 +3867,8 @@ impl App {
             }
         }
         self.refresh_research_progress_message(&name);
+        // After the refresh, so a run that just ended has its final card saved.
+        self.prune_finished_research_progress();
     }
 
     /// Start tracking a new research run and render its progress message.
@@ -3920,12 +3927,19 @@ impl App {
     /// session kept one for every run it made. A finished run's message keeps
     /// its log, which its card falls back to once the tracker is gone; running
     /// trackers are never dropped. The list is in start order, so the first
-    /// finished entries are the oldest.
+    /// finished entries are the oldest. Called when a run starts and after
+    /// every progress update, so runs that end together are pruned too.
     fn prune_finished_research_progress(&mut self) {
-        let finished = self.research_progress.iter().filter(|p| p.done).count();
+        // `is_running` and not `done`: a deck run that completes only sets its
+        // deck tracker's `finished`.
+        let finished = self
+            .research_progress
+            .iter()
+            .filter(|p| !p.is_running())
+            .count();
         let mut excess = finished.saturating_sub(MAX_FINISHED_RESEARCH_TRACKERS);
         self.research_progress.retain(|p| {
-            if excess > 0 && p.done {
+            if excess > 0 && !p.is_running() {
                 excess -= 1;
                 return false;
             }

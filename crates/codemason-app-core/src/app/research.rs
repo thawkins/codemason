@@ -79,6 +79,7 @@ async fn ask_user_clarification(
     event_bus: &Arc<EventBus>,
     session_id: &str,
     question: &str,
+    cancel: Option<&codemason_research::RunCancel>,
 ) -> Option<String> {
     let request_id = uuid::Uuid::new_v4().to_string();
     // Subscribe before publishing so the reply cannot be missed.
@@ -93,8 +94,29 @@ async fn ask_user_clarification(
         // A clarification answer is ordinary prose, not a credential.
         secret: false,
     });
+    let cancelled = async {
+        match cancel {
+            Some(cancel) => cancel.cancelled().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(cancelled);
     loop {
-        match rx.recv().await {
+        let received = tokio::select! {
+            received = rx.recv() => received,
+            () = &mut cancelled => {
+                // The run was stopped while the question waited (R-20):
+                // settle the question with no answer so its card closes.
+                event_bus.publish(Event::QuestionAnswered {
+                    session_id: session_id.to_string(),
+                    request_id,
+                    response: String::new(),
+                    secret: false,
+                });
+                return None;
+            }
+        };
+        match received {
             Ok(Event::QuestionAnswered {
                 session_id: ref answered_session,
                 request_id: ref answered_request,
@@ -216,9 +238,12 @@ impl LiveRunGuard {
 
 impl Drop for LiveRunGuard {
     fn drop(&mut self) {
-        crate::app::session_ops::recover_poisoned(self.runs.lock(), "research_live_runs")
-            .remove(&self.name);
+        // The cancel handle goes first: while the name is still claimed no
+        // new run can register its own handle, which this removal would
+        // otherwise delete, leaving that run uncancellable.
         crate::app::session_ops::recover_poisoned(self.cancels.lock(), "research_cancels")
+            .remove(&self.name);
+        crate::app::session_ops::recover_poisoned(self.runs.lock(), "research_live_runs")
             .remove(&self.name);
     }
 }
@@ -351,11 +376,12 @@ async fn run_with_clarification(
     observer: Arc<dyn codemason_research::SessionObserver>,
     event_bus: &Arc<EventBus>,
     session_id: &str,
+    cancel: Option<&codemason_research::RunCancel>,
 ) -> Result<codemason_research::RunOutcome, String> {
     match session.run(name, title, config, observer.clone()).await {
         Ok(outcome) => Ok(outcome),
         Err(codemason_research::ResearchError::NeedsClarification { question }) => {
-            let answer = ask_user_clarification(event_bus, session_id, &question).await;
+            let answer = ask_user_clarification(event_bus, session_id, &question, cancel).await;
             let Some(answer) = answer.filter(|a| clarification_answered(a)) else {
                 return Err("clarification cancelled".to_string());
             };
@@ -773,6 +799,7 @@ impl App {
                         observer,
                         &ctx.event_bus,
                         &ctx.session_id,
+                        ctx.cancel.as_ref(),
                     )
                     .await;
                     ctx.publish_outcome("Created", &name, outcome);
@@ -990,6 +1017,7 @@ impl App {
                             ctx.observer(&name, &topic),
                             &ctx.event_bus,
                             &ctx.session_id,
+                            ctx.cancel.as_ref(),
                         )
                         .await
                     }
@@ -1052,6 +1080,7 @@ impl App {
                             ctx.observer(&name, &req.topic),
                             &ctx.event_bus,
                             &ctx.session_id,
+                            ctx.cancel.as_ref(),
                         )
                         .await
                     }

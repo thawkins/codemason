@@ -85,6 +85,9 @@ pub struct DeckTracker {
     pub finished: bool,
     /// Why the run failed, once it has; rendered instead of `[ok] Complete`.
     pub failure: Option<String>,
+    /// `true` when the run was stopped by the reader (R-20); rendered as
+    /// `Cancelled` instead of `[ok] Complete`.
+    pub cancelled: bool,
     /// Lines about the run that are not a stage of it (a config warning, a
     /// second command refused while it runs), rendered after the stage rows so
     /// they appear in the run's card.
@@ -126,6 +129,12 @@ impl DeckTracker {
     /// Mark the whole run finished.
     pub fn finish(&mut self) {
         self.finished = true;
+    }
+
+    /// Mark the whole run as stopped by the reader (R-20).
+    pub fn cancel(&mut self) {
+        self.finished = true;
+        self.cancelled = true;
     }
 
     /// Mark the whole run as ended by a failure.
@@ -180,6 +189,9 @@ impl DeckTracker {
         if let Some(reason) = &self.failure {
             out.push('\n');
             out.push_str(&format!("[err] Failed: {reason}\n"));
+        } else if self.cancelled {
+            out.push('\n');
+            out.push_str("[--] Cancelled\n");
         } else if self.finished {
             out.push('\n');
             out.push_str("[ok] Complete\n");

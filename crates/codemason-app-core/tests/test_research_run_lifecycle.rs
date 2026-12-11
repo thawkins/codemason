@@ -493,3 +493,79 @@ async fn test_cancel_latest_research_run_stops_the_newest_running_run() {
     let cancelled: Vec<bool> = handles.iter().map(|c| c.is_cancelled()).collect();
     assert_eq!(cancelled, [false, true, false]);
 }
+
+/// R-20 review: stopping a run while its clarifying question waits settles
+/// the question, ends the run as cancelled and frees its name.
+#[tokio::test]
+async fn test_cancel_during_clarification_ends_the_run() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_with_session();
+    app.cwd_path = dir.path().to_path_buf();
+    let mut rx = app.event_bus.subscribe();
+
+    app.execute_slash_command("/research create vague rust --clarify")
+        .await;
+    let mut asked = None;
+    for _ in 0..100 {
+        match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
+            Ok(Ok(Event::QuestionRequested { request_id, .. })) => {
+                asked = Some(request_id);
+                break;
+            }
+            Ok(Ok(Event::AgentNotice { message, .. })) if message.contains("vague failed:") => {
+                panic!("the run failed before asking: {message}");
+            }
+            Ok(Ok(_)) | Ok(Err(_)) | Err(_) => {}
+        }
+    }
+    let asked = asked.expect("the run asks its clarifying question");
+
+    assert!(app.cancel_research_run("vague"));
+    let mut settled = false;
+    let mut cancelled = false;
+    for _ in 0..100 {
+        match tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await {
+            Ok(Ok(Event::QuestionAnswered { request_id, .. })) if request_id == asked => {
+                settled = true;
+            }
+            Ok(Ok(Event::AgentNotice { message, .. })) if message.contains("vague cancelled") => {
+                cancelled = true;
+            }
+            Ok(Ok(_)) | Ok(Err(_)) | Err(_) => {}
+        }
+        if settled && cancelled && app.research_live_runs.lock().expect("lock").is_empty() {
+            break;
+        }
+    }
+    assert!(settled, "the pending question is settled");
+    assert!(cancelled, "the card ends as cancelled");
+    assert!(
+        app.research_live_runs.lock().expect("lock").is_empty(),
+        "the run's name is freed"
+    );
+}
+
+/// R-20 review: a cancelled deck run stops running and says Cancelled, not
+/// Complete.
+#[tokio::test]
+async fn test_cancelled_deck_run_stops_and_reads_cancelled() {
+    let mut app = app_with_session();
+    let mut seeded = ResearchProgress::new("item", "item");
+    seeded.deck = Some(DeckTracker::new());
+    app.begin_research_progress(seeded);
+    cluster_report(
+        &mut app,
+        SessionPhase::Finalize,
+        "skipped",
+        "item cancelled",
+    )
+    .await;
+
+    let tracker = item_tracker(&app);
+    assert!(!tracker.is_running(), "the deck card stops spinning");
+    let deck = tracker.deck.as_ref().expect("deck");
+    assert!(deck.cancelled);
+    let rendered = deck.render("item");
+    assert!(rendered.contains("Cancelled"), "{rendered}");
+    assert!(!rendered.contains("Complete"), "{rendered}");
+}
