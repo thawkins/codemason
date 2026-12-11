@@ -85,6 +85,10 @@ pub struct DeckTracker {
     pub finished: bool,
     /// Why the run failed, once it has; rendered instead of `[ok] Complete`.
     pub failure: Option<String>,
+    /// Lines about the run that are not a stage of it (a config warning, a
+    /// second command refused while it runs), rendered after the stage rows so
+    /// they appear in the run's card.
+    pub notes: Vec<String>,
 }
 
 impl DeckTracker {
@@ -159,6 +163,9 @@ impl DeckTracker {
                 row.counter(),
                 row.detail
             ));
+        }
+        for note in &self.notes {
+            out.push_str(&format!("  {note}\n"));
         }
         if let Some(reason) = &self.failure {
             out.push('\n');

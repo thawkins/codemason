@@ -180,19 +180,36 @@ async fn test_second_run_for_a_live_name_is_refused() {
         .lock()
         .expect("lock")
         .insert("busy".to_string());
+    app.begin_research_progress(ResearchProgress::new("busy", "the live run"));
 
     app.execute_slash_command("/research update busy").await;
 
+    // The refusal is a line on the live run's card, not a message of its own,
+    // and the card is neither replaced nor ended.
     let texts = assistant_texts(&app);
+    assert_eq!(texts.len(), 1, "only the live run's card: {texts:?}");
     assert!(
-        texts
-            .iter()
-            .any(|t| t.contains("a research run for `busy` is already in progress")),
+        texts[0].starts_with("[research] Research Progress - `busy`"),
         "{texts:?}"
     );
     assert!(
-        !app.research_progress.iter().any(|p| p.name == "busy"),
-        "the refused command must not seed or replace a tracker"
+        texts[0].contains("a research run for `busy` is already in progress"),
+        "{texts:?}"
+    );
+    let cards: Vec<&ResearchProgress> = app
+        .research_progress
+        .iter()
+        .filter(|p| p.name == "busy")
+        .collect();
+    assert_eq!(
+        cards.len(),
+        1,
+        "the refused command must not seed a tracker"
+    );
+    assert_eq!(cards[0].topic, "the live run", "the live card is kept");
+    assert!(
+        cards[0].is_running(),
+        "the refusal must not end the live run"
     );
     assert!(!app.status.starts_with("[wait]"), "{}", app.status);
 }

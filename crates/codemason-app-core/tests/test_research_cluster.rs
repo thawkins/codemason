@@ -113,7 +113,18 @@ async fn test_research_cluster_missing_folder() {
     app.execute_slash_command("/research cluster missing").await;
 
     assert_eq!(app.status, "research: cluster 'missing' folder missing");
+    // The refusal is a failed research card, not a message beside one.
     let text = app.session.messages.last().unwrap().text_content();
+    assert!(
+        text.starts_with("[research] Research Progress - `missing`"),
+        "{text}"
+    );
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "missing" && !p.is_running()),
+        "the refusal card is ended"
+    );
     assert!(
         text.contains("research folder `research/missing` does not exist"),
         "{text}"

@@ -312,6 +312,24 @@ impl ResearchProgress {
         });
     }
 
+    /// Add a line about the run that is not one of its pipeline events - a
+    /// config warning, or a second command refused while it runs - to its card.
+    ///
+    /// The line is appended as it is, never folded into an open step of the
+    /// same phase as [`Self::apply`] would, and a deck run takes it among its
+    /// [`DeckTracker::notes`], since its card renders stages rather than steps.
+    pub fn note(&mut self, status: StepStatus, detail: impl Into<String>) {
+        let detail = detail.into();
+        match self.deck.as_mut() {
+            Some(deck) => deck.notes.push(format!("{} {detail}", status.icon())),
+            None => self.steps.push(ResearchStep {
+                phase: SessionPhase::Setup.as_str(),
+                detail,
+                status,
+            }),
+        }
+    }
+
     /// Mark the run complete with the final source count.
     pub fn finish(
         &mut self,

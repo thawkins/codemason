@@ -160,6 +160,12 @@ fn publish_run_step(event_bus: &EventBus, session_id: &str, name: &str, detail: 
     });
 }
 
+/// The topic line of a `/research update` run's card.
+const UPDATE_TOPIC: &str = "update (replay recorded invocation)";
+
+/// The topic line of a `/research cluster` run's card.
+const CLUSTER_TOPIC: &str = "concept extraction";
+
 /// Maximum number of hits `/research search` returns, matching
 /// `codemason research search`.
 const SEARCH_RESULT_LIMIT: usize = 25;
@@ -567,9 +573,12 @@ impl App {
                 // its progress tracker.
                 if let Err(e) = ResearchName::try_new(&name) {
                     self.status = "research: create invalid name".to_string();
-                    self.append_assistant_text(&format!(
-                        "From: /research create\n\n**Error:** invalid research name `{name}`: {e}"
-                    ));
+                    self.refuse_research_run(
+                        &name,
+                        &topic,
+                        Some(&invocation),
+                        &format!("invalid research name `{name}`: {e}"),
+                    );
                     return;
                 }
                 // A run reports in its own progress card in the message
@@ -657,7 +666,7 @@ impl App {
                     max_age,
                     invocation: Some(invocation.clone()),
                 };
-                let ctx = self.research_run_context(&manager, &session_id);
+                let ctx = self.research_run_context(&manager, &session_id, &name);
                 let config = codemason_research::build_session_config(&req, ctx.config.as_deref());
                 let session = ctx.build_session(&name, &config);
                 let observer = ctx.observer(&name, &topic);
@@ -834,7 +843,7 @@ impl App {
                             .unwrap_or_default()
                     ),
                 ));
-                let ctx = self.research_run_context(&manager, &session_id);
+                let ctx = self.research_run_context(&manager, &session_id, &name);
                 tokio::spawn(async move {
                     let _live = live;
                     let run_result: Result<_, String> = async {
@@ -886,9 +895,9 @@ impl App {
                 self.push_log_no_agent(LogLevel::Info, format!("research: update '{name}'"));
                 self.begin_research_progress(crate::research_progress::ResearchProgress::new(
                     &name,
-                    "update (replay recorded invocation)",
+                    UPDATE_TOPIC,
                 ));
-                let ctx = self.research_run_context(&manager, &session_id);
+                let ctx = self.research_run_context(&manager, &session_id, &name);
                 tokio::spawn(async move {
                     let _live = live;
                     let run_result: Result<_, String> = async {
@@ -947,14 +956,18 @@ impl App {
                     let sources_dir = ResearchIo::sources_dir(&root, &valid_name);
                     if !item_dir.exists() {
                         self.status = format!("research: cluster '{name}' folder missing");
-                        self.append_assistant_text(&format!(
-                                "From: /research cluster\n\n**Error:** research folder `research/{name}` does not exist."
-                            ));
+                        self.refuse_cluster(
+                            &name,
+                            &invocation,
+                            &format!("research folder `research/{name}` does not exist."),
+                        );
                     } else if !sources_dir.exists() || !sources_dir.is_dir() {
                         self.status = format!("research: cluster '{name}' no sources");
-                        self.append_assistant_text(&format!(
-                                "From: /research cluster\n\n**Error:** `research/{name}/sources/` folder not found."
-                            ));
+                        self.refuse_cluster(
+                            &name,
+                            &invocation,
+                            &format!("`research/{name}/sources/` folder not found."),
+                        );
                     } else {
                         // Only the first entry is read: emptiness is all that
                         // matters, and a large sources folder must not stall
@@ -963,27 +976,34 @@ impl App {
                             Ok(mut entries) => entries.next().is_none(),
                             Err(e) => {
                                 self.status = format!("research: cluster '{name}' unreadable");
-                                self.append_assistant_text(&format!(
-                                    "From: /research cluster\n\n**Error:** cannot read \
-                                     `research/{name}/sources/`: {e}"
-                                ));
+                                self.refuse_cluster(
+                                    &name,
+                                    &invocation,
+                                    &format!("cannot read `research/{name}/sources/`: {e}"),
+                                );
                                 return;
                             }
                         };
                         if is_empty {
                             self.status = format!("research: cluster '{name}' empty sources");
-                            self.append_assistant_text(&format!(
-                                    "From: /research cluster\n\n**Error:** `research/{name}/sources/` is empty."
-                                ));
+                            self.refuse_cluster(
+                                &name,
+                                &invocation,
+                                &format!("`research/{name}/sources/` is empty."),
+                            );
                             return;
                         }
                         let concepts_path = ResearchIo::concepts_md_path(&root, &valid_name);
                         if concepts_path.exists() && !force {
                             self.status = format!("research: cluster '{name}' already clustered");
-                            self.append_assistant_text(&format!(
-                                    "From: /research cluster\n\n**Error:** `research/{name}/CONCEPTS.md` already exists. \
+                            self.refuse_cluster(
+                                &name,
+                                &invocation,
+                                &format!(
+                                    "`research/{name}/CONCEPTS.md` already exists. \
                                      Re-run with `--force` to overwrite it."
-                                ));
+                                ),
+                            );
                             return;
                         }
                         let model_ref = self
@@ -993,10 +1013,12 @@ impl App {
                             .and_then(codemason_agent::agent::ModelRef::split_slash);
                         let Some(model_ref) = model_ref else {
                             self.status = format!("research: cluster '{name}' no model selected");
-                            self.append_assistant_text(&format!(
-                                "From: /research cluster\n\n**Error:** no model selected. \
-                                       Choose a provider/model with /provider or /model first."
-                            ));
+                            self.refuse_cluster(
+                                &name,
+                                &invocation,
+                                "no model selected. \
+                                 Choose a provider/model with /provider or /model first.",
+                            );
                             return;
                         };
                         let context_window = self
@@ -1013,9 +1035,9 @@ impl App {
                             crate::research_progress::ResearchProgress::new(
                                 &name,
                                 if force {
-                                    "concept extraction (overwriting CONCEPTS.md)"
+                                    format!("{CLUSTER_TOPIC} (overwriting CONCEPTS.md)")
                                 } else {
-                                    "concept extraction"
+                                    CLUSTER_TOPIC.to_string()
                                 },
                             )
                             .completing_at_finalize(),
@@ -1052,13 +1074,15 @@ impl App {
                 }
                 Err(e) => {
                     self.status = "research: cluster invalid name".to_string();
-                    self.append_assistant_text(&format!(
-                        "From: /research cluster\n\n**Error:** invalid research name `{name}`: {e}"
-                    ));
+                    self.refuse_cluster(
+                        &name,
+                        &invocation,
+                        &format!("invalid research name `{name}`: {e}"),
+                    );
                 }
             },
             ResearchCliCommand::Config => {
-                let research = self.load_research_config().unwrap_or_default().research;
+                let research = self.load_research_config(None).unwrap_or_default().research;
                 let body = serde_json::to_string_pretty(&research)
                     .unwrap_or_else(|e| format!("failed to render the research settings: {e}"));
                 self.append_assistant_text(&format!(
@@ -1083,27 +1107,18 @@ impl App {
                 include_old,
                 out,
                 force,
-            } => {
-                // FR-023, FR-024: the finding paragraphs and the
-                // implication-to-finding ranking are written by the session's
-                // own provider/model when one is selected. With no model the
-                // manager's deterministic enrichment still produces both, so
-                // the run is never refused for want of a provider.
-                let model = self.deck_model();
-                self.handle_research_deck(
-                    &manager,
-                    &name,
-                    codemason_research::deck::DeckRunOptions {
-                        from,
-                        to,
-                        elements,
-                        include_old,
-                        out,
-                        force,
-                    },
-                    model,
-                )
-            }
+            } => self.handle_research_deck(
+                &manager,
+                &name,
+                codemason_research::deck::DeckRunOptions {
+                    from,
+                    to,
+                    elements,
+                    include_old,
+                    out,
+                    force,
+                },
+            ),
             ResearchCliCommand::Import { path, .. } => {
                 self.append_assistant_text(&format!("From: /research import\n\nImporting `{path}` is not yet implemented in the TUI."));
             }
@@ -1136,19 +1151,23 @@ impl App {
         // block - what `execute_slash_command_inner` does for a typed command -
         // instead of continuing whatever report came before it.
         self.session.force_new_message = true;
-        if self.research_menu_refuse_while_busy("/research create") {
+        let invocation = create.invocation();
+        if self.research_menu_refuse_while_busy(
+            "/research create",
+            &create.name,
+            &create.topic,
+            &invocation,
+        ) {
             return;
         }
         match create.to_command() {
-            Ok(cmd) => self.dispatch_research_command(cmd, create.invocation()),
+            Ok(cmd) => self.dispatch_research_command(cmd, invocation),
             Err(reason) => {
                 // The dialog gates Create on the same rule, so this is the
                 // report of a caller that skipped it rather than a refusal a
                 // person can produce.
                 self.status = "research: create invalid option".to_string();
-                self.append_assistant_text(&format!(
-                    "From: /research create\n\n**Error:** {reason}"
-                ));
+                self.refuse_research_run(&create.name, &create.topic, Some(&invocation), &reason);
             }
         }
     }
@@ -1267,14 +1286,16 @@ impl App {
         // Each menu action is a command of its own, so it opens its own report
         // block, exactly as `research_create_from_menu` does.
         self.session.force_new_message = true;
-        if self.research_menu_refuse_while_busy("/research update") {
+        let invocation = format!("/research update {name}");
+        if self.research_menu_refuse_while_busy("/research update", name, UPDATE_TOPIC, &invocation)
+        {
             return;
         }
         self.dispatch_research_command(
             codemason_research::cli::ResearchCliCommand::Update {
                 name: name.to_string(),
             },
-            format!("/research update {name}"),
+            invocation,
         );
     }
 
@@ -1310,23 +1331,111 @@ impl App {
     /// # Returns
     ///
     /// `true` when the action was refused, so the caller must not run it.
-    fn research_menu_refuse_while_busy(&mut self, action: &str) -> bool {
+    fn research_menu_refuse_while_busy(
+        &mut self,
+        action: &str,
+        name: &str,
+        topic: &str,
+        invocation: &str,
+    ) -> bool {
         if !self.is_input_blocked() {
             return false;
         }
-        self.append_assistant_text(&format!(
-            "From: {action}\n\n\
-             [warn] The agent is still executing - nothing was started. Run it \
-             again once the turn has finished, or type `{action}`, which queues \
-             for the next turn boundary."
-        ));
-        // `append_assistant_text` clears the break it was given, so the running
-        // turn's next delta would otherwise be appended into this refusal.
-        // Restore it, as the notice path does, so the refusal stays a bubble of
-        // its own.
-        self.session.force_new_message = true;
+        // The refusal is the run's card, so it is a message of its own and the
+        // running turn's next delta starts after it
+        // (`refresh_research_progress_message` sets the break).
+        self.refuse_research_run(
+            name,
+            topic,
+            Some(invocation),
+            &format!(
+                "the agent is still executing - nothing was started. Run it again once \
+                 the turn has finished, or type `{action}`, which queues for the next \
+                 turn boundary."
+            ),
+        );
         self.status = format!("research: {action} deferred");
         true
+    }
+
+    /// Report that research run `name` was refused before it started, inside
+    /// a research card, so a refusal is drawn where the run would have been
+    /// rather than as a separate message in the transcript.
+    ///
+    /// A run for `name` that is still going keeps its card and gets the
+    /// refusal as one more line (a second command for the same run must not
+    /// retire the card of the first). Otherwise the refusal is a card of its
+    /// own, ended as failed with `reason`.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the run's name, as the command gave it.
+    /// * `topic` - the card's topic line.
+    /// * `invocation` - the command line, when the caller has it.
+    /// * `reason` - why nothing was started.
+    fn refuse_research_run(
+        &mut self,
+        name: &str,
+        topic: &str,
+        invocation: Option<&str>,
+        reason: &str,
+    ) {
+        use crate::research_progress::{ResearchProgress, SessionPhase, StepStatus};
+        if let Some(live) = self
+            .research_progress
+            .iter_mut()
+            .find(|progress| progress.name == name && progress.is_running())
+        {
+            live.note(StepStatus::Skipped, format!("refused: {reason}"));
+        } else {
+            let mut card = ResearchProgress::new(name, topic);
+            if let Some(invocation) = invocation {
+                card = card.with_invocation(invocation);
+            }
+            card.apply(SessionPhase::Finalize, StepStatus::Error, reason);
+            card.fail();
+            self.begin_research_progress(card);
+        }
+        self.refresh_research_progress_message(name);
+    }
+
+    /// Report, on the card of the run already live under `name`, that a second
+    /// command for it was refused.
+    ///
+    /// The live run owns `name`, so this never ends or replaces a card: a
+    /// failed card under that name would also catch the live run's own
+    /// progress. When no card for the run is held yet (its first report has
+    /// not arrived), one is opened for it with the refusal as its first line,
+    /// and the run's reports fill it in.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the live run's name.
+    /// * `reason` - why the second command was refused.
+    /// * `topic` - the topic line, should a card have to be opened.
+    fn note_refused_second_run(&mut self, name: &str, reason: &str, topic: &str) {
+        use crate::research_progress::{ResearchProgress, StepStatus};
+        let detail = format!("refused: {reason}");
+        match self
+            .research_progress
+            .iter_mut()
+            .rev()
+            .find(|progress| progress.name == name)
+        {
+            Some(card) => card.note(StepStatus::Skipped, detail),
+            None => {
+                let mut card = ResearchProgress::new(name, topic);
+                card.note(StepStatus::Skipped, detail);
+                self.begin_research_progress(card);
+            }
+        }
+        self.refresh_research_progress_message(name);
+    }
+
+    /// Report a refused `/research cluster` for `name` in a card
+    /// ([`Self::refuse_research_run`]).
+    fn refuse_cluster(&mut self, name: &str, invocation: &str, reason: &str) {
+        self.refuse_research_run(name, CLUSTER_TOPIC, Some(invocation), reason);
     }
 
     /// Claim `name` for a new `/research <verb>` run.
@@ -1341,10 +1450,15 @@ impl App {
         .insert(name.to_string());
         if !claimed {
             self.status = format!("research: '{name}' is already running");
-            self.append_assistant_text(&format!(
-                "From: /research {verb}\n\n**Error:** a research run for `{name}` is already \
-                 in progress in this session. Wait for it to finish, then run the command again."
-            ));
+            self.note_refused_second_run(
+                name,
+                &format!(
+                    "a second `/research {verb}`: a research run for `{name}` is already \
+                     in progress in this session. Wait for it to finish, then run the \
+                     command again."
+                ),
+                &format!("/research {verb}"),
+            );
             return None;
         }
         // A run started, so record the launch. The count only ever grows:
@@ -1412,7 +1526,13 @@ impl App {
     /// A broken config is not fatal - the run falls back to the built-in
     /// defaults - but the user is told, so research settings that silently
     /// stopped applying do not go unnoticed.
-    fn load_research_config(&mut self) -> Option<codemason_agent::Config> {
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - the research run the config is loaded for, whose card carries
+    ///   the warning; `None` for a command that is not a run (`/research
+    ///   config`), which reports it in its own block.
+    fn load_research_config(&mut self, run: Option<&str>) -> Option<codemason_agent::Config> {
         match codemason_agent::Config::load_for(&self.cwd_path) {
             Ok(config) => Some(config),
             Err(error) => {
@@ -1420,10 +1540,23 @@ impl App {
                     LogLevel::Warn,
                     format!("research: failed to load codemason.json: {error}"),
                 );
-                self.append_assistant_text(&format!(
-                    "From: /research\n\n[warn] Could not load `codemason.json` ({error}); \
+                let warning = format!(
+                    "[warn] Could not load `codemason.json` ({error}); \
                      using built-in research defaults."
-                ));
+                );
+                let card = run.and_then(|name| {
+                    self.research_progress
+                        .iter_mut()
+                        .find(|progress| progress.name == name)
+                });
+                match card {
+                    Some(card) => {
+                        card.note(crate::research_progress::StepStatus::Done, warning);
+                        let name = card.name.clone();
+                        self.refresh_research_progress_message(&name);
+                    }
+                    None => self.append_assistant_text(&format!("From: /research\n\n{warning}")),
+                }
                 None
             }
         }
@@ -1434,6 +1567,7 @@ impl App {
         &mut self,
         manager: &codemason_research::ResearchManager,
         session_id: &str,
+        name: &str,
     ) -> ResearchRunContext {
         ResearchRunContext {
             tool_registry: self.session_processor.tool_registry.clone(),
@@ -1442,7 +1576,7 @@ impl App {
             cwd: self.cwd_path.clone(),
             event_bus: self.event_bus.clone(),
             storage: self.storage.clone(),
-            config: self.load_research_config().map(Arc::new),
+            config: self.load_research_config(Some(name)).map(Arc::new),
             provider_registry: self.provider_registry.clone(),
             active_model: self.session.agent_info.model.clone(),
         }
@@ -1455,13 +1589,16 @@ impl App {
     /// the deck without a second configuration surface. `None` means "no model
     /// selected" and is not an error: the deck then falls back to the
     /// deterministic enrichment.
-    fn deck_model(&mut self) -> Option<Arc<dyn codemason_research::deck_enrich::DeckModel>> {
+    fn deck_model(
+        &mut self,
+        name: &str,
+    ) -> Option<Arc<dyn codemason_research::deck_enrich::DeckModel>> {
         let (provider_id, model_id) = self.session.selected_model.as_deref()?.split_once('/')?;
         let registry = self.provider_registry.clone();
         let provider_id = provider_id.to_string();
         let model_id = model_id.to_string();
         let storage = self.storage.clone();
-        let config = self.load_research_config();
+        let config = self.load_research_config(Some(name));
         let api_key = resolve_provider_api_key(&provider_id, &storage);
         let base_url = resolve_provider_base_url(&provider_id, &storage, config.as_ref());
         Some(Arc::new(codemason_research::deck_enrich::LlmDeckModel::new(
@@ -1497,7 +1634,6 @@ impl App {
         manager: &codemason_research::ResearchManager,
         name: &str,
         options: codemason_research::deck::DeckRunOptions,
-        model: Option<Arc<dyn codemason_research::deck_enrich::DeckModel>>,
     ) {
         let Some(session_id) = self.session.session_id.clone() else {
             self.status = "research: no active session".to_string();
@@ -1544,6 +1680,12 @@ impl App {
             crate::research_progress::ResearchProgress::new(name.clone(), name.clone());
         seeded.deck = Some(tracker);
         self.begin_research_progress(seeded);
+        // FR-023, FR-024: the finding paragraphs and the implication-to-finding
+        // ranking are written by the session's own provider/model when one is
+        // selected; with none the manager's deterministic enrichment still
+        // produces both. Resolved after the card is seeded so a config warning
+        // lands in it.
+        let model = self.deck_model(&name);
 
         tokio::spawn(async move {
             let _live = live;

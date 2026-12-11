@@ -266,3 +266,24 @@ fn test_tracker_render_lists_only_reported_stages() {
     assert!(rendered.contains("select"));
     assert!(!rendered.contains("export"), "unreached stages are absent");
 }
+
+/// A line about a deck run that is not a stage (a refused second command, a
+/// config warning) is rendered in the run's card, after its stages.
+#[test]
+fn test_deck_note_renders_after_the_stages() {
+    let mut progress = codemason_app_core::research_progress::ResearchProgress::new("d", "d");
+    let mut tracker = DeckTracker::new();
+    tracker.apply(&DeckEvent::started(DeckStage::Select, "looking up item"));
+    progress.deck = Some(tracker);
+    progress.note(
+        codemason_app_core::research_progress::StepStatus::Skipped,
+        "refused: a second `/research deck`",
+    );
+    let rendered = progress.deck.as_ref().expect("deck").render("d");
+    let stage = rendered.find("looking up item").expect("the stage row");
+    let note = rendered
+        .find("o refused: a second `/research deck`")
+        .expect("the note");
+    assert!(stage < note, "{rendered}");
+    assert!(progress.steps.is_empty(), "a deck note is not a step");
+}

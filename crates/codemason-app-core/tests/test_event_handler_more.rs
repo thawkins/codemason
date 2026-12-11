@@ -1281,9 +1281,8 @@ async fn a_report_for_another_session_is_not_drawn() {
 
 #[tokio::test]
 async fn a_busy_refusal_keeps_the_break_a_running_turn_needs() {
-    // The refusal is appended while the turn is still running, and
-    // `append_assistant_text` clears the break it was given. Unless the break is
-    // restored, the turn's next delta is appended into the refusal.
+    // The refusal card is added while the turn is still running. Unless the
+    // break is kept after it, the turn's next delta is appended into the card.
     let mut app = app_with_session("s1");
     app.session.is_processing = true;
     let mut create = codemason_app_core::app::research_menu::ResearchCreate::default();
@@ -1292,9 +1291,19 @@ async fn a_busy_refusal_keeps_the_break_a_running_turn_needs() {
 
     app.research_create_from_menu(&create);
 
+    // The refusal is a research card of its own, ended as failed.
     let refusal = message_texts(&app).pop().expect("a refusal message");
-    assert!(refusal.starts_with("From: /research create"), "{refusal}");
+    assert!(
+        refusal.starts_with("[research] Research Progress - `rust-async`"),
+        "{refusal}"
+    );
     assert!(refusal.contains("still executing"), "{refusal}");
+    assert!(
+        app.research_progress
+            .iter()
+            .any(|p| p.name == "rust-async" && !p.is_running()),
+        "the refusal card is ended"
+    );
     assert!(
         app.session.force_new_message,
         "the refusal must not be continued by the running turn"
