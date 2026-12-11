@@ -931,3 +931,25 @@ fn test_material_text_area_padding_click_focuses_the_editor() {
         "a click on the area's padding puts the caret in it"
     );
 }
+
+/// R-36: a placeholder field shows its placeholder while it is focused and
+/// empty, and not while it holds text.
+#[test]
+fn test_material_text_field_placeholder_shows_while_focused_and_empty() {
+    let palette = support_material::palette();
+    let id = egui::Id::unique("placeholder-field");
+    let mut text = String::new();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(300.0, 120.0))
+        .build_ui(move |ui| {
+            codemason_gui::material::text_field::outlined_text_field_placeholder(
+                ui, &palette, id, "Max", &mut text, "20", None, false,
+            );
+        });
+    harness.get_by_label("Max").click();
+    harness.run();
+    assert_eq!(
+        harness.get_by_label("Max").accesskit_node().placeholder(),
+        Some("20")
+    );
+}

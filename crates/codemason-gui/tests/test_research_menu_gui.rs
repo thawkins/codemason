@@ -17,7 +17,7 @@ mod support;
 use codemason_app_core::app::research_menu::{CREATE_OPTIONS, GROUPS};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::research_create::{
-    CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
+    ADVANCED_LABEL, CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
     is_open as create_open,
 };
 use codemason_gui::dialogs::research_list as list_dialog;
@@ -323,8 +323,11 @@ fn test_research_tab_entries_are_the_research_menus_own_actions() {
     assert_eq!(tab.groups[0].label, "Research");
 }
 
+/// R-36: the dialog opens on the topic (the name is suggested from it), with
+/// the other options behind Advanced. (Before R-36 it opened on the name; the
+/// plan changed that, so this test replaced the one pinning it.)
 #[test]
-fn test_research_create_opens_with_name_then_topic_and_a_tab_per_group() {
+fn test_research_create_opens_with_topic_then_name_and_advanced() {
     let scratch = Scratch::new("create-opens");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
@@ -335,11 +338,21 @@ fn test_research_create_opens_with_name_then_topic_and_a_tab_per_group() {
             .next()
             .is_some()
     );
-    assert!(harness.get_by_label(NAME_LABEL).is_focused());
+    assert!(harness.get_by_label(TOPIC_LABEL).is_focused());
     assert!(
-        harness.query_all_by_label(TOPIC_LABEL).next().is_some(),
-        "the topic is offered"
+        harness.query_all_by_label(NAME_LABEL).next().is_some(),
+        "the name is offered"
     );
+    assert!(
+        harness.query_all_by_label(ADVANCED_LABEL).next().is_some(),
+        "the other options are behind Advanced"
+    );
+}
+
+/// Open the Create dialog's Advanced section.
+fn open_advanced(harness: &mut Harness<'static, Shell>) {
+    harness.get_by_label(ADVANCED_LABEL).click();
+    harness.run();
 }
 
 #[test]
@@ -347,8 +360,9 @@ fn test_research_create_offers_every_create_option_on_its_group_tab() {
     let scratch = Scratch::new("create-options");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
-    // Every option `/research create` documents is reachable: the tab of its
-    // group holds its field. The loop covers the option list, so an option
+    open_advanced(&mut harness);
+    // Every option `/research create` documents is reachable: the first
+    // screen or the tab of its group holds its field. The loop covers the option list, so an option
     // added there without a dialog change is caught here.
     for group in GROUPS {
         open_tab(&mut harness, group);
@@ -386,6 +400,8 @@ fn test_research_create_ok_stays_disabled_until_the_name_is_a_research_name() {
             .is_disabled(),
         "Start research begins disabled"
     );
+    harness.get_by_label(NAME_LABEL).click();
+    harness.run();
     harness.get_by_label(NAME_LABEL).type_text("Has Space");
     harness.run();
     // A research name is lowercase letters, digits and hyphens from a letter,
@@ -404,8 +420,11 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
     let scratch = Scratch::new("create-option-error");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).click();
+    harness.run();
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
     harness.run();
+    open_advanced(&mut harness);
     // `--iterations` takes an integer, so the command refuses "3x" and the
     // dialog says so before anything is started.
     harness.get_by_label("Iterations").click();
@@ -437,6 +456,8 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
     open_entry(&mut harness, "Create");
     // Each field is clicked before it is typed into: typing goes to whichever
     // field holds the keyboard, which is the one last clicked.
+    harness.get_by_label(NAME_LABEL).click();
+    harness.run();
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
     harness.run();
     harness.get_by_label(TOPIC_LABEL).click();

@@ -1352,6 +1352,36 @@ impl App {
         }
     }
 
+    /// What the Research menu's Create dialog shows beside its fields (R-36):
+    /// the configured models a model option offers, and the value each option
+    /// takes when left blank, from the loaded configuration.
+    ///
+    /// Read when the dialog opens, so a configuration changed since shows.
+    /// A configuration that fails to load gives the built-in defaults, as a
+    /// run would use them.
+    #[must_use]
+    pub fn research_create_context(&self) -> crate::app::research_menu::CreateContext {
+        let research = codemason_agent::Config::load_for(&self.cwd_path)
+            .unwrap_or_default()
+            .research;
+        // The registry is a hash map: sorted by provider, so the list reads the
+        // same every time the dialog opens.
+        let mut providers = self.provider_registry.list();
+        providers.sort_by(|a, b| a.id.cmp(&b.id));
+        let models = providers
+            .iter()
+            .flat_map(|provider| {
+                self.models_for_provider(&provider.id)
+                    .into_iter()
+                    .map(|model| format!("{}:{}", model.provider_id, model.id))
+            })
+            .collect();
+        crate::app::research_menu::CreateContext {
+            models,
+            defaults: crate::app::research_menu::create_defaults(&research),
+        }
+    }
+
     /// The research items the Research menu's List dialog shows, under the
     /// focused session's `research/` root.
     ///

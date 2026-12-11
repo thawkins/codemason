@@ -309,29 +309,32 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         flag: "--depth",
         label: "Depth",
-        hint: "shallow | standard | deep",
+        hint: "shallow: 1 pass, 2 sources a question, quickest; standard: 3 passes, 3 \
+               sources; deep: 5 passes, 5 sources, slowest",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Depth),
     },
     OptionSpec {
         flag: "--tier",
         label: "Tier",
-        hint: "light | full | dissertation",
+        hint: "light: quick draft and polish; full: all 16 pipeline steps; dissertation: \
+               a chaptered long-form report",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Tier),
     },
     OptionSpec {
         flag: "--mode",
         label: "Mode",
-        hint: "tiered | supervisor | competitive",
+        hint: "tiered: one adversarial pipeline; supervisor: parallel sub-topic \
+               researchers; competitive: compares a set of entities",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Mode),
     },
     OptionSpec {
         flag: "--format",
         label: "Format",
-        hint: "report | executive-summary | comparison-table | source-bibliography | imrad | \
-               newsletter",
+        hint: "The shape of the written result: a full report, a short executive summary, \
+               a comparison table, a bibliography, an IMRaD paper or a newsletter",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Format),
     },
@@ -613,6 +616,95 @@ pub fn valid_research_name(name: &str) -> bool {
     ResearchName::try_new(name.trim()).is_ok()
 }
 
+/// The options the Create dialog shows on its first screen, beside Topic and
+/// Name (R-36); every other option is under its Advanced section.
+pub const PRIMARY_OPTIONS: &[&str] = &["--depth", "--tier", "--mode", "--format"];
+
+/// A research name suggested from `topic` (R-36): its words, lowercase, joined
+/// by `-`, cut to the name rule's 64 characters.
+///
+/// The result always passes [`valid_research_name`] when the topic has at
+/// least one ASCII letter or digit: a name that would start with a digit is
+/// prefixed `r-`, and one shorter than three characters is padded with
+/// `-run`. A topic with neither gives an empty suggestion.
+///
+/// # Arguments
+///
+/// * `topic` - the topic typed so far.
+///
+/// # Returns
+///
+/// The suggested name, or `""` when the topic suggests none.
+#[must_use]
+pub fn suggest_research_name(topic: &str) -> String {
+    let words: Vec<String> = topic
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    let mut name = words.join("-");
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert_str(0, "r-");
+    }
+    if name.len() < 3 {
+        name.push_str("-run");
+    }
+    name.truncate(64);
+    name.trim_end_matches('-').to_string()
+}
+
+/// What the Create dialog shows beside its fields (R-36): the models a model
+/// option can be set to, and the value each option takes when left blank.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CreateContext {
+    /// The configured models, as `provider:model`, in the order the model
+    /// picker lists them.
+    pub models: Vec<String>,
+    /// The effective value of an option left blank, keyed by its flag, for the
+    /// options the configuration sets.
+    pub defaults: BTreeMap<&'static str, String>,
+}
+
+/// The effective blank-field values the research configuration sets (R-36).
+///
+/// # Arguments
+///
+/// * `research` - the `research` section of the loaded configuration.
+///
+/// # Returns
+///
+/// One entry per option whose default the configuration holds.
+#[must_use]
+pub fn create_defaults(
+    research: &codemason_config::config::ResearchConfig,
+) -> BTreeMap<&'static str, String> {
+    let mut out = BTreeMap::new();
+    out.insert("--max-concepts", research.max_concepts.to_string());
+    out.insert("--max-findings", research.max_findings.to_string());
+    out.insert("--max-queries", research.max_queries.to_string());
+    out.insert(
+        "--max-concurrent-research-units",
+        research
+            .supervisor
+            .max_concurrent_research_units
+            .to_string(),
+    );
+    let models = [
+        ("--research-model", &research.models.research_model),
+        ("--compression-model", &research.models.compression_model),
+        ("--final-report-model", &research.models.final_report_model),
+    ];
+    for (flag, model) in models {
+        if let Some(model) = model {
+            out.insert(flag, model.clone());
+        }
+    }
+    out
+}
+
 /// What the Research menu's Create dialog hands over: the two positionals and
 /// one value per [`CREATE_OPTIONS`] entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -704,9 +796,43 @@ impl ResearchCreate {
     /// command's refusal carries, or `None` when every value is usable.
     #[must_use]
     pub fn problem(&self) -> Option<String> {
+        self.problem_at().map(|(_, problem)| problem)
+    }
+
+    /// [`Self::problem`] with the option it is about, so a dialog can take the
+    /// reader to the field (R-37).
+    #[must_use]
+    pub fn problem_at(&self) -> Option<(&'static OptionSpec, String)> {
+        CREATE_OPTIONS.iter().find_map(|spec| {
+            spec.error(self.text(spec.flag))
+                .map(|problem| (spec, problem))
+        })
+    }
+
+    /// How a group's options stand (R-37): whether any holds a value the
+    /// command would refuse, and how many hold a value at all (a blank option
+    /// is its default, so a value is a change from it).
+    ///
+    /// # Arguments
+    ///
+    /// * `group` - the group's heading, one of [`GROUPS`].
+    /// * `skip` - flags not counted (the ones a dialog shows elsewhere).
+    ///
+    /// # Returns
+    ///
+    /// `(has_error, changed)`.
+    #[must_use]
+    pub fn group_status(&self, group: &str, skip: &[&str]) -> (bool, usize) {
         CREATE_OPTIONS
             .iter()
-            .find_map(|spec| spec.error(self.text(spec.flag)))
+            .filter(|spec| spec.group == group && !skip.contains(&spec.flag))
+            .fold((false, 0), |(error, changed), spec| {
+                let value = self.text(spec.flag);
+                (
+                    error || spec.error(value).is_some(),
+                    changed + usize::from(!value.trim().is_empty()),
+                )
+            })
     }
 
     /// The `/research create` command these values name.

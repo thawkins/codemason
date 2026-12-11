@@ -666,3 +666,40 @@ fn test_a_research_name_is_the_commands_own_rule() {
     assert!(!valid_research_name("rust async"), "no spaces");
     assert!(!valid_research_name(""), "not empty");
 }
+
+/// R-36: a name is suggested from the topic, and every suggestion from a
+/// topic with a letter or digit is a valid research name.
+#[test]
+fn test_research_menu_suggests_a_valid_name_from_the_topic() {
+    use codemason_app_core::app::research_menu::{suggest_research_name, valid_research_name};
+    assert_eq!(
+        suggest_research_name("Rust async: runtimes & executors"),
+        "rust-async-runtimes-executors"
+    );
+    assert_eq!(suggest_research_name("2025 trends"), "r-2025-trends");
+    assert_eq!(suggest_research_name("AI"), "ai-run");
+    assert_eq!(suggest_research_name("  -- "), "");
+    for topic in ["x", "9", "a b", &"word ".repeat(40), "C++ and Rust"] {
+        let name = suggest_research_name(topic);
+        assert!(valid_research_name(&name), "{topic:?} -> {name:?}");
+    }
+}
+
+/// R-37: a group reports an option the command would refuse, and how many of
+/// its options hold a value, leaving out the flags it is told to skip.
+#[test]
+fn test_research_menu_group_status_counts_errors_and_changes() {
+    use codemason_app_core::app::research_menu::{GROUP_RUN, PRIMARY_OPTIONS, ResearchCreate};
+    let mut create = ResearchCreate::default();
+    assert_eq!(create.group_status(GROUP_RUN, PRIMARY_OPTIONS), (false, 0));
+    *create.text_mut("--depth") = "deep".to_string();
+    assert_eq!(
+        create.group_status(GROUP_RUN, PRIMARY_OPTIONS),
+        (false, 0),
+        "a skipped flag is not counted"
+    );
+    *create.text_mut("--iterations") = "3x".to_string();
+    assert_eq!(create.group_status(GROUP_RUN, PRIMARY_OPTIONS), (true, 1));
+    let (spec, _) = create.problem_at().expect("a problem");
+    assert_eq!(spec.flag, "--iterations");
+}

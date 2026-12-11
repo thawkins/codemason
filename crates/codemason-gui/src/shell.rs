@@ -485,7 +485,9 @@ impl Shell {
                     let specs_root = self.app.cwd_path.join("specs");
                     dialogs::spec_implement::open(ctx, &specs_root);
                 }
-                Some(MenuAction::ResearchCreate) => dialogs::research_create::open(ctx),
+                Some(MenuAction::ResearchCreate) => {
+                    dialogs::research_create::open(ctx, self.app.research_create_context());
+                }
                 Some(MenuAction::ResearchList) => {
                     dialogs::research_list::open(ctx, &mut self.app);
                 }
@@ -908,7 +910,9 @@ impl Shell {
                 let specs_root = self.app.cwd_path.join("specs");
                 dialogs::spec_implement::open(ctx, &specs_root);
             }
-            MenuAction::ResearchCreate => dialogs::research_create::open(ctx),
+            MenuAction::ResearchCreate => {
+                dialogs::research_create::open(ctx, self.app.research_create_context());
+            }
             MenuAction::Command(UiCommand::Template) => {
                 // The template picker needs a name, so it asks for one.
                 dialogs::template::open(ctx, &self.app);
