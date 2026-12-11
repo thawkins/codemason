@@ -3971,18 +3971,46 @@ impl App {
     /// stops short of where the run is.
     fn refresh_research_progress_throttled(&mut self, name: &str) {
         let owner = self.session.session_id.clone();
-        let due = self
+        let mut due = true;
+        if let Some(p) = self
             .research_progress
-            .iter()
+            .iter_mut()
             .find(|p| p.name == name && p.session_id == owner)
-            .is_none_or(|p| {
-                !p.is_running()
-                    || p.last_refresh_log != Some(p.log_shape())
-                    || p.last_refresh
-                        .is_none_or(|at| at.elapsed() >= RESEARCH_REFRESH_INTERVAL)
-            });
+        {
+            due = !p.is_running()
+                || p.last_refresh_log != Some(p.log_shape())
+                || p.last_refresh
+                    .is_none_or(|at| at.elapsed() >= RESEARCH_REFRESH_INTERVAL);
+            // A held-back update is written by the next event or, if none
+            // comes in time, by housekeeping (`flush_research_progress`).
+            p.refresh_pending = !due;
+        }
         if due {
             self.refresh_research_progress_message(name);
+        }
+    }
+
+    /// Write every run's held-back progress update whose throttle interval
+    /// has passed (R-24).
+    ///
+    /// Called from housekeeping, so an update that arrived just after a
+    /// rewrite reaches the transcript even when the run's next event is
+    /// seconds away.
+    pub fn flush_research_progress(&mut self) {
+        let owner = self.session.session_id.clone();
+        let due: Vec<String> = self
+            .research_progress
+            .iter()
+            .filter(|p| {
+                p.refresh_pending
+                    && p.session_id == owner
+                    && p.last_refresh
+                        .is_none_or(|at| at.elapsed() >= RESEARCH_REFRESH_INTERVAL)
+            })
+            .map(|p| p.name.clone())
+            .collect();
+        for name in due {
+            self.refresh_research_progress_message(&name);
         }
     }
 
@@ -3999,6 +4027,7 @@ impl App {
             return;
         };
         tracker.last_refresh = Some(std::time::Instant::now());
+        tracker.refresh_pending = false;
         tracker.last_refresh_log = Some(tracker.log_shape());
         tracker.message_refreshes += 1;
         let cached_index = tracker.message_index;

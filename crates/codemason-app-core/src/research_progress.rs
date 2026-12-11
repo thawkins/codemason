@@ -116,6 +116,9 @@ pub struct ResearchProgress {
     pub message_refreshes: u64,
     /// When the run's message was last rewritten (R-24).
     pub last_refresh: Option<std::time::Instant>,
+    /// An update the throttle held back, which housekeeping writes once the
+    /// interval has passed if no later event does first (R-24).
+    pub refresh_pending: bool,
     /// The log's length and last step status when the message was last
     /// rewritten: a new or changed log line always refreshes, while an
     /// update that only moves a counter waits for the throttle (R-24).
@@ -185,6 +188,7 @@ impl ResearchProgress {
             spec_count: 0,
             message_refreshes: 0,
             last_refresh: None,
+            refresh_pending: false,
             last_refresh_log: None,
             message_index: None,
             pdf_count: 0,
