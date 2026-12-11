@@ -1305,6 +1305,8 @@ pub struct ResearchSession {
     /// (`research.models.*`, FR-013). When absent, every phase uses
     /// `analysis`.
     engine_factory: Option<AnalysisEngineFactory>,
+    /// Stops [`Self::run`] when cancelled (R-20).
+    cancel: Option<crate::cancel::RunCancel>,
 }
 
 /// Split a model reference into `(provider_id, model_id)`.
@@ -1397,7 +1399,19 @@ impl ResearchSession {
             concepts_engine: None,
             provider_registry: None,
             engine_factory: None,
+            cancel: None,
         }
+    }
+
+    /// Let `cancel` stop this session's runs (R-20).
+    ///
+    /// A cancelled run returns [`ResearchError::Cancelled`] and puts the item
+    /// back to the status it had before the run; sources already written stay
+    /// on disk.
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: crate::cancel::RunCancel) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 
     /// Record the model used for the analysis so it can be written into the
@@ -2243,6 +2257,54 @@ impl ResearchSession {
     /// 8. Assemble `RESEARCH.md` (T-020, T-021, T-022).
     /// 9. Persist + mark `Complete` (T-012, T-013).
     pub async fn run(
+        &self,
+        name_str: &str,
+        title: &str,
+        config: &SessionConfig,
+        observer: Arc<dyn SessionObserver>,
+    ) -> Result<RunOutcome> {
+        let Some(cancel) = self.cancel.clone() else {
+            return self.run_pipeline(name_str, title, config, observer).await;
+        };
+        if cancel.is_cancelled() {
+            return Err(ResearchError::Cancelled);
+        }
+        // The status to go back to: an `update` of a finished item stays
+        // finished, a new item returns to draft.
+        let prior_status = self
+            .manager
+            .show(name_str)
+            .await
+            .ok()
+            .map(|item| item.status);
+        tokio::select! {
+            outcome = self.run_pipeline(name_str, title, config, observer) => outcome,
+            () = cancel.cancelled() => {
+                self.restore_status_after_cancel(name_str, prior_status).await;
+                Err(ResearchError::Cancelled)
+            }
+        }
+    }
+
+    /// Put a cancelled run's item back to `prior` (draft when it had none).
+    async fn restore_status_after_cancel(
+        &self,
+        name: &str,
+        prior: Option<crate::status::ResearchStatus>,
+    ) {
+        let status = prior
+            .filter(|s| *s != crate::status::ResearchStatus::InProgress)
+            .unwrap_or(crate::status::ResearchStatus::Draft);
+        match self.manager.transition_status(name, status).await {
+            Ok(()) | Err(ResearchError::NotFound(..)) => {}
+            Err(e) => {
+                tracing::warn!(name, error = %e, "research: could not reset a cancelled run's status");
+            }
+        }
+    }
+
+    /// The pipeline behind [`Self::run`], without cancellation.
+    async fn run_pipeline(
         &self,
         name_str: &str,
         title: &str,

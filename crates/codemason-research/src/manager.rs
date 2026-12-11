@@ -109,6 +109,9 @@ pub enum ResearchError {
         /// The single clarifying question to present to the user.
         question: String,
     },
+    /// The run was stopped by its [`crate::cancel::RunCancel`] (R-20).
+    #[error("research run cancelled")]
+    Cancelled,
     /// A deck run could not select its two reports (FR-011, FR-012, FR-020).
     #[error("{0}")]
     DeckSelect(#[from] crate::deck::DeckSelectError),
