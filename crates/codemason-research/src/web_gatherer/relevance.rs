@@ -48,6 +48,12 @@ impl PreparedQuery {
         Self { lower, terms }
     }
 
+    /// The query's normalised terms: lowercased, deduplicated, with stopwords
+    /// and very short tokens removed.
+    pub fn terms(&self) -> impl Iterator<Item = &str> {
+        self.terms.iter().map(|(term, _)| term.as_str())
+    }
+
     /// Compute the relevance label for a candidate and whether it is retained.
     ///
     /// Equivalent to `compute_relevance_label` for the query this was built
@@ -219,7 +225,7 @@ fn morph_variants(term: &str) -> Vec<String> {
 ///
 /// This is intentionally exposed at module scope so benchmarks and unit tests
 /// can measure it in isolation (Milestone B-003).
-pub fn normalize_query_terms(query: &str) -> Vec<String> {
+pub(super) fn normalize_query_terms(query: &str) -> Vec<String> {
     let query_lc = query.to_lowercase();
     query_lc
         .split_whitespace()

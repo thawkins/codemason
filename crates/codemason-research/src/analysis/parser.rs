@@ -613,8 +613,8 @@ pub(super) fn excerpt_body(body: &str, topic: &str, max_chars: usize) -> String 
     if body.chars().count() <= max_chars {
         return body.to_string();
     }
-    let terms: Vec<String> = crate::web_gatherer::relevance::normalize_query_terms(topic)
-        .into_iter()
+    let terms: Vec<String> = crate::web_gatherer::PreparedQuery::new(topic)
+        .terms()
         .map(|t| t.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
         .filter(|t| t.chars().count() >= 3)
         .collect();

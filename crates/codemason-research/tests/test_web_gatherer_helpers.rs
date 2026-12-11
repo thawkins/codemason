@@ -346,3 +346,14 @@ fn prepared_query_handles_uppercase_url_without_changing_result() {
         ),
     );
 }
+
+#[test]
+fn prepared_query_terms_match_normalized_query_terms() {
+    let query = "The Rust async runtime and the scheduler";
+    let prepared = PreparedQuery::new(query);
+    let mut terms: Vec<&str> = prepared.terms().collect();
+    terms.sort_unstable();
+    let mut expected = normalize_query_terms(query);
+    expected.sort_unstable();
+    assert_eq!(terms, expected);
+}

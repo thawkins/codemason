@@ -59,7 +59,7 @@ const VAULT_FRESHNESS_DAYS: i64 = 7;
 
 mod classify;
 mod decomposer;
-pub(crate) mod relevance;
+mod relevance;
 mod title;
 
 pub use classify::{WebSourceKind, classify_web_source};
