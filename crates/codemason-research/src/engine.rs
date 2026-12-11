@@ -376,15 +376,30 @@ impl IterativeEngine {
                 issues: verification.issues.clone(),
             });
 
-            // Follow-up bridge queries from active gaps (FR-005).
-            let queries: Vec<String> = state
+            // Follow-up bridge queries from active gaps (FR-005). Each one is
+            // queued as a pending sub-question so the next iteration searches
+            // it (`run_iteration` only works on pending sub-questions), and
+            // the gap is marked resolved so it is not re-queued every pass.
+            // After the last allowed iteration nothing would research them,
+            // so they are reported but not queued.
+            let another_iteration = state.iteration_count < self.config.max_iterations;
+            let gaps: Vec<(String, String)> = state
                 .active_gaps()
                 .iter()
-                .map(|g| format!("{} evidence for {}", g.description, topic))
+                .map(|g| {
+                    let query = format!("{} evidence for {}", g.description, topic);
+                    (g.id.clone(), query)
+                })
                 .collect();
-            if !queries.is_empty() {
-                for q in &queries {
-                    state.add_follow_up_query(q.clone());
+            if !gaps.is_empty() {
+                let mut queries = Vec::with_capacity(gaps.len());
+                for (gap_id, query) in gaps {
+                    if another_iteration && !state.follow_up_queries.contains(&query) {
+                        state.add_follow_up_query(query.clone());
+                        state.add_sub_question(format!("follow-up-{gap_id}"), query.clone(), 1);
+                        state.resolve_gap(&gap_id);
+                    }
+                    queries.push(query);
                 }
                 observer.on_event(SessionEvent::FollowUpQueries { queries });
             }

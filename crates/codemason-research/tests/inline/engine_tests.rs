@@ -163,3 +163,31 @@ async fn engine_adds_gap_when_no_sources() {
             .any(|g| g.description.contains("No direct source"))
     );
 }
+
+/// R-05: a critic gap must turn into a follow-up sub-question that the next
+/// iteration actually researches. Before the fix the follow-up query was only
+/// recorded, so iteration 2 found no pending work and the loop stopped.
+#[tokio::test]
+async fn engine_researches_follow_up_queries_in_next_iteration() {
+    let engine = engine_with_fake(vec![]);
+    let state = engine
+        .run("obscure topic", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+
+    let follow_ups: Vec<&crate::state::SubQuestion> = state
+        .plan
+        .sub_questions
+        .iter()
+        .filter(|sq| state.follow_up_queries.contains(&sq.question))
+        .collect();
+    assert!(
+        !follow_ups.is_empty(),
+        "follow-up queries must become sub-questions"
+    );
+    assert!(
+        follow_ups.iter().all(|sq| !sq.status.is_pending()),
+        "the second iteration must research every follow-up sub-question"
+    );
+    assert_eq!(state.iteration_count, 2);
+}
