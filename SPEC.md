@@ -3579,7 +3579,8 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | POST | `/research` | Create + run a research gathering session (returns `202 Accepted` with `Location` header) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
 | DELETE | `/research/{name}` | Delete a research item (requires `?confirm=delete-{name}`) |
-| GET | `/research/{name}/events` | SSE stream of live research events for a background run |
+| GET | `/research/{name}/events` | SSE stream of a research run's events, replayed from the start (or after `Last-Event-ID`) and ended by `done` or `failed` |
+| POST | `/research/{name}/cancel` | Stop a research run in progress (`202`; `404` when none is live) |
 
 #### 7.2.1 OpenAPI Contract and Typed Client (spec `openhands` FR-007)
 
@@ -4538,7 +4539,8 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research create <name> --from-url <URL>` | Fetch the URL, use it as the research subject and capture it as the primary source |
 | `/research create <name> --from-file <PATH>` | Extract a local document and use it as the research subject |
 | `/research create ... --use-low-relevance` | Retain low-relevance web sources |
-| `/research continue <name> [message]` | Add the follow-up to the item's plan and re-run the session on it |
+| `/research continue <name> [message]` | Add the follow-up to the item's plan and re-run the session on it; a run stopped after gathering resumes from `checkpoint.json` without fetching (`resume` is the same command) |
+| `/research cancel <name>` | Stop a run in progress; the card ends as cancelled and the item gets its earlier status back (also the card's Stop button and the ribbon's Research > Stop) |
 | `/research update <name>` | Replay the recorded invocation for a run and write a new dated report (`RESEARCH-<run date>.md`); the earlier run's report is kept |
 | `/research list` | List research items (read-only: does not rewrite the index) |
 | `/research reindex` | Rebuild `research/INDEX.md` and `research/.index.json` from every item on disk, after items were moved or removed by hand; other commands update only the changed item's entry |
@@ -4684,10 +4686,18 @@ The research system is exposed via REST endpoints (all auth-protected):
   `model`, `mode`, `summarization_model`, `evaluate`, `brief`).
 - `DELETE /research/{name}?confirm=delete-{name}` — delete a research item
   (requires confirmation token).
-- `GET /research/{name}/events` — SSE stream of live research events. When no
-  active run exists but the item is on disk, returns a JSON status blob. Each
-  SSE event is a JSON object `{"kind": "...", "payload": {...}}` with event
-  type `research`.
+- `GET /research/{name}/events` — SSE stream of a run's events (R-22). Each
+  session event is a JSON object `{"kind": "...", "payload": {...}}` with event
+  type `research` and an `id`. A client that connects late first receives the
+  run's last 1024 events; a reconnect sending `Last-Event-ID` receives only
+  those after it. A subscriber too slow for the live channel receives
+  `event: lagged` with `{"missed": n}`. The stream ends with `event: done`
+  (`{"name", "outcome": "complete" | "cancelled"}`) or `event: failed`
+  (`{"name", "error"}`). When no run is live but the item is on disk, the
+  stream holds one `done` event carrying the item's status.
+- `POST /research/{name}/cancel` — stop the live run (R-20). Returns `202`, or
+  `404` when no run of that name is in progress. The run returns its item to
+  the status it had and ends its stream with `done` / `cancelled`.
 
 The `POST /research` request body mirrors `ResearchRunRequest`:
 `name`, `topic`, `title`, `from_urls`, `from_files`, `sources_dir`,

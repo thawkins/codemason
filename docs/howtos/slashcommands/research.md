@@ -7,8 +7,8 @@
 `/research` drives the structured research pipeline: web search plus local file
 cross-referencing, synthesis, and a self-contained dated report output
 (`RESEARCH-<YYYY-MM-DD>.md`, with the legacy undated `RESEARCH.md` still read).
-Projects are named, persisted, and can be listed, resumed, clustered, exported,
-and imported. Create accepts a rich flag set covering depth, tier, mode, per-stage
+Projects are named, persisted, and can be listed, stopped, continued and
+clustered. Create accepts a rich flag set covering depth, tier, mode, per-stage
 models, concurrency, timeouts, and source limits. The GUI runs the pipeline on
 a background task while the status bar shows `[wait] research: <name>...`.
 
@@ -23,13 +23,11 @@ a background task while the status bar shows `[wait] research: <name>...`.
 /research search <query> [--json]
 /research delete <name> [--yes]
 /research archive <name>
-/research resume <name>
+/research cancel <name>
 /research continue <name> [--message <text>]
 /research update <name>
 /research cluster <name> [--force]
 /research deck <name> [--from <date>] [--to <date>] [--elements <list>] [--include-old] [--out <path>] [--force]
-/research export <name> [--output <path>]
-/research import <path> [--name <name>]
 /research config
 ```
 
@@ -59,13 +57,11 @@ step reports as a `title` `RunStep` event.
 | `search <query> [--json]` | Searches stored research content. |
 | `delete <name> [--yes]` | Deletes a project; `--yes` skips confirmation. |
 | `archive <name>` | Moves a project to the archive. |
-| `resume <name>` | Resumes an interrupted or archived project. |
-| `continue <name> [--message <text>]` | Continues an existing project with an optional steering message. |
+| `cancel <name>` | Stops a run in progress. Its card ends as cancelled, and the project gets its earlier status back. The card's Stop button and the ribbon's Research > Stop do the same. |
+| `continue <name> [--message <text>]` | Continues an existing project with an optional steering message. A run stopped after gathering resumes from its checkpoint without fetching again. `resume` is another name for it. |
 | `update <name>` | Refreshes an existing project's findings. |
 | `cluster <name> [--force]` | Runs research clustering on the project; `--force` re-runs over existing clusters. |
 | `deck <name> [flags]` | Writes a Markdown diff deck comparing two of the item's dated reports (default: the two newest) to `DECK-<YYYY-MM-DD>.md` in the item directory. See the deck flag table below and [research.md](../research.md#412-research-deck-name---the-diff-deck) for the workflow. |
-| `export <name> [--output <path>]` | Exports the project bundle to a path. |
-| `import <path> [--name <name>]` | Imports a project bundle, optionally renaming it. |
 | `config` | Shows the resolved research configuration. |
 | `help` | Prints the subcommand table. |
 
@@ -190,8 +186,8 @@ Continues a project with steering guidance.
   the report path, source counts, and synthesis highlights.
 - `list` renders a project table; `--json` variants emit machine-readable
   output for scripting.
-- Failures print the failing stage with a corrective message; the project
-  remains resumable via `/research resume`.
+- Failures print the failing stage with a corrective message. A project whose
+  run stopped after gathering can be resumed with `/research continue`.
 
 ## Related
 

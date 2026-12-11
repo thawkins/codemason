@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Fixed: `/research continue` no longer fails with "not found" on items
+  created by a run (they have no `state.json`).
 - Fixed: research config keys `research.models.*` and
   `research.supervisor.max_concurrent_research_units` were dropped when config
   files were merged; they now apply.
@@ -41,9 +43,27 @@
 
 - Added: `/research reindex` and `cdmn research reindex` rebuild
   `research/INDEX.md` and `research/.index.json` from disk.
+- Added: a research run can be stopped. Use `/research cancel <name>`, the Stop
+  button on the run's card, the ribbon's Research > Stop,
+  `POST /research/{name}/cancel` or Ctrl-C in the CLI. A stopped run ends as
+  cancelled rather than failed, and its item gets its earlier status back.
+  Sources already gathered are kept.
+- Added: a run saves its gathered sources to `research/<name>/checkpoint.json`
+  after the gather phase. `/research continue` (or `resume`) on a run stopped
+  after that point starts at analysis without fetching again. A finished run
+  removes its checkpoint.
 
 ### Changed
 
+- Changed: `GET /research/{name}/events` replays a run's events to a client
+  that connects late. Every event has an id, and `Last-Event-ID` resumes after
+  it. A lag is sent as `event: lagged` with `{"missed": n}`. The stream always
+  ends with `event: done` or `event: failed`; an item with no live run gets a
+  stream holding one `done` event.
+- Changed: `/research resume` is another name for `continue`. The `export` and
+  `import` stubs are removed until they are implemented.
+- Changed: a long session keeps at most 16 finished research progress
+  trackers; an older run's card is drawn from its saved log.
 - Changed: research runs are faster. Concept extraction runs alongside
   synthesis, and pages are summarised inside their own fetch. Deck paragraphs
   are written four at a time, and a page's head is fetched only when its date
