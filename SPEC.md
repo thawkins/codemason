@@ -4559,8 +4559,19 @@ in-memory strings; the implementation contains no `unsafe` code and no
 ### 11.5.1 The Create research dialog and the run's progress card
 
 The ribbon's **Research** tab (the last before **Help**) carries **Create**, a
-Material dialog over the `/research create` options: Name and Topic, then one
-tab per option group - Run, Sources, Models, Limits, Options - holding a field
+Material dialog over the `/research create` options. It opens on a multi-line
+Topic; the Name follows the topic (`suggest_research_name`) until the reader
+types one. The first screen holds the four primary options
+(`research_menu::PRIMARY_OPTIONS`: Depth, Tier, Mode, Format), whose hints state
+each value's effect; every other option sits under an **Advanced** disclosure,
+one tab per option group - Run, Sources, Models, Limits, Options. Each tab's
+badge says when one of its fields is wrong or how many hold a value
+(`ResearchCreate::group_status`); the error line names the first bad field and a
+click opens its tab and focuses it (`ResearchCreate::problem_at`). Model options
+are dropdowns over the configured `provider:model` names, and a blank field shows
+the configured default as placeholder text while focused
+(`App::research_create_context`). Only Ctrl+Enter or Start research starts a run;
+Enter in a field does not. The dialog holds a field
 for every flag the command takes, built over the command's own option list
 rather than a copy of it, so a value the command would refuse is marked where it
 was typed and Start research waits for a valid name and every field to be
@@ -4617,6 +4628,45 @@ live run's name would also catch that run's own progress. A `codemason.json`
 load warning is a line on the run's card. A deck card renders these lines after
 its stages (`DeckTracker::notes`); `ResearchProgress::note` adds one to either
 kind of card.
+
+While a run works the card also shows a progress line under its headline -
+`phase 2/7 - 12/20 queries - 3m12s` (`research_widget::progress_line`, from
+`ResearchProgress::queries_total`/`queries_done` and the run's start) - and its
+phase rail. A finished card offers its next steps (`research_widget::CardAction`):
+Open report, Build deck and Open folder; a failed card states its error in a
+Material error banner (`material::feedback::error_banner`) with Retry, which
+replays the card's recorded `/research` command (`App::research_run_from_card`),
+and Copy error. The status bar shows an assist chip `Research: <phase>[ m:ss] -
+N running` while any run is live in any session (`status_bar::research_chip`);
+a click focuses the session that owns the newest run and scrolls its transcript
+to that run's card (`messages::scroll_to_research`).
+
+The **List** dialog lists every item, archived and unreadable ones included,
+with live runs merged in as `running` rows (`research_menu::with_live_runs`).
+Archived rows show behind a **Show archived** chip. A search field filters the
+rows and the column headings sort them (`research_menu::search_and_sort`); each
+title carries its topic as supporting text. A row's primary action is View; its
+menu holds View deck, Open folder, Copy path, Update, Archive or Unarchive, and
+Delete (`ResearchManage`). Update and Delete ask first, and Update's
+confirmation shows the recorded command it will replay.
+
+The **report viewer** (`dialogs::research_view`) shows, above the report, the
+item's status, source count and update time (`research_menu::research_view_meta`;
+the count is the frontmatter's `sources: N`) and an actions row: Open folder,
+Copy path, Open deck (the newest `DECK-*.md`) or Build deck, and Update, which
+states the command and asks first. A deck opened in the viewer has no item
+frontmatter and shows only the folder actions. An outline of the report's H1/H2
+headings sits beside the body; a click scrolls the body to that section, whose
+top is exact because each section is measured once drawn. Ctrl+F opens a find
+bar (`ResearchViewState::find`, set by app-core, which owns the viewer's keys):
+typing or Enter moves to the next section holding the text, and Esc closes the
+bar before the viewer. Token use is not shown: a run totals it (R-16) but the
+item does not record it.
+
+From the CLI, `cdmn research create`, `continue` and `update` print a readable
+line per phase on stderr (`codemason_research::render_session_event_human`);
+`--json` streams every event as a `codemason-research: {json}` line on stdout
+instead (`render_session_event_cli`).
 
 The web phase's per-engine counts (considered, captured, excluded, one column
 per exclusion reason and per fetch-failure cause, and a totals row) are a

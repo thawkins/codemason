@@ -57,6 +57,7 @@ step reports as a `title` `RunStep` event.
 | `search <query> [--json]` | Searches stored research content. |
 | `delete <name> [--yes]` | Deletes a project; `--yes` skips confirmation. |
 | `archive <name>` | Moves a project to the archive. |
+| `unarchive <name>` | Returns an archived project to the list. |
 | `cancel <name>` | Stops a run in progress. Its card ends as cancelled, and the project gets its earlier status back. The card's Stop button and the ribbon's Research > Stop do the same. |
 | `continue <name> [--message <text>]` | Continues an existing project with an optional steering message. A run stopped after gathering resumes from its checkpoint without fetching again. `resume` is another name for it. |
 | `update <name>` | Refreshes an existing project's findings. |
@@ -179,8 +180,14 @@ Continues a project with steering guidance.
 
 ## Output
 
-- While running, the status bar shows `[wait] research: <name>...` and the
-  pipeline streams progress lines into the message window.
+- While running, the run's card in the transcript shows a progress line
+  (`phase 2/7 - 12/20 queries - 3m12s`) and its phase rail, and the status bar
+  shows `Research: <phase> - N running`; a click on that chip goes to the card.
+- A finished card offers Open report, Build deck and Open folder; a failed card
+  states the error with Retry and Copy error.
+- From the CLI, `cdmn research create`, `continue` and `update` print a line per
+  phase on stderr. Add `--json` to stream every event as a
+  `codemason-research: {json}` line on stdout instead.
 - On completion the project's `RESEARCH-<YYYY-MM-DD>.md` report is written and a
   summary block lists
   the report path, source counts, and synthesis highlights.

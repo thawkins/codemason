@@ -41,6 +41,25 @@
 
 ### Added
 
+- Added: a running research card shows a progress line
+  (`phase 2/7 - 12/20 queries - 3m12s`) and its phase rail while it works.
+- Added: a finished research card offers its next steps: Open report, Build
+  deck and Open folder; a failed card states the error with Retry and Copy
+  error.
+- Added: `/research unarchive <name>` and `cdmn research unarchive <name>`
+  return an archived item to the list.
+- Added: the Research List shows archived items (behind a Show archived chip),
+  unreadable items and running runs. Each row has View plus a menu with View
+  deck, Open folder, Copy path, Update, Archive or Unarchive, and Delete;
+  Update and Delete ask first, and Update shows the command it will run. A
+  search field filters the rows, the column headings sort them, and each
+  title has its topic under it.
+- Added: the status bar shows `Research: <phase> - N running` while any run is
+  live, in any session; a click opens the run's session and scrolls to its
+  card. It replaces the `web:m:ss` item.
+- Added: the research report viewer shows the item's status, source count and
+  update time; Open folder, Copy path, Open or Build deck, and Update (which
+  asks first); an outline of the report's headings; and Ctrl+F find.
 - Added: `/research reindex` and `cdmn research reindex` rebuild
   `research/INDEX.md` and `research/.index.json` from disk.
 - Added: a research run can be stopped. Use `/research cancel <name>`, the Stop
@@ -55,6 +74,17 @@
 
 ### Changed
 
+- Changed: the Create research dialog opens on the topic, suggests the name
+  from it, and shows Depth, Tier, Mode and Format with hints that say what
+  each value does; the other options are under Advanced. Model options are
+  dropdowns over the configured models, a blank field shows its default, each
+  Advanced tab says when it has an error or how many fields it changes, and
+  clicking the error opens its field. Only Ctrl+Enter or Start starts a run;
+  Enter no longer does.
+- Changed: `cdmn research create`, `continue` and `update` print a readable
+  line per phase on stderr instead of a `codemason-research: {json}` line per
+  event on stdout. Add `--json` to get the event stream on stdout; scripts that
+  read it must now pass `--json`.
 - Changed: research progress no longer slows the window on large runs. A
   run's message is rewritten at most every 250 ms while only its counters
   move, and local-file and spec captures are counted on one totals line
