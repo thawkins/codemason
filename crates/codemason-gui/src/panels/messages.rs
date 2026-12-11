@@ -2425,6 +2425,90 @@ pub fn markdown_document(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &
     markdown_ui(ui, cache, text, root);
 }
 
+/// A document made ready to draw once, rather than on every frame (R-25).
+///
+/// [`markdown_document`] scans the text for a table and copies it to turn bare
+/// URLs into links each time it draws; for a long report repainted many times
+/// a second that is the bulk of the frame. The viewer prepares the report once
+/// and draws it section by section, so only the sections in view are laid out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreparedDocument {
+    /// The document's top-level sections, bare URLs already linked; each
+    /// starts at a `#` or `##` heading, except a preamble before the first.
+    pub sections: Vec<String>,
+    /// Whether the document has a table, whose border is drawn wider.
+    pub has_table: bool,
+}
+
+/// How many documents [`prepare_document`] has prepared in this process,
+/// for tests that check a viewer prepares its report once.
+static DOCUMENT_PREPARATIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// The number of documents prepared so far (see [`prepare_document`]).
+#[doc(hidden)]
+#[must_use]
+pub fn document_preparations() -> usize {
+    DOCUMENT_PREPARATIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Prepare `text` for drawing with [`markdown_section`]: link its bare URLs,
+/// note whether it has a table, and split it at its top-level headings.
+///
+/// A heading inside a fenced code block does not start a section.
+#[must_use]
+pub fn prepare_document(text: &str) -> PreparedDocument {
+    DOCUMENT_PREPARATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let linked = autolink_bare_urls(text);
+    let mut sections: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut in_fence = false;
+    for line in linked.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+        }
+        let top_heading = !in_fence && (line.starts_with("# ") || line.starts_with("## "));
+        if top_heading && !current.trim().is_empty() {
+            sections.push(std::mem::take(&mut current));
+        }
+        current.push_str(line);
+    }
+    if !current.trim().is_empty() {
+        sections.push(current);
+    }
+    PreparedDocument {
+        sections,
+        has_table: has_table(text),
+    }
+}
+
+/// Draw one section of a [`PreparedDocument`], as [`markdown_document`]
+/// draws a whole document.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `cache` - the renderer's cache; a caller keeps it between frames.
+/// * `section` - the section's markdown, its bare URLs already linked.
+/// * `has_table` - whether the document has a table (its border is widened).
+/// * `root` - the folder a relative path in it is read from.
+pub fn markdown_section(
+    ui: &mut egui::Ui,
+    cache: &mut CommonMarkCache,
+    section: &str,
+    has_table: bool,
+    root: &Path,
+) {
+    if has_table {
+        let border = &mut ui.visuals_mut().widgets.noninteractive.bg_stroke;
+        border.width *= TABLE_BORDER_SCALE;
+    }
+    CommonMarkViewer::new()
+        .default_implicit_uri_scheme(crate::image_load::file_uri_dir(root))
+        .show(ui, cache, section);
+}
+
 /// Where an image in a reply is read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyImageSource {

@@ -1088,3 +1088,41 @@ fn test_research_view_keys_page_the_report_and_keep_one_position() {
         .scroll_offset;
     assert!(back > paged, "PgUp came back: {back} vs {paged}");
 }
+
+/// R-25: the viewer prepares its report once, not on every frame, and lays
+/// out only the sections near the view.
+#[test]
+fn test_research_view_prepares_the_report_once() {
+    let scratch = Scratch::new("view-once");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    let markdown: String = (1..=60)
+        .map(|n| format!("## Section {n}\n\nSee https://example.com/{n} for more.\n\n"))
+        .collect();
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::OpenResearchView {
+                name: "topic-a".to_string(),
+                path: scratch.dir.dir().join("RESEARCH.md"),
+                markdown,
+            }),
+    );
+    let before = codemason_gui::panels::messages::document_preparations();
+    for _ in 0..10 {
+        harness.run();
+    }
+    assert_eq!(
+        codemason_gui::panels::messages::document_preparations() - before,
+        1,
+        "ten frames prepare the report once"
+    );
+    assert!(
+        harness.query_by_label("Section 1").is_some(),
+        "the first section is drawn"
+    );
+    assert!(
+        harness.query_by_label("Section 60").is_none(),
+        "a section far below the view is not laid out"
+    );
+}

@@ -42,6 +42,7 @@ use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
 use crate::material::dialog::dialog_headline_close;
 use crate::metrics::{space, text_size};
 use crate::palette::palette_for;
+use crate::panels::messages::{PreparedDocument, markdown_section, prepare_document};
 
 /// The dialog's headline, prefixed to the item's name: `Research report:
 /// rust-async`.
@@ -77,6 +78,53 @@ struct Viewer {
     /// had. app-core's offset differing from this next frame means a key moved
     /// the report, which is the only thing that moves it from the outside.
     pushed: Option<(u16, u16)>,
+    /// The open report, prepared once (R-25), and the report it was prepared
+    /// from: its path and length, since app-core replaces the text when it
+    /// opens another report or reloads this one.
+    prepared: Option<((std::path::PathBuf, usize), PreparedDocument)>,
+    /// Each section's height when last drawn, so a section out of view is
+    /// skipped and only its space is kept (R-25).
+    heights: Vec<Option<f32>>,
+}
+
+/// How far beyond the visible part of the report sections are still drawn,
+/// so a short scroll does not show a section before it is laid out.
+const DRAW_MARGIN: f32 = 400.0;
+
+/// Draw `prepared` into the scroll area's `viewport`, laying out only the
+/// sections in or near it and keeping the measured space of the rest.
+fn draw_sections(
+    ui: &mut egui::Ui,
+    cache: &mut CommonMarkCache,
+    prepared: &PreparedDocument,
+    heights: &mut Vec<Option<f32>>,
+    viewport: egui::Rect,
+    root: &std::path::Path,
+) {
+    heights.resize(prepared.sections.len(), None);
+    let visible = viewport.expand2(egui::vec2(0.0, DRAW_MARGIN));
+    let width = ui.available_width();
+    let mut top = 0.0;
+    for (section, height) in prepared.sections.iter().zip(heights.iter_mut()) {
+        match *height {
+            Some(h) if top + h < visible.min.y || top > visible.max.y => {
+                ui.allocate_space(egui::vec2(width, h));
+                top += h;
+            }
+            _ => {
+                let drawn = ui
+                    .scope(|ui| {
+                        markdown_section(ui, cache, section, prepared.has_table, root);
+                    })
+                    .response
+                    .rect
+                    .height()
+                    + ui.spacing().item_spacing.y;
+                *height = Some(drawn);
+                top += drawn;
+            }
+        }
+    }
 }
 
 /// The viewer's state, kept in egui memory between frames.
@@ -168,19 +216,27 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     let from_top = (room - f32::from(offset_lines)).max(0.0) * row;
                     area = area.vertical_scroll_offset(from_top);
                 }
-                let output = area.show(ui, |ui| {
+                let output = area.show_viewport(ui, |ui, viewport| {
                     let Some(view) = app.research_view.as_ref() else {
                         return;
                     };
                     if view.markdown.trim().is_empty() {
                         material_hint(ui, &palette, NO_REPORT_BODY);
-                    } else {
-                        crate::panels::messages::markdown_document(
-                            ui,
-                            &mut state.cache,
-                            &view.markdown,
-                            &view.base_dir,
-                        );
+                        return;
+                    }
+                    let key = (view.path.clone(), view.markdown.len());
+                    let Viewer {
+                        cache,
+                        prepared,
+                        heights,
+                        ..
+                    } = &mut *state;
+                    if prepared.as_ref().is_none_or(|(k, _)| *k != key) {
+                        *prepared = Some((key, prepare_document(&view.markdown)));
+                        heights.clear();
+                    }
+                    if let Some((_, document)) = prepared.as_ref() {
+                        draw_sections(ui, cache, document, heights, viewport, &view.base_dir);
                     }
                 });
                 settled = Some((output, row));
