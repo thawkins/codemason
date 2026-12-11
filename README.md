@@ -427,14 +427,18 @@ per-project state lives in `.codemason/`. Start with
   Models, Limits, Options - holding a field for every flag the command takes,
   over the option list itself rather than a copy of it, so a value the command
   would refuse is marked where it was typed and Start research waits for a
-  valid research name and every field on every tab to be usable; a blank field
-  is the option left out, so the run's configured default applies exactly as
-  it does to a typed command) and **List** (this project's research items as a
-  large Material dialog: a scrollable table of every item's name, title,
-  status and the day it was last written, with an **Update** and a **View**
-  button against each row - Update runs `/research update <name>`, replaying
-  the invocation the item recorded and rewriting its report, and View runs
-  `/research open <name>`, showing that item's `RESEARCH.md` in a markdown
+  valid research name and every field on every tab to be usable; the four
+  options with a closed set of values (Depth, Tier, Mode, Format) are dropdowns
+  over exactly those values, with **Default** - the option left out - leading
+  the menu and preselected, so the field says "the configured value" until one
+  is picked and picking **Default** again takes a pick back; any other blank
+  field is the option left out too, so the run's configured default applies
+  exactly as it does to a typed command) and **List** (this project's research
+  items as a large Material dialog: a scrollable table of every item's name,
+  title, status and the day it was last written, with an **Update** and a
+  **View** button against each row - Update runs `/research update <name>`,
+  replaying the invocation the item recorded and rewriting its report, and View
+  runs `/research open <name>`, showing that item's `RESEARCH.md` in a markdown
   viewer with the transcript's own renderer, which pages with
   PageUp/PageDown, moves a line at a time with the arrows and jumps to either
   end with Ctrl+PageUp/PageDown, its position shared with the wheel and the
