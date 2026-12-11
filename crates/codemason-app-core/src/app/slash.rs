@@ -1216,6 +1216,7 @@ impl App {
                     "delete".to_string(),
                     "archive".to_string(),
                     "update".to_string(),
+                    "cancel".to_string(),
                     "cluster".to_string(),
                     "--mode".to_string(),
                     "--summarization-model".to_string(),

@@ -1334,6 +1334,12 @@ pub async fn handle_research_command_with_model(
             let research = &startup_config.research;
             cliprintln!("{}", serde_json::to_string_pretty(&research)?);
         }
+        ResearchCliCommand::Cancel { name } => {
+            cliprintln!(
+                "codemason-research: cancel '{name}' stops a run in the app; \
+                 press Ctrl-C to stop a CLI run."
+            );
+        }
         ResearchCliCommand::Reindex => {
             manager.refresh_index().await?;
             cliprintln!("Rebuilt research/INDEX.md and research/.index.json from disk.");

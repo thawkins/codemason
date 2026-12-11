@@ -281,6 +281,11 @@ pub enum ResearchCliCommand {
     },
     /// `codemason research config` - show effective research defaults.
     Config,
+    /// `/research cancel <name>` - stop a run in progress (R-20).
+    Cancel {
+        /// URL-safe research item name.
+        name: String,
+    },
     /// `codemason research reindex` - rebuild `INDEX.md` and `.index.json`
     /// from every item on disk (after items were moved or removed by hand).
     Reindex,
@@ -352,6 +357,9 @@ impl ResearchCliCommand {
             "import" => Self::parse_import(&args[1..]),
             "config" => Self::Config,
             "reindex" => Self::Reindex,
+            "cancel" => Self::Cancel {
+                name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
+            },
             "help" | "--help" | "-h" => Self::Help,
             other => Self::Unknown(other.to_string()),
         };
@@ -367,6 +375,7 @@ impl ResearchCliCommand {
             | Self::Open { name }
             | Self::Delete { name, .. }
             | Self::Archive { name }
+            | Self::Cancel { name }
             | Self::Resume { name }
             | Self::Continue { name, .. }
             | Self::Update { name }
@@ -402,6 +411,7 @@ impl ResearchCliCommand {
             Self::Import { .. } => "import",
             Self::Config => "config",
             Self::Reindex => "reindex",
+            Self::Cancel { .. } => "cancel",
             Self::Help => "help",
             Self::Invalid(_) | Self::Unknown(_) => "research",
         }
@@ -1009,6 +1019,7 @@ impl ResearchCliCommand {
   archive <name>                   Archive a research item
   continue <name> [--message ...]  Continue a run with a follow-up
   update <name>                    Replay the recorded invocation for a run
+  cancel <name>                    Stop a run in progress
   cluster <name> [--force]         Extract concept clusters for a run
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings

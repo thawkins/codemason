@@ -1820,6 +1820,13 @@ impl App {
             // A finalize-phase error is the terminal failure report a
             // `/research` spawn publishes when its run fails, so end
             // the run rather than leaving it "running".
+            // A finalize-phase skip closes a cancelled run (R-20): it ends
+            // the run as an error does, without a failure.
+            if decoded.phase == crate::research_progress::SessionPhase::Finalize
+                && decoded.status == crate::research_progress::StepStatus::Skipped
+            {
+                progress.fail();
+            }
             if decoded.phase == crate::research_progress::SessionPhase::Finalize
                 && decoded.status == crate::research_progress::StepStatus::Error
             {

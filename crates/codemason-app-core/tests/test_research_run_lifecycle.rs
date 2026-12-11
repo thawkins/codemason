@@ -416,3 +416,48 @@ async fn test_refusal_does_not_touch_another_sessions_run() {
         "session A's log must not be copied here: {texts:?}"
     );
 }
+
+/// R-20: `/research cancel` stops the named live run through its handle, and
+/// says so when no run of that name is in progress.
+#[tokio::test]
+async fn test_research_cancel_command_stops_the_named_run() {
+    let mut app = app_with_session();
+    let cancel = codemason_research::RunCancel::new();
+    app.research_cancels
+        .lock()
+        .expect("lock")
+        .insert("item".to_string(), cancel.clone());
+
+    app.execute_slash_command("/research cancel item").await;
+    assert!(cancel.is_cancelled(), "the run's handle was cancelled");
+
+    app.execute_slash_command("/research cancel other").await;
+    let texts = assistant_texts(&app).join("\n");
+    assert!(
+        texts.contains("No research run for `other` is in progress"),
+        "{texts}"
+    );
+}
+
+/// R-20: a cancelled run's card is closed without a failure.
+#[tokio::test]
+async fn test_cancelled_run_ends_its_tracker_without_failing() {
+    let mut app = app_with_session();
+    app.begin_research_progress(ResearchProgress::new("item", "topic"));
+    cluster_report(
+        &mut app,
+        SessionPhase::Finalize,
+        "skipped",
+        "item cancelled; sources gathered so far are kept",
+    )
+    .await;
+
+    let tracker = item_tracker(&app);
+    assert!(tracker.done, "a cancelled run is no longer running");
+    let card = assistant_texts(&app).join("\n");
+    assert!(card.contains("item cancelled"), "{card}");
+    assert!(
+        !card.contains("failed"),
+        "a cancel is not a failure: {card}"
+    );
+}
