@@ -10,6 +10,12 @@
 //! both first turn the dialog into a confirmation - Update's shows the command
 //! it will replay - and run only on its confirm button.
 //!
+//! A search field keeps the rows whose name, title, topic or status contains
+//! its text, and each column heading sorts by that column, again to reverse
+//! (R-35). The topic is drawn under the title as supporting text. (R-41's
+//! `material::table` does not exist yet, so the headings are this dialog's own
+//! clickable labels; they move to that component when it lands.)
+//!
 //! Archived items are hidden until the **Show archived** chip is on. A run
 //! going now is listed as `running` (merged from app-core's trackers when the
 //! dialog draws, so it appears without a re-scan), and a folder whose report
@@ -56,7 +62,8 @@
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_menu::{
-    ResearchManage, ResearchRow, STATUS_RUNNING, STATUS_UNREADABLE, with_live_runs,
+    ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, search_and_sort,
+    with_live_runs,
 };
 use egui::Id;
 
@@ -68,6 +75,7 @@ use crate::material::chip::{ChipKind, chip};
 use crate::material::feedback::linear_progress;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::menu::{menu_frame, menu_item};
+use crate::material::text_field::outlined_text_field;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
 
@@ -102,6 +110,12 @@ pub const DELETE_LABEL: &str = "Delete";
 /// The chip that shows archived items too (R-32).
 pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
 
+/// Label of the List's search field (R-35).
+pub const SEARCH_LABEL: &str = "Search research items";
+
+/// Accessible name prefix of a sortable column heading (R-35).
+pub const SORT_BY_LABEL: &str = "Sort by";
+
 /// The confirmation's button that runs the confirmed action.
 pub const CONFIRM_LABEL: &str = "Confirm";
 
@@ -125,6 +139,9 @@ pub const READING: &str = "Reading this project's research items...";
 /// The table's column headings, in drawing order. The last column holds the
 /// row's two buttons and has no heading of its own.
 pub const COLUMNS: [&str; 4] = ["Name", "Title", "Status", "Updated"];
+
+/// Width of the search field, in points.
+const SEARCH_WIDTH: f32 = 320.0;
 
 /// Width of the dialog, in points.
 const WIDTH: f32 = 980.0;
@@ -195,6 +212,19 @@ struct Pending {
 fn pending_id() -> Id {
     Id::unique("codemason_research_list_pending")
 }
+
+/// The egui memory slot of the search field's text (R-35).
+fn query_id() -> Id {
+    Id::unique("codemason_research_list_query")
+}
+
+/// The egui memory slot of the sort column and direction (R-35).
+fn sort_id() -> Id {
+    Id::unique("codemason_research_list_sort")
+}
+
+/// The sort the List opens with: newest first.
+const DEFAULT_SORT: (ResearchSort, bool) = (ResearchSort::Updated, false);
 
 /// The egui memory slot of the Show archived chip.
 fn archived_id() -> Id {
@@ -309,23 +339,36 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                 .map(|run| (run.name.as_str(), run.topic.as_str()));
             let mut rows = with_live_runs(rows, live);
             let show_archived = ctx.data(|d| d.get_temp::<bool>(archived_id()).unwrap_or(false));
-            if chip(
-                ui,
-                &palette,
-                ChipKind::Filter {
-                    selected: show_archived,
-                },
-                None,
-                SHOW_ARCHIVED_LABEL,
-            )
-            .clicked()
-            {
-                ctx.data_mut(|d| d.insert_temp(archived_id(), !show_archived));
-            }
+            let mut query = ctx.data(|d| d.get_temp::<String>(query_id()).unwrap_or_default());
+            ui.horizontal(|ui| {
+                ui.allocate_ui(egui::vec2(SEARCH_WIDTH, ui.available_height()), |ui| {
+                    outlined_text_field(ui, &palette, SEARCH_LABEL, &mut query, None, false);
+                });
+                ui.add_space(space::SM);
+                if chip(
+                    ui,
+                    &palette,
+                    ChipKind::Filter {
+                        selected: show_archived,
+                    },
+                    None,
+                    SHOW_ARCHIVED_LABEL,
+                )
+                .clicked()
+                {
+                    ctx.data_mut(|d| d.insert_temp(archived_id(), !show_archived));
+                }
+            });
+            ctx.data_mut(|d| d.insert_temp(query_id(), query.clone()));
             ui.add_space(space::SM);
             if !show_archived {
                 rows.retain(|row| row.status != "archived");
             }
+            let (sort, ascending) = ctx.data(|d| {
+                d.get_temp::<(ResearchSort, bool)>(sort_id())
+                    .unwrap_or(DEFAULT_SORT)
+            });
+            search_and_sort(&mut rows, &query, sort, ascending);
             if rows.is_empty() {
                 material_hint(ui, &palette, NOTHING_TO_SHOW);
             } else {
@@ -548,28 +591,51 @@ fn table_height(ctx: &egui::Context) -> f32 {
 /// * `title_width` - the width of the title column, in points.
 fn heading_row(ui: &mut egui::Ui, palette: &Palette, title_width: f32) {
     let colour = rgb(palette.m3.on_surface_variant);
-    let heading = |ui: &mut egui::Ui, width: f32, label: &str| {
+    let current = ui.ctx().data(|d| {
+        d.get_temp::<(ResearchSort, bool)>(sort_id())
+            .unwrap_or(DEFAULT_SORT)
+    });
+    let heading = |ui: &mut egui::Ui, width: f32, label: &str, key: ResearchSort| {
         column(ui, width, |ui| {
-            if label.is_empty() {
-                return;
-            }
-            ui.add(
+            // The sorted column carries an ASCII arrow for its direction.
+            let marker = match current {
+                (sorted, true) if sorted == key => " ^",
+                (sorted, false) if sorted == key => " v",
+                _ => "",
+            };
+            let response = ui.add(
                 egui::Label::new(
-                    egui::RichText::new(label)
+                    egui::RichText::new(format!("{label}{marker}"))
                         .size(text_size::SMALL)
                         .color(colour),
                 )
                 .truncate()
-                .selectable(false),
+                .selectable(false)
+                .sense(egui::Sense::click()),
             );
+            let name = format!("{SORT_BY_LABEL} {label}");
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_role(egui::accesskit::Role::Button);
+                node.set_label(name);
+            });
+            if response.clicked() {
+                // A second click on the sorted column reverses it; a new
+                // column starts in its natural direction (A to Z, newest
+                // first for Updated).
+                let next = match current {
+                    (sorted, ascending) if sorted == key => (key, !ascending),
+                    _ => (key, key != ResearchSort::Updated),
+                };
+                ui.ctx().data_mut(|d| d.insert_temp(sort_id(), next));
+            }
         });
     };
     ui.horizontal(|ui| {
-        heading(ui, NAME_WIDTH, COLUMNS[0]);
-        heading(ui, title_width, COLUMNS[1]);
-        heading(ui, STATUS_WIDTH, COLUMNS[2]);
-        heading(ui, UPDATED_WIDTH, COLUMNS[3]);
-        heading(ui, ACTIONS_WIDTH, "");
+        heading(ui, NAME_WIDTH, COLUMNS[0], ResearchSort::Name);
+        heading(ui, title_width, COLUMNS[1], ResearchSort::Title);
+        heading(ui, STATUS_WIDTH, COLUMNS[2], ResearchSort::Status);
+        heading(ui, UPDATED_WIDTH, COLUMNS[3], ResearchSort::Updated);
+        column(ui, ACTIONS_WIDTH, |_| {});
     });
 }
 
@@ -601,7 +667,23 @@ fn item_row(
                 ui.add(egui::Label::new(egui::RichText::new(&row.name).color(content)).truncate());
             });
             column(ui, title_width, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(&row.title).color(content)).truncate());
+                // The topic under the title, as supporting text (R-35).
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&row.title).color(content)).truncate(),
+                    );
+                    if !row.topic.is_empty() && row.topic != row.title {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&row.topic)
+                                    .size(text_size::SMALL)
+                                    .color(supporting),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
             });
             column(ui, STATUS_WIDTH, |ui| {
                 badge(ui, palette, status_tone(&row.status), &row.status);

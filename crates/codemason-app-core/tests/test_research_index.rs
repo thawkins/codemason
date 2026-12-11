@@ -11,7 +11,8 @@ mod support;
 
 use codemason_app_core::app::App;
 use codemason_app_core::app::research_menu::{
-    ResearchRow, STATUS_RUNNING, STATUS_UNREADABLE, research_index, with_live_runs,
+    ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, research_index, search_and_sort,
+    with_live_runs,
 };
 
 /// A scratch project directory holding the research items a test writes,
@@ -337,4 +338,41 @@ fn test_research_index_accepts_leading_blank_lines() {
     let rows = scratch.rows();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].title, "Leading blank");
+}
+
+/// R-35: the search keeps rows matching name, title, topic or status, ignoring
+/// case, and each column sorts both ways.
+#[test]
+fn test_research_index_search_and_sort() {
+    let scratch = Scratch::new("search-sort");
+    scratch
+        .item(
+            "beta",
+            "RESEARCH-2025-02-14.md",
+            "Async Runtimes",
+            "complete",
+            "2025-02-14T09:00:00Z",
+        )
+        .item(
+            "alpha",
+            "RESEARCH-2025-02-13.md",
+            "Zig build system",
+            "draft",
+            "2025-02-13T09:00:00Z",
+        );
+    let names =
+        |rows: &[ResearchRow]| -> Vec<String> { rows.iter().map(|row| row.name.clone()).collect() };
+    let mut rows = scratch.rows();
+    search_and_sort(&mut rows, "ASYNC", ResearchSort::Updated, false);
+    assert_eq!(names(&rows), ["beta"], "the title matches, ignoring case");
+    let mut rows = scratch.rows();
+    search_and_sort(&mut rows, "draft", ResearchSort::Updated, false);
+    assert_eq!(names(&rows), ["alpha"], "the status matches");
+    let mut rows = scratch.rows();
+    search_and_sort(&mut rows, "", ResearchSort::Name, true);
+    assert_eq!(names(&rows), ["alpha", "beta"]);
+    search_and_sort(&mut rows, " ", ResearchSort::Name, false);
+    assert_eq!(names(&rows), ["beta", "alpha"]);
+    search_and_sort(&mut rows, "", ResearchSort::Updated, true);
+    assert_eq!(names(&rows), ["alpha", "beta"], "oldest first");
 }

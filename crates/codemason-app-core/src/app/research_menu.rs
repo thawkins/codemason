@@ -1125,6 +1125,57 @@ fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
         .map(|name| dir.join(name))
 }
 
+/// A column the List can be sorted by (R-35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResearchSort {
+    /// By item name.
+    Name,
+    /// By title.
+    Title,
+    /// By status word.
+    Status,
+    /// By the last-write instant (the default, newest first).
+    #[default]
+    Updated,
+}
+
+/// Keep the rows that match `query` and order them by `sort` (R-35).
+///
+/// The query matches, ignoring case, anywhere in a row's name, title, topic
+/// or status; a blank query keeps every row. Rows that sort equal keep their
+/// order, so a column's ties stay newest first.
+///
+/// # Arguments
+///
+/// * `rows` - the rows to filter and sort, in place.
+/// * `query` - the search field's text.
+/// * `sort` - the column to order by.
+/// * `ascending` - `true` for A to Z (oldest first for Updated).
+pub fn search_and_sort(
+    rows: &mut Vec<ResearchRow>,
+    query: &str,
+    sort: ResearchSort,
+    ascending: bool,
+) {
+    let query = query.trim().to_lowercase();
+    if !query.is_empty() {
+        rows.retain(|row| {
+            [&row.name, &row.title, &row.topic, &row.status]
+                .iter()
+                .any(|field| field.to_lowercase().contains(&query))
+        });
+    }
+    rows.sort_by(|a, b| {
+        let order = match sort {
+            ResearchSort::Name => a.name.cmp(&b.name),
+            ResearchSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            ResearchSort::Status => a.status.cmp(&b.status),
+            ResearchSort::Updated => a.modified_at.cmp(&b.modified_at),
+        };
+        if ascending { order } else { order.reverse() }
+    });
+}
+
 /// The List's rows with the runs going now merged in (R-34).
 ///
 /// A run whose item is already listed has its row's status replaced by
@@ -1149,6 +1200,9 @@ pub fn with_live_runs<'a>(
 ) -> Vec<ResearchRow> {
     let mut merged = rows.to_vec();
     let mut added = Vec::new();
+    // A new run's row is stamped as written now, so newest-first puts it at
+    // the top where a run that just started belongs.
+    let now = chrono::Utc::now().to_rfc3339();
     for (name, topic) in live {
         match merged.iter_mut().find(|row| row.name == name) {
             Some(row) => row.status = STATUS_RUNNING.to_string(),
@@ -1158,7 +1212,7 @@ pub fn with_live_runs<'a>(
                 topic: topic.to_string(),
                 status: STATUS_RUNNING.to_string(),
                 created_at: String::new(),
-                modified_at: String::new(),
+                modified_at: now.clone(),
                 invocation: None,
                 deck: None,
             }),

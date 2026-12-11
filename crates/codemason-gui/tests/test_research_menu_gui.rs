@@ -23,8 +23,8 @@ use codemason_gui::dialogs::research_create::{
 use codemason_gui::dialogs::research_list as list_dialog;
 use codemason_gui::dialogs::research_list::{
     ARCHIVE_LABEL, CLOSE_LIST, CONFIRM_LABEL, DELETE_LABEL, MORE_LABEL, NOTHING_TO_SHOW, READING,
-    RESEARCH_LIST_TITLE, SHOW_ARCHIVED_LABEL, UNARCHIVE_LABEL, UPDATE_LABEL, VIEW_LABEL,
-    is_open as list_open,
+    RESEARCH_LIST_TITLE, SEARCH_LABEL, SHOW_ARCHIVED_LABEL, SORT_BY_LABEL, UNARCHIVE_LABEL,
+    UPDATE_LABEL, VIEW_LABEL, is_open as list_open,
 };
 use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
 use codemason_gui::keys::default_keymap;
@@ -1291,4 +1291,52 @@ fn test_research_list_delete_asks_then_deletes() {
         |event| matches!(event, Event::ReportBlock { text, .. } if text.contains("Deleted research/topic-a")),
     );
     assert!(!item.exists(), "the item's folder is gone");
+}
+
+/// R-35: the search field narrows the rows, a heading sorts by its column, and
+/// the topic is shown under the title.
+#[test]
+fn test_research_list_searches_sorts_and_shows_the_topic() {
+    let scratch = Scratch::new("list-search");
+    scratch.item("zeta", "Zeta");
+    scratch.item("alpha", "Alpha");
+    let topical = scratch.dir.dir().join("research").join("topical");
+    std::fs::create_dir_all(&topical).expect("item dir");
+    std::fs::write(
+        topical.join("RESEARCH-2025-02-14.md"),
+        "---\nname: topical\ntitle: Short title\ntopic: how async runtimes schedule work\n\
+         status: complete\ncreated: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\n---\n",
+    )
+    .expect("report");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    assert!(
+        harness
+            .query_all_by_label("how async runtimes schedule work")
+            .next()
+            .is_some(),
+        "the topic is shown under the title"
+    );
+    // Name order, A to Z, by the Name heading.
+    harness
+        .get_by_label(&format!("{SORT_BY_LABEL} Name"))
+        .click();
+    harness.run();
+    let alpha = harness.get_by_label("alpha").rect();
+    let zeta = harness.get_by_label("zeta").rect();
+    assert!(alpha.top() < zeta.top(), "alpha sorts above zeta");
+    harness
+        .get_by_label(&format!("{SORT_BY_LABEL} Name"))
+        .click();
+    harness.run();
+    let alpha = harness.get_by_label("alpha").rect();
+    let zeta = harness.get_by_label("zeta").rect();
+    assert!(alpha.top() > zeta.top(), "a second click reverses it");
+
+    harness.get_by_label(SEARCH_LABEL).click();
+    harness.run();
+    harness.get_by_label(SEARCH_LABEL).type_text("zet");
+    harness.run();
+    assert!(harness.query_all_by_label("alpha").next().is_none());
+    assert!(harness.query_all_by_label("zeta").next().is_some());
 }
