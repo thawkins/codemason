@@ -628,3 +628,25 @@ fn build_session_config_config_exclusion_survives_without_papers() {
     let session = build_session_config(&req, Some(&cfg));
     assert!(session.web.disable_scholarly);
 }
+
+/// R-10b: a recorded invocation must replay values holding spaces, quotes
+/// and backslashes. `quote_recorded_value` is the inverse of the replay
+/// tokenizer, so every such value survives `from_invocation`.
+#[test]
+fn recorded_values_with_spaces_and_quotes_round_trip() {
+    use codemason_research::{ResearchRunRequest, quote_recorded_value};
+
+    let topic = r#"the "best" C:\path topic"#;
+    let file = "/home/me/My Papers/a b.pdf";
+    let dir = "/srv/notes dir";
+    let invocation = format!(
+        "POST /research item {} --from-file {} --sources-dir {}",
+        quote_recorded_value(topic),
+        quote_recorded_value(file),
+        quote_recorded_value(dir),
+    );
+    let req = ResearchRunRequest::from_invocation(&invocation).expect("parses");
+    assert_eq!(req.topic, topic);
+    assert_eq!(req.from_files, vec![file.to_string()]);
+    assert_eq!(req.sources_dir.as_deref(), Some(dir));
+}

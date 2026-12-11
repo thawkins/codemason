@@ -33,7 +33,9 @@ use crate::routes::AppState;
 
 use codemason_agent::research_adapter::build_research_session;
 
-use codemason_research::{ResearchManager, SearchHit, SessionEvent, SessionObserver};
+use codemason_research::{
+    ResearchManager, SearchHit, SessionEvent, SessionObserver, quote_recorded_value,
+};
 
 /// Capacity of the per-run broadcast channel carrying live research events
 /// (F-L1). Sized to absorb a burst of gathering events before a slow SSE
@@ -365,21 +367,23 @@ struct CreateResearchRequest {
 impl CreateResearchRequest {
     /// Reconstruct an equivalent `POST /research` invocation summary from the
     /// parsed JSON body. Used to populate the `invocation` frontmatter field
-    /// so a future `/research update` command can replay the run.
+    /// so a future `/research update` command can replay the run. Free-text
+    /// values are written with [`quote_recorded_value`] so spaces and quotes
+    /// survive the replay tokenizer.
     fn invocation_summary(&self) -> String {
         let mut parts = vec![format!("POST /research {}", self.name)];
-        parts.push(format!("\"{}\"", self.topic));
+        parts.push(quote_recorded_value(&self.topic));
         for url in &self.from_urls {
-            parts.push(format!("--from-url {url}"));
+            parts.push(format!("--from-url {}", quote_recorded_value(url)));
         }
         for file in &self.from_files {
-            parts.push(format!("--from-file {file}"));
+            parts.push(format!("--from-file {}", quote_recorded_value(file)));
         }
         if let Some(v) = &self.sources_dir {
-            parts.push(format!("--sources-dir {v}"));
+            parts.push(format!("--sources-dir {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.template {
-            parts.push(format!("--template {v}"));
+            parts.push(format!("--template {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.depth {
             parts.push(format!("--depth {v}"));
@@ -464,7 +468,7 @@ impl CreateResearchRequest {
             parts.push(format!("--summarization-model {v}"));
         }
         if let Some(v) = &self.brief {
-            parts.push(format!("--brief \"{v}\""));
+            parts.push(format!("--brief {}", quote_recorded_value(v)));
         }
         if let Some(v) = &self.research_model {
             parts.push(format!("--research-model {v}"));

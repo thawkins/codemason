@@ -1224,6 +1224,31 @@ fn split_recorded(input: &str) -> (Vec<String>, Vec<bool>) {
     split_tokens(input, true)
 }
 
+/// Quote `value` as one token of a recorded invocation.
+///
+/// The inverse of the replay tokenizer: the value is wrapped in double quotes
+/// with `"` and `\` escaped, so spaces, quotes and backslashes in a topic,
+/// path or URL survive `research update` / `PUT /research/{name}` replay.
+///
+/// # Arguments
+/// * `value` - the raw value to record.
+///
+/// # Returns
+/// The quoted token.
+#[must_use]
+pub fn quote_recorded_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        if matches!(ch, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+    out
+}
+
 /// Split `input` into tokens and quoted flags.
 ///
 /// # Arguments
