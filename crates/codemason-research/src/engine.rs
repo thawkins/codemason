@@ -71,6 +71,14 @@ pub trait Critic: Send + Sync {
         state: &ResearchState,
         analysis: Option<&AnalysisResult>,
     ) -> CriticResult;
+
+    /// Whether [`Critic::evaluate`] reads its `analysis` argument. When it
+    /// does not, the engine skips the per-iteration draft synthesis (an LLM
+    /// call) and the verification of that draft, since neither result would
+    /// be used: the final report is synthesized and cite-checked separately.
+    fn needs_analysis(&self) -> bool {
+        true
+    }
 }
 
 /// Output of a [`Critic`] evaluation.
@@ -138,6 +146,11 @@ impl Critic for SimpleCritic {
             score: Some(score),
             gaps,
         }
+    }
+
+    /// Scores from sub-question coverage alone; the draft is never read.
+    fn needs_analysis(&self) -> bool {
+        false
     }
 }
 
@@ -342,15 +355,24 @@ impl IterativeEngine {
             // Evaluate and update gaps. A synthesis failure is surfaced through
             // the observer rather than being silently dropped by `.ok()`
             // (FUNC-029), so the critic runs against a clearly-absence result.
-            let analysis = match self.synthesize(&state).await {
-                Ok(analysis) => Some(analysis),
-                Err(e) => {
-                    tracing::warn!(error = %e, "iterative engine: synthesis failed");
-                    observer.on_event(SessionEvent::Synthesis(SynthesisEvent::SynthesizeResult {
-                        outcome: SynthesizeOutcome::FallbackError,
-                        detail: Some(format!("synthesis failed: {e}")),
-                    }));
-                    None
+            // A critic that does not read the draft gets none: synthesizing
+            // it would be an LLM call whose output is thrown away (R-11).
+            let needs_analysis = self.critic.needs_analysis();
+            let analysis = if !needs_analysis {
+                None
+            } else {
+                match self.synthesize(&state).await {
+                    Ok(analysis) => Some(analysis),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "iterative engine: synthesis failed");
+                        observer.on_event(SessionEvent::Synthesis(
+                            SynthesisEvent::SynthesizeResult {
+                                outcome: SynthesizeOutcome::FallbackError,
+                                detail: Some(format!("synthesis failed: {e}")),
+                            },
+                        ));
+                        None
+                    }
                 }
             };
             let critic_result = self.critic.evaluate(&state, analysis.as_ref()).await;
@@ -379,12 +401,15 @@ impl IterativeEngine {
                     .collect(),
             }));
 
-            // Verify claims from the synthesis step (T-010).
-            let verification = self.verify(&state, analysis.as_ref()).await;
-            observer.on_event(SessionEvent::VerificationResult {
-                passed: verification.passed,
-                issues: verification.issues.clone(),
-            });
+            // Verify claims from the synthesis step (T-010). Without a draft
+            // there is nothing to verify.
+            if needs_analysis {
+                let verification = self.verify(&state, analysis.as_ref()).await;
+                observer.on_event(SessionEvent::VerificationResult {
+                    passed: verification.passed,
+                    issues: verification.issues.clone(),
+                });
+            }
 
             // Follow-up bridge queries from active gaps (FR-005). Each new
             // one is queued as a pending sub-question so the next iteration

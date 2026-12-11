@@ -1772,6 +1772,9 @@ impl ResearchSession {
             .with_engine_config(config.engine_config())
             .with_brief(brief.map(|b| b.to_string()))
             .with_research_model(config.models.research_model.clone())
+            // Only the competitive comparison table reads the researcher
+            // summaries; elsewhere the final synthesis re-reads the sources.
+            .with_llm_compression(config.engine.mode == ResearchMode::Competitive)
             .with_vault(vault);
         let node: Arc<dyn crate::supervisor::ResearcherNode> = Arc::new(node);
 

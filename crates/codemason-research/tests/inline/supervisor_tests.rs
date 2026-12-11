@@ -465,3 +465,41 @@ fn same_source_matches_canonically_equal_urls() {
         &make("https://example.com/a")
     ));
 }
+
+/// R-11: with LLM compression off (every mode but competitive), the
+/// researcher's summary is the deterministic one and the compression engine
+/// is never called.
+#[tokio::test]
+async fn iterative_researcher_node_skips_llm_compression_when_disabled() {
+    let hit = WebSearchHit {
+        url: "https://example.com/tokio".to_string(),
+        title: "Tokio async runtime".to_string(),
+        snippet: "A runtime for writing reliable network applications".to_string(),
+        matched_query: "Tokio async runtime".to_string(),
+        search_tool: "fake".to_string(),
+        search_engine: "fake".to_string(),
+        author: None,
+    };
+    let web = web_gatherer_with_search_hits(vec![hit]);
+    let research: Arc<dyn AnalysisEngine> = Arc::new(crate::analysis::NoopAnalysisEngine);
+    let compression: Arc<dyn AnalysisEngine> = Arc::new(FakeAnalysisEngine);
+    let node = IterativeResearcherNode::new(Some(web), research)
+        .with_compression_engine(compression)
+        .with_llm_compression(false);
+    let observer: Arc<dyn SessionObserver> = Arc::new(NoopObserver);
+
+    let (sources, summary) = node
+        .research("r-nc", "What is Tokio?", observer)
+        .await
+        .unwrap();
+
+    assert_eq!(sources.len(), 1);
+    assert!(
+        !summary.contains("Tokio is the dominant Rust async runtime."),
+        "the compression engine must not run:\n{summary}"
+    );
+    assert!(
+        summary.starts_with("# Researcher r-nc: What is Tokio?"),
+        "the deterministic summary is used:\n{summary}"
+    );
+}

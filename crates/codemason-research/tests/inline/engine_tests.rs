@@ -223,3 +223,88 @@ async fn engine_keeps_gap_open_while_critic_still_reports_it() {
     }
     assert!(!state.is_complete());
 }
+
+/// An analysis engine that counts how often it is asked to synthesize.
+#[derive(Default)]
+struct CountingAnalysis {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl crate::analysis::AnalysisEngine for CountingAnalysis {
+    async fn analyze(
+        &self,
+        _topic: &str,
+        _sources: &[crate::analysis::SourceBody],
+    ) -> anyhow::Result<AnalysisResult> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(AnalysisResult::default())
+    }
+
+    fn with_brief(&self, _brief: Option<String>) -> Arc<dyn crate::analysis::AnalysisEngine> {
+        Arc::new(Self::default())
+    }
+}
+
+/// A critic that reads the draft, to prove the engine still synthesizes one
+/// for a critic that asks for it.
+struct DraftReadingCritic;
+
+#[async_trait::async_trait]
+impl Critic for DraftReadingCritic {
+    async fn evaluate(
+        &self,
+        state: &ResearchState,
+        analysis: Option<&AnalysisResult>,
+    ) -> CriticResult {
+        let _ = analysis;
+        SimpleCritic.evaluate(state, None).await
+    }
+}
+
+fn engine_with_critic(analysis: Arc<CountingAnalysis>, critic: Arc<dyn Critic>) -> IterativeEngine {
+    let search = Arc::new(FakeSearch {
+        hits: Mutex::new(std::collections::VecDeque::new()),
+    });
+    IterativeEngine::new(
+        Arc::new(HeuristicPlanner::new()),
+        Some(WebGatherer::new(search, Arc::new(FakeFetch))),
+        analysis,
+        critic,
+        EngineConfig {
+            max_iterations: 2,
+            max_sources_per_question: 2,
+            max_concurrency: 2,
+            force_deeper: false,
+        },
+    )
+}
+
+/// R-11: `SimpleCritic` never reads the draft, so the engine makes no
+/// per-iteration synthesis call for it; a critic that reads the draft still
+/// gets one per iteration.
+#[tokio::test]
+async fn engine_skips_draft_synthesis_for_a_critic_that_ignores_it() {
+    let analysis = Arc::new(CountingAnalysis::default());
+    let state = engine_with_critic(analysis.clone(), Arc::new(SimpleCritic))
+        .run("Rust macros", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+    assert!(state.iteration_count >= 1);
+    assert_eq!(
+        analysis.calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "no draft synthesis for a critic that ignores it"
+    );
+
+    let analysis = Arc::new(CountingAnalysis::default());
+    let state = engine_with_critic(analysis.clone(), Arc::new(DraftReadingCritic))
+        .run("Rust macros", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+    assert_eq!(
+        analysis.calls.load(std::sync::atomic::Ordering::SeqCst),
+        state.iteration_count as usize,
+        "one draft per iteration for a critic that reads it"
+    );
+}

@@ -340,6 +340,11 @@ pub struct IterativeResearcherNode {
     /// captured by this researcher (FR-003). When present, the web gatherer
     /// used by the internal engine is configured with the same vault.
     vault: Option<Arc<SourceVault>>,
+    /// Whether the researcher's summary is compressed by an LLM call. Only
+    /// the competitive comparison table reads the summaries; every other
+    /// mode re-reads the raw sources for the final synthesis, so there the
+    /// deterministic summary is enough and the LLM call is skipped (R-11).
+    llm_compression: bool,
 }
 
 impl IterativeResearcherNode {
@@ -365,6 +370,7 @@ impl IterativeResearcherNode {
             research_model: None,
             brief: None,
             vault: None,
+            llm_compression: true,
         }
     }
 
@@ -415,6 +421,18 @@ impl IterativeResearcherNode {
     #[must_use]
     pub fn with_brief(mut self, brief: Option<String>) -> Self {
         self.brief = brief;
+        self
+    }
+
+    /// Choose whether the researcher's summary is compressed by an LLM call
+    /// (`true`, the default) or built deterministically from its sources.
+    ///
+    /// # Arguments
+    /// * `enabled` - `true` only where the summary is read, i.e. competitive
+    ///   runs, whose comparison table is built from it.
+    #[must_use]
+    pub fn with_llm_compression(mut self, enabled: bool) -> Self {
+        self.llm_compression = enabled;
         self
     }
 
@@ -484,23 +502,29 @@ impl ResearcherNode for IterativeResearcherNode {
             });
         }
 
-        let summary = self
-            .compress_findings(id, sub_topic, &state)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!(
-                    researcher = %id,
-                    error = %e,
-                    "researcher compression failed; falling back to deterministic summary"
-                );
-                build_summary(
-                    id,
-                    sub_topic,
-                    &state,
-                    self.research_model.as_deref(),
-                    self.brief.as_deref(),
-                )
-            });
+        let deterministic = || {
+            build_summary(
+                id,
+                sub_topic,
+                &state,
+                self.research_model.as_deref(),
+                self.brief.as_deref(),
+            )
+        };
+        let summary = if !self.llm_compression {
+            deterministic()
+        } else {
+            self.compress_findings(id, sub_topic, &state)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(
+                        researcher = %id,
+                        error = %e,
+                        "researcher compression failed; falling back to deterministic summary"
+                    );
+                    deterministic()
+                })
+        };
         observer.on_event(SessionEvent::ResearcherProgress {
             id: id.to_string(),
             status: "done".to_string(),
