@@ -90,7 +90,8 @@ impl MockState {
         if let Some(reply) = scripted {
             return reply;
         }
-        if let Some(Responder(respond)) = self.responder.lock().unwrap().clone() {
+        let responder = self.responder.lock().unwrap().clone();
+        if let Some(Responder(respond)) = responder {
             return Reply::text(&respond(prompt));
         }
         self.fallback

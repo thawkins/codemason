@@ -104,8 +104,7 @@ async fn finished_steps(tier: Tier) -> BTreeSet<String> {
         .run("steps", "Steps", &config, finished.clone())
         .await
         .expect("run");
-    let steps = finished.0.lock().unwrap().clone();
-    steps
+    finished.0.lock().unwrap().clone()
 }
 
 async fn assert_every_step_finishes(tier: Tier) {
