@@ -65,6 +65,10 @@
 
 ### Added
 
+- Added: the research plan's Phase 7 checks each success measure with a test
+  or a recorded measurement. A standard run is 63% faster than before Phase 1
+  but makes 10% more LLM calls; follow-ups R-58 and R-59 are in
+  `docs/researchplan.md`.
 - Added: Continue for research items in the GUI: in the List's row menu, with
   an optional follow-up question, and on a stopped or failed run card.
 - Added: `cdmn research create` ends with one line of the run's work: total

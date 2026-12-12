@@ -1,6 +1,6 @@
 # Research System Improvement Plan
 
-Status: proposed (2026-12-11). Baseline: `main` at `aaecfd10` (Version 1.0.190).
+Status: done (2026-12-12), with follow-ups R-58 and R-59. Proposed 2026-12-11. Baseline: `main` at `aaecfd10` (Version 1.0.190).
 
 This plan comes from a read-only review of the research system covering three areas:
 
@@ -617,6 +617,19 @@ Two facts shape this phase:
   - These are live runs: they spend search and LLM credit. Get the user's go-ahead before starting them, with the expected number of runs (12).
 - **Verify:** a results table in this section: build, depth, total time, per-phase time, LLM calls, bytes fetched. The measure passes at 40% less time and 30% fewer LLM calls at `--depth standard`.
 - **If it fails:** record which phase misses, and add follow-up items to this plan. Do not tune the engine inside this phase.
+- **Result (2026-12-12):** 12 runs, interleaved. Topic: "How do Rust async runtimes (tokio, async-std, smol) differ in scheduling and IO?". Model: `router/router` (the default). Before: `ad59e125` + R-51. After: the R-51 commit (`654927ff`), so before the tier fix (`a69b27d8`). Each cell is the median of three runs. Gather is `local` at standard depth and `web` at deep depth; the two gatherers run at the same time, so their times overlap and are not added. The counted LLM calls equal the provider's own `done frame` lines in each run's log.
+
+  | Build | Depth | Total | Gather | Synthesize | Assemble | LLM calls | Tokens in / out | Fetched |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | before | standard | 638.9 s | 565.5 s | 68.8 s | 8.4 s | 183 | 561 k / 123 k | 1.9 MB |
+  | after | standard | 238.6 s | 158.4 s | 49.9 s | 7.6 s | 201 | 628 k / 142 k | 2.2 MB |
+  | before | deep | 718.4 s | 241.4 s | 66.5 s | 426.8 s | 10 | 1114 k / 41 k | 7.0 MB |
+  | after | deep | 1029.1 s | 186.3 s | 178.7 s | 644.2 s | 15 | 740 k / 135 k | 8.6 MB |
+
+  - **Time: met.** Standard depth is 63% faster (638.9 s to 238.6 s); every "after" standard run (175 to 241 s) beat every "before" one (611 to 709 s). Almost all of it is the gather phase (565 s to 158 s).
+  - **LLM calls: missed.** Standard depth makes 10% *more* calls (183 to 201), not 30% fewer. The after build's phase lines put 180 to 240 calls of each run in the gather phase and 3 after it, so Phase 1 made the gather concurrent without making it ask less.
+  - **Deep depth is slower and noisier**, and not part of the measure. Assemble runs 117 to 1154 s after the last LLM call in both builds (one run wrote 722 sources), so it is CPU work, not LLM work.
+  - Follow-ups: R-58 and R-59 below.
 
 ### R-53 A late failure keeps the gathered sources (3 h)
 
@@ -645,6 +658,16 @@ Two facts shape this phase:
 - **Verify:** the report is parsed once, card log and List work stay bounded by what is on screen, and none of the counts grows with the frame count.
 - **Result:** `test_research_repaint_work_stays_flat_over_100_frames` (a 200 KB report is parsed once in 100 frames; a 120-item List lays out the same rows, fewer than 40, every frame) and `test_research_widget_log_work_stays_flat_over_100_frames` (a collapsed log is never built). An open log is rebuilt once per frame, from the whole run record rather than the lines in view; that is flat over frames but grows with the run's length. Follow-up if long runs show it: cache the record by step count.
 
+### R-58 Fewer LLM calls in the standard gather (follow-up, not estimated)
+
+- **Evidence:** R-52: a standard run makes 180 to 240 LLM calls in its gather phase, about one per subject summarized, before and after Phase 1.
+- **Change:** to be designed: batch subject summaries, or skip those relevance already rejects. Re-run R-52's standard rows to check.
+
+### R-59 Deep assemble time (follow-up, not estimated)
+
+- **Evidence:** R-52: a deep run's assemble takes 2 to 19 minutes with no LLM calls, in both builds, and grows with the source count.
+- **Change:** profile assemble on a saved deep corpus and fix what dominates.
+
 ### R-57 Close out (1 h)
 
 - **Change:** mark each success measure with its result and the test or table that proves it; set this plan's status to done; CHANGELOG entry.
@@ -664,7 +687,12 @@ Two facts shape this phase:
 ### Success measures
 
 - A `--depth standard` run on the baseline topic is at least 40% faster, with at least 30% fewer LLM calls (measured before and after Phase 1).
+  - **Half met (R-52).** 63% faster; 10% more LLM calls, not 30% fewer. See R-52's table; R-58 follows up.
 - No run loses its gathered sources to a single late failure (R-03, R-06, R-16, R-21).
+  - **Met (R-53).** `tests/test_research_late_failure.rs`: a tiered and a supervisor run whose every LLM call fails still finish, say the synthesis failed, and keep every source.
 - Every `[#N]` in a report resolves to the right source (R-04, R-07).
+  - **Met (R-54).** `tests/test_research_citations_resolve.rs`: a full-tier run with gap-fill and a source cap cites each source by a marker only its page holds, and every `[#N]` lands on that page's References row. Proving it found that the full and dissertation tiers skipped most of their pipeline (fixed in `a69b27d8`).
 - Cancel, delete, archive and unarchive, continue, and open folder are reachable from the GUI, slash and HTTP.
+  - **Met (R-55),** with open folder GUI-only by design. `codemason_research::cli::LIFECYCLE_ACTIONS` is the table; `test_research_list_offers_every_lifecycle_action`, `lifecycle_actions_parse_as_slash_commands` and `test_every_research_lifecycle_action_has_its_route` check each column.
 - With a run card visible and a 200 KB report open, the GUI repaint cost stays flat (R-24 to R-27).
+  - **Met (R-56),** counted rather than timed: see R-56's result. An open card log is rebuilt each frame from the whole record (follow-up noted there).
