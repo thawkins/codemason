@@ -1097,6 +1097,97 @@ fn modal_response<R>(
     (modal, closed)
 }
 
+/// A Material dialog laid out as a fixed headline and footer around a body
+/// that takes the room between them (R-43).
+///
+/// The body's ui is bounded to the room the window leaves
+/// (`ui.available_height()` is that room, with no floor), so the body sizes
+/// its own scroll area to fit - a table to its rows, a form to its fields -
+/// and the footer's actions never scroll away. Only a window too short for
+/// the body's fixed parts scrolls the body as a whole. The footer's height is measured as it
+/// is drawn and kept for the next frame; a frame whose footer changed height
+/// is drawn again, so the layout never shows a frame laid out for an estimate.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `palette` - the colours.
+/// * `id` - the dialog's id, unique in the window.
+/// * `title` - the headline and the dialog's accessible name.
+/// * `width` - the dialog's width, in points, kept inside the window.
+/// * `close_label` - the headline's close button's name; `None` draws none.
+/// * `state` - what the body and the footer both edit.
+/// * `body` - draws the body.
+/// * `footer` - draws the footer, under the body.
+///
+/// # Returns
+///
+/// egui's modal response carrying the body's value, and whether the close
+/// button was clicked this frame.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn material_modal_framed<S, R>(
+    ctx: &egui::Context,
+    palette: &crate::palette::Palette,
+    id: &str,
+    title: &str,
+    width: f32,
+    close_label: Option<&str>,
+    state: &mut S,
+    body: impl FnOnce(&mut egui::Ui, &mut S) -> R,
+    footer: impl FnOnce(&mut egui::Ui, &mut S),
+) -> (egui::ModalResponse<R>, bool) {
+    use crate::material::dialog::{dialog_frame, dialog_headline, dialog_headline_close};
+    let footer_id = Id::unique(id).with("footer_height");
+    let mut closed = false;
+    let modal = egui::Modal::new(Id::unique(id))
+        .frame(dialog_frame(palette))
+        .show(ctx, |ui| {
+            let window = ctx.content_rect();
+            ui.set_width(width.min((window.width() - DIALOG_WINDOW_MARGIN).max(0.0)));
+            let max_height = (window.height() - DIALOG_WINDOW_MARGIN).max(0.0);
+            ui.set_max_height(max_height);
+            ui.visuals_mut().panel_fill = crate::palette::rgb(palette.m3.surface_container_high);
+            let shown = ui.scope(|ui| {
+                match close_label {
+                    Some(label) => {
+                        closed = dialog_headline_close(ui, palette, title, label);
+                    }
+                    None => dialog_headline(ui, palette, title),
+                }
+                let footer_height = ctx.data(|d| d.get_temp::<f32>(footer_id).unwrap_or(0.0));
+                // No floor: a floor would push the footer's actions out of a
+                // short window, and the body scrolls in whatever room is left.
+                let room = (ui.available_height() - footer_height).max(0.0);
+                // The body sizes itself to `room`; a body whose fixed parts
+                // (a search field, a heading row) need more than a very short
+                // window leaves scrolls as a whole instead of pushing the
+                // footer out of the window.
+                let inner = egui::ScrollArea::vertical()
+                    .id_salt("framed_body")
+                    .max_height(room)
+                    .show(ui, |ui| {
+                        ui.set_max_height(room);
+                        body(ui, state)
+                    })
+                    .inner;
+                let top = ui.cursor().min.y;
+                footer(ui, state);
+                // The cursor, not the drawn rect: an empty footer measures 0.
+                let measured = ui.cursor().min.y - top;
+                if (measured - footer_height).abs() > 0.5 {
+                    ctx.data_mut(|d| d.insert_temp(footer_id, measured));
+                    ctx.request_discard("dialog footer height changed");
+                }
+                inner
+            });
+            shown
+                .response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Dialog, true, title));
+            shown.inner
+        });
+    (modal, closed)
+}
+
 /// Draw a Material dialog of a fixed `size` that draws its own header: the
 /// `surface_container_high` surface, the backdrop, and `title` as its
 /// accessible label (`Role::Dialog`), with no headline and no scrolling of

@@ -427,6 +427,10 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
     open_advanced(&mut harness);
     // `--iterations` takes an integer, so the command refuses "3x" and the
     // dialog says so before anything is started.
+    // The body scrolls under a fixed footer (R-43): bring the field into
+    // view first, as a reader scrolls to it.
+    harness.get_by_label("Iterations").scroll_to_me();
+    harness.run();
     harness.get_by_label("Iterations").click();
     harness.run();
     harness.get_by_label("Iterations").type_text("3x");
@@ -447,6 +451,54 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
             .is_some(),
         "the dialog names the option it refuses"
     );
+}
+
+/// R-43: the Create dialog's footer is fixed under a body that scrolls, so at
+/// the smallest window the shell runs in, with every option group's tabs
+/// open, Start and Cancel are on screen inside the dialog.
+#[test]
+fn test_research_create_actions_stay_in_view_at_the_smallest_window() {
+    let scratch = Scratch::new("create-smallest");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_entry(&mut harness, "Create");
+    open_advanced(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_CREATE_TITLE)
+        .rect();
+    for label in [OK_CREATE, CANCEL_CREATE] {
+        let action = harness.get_by_label(label).rect();
+        assert!(
+            action.bottom() <= dialog.bottom() + 0.5 && action.bottom() <= 480.0,
+            "{label} is in view: {action:?} vs {dialog:?}"
+        );
+    }
+}
+
+/// A long refused option value does not grow the footer past the window:
+/// the error is bounded, and Start and Cancel stay on screen.
+#[test]
+fn test_research_create_long_option_error_keeps_the_actions_in_view() {
+    let scratch = Scratch::new("create-long-error");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    open_advanced(&mut harness);
+    harness.get_by_label("Iterations").scroll_to_me();
+    harness.run();
+    harness.get_by_label("Iterations").click();
+    harness.run();
+    harness
+        .get_by_label("Iterations")
+        .type_text(&"3x ".repeat(2000));
+    harness.run();
+    // Typed in the default window, then shown in the smallest one.
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    for label in [OK_CREATE, CANCEL_CREATE] {
+        let action = harness.get_by_label(label).rect();
+        assert!(action.bottom() <= 480.0, "{label} is in view: {action:?}");
+    }
 }
 
 #[test]
@@ -996,13 +1048,49 @@ fn test_research_list_says_it_is_waiting_while_the_rows_are_read() {
     );
 }
 
+/// R-43: the columns share the dialog's width, so at the smallest window the
+/// shell runs in every row's actions are inside the dialog without scrolling.
+#[test]
+fn test_research_list_actions_fit_the_smallest_window() {
+    let scratch = Scratch::new("list-smallest");
+    scratch.item(
+        "topic-a",
+        "A title long enough to need the whole title column",
+    );
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    // The smallest window the shell runs in.
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    let menu = harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .rect();
+    let view = harness
+        .get_by_label(&format!("{VIEW_LABEL} topic-a"))
+        .rect();
+    assert!(
+        menu.right() <= dialog.right() + 0.5 && menu.bottom() <= dialog.bottom() + 0.5,
+        "the row's menu is inside the dialog: {menu:?} vs {dialog:?}"
+    );
+    assert!(
+        view.left() >= dialog.left(),
+        "View is inside the dialog: {view:?} vs {dialog:?}"
+    );
+}
+
+/// A window too narrow for every column's floor - here a large zoom - leaves
+/// the table wider than the dialog, and it scrolls sideways to the actions.
 #[test]
 fn test_research_list_scrolls_sideways_to_its_actions_in_a_narrow_window() {
     let scratch = Scratch::new("list-narrow");
     scratch.item("topic-a", "Topic A");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
-    // The smallest window the shell runs in.
-    harness.set_size(egui::vec2(640.0, 480.0));
+    // The smallest window the shell runs in at 150% zoom: 640 pixels are
+    // about 427 points, too narrow for the columns' floors.
+    harness.set_size(egui::vec2(427.0, 480.0));
     harness.run();
     open_list(&mut harness);
     let dialog = harness
@@ -1293,6 +1381,45 @@ fn test_research_list_update_confirmation_shows_the_recorded_command() {
             .is_some(),
         "the confirmation names the recorded command"
     );
+}
+
+/// A long recorded command scrolls inside the confirmation, so Back and
+/// Confirm stay on screen.
+#[test]
+fn test_research_list_long_confirmation_keeps_its_buttons_in_view() {
+    let scratch = Scratch::new("list-long-confirm");
+    let long = format!("/research create topic-a {}", "rust async ".repeat(400));
+    item_with(&scratch, "topic-a", "complete", Some(&long));
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(UPDATE_LABEL).click();
+    harness.run();
+    for label in [list_dialog::BACK_LABEL, CONFIRM_LABEL] {
+        let button = harness.get_by_label(label).rect();
+        assert!(button.bottom() <= 480.0, "{label} is in view: {button:?}");
+    }
+}
+
+/// The List's rows shrink to the room a short window leaves, so the dialog
+/// stays inside the window.
+#[test]
+fn test_research_list_fits_a_short_window() {
+    let scratch = Scratch::new("list-short");
+    scratch.item("topic-a", "A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(427.0, 200.0));
+    harness.run();
+    open_list(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    assert!(dialog.bottom() <= 200.0, "{dialog:?}");
 }
 
 /// R-32: Delete asks first, then deletes the item as `/research delete --yes`.

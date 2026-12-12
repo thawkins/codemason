@@ -186,6 +186,8 @@ mod test_material_sheet;
 mod test_material_stepper;
 #[path = "test_material_strip.rs"]
 mod test_material_strip;
+#[path = "test_material_table.rs"]
+mod test_material_table;
 #[path = "test_material_tabs.rs"]
 mod test_material_tabs;
 #[path = "test_material_text_field.rs"]

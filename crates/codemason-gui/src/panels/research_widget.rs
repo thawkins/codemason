@@ -838,19 +838,51 @@ fn marker(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
             circular_progress_sized(ui, palette, MARKER, RUNNING_LABEL);
         }
         Outcome::Complete => {
-            ui.label(icon_label(ui.ctx(), Icon::Check, MARKER, palette.success));
+            ui.label(icon_label(
+                ui.ctx(),
+                Icon::Check,
+                MARKER,
+                marker_colour(outcome, palette),
+            ));
         }
         Outcome::Failed => {
-            ui.label(icon_label(ui.ctx(), Icon::Cross, MARKER, palette.error));
+            ui.label(icon_label(
+                ui.ctx(),
+                Icon::Cross,
+                MARKER,
+                marker_colour(outcome, palette),
+            ));
         }
         Outcome::Cancelled => {
             ui.label(icon_label(
                 ui.ctx(),
                 Icon::Stop,
                 MARKER,
-                rgb(palette.m3.on_surface_variant),
+                marker_colour(outcome, palette),
             ));
         }
+    }
+}
+
+/// The Material role a card's marker is drawn in (R-42).
+///
+/// A finished run's check is `tertiary`, the role behind the `complete`
+/// badge's container, a failed run's cross is `error`, and a cancelled or
+/// running run's mark is `on_surface_variant`: the theme's Material roles, not
+/// the legacy `success` and `error` colours, so the marker matches the badge
+/// beside it on every theme.
+///
+/// # Arguments
+///
+/// * `outcome` - how the run stands.
+/// * `palette` - the colours.
+#[must_use]
+pub fn marker_colour(outcome: Outcome, palette: &Palette) -> egui::Color32 {
+    let m3 = &palette.m3;
+    match outcome {
+        Outcome::Complete => rgb(m3.tertiary),
+        Outcome::Failed => rgb(m3.error),
+        Outcome::Running | Outcome::Cancelled => rgb(m3.on_surface_variant),
     }
 }
 

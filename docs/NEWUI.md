@@ -135,7 +135,8 @@ egui keeps.
 | --- | --- | --- |
 | Buttons: filled, tonal, outlined, text | `button.rs` | 40 pt high, full radius, state layers (hover 8%, focus/press 10% of on-colour) |
 | Icon button: standard, filled, toggle | `icon_button.rs` | 40 pt target, 24 pt glyph; `icon_button_dense` is the 32 pt toolbar variant (20 pt glyph) for a strip of controls over content, e.g. the Diff pane's one row in its ~270 pt width; `icon_button_inline` is an 18 pt variant for a control sharing a line with text, e.g. the prompt row's Scroll to bottom and Collapse all buttons |
-| Segmented button | `segmented.rs` | Used for ribbon view toggles |
+| Segmented button | `segmented.rs` | Used for ribbon view toggles; `segmented_field` labels the row as an outlined field is labelled, with supporting text under it, for a form (the research Create dialog's tri-switch) |
+| Data table | `table.rs` | Heading row (40 pt) whose sortable headings are `Sort by <label>` buttons with a direction arrow, rows of one height (48 pt) with the hover state layer, `secondary_container` selection and `outline_variant` dividers, and proportional column widths over a floor each (`column_widths`); `table_rows` lays out only the rows in view. Used by the research List |
 | Tabs (primary) | `tabs.rs` | 3 pt active indicator under label |
 | Menu | `menu.rs` | `surface_container`, elevation 2, 48 pt rows |
 | Card (elevated/filled/outlined) | `card.rs` | Elevation via layered soft shadows; `paint_card` and `paint_card_filled` paint that surface for a card the caller lays out itself, the filled variant for a card whose state changes its fill (the selected row of a list) |

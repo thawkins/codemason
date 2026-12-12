@@ -148,6 +148,38 @@ pub fn dialog_error(ui: &mut egui::Ui, palette: &Palette, text: &str) -> egui::R
     response
 }
 
+/// The tallest a bounded dialog error gets, in points: about three lines of
+/// Body Medium.
+pub const ERROR_MAX_HEIGHT: f32 = 60.0;
+
+/// [`dialog_error`] in a vertical scroll area at most [`ERROR_MAX_HEIGHT`]
+/// tall, for an error drawn in a fixed footer: a long message (one quoting a
+/// pasted value) scrolls in place instead of pushing the footer's actions
+/// out of the window.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `id_salt` - the scroll area's id, unique in the dialog.
+/// * `text` - the message.
+///
+/// # Returns
+///
+/// The label's response.
+pub fn dialog_error_bounded(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id_salt: &str,
+    text: &str,
+) -> egui::Response {
+    egui::ScrollArea::vertical()
+        .id_salt(id_salt)
+        .max_height(ERROR_MAX_HEIGHT)
+        .show(ui, |ui| dialog_error(ui, palette, text))
+        .inner
+}
+
 /// Draw a dialog's action row, one button high and as wide as the dialog:
 /// `add` lays out its buttons right to left, so the first button added is
 /// the rightmost (the confirming action).
