@@ -132,7 +132,7 @@ fn test_help_uses_the_surface_prefix() {
     assert!(tui.starts_with("Available `/research` commands:"), "{tui}");
     let cli = ResearchCliCommand::build_help_message();
     assert!(
-        cli.starts_with("Available `codemason research` commands:"),
+        cli.starts_with("Available `cdmn research` commands:"),
         "{cli}"
     );
     // R-21 removed the stubs the help used to list as not implemented.

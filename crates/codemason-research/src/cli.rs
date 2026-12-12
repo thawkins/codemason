@@ -1027,7 +1027,7 @@ Common create flags:
   --oa-enable                                        Force open-access recovery on
   --no-oa                                            Force open-access recovery off
   --url-cloak                                        Emit source URLs as defanged plain text
-  --age | --max-age <SPAN>                           Reject web sources older than SPAN (30d, 6m, 2y);
+  --age <SPAN>                                       Reject web sources older than SPAN (30d, 6m, 2y);
                                                      implies rejecting undated web sources; the window
                                                      start date is appended to every search query
   --evaluate                                         Append the self-evaluation scorecard
