@@ -12,9 +12,9 @@
 //!
 //! A search field keeps the rows whose name, title, topic or status contains
 //! its text, and each column heading sorts by that column, again to reverse
-//! (R-35). The topic is drawn under the title as supporting text. (R-41's
-//! `material::table` does not exist yet, so the headings are this dialog's own
-//! clickable labels; they move to that component when it lands.)
+//! (R-35). The topic is drawn under the title as supporting text. The table is
+//! `material::table` (R-41): its columns share the dialog's width, and its rows
+//! fill the room the dialog's fixed headline leaves (R-43).
 //!
 //! Archived items are hidden until the **Show archived** chip is on. A run
 //! going now is listed as `running` (merged from app-core's trackers when the
@@ -67,7 +67,7 @@ use codemason_app_core::app::research_menu::{
 };
 use egui::Id;
 
-use crate::dialogs::{material_hint, material_modal_closable};
+use crate::dialogs::{material_hint, material_modal_framed};
 use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
@@ -75,6 +75,10 @@ use crate::material::chip::{ChipKind, chip};
 use crate::material::feedback::linear_progress;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::menu::{menu_frame, menu_item};
+use crate::material::table::{
+    HEADER_HEIGHT, ROW_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row,
+    table_rows,
+};
 use crate::material::text_field::outlined_text_field;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
@@ -113,8 +117,9 @@ pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
 /// Label of the List's search field (R-35).
 pub const SEARCH_LABEL: &str = "Search research items";
 
-/// Accessible name prefix of a sortable column heading (R-35).
-pub const SORT_BY_LABEL: &str = "Sort by";
+/// Accessible name prefix of a sortable column heading (R-35); the table
+/// component names every sortable heading this way.
+pub const SORT_BY_LABEL: &str = crate::material::table::SORT_BY_LABEL;
 
 /// The confirmation's button that runs the confirmed action.
 pub const CONFIRM_LABEL: &str = "Confirm";
@@ -146,40 +151,50 @@ const SEARCH_WIDTH: f32 = 320.0;
 /// Width of the dialog, in points.
 const WIDTH: f32 = 980.0;
 
-/// The share of the window the table may take at most.
-const TABLE_SHARE: f32 = 0.68;
+/// The sort key behind each heading of [`COLUMNS`], in the same order.
+const SORTS: [ResearchSort; 4] = [
+    ResearchSort::Name,
+    ResearchSort::Title,
+    ResearchSort::Status,
+    ResearchSort::Updated,
+];
 
-/// The points the dialog needs around the table: the headline, the heading
-/// row and their gaps, plus the margin a Material dialog keeps
-/// from the window's edge. The table takes what the window has left, so the
-/// dialog's own close button never scrolls out of reach.
-const CHROME_HEIGHT: f32 = 250.0;
-
-/// Tallest the table grows, in points.
-const TABLE_MAX_HEIGHT: f32 = 620.0;
-
-/// The width of each fixed column, in points. The title column takes what the
-/// others leave, so a long title is cut at the column's edge instead of
-/// pushing the buttons off the row.
-const NAME_WIDTH: f32 = 190.0;
-const STATUS_WIDTH: f32 = 104.0;
-const UPDATED_WIDTH: f32 = 96.0;
-const ACTIONS_WIDTH: f32 = 200.0;
-
-/// Narrowest the title column gets, in points: enough for a few characters, so
-/// a title is cut at the column's edge rather than vanishing. A window too
-/// narrow to hold the columns at this width scrolls the table sideways.
-const TITLE_MIN_WIDTH: f32 = 80.0;
-
-/// Number of gaps between the five columns.
-const GAPS: f32 = 4.0;
-
-/// Gap between two columns, in points.
-const COLUMN_GAP: f32 = 12.0;
-
-/// Height of a row, in points: a Material button's height with room above and
-/// below it, so the actions sit comfortably inside the row.
-const ROW_HEIGHT: f32 = 44.0;
+/// The table's columns (R-41, R-43): proportional widths over a floor each,
+/// so a narrow window narrows every column instead of pushing the actions out
+/// of the dialog. The title takes the largest share, and the actions column
+/// is as wide as View and the row's menu button need.
+const TABLE_COLUMNS: [TableColumn<'static>; 5] = [
+    TableColumn {
+        label: COLUMNS[0],
+        share: 2.0,
+        min_width: 88.0,
+        sortable: true,
+    },
+    TableColumn {
+        label: COLUMNS[1],
+        share: 4.0,
+        min_width: 72.0,
+        sortable: true,
+    },
+    TableColumn {
+        label: COLUMNS[2],
+        share: 1.0,
+        min_width: 92.0,
+        sortable: true,
+    },
+    TableColumn {
+        label: COLUMNS[3],
+        share: 1.0,
+        min_width: 84.0,
+        sortable: true,
+    },
+    TableColumn {
+        label: "",
+        share: 0.0,
+        min_width: 136.0,
+        sortable: false,
+    },
+];
 
 /// What a row's button or menu entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,14 +327,17 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
     let mut chosen: Option<ResearchAction> = None;
     // An action the confirmation released, which runs without asking again.
     let mut confirmed = false;
-    let (modal, close) = material_modal_closable(
+    // A fixed headline over a body the table fills (R-43): the table's rows
+    // take the room the window leaves, measured, rather than an estimate.
+    let (modal, close) = material_modal_framed(
         ctx,
         &palette,
         "codemason_research_list_modal",
         RESEARCH_LIST_TITLE,
         WIDTH,
-        CLOSE_LIST,
-        |ui| {
+        Some(CLOSE_LIST),
+        &mut (),
+        |ui, ()| {
             if let Some(pending) = ctx.data(|d| d.get_temp::<Pending>(pending_id())) {
                 chosen = confirm(ui, &palette, pending);
                 confirmed = chosen.is_some();
@@ -370,9 +388,10 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
             if rows.is_empty() {
                 material_hint(ui, &palette, NOTHING_TO_SHOW);
             } else {
-                chosen = table(ctx, ui, &palette, &rows);
+                chosen = table(ui, &palette, &rows);
             }
         },
+        |_, ()| {},
     );
     // A row asked for an action that must be confirmed first: show the
     // confirmation in place of the table, and run nothing yet.
@@ -469,182 +488,77 @@ fn reading(ui: &mut egui::Ui, palette: &Palette) {
 
 /// Draw the item table: the heading row, then one row per item.
 ///
-/// The table is as wide as its columns need, and scrolls sideways - heading and
-/// rows together, so a heading never sits over another column's values - when
-/// the window cannot hold them. That is what keeps **Update** and **View**
-/// reachable at the smallest window the shell runs in, where the columns are
-/// wider than the dialog.
+/// The columns share the dialog's width (R-43), and the rows take the height
+/// the dialog's body has left under the heading, so View and each row's menu
+/// stay inside the dialog at the smallest window the shell runs in. Only a
+/// window too narrow for every column's floor (a large zoom) is wider than
+/// the table's room, and then the table scrolls sideways - heading and rows
+/// together, so a heading never sits over another column's values.
 ///
 /// # Arguments
 ///
-/// * `ctx` - the frame's context, for the table's height.
-/// * `ui` - the dialog's ui.
+/// * `ui` - the dialog's body, bounded to the room it has.
 /// * `palette` - the colours.
-/// * `rows` - the items to draw, newest first.
+/// * `rows` - the items to draw, in the order they are listed.
 ///
 /// # Returns
 ///
 /// The action a row's buttons asked for this frame, if any.
-fn table(
-    ctx: &egui::Context,
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    rows: &[ResearchRow],
-) -> Option<ResearchAction> {
+fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<ResearchAction> {
     let mut chosen = None;
-    // The columns are the table's, so every row's gaps are the same and the
-    // title column's width is exactly what they leave.
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = COLUMN_GAP;
-        let title = title_width(ui.available_width());
-        let width = table_width(title);
-        egui::ScrollArea::horizontal()
-            .id_salt("codemason_research_list_columns")
-            .show(ui, |ui| {
-                // The columns' own width, whatever the window offers: a narrow
-                // window scrolls to the rest instead of losing it.
-                ui.set_min_width(width);
-                heading_row(ui, palette, title);
-                ui.add_space(space::XS);
-                let height = table_height(ctx);
-                // Rows are one height, so only those in view are drawn (R-27):
-                // a long list no longer lays out, and labels, every row each
-                // frame. A row's divider is painted on its top edge rather than
-                // taking a separator's space, which keeps every row the same
-                // height for `show_rows`.
-                egui::ScrollArea::vertical()
-                    .id_salt("codemason_research_list_rows")
-                    .max_height(height)
-                    .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
-                        for index in range {
-                            let Some(row) = rows.get(index) else {
-                                continue;
-                            };
-                            if index > 0 {
-                                let top = ui.cursor().top() - ui.spacing().item_spacing.y / 2.0;
-                                ui.painter().hline(
-                                    ui.max_rect().x_range(),
-                                    top,
-                                    ui.visuals().widgets.noninteractive.bg_stroke,
-                                );
-                            }
-                            if let Some(action) = item_row(ui, palette, row, title) {
-                                chosen = Some(action);
-                            }
-                        }
-                    });
-            });
-    });
-    chosen
-}
-
-/// The width the title column takes: what the other columns and their gaps
-/// leave of `available`, never less than [`TITLE_MIN_WIDTH`].
-///
-/// A window too narrow to hold the columns leaves the floor here, and the table
-/// scrolls sideways to the rest.
-///
-/// # Arguments
-///
-/// * `available` - the dialog's content width, in points.
-#[must_use]
-fn title_width(available: f32) -> f32 {
-    let fixed = NAME_WIDTH + STATUS_WIDTH + UPDATED_WIDTH + ACTIONS_WIDTH;
-    COLUMN_GAP
-        .mul_add(-GAPS, available - fixed)
-        .max(TITLE_MIN_WIDTH)
-}
-
-/// The width the table needs for a title column of `title_width`, in points:
-/// every column and the gaps between them.
-///
-/// # Arguments
-///
-/// * `title_width` - the width the title column takes, in points.
-#[must_use]
-fn table_width(title_width: f32) -> f32 {
-    let columns = NAME_WIDTH + title_width + STATUS_WIDTH + UPDATED_WIDTH + ACTIONS_WIDTH;
-    COLUMN_GAP.mul_add(GAPS, columns)
-}
-
-/// The height the table may take in this window, in points.
-///
-/// # Arguments
-///
-/// * `ctx` - the frame's context, for the window's size.
-#[must_use]
-fn table_height(ctx: &egui::Context) -> f32 {
-    let window = ctx.content_rect().height();
-    (window - CHROME_HEIGHT)
-        .clamp(ROW_HEIGHT, TABLE_MAX_HEIGHT)
-        .min(window * TABLE_SHARE)
-}
-
-/// Draw the table's heading row.
-///
-/// # Arguments
-///
-/// * `ui` - the dialog's ui.
-/// * `palette` - the colours.
-/// * `title_width` - the width of the title column, in points.
-fn heading_row(ui: &mut egui::Ui, palette: &Palette, title_width: f32) {
-    let colour = rgb(palette.m3.on_surface_variant);
-    let current = ui.ctx().data(|d| {
+    let widths = column_widths(&TABLE_COLUMNS, ui.available_width());
+    // The room under the heading row, less a sideways scroll bar's.
+    let rows_height = (ui.available_height() - HEADER_HEIGHT - space::SM).max(ROW_HEIGHT);
+    let (sort, ascending) = ui.ctx().data(|d| {
         d.get_temp::<(ResearchSort, bool)>(sort_id())
             .unwrap_or(DEFAULT_SORT)
     });
-    let heading = |ui: &mut egui::Ui, width: f32, label: &str, key: ResearchSort| {
-        column(ui, width, |ui| {
-            // The sorted column carries an ASCII arrow for its direction.
-            let marker = match current {
-                (sorted, true) if sorted == key => " ^",
-                (sorted, false) if sorted == key => " v",
-                _ => "",
-            };
-            let response = ui.add(
-                egui::Label::new(
-                    egui::RichText::new(format!("{label}{marker}"))
-                        .size(text_size::SMALL)
-                        .color(colour),
-                )
-                .truncate()
-                .selectable(false)
-                .sense(egui::Sense::click()),
-            );
-            let name = format!("{SORT_BY_LABEL} {label}");
-            ui.ctx().accesskit_node_builder(response.id, |node| {
-                node.set_role(egui::accesskit::Role::Button);
-                node.set_label(name);
-            });
-            if response.clicked() {
+    let current = SORTS
+        .iter()
+        .position(|key| *key == sort)
+        .map(|column| TableSort { column, ascending });
+    egui::ScrollArea::horizontal()
+        .id_salt("codemason_research_list_columns")
+        .show(ui, |ui| {
+            if let Some(key) = table_header(ui, palette, &TABLE_COLUMNS, &widths, current)
+                .and_then(|column| SORTS.get(column).copied())
+            {
                 // A second click on the sorted column reverses it; a new
                 // column starts in its natural direction (A to Z, newest
                 // first for Updated).
-                let next = match current {
-                    (sorted, ascending) if sorted == key => (key, !ascending),
-                    _ => (key, key != ResearchSort::Updated),
+                let next = if key == sort {
+                    (key, !ascending)
+                } else {
+                    (key, key != ResearchSort::Updated)
                 };
                 ui.ctx().data_mut(|d| d.insert_temp(sort_id(), next));
             }
+            // Only the rows in view are laid out (R-27).
+            table_rows(
+                ui,
+                "codemason_research_list_rows",
+                rows_height,
+                rows.len(),
+                |ui, index| {
+                    if let Some(row) = rows.get(index)
+                        && let Some(action) = item_row(ui, palette, row, &widths)
+                    {
+                        chosen = Some(action);
+                    }
+                },
+            );
         });
-    };
-    ui.horizontal(|ui| {
-        heading(ui, NAME_WIDTH, COLUMNS[0], ResearchSort::Name);
-        heading(ui, title_width, COLUMNS[1], ResearchSort::Title);
-        heading(ui, STATUS_WIDTH, COLUMNS[2], ResearchSort::Status);
-        heading(ui, UPDATED_WIDTH, COLUMNS[3], ResearchSort::Updated);
-        column(ui, ACTIONS_WIDTH, |_| {});
-    });
+    chosen
 }
 
 /// Draw one item's row.
 ///
 /// # Arguments
 ///
-/// * `ui` - the dialog's ui.
+/// * `ui` - the table's ui.
 /// * `palette` - the colours.
 /// * `row` - the item to draw.
-/// * `title_width` - the width of the title column, in points.
+/// * `widths` - the columns' widths.
 ///
 /// # Returns
 ///
@@ -653,18 +567,18 @@ fn item_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     row: &ResearchRow,
-    title_width: f32,
+    widths: &[f32],
 ) -> Option<ResearchAction> {
     // One id per row, so two rows' buttons never share a widget id.
     ui.push_id(&row.name, |ui| {
         let mut chosen = None;
-        ui.horizontal(|ui| {
-            let content = rgb(palette.m3.on_surface);
-            let supporting = rgb(palette.m3.on_surface_variant);
-            column(ui, NAME_WIDTH, |ui| {
+        let content = rgb(palette.m3.on_surface);
+        let supporting = rgb(palette.m3.on_surface_variant);
+        table_row(ui, palette, widths, false, |ui, column| match column {
+            0 => {
                 ui.add(egui::Label::new(egui::RichText::new(&row.name).color(content)).truncate());
-            });
-            column(ui, title_width, |ui| {
+            }
+            1 => {
                 // The topic under the title, as supporting text (R-35).
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -682,17 +596,17 @@ fn item_row(
                         );
                     }
                 });
-            });
-            column(ui, STATUS_WIDTH, |ui| {
+            }
+            2 => {
                 badge(ui, palette, status_tone(&row.status), &row.status);
-            });
-            column(ui, UPDATED_WIDTH, |ui| {
+            }
+            3 => {
                 ui.add(
                     egui::Label::new(egui::RichText::new(row.updated()).color(supporting))
                         .truncate(),
                 );
-            });
-            column(ui, ACTIONS_WIDTH, |ui| {
+            }
+            _ => {
                 // View is the row's one button (R-33); a row with no report
                 // to open (unreadable, or running before its first write)
                 // draws it disabled.
@@ -706,14 +620,13 @@ fn item_row(
                         name: row.name.clone(),
                     });
                 }
-                ui.add_space(space::XS);
                 if let Some(kind) = row_menu(ui, palette, row) {
                     chosen = Some(ResearchAction {
                         kind,
                         name: row.name.clone(),
                     });
                 }
-            });
+            }
         });
         chosen
     })
@@ -795,27 +708,4 @@ fn named(ui: &mut egui::Ui, palette: &Palette, label: &str, item: &str) -> egui:
         node.set_label(format!("{label} {item}"));
     });
     response
-}
-
-/// Draw `add` in a column `width` points wide and one row tall, so every row's
-/// columns line up with the heading's.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to draw in.
-/// * `width` - the column's width, in points.
-/// * `add` - the column's content.
-fn column(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, ROW_HEIGHT),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            // The column's width is the table's, not its text's: a wider child
-            // would let a long title push the buttons off the row.
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            ui.set_min_height(ROW_HEIGHT);
-            add(ui);
-        },
-    );
 }

@@ -12,6 +12,7 @@
 //! - [`segmented`]: segmented buttons;
 //! - [`radio`]: radio buttons and the group that selects one of them;
 //! - [`select`]: the exposed dropdown menu, one value out of a fixed list;
+//! - [`table`]: a data table with sortable headings and rows of one height;
 //! - [`tabs`]: primary tabs;
 //! - [`list`]: dense one- and two-line list items;
 //! - [`menu`]: the menu surface and its items;
@@ -49,6 +50,7 @@ pub mod select;
 pub mod sheet;
 pub mod stepper;
 pub mod strip;
+pub mod table;
 pub mod tabs;
 pub mod text_field;
 pub mod thumbnail;

@@ -996,13 +996,49 @@ fn test_research_list_says_it_is_waiting_while_the_rows_are_read() {
     );
 }
 
+/// R-43: the columns share the dialog's width, so at the smallest window the
+/// shell runs in every row's actions are inside the dialog without scrolling.
+#[test]
+fn test_research_list_actions_fit_the_smallest_window() {
+    let scratch = Scratch::new("list-smallest");
+    scratch.item(
+        "topic-a",
+        "A title long enough to need the whole title column",
+    );
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    // The smallest window the shell runs in.
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    let menu = harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .rect();
+    let view = harness
+        .get_by_label(&format!("{VIEW_LABEL} topic-a"))
+        .rect();
+    assert!(
+        menu.right() <= dialog.right() + 0.5 && menu.bottom() <= dialog.bottom() + 0.5,
+        "the row's menu is inside the dialog: {menu:?} vs {dialog:?}"
+    );
+    assert!(
+        view.left() >= dialog.left(),
+        "View is inside the dialog: {view:?} vs {dialog:?}"
+    );
+}
+
+/// A window too narrow for every column's floor - here a large zoom - leaves
+/// the table wider than the dialog, and it scrolls sideways to the actions.
 #[test]
 fn test_research_list_scrolls_sideways_to_its_actions_in_a_narrow_window() {
     let scratch = Scratch::new("list-narrow");
     scratch.item("topic-a", "Topic A");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
-    // The smallest window the shell runs in.
-    harness.set_size(egui::vec2(640.0, 480.0));
+    // The smallest window the shell runs in at 150% zoom: 640 pixels are
+    // about 427 points, too narrow for the columns' floors.
+    harness.set_size(egui::vec2(427.0, 480.0));
     harness.run();
     open_list(&mut harness);
     let dialog = harness
