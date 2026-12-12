@@ -57,6 +57,17 @@
 
 ### Added
 
+- Added: `cdmn research create` takes the nine options it lacked
+  (`--summarization-model`, `--research-model`, `--compression-model`,
+  `--final-report-model`, `--max-web-results`, `--max-local-sources`,
+  `--max-synthesis-sources`, `--brief`, `--evaluate`), and `cdmn research
+  config` prints the effective settings (R-44, R-48).
+- Added: `research.limits.*`, `research.clarify` and
+  `research.models.summarization_model` config keys, so retry, timeout,
+  concurrency and source-cap knobs can be set once; a flag still wins for
+  one run (R-47).
+- Added: HTTP `GET /research?all=true&q=`, `POST /research/{name}/archive`,
+  `/unarchive` and `/continue` (R-48).
 - Added: a running research card shows a progress line
   (`phase 2/7 - 12/20 queries - 3m12s`) and its phase rail while it works.
 - Added: a finished research card offers its next steps: Open report, Build
@@ -90,6 +101,17 @@
 
 ### Changed
 
+- Changed: research flags have one name on every surface: `--age`,
+  `--from-url`, `--from-file` and `--fetch-concurrency`, with
+  `--max-age`, `--from-urls`, `--from-files` and `--fetch-concurrently`
+  kept as aliases. `--clarify` is a plain switch. `cdmn research create -h`
+  lists the common flags and `--help` all of them; help names `cdmn`
+  (R-44, R-45, R-47).
+- Changed: `/research` completion offers every verb and flag from one table
+  the parser is tested against (R-46).
+- Changed: `/research list`, `show` and `delete` refuse a flag they do not
+  take, and `create` on an existing name is refused before the run starts
+  (R-49).
 - Changed: the research List is drawn with a new Material data table
   (`material::table`) whose columns share the dialog's width, so every
   row's View and menu buttons are inside the dialog at the smallest window

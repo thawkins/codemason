@@ -2096,17 +2096,18 @@ specific agent instead of the default explore agent.
 Or from the CLI:
 
 ```bash
-# Flags go BEFORE the name: everything after the name is taken as topic text.
+# Flags may come before the name or after the topic; an unknown flag is an error.
+# `cdmn research create -h` lists the common flags, `--help` every flag.
 cdmn research create rust-async "async/await idioms in stable Rust"
 cdmn research create --depth deep --format executive-summary rust-async "async/await idioms"
-cdmn research create --from-urls https://example.com/article rust-async
+cdmn research create --from-url https://example.com/article rust-async
 cdmn research continue rust-async "focus on io_uring integration"
 cdmn research create --mode competitive fireworks "Compare Fireworks AI, Together.ai and Groq"   # --format comparison-table is implied
 cdmn research create --mode supervisor --max-concurrent-research-units 3 rust-async "async/await idioms"
 cdmn research create --max-concepts 3 --max-findings 10 brief "Vector databases"
 cdmn research create --use-local --papers local-only "Project error handling"
 cdmn research create --url-cloak vendors "Managed vector db vendors"
-cdmn research create --max-age 30d llm-pricing "Current frontier model pricing"
+cdmn research create --age 30d llm-pricing "Current frontier model pricing"
 cdmn research list          # aligned table; add --json for machine-readable output
 # create, continue and update print a line per phase on stderr; add --json to
 # stream every event as a `codemason-research: {json}` line on stdout
@@ -2117,6 +2118,23 @@ cdmn research show rust-async
 cdmn research archive rust-async
 cdmn research unarchive rust-async
 cdmn research delete rust-async --yes
+cdmn research config        # the effective `research` settings as JSON
+```
+
+The CLI takes every option the slash command and the Create dialog take,
+under the same names (`--from-url`, `--age`, `--fetch-concurrency`; the old
+`--from-urls`, `--max-age` and `--fetch-concurrently` spellings still work).
+Tuning knobs you set every time can live in `codemason.json` instead, and a
+flag still overrides them for one run:
+
+```jsonc
+{
+  "research": {
+    "clarify": true,
+    "models": { "summarization_model": "ollama:phi4" },
+    "limits": { "fetch_concurrency": 4, "web_phase_timeout_secs": 300 }
+  }
+}
 ```
 
 The HTTP API exposes the same surface at `GET /research`, `POST /research`,
@@ -2124,7 +2142,9 @@ The HTTP API exposes the same surface at `GET /research`, `POST /research`,
 `POST /research` returns `202 Accepted` with a `Location` header pointing to
 `GET /research/<name>/events` (SSE stream of the run's events: a late client
 gets the earlier ones replayed, and the stream ends with `done` or `failed`).
-`POST /research/<name>/cancel` stops a run. A run stopped after gathering
+`POST /research/<name>/cancel` stops a run; `POST /research/<name>/archive`,
+`/unarchive` and `/continue` (with an optional `{"message": ...}` body) and
+`GET /research?all=true&q=<text>` match the slash command's lifecycle verbs. A run stopped after gathering
 continues from its checkpoint with `research continue <name>`, without fetching
 again; Ctrl-C stops a CLI run the same way.
 `GET /research/<name>` supports `?full=true` to include `topic`, `queries`,
