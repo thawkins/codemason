@@ -468,3 +468,115 @@ fn output_format_depth_tier_mode_parsers() {
     assert_eq!(parse_mode("supervisor"), Some(ResearchMode::Supervisor));
     assert_eq!(parse_mode("nonsense"), None);
 }
+
+/// R-45: one primary spelling per flag, the other surfaces' spellings kept as
+/// aliases, so a command copied between the CLI and the slash command parses.
+#[test]
+fn parse_create_accepts_both_spellings_of_age_and_fetch_concurrency() {
+    for line in [
+        "create t topic --fetch-concurrency 3 --age 30d",
+        "create t topic --fetch-concurrently 3 --max-age 30d",
+    ] {
+        match ResearchCliCommand::parse(line) {
+            ResearchCliCommand::Create {
+                fetch_concurrency,
+                max_age,
+                topic,
+                ..
+            } => {
+                assert_eq!(fetch_concurrency, Some(3), "{line}");
+                assert!(max_age.is_some(), "{line}");
+                assert_eq!(topic, "topic", "{line}");
+            }
+            other => panic!("{line}: expected Create, got {other:?}"),
+        }
+    }
+}
+
+/// R-45: help names the binary the user runs.
+#[test]
+fn help_names_the_cdmn_binary() {
+    let help = ResearchCliCommand::build_help_message();
+    assert!(help.contains("`cdmn research`"), "{help}");
+    assert!(help.contains("--fetch-concurrency N"), "{help}");
+}
+
+/// R-46: every verb completion offers is one the parser knows.
+#[test]
+fn completion_verbs_all_parse() {
+    use codemason_research::cli::VERBS;
+    for verb in VERBS {
+        let parsed = ResearchCliCommand::parse(&format!("{verb} item"));
+        assert!(
+            !matches!(parsed, ResearchCliCommand::Unknown(_)),
+            "`{verb}` is not a verb the parser knows: {parsed:?}"
+        );
+    }
+}
+
+/// R-46: every flag completion offers is accepted by some verb, and every
+/// `create` value flag (aliases aside) is offered, so the table cannot drift
+/// from the parser.
+#[test]
+fn completion_flags_match_the_parser() {
+    use codemason_research::cli::{COMPLETION_FLAGS, CREATE_VALUE_FLAGS, FLAG_ALIASES};
+    let commands = [
+        "create item topic",
+        "list",
+        "show item",
+        "delete item",
+        "continue item",
+        "cluster item",
+        "deck item",
+    ];
+    let values = ["", " 3", " 30d", " 2025-01-01", " concepts", " x"];
+    for flag in COMPLETION_FLAGS {
+        let accepted = commands.iter().any(|command| {
+            values.iter().any(|value| {
+                !matches!(
+                    ResearchCliCommand::parse(&format!("{command} {flag}{value}")),
+                    ResearchCliCommand::Invalid(_) | ResearchCliCommand::Unknown(_)
+                )
+            })
+        });
+        assert!(accepted, "no verb accepts `{flag}`");
+        assert!(
+            !FLAG_ALIASES.contains(flag),
+            "`{flag}` is an alias, not a primary name"
+        );
+    }
+    for flag in CREATE_VALUE_FLAGS {
+        assert!(
+            COMPLETION_FLAGS.contains(flag) || FLAG_ALIASES.contains(flag),
+            "`{flag}` is missing from completion"
+        );
+    }
+}
+
+/// R-49: list, show and delete refuse a flag they do not take instead of
+/// ignoring it.
+#[test]
+fn list_show_and_delete_refuse_unknown_flags() {
+    for line in [
+        "list --archived",
+        "show item --yaml",
+        "delete item --force",
+        "list -a",
+        "show item -j",
+        "delete item --yes -n",
+    ] {
+        match ResearchCliCommand::parse(line) {
+            ResearchCliCommand::Invalid(message) => {
+                assert!(message.contains("unknown flag"), "{line}: {message}");
+            }
+            other => panic!("{line}: expected Invalid, got {other:?}"),
+        }
+    }
+    assert!(matches!(
+        ResearchCliCommand::parse("list --all --json"),
+        ResearchCliCommand::List {
+            all: true,
+            json: true
+        }
+    ));
+}

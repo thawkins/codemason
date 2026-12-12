@@ -1205,43 +1205,12 @@ impl App {
                     "help".to_string(),
                 ]
             }
-            "research" => {
-                vec![
-                    "help".to_string(),
-                    "create".to_string(),
-                    "list".to_string(),
-                    "open".to_string(),
-                    "search".to_string(),
-                    "show".to_string(),
-                    "delete".to_string(),
-                    "archive".to_string(),
-                    "update".to_string(),
-                    "cancel".to_string(),
-                    "cluster".to_string(),
-                    "--mode".to_string(),
-                    "--summarization-model".to_string(),
-                    "--evaluate".to_string(),
-                    "--clarify".to_string(),
-                    "--no-clarify".to_string(),
-                    "--format".to_string(),
-                    "--tier".to_string(),
-                    "--depth".to_string(),
-                    "--iterations".to_string(),
-                    "--fetch-concurrently".to_string(),
-                    "--use-local".to_string(),
-                    "--use-specs".to_string(),
-                    "--use-low-relevance".to_string(),
-                    "--use-pdf".to_string(),
-                    "--papers".to_string(),
-                    "--oa-enable".to_string(),
-                    "--no-oa".to_string(),
-                    "--web-time".to_string(),
-                    "--max-concepts".to_string(),
-                    "--max-findings".to_string(),
-                    "--url-cloak".to_string(),
-                    "--age".to_string(),
-                ]
-            }
+            // One table, shared with the parser's tests (R-46).
+            "research" => codemason_research::cli::VERBS
+                .iter()
+                .chain(codemason_research::cli::COMPLETION_FLAGS)
+                .map(|token| (*token).to_string())
+                .collect(),
             "init" => {
                 vec!["config".to_string(), "help".to_string()]
             }

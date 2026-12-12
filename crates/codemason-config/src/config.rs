@@ -3838,7 +3838,13 @@ impl Config {
             base.research.max_queries = research.max_queries;
         }
         base.research.evaluate.merge(&research.evaluate);
+        override_some(&mut base.research.clarify, research.clarify);
+        base.research.limits.merge(research.limits);
         let models = research.models;
+        override_some(
+            &mut base.research.models.summarization_model,
+            models.summarization_model,
+        );
         override_some(
             &mut base.research.models.research_model,
             models.research_model,
@@ -4731,6 +4737,85 @@ pub struct ResearchConfig {
     /// Self-evaluation scorecard settings (FR-015 of specs/opendeepresearch).
     #[serde(default, skip_serializing_if = "ResearchEvaluateConfig::is_empty")]
     pub evaluate: ResearchEvaluateConfig,
+    /// Ask a clarifying question before searching an ambiguous topic (R-47).
+    /// Unset leaves it off; a per-run `--clarify` or `--no-clarify` wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clarify: Option<bool>,
+    /// Tuning knobs a run otherwise takes only as flags (R-47): concurrency,
+    /// timeouts, retries and source caps. A per-run flag wins over each.
+    #[serde(default, skip_serializing_if = "ResearchLimitsConfig::is_empty")]
+    pub limits: ResearchLimitsConfig,
+}
+
+/// A run's tuning knobs (R-47), each unset by default so the built-in
+/// default applies. A per-run flag of the same name wins over each.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ResearchLimitsConfig {
+    /// Pages fetched in parallel (`--fetch-concurrency`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch_concurrency: Option<usize>,
+    /// Local files read in parallel (`--local-concurrently`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_concurrency: Option<usize>,
+    /// Per-page fetch timeout, in seconds (`--fetch-timeout-secs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch_timeout_secs: Option<u64>,
+    /// Whole web phase budget, in seconds (`--web-time`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_phase_timeout_secs: Option<u64>,
+    /// Whole local phase budget, in seconds (`--local-phase-timeout-secs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_phase_timeout_secs: Option<u64>,
+    /// Retries for a failed search (`--search-max-retries`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_max_retries: Option<u32>,
+    /// First retry backoff, in milliseconds (`--search-retry-base-delay-ms`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_retry_base_delay_ms: Option<u64>,
+    /// Total web-search calls a run may make (`--max-search-calls`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_search_calls: Option<usize>,
+    /// Web results kept per run (`--max-web-results`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_web_results: Option<usize>,
+    /// Local files kept as sources (`--max-local-sources`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_local_sources: Option<usize>,
+    /// Sources passed to synthesis (`--max-synthesis-sources`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_synthesis_sources: Option<usize>,
+}
+
+impl ResearchLimitsConfig {
+    /// Returns `true` when no knob is set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Merge a higher config layer: each knob it sets replaces this one's.
+    pub fn merge(&mut self, other: Self) {
+        override_some(&mut self.fetch_concurrency, other.fetch_concurrency);
+        override_some(&mut self.local_concurrency, other.local_concurrency);
+        override_some(&mut self.fetch_timeout_secs, other.fetch_timeout_secs);
+        override_some(
+            &mut self.web_phase_timeout_secs,
+            other.web_phase_timeout_secs,
+        );
+        override_some(
+            &mut self.local_phase_timeout_secs,
+            other.local_phase_timeout_secs,
+        );
+        override_some(&mut self.search_max_retries, other.search_max_retries);
+        override_some(
+            &mut self.search_retry_base_delay_ms,
+            other.search_retry_base_delay_ms,
+        );
+        override_some(&mut self.max_search_calls, other.max_search_calls);
+        override_some(&mut self.max_web_results, other.max_web_results);
+        override_some(&mut self.max_local_sources, other.max_local_sources);
+        override_some(&mut self.max_synthesis_sources, other.max_synthesis_sources);
+    }
 }
 
 /// Supervisor multi-agent graph limits (FR-012).
@@ -4808,6 +4893,9 @@ impl ResearchEvaluateConfig {
 /// model. All fields are optional.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResearchModelsConfig {
+    /// Model used to summarise fetched pages (R-47).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summarization_model: Option<String>,
     /// Model used by research agents / sub-topic workers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub research_model: Option<String>,
@@ -4823,7 +4911,8 @@ impl ResearchModelsConfig {
     /// Returns `true` when every model override is unset.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.research_model.is_none()
+        self.summarization_model.is_none()
+            && self.research_model.is_none()
             && self.compression_model.is_none()
             && self.final_report_model.is_none()
     }
@@ -4870,6 +4959,8 @@ impl ResearchConfig {
             && self.models.is_empty()
             && self.supervisor.is_empty()
             && self.evaluate.is_empty()
+            && self.clarify.is_none()
+            && self.limits.is_empty()
     }
 
     /// Canonical name for "at defaults"; equivalent to
@@ -4893,6 +4984,8 @@ impl Default for ResearchConfig {
             models: ResearchModelsConfig::default(),
             supervisor: ResearchSupervisorConfig::default(),
             evaluate: ResearchEvaluateConfig::default(),
+            clarify: None,
+            limits: ResearchLimitsConfig::default(),
         }
     }
 }

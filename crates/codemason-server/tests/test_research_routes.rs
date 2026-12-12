@@ -884,3 +884,146 @@ fn test_research_finished_runs_are_bounded() {
             .is_some()
     );
 }
+
+/// R-48: `GET /research` hides archived items unless `?all=true`, and `?q=`
+/// keeps the items whose name, title, topic or status contains the text.
+#[tokio::test]
+async fn test_research_list_filters_by_all_and_query() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let kept = format!("{}-kept", test_name());
+    let old = format!("{}-old", test_name());
+    create_test_item(&root, &kept, "rust async runtimes").await;
+    create_test_item(&root, &old, "garden irrigation").await;
+    ResearchManager::new(&root).archive(&old).await.unwrap();
+    let state = research_state("tok", &root);
+
+    let body = body_string(
+        router(state.clone())
+            .oneshot(auth_get("tok", "/research"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(body.contains(&kept) && !body.contains(&old), "{body}");
+
+    let body = body_string(
+        router(state.clone())
+            .oneshot(auth_get("tok", "/research?all=true"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(body.contains(&kept) && body.contains(&old), "{body}");
+
+    let body = body_string(
+        router(state)
+            .oneshot(auth_get("tok", "/research?all=true&q=IRRIGATION"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(!body.contains(&kept) && body.contains(&old), "{body}");
+
+    delete_test_item(&root, &kept).await;
+    delete_test_item(&root, &old).await;
+}
+
+/// R-48: `POST /research/{name}/archive` and `/unarchive` move an item out of
+/// and back into the default list; an unknown item is `404`.
+#[tokio::test]
+async fn test_research_archive_and_unarchive_routes() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "topic").await;
+    let state = research_state("tok", &root);
+
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &format!("/research/{name}/archive"), ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let listed = ResearchManager::new(&root).list(false).await.unwrap();
+    assert!(
+        listed.iter().all(|i| i.name.to_string() != name),
+        "archived"
+    );
+
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &format!("/research/{name}/unarchive"), ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let listed = ResearchManager::new(&root).list(false).await.unwrap();
+    assert!(
+        listed.iter().any(|i| i.name.to_string() == name),
+        "unarchived"
+    );
+
+    let resp = router(state)
+        .oneshot(auth_post("tok", "/research/no-such-item-xyz/archive", ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    delete_test_item(&root, &name).await;
+}
+
+/// R-48: `POST /research/{name}/continue` resumes an item in the background
+/// (`202` with the events `Location`), refuses an item with a live run
+/// (`409`) and an unknown one (`404`).
+#[tokio::test]
+async fn test_research_continue_route() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "topic").await;
+    let state = research_state("tok", &root);
+
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", "/research/no-such-item-xyz/continue", ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    assert!(
+        state
+            .research_runs
+            .lock()
+            .await
+            .get("no-such-item-xyz")
+            .is_none(),
+        "a refused continue frees its claim"
+    );
+
+    let resp = router(state.clone())
+        .oneshot(auth_post(
+            "tok",
+            &format!("/research/{name}/continue"),
+            r#"{"message":"cover tokio too"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        resp.headers().get("location").and_then(|v| v.to_str().ok()),
+        Some(format!("/research/{name}/events").as_str())
+    );
+
+    // A run of the item is now claimed, so a second continue is refused.
+    let busy = format!("{name}-busy");
+    state.research_runs.lock().await.insert(
+        busy.clone(),
+        codemason_server::routes::research::ResearchRunEntry::new(),
+    );
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &format!("/research/{busy}/continue"), ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+    // Stop the background run before removing its item.
+    if let Some(entry) = state.research_runs.lock().await.get(&name) {
+        entry.cancel.cancel();
+    }
+    delete_test_item(&root, &name).await;
+}

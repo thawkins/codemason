@@ -239,6 +239,61 @@ fn build_session_config_flag_overrides_research_config_limits() {
     assert_eq!(session.analysis.max_findings, 7);
 }
 
+/// R-47: every tuning knob, `clarify` and the summarisation model can be set
+/// once in `research.*` config instead of on every run.
+#[test]
+fn build_session_config_reads_tuning_knobs_from_research_config() {
+    let mut cfg = Config::default();
+    let limits = &mut cfg.research.limits;
+    limits.fetch_concurrency = Some(3);
+    limits.local_concurrency = Some(2);
+    limits.fetch_timeout_secs = Some(11);
+    limits.web_phase_timeout_secs = Some(222);
+    limits.local_phase_timeout_secs = Some(33);
+    limits.search_max_retries = Some(4);
+    limits.search_retry_base_delay_ms = Some(55);
+    limits.max_search_calls = Some(66);
+    limits.max_web_results = Some(77);
+    limits.max_local_sources = Some(88);
+    limits.max_synthesis_sources = Some(99);
+    cfg.research.clarify = Some(true);
+    cfg.research.models.summarization_model = Some("a:sum".to_string());
+    let req = ResearchRunRequest::new("cfg-knobs", "topic");
+    let session = build_session_config(&req, Some(&cfg));
+    assert_eq!(session.web.fetch_concurrency, 3);
+    assert_eq!(session.local.local_concurrency, 2);
+    assert_eq!(session.web.fetch_timeout_secs, 11);
+    assert_eq!(session.web.web_phase_timeout_secs, Some(222));
+    assert_eq!(session.local.local_phase_timeout_secs, Some(33));
+    assert_eq!(session.resilience.search_max_retries, 4);
+    assert_eq!(session.resilience.search_retry_base_delay_ms, 55);
+    assert_eq!(session.web.max_search_calls, Some(66));
+    assert_eq!(session.web.max_web_results, 77);
+    assert_eq!(session.local.max_local_sources, 88);
+    assert_eq!(session.analysis.max_synthesis_sources, Some(99));
+    assert!(session.clarify);
+    assert_eq!(
+        session.analysis.summarization_model.as_deref(),
+        Some("a:sum")
+    );
+}
+
+/// R-47: a per-run flag still wins over the configured knob.
+#[test]
+fn build_session_config_flag_overrides_configured_tuning_knobs() {
+    let mut cfg = Config::default();
+    cfg.research.limits.fetch_concurrency = Some(3);
+    cfg.research.clarify = Some(true);
+    let req = ResearchRunRequest {
+        fetch_concurrency: Some(9),
+        clarify: Some(false),
+        ..ResearchRunRequest::new("flag-knobs", "topic")
+    };
+    let session = build_session_config(&req, Some(&cfg));
+    assert_eq!(session.web.fetch_concurrency, 9);
+    assert!(!session.clarify);
+}
+
 #[test]
 fn build_session_config_zero_limit_is_preserved_as_unbounded() {
     // `0` is a meaningful "unbounded" sentinel, not "unset" (FR-016), so it
@@ -649,4 +704,29 @@ fn recorded_values_with_spaces_and_quotes_round_trip() {
     assert_eq!(req.topic, topic);
     assert_eq!(req.from_files, vec![file.to_string()]);
     assert_eq!(req.sources_dir.as_deref(), Some(dir));
+}
+
+/// R-48 review: a continued run keeps the options it was started with, so a
+/// supervisor run resumes as one; the plan's topic (with its follow-up)
+/// replaces the recorded topic.
+#[test]
+fn for_continue_keeps_the_recorded_options() {
+    let req = ResearchRunRequest::for_continue(
+        "rust-async",
+        "Rust async",
+        "rust async\n\nFollow-up: tokio",
+        Some("/research create rust-async rust async --mode supervisor --depth deep"),
+    );
+    assert_eq!(req.mode.as_deref(), Some("supervisor"));
+    assert_eq!(req.depth.as_deref(), Some("deep"));
+    assert_eq!(req.topic, "rust async\n\nFollow-up: tokio");
+    assert_eq!(req.name, "rust-async");
+    assert_eq!(req.title.as_deref(), Some("Rust async"));
+    let session = build_session_config(&req, None);
+    assert_eq!(session.engine.mode, ResearchMode::Supervisor);
+
+    // With nothing recorded, the run uses the defaults.
+    let bare = ResearchRunRequest::for_continue("x", "X", "topic", None);
+    assert_eq!(bare.mode, None);
+    assert_eq!(bare.topic, "topic");
 }

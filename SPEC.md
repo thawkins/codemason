@@ -3575,12 +3575,16 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/automation` | List configured automations (bearer) |
 | GET | `/automation/runs/{id}` | List an automation's run history (bearer) |
 | POST | `/automation/{id}/run` | Enqueue a manual run now (bearer) |
-| GET | `/research` | List research items |
+| GET | `/research` | List research items; `?all=true` includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research gathering session (returns `202 Accepted` with `Location` header) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
+| PUT | `/research/{name}` | Replay the item's recorded invocation in the background (`202` with `Location`; `400` with no recorded invocation; `409` while a run is live) |
 | DELETE | `/research/{name}` | Delete a research item (requires `?confirm=delete-{name}`) |
 | GET | `/research/{name}/events` | SSE stream of a research run's events, replayed from the start (or after `Last-Event-ID`) and ended by `done` or `failed` |
 | POST | `/research/{name}/cancel` | Stop a research run in progress (`202`; `404` when none is live) |
+| POST | `/research/{name}/archive` | Archive a research item (`200`; `404` when there is no such item) |
+| POST | `/research/{name}/unarchive` | Return an archived item to the list (`200`; `404` when there is no such item) |
+| POST | `/research/{name}/continue` | Continue a stopped run in the background, with an optional `{"message": ...}` follow-up; resumes from its checkpoint when it has one (`202` with `Location`; `404`; `409` while a run is live) |
 
 #### 7.2.1 OpenAPI Contract and Typed Client (spec `openhands` FR-007)
 
@@ -4533,22 +4537,24 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research create ... --age <SPAN>` | Reject web sources published longer ago than `SPAN` (`30d`, `6m` = 30 days/month, `2y` = 365 days/year). A source with no publication date is rejected too, because the caller asked for recent material. The window's start date (`now - span`, ISO `YYYY-MM-DD`) is appended to every decomposed search query as `after:YYYY-MM-DD` (`SEARCH_QUERY_AGE_OPERATOR`) so the engines steer towards material inside the window, and the same cut-off instant serves the post-fetch rejection test (`ExclusionReason::TooOld`, the `age` column of the progress table). Off by default; recorded in frontmatter and replayed by `/research update`. |
 | `/research create ... --evaluate` | Append a deterministic quality scorecard to `RESEARCH.md` |
 | `/research create ... --brief <TEXT>` | Provide an explicit research brief |
-| `/research create ... --clarify` | Ask the single clarifying question (disabled by default) |
+| `/research create ... --clarify` | Ask the single clarifying question (off by default, or `research.clarify`) |
 | `/research create <name> <topic>` | Gather sources and write `RESEARCH.md` |
 | `/research create <name> <topic> --iterations N --depth shallow|standard|deep --format ...` | Iterative research with controls |
 | `/research create <name> --from-url <URL>` | Fetch the URL, use it as the research subject and capture it as the primary source |
 | `/research create <name> --from-file <PATH>` | Extract a local document and use it as the research subject |
 | `/research create ... --use-low-relevance` | Retain low-relevance web sources |
+| `/research create ... --fetch-concurrency N` | Pages fetched in parallel (default 10, or `research.limits.fetch_concurrency`). The old spelling `--fetch-concurrently` still parses, as do `--max-age` for `--age` and `--from-urls` / `--from-files` for `--from-url` / `--from-file`, so one command line works on every surface (R-45) |
 | `/research continue <name> [message]` | Add the follow-up to the item's plan and re-run the session on it; a run stopped after gathering resumes from `checkpoint.json` without fetching (`resume` is the same command) |
 | `/research cancel <name>` | Stop a run in progress; the card ends as cancelled and the item gets its earlier status back (also the card's Stop button and the ribbon's Research > Stop) |
 | `/research update <name>` | Replay the recorded invocation for a run and write a new dated report (`RESEARCH-<run date>.md`); the earlier run's report is kept |
-| `/research list` | List research items (read-only: does not rewrite the index) |
+| `/research list [--all] [--json]` | List research items (read-only: does not rewrite the index); `--all` includes archived items. `list`, `show` and `delete` refuse a flag they do not take (R-49) |
 | `/research reindex` | Rebuild `research/INDEX.md` and `research/.index.json` from every item on disk, after items were moved or removed by hand; other commands update only the changed item's entry |
 | `/research open <name>` | Show the path to the item's report (the newest dated `RESEARCH-<date>.md`, or the legacy `RESEARCH.md`) |
 | `/research show <name> [--json]` | Show metadata and sources (each labelled with its own kind) |
 | `/research search <query> [--json]` | Search across every item's resolved report file |
 | `/research delete <name> --yes` | Delete a research item (the GUI requires `--yes`; the CLI prompts) |
 | `/research archive <name>` | Archive a research item |
+| `/research unarchive <name>` | Return an archived item to the list |
 | `/research config` | Print the effective `research` settings as JSON |
 | `/research deck <name>` | Write `DECK-<YYYY-MM-DD>.md` for the item: a deterministic, LLM-free slide deck diffing two of its dated reports (§11.4.1) |
 | `/research deck <name> --from <date> --to <date>` | Diff the named report pair instead of the two most recent; one alone pairs with its adjacent dated report |
@@ -4732,7 +4738,10 @@ The `--tier` flag selects the depth of analysis:
 
 The research system is exposed via REST endpoints (all auth-protected):
 
-- `GET /research` — list all research items as JSON (`{items: [...], count: N}`).
+- `GET /research` — list research items as JSON (`{items: [...], count: N}`).
+  `?all=true` includes archived items; `?q=<text>` keeps the items whose name,
+  title, topic or status contains the text, case-insensitively, as the app's
+  List search does (R-48).
 - `POST /research` — create + run a research session. Returns `202 Accepted`
   immediately with a `Location` header pointing to `GET /research/{name}/events`.
   The research run executes in a background `tokio::spawn` task.
@@ -4756,13 +4765,23 @@ The research system is exposed via REST endpoints (all auth-protected):
 - `POST /research/{name}/cancel` — stop the live run (R-20). Returns `202`, or
   `404` when no run of that name is in progress. The run returns its item to
   the status it had and ends its stream with `done` / `cancelled`.
+- `PUT /research/{name}` — replay the item's recorded invocation as a new run
+  in the background (`202` with `Location`).
+- `POST /research/{name}/archive` / `POST /research/{name}/unarchive` — hide
+  an item from the default list or return it (R-48). `200`, or `404`.
+- `POST /research/{name}/continue` — continue a stopped run in the background
+  (R-48), as `/research continue` does. An optional JSON body
+  `{"message": "..."}` adds a follow-up to the plan; a run stopped after
+  gathering resumes from its checkpoint. Returns `202` with a `Location`
+  header for its events, `404` for an unknown item, or `409` while a run of it
+  is live.
 
 The `POST /research` request body mirrors `ResearchRunRequest`:
 `name`, `topic`, `title`, `from_urls`, `from_files`, `sources_dir`,
 `template`, `depth`, `tier`, `iterations`, `format`, `mode`,
 `summarization_model`, `research_model`, `compression_model`,
 `final_report_model`, `max_concurrent_research_units`, `use_local`,
-`use_specs`, `use_low_relevance`, `papers`, `exclude_academic_engines`,
+`use_specs`, `use_low_relevance`, `papers`,
 `open_access_recovery`, `use_pdf`, `evaluate`,
 `brief`, `clarify`, `fetch_concurrency`, `local_concurrency`,
 `fetch_timeout_secs`, `web_phase_timeout_secs`,
@@ -7286,8 +7305,8 @@ but these are not `codemason.json` keys: `ResearchConfig` has no `few_shot` or
 Per-phase model overrides, carried on every run's configuration. A per-run
 flag for the same phase (`--research-model`, `--compression-model`,
 `--final-report-model`) wins. Values are `provider:model` (or
-`provider/model`); an unset phase uses the session's active model. The planner,
-page summarizer and concept extraction are not covered by these keys.
+`provider/model`); an unset phase uses the session's active model. The planner
+and concept extraction are not covered by these keys.
 
 - `research_model` — the sub-topic research loop (iterative and supervisor
   researchers).
@@ -7295,9 +7314,8 @@ page summarizer and concept extraction are not covered by these keys.
   `research_model` engine compresses.
 - `final_report_model` — the final report synthesis.
 
-There is no `summarization_model` config key; the per-page summarization model
-is set per run with `--summarization-model` on the GUI `/research create`
-command (FR-002).
+- `summarization_model` — the per-page webpage summariser (R-47); a per-run
+  `--summarization-model` wins.
 
 ### `research.supervisor.max_concurrent_research_units` (integer, default 5)
 
@@ -7308,9 +7326,58 @@ wins over this value.
 ### `research.evaluate.enabled` (boolean, default `false`)
 
 Appends a deterministic quality scorecard to every run's `RESEARCH.md`
-(FR-015). A per-run `--evaluate` on the GUI `/research create` command turns it
-on for one run; the `cdmn research create` CLI has no `--evaluate` flag, so
-this key is how CLI runs enable it.
+(FR-015). A per-run `--evaluate` (slash, GUI, CLI or HTTP) turns it on for one
+run.
+
+### `research.clarify` (boolean, optional)
+
+Ask one clarifying question before searching an ambiguous topic (R-47). Unset
+leaves it off; a per-run `--clarify` or `--no-clarify` wins.
+
+### `research.limits.*` (numbers, optional)
+
+A run's tuning knobs (R-47), each unset by default so the built-in default
+applies; the per-run flag of the same name wins over each. `cdmn research
+create -h` lists only the common flags, and `--help` lists these too.
+
+| Key | Flag | Built-in default |
+|-----|------|------------------|
+| `fetch_concurrency` | `--fetch-concurrency` | 10 |
+| `local_concurrency` | `--local-concurrently` | 8 |
+| `fetch_timeout_secs` | `--fetch-timeout-secs` | 30 |
+| `web_phase_timeout_secs` | `--web-time` / `--web-phase-timeout-secs` | 180 (`0` = no limit) |
+| `local_phase_timeout_secs` | `--local-phase-timeout-secs` | none |
+| `search_max_retries` | `--search-max-retries` | 2 |
+| `search_retry_base_delay_ms` | `--search-retry-base-delay-ms` | 200 |
+| `max_search_calls` | `--max-search-calls` | none |
+| `max_web_results` | `--max-web-results` | derived from `--depth` |
+| `max_local_sources` | `--max-local-sources` | 10 |
+| `max_synthesis_sources` | `--max-synthesis-sources` | none |
+
+### Other `research.*` keys
+
+- `open_access_recovery` (boolean), `contact_email` (string) and
+  `oa_min_full_text_chars` (integer, default 1000) — open-access recovery.
+- `exclude_academic_engines` (boolean) — recorded only: scholarly engines are
+  already excluded unless a run passes `--papers`.
+- `max_concepts` (default 5), `max_findings` (default 20), `max_queries`
+  (default 20) — report and query caps; `0` means unbounded.
+
+### How layers combine
+
+A project `codemason.json` is merged over the global one, key by key:
+
+- `open_access_recovery`, `exclude_academic_engines` and `evaluate.enabled`
+  are OR-ed: once on in any layer, they stay on.
+- `max_concepts`, `max_findings`, `max_queries` and `oa_min_full_text_chars`
+  take the higher layer's value when it differs from the built-in default.
+- `contact_email`, `clarify`, each `models.*` key and each `limits.*` key take
+  the higher layer's value when it sets one; an unset key keeps the lower
+  layer's.
+- `supervisor` is replaced as a whole when the higher layer's differs from the
+  default.
+
+A per-run flag then wins over the merged value.
 
 ### Example stanza
 

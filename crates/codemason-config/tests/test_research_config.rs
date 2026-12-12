@@ -134,6 +134,11 @@ fn research_config_round_trips_through_json() {
         models: codemason_config::ResearchModelsConfig::default(),
         supervisor: codemason_config::ResearchSupervisorConfig::default(),
         evaluate: codemason_config::ResearchEvaluateConfig::default(),
+        clarify: Some(true),
+        limits: codemason_config::ResearchLimitsConfig {
+            fetch_concurrency: Some(4),
+            ..Default::default()
+        },
     };
 
     let json = serde_json::to_string(&original).expect("serialize");
@@ -407,4 +412,34 @@ fn research_config_models_partial_overlay_keeps_base_values() {
     assert_eq!(models.research_model.as_deref(), Some("b:project"));
     assert_eq!(models.final_report_model.as_deref(), Some("a:final"));
     assert_eq!(merged.research.supervisor.max_concurrent_research_units, 3);
+}
+
+/// R-47: `research.limits.*`, `research.clarify` and
+/// `research.models.summarization_model` load, and a higher layer replaces
+/// only the knobs it sets.
+#[test]
+fn research_config_limits_clarify_and_summarization_load_and_merge() {
+    let base: Config = serde_json::from_str(
+        r#"{"research": {"clarify": true,
+            "models": {"summarization_model": "a:sum"},
+            "limits": {"fetch_concurrency": 3, "search_max_retries": 4}}}"#,
+    )
+    .expect("parse base");
+    assert_eq!(base.research.clarify, Some(true));
+    assert_eq!(
+        base.research.models.summarization_model.as_deref(),
+        Some("a:sum")
+    );
+    let overlay: Config = serde_json::from_str(
+        r#"{"research": {"clarify": false, "limits": {"fetch_concurrency": 9}}}"#,
+    )
+    .expect("parse overlay");
+    let merged = Config::merge(base, overlay);
+    assert_eq!(merged.research.clarify, Some(false));
+    assert_eq!(merged.research.limits.fetch_concurrency, Some(9));
+    assert_eq!(merged.research.limits.search_max_retries, Some(4));
+    assert_eq!(
+        merged.research.models.summarization_model.as_deref(),
+        Some("a:sum")
+    );
 }

@@ -99,7 +99,7 @@ const PAGE_SUMMARY_TIMEOUT: Duration = Duration::from_secs(120);
 /// middle ground: fast enough to keep wall-clock latency low when a search
 /// returns many candidate URLs, while staying well clear of OS file-descriptor
 /// limits and typical search-provider rate ceilings. Override with the
-/// `--fetch-concurrently N` CLI flag or [`WebGatherer::with_fetch_concurrency`].
+/// `--fetch-concurrency N` CLI flag or [`WebGatherer::with_fetch_concurrency`].
 pub const DEFAULT_FETCH_CONCURRENCY: usize = 10;
 
 /// Upper bound on the number of concurrent sub-query searches issued during the

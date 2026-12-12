@@ -2,7 +2,9 @@
 //!
 //! Exposes the `codemason-research` crate behind a thin REST surface:
 //!
-//! - `GET    /research`              - list every research item (FR-012)
+//! - `GET    /research`              - list research items (FR-012);
+//!   `?all=true` includes archived items and `?q=` keeps those whose name,
+//!   title, topic or status contains the text (R-48)
 //! - `POST   /research`              - create + run a gathering session in
 //!   the background; returns 202 Accepted with the events URL in `Location`
 //! - `GET    /research/{name}`       - show one item (`?full=true` includes
@@ -10,6 +12,11 @@
 //! - `DELETE /research/{name}`       - remove an item (with confirmation)
 //! - `GET    /research/{name}/events` - SSE stream of live events for a
 //!   background run (subscribes to the broadcast channel registered by POST)
+//! - `POST   /research/{name}/archive` and `/unarchive` - hide an item from
+//!   the default list, or return it (R-48)
+//! - `POST   /research/{name}/continue` - resume a stopped run, with an
+//!   optional follow-up `message`, in the background (R-48)
+//! - `POST   /research/{name}/cancel` - stop a live run (R-20)
 //!
 //! All endpoints are mounted under the auth-protected router in
 //! `routes/mod.rs`.
@@ -62,6 +69,9 @@ pub fn research_routes() -> Router<AppState> {
         )
         .route("/{name}/events", get(research_events_stream))
         .route("/{name}/cancel", post(cancel_research))
+        .route("/{name}/archive", post(archive_research))
+        .route("/{name}/unarchive", post(unarchive_research))
+        .route("/{name}/continue", post(continue_research))
 }
 
 /// SSE event name of a research session event.
@@ -258,6 +268,161 @@ async fn cancel_research(
         .into_response()
 }
 
+// -- POST /research/{name}/archive, /unarchive ----------------------------
+
+/// Archive item `name` (R-48): `200` with its new status, `404` when there is
+/// no such item.
+async fn archive_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> axum::response::Response {
+    let manager = ResearchManager::new(research_root(&state));
+    match manager.archive(&name).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "name": name, "status": "archived" })),
+        )
+            .into_response(),
+        Err(e) => research_error_response(e).into_response(),
+    }
+}
+
+/// Return archived item `name` to the list (R-48): `200` with its new status,
+/// `404` when there is no such item.
+async fn unarchive_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> axum::response::Response {
+    let manager = ResearchManager::new(research_root(&state));
+    match manager.unarchive(&name).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "name": name, "status": "unarchived" })),
+        )
+            .into_response(),
+        Err(e) => research_error_response(e).into_response(),
+    }
+}
+
+// -- POST /research/{name}/continue ---------------------------------------
+
+/// Body of `POST /research/{name}/continue`; it may be left out.
+#[derive(Deserialize, Default)]
+struct ContinueResearchRequest {
+    /// A follow-up added to the research plan before the run resumes.
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// Resume the stopped run `name` in the background (R-48), as
+/// `/research continue` does: the follow-up `message` joins the plan, and a
+/// run stopped after gathering starts from its checkpoint (R-21).
+///
+/// - `202 Accepted` with a `Location` header pointing at the SSE stream.
+/// - `404` when there is no such item; `409` when a run of it is in progress.
+async fn continue_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    // The body may be left out, or sent empty with a JSON content type.
+    let message = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        match serde_json::from_slice::<ContinueResearchRequest>(&body) {
+            Ok(request) => request.message,
+            Err(e) => {
+                return error_response(
+                    StatusCode::BAD_REQUEST,
+                    format!("invalid continue request body: {e}"),
+                )
+                .into_response();
+            }
+        }
+    };
+    let manager = ResearchManager::new(research_root(&state));
+    // Claimed before the item is touched, so two requests cannot both
+    // resume it (FUNC-016).
+    let Some((observer, cancel)) =
+        BroadcastObserver::register_if_absent(&state.research_runs, name.clone()).await
+    else {
+        return error_response(
+            StatusCode::CONFLICT,
+            format!("research run '{name}' is already in progress"),
+        )
+        .into_response();
+    };
+    let resumed = match manager.continue_item(&name, message.as_deref()).await {
+        Ok(resumed) => resumed,
+        Err(e) => {
+            state.research_runs.lock().await.remove(&name);
+            return research_error_response(e).into_response();
+        }
+    };
+    // The run keeps its recorded options (mode, depth, ...), so a supervisor
+    // run resumes as one and finds its own checkpoint.
+    let (title, recorded) = match manager.show(&name).await {
+        Ok(item) => (item.title, item.invocation),
+        Err(_) => (name.clone(), None),
+    };
+    let run_req = codemason_research::ResearchRunRequest::for_continue(
+        &name,
+        &title,
+        &resumed.plan.topic,
+        recorded.as_deref(),
+    );
+    let cfg = state.config.read().await.clone();
+    let mut config = codemason_research::build_session_config(&run_req, Some(&cfg));
+    config.resume = true;
+    let provider_registry = state.session_processor.provider_registry.clone();
+    let active_model = codemason_agent::agent::resolve_agent_with_model(
+        &cfg.default_agent,
+        &cfg,
+        &provider_registry,
+    )
+    .ok()
+    .and_then(|agent| agent.model.clone());
+    let session = build_research_session(
+        &state.session_processor.tool_registry,
+        manager.clone(),
+        name.clone(),
+        project_root_for(&state),
+        state.event_bus.clone(),
+        Some(state.storage.clone()),
+        Some(Arc::new(cfg)),
+        Some(provider_registry),
+        active_model,
+        Some(name.as_str()),
+        config.web.max_queries,
+    )
+    .with_cancel(cancel);
+    let runs_registry = state.research_runs.clone();
+    let finished_registry = state.research_finished.clone();
+    let run_name = name.clone();
+    tokio::spawn(async move {
+        let entry = observer.0.clone();
+        let outcome = session
+            .run(&run_name, &title, &config, Arc::new(observer))
+            .await;
+        finish_background_run(
+            &entry,
+            &runs_registry,
+            &finished_registry,
+            &run_name,
+            "continue",
+            outcome,
+        )
+        .await;
+    });
+    let location = format!("/research/{name}/events");
+    (
+        StatusCode::ACCEPTED,
+        [("location", location.as_str())],
+        Json(serde_json::json!({ "name": name, "status": "accepted" })),
+    )
+        .into_response()
+}
+
 /// The terminal run step for a background run that ended with `error`:
 /// `cancelled` for a cancel, `failed` otherwise.
 fn terminal_step(step: &str, error: &codemason_research::ResearchError) -> SessionEvent {
@@ -353,12 +518,45 @@ fn first_out_of_root_path(paths: &[String], root: &StdPath) -> Option<String> {
 
 // -- GET /research --------------------------------------------------------
 
-async fn list_research(State(state): State<AppState>) -> impl IntoResponse {
+/// Query parameters for `GET /research` (R-48).
+#[derive(Deserialize)]
+struct ListResearchQuery {
+    /// Include archived items, as `list --all` does.
+    #[serde(default)]
+    all: bool,
+    /// Keep the items whose name, title, topic or status contains this text
+    /// (case-insensitive), as the app's List search does.
+    #[serde(default)]
+    q: Option<String>,
+}
+
+async fn list_research(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<ListResearchQuery>,
+) -> impl IntoResponse {
     let manager = ResearchManager::new(research_root(&state));
-    match manager.list(false).await {
+    let needle = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_lowercase);
+    match manager.list(query.all).await {
         Ok(items) => {
             let rows: Vec<ResearchItemRow> = items
                 .into_iter()
+                .filter(|item| {
+                    needle.as_deref().is_none_or(|needle| {
+                        [
+                            &item.name.to_string(),
+                            &item.title,
+                            &item.topic,
+                            &item.status.as_str().to_string(),
+                        ]
+                        .iter()
+                        .any(|field| field.to_lowercase().contains(needle))
+                    })
+                })
                 .map(|i| ResearchItemRow::from_item(i, false))
                 .collect();
             (
@@ -632,7 +830,7 @@ impl CreateResearchRequest {
             None => {}
         }
         if let Some(v) = self.fetch_concurrency {
-            parts.push(format!("--fetch-concurrently {v}"));
+            parts.push(format!("--fetch-concurrency {v}"));
         }
         if let Some(v) = self.local_concurrency {
             parts.push(format!("--local-concurrently {v}"));

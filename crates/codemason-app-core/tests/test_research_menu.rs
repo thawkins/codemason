@@ -65,7 +65,7 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         "--compression-model",
         "--final-report-model",
         "--max-concurrent-research-units",
-        "--fetch-concurrently",
+        "--fetch-concurrency",
         "--local-concurrently",
         "--fetch-timeout-secs",
         "--web-phase-timeout-secs",
@@ -243,7 +243,7 @@ fn test_every_option_reaches_the_command_it_names() {
         "anthropic:claude-sonnet-4",
     );
     set(&mut create, "--max-concurrent-research-units", "3");
-    set(&mut create, "--fetch-concurrently", "4");
+    set(&mut create, "--fetch-concurrency", "4");
     set(&mut create, "--local-concurrently", "5");
     set(&mut create, "--fetch-timeout-secs", "60");
     set(&mut create, "--web-phase-timeout-secs", "90");
@@ -738,4 +738,75 @@ fn test_research_menu_view_meta_reads_the_frontmatter_and_deck() {
     );
     assert!(research_view_meta(&dir.join("missing.md")).is_none());
     std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+/// R-46: every option the Create dialog offers is offered by `/research`
+/// completion too, from the one table.
+#[test]
+fn test_research_menu_every_create_option_is_completed() {
+    let completion = codemason_research::cli::COMPLETION_FLAGS;
+    for spec in CREATE_OPTIONS {
+        assert!(
+            completion.contains(&spec.flag),
+            "{} is not offered by completion",
+            spec.flag
+        );
+    }
+}
+
+/// R-47: a knob set in `research.limits` (and the summarisation model) is the
+/// value a blank Create field takes, so the dialog shows it.
+#[test]
+fn test_research_menu_defaults_show_configured_tuning_knobs() {
+    let mut research = codemason_config::ResearchConfig::default();
+    research.limits.fetch_concurrency = Some(3);
+    research.limits.max_web_results = Some(40);
+    research.models.summarization_model = Some("a:sum".to_string());
+    let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
+    assert_eq!(
+        defaults.get("--fetch-concurrency").map(String::as_str),
+        Some("3")
+    );
+    assert_eq!(
+        defaults.get("--max-web-results").map(String::as_str),
+        Some("40")
+    );
+    assert_eq!(
+        defaults.get("--summarization-model").map(String::as_str),
+        Some("a:sum")
+    );
+    assert!(
+        !defaults.contains_key("--search-max-retries"),
+        "unset knobs stay blank"
+    );
+}
+
+/// PR 244 review: Clarify first has three answers, so an explicit Off sends
+/// `--no-clarify` and overrides `research.clarify`; unset leaves it to the
+/// configuration.
+#[test]
+fn test_research_menu_clarify_off_overrides_the_configuration() {
+    use codemason_research::cli::ResearchCliCommand;
+    let mut create = ResearchCreate::default();
+    create.name = "rust-async".to_string();
+    create.topic = "rust async".to_string();
+    assert!(matches!(
+        option("--clarify").map(|spec| spec.kind),
+        Some(Kind::TriSwitch { .. })
+    ));
+    create.set_tri("--clarify", Some(false));
+    assert!(
+        create.invocation().contains("--no-clarify"),
+        "{}",
+        create.invocation()
+    );
+    match create.to_command() {
+        Ok(ResearchCliCommand::Create { clarify, .. }) => assert_eq!(clarify, Some(false)),
+        other => panic!("expected Create, got {other:?}"),
+    }
+    create.set_tri("--clarify", None);
+    match create.to_command() {
+        Ok(ResearchCliCommand::Create { clarify, .. }) => assert_eq!(clarify, None),
+        other => panic!("expected Create, got {other:?}"),
+    }
 }

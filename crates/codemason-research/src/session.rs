@@ -480,7 +480,7 @@ pub struct WebConfig {
     /// web-gathering phase. Defaults to [`DEFAULT_FETCH_CONCURRENCY`] (10).
     /// Larger values reduce wall-clock latency when a search returns many
     /// hits, at the cost of more in-flight HTTP connections and memory.
-    /// Override per-run with the `--fetch-concurrently N` CLI flag.
+    /// Override per-run with the `--fetch-concurrency N` CLI flag.
     pub fetch_concurrency: usize,
     /// Maximum wall-clock time in seconds for a single page fetch. Pages that
     /// take longer are treated as a fetch failure so a slow URL cannot stall the
