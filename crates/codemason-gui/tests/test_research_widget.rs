@@ -674,3 +674,45 @@ fn test_research_widget_stopped_and_failed_cards_offer_continue() {
         "a complete card has its own next steps"
     );
 }
+
+/// R-56: over 100 frames a running card builds its log text only while the
+/// log is open, and then at most once per frame: the work does not grow with
+/// the frames already drawn.
+#[test]
+fn test_research_widget_log_work_stays_flat_over_100_frames() {
+    let palette = support_material::palette();
+    let mut progress = searching();
+    for n in 0..50 {
+        progress.apply(SessionPhase::Web, StepStatus::Started, format!("query {n}"));
+    }
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 420.0))
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            );
+        });
+    let builds = codemason_gui::panels::research_widget::record_builds;
+    let before = builds();
+    for _ in 0..100 {
+        harness.run();
+    }
+    assert_eq!(builds() - before, 0, "a collapsed log is never built");
+
+    harness.get_by_role(Role::ListItem).click();
+    harness.run();
+    let opened = builds();
+    for _ in 0..100 {
+        harness.run();
+    }
+    let per_frame = (builds() - opened) as f64 / 100.0;
+    assert!(
+        per_frame <= 1.0,
+        "an open log is built at most once per frame: {per_frame}"
+    );
+}

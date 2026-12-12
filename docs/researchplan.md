@@ -643,6 +643,7 @@ Two facts shape this phase:
 - **Evidence:** R-24 to R-27 throttle refresh, cache the parsed report, build the card log lazily and virtualise the List. A wall-clock check is unreliable here: PERF-078 measured a 94% median swing between two back-to-back runs of the same bench.
 - **Change:** count work instead of time. With a running card and a 200 KB report open, render 100 frames in a kittest harness and count report parses, log line builds and List rows laid out.
 - **Verify:** the report is parsed once, card log and List work stay bounded by what is on screen, and none of the counts grows with the frame count.
+- **Result:** `test_research_repaint_work_stays_flat_over_100_frames` (a 200 KB report is parsed once in 100 frames; a 120-item List lays out the same rows, fewer than 40, every frame) and `test_research_widget_log_work_stays_flat_over_100_frames` (a collapsed log is never built). An open log is rebuilt once per frame, from the whole run record rather than the lines in view; that is flat over frames but grows with the run's length. Follow-up if long runs show it: cache the record by step count.
 
 ### R-57 Close out (1 h)
 

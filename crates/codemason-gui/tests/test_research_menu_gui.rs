@@ -1729,3 +1729,61 @@ fn test_research_list_offers_every_lifecycle_action() {
         .collect();
     assert!(missing.is_empty(), "the List offers no {missing:?}");
 }
+
+/// R-56: over 100 frames a 200 KB report is parsed once, and a List of 120
+/// items lays out the same few rows each frame: neither count grows with
+/// the frames drawn or, for the List, with the number of items.
+#[test]
+fn test_research_repaint_work_stays_flat_over_100_frames() {
+    let scratch = Scratch::new("repaint-flat");
+    for n in 0..120 {
+        scratch.item(&format!("topic-{n:03}"), &format!("Topic {n:03}"));
+    }
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+
+    let mut markdown = String::new();
+    let mut n = 0;
+    while markdown.len() < 200 * 1024 {
+        n += 1;
+        markdown.push_str(&format!(
+            "## Section {n}\n\nSee https://example.com/{n} for more on this point.\n\n"
+        ));
+    }
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::OpenResearchView {
+                name: "topic-000".to_string(),
+                path: scratch.dir.dir().join("RESEARCH.md"),
+                markdown,
+            }),
+    );
+    let parses = codemason_gui::panels::messages::document_preparations;
+    let before = parses();
+    for _ in 0..100 {
+        harness.run();
+    }
+    assert_eq!(parses() - before, 1, "100 frames parse the report once");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+
+    open_list(&mut harness);
+    let rows = codemason_gui::material::table::rows_laid_out;
+    let first = rows();
+    harness.run();
+    let per_frame = rows() - first;
+    assert!(
+        per_frame > 0 && per_frame < 40,
+        "one frame lays out only the rows in view: {per_frame}"
+    );
+    let start = rows();
+    for _ in 0..100 {
+        harness.run();
+    }
+    assert_eq!(
+        rows() - start,
+        100 * per_frame,
+        "every frame lays out the same rows"
+    );
+}
