@@ -2801,6 +2801,7 @@ impl App {
                 let result = run_plugin_store_install(&dirs, &workdir, kind, &id, &source);
                 if result.succeeded {
                     self.refresh_plugin_store_installed();
+                    self.refresh_plugin_command_surface();
                 }
                 self.apply_plugin_store_install_result(result);
             }
@@ -2837,6 +2838,10 @@ impl App {
         };
         if result.succeeded {
             self.refresh_plugin_store_installed();
+            // The plugin is on disk and enabled now: adopt what it contributes
+            // (its `commands/*.md` and `skills/` directories) so the `/` menu
+            // offers them without a restart (spec `plugins` FR-031).
+            self.refresh_plugin_command_surface();
         }
         self.apply_plugin_store_install_result(result);
     }
