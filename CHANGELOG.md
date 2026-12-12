@@ -96,7 +96,11 @@
   instead of past its edge; the Create dialog keeps Start research and
   Cancel in a fixed footer under a scrolling body, and labels its
   tri-switch as a field; a finished or failed run card's marker uses the
-  theme's Material roles (R-41 to R-43).
+  theme's Material roles (R-41 to R-43). In a very short window the
+  dialog bodies shrink with no floor (scrolling as a whole when needed), a
+  long option error scrolls in a bounded line, a long Update confirmation
+  scrolls above Back and Confirm, and the tri-switch is a radio group named
+  by its label for assistive technology.
 
 - Changed: the Create research dialog opens on the topic, suggests the name
   from it, and shows Depth, Tier, Mode and Format with hints that say what

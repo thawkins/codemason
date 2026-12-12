@@ -58,6 +58,27 @@ fn test_material_dialog_error_wraps_inside_the_dialog() {
     assert!(label.height() > 20.0, "a long error wraps: {label:?}");
 }
 
+/// A bounded error scrolls in place: whatever follows it starts no lower
+/// than the bound, however long the message.
+#[test]
+fn test_material_dialog_bounded_error_scrolls_within_its_height() {
+    use codemason_gui::material::dialog::{ERROR_MAX_HEIGHT, dialog_error_bounded};
+    let palette = support_material::palette();
+    let message = "refused value ".repeat(200);
+    let harness = support_material::builder()
+        .with_size(egui::vec2(320.0, 800.0))
+        .build_ui(move |ui| {
+            ui.set_width(240.0);
+            dialog_error_bounded(ui, &palette, "error", &message);
+            ui.label("after");
+        });
+    let after = harness.get_by_label("after").rect();
+    assert!(
+        after.top() <= ERROR_MAX_HEIGHT + 40.0,
+        "the next widget follows the bound: {after:?}"
+    );
+}
+
 /// Every dialog draws its error text through `material::dialog::dialog_error`,
 /// so no dialog source paints text in the `error` role by hand.
 #[test]

@@ -476,6 +476,31 @@ fn test_research_create_actions_stay_in_view_at_the_smallest_window() {
     }
 }
 
+/// A long refused option value does not grow the footer past the window:
+/// the error is bounded, and Start and Cancel stay on screen.
+#[test]
+fn test_research_create_long_option_error_keeps_the_actions_in_view() {
+    let scratch = Scratch::new("create-long-error");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_entry(&mut harness, "Create");
+    open_advanced(&mut harness);
+    harness.get_by_label("Iterations").scroll_to_me();
+    harness.run();
+    harness.get_by_label("Iterations").click();
+    harness.run();
+    harness
+        .get_by_label("Iterations")
+        .type_text(&"3x ".repeat(2000));
+    harness.run();
+    // Typed in the default window, then shown in the smallest one.
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    for label in [OK_CREATE, CANCEL_CREATE] {
+        let action = harness.get_by_label(label).rect();
+        assert!(action.bottom() <= 480.0, "{label} is in view: {action:?}");
+    }
+}
+
 #[test]
 fn test_research_create_starts_the_run_with_the_typed_values() {
     let scratch = Scratch::new("create-ok");
@@ -1356,6 +1381,45 @@ fn test_research_list_update_confirmation_shows_the_recorded_command() {
             .is_some(),
         "the confirmation names the recorded command"
     );
+}
+
+/// A long recorded command scrolls inside the confirmation, so Back and
+/// Confirm stay on screen.
+#[test]
+fn test_research_list_long_confirmation_keeps_its_buttons_in_view() {
+    let scratch = Scratch::new("list-long-confirm");
+    let long = format!("/research create topic-a {}", "rust async ".repeat(400));
+    item_with(&scratch, "topic-a", "complete", Some(&long));
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(UPDATE_LABEL).click();
+    harness.run();
+    for label in [list_dialog::BACK_LABEL, CONFIRM_LABEL] {
+        let button = harness.get_by_label(label).rect();
+        assert!(button.bottom() <= 480.0, "{label} is in view: {button:?}");
+    }
+}
+
+/// The List's rows shrink to the room a short window leaves, so the dialog
+/// stays inside the window.
+#[test]
+fn test_research_list_fits_a_short_window() {
+    let scratch = Scratch::new("list-short");
+    scratch.item("topic-a", "A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(427.0, 200.0));
+    harness.run();
+    open_list(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    assert!(dialog.bottom() <= 200.0, "{dialog:?}");
 }
 
 /// R-32: Delete asks first, then deletes the item as `/research delete --yes`.

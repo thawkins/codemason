@@ -99,7 +99,9 @@ fn test_material_segmented_field_is_labelled_above_with_supporting_text_below() 
         },
         0,
     );
-    let label = harness.get_by_label("Open access").rect();
+    let label = harness
+        .get_by_role_and_label(egui::accesskit::Role::Label, "Open access")
+        .rect();
     let segment = harness.get_by_label("On").rect();
     let supporting = harness.get_by_label("Prefer open-access sources").rect();
     assert!(
@@ -116,4 +118,26 @@ fn test_material_segmented_field_is_labelled_above_with_supporting_text_below() 
         label.height(),
         supporting.height()
     );
+}
+
+/// A segmented field's options are one radio group named by the field's
+/// label, so assistive technology says which setting "On" and "Off" belong to.
+#[test]
+fn test_material_segmented_field_names_its_radio_group() {
+    use codemason_gui::material::segmented::segmented_field;
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui_state(
+        move |ui, selected: &mut usize| {
+            segmented_field(
+                ui,
+                &palette,
+                "Open access",
+                &["Default", "On", "Off"],
+                selected,
+                None,
+            );
+        },
+        0,
+    );
+    harness.get_by_role_and_label(egui::accesskit::Role::RadioGroup, "Open access");
 }

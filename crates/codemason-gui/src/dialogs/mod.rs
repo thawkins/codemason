@@ -1097,17 +1097,14 @@ fn modal_response<R>(
     (modal, closed)
 }
 
-/// The shortest a framed dialog's body gets, in points, so a few rows or
-/// fields still show in a very short window.
-const MIN_FRAMED_BODY: f32 = 96.0;
-
 /// A Material dialog laid out as a fixed headline and footer around a body
 /// that takes the room between them (R-43).
 ///
-/// The body is not scrolled for it: its ui is bounded to the room the window
-/// leaves (`ui.available_height()` is that room), so the body sizes its own
-/// scroll area to fit - a table to its rows, a form to its fields - and the
-/// footer's actions never scroll away. The footer's height is measured as it
+/// The body's ui is bounded to the room the window leaves
+/// (`ui.available_height()` is that room, with no floor), so the body sizes
+/// its own scroll area to fit - a table to its rows, a form to its fields -
+/// and the footer's actions never scroll away. Only a window too short for
+/// the body's fixed parts scrolls the body as a whole. The footer's height is measured as it
 /// is drawn and kept for the next frame; a frame whose footer changed height
 /// is drawn again, so the layout never shows a frame laid out for an estimate.
 ///
@@ -1158,9 +1155,20 @@ pub(crate) fn material_modal_framed<S, R>(
                     None => dialog_headline(ui, palette, title),
                 }
                 let footer_height = ctx.data(|d| d.get_temp::<f32>(footer_id).unwrap_or(0.0));
-                let room = (ui.available_height() - footer_height).max(MIN_FRAMED_BODY);
-                let inner = ui
-                    .allocate_ui(egui::vec2(ui.available_width(), room), |ui| body(ui, state))
+                // No floor: a floor would push the footer's actions out of a
+                // short window, and the body scrolls in whatever room is left.
+                let room = (ui.available_height() - footer_height).max(0.0);
+                // The body sizes itself to `room`; a body whose fixed parts
+                // (a search field, a heading row) need more than a very short
+                // window leaves scrolls as a whole instead of pushing the
+                // footer out of the window.
+                let inner = egui::ScrollArea::vertical()
+                    .id_salt("framed_body")
+                    .max_height(room)
+                    .show(ui, |ui| {
+                        ui.set_max_height(room);
+                        body(ui, state)
+                    })
                     .inner;
                 let top = ui.cursor().min.y;
                 footer(ui, state);

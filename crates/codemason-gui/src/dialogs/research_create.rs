@@ -502,9 +502,16 @@ fn footer(ui: &mut egui::Ui, palette: &Palette, frame: &mut Frame<'_>) {
     ui.add_space(space::MD);
     if let Some((spec, problem)) = problem {
         // The error line takes the reader to its field (R-37).
-        let line = crate::material::dialog::dialog_error(ui, palette, &problem)
-            .interact(egui::Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        // Bounded: the message quotes the typed value, and a long one must
+        // not push Start and Cancel out of the window.
+        let line = crate::material::dialog::dialog_error_bounded(
+            ui,
+            palette,
+            "codemason_research_create_error",
+            &problem,
+        )
+        .interact(egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
         if line.clicked() {
             if let Some(index) = GROUPS.iter().position(|group| *group == spec.group) {
                 frame.tab = index;

@@ -76,8 +76,7 @@ use crate::material::feedback::linear_progress;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::menu::{menu_frame, menu_item};
 use crate::material::table::{
-    HEADER_HEIGHT, ROW_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row,
-    table_rows,
+    HEADER_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
 };
 use crate::material::text_field::outlined_text_field;
 use crate::metrics::{space, text_size};
@@ -454,11 +453,20 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
 /// The confirmed action on Confirm; `None` while it waits, or after Back
 /// (which returns to the table).
 fn confirm(ui: &mut egui::Ui, palette: &Palette, pending: Pending) -> Option<ResearchAction> {
-    ui.label(
-        egui::RichText::new(&pending.question)
-            .size(text_size::BODY)
-            .color(rgb(palette.m3.on_surface)),
-    );
+    // The question scrolls in the room above Back and Confirm: a long
+    // recorded command must not push the buttons out of the window.
+    let question_height =
+        (ui.available_height() - crate::material::button::HEIGHT - space::MD).max(0.0);
+    egui::ScrollArea::vertical()
+        .id_salt("codemason_research_list_confirm")
+        .max_height(question_height)
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(&pending.question)
+                    .size(text_size::BODY)
+                    .color(rgb(palette.m3.on_surface)),
+            );
+        });
     ui.add_space(space::MD);
     let mut chosen = None;
     ui.horizontal(|ui| {
@@ -508,7 +516,7 @@ fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<R
     let mut chosen = None;
     let widths = column_widths(&TABLE_COLUMNS, ui.available_width());
     // The room under the heading row, less a sideways scroll bar's.
-    let rows_height = (ui.available_height() - HEADER_HEIGHT - space::SM).max(ROW_HEIGHT);
+    let rows_height = (ui.available_height() - HEADER_HEIGHT - space::SM).max(0.0);
     let (sort, ascending) = ui.ctx().data(|d| {
         d.get_temp::<(ResearchSort, bool)>(sort_id())
             .unwrap_or(DEFAULT_SORT)

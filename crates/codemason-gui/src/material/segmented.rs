@@ -208,7 +208,15 @@ pub fn segmented_field(
         let font = super::label_font(ui.ctx(), FIELD_LABEL_SIZE);
         let colour = content_colour(ui, palette, rgb(m3.on_surface_variant));
         ui.label(egui::RichText::new(label).font(font).color(colour));
-        let response = segmented_buttons(ui, palette, options, selected);
+        // The segments are one radio group named by the label, so assistive
+        // technology says which setting "On" and "Off" belong to.
+        let enabled = ui.is_enabled();
+        let inner = ui.scope(|ui| segmented_buttons(ui, palette, options, selected));
+        let mut response = inner.response;
+        response.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, enabled, label));
+        if inner.inner.changed() {
+            response.mark_changed();
+        }
         if let Some(supporting) = supporting {
             ui.horizontal(|ui| {
                 ui.add_space(SUPPORTING_INDENT);
