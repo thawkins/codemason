@@ -621,8 +621,8 @@ Two facts shape this phase:
 ### R-53 A late failure keeps the gathered sources (3 h)
 
 - **Evidence:** R-03 (bad citation), R-06 (supervisor synthesis), R-16 (`complete_raw`) and R-21 (checkpoint and resume) each have their own tests, but nothing runs the whole path: gather, fail late, continue.
-- **Change:** an end-to-end session test with a fake LLM that fails at final synthesis after gathering, for tiered and supervisor mode. Add only what the existing tests (`test_research_resume.rs`, `test_research_integration.rs`, `test_llm_completion.rs`) do not already cover.
-- **Verify:** after the failure the sources and checkpoint are on disk; `continue` finishes the report with zero new fetches (R-51 counter).
+- **Change:** an end-to-end session test with a fake LLM that fails at final synthesis after gathering, for tiered and supervisor mode. Add only what the existing tests (`test_research_resume.rs`, `test_research_integration.rs`, `test_llm_completion.rs`) do not already cover: they cover a *cancelled* run resuming from its checkpoint, but not an LLM *failure*.
+- **Verify:** the run does not fail. It writes a report whose summary says the synthesis failed, followed by the mechanical digest, and keeps every gathered source in the outcome, the report and `sources/`. (In both modes the final synthesis is the only LLM call after the gather, so it is the late failure that matters.)
 
 ### R-54 Every citation resolves to the right source (3 h)
 

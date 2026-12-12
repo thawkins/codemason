@@ -140,6 +140,8 @@ mod test_research_baseline;
 mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]
 mod test_research_config_fallbacks;
+#[path = "test_research_late_failure.rs"]
+mod test_research_late_failure;
 #[path = "test_run_counters.rs"]
 mod test_run_counters;
 
