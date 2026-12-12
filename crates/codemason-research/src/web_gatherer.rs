@@ -946,6 +946,14 @@ pub trait WebSearchTool: Send + Sync {
     }
 }
 
+/// Fetch one page body, capped at [`MAX_SOURCE_BODY_BYTES`], and count its
+/// bytes toward the run's total (R-51).
+async fn fetch_counted(fetch: &dyn WebFetchTool, url: &str) -> anyhow::Result<WebFetchedPage> {
+    let page = fetch.fetch_with_limit(url, MAX_SOURCE_BODY_BYTES).await?;
+    crate::run_counters::record_fetch(page.body.len());
+    Ok(page)
+}
+
 /// Trait abstracting the existing `webfetch` tool.
 #[async_trait]
 pub trait WebFetchTool: Send + Sync {
@@ -1678,13 +1686,13 @@ impl WebGatherer {
                 "PDF web source excluded; use --use-pdf to enable"
             ));
         }
-        let page = tokio::time::timeout(
-            self.fetch_timeout,
-            self.fetch.fetch_with_limit(url, MAX_SOURCE_BODY_BYTES),
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!("fetch timed out after {}s", self.fetch_timeout.as_secs()))?
-        .map_err(|e| anyhow::anyhow!("failed to fetch seed URL {url}: {e}"))?;
+        let page =
+            tokio::time::timeout(self.fetch_timeout, fetch_counted(self.fetch.as_ref(), url))
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!("fetch timed out after {}s", self.fetch_timeout.as_secs())
+                })?
+                .map_err(|e| anyhow::anyhow!("failed to fetch seed URL {url}: {e}"))?;
         let body = fence_source_body(&page.body);
         let title = clean_web_source_title(&page.title, url);
         let media_type = classify_web_source(url, page.content_type.as_deref())
@@ -3319,7 +3327,7 @@ impl WebGatherer {
                         );
                         let recovered_result = tokio::time::timeout(
                             fetch_timeout,
-                            fetch_tool.fetch_with_limit(&recovered_url, MAX_SOURCE_BODY_BYTES),
+                            fetch_counted(fetch_tool.as_ref(), &recovered_url),
                         )
                         .await;
                         match recovered_result {
@@ -3717,11 +3725,7 @@ async fn fetch_candidate(
         if let Some(page_type) = special_page_type {
             Ok(Ok(synthesize_hit_page(&hit, page_type)))
         } else {
-            tokio::time::timeout(
-                fetch_timeout,
-                fetch_tool.fetch_with_limit(&hit.url, MAX_SOURCE_BODY_BYTES),
-            )
-            .await
+            tokio::time::timeout(fetch_timeout, fetch_counted(fetch_tool.as_ref(), &hit.url)).await
         };
     // Best-effort language detection is CPU-bound lingua work:
     // compute it here, concurrent with the other in-flight

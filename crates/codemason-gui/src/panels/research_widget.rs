@@ -120,6 +120,10 @@ pub const OPEN_FOLDER_LABEL: &str = "Open folder";
 /// Label of a failed card's button that re-runs its command (R-31).
 pub const RETRY_LABEL: &str = "Retry";
 
+/// Label of a stopped or failed run card's button that continues its item,
+/// as `/research continue <name>` does (R-55).
+pub const CONTINUE_LABEL: &str = "Continue";
+
 /// Label of a failed card's button that copies the error (R-31).
 pub const COPY_ERROR_LABEL: &str = "Copy error";
 
@@ -178,6 +182,8 @@ pub enum CardAction {
     OpenFolder,
     /// Re-run the failed run's recorded command (R-31).
     Retry,
+    /// Continue the stopped or failed run's item (R-55).
+    Continue,
     /// Copy the failed run's error, in full (R-31).
     CopyError(String),
 }
@@ -729,11 +735,31 @@ pub fn can_retry(progress: &ResearchProgress) -> bool {
         .is_some_and(|line| line.trim_start().starts_with("/research "))
 }
 
-/// The buttons a stopped card offers (R-31): a finished run's next steps, or a
-/// failed run's error in full with Retry and Copy error.
+/// Whether a stopped or failed card can continue its item (R-55): only a run
+/// that works on an item (create, continue, update) left one to continue.
 ///
-/// A running or cancelled card offers none here (a running card's Stop is in
-/// its header).
+/// # Arguments
+///
+/// * `progress` - the card's run.
+#[must_use]
+pub fn can_continue(progress: &ResearchProgress) -> bool {
+    progress.invocation.as_deref().is_some_and(|line| {
+        let line = line.trim_start();
+        [
+            "/research create ",
+            "/research continue ",
+            "/research update ",
+        ]
+        .iter()
+        .any(|verb| line.starts_with(verb))
+    })
+}
+
+/// The buttons a stopped card offers (R-31): a finished run's next steps, or a
+/// failed run's error in full with Retry, Continue and Copy error. A cancelled
+/// run offers Continue (R-55).
+///
+/// A running card offers none here (its Stop is in its header).
 fn next_steps(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -742,7 +768,16 @@ fn next_steps(
 ) -> Option<CardAction> {
     let mut action = None;
     match outcome {
-        Outcome::Running | Outcome::Cancelled => {}
+        Outcome::Running => {}
+        Outcome::Cancelled => {
+            if can_continue(progress) {
+                ui.horizontal_wrapped(|ui| {
+                    if card_button(ui, palette, CONTINUE_LABEL) {
+                        action = Some(CardAction::Continue);
+                    }
+                });
+            }
+        }
         Outcome::Complete => {
             ui.horizontal_wrapped(|ui| {
                 if progress.deck.is_none() {
@@ -763,6 +798,9 @@ fn next_steps(
             error_banner(ui, palette, &reason, |ui| {
                 if can_retry(progress) && card_button(ui, palette, RETRY_LABEL) {
                     action = Some(CardAction::Retry);
+                }
+                if can_continue(progress) && card_button(ui, palette, CONTINUE_LABEL) {
+                    action = Some(CardAction::Continue);
                 }
                 if card_button(ui, palette, COPY_ERROR_LABEL) {
                     action = Some(CardAction::CopyError(reason.clone()));

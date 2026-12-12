@@ -5,10 +5,11 @@
 //!
 //! **View** is the row's one button. Everything else is in its row menu
 //! ([`MORE_LABEL`]): View deck (when the item has a `DECK-*.md`), Open folder,
-//! Copy path, Update, Archive or Unarchive, and Delete. Update re-runs the
-//! whole pipeline and overwrites the report, and Delete cannot be undone, so
-//! both first turn the dialog into a confirmation - Update's shows the command
-//! it will replay - and run only on its confirm button.
+//! Copy path, Update, Continue, Archive or Unarchive, and Delete. Update
+//! re-runs the whole pipeline and overwrites the report, and Delete cannot be
+//! undone, so both first turn the dialog into a confirmation - Update's shows
+//! the command it will replay - and run only on its confirm button. Continue
+//! (R-55) asks the same way, with a field for an optional follow-up question.
 //!
 //! A search field keeps the rows whose name, title, topic or status contains
 //! its text, and each column heading sorts by that column, again to reverse
@@ -88,6 +89,13 @@ pub const RESEARCH_LIST_TITLE: &str = "Research items";
 /// The row menu entry that re-runs the item, as `/research update` does,
 /// after a confirmation (R-33).
 pub const UPDATE_LABEL: &str = "Update";
+
+/// The row menu entry that continues the item, as `/research continue` does,
+/// after a confirmation that takes an optional follow-up (R-55).
+pub const CONTINUE_LABEL: &str = "Continue";
+
+/// Label of the follow-up field Continue's confirmation shows (R-55).
+pub const FOLLOW_UP_LABEL: &str = "Follow-up question (optional)";
 
 /// Accessible name prefix of a row's menu button (R-32).
 pub const MORE_LABEL: &str = "More actions for";
@@ -200,6 +208,9 @@ const TABLE_COLUMNS: [TableColumn<'static>; 5] = [
 pub enum ResearchActionKind {
     /// Re-run the item, as `/research update <name>` does (confirmed).
     Update,
+    /// Continue the item, as `/research continue <name> [follow-up]` does
+    /// (confirmed): the follow-up the confirmation was given, if any (R-55).
+    Continue(Option<String>),
     /// Show the item's report, as `/research open <name>` does.
     View,
     /// Show this deck file in the viewer.
@@ -220,6 +231,8 @@ struct Pending {
     action: ResearchAction,
     /// What the confirmation says.
     question: String,
+    /// The follow-up typed into Continue's confirmation (R-55).
+    follow_up: String,
 }
 
 /// The egui memory slot of the confirmation the dialog is showing.
@@ -396,7 +409,16 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
     // confirmation in place of the table, and run nothing yet.
     if let Some(action) = chosen.take_if(|action| !confirmed && needs_confirm(&action.kind)) {
         let question = confirm_question(app, &action);
-        ctx.data_mut(|d| d.insert_temp(pending_id(), Pending { action, question }));
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                pending_id(),
+                Pending {
+                    action,
+                    question,
+                    follow_up: String::new(),
+                },
+            );
+        });
     }
     // Esc or a click outside closes too.
     if chosen.is_some() || close || modal.should_close() {
@@ -410,11 +432,14 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
 }
 
 /// Whether `kind` must be confirmed before it runs (R-33): Update re-runs the
-/// whole pipeline and overwrites the report, and Delete cannot be undone.
+/// whole pipeline and overwrites the report, Delete cannot be undone, and
+/// Continue starts a paid run that may take a follow-up (R-55).
 fn needs_confirm(kind: &ResearchActionKind) -> bool {
     matches!(
         kind,
-        ResearchActionKind::Update | ResearchActionKind::Manage(ResearchManage::Delete)
+        ResearchActionKind::Update
+            | ResearchActionKind::Continue(_)
+            | ResearchActionKind::Manage(ResearchManage::Delete)
     )
 }
 
@@ -424,6 +449,11 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
     match action.kind {
         ResearchActionKind::Manage(ResearchManage::Delete) => format!(
             "Delete research/{} and everything in it? This cannot be undone.",
+            action.name
+        ),
+        ResearchActionKind::Continue(_) => format!(
+            "Continue {}? A run that stopped after gathering picks up from its \
+             checkpoint. Add a follow-up question to research it too.",
             action.name
         ),
         _ => {
@@ -452,11 +482,17 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
 ///
 /// The confirmed action on Confirm; `None` while it waits, or after Back
 /// (which returns to the table).
-fn confirm(ui: &mut egui::Ui, palette: &Palette, pending: Pending) -> Option<ResearchAction> {
+fn confirm(ui: &mut egui::Ui, palette: &Palette, mut pending: Pending) -> Option<ResearchAction> {
+    let continuing = matches!(pending.action.kind, ResearchActionKind::Continue(_));
     // The question scrolls in the room above Back and Confirm: a long
     // recorded command must not push the buttons out of the window.
+    let field_room = if continuing {
+        crate::material::text_field::HEIGHT + space::MD
+    } else {
+        0.0
+    };
     let question_height =
-        (ui.available_height() - crate::material::button::HEIGHT - space::MD).max(0.0);
+        (ui.available_height() - crate::material::button::HEIGHT - space::MD - field_room).max(0.0);
     egui::ScrollArea::vertical()
         .id_salt("codemason_research_list_confirm")
         .max_height(question_height)
@@ -468,13 +504,35 @@ fn confirm(ui: &mut egui::Ui, palette: &Palette, pending: Pending) -> Option<Res
             );
         });
     ui.add_space(space::MD);
+    if continuing {
+        let before = pending.follow_up.clone();
+        outlined_text_field(
+            ui,
+            palette,
+            FOLLOW_UP_LABEL,
+            &mut pending.follow_up,
+            None,
+            false,
+        );
+        if pending.follow_up != before {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(pending_id(), pending.clone()));
+        }
+        ui.add_space(space::MD);
+    }
     let mut chosen = None;
     ui.horizontal(|ui| {
         if button(ui, palette, ButtonKind::Text, None, BACK_LABEL).clicked() {
             ui.ctx().data_mut(|d| d.remove::<Pending>(pending_id()));
         }
         if button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked() {
-            chosen = Some(pending.action.clone());
+            let mut action = pending.action.clone();
+            if continuing {
+                let follow_up = pending.follow_up.trim();
+                action.kind =
+                    ResearchActionKind::Continue((!follow_up.is_empty()).then(|| follow_up.into()));
+            }
+            chosen = Some(action);
         }
     });
     chosen
@@ -666,6 +724,10 @@ fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<R
     // A running item is changed by its run; managing it now would race it.
     if !running && row.status != STATUS_UNREADABLE {
         entries.push((UPDATE_LABEL, ResearchActionKind::Update));
+        // An archived item is unarchived before it is worked on again.
+        if row.status != "archived" {
+            entries.push((CONTINUE_LABEL, ResearchActionKind::Continue(None)));
+        }
         if row.status == "archived" {
             entries.push((
                 UNARCHIVE_LABEL,

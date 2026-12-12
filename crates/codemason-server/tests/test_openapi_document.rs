@@ -406,3 +406,22 @@ fn test_continue_route_documents_an_optional_body() {
             .is_object()
     );
 }
+
+/// R-55: the HTTP column of the lifecycle parity table. Every action with a
+/// route is in [`openapi::ROUTES`], which the drift test keeps equal to the
+/// router.
+#[test]
+fn test_every_research_lifecycle_action_has_its_route() {
+    for action in codemason_research::cli::LIFECYCLE_ACTIONS {
+        let Some((method, path)) = action.http else {
+            continue;
+        };
+        assert!(
+            openapi::ROUTES
+                .iter()
+                .any(|op| op.method == method && op.path == path),
+            "{} has no {method} {path} route",
+            action.action
+        );
+    }
+}

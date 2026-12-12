@@ -1154,6 +1154,59 @@ pub const FLAG_ALIASES: &[&str] = &[
     "--max-age",
 ];
 
+/// One research lifecycle action and how each surface reaches it (R-55).
+///
+/// [`LIFECYCLE_ACTIONS`] is the parity table the docs' success measure names:
+/// each surface's tests check their own column against it, so an action that
+/// disappears from one surface fails that surface's test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LifecycleAction {
+    /// The action, as the GUI labels it.
+    pub action: &'static str,
+    /// The `/research` verb, or `None` when the action has no command form.
+    pub slash: Option<&'static str>,
+    /// The HTTP `(method, path)`, or `None` when it has no route.
+    pub http: Option<(&'static str, &'static str)>,
+}
+
+/// Every research lifecycle action, per surface (R-55).
+///
+/// Open folder has no command or route: it opens the item's folder in the
+/// file manager of the machine the window runs on, which a typed command
+/// and a remote HTTP client do not have.
+pub const LIFECYCLE_ACTIONS: &[LifecycleAction] = &[
+    LifecycleAction {
+        action: "Cancel",
+        slash: Some("cancel"),
+        http: Some(("POST", "/research/{name}/cancel")),
+    },
+    LifecycleAction {
+        action: "Delete",
+        slash: Some("delete"),
+        http: Some(("DELETE", "/research/{name}")),
+    },
+    LifecycleAction {
+        action: "Archive",
+        slash: Some("archive"),
+        http: Some(("POST", "/research/{name}/archive")),
+    },
+    LifecycleAction {
+        action: "Unarchive",
+        slash: Some("unarchive"),
+        http: Some(("POST", "/research/{name}/unarchive")),
+    },
+    LifecycleAction {
+        action: "Continue",
+        slash: Some("continue"),
+        http: Some(("POST", "/research/{name}/continue")),
+    },
+    LifecycleAction {
+        action: "Open folder",
+        slash: None,
+        http: None,
+    },
+];
+
 /// `create` flags whose next token is their value rather than a positional.
 #[doc(hidden)]
 pub const CREATE_VALUE_FLAGS: &[&str] = &[

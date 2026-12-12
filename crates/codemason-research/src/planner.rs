@@ -256,6 +256,7 @@ impl Planner for LlmPlanner {
             thinking: None,
         };
 
+        crate::run_counters::record_llm_call();
         let mut stream = match client.chat(request).await {
             Ok(s) => s,
             Err(_) => return self.fallback.plan(topic).await,
@@ -265,7 +266,14 @@ impl Planner for LlmPlanner {
         while let Some(event) = stream.next().await {
             match event {
                 StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
-                StreamEvent::Error { .. } | StreamEvent::Finish { .. } => break,
+                StreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => crate::run_counters::record_llm_usage(input_tokens, output_tokens),
+                StreamEvent::Error { .. } => break,
+                // Keep draining after a finish: some providers report usage
+                // after it (as `complete_once` does).
+                StreamEvent::Finish { .. } => {}
                 _ => {}
             }
         }

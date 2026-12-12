@@ -157,12 +157,16 @@ impl RunStep {
                 Self::DepthInvestigation,
                 Self::CrossLocusReconcile,
                 Self::SourceTensions,
-                Self::CorpusCritic,
+                // The order is the session's: the corpus critic reads the
+                // digest, and gap-fill reads the critic and adds its sources
+                // before the draft and synthesis. A step listed out of order
+                // never runs (`TierRouter::run_step_if`).
                 Self::EvidenceDigest,
+                Self::CorpusCritic,
+                Self::GapFetch,
                 Self::TripleDraft,
                 Self::Synthesize,
                 Self::Critics,
-                Self::GapFetch,
                 Self::Patcher,
                 Self::CiteCheck,
                 Self::Polish,
@@ -177,12 +181,16 @@ impl RunStep {
                 Self::DepthInvestigation,
                 Self::CrossLocusReconcile,
                 Self::SourceTensions,
-                Self::CorpusCritic,
+                // The order is the session's: the corpus critic reads the
+                // digest, and gap-fill reads the critic and adds its sources
+                // before the draft and synthesis. A step listed out of order
+                // never runs (`TierRouter::run_step_if`).
                 Self::EvidenceDigest,
+                Self::CorpusCritic,
+                Self::GapFetch,
                 Self::TripleDraft,
                 Self::Synthesize,
                 Self::Critics,
-                Self::GapFetch,
                 Self::Patcher,
                 Self::CiteCheck,
                 Self::Polish,

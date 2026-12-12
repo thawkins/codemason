@@ -410,13 +410,20 @@ impl LlmQueryDecomposer {
             thinking: None,
         };
 
+        crate::run_counters::record_llm_call();
         let mut stream = client.chat(request).await?;
         let mut text = String::new();
         while let Some(event) = stream.next().await {
             match event {
                 StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
+                StreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => crate::run_counters::record_llm_usage(input_tokens, output_tokens),
                 StreamEvent::Error { message } => anyhow::bail!("provider error: {message}"),
-                StreamEvent::Finish { .. } => break,
+                // Keep draining after a finish: some providers report usage
+                // after it (as `complete_once` does).
+                StreamEvent::Finish { .. } => {}
                 _ => {}
             }
         }

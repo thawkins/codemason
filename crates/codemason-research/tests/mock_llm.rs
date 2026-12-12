@@ -50,6 +50,19 @@ pub struct MockState {
     prompts: Mutex<Vec<String>>,
     clients_created: AtomicUsize,
     usage: Mutex<Option<(u64, u64)>>,
+    usage_after_finish: std::sync::atomic::AtomicBool,
+    responder: Mutex<Option<Responder>>,
+}
+
+/// Builds an answer from the prompt, for a test whose fake model must read
+/// what it was sent (R-54).
+#[derive(Clone)]
+pub struct Responder(pub Arc<dyn Fn(&str) -> String + Send + Sync>);
+
+impl std::fmt::Debug for Responder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Responder")
+    }
 }
 
 impl MockState {
@@ -73,10 +86,14 @@ impl MockState {
         self.prompts.lock().unwrap().clone()
     }
 
-    fn next_reply(&self) -> Reply {
+    fn next_reply(&self, prompt: &str) -> Reply {
         let scripted = self.script.lock().unwrap().pop_front();
         if let Some(reply) = scripted {
             return reply;
+        }
+        let responder = self.responder.lock().unwrap().clone();
+        if let Some(Responder(respond)) = responder {
+            return Reply::text(&respond(prompt));
         }
         self.fallback
             .lock()
@@ -112,6 +129,22 @@ impl MockLlm {
     /// Report `input`/`output` token usage with every text answer.
     pub fn with_usage(self, input: u64, output: u64) -> Self {
         *self.state.usage.lock().unwrap() = Some((input, output));
+        self
+    }
+
+    /// Report usage after the finish event rather than before it, as some
+    /// OpenAI-compatible providers do.
+    pub fn with_usage_after_finish(self, input: u64, output: u64) -> Self {
+        self.state
+            .usage_after_finish
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.with_usage(input, output)
+    }
+
+    /// Answer every unscripted call with `respond(prompt)`; the prompt is the
+    /// text of the request's messages.
+    pub fn with_responder(self, respond: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+        *self.state.responder.lock().unwrap() = Some(Responder(Arc::new(respond)));
         self
     }
 
@@ -185,6 +218,15 @@ impl LlmClient for MockClient {
             .map(|m| format!("{:?}", m.content))
             .collect::<Vec<_>>()
             .join("\n");
+        let text = request
+            .messages
+            .iter()
+            .filter_map(|m| match &m.content {
+                codemason_llm::llm::ChatContent::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         state.prompts.lock().unwrap().push(prompt);
         let now = state.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         state.peak_in_flight.fetch_max(now, Ordering::SeqCst);
@@ -192,21 +234,26 @@ impl LlmClient for MockClient {
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
-        let reply = state.next_reply();
+        let reply = state.next_reply(&text);
         state.in_flight.fetch_sub(1, Ordering::SeqCst);
         match reply {
             Reply::Fail(message) => Err(anyhow::anyhow!(message)),
             Reply::Events(events) => Ok(Box::pin(futures::stream::iter(events))),
             Reply::Text(text, reason) => {
                 let mut events = vec![StreamEvent::TextDelta { text }];
-                let usage = *state.usage.lock().unwrap();
-                if let Some((input_tokens, output_tokens)) = usage {
-                    events.push(StreamEvent::Usage {
+                let usage = (*state.usage.lock().unwrap()).map(|(input_tokens, output_tokens)| {
+                    StreamEvent::Usage {
                         input_tokens,
                         output_tokens,
-                    });
+                    }
+                });
+                if state.usage_after_finish.load(Ordering::SeqCst) {
+                    events.push(StreamEvent::Finish { reason });
+                    events.extend(usage);
+                } else {
+                    events.extend(usage);
+                    events.push(StreamEvent::Finish { reason });
                 }
-                events.push(StreamEvent::Finish { reason });
                 Ok(Box::pin(futures::stream::iter(events)))
             }
         }
