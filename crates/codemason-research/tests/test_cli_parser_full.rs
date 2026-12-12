@@ -500,3 +500,76 @@ fn help_names_the_cdmn_binary() {
     assert!(help.contains("`cdmn research`"), "{help}");
     assert!(help.contains("--fetch-concurrency N"), "{help}");
 }
+
+/// R-46: every verb completion offers is one the parser knows.
+#[test]
+fn completion_verbs_all_parse() {
+    use codemason_research::cli::VERBS;
+    for verb in VERBS {
+        let parsed = ResearchCliCommand::parse(&format!("{verb} item"));
+        assert!(
+            !matches!(parsed, ResearchCliCommand::Unknown(_)),
+            "`{verb}` is not a verb the parser knows: {parsed:?}"
+        );
+    }
+}
+
+/// R-46: every flag completion offers is accepted by some verb, and every
+/// `create` value flag (aliases aside) is offered, so the table cannot drift
+/// from the parser.
+#[test]
+fn completion_flags_match_the_parser() {
+    use codemason_research::cli::{COMPLETION_FLAGS, CREATE_VALUE_FLAGS, FLAG_ALIASES};
+    let commands = [
+        "create item topic",
+        "list",
+        "show item",
+        "delete item",
+        "continue item",
+        "cluster item",
+        "deck item",
+    ];
+    let values = ["", " 3", " 30d", " 2025-01-01", " concepts", " x"];
+    for flag in COMPLETION_FLAGS {
+        let accepted = commands.iter().any(|command| {
+            values.iter().any(|value| {
+                !matches!(
+                    ResearchCliCommand::parse(&format!("{command} {flag}{value}")),
+                    ResearchCliCommand::Invalid(_) | ResearchCliCommand::Unknown(_)
+                )
+            })
+        });
+        assert!(accepted, "no verb accepts `{flag}`");
+        assert!(
+            !FLAG_ALIASES.contains(flag),
+            "`{flag}` is an alias, not a primary name"
+        );
+    }
+    for flag in CREATE_VALUE_FLAGS {
+        assert!(
+            COMPLETION_FLAGS.contains(flag) || FLAG_ALIASES.contains(flag),
+            "`{flag}` is missing from completion"
+        );
+    }
+}
+
+/// R-49: list, show and delete refuse a flag they do not take instead of
+/// ignoring it.
+#[test]
+fn list_show_and_delete_refuse_unknown_flags() {
+    for line in ["list --archived", "show item --yaml", "delete item --force"] {
+        match ResearchCliCommand::parse(line) {
+            ResearchCliCommand::Invalid(message) => {
+                assert!(message.contains("unknown flag"), "{line}: {message}");
+            }
+            other => panic!("{line}: expected Invalid, got {other:?}"),
+        }
+    }
+    assert!(matches!(
+        ResearchCliCommand::parse("list --all --json"),
+        ResearchCliCommand::List {
+            all: true,
+            json: true
+        }
+    ));
+}

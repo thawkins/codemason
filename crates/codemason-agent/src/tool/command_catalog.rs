@@ -138,42 +138,9 @@ const CONFIG_SUBS: &[&str] = &["show", "save", "list", "help"];
 const COMPACT_SUBS: &[&str] = &["prune", "help"];
 const COMPACT_FLAGS: &[&str] = &["--all", "--dry-run"];
 const TRIGGERS_SUBS: &[&str] = &["list", "enable", "disable", "remove", "status", "help"];
-const RESEARCH_SUBS: &[&str] = &[
-    "help", "create", "list", "open", "search", "show", "delete", "archive", "update", "cluster",
-    "deck",
-];
-const RESEARCH_FLAGS: &[&str] = &[
-    "--mode",
-    "--summarization-model",
-    "--evaluate",
-    "--clarify",
-    "--no-clarify",
-    "--format",
-    "--tier",
-    "--depth",
-    "--iterations",
-    "--fetch-concurrency",
-    "--use-local",
-    "--use-specs",
-    "--use-low-relevance",
-    "--use-pdf",
-    "--papers",
-    "--oa-enable",
-    "--no-oa",
-    "--web-time",
-    "--max-concepts",
-    "--max-findings",
-    "--url-cloak",
-    // `deck <name>` flags (spec diffdeck, FR-014..FR-017). They are advertised on
-    // `/research` rather than on a separate command so completion offers them
-    // after `/research deck`, which is where the parser accepts them.
-    "--from",
-    "--to",
-    "--elements",
-    "--include-old",
-    "--out",
-    "--force",
-];
+// The research crate's one table (R-46): the parser's tests check it.
+const RESEARCH_SUBS: &[&str] = codemason_research::cli::VERBS;
+const RESEARCH_FLAGS: &[&str] = codemason_research::cli::COMPLETION_FLAGS;
 const INIT_SUBS: &[&str] = &["config", "help"];
 const PLUGINS_SUBS: &[&str] = &[
     "list", "add", "remove", "enable", "disable", "test", "stores", "help",

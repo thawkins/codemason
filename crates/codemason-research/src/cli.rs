@@ -752,7 +752,18 @@ impl ResearchCliCommand {
         None
     }
 
+    /// Refuse the first `--flag` that `verb` does not take (R-49), so a typo
+    /// such as `list --archived` is reported instead of silently ignored.
+    fn unknown_flag(verb: &str, rest: &[&str], allowed: &[&str]) -> Option<Self> {
+        rest.iter()
+            .find(|arg| arg.starts_with("--") && !allowed.contains(arg))
+            .map(|arg| Self::Invalid(format!("unknown flag `{arg}` for `{verb}`")))
+    }
+
     fn parse_list(rest: &[&str]) -> Self {
+        if let Some(refused) = Self::unknown_flag("list", rest, &["--all", "--json"]) {
+            return refused;
+        }
         Self::List {
             all: rest.contains(&"--all"),
             json: rest.contains(&"--json"),
@@ -760,6 +771,9 @@ impl ResearchCliCommand {
     }
 
     fn parse_show(rest: &[&str]) -> Self {
+        if let Some(refused) = Self::unknown_flag("show", rest, &["--json"]) {
+            return refused;
+        }
         Self::Show {
             name: Self::first_positional(rest, &[]).unwrap_or_default(),
             json: rest.contains(&"--json"),
@@ -788,6 +802,9 @@ impl ResearchCliCommand {
     }
 
     fn parse_delete(rest: &[&str]) -> Self {
+        if let Some(refused) = Self::unknown_flag("delete", rest, &["--yes"]) {
+            return refused;
+        }
         Self::Delete {
             name: Self::first_positional(rest, &[]).unwrap_or_default(),
             yes: rest.contains(&"--yes"),
@@ -1044,8 +1061,101 @@ pub(crate) const CREATE_MISSING_NAME: &str = "`create` requires a research item 
 /// so the item name is never mistaken for an `--out` path or a date.
 const DECK_VALUE_FLAGS: &[&str] = &["--from", "--to", "--elements", "--out"];
 
+/// Every `/research` verb under its primary name, in the order completion
+/// offers them (`resume` is `continue`'s alias and is left out).
+pub const VERBS: &[&str] = &[
+    "help",
+    "create",
+    "list",
+    "show",
+    "open",
+    "search",
+    "delete",
+    "archive",
+    "unarchive",
+    "continue",
+    "update",
+    "cancel",
+    "cluster",
+    "deck",
+    "config",
+    "reindex",
+];
+
+/// Every flag the `/research` verbs accept under its primary name: the one
+/// table slash completion and the agent's command catalog offer (R-46), so
+/// neither can drift from the parser again. Tests check that the parser
+/// accepts each one and that it covers every `create` value flag.
+pub const COMPLETION_FLAGS: &[&str] = &[
+    // `create` value flags.
+    "--from-url",
+    "--from-file",
+    "--iterations",
+    "--depth",
+    "--tier",
+    "--mode",
+    "--summarization-model",
+    "--research-model",
+    "--compression-model",
+    "--final-report-model",
+    "--max-concurrent-research-units",
+    "--format",
+    "--sources-dir",
+    "--template",
+    "--fetch-concurrency",
+    "--local-concurrently",
+    "--fetch-timeout-secs",
+    "--web-phase-timeout-secs",
+    "--web-time",
+    "--local-phase-timeout-secs",
+    "--search-max-retries",
+    "--search-retry-base-delay-ms",
+    "--max-web-results",
+    "--max-search-calls",
+    "--max-queries",
+    "--max-local-sources",
+    "--max-synthesis-sources",
+    "--max-concepts",
+    "--max-findings",
+    "--age",
+    "--brief",
+    // `create` switches.
+    "--use-local",
+    "--use-specs",
+    "--use-low-relevance",
+    "--papers",
+    "--use-pdf",
+    "--oa-enable",
+    "--no-oa",
+    "--clarify",
+    "--no-clarify",
+    "--evaluate",
+    "--url-cloak",
+    // The other verbs' flags.
+    "--all",
+    "--json",
+    "--yes",
+    "--message",
+    "--force",
+    "--from",
+    "--to",
+    "--elements",
+    "--include-old",
+    "--out",
+];
+
+/// The other spellings a flag still parses under (R-45), kept out of
+/// completion so it offers one name per option.
+pub const FLAG_ALIASES: &[&str] = &[
+    "--from-urls",
+    "--from-files",
+    "--fetch-concurrently",
+    "--max-age",
+];
+
 /// `create` flags whose next token is their value rather than a positional.
-const CREATE_VALUE_FLAGS: &[&str] = &[
+#[doc(hidden)]
+pub const CREATE_VALUE_FLAGS: &[&str] = &[
     "--from-url",
     "--from-urls",
     "--from-file",

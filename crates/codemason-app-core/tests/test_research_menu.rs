@@ -739,3 +739,17 @@ fn test_research_menu_view_meta_reads_the_frontmatter_and_deck() {
     assert!(research_view_meta(&dir.join("missing.md")).is_none());
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+/// R-46: every option the Create dialog offers is offered by `/research`
+/// completion too, from the one table.
+#[test]
+fn test_research_menu_every_create_option_is_completed() {
+    let completion = codemason_research::cli::COMPLETION_FLAGS;
+    for spec in CREATE_OPTIONS {
+        assert!(
+            completion.contains(&spec.flag),
+            "{} is not offered by completion",
+            spec.flag
+        );
+    }
+}
