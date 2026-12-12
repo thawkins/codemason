@@ -35,6 +35,16 @@ export class CodemasonClient {
     return (await response.json()) as T;
   }
 
+  private static query(params?: Record<string, string | boolean | undefined>): string {
+    if (!params) return '';
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) search.append(key, String(value));
+    }
+    const text = search.toString();
+    return text ? `?${text}` : '';
+  }
+
   /** GET /health - Liveness probe */
   async getHealth(): Promise<unknown> {
     return this.request<unknown>('GET', `/health`, undefined, false);
@@ -181,8 +191,8 @@ export class CodemasonClient {
   }
 
   /** GET /research/ - List research items */
-  async getResearch(): Promise<unknown> {
-    return this.request<unknown>('GET', `/research/`, undefined, true);
+  async getResearch(query?: { all?: boolean; q?: string }): Promise<unknown> {
+    return this.request<unknown>('GET', `/research/${CodemasonClient.query(query)}`, undefined, true);
   }
 
   /** POST /research/ - Create a research item */

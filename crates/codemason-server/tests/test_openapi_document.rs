@@ -425,3 +425,28 @@ fn test_every_research_lifecycle_action_has_its_route() {
         );
     }
 }
+
+/// PR 244 review: `GET /research` takes `all` and `q`, so the document lists
+/// them as query parameters and the client can send them.
+#[test]
+fn test_research_list_documents_its_query_parameters() {
+    let document = openapi::document();
+    let params = document["paths"]["/research/"]["get"]["parameters"]
+        .as_array()
+        .expect("parameters");
+    let names: Vec<&str> = params
+        .iter()
+        .filter(|p| p["in"] == "query")
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(names, ["all", "q"]);
+    let client = openapi::typescript_client();
+    assert!(
+        client.contains("getResearch(query?: { all?: boolean; q?: string })"),
+        "{client}"
+    );
+    assert!(
+        client.contains("`/research/${CodemasonClient.query(query)}`"),
+        "{client}"
+    );
+}

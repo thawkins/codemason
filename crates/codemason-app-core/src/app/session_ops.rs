@@ -4782,9 +4782,17 @@ impl App {
             "log" => Some("[clear subagents|panics|research|editlog|help]".to_string()),
             "loop" => Some("[help | <agent> <goal text...>]".to_string()),
             "blueprints" => Some("[help|list|<name>]".to_string()),
-            "research" => Some(
-                "[create [--mode tiered|supervisor|competitive] [--summarization-model <model>] [--evaluate] [--clarify|--no-clarify] [--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter] [--tier light|full|dissertation] [--depth shallow|standard|deep] [--iterations N] [--fetch-concurrency N] [--use-local] [--use-specs] [--use-low-relevance] [--use-pdf] [--papers] [--oa-enable|--no-oa] [--web-time N] [--max-concepts N] [--max-findings N] [--url-cloak] [--age 30d|6m|2y] <name> <topic...>] | [list|open|search|show|delete|archive|cluster]".to_string(),
-            ),
+            // The verbs come from the shared `VERBS` table, which slash
+            // completion also offers, so the hint cannot leave one out.
+            "research" => Some(format!(
+                "[create [--mode tiered|supervisor|competitive] [--summarization-model <model>] [--evaluate] [--clarify|--no-clarify] [--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter] [--tier light|full|dissertation] [--depth shallow|standard|deep] [--iterations N] [--fetch-concurrency N] [--use-local] [--use-specs] [--use-low-relevance] [--use-pdf] [--papers] [--oa-enable|--no-oa] [--web-time N] [--max-concepts N] [--max-findings N] [--url-cloak] [--age 30d|6m|2y] <name> <topic...>] | [{}]",
+                codemason_research::cli::VERBS
+                    .iter()
+                    .filter(|verb| **verb != "create")
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join("|")
+            )),
             "help" => Some("[<command>]".to_string()),
             "quit" | "exit" => None,
             "clear" => None,

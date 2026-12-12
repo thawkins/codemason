@@ -505,11 +505,7 @@ impl ResearchCliCommand {
                             "--template" => template = Some((*v).to_string()),
                             "--fetch-concurrency" | "--fetch-concurrently" => match v.parse() {
                                 Ok(n) => fetch_concurrency = Some(n),
-                                Err(_) => {
-                                    invalid = Some(format!(
-                                        "--fetch-concurrently {v}: expected an integer"
-                                    ))
-                                }
+                                Err(_) => invalid = Some(format!("{arg} {v}: expected an integer")),
                             },
                             "--local-concurrently" => match v.parse() {
                                 Ok(n) => local_concurrency = Some(n),
@@ -626,7 +622,7 @@ impl ResearchCliCommand {
                             "--brief" => brief = Some((*v).to_string()),
                             "--age" | "--max-age" => match crate::source_age::AgeSpan::parse(v) {
                                 Ok(span) => max_age = Some(span),
-                                Err(e) => invalid = Some(format!("--age {v}: {e}")),
+                                Err(e) => invalid = Some(format!("{arg} {v}: {e}")),
                             },
                             _ => {
                                 // Unreachable: the outer guard covers every flag
@@ -756,6 +752,10 @@ impl ResearchCliCommand {
     /// that `verb` does not take (R-49), so a typo such as `list --archived`
     /// is reported instead of silently ignored.
     fn unknown_flag(verb: &str, rest: &[&str], allowed: &[&str]) -> Option<Self> {
+        // `-h`/`--help` after the verb asks for help, as it does before it.
+        if rest.iter().any(|arg| matches!(*arg, "-h" | "--help")) {
+            return Some(Self::Help);
+        }
         rest.iter()
             .find(|arg| Self::is_flag(arg) && !allowed.contains(arg))
             .map(|arg| Self::Invalid(format!("unknown flag `{arg}` for `{verb}`")))

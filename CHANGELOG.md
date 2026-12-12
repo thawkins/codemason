@@ -14,6 +14,26 @@
 - Fixed: continue and update read a recorded `--flag=value` (clap's form)
   instead of dropping the option; a recorded invocation that cannot be parsed
   is now logged instead of silently replaced by defaults.
+- Fixed: continue no longer re-fetches the recorded `--from-url` /
+  `--from-file` seeds (read before the checkpoint), so a page now gone or a
+  relative path no longer aborts a run that can resume.
+- Fixed: `POST /research/{name}/continue` checks the recorded `from_files` and
+  `sources_dir` against the project root, as `POST /research` does; a blank
+  follow-up `message` adds no follow-up.
+- Fixed: `POST /research/{name}/archive` and `/unarchive` refuse an item whose
+  run is live (`409`), and unarchive of an item that is not archived says so.
+- Fixed: `GET /research` accepts `?all` and `?all=1`; the OpenAPI document and
+  the TypeScript client now carry its `all` and `q` parameters.
+- Fixed: a second `/research create` of a running name says the run is in
+  progress, and the "already exists" refusal names `update`, `continue` and
+  `delete`; `cdmn research create` now refuses an existing name too.
+- Fixed: `-h`/`--help` after `list`, `show` or `delete` shows help; a bad value
+  for `--fetch-concurrency` or `--max-age` names the flag as typed; the
+  `/research` hint lists every verb; `--max-web-results` help says per run.
+- Fixed: `research.limits.max_local_sources` or `max_synthesis_sources` set to
+  0 reads as unset instead of failing the local phase or emptying synthesis.
+- Fixed: `/research config` shows each unset knob's built-in default, and the
+  Create dialog's Clarify shows the configured `research.clarify`.
 - Changed: `cdmn research create --clarify` takes a value only as
   `--clarify=true|false`. The old `--clarify false` spelling is refused with a
   usage error, wherever the flag sits, instead of creating an item named

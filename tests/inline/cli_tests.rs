@@ -862,3 +862,21 @@ fn record_cli_invocation_keeps_literals_after_terminator() {
     assert_eq!(req.topic, "--mode=supervisor");
     assert_eq!(req.mode, None);
 }
+
+/// PR 244 review: `cdmn research create` refuses a name already on disk, as
+/// the app and `POST /research` do, and says how to re-run or remove it.
+#[test]
+fn existing_item_refusal_refuses_a_name_on_disk() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/temp/cli-existing-item-refusal")
+        .join(std::process::id().to_string());
+    std::fs::create_dir_all(root.join("kilo/sources")).expect("item dir");
+    let refusal = super::existing_item_refusal(&root, "kilo").expect("refused");
+    assert!(refusal.contains("already exists"), "got: {refusal}");
+    assert!(
+        refusal.contains("cdmn research update kilo"),
+        "got: {refusal}"
+    );
+    assert!(super::existing_item_refusal(&root, "free-name").is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

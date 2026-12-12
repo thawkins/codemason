@@ -306,7 +306,8 @@ pub enum ResearchCommands {
         /// Model for writing the final report.
         #[arg(long, value_name = "MODEL", hide_short_help = true)]
         final_report_model: Option<String>,
-        /// Maximum web search results kept per query.
+        /// Maximum web sources kept for the whole run (0 = derived from
+        /// --depth).
         #[arg(long, value_name = "N", hide_short_help = true)]
         max_web_results: Option<usize>,
         /// Maximum local files kept as sources.
@@ -905,6 +906,31 @@ fn record_option(arg: &str) -> String {
     }
 }
 
+/// The refusal for `cdmn research create` on a name already on disk, or
+/// `None` when the name is free.
+///
+/// The app and `POST /research` refuse an existing name (R-49); the CLI used
+/// to re-run into it instead, so the three surfaces disagreed.
+///
+/// # Arguments
+/// * `root` - the research root.
+/// * `name` - the item name.
+///
+/// # Returns
+/// The message to print, naming the commands that re-run or remove the item.
+fn existing_item_refusal(root: &std::path::Path, name: &str) -> Option<String> {
+    let research_name = codemason_research::ResearchName::try_new(name).ok()?;
+    codemason_research::io::ResearchIo::item_dir(root, &research_name)
+        .is_dir()
+        .then(|| {
+            format!(
+                "{}. `cdmn research update {name}` runs it again, `cdmn research continue \
+                 {name}` resumes it and `cdmn research delete {name}` removes it.",
+                codemason_research::ResearchError::AlreadyExists(name.to_string())
+            )
+        })
+}
+
 /// Whether a CLI argv gives `--clarify` a spaced `true`/`false` value.
 ///
 /// `--clarify` once took a spaced value. It is now a switch whose next word
@@ -1281,6 +1307,10 @@ pub async fn handle_research_command_with_model(
             let Some(req) = create_run_request(command, invocation) else {
                 return Err(CliExit::usage().into());
             };
+            if let Some(refusal) = existing_item_refusal(manager.root(), &req.name) {
+                cliprintln_err!("codemason-research: {refusal}");
+                return Err(CliExit::failure().into());
+            }
             let name = req.name.clone();
             let title = req.title.clone().unwrap_or_default();
             let config_arc = Some(Arc::clone(&startup_config));
@@ -1704,7 +1734,8 @@ pub async fn handle_research_command_with_model(
             );
         }
         ResearchCliCommand::Config => {
-            let research = &startup_config.research;
+            // Effective values: an unset knob shows its built-in default.
+            let research = codemason_research::effective_research_settings(&startup_config);
             cliprintln!("{}", serde_json::to_string_pretty(&research)?);
         }
         ResearchCliCommand::Reindex => {

@@ -1027,3 +1027,103 @@ async fn test_research_continue_route() {
     }
     delete_test_item(&root, &name).await;
 }
+
+/// PR 244 review: `POST /research/{name}/continue` replays the recorded
+/// `sources_dir`, so it applies the same project-root boundary as
+/// `POST /research`, before the item is touched.
+#[tokio::test]
+async fn test_research_continue_refuses_recorded_sources_dir_outside_the_project_root() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let outside = std::env::temp_dir();
+    create_test_item_with_invocation(
+        &root,
+        &name,
+        &format!(
+            "/research create {name} replay topic --use-local --sources-dir {}",
+            outside.display()
+        ),
+    )
+    .await;
+    let app = router(research_state("tok", &root));
+    let resp = app
+        .oneshot(auth_post(
+            "tok",
+            &format!("/research/{name}/continue"),
+            "{}",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let text = body_string(resp).await;
+    assert!(text.contains("sources_dir"), "{text}");
+    delete_test_item(&root, &name).await;
+}
+
+/// PR 244 review: `all` also accepts the common flag spellings (`?all`,
+/// `?all=1`), which the strict bool parse answered with 400; a value that is
+/// not a flag is still refused.
+#[tokio::test]
+async fn test_research_list_accepts_flag_spellings_of_all() {
+    let root = crate::research_sandbox::isolated_research_root();
+    for uri in [
+        "/research?all",
+        "/research?all=1",
+        "/research?all=0",
+        "/research?all=true",
+    ] {
+        let app = router(research_state("tok", &root));
+        let resp = app.oneshot(auth_get("tok", uri)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+    }
+    let app = router(research_state("tok", &root));
+    let resp = app
+        .oneshot(auth_get("tok", "/research?all=maybe"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+/// PR 244 review: archive and unarchive refuse an item whose run is live, as
+/// delete does; the run's final write would otherwise reset the status.
+#[tokio::test]
+async fn test_research_archive_refuses_a_live_run() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "topic").await;
+    let state = research_state("tok", &root);
+    state.research_runs.lock().await.insert(
+        name.clone(),
+        codemason_server::routes::research::ResearchRunEntry::new(),
+    );
+    for verb in ["archive", "unarchive"] {
+        let app = router(state.clone());
+        let resp = app
+            .oneshot(auth_post("tok", &format!("/research/{name}/{verb}"), ""))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CONFLICT, "{verb}");
+    }
+    delete_test_item(&root, &name).await;
+}
+
+/// PR 244 review: unarchive of an item that is not archived says so (409)
+/// instead of answering `unarchived` for an item it left unchanged.
+#[tokio::test]
+async fn test_research_unarchive_refuses_an_item_not_archived() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "topic").await;
+    let app = router(research_state("tok", &root));
+    let resp = app
+        .oneshot(auth_post("tok", &format!("/research/{name}/unarchive"), ""))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let text = body_string(resp).await;
+    assert!(text.contains("not archived"), "{text}");
+    delete_test_item(&root, &name).await;
+}

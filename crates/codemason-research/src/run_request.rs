@@ -196,6 +196,11 @@ impl ResearchRunRequest {
     /// already ran on, so a recorded `--clarify` or `research.clarify` must
     /// not stop the run with `NeedsClarification`.
     ///
+    /// The recorded `--from-url` / `--from-file` seeds are dropped: seeds are
+    /// read before the checkpoint, so replaying them would fetch every URL
+    /// and re-extract every file on each continue, and a page now gone or a
+    /// path relative to another directory would abort a run that can resume.
+    ///
     /// # Arguments
     ///
     /// * `name` - the item name.
@@ -220,6 +225,8 @@ impl ResearchRunRequest {
             .unwrap_or_default();
         req.name = name.to_string();
         req.clarify = Some(false);
+        req.from_urls.clear();
+        req.from_files.clear();
         req.title = Some(title.to_string());
         req.topic = topic.to_string();
         req
@@ -422,6 +429,41 @@ fn normalize_invocation(invocation: &str) -> String {
     rest.to_string()
 }
 
+/// The `research` settings a run with no per-run flags uses: `config`'s
+/// `research` block with every tuning knob and `clarify` filled in from the
+/// built-in defaults where `codemason.json` leaves it unset.
+///
+/// `/research config` prints this, so an unset knob shows the value a run
+/// takes instead of being left out. Knobs with no built-in value (no cap)
+/// stay unset. The values come from [`build_session_config`], so the two
+/// cannot disagree.
+///
+/// # Arguments
+/// * `config` - the loaded `codemason.json` configuration.
+///
+/// # Returns
+/// The effective settings.
+#[must_use]
+pub fn effective_research_settings(
+    config: &codemason_config::Config,
+) -> codemason_config::ResearchConfig {
+    let session = build_session_config(&ResearchRunRequest::default(), Some(config));
+    let mut research = config.research.clone();
+    let limits = &mut research.limits;
+    limits.fetch_concurrency = Some(session.web.fetch_concurrency);
+    limits.fetch_timeout_secs = Some(session.web.fetch_timeout_secs);
+    limits.web_phase_timeout_secs = session.web.web_phase_timeout_secs;
+    limits.max_search_calls = session.web.max_search_calls;
+    limits.local_concurrency = Some(session.local.local_concurrency);
+    limits.local_phase_timeout_secs = session.local.local_phase_timeout_secs;
+    limits.max_local_sources = Some(session.local.max_local_sources);
+    limits.max_synthesis_sources = session.analysis.max_synthesis_sources;
+    limits.search_max_retries = Some(session.resilience.search_max_retries);
+    limits.search_retry_base_delay_ms = Some(session.resilience.search_retry_base_delay_ms);
+    research.clarify = Some(session.clarify);
+    research
+}
+
 /// Build a fully populated [`SessionConfig`] from a front-end request.
 ///
 /// Explicit fields in `req` take precedence. When a field is `None`/`false`, the
@@ -527,9 +569,11 @@ pub fn build_session_config(
             max_age: req.max_age,
         },
         local: LocalConfig {
+            // A configured 0 reads as unset: it would keep no local source
+            // (the gatherer refuses a zero limit) rather than lift the cap.
             max_local_sources: req
                 .max_local_sources
-                .or(limits.max_local_sources)
+                .or(limits.max_local_sources.filter(|n| *n > 0))
                 .unwrap_or(DEFAULT_MAX_LOCAL_SOURCES),
             disable_local: !req.use_local,
             disable_specs: !req.use_specs,
@@ -544,7 +588,10 @@ pub fn build_session_config(
         analysis: AnalysisConfig {
             depth: req.depth.as_deref().and_then(Depth::parse),
             iterations: req.iterations,
-            max_synthesis_sources: req.max_synthesis_sources.or(limits.max_synthesis_sources),
+            // As above: a configured 0 would send synthesis no sources.
+            max_synthesis_sources: req
+                .max_synthesis_sources
+                .or(limits.max_synthesis_sources.filter(|n| *n > 0)),
             max_concepts,
             max_findings,
             summarization_model: req
