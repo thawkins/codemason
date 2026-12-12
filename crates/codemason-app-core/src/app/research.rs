@@ -1563,6 +1563,35 @@ impl App {
         );
     }
 
+    /// Continue the research item `name`, as `/research continue <name>
+    /// [follow-up]` does (R-55): a run stopped after gathering resumes from
+    /// its checkpoint, and a follow-up becomes one more question to research.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    /// * `follow_up` - the optional follow-up question.
+    pub fn research_continue_from_menu(&mut self, name: &str, follow_up: Option<&str>) {
+        // A command of its own, so it opens its own report block, as
+        // `research_update_from_menu` does.
+        self.session.force_new_message = true;
+        let invocation = match follow_up {
+            Some(message) => format!("/research continue {name} {message}"),
+            None => format!("/research continue {name}"),
+        };
+        if self.research_menu_refuse_while_busy("/research continue", name, "continue", &invocation)
+        {
+            return;
+        }
+        self.dispatch_research_command(
+            codemason_research::cli::ResearchCliCommand::Continue {
+                name: name.to_string(),
+                message: follow_up.map(str::to_string),
+            },
+            invocation,
+        );
+    }
+
     /// Open the research item `name` in the markdown viewer, as
     /// `/research open <name>` does.
     ///

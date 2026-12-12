@@ -22,9 +22,9 @@ use codemason_gui::dialogs::research_create::{
 };
 use codemason_gui::dialogs::research_list as list_dialog;
 use codemason_gui::dialogs::research_list::{
-    ARCHIVE_LABEL, CLOSE_LIST, CONFIRM_LABEL, DELETE_LABEL, MORE_LABEL, NOTHING_TO_SHOW, READING,
-    RESEARCH_LIST_TITLE, SEARCH_LABEL, SHOW_ARCHIVED_LABEL, SORT_BY_LABEL, UNARCHIVE_LABEL,
-    UPDATE_LABEL, VIEW_LABEL, is_open as list_open,
+    ARCHIVE_LABEL, CLOSE_LIST, CONFIRM_LABEL, CONTINUE_LABEL, DELETE_LABEL, FOLLOW_UP_LABEL,
+    MORE_LABEL, NOTHING_TO_SHOW, READING, RESEARCH_LIST_TITLE, SEARCH_LABEL, SHOW_ARCHIVED_LABEL,
+    SORT_BY_LABEL, UNARCHIVE_LABEL, UPDATE_LABEL, VIEW_LABEL, is_open as list_open,
 };
 use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
 use codemason_gui::keys::default_keymap;
@@ -944,6 +944,47 @@ fn test_research_list_update_runs_the_update_command() {
     assert!(message.contains("no invocation recorded"), "{message}");
 }
 
+/// R-55: Continue is in the row's menu, asks first, and runs `/research
+/// continue <name> <follow-up>` with the follow-up typed into its field.
+#[test]
+fn test_research_list_continue_runs_the_continue_command_with_its_follow_up() {
+    let scratch = Scratch::new("list-continue");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(CONTINUE_LABEL).click();
+    harness.run();
+    assert!(list_open(&harness.ctx), "Continue asks before it runs");
+    harness.get_by_label(FOLLOW_UP_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(FOLLOW_UP_LABEL)
+        .type_text("does it scale?");
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    assert!(
+        !list_open(&harness.ctx),
+        "the dialog closes for the run's card"
+    );
+    let card = harness
+        .state()
+        .app()
+        .research_progress
+        .iter()
+        .find(|card| card.name == "topic-a")
+        .cloned()
+        .expect("the continue run has a card");
+    assert_eq!(
+        card.invocation.as_deref(),
+        Some("/research continue topic-a does it scale?"),
+    );
+}
+
 #[test]
 fn test_research_list_view_opens_the_items_report_in_the_viewer() {
     let scratch = Scratch::new("list-view");
@@ -1649,4 +1690,42 @@ fn test_research_view_actions_are_reachable_from_the_keyboard() {
     harness.key_press(egui::Key::Enter);
     harness.run_steps(2);
     harness.get_by_label(CONFIRM_UPDATE_LABEL);
+}
+
+/// R-55: the GUI column of the lifecycle parity table. Every action the table
+/// lists is in the List's row menu - Unarchive on an archived row, the rest
+/// on an active one - except Cancel, which is the running card's Stop button
+/// (`test_research_widget_stop_button_reports_a_click_while_running`).
+#[test]
+fn test_research_list_offers_every_lifecycle_action() {
+    let scratch = Scratch::new("list-parity");
+    scratch.item("kept", "Kept");
+    item_with(&scratch, "old", "archived", None);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.get_by_label(SHOW_ARCHIVED_LABEL).click();
+    harness.run();
+    let mut offered = std::collections::BTreeSet::new();
+    for row in ["kept", "old"] {
+        harness.get_by_label(&format!("{MORE_LABEL} {row}")).click();
+        harness.run();
+        for action in codemason_research::cli::LIFECYCLE_ACTIONS {
+            if harness.query_by_label(action.action).is_some() {
+                offered.insert(action.action);
+            }
+        }
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        if !list_open(&harness.ctx) {
+            open_list(&mut harness);
+            harness.get_by_label(SHOW_ARCHIVED_LABEL).click();
+            harness.run();
+        }
+    }
+    let missing: Vec<&str> = codemason_research::cli::LIFECYCLE_ACTIONS
+        .iter()
+        .map(|action| action.action)
+        .filter(|action| *action != "Cancel" && !offered.contains(action))
+        .collect();
+    assert!(missing.is_empty(), "the List offers no {missing:?}");
 }

@@ -633,10 +633,10 @@ Two facts shape this phase:
 ### R-55 Lifecycle actions on every surface (5 h)
 
 - **Change:**
-  - Add Continue to the GUI: the List dialog's "More actions" menu, and the next steps on a stopped or failed card (R-31), using `codemason_gui::material` components. It asks for an optional follow-up message.
-  - One parity test with a table of action x surface (cancel, delete, archive, unarchive, continue, open folder x GUI, slash, HTTP) that drives each entry.
-  - Open folder over HTTP is exempt: the folder is on the server, not the client. Say so in SPEC.md's HTTP table rather than adding a route.
-- **Verify:** the parity test fails when any non-exempt cell is removed.
+  - Add Continue to the GUI: the List dialog's "More actions" menu, whose confirmation takes an optional follow-up question, and the next steps on a cancelled or failed card (R-31) of a create, continue or update run, using `codemason_gui::material` components.
+  - One table of action x surface, `codemason_research::cli::LIFECYCLE_ACTIONS` (cancel, delete, archive, unarchive, continue, open folder; slash verb and HTTP route). The GUI does not depend on the server, so each surface's tests check their own column against it: the List offers every action (Cancel is the running card's Stop), every verb parses, every route is in `openapi::ROUTES`.
+  - Open folder is exempt on slash and HTTP: it opens the folder in the file manager of the machine the window runs on, which a typed command and a remote client do not have. SPEC.md says so rather than adding a command or route.
+- **Verify:** each column's test fails when a non-exempt cell is removed.
 
 ### R-56 Repaint cost stays flat (3 h)
 

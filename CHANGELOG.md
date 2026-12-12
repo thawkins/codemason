@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- Fixed: the default `full` research tier skipped most of its pipeline since
+  the first release: its step list put the corpus critic before the evidence
+  digest the critic reads, so the digest, gap-fill, triple draft, critics,
+  patcher, cite check, polish and readability audit never ran. The
+  `dissertation` tier ran none of its steps, because its unimplemented first
+  step was marked skipped only after the steps it blocked. Gap-fill also no
+  longer announces a second web phase.
+
 - Fixed: the research List shows only the live runs started in its own
   project and reads its items again when one finishes; a deck that cannot
   be read reports why; the run card stays on the web phase after the topic
@@ -56,6 +64,11 @@
   changes a run.
 
 ### Added
+
+- Added: Continue for research items in the GUI: in the List's row menu, with
+  an optional follow-up question, and on a stopped or failed run card.
+- Added: `cdmn research create` ends with one line of the run's work: total
+  and per-phase time, LLM requests and tokens, and megabytes fetched.
 
 - Added: `cdmn research create` takes the nine options it lacked
   (`--summarization-model`, `--research-model`, `--compression-model`,

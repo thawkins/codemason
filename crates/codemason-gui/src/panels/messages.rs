@@ -2367,6 +2367,7 @@ fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardC
                 app.research_run_from_card(&name, &topic, &line);
             }
         }
+        CardAction::Continue => app.research_continue_from_menu(&name, None),
         CardAction::OpenFolder => {
             let folder = app.cwd_path.join("research").join(&name);
             ctx.open_url(egui::OpenUrl::new_tab(format!(

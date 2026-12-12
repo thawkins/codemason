@@ -652,13 +652,17 @@ impl Shell {
             }
             if let Some(action) = dialogs::research_list::show(ui.ctx(), &self.app) {
                 // The row's action is app-core's own backend, so it runs the
-                // same `/research update`, `open`, `archive`, `unarchive` or
-                // `delete` a typed command runs - with the item's name as a
+                // same `/research update`, `continue`, `open`, `archive`,
+                // `unarchive` or `delete` a typed command runs - with the item's name as a
                 // value, never as command text. Open folder and Copy path are
                 // the window's own.
                 match action.kind {
                     dialogs::research_list::ResearchActionKind::Update => {
                         self.app.research_update_from_menu(&action.name);
+                    }
+                    dialogs::research_list::ResearchActionKind::Continue(follow_up) => {
+                        self.app
+                            .research_continue_from_menu(&action.name, follow_up.as_deref());
                     }
                     dialogs::research_list::ResearchActionKind::View => {
                         self.app.research_open_from_menu(&action.name);
