@@ -90,6 +90,14 @@
 
 ### Changed
 
+- Changed: the research List is drawn with a new Material data table
+  (`material::table`) whose columns share the dialog's width, so every
+  row's View and menu buttons are inside the dialog at the smallest window
+  instead of past its edge; the Create dialog keeps Start research and
+  Cancel in a fixed footer under a scrolling body, and labels its
+  tri-switch as a field; a finished or failed run card's marker uses the
+  theme's Material roles (R-41 to R-43).
+
 - Changed: the Create research dialog opens on the topic, suggests the name
   from it, and shows Depth, Tier, Mode and Format with hints that say what
   each value does; the other options are under Advanced. Model options are

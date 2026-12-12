@@ -4570,7 +4570,12 @@ badge says when one of its fields is wrong or how many hold a value
 click opens its tab and focuses it (`ResearchCreate::problem_at`). Model options
 are dropdowns over the configured `provider:model` names, and a blank field shows
 the configured default as placeholder text while focused
-(`App::research_create_context`). Only Ctrl+Enter or Start research starts a run;
+(`App::research_create_context`). The dialog is a fixed headline and footer
+(the error line, Start research, Cancel and the key hint) around a body that
+scrolls in the room between them (`dialogs::material_modal_framed`), so the
+actions stay on screen at the smallest window; the open-access tri-switch is a
+labelled segmented field (`material::segmented::segmented_field`). Only
+Ctrl+Enter or Start research starts a run;
 Enter in a field does not. The dialog holds a field
 for every flag the command takes, built over the command's own option list
 rather than a copy of it, so a value the command would refuse is marked where it
