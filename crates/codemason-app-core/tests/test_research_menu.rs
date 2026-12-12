@@ -65,7 +65,7 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         "--compression-model",
         "--final-report-model",
         "--max-concurrent-research-units",
-        "--fetch-concurrently",
+        "--fetch-concurrency",
         "--local-concurrently",
         "--fetch-timeout-secs",
         "--web-phase-timeout-secs",
@@ -243,7 +243,7 @@ fn test_every_option_reaches_the_command_it_names() {
         "anthropic:claude-sonnet-4",
     );
     set(&mut create, "--max-concurrent-research-units", "3");
-    set(&mut create, "--fetch-concurrently", "4");
+    set(&mut create, "--fetch-concurrency", "4");
     set(&mut create, "--local-concurrently", "5");
     set(&mut create, "--fetch-timeout-secs", "60");
     set(&mut create, "--web-phase-timeout-secs", "90");

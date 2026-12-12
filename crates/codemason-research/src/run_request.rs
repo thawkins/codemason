@@ -83,7 +83,7 @@ pub struct ResearchRunRequest {
     /// `None` defers to `research.open_access_recovery` in the loaded
     /// configuration (which itself defaults to off).
     pub open_access_recovery: Option<bool>,
-    /// `--fetch-concurrently N` - max parallel page fetches.
+    /// `--fetch-concurrency N` - max parallel page fetches.
     pub fetch_concurrency: Option<usize>,
     /// `--local-concurrently N` - max parallel local scoring/spec-scan tasks.
     pub local_concurrency: Option<usize>,

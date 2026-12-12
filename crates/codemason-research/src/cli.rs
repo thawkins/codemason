@@ -503,7 +503,7 @@ impl ResearchCliCommand {
                             }
                             "--sources-dir" => sources_dir = Some((*v).to_string()),
                             "--template" => template = Some((*v).to_string()),
-                            "--fetch-concurrently" => match v.parse() {
+                            "--fetch-concurrency" | "--fetch-concurrently" => match v.parse() {
                                 Ok(n) => fetch_concurrency = Some(n),
                                 Err(_) => {
                                     invalid = Some(format!(
@@ -624,7 +624,7 @@ impl ResearchCliCommand {
                                 }
                             },
                             "--brief" => brief = Some((*v).to_string()),
-                            "--age" => match crate::source_age::AgeSpan::parse(v) {
+                            "--age" | "--max-age" => match crate::source_age::AgeSpan::parse(v) {
                                 Ok(span) => max_age = Some(span),
                                 Err(e) => invalid = Some(format!("--age {v}: {e}")),
                             },
@@ -943,11 +943,11 @@ impl ResearchCliCommand {
     /// parser would reject.
     #[must_use]
     pub fn build_help_message() -> String {
-        Self::build_help_message_for("codemason research")
+        Self::build_help_message_for("cdmn research")
     }
 
     /// Build the help message with `prefix` as the command spelling, so the
-    /// TUI shows `/research` and the CLI shows `codemason research`.
+    /// TUI shows `/research` and the CLI shows `cdmn research`.
     #[must_use]
     pub fn build_help_message_for(prefix: &str) -> String {
         format!(
@@ -985,7 +985,7 @@ Common create flags:
   --compression-model <provider:model>               Intermediate-compression model
   --final-report-model <provider:model>              Final-report writer model
   --max-concurrent-research-units N                  Parallel researcher cap (default 5)
-  --fetch-concurrently N                             Parallel page fetch cap (default 10)
+  --fetch-concurrency N                              Parallel page fetch cap (default 10)
   --local-concurrently N                             Parallel local reads (default 8)
   --fetch-timeout-secs N                             Per-fetch timeout (default 30)
   --web-phase-timeout-secs | --web-time N            Web phase wall-clock budget
@@ -1010,7 +1010,7 @@ Common create flags:
   --oa-enable                                        Force open-access recovery on
   --no-oa                                            Force open-access recovery off
   --url-cloak                                        Emit source URLs as defanged plain text
-  --age <SPAN>                                       Reject web sources older than SPAN (30d, 6m, 2y);
+  --age | --max-age <SPAN>                           Reject web sources older than SPAN (30d, 6m, 2y);
                                                      implies rejecting undated web sources; the window
                                                      start date is appended to every search query
   --evaluate                                         Append the self-evaluation scorecard
@@ -1062,6 +1062,7 @@ const CREATE_VALUE_FLAGS: &[&str] = &[
     "--format",
     "--sources-dir",
     "--template",
+    "--fetch-concurrency",
     "--fetch-concurrently",
     "--local-concurrently",
     "--fetch-timeout-secs",
@@ -1078,6 +1079,7 @@ const CREATE_VALUE_FLAGS: &[&str] = &[
     "--max-concepts",
     "--max-findings",
     "--age",
+    "--max-age",
     "--brief",
 ];
 

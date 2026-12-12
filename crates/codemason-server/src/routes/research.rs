@@ -632,7 +632,7 @@ impl CreateResearchRequest {
             None => {}
         }
         if let Some(v) = self.fetch_concurrency {
-            parts.push(format!("--fetch-concurrently {v}"));
+            parts.push(format!("--fetch-concurrency {v}"));
         }
         if let Some(v) = self.local_concurrency {
             parts.push(format!("--local-concurrently {v}"));

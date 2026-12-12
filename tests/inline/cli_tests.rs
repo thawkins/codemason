@@ -521,3 +521,115 @@ fn json_flag_selects_the_event_stream() {
     assert!(json_of(&["research", "update", "my-name", "--json"]));
     assert!(!json_of(&["research", "update", "my-name"]));
 }
+
+/// R-44: every create option the slash command and the GUI take reaches the
+/// run from the CLI too, mapped one-to-one.
+#[test]
+fn research_create_maps_every_model_cap_brief_and_evaluate_flag() {
+    use codemason_research::cli::ResearchCliCommand;
+    let cli = TestCli::parse_from([
+        "research",
+        "create",
+        "my-name",
+        "my topic",
+        "--summarization-model",
+        "a:sum",
+        "--research-model",
+        "a:res",
+        "--compression-model",
+        "a:comp",
+        "--final-report-model",
+        "a:fin",
+        "--max-web-results",
+        "7",
+        "--max-local-sources",
+        "8",
+        "--max-synthesis-sources",
+        "9",
+        "--brief",
+        "for operators",
+        "--evaluate",
+    ]);
+    match super::research_cli_command(cli.command).expect("maps") {
+        ResearchCliCommand::Create {
+            summarization_model,
+            research_model,
+            compression_model,
+            final_report_model,
+            max_web_results,
+            max_local_sources,
+            max_synthesis_sources,
+            brief,
+            evaluate,
+            clarify,
+            ..
+        } => {
+            assert_eq!(summarization_model.as_deref(), Some("a:sum"));
+            assert_eq!(research_model.as_deref(), Some("a:res"));
+            assert_eq!(compression_model.as_deref(), Some("a:comp"));
+            assert_eq!(final_report_model.as_deref(), Some("a:fin"));
+            assert_eq!(max_web_results, Some(7));
+            assert_eq!(max_local_sources, Some(8));
+            assert_eq!(max_synthesis_sources, Some(9));
+            assert_eq!(brief.as_deref(), Some("for operators"));
+            assert!(evaluate);
+            assert_eq!(clarify, None, "no clarify flag leaves the default");
+        }
+        other => panic!("expected Create, got {other:?}"),
+    }
+}
+
+/// R-44: `--clarify` is a plain switch, so the word after it is topic text.
+#[test]
+fn research_create_clarify_takes_no_value() {
+    use codemason_research::cli::ResearchCliCommand;
+    let cli = TestCli::parse_from(["research", "create", "my-name", "--clarify", "rust"]);
+    match super::research_cli_command(cli.command).expect("maps") {
+        ResearchCliCommand::Create { topic, clarify, .. } => {
+            assert_eq!(topic, "rust");
+            assert_eq!(clarify, Some(true));
+        }
+        other => panic!("expected Create, got {other:?}"),
+    }
+}
+
+/// R-45: the slash spellings are the CLI's primary ones, and the old CLI
+/// spellings still parse as aliases.
+#[test]
+fn research_create_accepts_both_spellings_of_renamed_flags() {
+    for args in [
+        [
+            "--from-url",
+            "https://a.example",
+            "--age",
+            "30d",
+            "--fetch-concurrency",
+            "3",
+        ],
+        [
+            "--from-urls",
+            "https://a.example",
+            "--max-age",
+            "30d",
+            "--fetch-concurrently",
+            "3",
+        ],
+    ] {
+        let mut argv = vec!["research", "create", "my-name"];
+        argv.extend(args);
+        let cli = TestCli::parse_from(argv);
+        match cli.command {
+            ResearchCommands::Create {
+                from_urls,
+                max_age,
+                fetch_concurrency,
+                ..
+            } => {
+                assert_eq!(from_urls, vec!["https://a.example".to_string()]);
+                assert_eq!(max_age.as_deref(), Some("30d"));
+                assert_eq!(fetch_concurrency, Some(3));
+            }
+            other => panic!("expected Create, got {other:?}"),
+        }
+    }
+}

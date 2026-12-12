@@ -468,7 +468,7 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
-        flag: "--fetch-concurrently",
+        flag: "--fetch-concurrency",
         label: "Fetch concurrency",
         hint: "Parallel page fetch cap (default 10)",
         group: GROUP_LIMITS,
@@ -865,7 +865,7 @@ impl ResearchCreate {
             format: optional(&flag("--format")),
             sources_dir: optional(&flag("--sources-dir")),
             template: optional(&flag("--template")),
-            fetch_concurrency: self.number("--fetch-concurrently")?,
+            fetch_concurrency: self.number("--fetch-concurrency")?,
             local_concurrency: self.number("--local-concurrently")?,
             use_local: self.is_on("--use-local"),
             use_specs: self.is_on("--use-specs"),

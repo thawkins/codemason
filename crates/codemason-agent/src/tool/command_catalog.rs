@@ -152,7 +152,7 @@ const RESEARCH_FLAGS: &[&str] = &[
     "--tier",
     "--depth",
     "--iterations",
-    "--fetch-concurrently",
+    "--fetch-concurrency",
     "--use-local",
     "--use-specs",
     "--use-low-relevance",

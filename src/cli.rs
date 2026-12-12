@@ -148,16 +148,16 @@ pub enum ResearchCommands {
         /// Fetch one or more URLs and use their content as the research
         /// subject in place of (or alongside) an explicit topic. Each page is
         /// captured as a primary source; web search still runs. Repeat the
-        /// flag to seed multiple pages.
-        #[arg(long, value_name = "URL")]
+        /// flag to seed multiple pages. `--from-urls` is an alias.
+        #[arg(long = "from-url", value_name = "URL", visible_alias = "from-urls")]
         from_urls: Vec<String>,
         /// Extract one or more local documents and use their content as the
         /// research subject in place of (or alongside) an explicit topic.
         /// Supported formats: PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP, TXT, and
         /// MD. The extracted content is captured as the primary source; web
         /// search still runs using the derived topic. Repeat the flag to
-        /// seed multiple files.
-        #[arg(long, value_name = "PATH")]
+        /// seed multiple files. `--from-files` is an alias.
+        #[arg(long = "from-file", value_name = "PATH", visible_alias = "from-files")]
         from_files: Vec<String>,
         /// Research mode: tiered|supervisor|competitive (competitive implies
         /// --format comparison-table unless an explicit --format is supplied)
@@ -186,9 +186,10 @@ pub enum ResearchCommands {
         #[arg(long)]
         template: Option<String>,
         /// Override the maximum number of candidate pages fetched in
-        /// parallel during the web-gathering phase (default 10).
-        #[arg(long, value_name = "N")]
-        fetch_concurrently: Option<usize>,
+        /// parallel during the web-gathering phase (default 10). The old
+        /// spelling `--fetch-concurrently` still parses.
+        #[arg(long, value_name = "N", alias = "fetch-concurrently")]
+        fetch_concurrency: Option<usize>,
         /// Include the local-file scanning phase
         #[arg(long)]
         use_local: bool,
@@ -267,8 +268,36 @@ pub enum ResearchCommands {
         no_clarify: bool,
         /// Ask a single clarifying question before web searches when the
         /// topic is ambiguous. Defaults to disabled; --clarify enables it.
-        #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true")]
-        clarify: Option<bool>,
+        /// A plain switch: the word after it is topic text, not a value.
+        #[arg(long, overrides_with = "no_clarify")]
+        clarify: bool,
+        /// Model for summarising fetched pages (default: the active model).
+        #[arg(long, value_name = "MODEL")]
+        summarization_model: Option<String>,
+        /// Model for the research (gathering) agents.
+        #[arg(long, value_name = "MODEL")]
+        research_model: Option<String>,
+        /// Model for compressing findings between iterations.
+        #[arg(long, value_name = "MODEL")]
+        compression_model: Option<String>,
+        /// Model for writing the final report.
+        #[arg(long, value_name = "MODEL")]
+        final_report_model: Option<String>,
+        /// Maximum web search results kept per query.
+        #[arg(long, value_name = "N")]
+        max_web_results: Option<usize>,
+        /// Maximum local files kept as sources.
+        #[arg(long, value_name = "N")]
+        max_local_sources: Option<usize>,
+        /// Maximum sources passed to the synthesis step.
+        #[arg(long, value_name = "N")]
+        max_synthesis_sources: Option<usize>,
+        /// A brief that steers the report: its audience, scope and emphasis.
+        #[arg(long, value_name = "TEXT")]
+        brief: Option<String>,
+        /// Score the finished report and record the evaluation.
+        #[arg(long)]
+        evaluate: bool,
         /// Defang web source URLs in the generated `RESEARCH.md`: emit them in
         /// the `Sources` bullets and the `References Index` (and `CORPA.md`
         /// `Sources Reference`) as `hxxps://host[.]tld/...` code-span text
@@ -279,8 +308,8 @@ pub enum ResearchCommands {
         /// Reject web sources published longer ago than this span (`30d`
         /// days, `6m` months, `2y` years). When set, a web source that carries
         /// no publication date is rejected as well. When omitted, publication
-        /// age is not filtered.
-        #[arg(long, value_name = "SPAN")]
+        /// age is not filtered. `--max-age` is an alias.
+        #[arg(long = "age", value_name = "SPAN", visible_alias = "max-age")]
         max_age: Option<String>,
     },
     /// List research items
@@ -618,7 +647,169 @@ fn read_stdin_line() -> std::io::Result<String> {
     Ok(answer)
 }
 
-/// Dispatch `codemason research ...` sub-commands to the `codemason-research`
+/// Map the parsed `cdmn research` clap command onto the research crate's
+/// command, the one every surface (slash, GUI, HTTP) runs.
+///
+/// Every create option maps one-to-one (R-44), so a CLI run can set what the
+/// slash command and the GUI can.
+///
+/// # Errors
+///
+/// A usage error for a create with no topic, URL or file, an unreadable
+/// `--age` span, or an unknown deck element.
+fn research_cli_command(
+    command: ResearchCommands,
+) -> Result<codemason_research::cli::ResearchCliCommand> {
+    use codemason_research::cli::ResearchCliCommand;
+    Ok(match command {
+        ResearchCommands::Create {
+            name,
+            topic,
+            from_urls,
+            from_files,
+            mode,
+            max_concurrent_research_units,
+            iterations,
+            depth,
+            tier,
+            format,
+            sources_dir,
+            template,
+            fetch_concurrency,
+            use_local,
+            use_specs,
+            use_low_relevance,
+            papers,
+            use_pdf,
+            oa_enable,
+            no_oa,
+            local_concurrently,
+            fetch_timeout_secs,
+            web_phase_timeout_secs,
+            local_phase_timeout_secs,
+            search_max_retries,
+            search_retry_base_delay_ms,
+            max_search_calls,
+            max_queries,
+            max_concepts,
+            max_findings,
+            no_clarify,
+            clarify,
+            summarization_model,
+            research_model,
+            compression_model,
+            final_report_model,
+            max_web_results,
+            max_local_sources,
+            max_synthesis_sources,
+            brief,
+            evaluate,
+            url_cloak,
+            max_age,
+            json: _,
+        } => {
+            let topic = topic.join(" ");
+            if topic.is_empty() && from_urls.is_empty() && from_files.is_empty() {
+                cliprintln_err!(
+                    "codemason-research: usage: cdmn research create <name> <topic...> [--from-url <URL>] [--from-file <PATH>]"
+                );
+                return Err(CliExit::usage().into());
+            }
+            ResearchCliCommand::Create {
+                name,
+                topic,
+                from_urls,
+                from_files,
+                iterations,
+                depth,
+                tier,
+                mode,
+                summarization_model,
+                research_model,
+                compression_model,
+                final_report_model,
+                max_concurrent_research_units,
+                // Unset leaves the default (off) to the run.
+                clarify: match (clarify, no_clarify) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                },
+                format,
+                sources_dir,
+                template,
+                fetch_concurrency,
+                use_local,
+                use_specs,
+                use_low_relevance,
+                papers,
+                use_pdf,
+                oa_recovery: match (oa_enable, no_oa) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                },
+                local_concurrency: local_concurrently,
+                fetch_timeout_secs,
+                web_phase_timeout_secs,
+                local_phase_timeout_secs,
+                search_max_retries,
+                search_retry_base_delay_ms,
+                max_search_calls,
+                max_queries,
+                max_web_results,
+                max_local_sources,
+                max_synthesis_sources,
+                max_concepts,
+                max_findings,
+                brief,
+                evaluate,
+                url_cloak,
+                max_age: parse_age_span(max_age)?,
+            }
+        }
+        ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
+        ResearchCommands::Reindex => ResearchCliCommand::Reindex,
+        ResearchCommands::Open { name } => ResearchCliCommand::Open { name },
+        ResearchCommands::Search { json, query } => ResearchCliCommand::Search {
+            query: query.join(" "),
+            json,
+        },
+        ResearchCommands::Show { name, json } => ResearchCliCommand::Show { name, json },
+        ResearchCommands::Delete { name, yes } => ResearchCliCommand::Delete { name, yes },
+        ResearchCommands::Archive { name } => ResearchCliCommand::Archive { name },
+        ResearchCommands::Unarchive { name } => ResearchCliCommand::Unarchive { name },
+        ResearchCommands::Continue { name, message, .. } => ResearchCliCommand::Continue {
+            name,
+            message: if message.is_empty() {
+                None
+            } else {
+                Some(message.join(" "))
+            },
+        },
+        ResearchCommands::Update { name, .. } => ResearchCliCommand::Update { name },
+        ResearchCommands::Cluster { name, force } => ResearchCliCommand::Cluster { name, force },
+        ResearchCommands::Deck {
+            name,
+            from,
+            to,
+            elements,
+            include_old,
+            out,
+            force,
+        } => ResearchCliCommand::Deck {
+            name,
+            from,
+            to,
+            elements: parse_deck_elements_arg(elements.as_deref())?,
+            include_old,
+            out,
+            force,
+        },
+    })
+}
+
+/// Dispatch `cdmn research ...` sub-commands to the `codemason-research`
 /// crate. A session run prints a readable line per phase on stderr; with
 /// `--json` it emits a `codemason-research:` JSON line for each event on
 /// stdout instead, so the output is machine-parseable even when the session
@@ -699,140 +890,7 @@ pub async fn handle_research_command_with_model(
         }
     };
 
-    let cli_cmd = match command {
-        ResearchCommands::Create {
-            name,
-            topic,
-            from_urls,
-            from_files,
-            mode,
-            max_concurrent_research_units,
-            iterations,
-            depth,
-            tier,
-            format,
-            sources_dir,
-            template,
-            fetch_concurrently,
-            use_local,
-            use_specs,
-            use_low_relevance,
-            papers,
-            use_pdf,
-            oa_enable,
-            no_oa,
-            local_concurrently,
-            fetch_timeout_secs,
-            web_phase_timeout_secs,
-            local_phase_timeout_secs,
-            search_max_retries,
-            search_retry_base_delay_ms,
-            max_search_calls,
-            max_queries,
-            max_concepts,
-            max_findings,
-            no_clarify: _,
-            clarify,
-            url_cloak,
-            max_age,
-            json: _,
-        } => {
-            let topic = topic.join(" ");
-            // Clarification defaults to off; --clarify opts in.
-            let clarify = clarify.unwrap_or(false);
-            if topic.is_empty() && from_urls.is_empty() && from_files.is_empty() {
-                cliprintln_err!(
-                    "codemason-research: usage: codemason research create <name> <topic...> [--from-urls <URL>] [--from-files <PATH>]"
-                );
-                return Err(CliExit::usage().into());
-            }
-            ResearchCliCommand::Create {
-                name,
-                topic,
-                from_urls,
-                from_files,
-                iterations,
-                depth,
-                tier,
-                mode,
-                summarization_model: None,
-                research_model: None,
-                compression_model: None,
-                final_report_model: None,
-                max_concurrent_research_units,
-                clarify: Some(clarify),
-                format,
-                sources_dir,
-                template,
-                fetch_concurrency: fetch_concurrently,
-                use_local,
-                use_specs,
-                use_low_relevance,
-                papers,
-                use_pdf,
-                oa_recovery: match (oa_enable, no_oa) {
-                    (true, _) => Some(true),
-                    (_, true) => Some(false),
-                    _ => None,
-                },
-                local_concurrency: local_concurrently,
-                fetch_timeout_secs,
-                web_phase_timeout_secs,
-                local_phase_timeout_secs,
-                search_max_retries,
-                search_retry_base_delay_ms,
-                max_search_calls,
-                max_queries,
-                max_web_results: None,
-                max_local_sources: None,
-                max_synthesis_sources: None,
-                max_concepts,
-                max_findings,
-                brief: None,
-                evaluate: false,
-                url_cloak,
-                max_age: parse_age_span(max_age)?,
-            }
-        }
-        ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
-        ResearchCommands::Reindex => ResearchCliCommand::Reindex,
-        ResearchCommands::Open { name } => ResearchCliCommand::Open { name },
-        ResearchCommands::Search { json, query } => ResearchCliCommand::Search {
-            query: query.join(" "),
-            json,
-        },
-        ResearchCommands::Show { name, json } => ResearchCliCommand::Show { name, json },
-        ResearchCommands::Delete { name, yes } => ResearchCliCommand::Delete { name, yes },
-        ResearchCommands::Archive { name } => ResearchCliCommand::Archive { name },
-        ResearchCommands::Unarchive { name } => ResearchCliCommand::Unarchive { name },
-        ResearchCommands::Continue { name, message, .. } => ResearchCliCommand::Continue {
-            name,
-            message: if message.is_empty() {
-                None
-            } else {
-                Some(message.join(" "))
-            },
-        },
-        ResearchCommands::Update { name, .. } => ResearchCliCommand::Update { name },
-        ResearchCommands::Cluster { name, force } => ResearchCliCommand::Cluster { name, force },
-        ResearchCommands::Deck {
-            name,
-            from,
-            to,
-            elements,
-            include_old,
-            out,
-            force,
-        } => ResearchCliCommand::Deck {
-            name,
-            from,
-            to,
-            elements: parse_deck_elements_arg(elements.as_deref())?,
-            include_old,
-            out,
-            force,
-        },
-    };
+    let cli_cmd = research_cli_command(command)?;
     match cli_cmd {
         ResearchCliCommand::Help => {
             cliprintln!("{}", ResearchCliCommand::build_help_message());
@@ -1617,12 +1675,12 @@ pub async fn handle_research_command_with_model(
             }
         }
         ResearchCliCommand::Invalid(arg) => {
-            cliprintln_err!("codemason-research: {arg}. Try `codemason research help`.");
+            cliprintln_err!("codemason-research: {arg}. Try `cdmn research help`.");
             return Err(CliExit::usage().into());
         }
         ResearchCliCommand::Unknown(sub) => {
             cliprintln_err!(
-                "codemason-research: unknown subcommand '{sub}'. Try `codemason research help`."
+                "codemason-research: unknown subcommand '{sub}'. Try `cdmn research help`."
             );
             return Err(CliExit::usage().into());
         }

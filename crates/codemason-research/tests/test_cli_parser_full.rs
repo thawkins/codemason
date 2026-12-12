@@ -468,3 +468,35 @@ fn output_format_depth_tier_mode_parsers() {
     assert_eq!(parse_mode("supervisor"), Some(ResearchMode::Supervisor));
     assert_eq!(parse_mode("nonsense"), None);
 }
+
+/// R-45: one primary spelling per flag, the other surfaces' spellings kept as
+/// aliases, so a command copied between the CLI and the slash command parses.
+#[test]
+fn parse_create_accepts_both_spellings_of_age_and_fetch_concurrency() {
+    for line in [
+        "create t topic --fetch-concurrency 3 --age 30d",
+        "create t topic --fetch-concurrently 3 --max-age 30d",
+    ] {
+        match ResearchCliCommand::parse(line) {
+            ResearchCliCommand::Create {
+                fetch_concurrency,
+                max_age,
+                topic,
+                ..
+            } => {
+                assert_eq!(fetch_concurrency, Some(3), "{line}");
+                assert!(max_age.is_some(), "{line}");
+                assert_eq!(topic, "topic", "{line}");
+            }
+            other => panic!("{line}: expected Create, got {other:?}"),
+        }
+    }
+}
+
+/// R-45: help names the binary the user runs.
+#[test]
+fn help_names_the_cdmn_binary() {
+    let help = ResearchCliCommand::build_help_message();
+    assert!(help.contains("`cdmn research`"), "{help}");
+    assert!(help.contains("--fetch-concurrency N"), "{help}");
+}
