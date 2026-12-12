@@ -761,18 +761,104 @@ fn research_create_clarify_accepts_equals_bool() {
     }
 }
 
-/// PR 244 review: the old `--clarify false` spelling is refused rather than
-/// read as an item named `false` with clarification on.
+/// PR 244 review: the old `--clarify false` spelling is refused wherever the
+/// flag sits, rather than read as a name or topic word with clarification on;
+/// `--clarify rust` (R-44) and a literal after `--` are not.
 #[test]
-fn research_create_refuses_spaced_clarify_bool() {
-    for argv in [
-        ["research", "create", "--clarify", "false", "x", "rust"],
-        ["research", "create", "x", "--clarify", "true", "rust"],
+fn spaced_clarify_value_is_detected_by_position() {
+    let argv = |args: &[&str]| args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+    for refused in [
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "--clarify",
+            "false",
+            "x",
+            "rust",
+        ]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "--clarify",
+            "true",
+            "rust",
+        ]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "rust",
+            "--clarify",
+            "false",
+        ]),
     ] {
-        let cli = TestCli::parse_from(argv);
         assert!(
-            super::research_cli_command(cli.command).is_err(),
-            "{argv:?} must be refused"
+            super::spaced_clarify_value(&refused),
+            "{refused:?} must be refused"
         );
     }
+    for allowed in [
+        argv(&["cdmn", "research", "create", "x", "--clarify", "rust"]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "false",
+            "memories",
+            "--clarify",
+        ]),
+        argv(&["cdmn", "research", "create", "x", "--clarify=false", "rust"]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "rust",
+            "--",
+            "--clarify",
+            "false",
+        ]),
+    ] {
+        assert!(
+            !super::spaced_clarify_value(&allowed),
+            "{allowed:?} must be allowed"
+        );
+    }
+}
+
+/// PR 246 review: an empty value (`--brief=`) replays as empty instead of
+/// handing its slot to the next flag.
+#[test]
+fn record_cli_invocation_keeps_empty_values() {
+    let argv = [
+        "cdmn",
+        "research",
+        "create",
+        "x",
+        "topic",
+        "--brief=",
+        "--evaluate",
+    ]
+    .map(String::from);
+    let recorded = super::record_cli_invocation(argv);
+    let req = codemason_research::ResearchRunRequest::from_invocation(&recorded).expect("parses");
+    assert_eq!(req.brief.as_deref(), Some(""));
+    assert_eq!(req.evaluate, Some(true));
+    assert_eq!(req.topic, "topic");
+}
+
+/// PR 246 review: after `--` every argument is a literal, so a topic that
+/// looks like a flag replays as topic text, not as an option.
+#[test]
+fn record_cli_invocation_keeps_literals_after_terminator() {
+    let argv = ["cdmn", "research", "create", "x", "--", "--mode=supervisor"].map(String::from);
+    let recorded = super::record_cli_invocation(argv);
+    let req = codemason_research::ResearchRunRequest::from_invocation(&recorded).expect("parses");
+    assert_eq!(req.topic, "--mode=supervisor");
+    assert_eq!(req.mode, None);
 }

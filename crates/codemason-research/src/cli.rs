@@ -1417,7 +1417,9 @@ fn split_tokens(input: &str, escapes: bool) -> (Vec<String>, Vec<bool>) {
                 was_quoted = true;
             }
             ' ' | '\t' if !in_quotes => {
-                if !current.is_empty() {
+                // A recorded `""` is an empty value, not nothing: dropping it
+                // would hand the value slot to the next flag.
+                if !current.is_empty() || (escapes && was_quoted) {
                     tokens.push(std::mem::take(&mut current));
                     quoted.push(was_quoted);
                 }
@@ -1426,7 +1428,7 @@ fn split_tokens(input: &str, escapes: bool) -> (Vec<String>, Vec<bool>) {
             _ => current.push(ch),
         }
     }
-    if !current.is_empty() {
+    if !current.is_empty() || (escapes && was_quoted) {
         tokens.push(current);
         quoted.push(was_quoted);
     }

@@ -734,18 +734,6 @@ fn research_cli_command(
             max_age,
             json: _,
         } => {
-            // `--clarify` once took a spaced value; `--clarify false x ...`
-            // would now read `false` as the name (or topic) and turn
-            // clarification on, so that spelling is refused (PR 244 review).
-            let bool_word = |word: &str| matches!(word, "true" | "false");
-            if clarify.is_some()
-                && (bool_word(&name) || topic.first().is_some_and(|word| bool_word(word)))
-            {
-                cliprintln_err!(
-                    "codemason-research: `--clarify` takes no spaced value; write `--clarify=false`, `--no-clarify` or `--clarify`"
-                );
-                return Err(CliExit::usage().into());
-            }
             let topic = topic.join(" ");
             if topic.is_empty() && from_urls.is_empty() && from_files.is_empty() {
                 cliprintln_err!(
@@ -862,30 +850,80 @@ fn research_cli_command(
 /// # Returns
 /// The invocation string stored in the item's frontmatter.
 fn record_cli_invocation(args: impl IntoIterator<Item = String>) -> String {
-    let needs_quotes = |arg: &str| {
-        arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\')
-    };
-    let quote = |arg: &str| {
-        if needs_quotes(arg) {
-            codemason_research::cli::quote_recorded_value(arg)
-        } else {
-            arg.to_string()
-        }
-    };
+    // After clap's `--` terminator every argument is a literal, so the
+    // terminator is left out and each later argument is quoted: the replay
+    // parser reads a quoted token as a literal, never as a flag.
+    let mut literal = false;
     args.into_iter()
-        .map(|arg| match arg.split_once('=') {
-            // Only a value that needs quoting is split off; a plain
-            // `--flag=value` stays whole, which the replay parser expands
-            // (and maps `--clarify=false` to `--no-clarify`).
-            Some((flag, value))
-                if flag.starts_with("--") && !needs_quotes(flag) && needs_quotes(value) =>
-            {
-                format!("{flag} {}", quote(value))
+        .filter_map(|arg| {
+            if literal {
+                return Some(codemason_research::cli::quote_recorded_value(&arg));
             }
-            _ => quote(&arg),
+            if arg == "--" {
+                literal = true;
+                return None;
+            }
+            Some(record_option(&arg))
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Whether a recorded value must be quoted to replay as one token.
+fn recorded_needs_quotes(arg: &str) -> bool {
+    arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\')
+}
+
+/// Record one argument before any `--` terminator: quoted when it needs it,
+/// with a quoted `--flag=value` split into `--flag` and the quoted value.
+///
+/// # Arguments
+/// * `arg` - the argument.
+///
+/// # Returns
+/// The recorded token or tokens.
+fn record_option(arg: &str) -> String {
+    let quote = |value: &str| {
+        if recorded_needs_quotes(value) {
+            codemason_research::cli::quote_recorded_value(value)
+        } else {
+            value.to_string()
+        }
+    };
+    match arg.split_once('=') {
+        // Only a value that needs quoting is split off; a plain
+        // `--flag=value` stays whole, which the replay parser expands
+        // (and maps `--clarify=false` to `--no-clarify`).
+        Some((flag, value))
+            if flag.starts_with("--")
+                && !recorded_needs_quotes(flag)
+                && recorded_needs_quotes(value) =>
+        {
+            format!("{flag} {}", quote(value))
+        }
+        _ => quote(arg),
+    }
+}
+
+/// Whether a CLI argv gives `--clarify` a spaced `true`/`false` value.
+///
+/// `--clarify` once took a spaced value. It is now a switch whose next word
+/// is topic text, so `--clarify false` would read `false` as the name or
+/// topic and turn clarification on; that spelling is refused instead. The
+/// check runs on the raw argv because only there is the word's position
+/// next to the flag still known. Arguments after `--` are literals.
+///
+/// # Arguments
+/// * `args` - the process argv.
+///
+/// # Returns
+/// `true` when `--clarify` is directly followed by `true` or `false`.
+fn spaced_clarify_value(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| pair[0] == "--clarify" && matches!(pair[1].as_str(), "true" | "false"))
 }
 
 /// Build the run request for a parsed `create`, or `None` for any other
@@ -1192,7 +1230,14 @@ pub async fn handle_research_command_with_model(
             cliprintln!("codemason-research: unarchived research/{name}");
         }
         command @ ResearchCliCommand::Create { .. } => {
-            let invocation = Some(record_cli_invocation(std::env::args()));
+            let argv: Vec<String> = std::env::args().collect();
+            if spaced_clarify_value(&argv) {
+                cliprintln_err!(
+                    "codemason-research: `--clarify` takes no spaced value; write `--clarify=false`, `--no-clarify` or `--clarify`"
+                );
+                return Err(CliExit::usage().into());
+            }
+            let invocation = Some(record_cli_invocation(argv));
             let Some(req) = create_run_request(command, invocation) else {
                 return Err(CliExit::usage().into());
             };
