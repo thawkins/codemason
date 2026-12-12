@@ -616,6 +616,7 @@ impl LlmAnalysisEngine {
             thinking: None,
         };
 
+        crate::run_counters::record_llm_call();
         let mut stream = match client.chat(request).await {
             Ok(s) => s,
             Err(e) => {
@@ -631,6 +632,10 @@ impl LlmAnalysisEngine {
                     tracing::warn!(error = %message, "summarize_subject: stream error");
                     return None;
                 }
+                StreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => crate::run_counters::record_llm_usage(input_tokens, output_tokens),
                 StreamEvent::Finish { .. } => break,
                 _ => {}
             }
@@ -908,6 +913,7 @@ impl LlmAnalysisEngine {
             thinking: None,
         };
 
+        crate::run_counters::record_llm_call();
         let mut stream = client.chat(request).await?;
         let mut completion = Completion::default();
         while let Some(event) = stream.next().await {
@@ -920,6 +926,7 @@ impl LlmAnalysisEngine {
                 } => {
                     self.usage.input_tokens.fetch_add(input_tokens, Relaxed);
                     self.usage.output_tokens.fetch_add(output_tokens, Relaxed);
+                    crate::run_counters::record_llm_usage(input_tokens, output_tokens);
                 }
                 // Keep draining after a finish: some providers report usage
                 // after it, and may send a second, plain finish that must not

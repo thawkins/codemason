@@ -604,10 +604,10 @@ Two facts shape this phase:
 
 - **Evidence:** a run reports no total time, per-phase time, LLM call count or bytes fetched, so the Phase 1 target cannot be checked.
 - **Change:**
-  - Count LLM calls and their tokens at the shared completion path (`complete_raw`, R-16), and bytes fetched in the web gatherer.
-  - Time each phase (gather, analysis, synthesis, write) at the session.
-  - Put the counts on the run outcome and print them at the end of a CLI run (one line under the R-40b progress output). Do not write them into the report.
-- **Verify:** a session test with a fake LLM and fake fetcher asserts the exact call count and byte total.
+  - Count LLM requests and their reported tokens at every `client.chat` call (completions, subject summaries, the planner, the query decomposer), and page body bytes at the web gatherer's fetches. The counts are process-wide (`run_counters`): a run builds its engines in many places, and a counter at the request site cannot miss one.
+  - Time each phase from the `SessionEvent::Phase` events the CLI observer already receives.
+  - Print one summary line at the end of a CLI run, on stderr. The CLI runs one session per process, so the counts are exactly that run's. They go on no outcome and into no report.
+- **Verify:** a session test with a fake LLM and fake fetcher asserts the counted requests, tokens and bytes equal what the fakes served.
 
 ### R-52 Measure before and after Phase 1 (3 h, plus run time)
 

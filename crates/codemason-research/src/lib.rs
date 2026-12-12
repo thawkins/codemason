@@ -82,6 +82,7 @@ pub mod readability;
 pub mod reconcile;
 pub mod research_name;
 pub mod run_config;
+pub mod run_counters;
 pub mod run_manifest;
 pub mod run_request;
 pub mod scoreboard;
