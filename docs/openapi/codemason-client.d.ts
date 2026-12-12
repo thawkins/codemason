@@ -215,6 +215,21 @@ export class CodemasonClient {
     return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/cancel`, true);
   }
 
+  /** POST /research/{name}/archive - Archive a research item */
+  async postResearchNameArchive(name: string): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/archive`, true);
+  }
+
+  /** POST /research/{name}/unarchive - Return an archived research item to the list */
+  async postResearchNameUnarchive(name: string): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/unarchive`, true);
+  }
+
+  /** POST /research/{name}/continue - Continue a stopped research run */
+  async postResearchNameContinue(name: string): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/continue`, true);
+  }
+
   /** GET /v1/models - OpenAI-compatible model list */
   async getV1Models(): Promise<unknown> {
     return this.request<unknown>('GET', `/v1/models`, true);

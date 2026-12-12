@@ -669,3 +669,15 @@ fn research_create_short_help_hides_tuning_flags() {
         .count();
     assert!(flags <= 16, "-h lists {flags} flags:\n{short}");
 }
+
+/// R-48: `cdmn research config` parses and maps to the config command, whose
+/// handler was unreachable without the subcommand.
+#[test]
+fn research_config_subcommand_is_reachable() {
+    use codemason_research::cli::ResearchCliCommand;
+    let cli = TestCli::parse_from(["research", "config"]);
+    assert!(matches!(
+        super::research_cli_command(cli.command).expect("maps"),
+        ResearchCliCommand::Config
+    ));
+}

@@ -339,6 +339,9 @@ pub enum ResearchCommands {
     },
     /// Rebuild research/INDEX.md and research/.index.json from every item on disk
     Reindex,
+    /// Print the effective `research` settings (codemason.json over the
+    /// built-in defaults) as JSON
+    Config,
     /// Print the absolute path of a research item's RESEARCH.md
     Open {
         /// Research name
@@ -786,6 +789,7 @@ fn research_cli_command(
         }
         ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
         ResearchCommands::Reindex => ResearchCliCommand::Reindex,
+        ResearchCommands::Config => ResearchCliCommand::Config,
         ResearchCommands::Open { name } => ResearchCliCommand::Open { name },
         ResearchCommands::Search { json, query } => ResearchCliCommand::Search {
             query: query.join(" "),
@@ -908,9 +912,6 @@ pub async fn handle_research_command_with_model(
 
     let cli_cmd = research_cli_command(command)?;
     match cli_cmd {
-        ResearchCliCommand::Help => {
-            cliprintln!("{}", ResearchCliCommand::build_help_message());
-        }
         ResearchCliCommand::List { all, json } => {
             // Read-only: `list` scans the research root directly, so it is
             // current without rewriting INDEX.md; `research reindex` repairs
@@ -1547,12 +1548,6 @@ pub async fn handle_research_command_with_model(
             let research = &startup_config.research;
             cliprintln!("{}", serde_json::to_string_pretty(&research)?);
         }
-        ResearchCliCommand::Cancel { name } => {
-            cliprintln!(
-                "codemason-research: cancel '{name}' stops a run in the app; \
-                 press Ctrl-C to stop a CLI run."
-            );
-        }
         ResearchCliCommand::Reindex => {
             manager.refresh_index().await?;
             cliprintln!("Rebuilt research/INDEX.md and research/.index.json from disk.");
@@ -1690,14 +1685,14 @@ pub async fn handle_research_command_with_model(
                 }
             }
         }
-        ResearchCliCommand::Invalid(arg) => {
-            cliprintln_err!("codemason-research: {arg}. Try `cdmn research help`.");
-            return Err(CliExit::usage().into());
-        }
-        ResearchCliCommand::Unknown(sub) => {
-            cliprintln_err!(
-                "codemason-research: unknown subcommand '{sub}'. Try `cdmn research help`."
-            );
+        // `research_cli_command` maps clap's parse, which has no `cancel`
+        // verb (Ctrl-C stops a CLI run) and handles help and bad input
+        // itself, so these never reach here (R-48).
+        ResearchCliCommand::Help
+        | ResearchCliCommand::Cancel { .. }
+        | ResearchCliCommand::Invalid(_)
+        | ResearchCliCommand::Unknown(_) => {
+            cliprintln_err!("codemason-research: Try `cdmn research --help`.");
             return Err(CliExit::usage().into());
         }
     }
