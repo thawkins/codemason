@@ -427,6 +427,10 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
     open_advanced(&mut harness);
     // `--iterations` takes an integer, so the command refuses "3x" and the
     // dialog says so before anything is started.
+    // The body scrolls under a fixed footer (R-43): bring the field into
+    // view first, as a reader scrolls to it.
+    harness.get_by_label("Iterations").scroll_to_me();
+    harness.run();
     harness.get_by_label("Iterations").click();
     harness.run();
     harness.get_by_label("Iterations").type_text("3x");
@@ -447,6 +451,29 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
             .is_some(),
         "the dialog names the option it refuses"
     );
+}
+
+/// R-43: the Create dialog's footer is fixed under a body that scrolls, so at
+/// the smallest window the shell runs in, with every option group's tabs
+/// open, Start and Cancel are on screen inside the dialog.
+#[test]
+fn test_research_create_actions_stay_in_view_at_the_smallest_window() {
+    let scratch = Scratch::new("create-smallest");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_entry(&mut harness, "Create");
+    open_advanced(&mut harness);
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_CREATE_TITLE)
+        .rect();
+    for label in [OK_CREATE, CANCEL_CREATE] {
+        let action = harness.get_by_label(label).rect();
+        assert!(
+            action.bottom() <= dialog.bottom() + 0.5 && action.bottom() <= 480.0,
+            "{label} is in view: {action:?} vs {dialog:?}"
+        );
+    }
 }
 
 #[test]

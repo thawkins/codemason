@@ -5,6 +5,9 @@
 //! `secondary_container` and shows a check icon before its label.
 //! [`segmented_buttons_with`] can instead mark it by highlight alone
 //! ([`SegmentMark::Highlight`]): filled with `primary`, with no check icon.
+//! [`segmented_field`] draws the row as a form field: labelled above as an
+//! outlined field's floating label is, with supporting text under it, so it
+//! reads as one of a form's fields rather than as loose hint text (R-43).
 //!
 //! Dependencies: `egui`, and this crate's palette and icons.
 
@@ -165,4 +168,58 @@ pub fn segmented_buttons_with(
         StrokeKind::Inside,
     );
     union
+}
+
+/// Size of a segmented field's label, in points: an outlined field's floating
+/// label size, so the label reads as the field's, not as a hint.
+pub const FIELD_LABEL_SIZE: f32 = 12.0;
+
+/// Indent of a segmented field's supporting text, in points: an outlined
+/// field's, so supporting text lines up down a form.
+const SUPPORTING_INDENT: f32 = 16.0;
+
+/// Draw a labelled row of segmented buttons, as a form field: the label above
+/// in an outlined field's label style, the segments, and optional supporting
+/// text under them in an outlined field's supporting style.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `label` - the field's label, also the segments' group name.
+/// * `options` - the segment labels, left to right.
+/// * `selected` - the index of the selected segment; a click on another
+///   segment sets it.
+/// * `supporting` - optional supporting text under the segments.
+///
+/// # Returns
+///
+/// The segments' response, marked changed when the selection changed.
+pub fn segmented_field(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    options: &[&str],
+    selected: &mut usize,
+    supporting: Option<&str>,
+) -> Response {
+    let m3 = &palette.m3;
+    ui.vertical(|ui| {
+        let font = super::label_font(ui.ctx(), FIELD_LABEL_SIZE);
+        let colour = content_colour(ui, palette, rgb(m3.on_surface_variant));
+        ui.label(egui::RichText::new(label).font(font).color(colour));
+        let response = segmented_buttons(ui, palette, options, selected);
+        if let Some(supporting) = supporting {
+            ui.horizontal(|ui| {
+                ui.add_space(SUPPORTING_INDENT);
+                ui.label(
+                    egui::RichText::new(supporting)
+                        .size(crate::metrics::text_size::SMALL)
+                        .color(colour),
+                );
+            });
+        }
+        response
+    })
+    .inner
 }

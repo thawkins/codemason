@@ -79,3 +79,41 @@ fn test_material_segmented_highlight_mark_leaves_out_the_check() {
         "{check} vs {highlight}"
     );
 }
+
+/// R-43: a segmented field is labelled as an outlined field is - its label in
+/// the field label's size, above the segments - with supporting text under.
+#[test]
+fn test_material_segmented_field_is_labelled_above_with_supporting_text_below() {
+    use codemason_gui::material::segmented::{FIELD_LABEL_SIZE, segmented_field};
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui_state(
+        move |ui, selected: &mut usize| {
+            segmented_field(
+                ui,
+                &palette,
+                "Open access",
+                &["Default", "On", "Off"],
+                selected,
+                Some("Prefer open-access sources"),
+            );
+        },
+        0,
+    );
+    let label = harness.get_by_label("Open access").rect();
+    let segment = harness.get_by_label("On").rect();
+    let supporting = harness.get_by_label("Prefer open-access sources").rect();
+    assert!(
+        label.bottom() <= segment.top() + 0.5,
+        "{label:?} {segment:?}"
+    );
+    assert!(segment.bottom() <= supporting.top() + 0.5);
+    // The label is taller than 11 pt hint text: it is drawn at the field
+    // label's size.
+    const { assert!(FIELD_LABEL_SIZE > 11.0) };
+    assert!(
+        label.height() > supporting.height(),
+        "{} vs {}",
+        label.height(),
+        supporting.height()
+    );
+}
