@@ -557,7 +557,14 @@ fn completion_flags_match_the_parser() {
 /// ignoring it.
 #[test]
 fn list_show_and_delete_refuse_unknown_flags() {
-    for line in ["list --archived", "show item --yaml", "delete item --force"] {
+    for line in [
+        "list --archived",
+        "show item --yaml",
+        "delete item --force",
+        "list -a",
+        "show item -j",
+        "delete item --yes -n",
+    ] {
         match ResearchCliCommand::parse(line) {
             ResearchCliCommand::Invalid(message) => {
                 assert!(message.contains("unknown flag"), "{line}: {message}");

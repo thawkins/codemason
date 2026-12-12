@@ -1017,16 +1017,17 @@ impl App {
                             .await
                             .map_err(|e| e.to_string())?;
                         let topic = state.plan.topic.clone();
-                        let title = match ctx.manager.show(&name).await {
-                            Ok(item) => item.title,
-                            Err(_) => name.clone(),
+                        let (title, recorded) = match ctx.manager.show(&name).await {
+                            Ok(item) => (item.title, item.invocation),
+                            Err(_) => (name.clone(), None),
                         };
-                        let req = codemason_research::ResearchRunRequest {
-                            name: name.clone(),
-                            topic: topic.clone(),
-                            title: Some(title.clone()),
-                            ..Default::default()
-                        };
+                        // The run keeps its recorded options (mode, depth, ...).
+                        let req = codemason_research::ResearchRunRequest::for_continue(
+                            &name,
+                            &title,
+                            &topic,
+                            recorded.as_deref(),
+                        );
                         let mut config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
                         // A run stopped after gathering picks up from its

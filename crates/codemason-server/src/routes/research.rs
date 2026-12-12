@@ -359,12 +359,18 @@ async fn continue_research(
             return research_error_response(e).into_response();
         }
     };
-    let run_req = codemason_research::ResearchRunRequest {
-        name: name.clone(),
-        topic: resumed.plan.topic.clone(),
-        title: Some(name.clone()),
-        ..Default::default()
+    // The run keeps its recorded options (mode, depth, ...), so a supervisor
+    // run resumes as one and finds its own checkpoint.
+    let (title, recorded) = match manager.show(&name).await {
+        Ok(item) => (item.title, item.invocation),
+        Err(_) => (name.clone(), None),
     };
+    let run_req = codemason_research::ResearchRunRequest::for_continue(
+        &name,
+        &title,
+        &resumed.plan.topic,
+        recorded.as_deref(),
+    );
     let cfg = state.config.read().await.clone();
     let mut config = codemason_research::build_session_config(&run_req, Some(&cfg));
     config.resume = true;
@@ -396,7 +402,7 @@ async fn continue_research(
     tokio::spawn(async move {
         let entry = observer.0.clone();
         let outcome = session
-            .run(&run_name, &run_name, &config, Arc::new(observer))
+            .run(&run_name, &title, &config, Arc::new(observer))
             .await;
         finish_background_run(
             &entry,

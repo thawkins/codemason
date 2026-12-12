@@ -568,9 +568,15 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         flag: "--clarify",
         label: "Clarify first",
-        hint: "Ask one clarifying question before searching (off by default)",
+        hint: "Leave it to the configuration (research.clarify, off by default), or force \
+               a clarifying question on or off for this run",
         group: GROUP_OPTIONS,
-        kind: Kind::Switch,
+        // Three answers, so an explicit Off can override `research.clarify`
+        // (PR 244 review).
+        kind: Kind::TriSwitch {
+            on: "--clarify",
+            off: "--no-clarify",
+        },
     },
     OptionSpec {
         flag: "--evaluate",
@@ -918,7 +924,7 @@ impl ResearchCreate {
             compression_model: optional(&flag("--compression-model")),
             final_report_model: optional(&flag("--final-report-model")),
             max_concurrent_research_units: self.number("--max-concurrent-research-units")?,
-            clarify: self.switch_answer("--clarify"),
+            clarify: self.tri("--clarify"),
             format: optional(&flag("--format")),
             sources_dir: optional(&flag("--sources-dir")),
             template: optional(&flag("--template")),
@@ -1077,17 +1083,6 @@ impl ResearchCreate {
         AgeSpan::parse(raw)
             .map(Some)
             .map_err(|error| format!("invalid value for `--age {raw}`: {error}"))
-    }
-
-    /// A [`Kind::Switch`] option as the tri-state the command holds: on is
-    /// `Some(true)`; off is `None`, because `--no-clarify` is a deprecated
-    /// no-op and clarification is already off by default.
-    ///
-    /// # Arguments
-    ///
-    /// * `flag` - the option's flag.
-    fn switch_answer(&self, flag: &str) -> Option<bool> {
-        self.is_on(flag).then_some(true)
     }
 }
 

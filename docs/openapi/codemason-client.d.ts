@@ -37,27 +37,27 @@ export class CodemasonClient {
 
   /** GET /health - Liveness probe */
   async getHealth(): Promise<unknown> {
-    return this.request<unknown>('GET', `/health`, false);
+    return this.request<unknown>('GET', `/health`, undefined, false);
   }
 
   /** GET /openapi.json - OpenAPI 3.1 document for this API */
   async getOpenapijson(): Promise<unknown> {
-    return this.request<unknown>('GET', `/openapi.json`, false);
+    return this.request<unknown>('GET', `/openapi.json`, undefined, false);
   }
 
   /** GET /config - Resolved configuration (credentials redacted) */
   async getConfig(): Promise<unknown> {
-    return this.request<unknown>('GET', `/config`, true);
+    return this.request<unknown>('GET', `/config`, undefined, true);
   }
 
   /** GET /providers - Registered LLM providers and their models */
   async getProviders(): Promise<unknown> {
-    return this.request<unknown>('GET', `/providers`, true);
+    return this.request<unknown>('GET', `/providers`, undefined, true);
   }
 
   /** GET /sessions - List sessions */
   async getSessions(): Promise<unknown> {
-    return this.request<unknown>('GET', `/sessions`, true);
+    return this.request<unknown>('GET', `/sessions`, undefined, true);
   }
 
   /** POST /sessions - Create a session for a directory, or in a project (optionally on its own branch worktree) */
@@ -67,17 +67,17 @@ export class CodemasonClient {
 
   /** GET /sessions/{id} - Fetch one session */
   async getSessionsId(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}`, true);
+    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}`, undefined, true);
   }
 
   /** DELETE /sessions/{id} - Archive a session */
   async deleteSessionsId(id: string): Promise<unknown> {
-    return this.request<unknown>('DELETE', `/sessions/${encodeURIComponent(id)}`, true);
+    return this.request<unknown>('DELETE', `/sessions/${encodeURIComponent(id)}`, undefined, true);
   }
 
   /** GET /projects - List projects */
   async getProjects(): Promise<unknown> {
-    return this.request<unknown>('GET', `/projects`, true);
+    return this.request<unknown>('GET', `/projects`, undefined, true);
   }
 
   /** POST /projects - Register the project that contains a directory */
@@ -87,22 +87,22 @@ export class CodemasonClient {
 
   /** GET /projects/{id} - Fetch one project */
   async getProjectsId(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/projects/${encodeURIComponent(id)}`, true);
+    return this.request<unknown>('GET', `/projects/${encodeURIComponent(id)}`, undefined, true);
   }
 
   /** DELETE /projects/{id} - Remove a project with no live sessions from the list */
   async deleteProjectsId(id: string): Promise<unknown> {
-    return this.request<unknown>('DELETE', `/projects/${encodeURIComponent(id)}`, true);
+    return this.request<unknown>('DELETE', `/projects/${encodeURIComponent(id)}`, undefined, true);
   }
 
   /** GET /projects/{id}/sessions - List a project's sessions */
   async getProjectsIdSessions(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/projects/${encodeURIComponent(id)}/sessions`, true);
+    return this.request<unknown>('GET', `/projects/${encodeURIComponent(id)}/sessions`, undefined, true);
   }
 
   /** GET /sessions/{id}/messages - List a session's messages */
   async getSessionsIdMessages(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}/messages`, true);
+    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}/messages`, undefined, true);
   }
 
   /** POST /sessions/{id}/messages - Send a message and run one agent turn */
@@ -112,7 +112,7 @@ export class CodemasonClient {
 
   /** POST /sessions/{id}/abort - Abort the in-flight turn for a session */
   async postSessionsIdAbort(id: string): Promise<unknown> {
-    return this.request<unknown>('POST', `/sessions/${encodeURIComponent(id)}/abort`, true);
+    return this.request<unknown>('POST', `/sessions/${encodeURIComponent(id)}/abort`, undefined, true);
   }
 
   /** POST /sessions/{id}/permission/{req_id} - Answer a pending permission request */
@@ -122,7 +122,7 @@ export class CodemasonClient {
 
   /** GET /sessions/{id}/tasks - List sub-agent tasks for a session */
   async getSessionsIdTasks(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}/tasks`, true);
+    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}/tasks`, undefined, true);
   }
 
   /** POST /sessions/{id}/tasks - Spawn a background sub-agent task */
@@ -132,22 +132,22 @@ export class CodemasonClient {
 
   /** GET /sessions/{id}/tasks/{tid} - Fetch one sub-agent task */
   async getSessionsIdTasksTid(id: string, tid: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}/tasks/${encodeURIComponent(tid)}`, true);
+    return this.request<unknown>('GET', `/sessions/${encodeURIComponent(id)}/tasks/${encodeURIComponent(tid)}`, undefined, true);
   }
 
   /** DELETE /sessions/{id}/tasks/{tid} - Cancel a sub-agent task */
   async deleteSessionsIdTasksTid(id: string, tid: string): Promise<unknown> {
-    return this.request<unknown>('DELETE', `/sessions/${encodeURIComponent(id)}/tasks/${encodeURIComponent(tid)}`, true);
+    return this.request<unknown>('DELETE', `/sessions/${encodeURIComponent(id)}/tasks/${encodeURIComponent(tid)}`, undefined, true);
   }
 
   /** GET /events - Server-sent event stream of runtime events */
   async getEvents(): Promise<unknown> {
-    return this.request<unknown>('GET', `/events`, true);
+    return this.request<unknown>('GET', `/events`, undefined, true);
   }
 
   /** GET /memory/search - Search stored memories */
   async getMemorySearch(): Promise<unknown> {
-    return this.request<unknown>('GET', `/memory/search`, true);
+    return this.request<unknown>('GET', `/memory/search`, undefined, true);
   }
 
   /** POST /memory/store - Store a memory */
@@ -157,32 +157,32 @@ export class CodemasonClient {
 
   /** DELETE /memory/{id} - Forget a memory by id */
   async deleteMemoryId(id: string): Promise<unknown> {
-    return this.request<unknown>('DELETE', `/memory/${encodeURIComponent(id)}`, true);
+    return this.request<unknown>('DELETE', `/memory/${encodeURIComponent(id)}`, undefined, true);
   }
 
   /** GET /memory/visualisation - Memory visualisation dataset */
   async getMemoryVisualisation(): Promise<unknown> {
-    return this.request<unknown>('GET', `/memory/visualisation`, true);
+    return this.request<unknown>('GET', `/memory/visualisation`, undefined, true);
   }
 
   /** GET /memory/visualisation/graph - Memory knowledge graph */
   async getMemoryVisualisationGraph(): Promise<unknown> {
-    return this.request<unknown>('GET', `/memory/visualisation/graph`, true);
+    return this.request<unknown>('GET', `/memory/visualisation/graph`, undefined, true);
   }
 
   /** GET /memory/visualisation/tags - Memory tag frequency */
   async getMemoryVisualisationTags(): Promise<unknown> {
-    return this.request<unknown>('GET', `/memory/visualisation/tags`, true);
+    return this.request<unknown>('GET', `/memory/visualisation/tags`, undefined, true);
   }
 
   /** GET /memory/visualisation/heatmap - Memory activity heatmap */
   async getMemoryVisualisationHeatmap(): Promise<unknown> {
-    return this.request<unknown>('GET', `/memory/visualisation/heatmap`, true);
+    return this.request<unknown>('GET', `/memory/visualisation/heatmap`, undefined, true);
   }
 
   /** GET /research/ - List research items */
   async getResearch(): Promise<unknown> {
-    return this.request<unknown>('GET', `/research/`, true);
+    return this.request<unknown>('GET', `/research/`, undefined, true);
   }
 
   /** POST /research/ - Create a research item */
@@ -192,7 +192,7 @@ export class CodemasonClient {
 
   /** GET /research/{name} - Show one research item */
   async getResearchName(name: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}`, true);
+    return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}`, undefined, true);
   }
 
   /** PUT /research/{name} - Update a research item */
@@ -202,37 +202,37 @@ export class CodemasonClient {
 
   /** DELETE /research/{name} - Delete a research item */
   async deleteResearchName(name: string): Promise<unknown> {
-    return this.request<unknown>('DELETE', `/research/${encodeURIComponent(name)}`, true);
+    return this.request<unknown>('DELETE', `/research/${encodeURIComponent(name)}`, undefined, true);
   }
 
   /** GET /research/{name}/events - Server-sent progress events for a research run */
   async getResearchNameEvents(name: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}/events`, true);
+    return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}/events`, undefined, true);
   }
 
   /** POST /research/{name}/cancel - Stop a research run in progress */
   async postResearchNameCancel(name: string): Promise<unknown> {
-    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/cancel`, true);
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/cancel`, undefined, true);
   }
 
   /** POST /research/{name}/archive - Archive a research item */
   async postResearchNameArchive(name: string): Promise<unknown> {
-    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/archive`, true);
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/archive`, undefined, true);
   }
 
   /** POST /research/{name}/unarchive - Return an archived research item to the list */
   async postResearchNameUnarchive(name: string): Promise<unknown> {
-    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/unarchive`, true);
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/unarchive`, undefined, true);
   }
 
   /** POST /research/{name}/continue - Continue a stopped research run */
-  async postResearchNameContinue(name: string): Promise<unknown> {
-    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/continue`, true);
+  async postResearchNameContinue(name: string, body?: unknown): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/continue`, body, true);
   }
 
   /** GET /v1/models - OpenAI-compatible model list */
   async getV1Models(): Promise<unknown> {
-    return this.request<unknown>('GET', `/v1/models`, true);
+    return this.request<unknown>('GET', `/v1/models`, undefined, true);
   }
 
   /** POST /v1/chat/completions - OpenAI-compatible chat completion (stream:false JSON; stream:true SSE) */
@@ -247,22 +247,22 @@ export class CodemasonClient {
 
   /** GET /orchestrator/jobs/{id} - Fetch an orchestration job */
   async getOrchestratorJobsId(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/orchestrator/jobs/${encodeURIComponent(id)}`, true);
+    return this.request<unknown>('GET', `/orchestrator/jobs/${encodeURIComponent(id)}`, undefined, true);
   }
 
   /** GET /automation - List configured automations and their next-due times */
   async getAutomation(): Promise<unknown> {
-    return this.request<unknown>('GET', `/automation`, true);
+    return this.request<unknown>('GET', `/automation`, undefined, true);
   }
 
   /** GET /automation/runs/{id} - List an automation's run history */
   async getAutomationRunsId(id: string): Promise<unknown> {
-    return this.request<unknown>('GET', `/automation/runs/${encodeURIComponent(id)}`, true);
+    return this.request<unknown>('GET', `/automation/runs/${encodeURIComponent(id)}`, undefined, true);
   }
 
   /** POST /automation/{id}/run - Enqueue a manual automation run */
   async postAutomationIdRun(id: string): Promise<unknown> {
-    return this.request<unknown>('POST', `/automation/${encodeURIComponent(id)}/run`, true);
+    return this.request<unknown>('POST', `/automation/${encodeURIComponent(id)}/run`, undefined, true);
   }
 
   /** POST /auto/{id} - Automation webhook ingress */

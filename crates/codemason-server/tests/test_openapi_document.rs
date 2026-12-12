@@ -371,3 +371,38 @@ fn test_checked_in_client_matches_the_generator() {
          regenerate with `codemason openapi --client`"
     );
 }
+
+/// PR 244 review: a call with no body passes `undefined` in the body slot, so
+/// the auth flag is not sent as a JSON `true`/`false` body.
+#[test]
+fn test_client_bodiless_calls_send_no_body() {
+    let client = openapi::typescript_client();
+    assert!(
+        client.contains("this.request<unknown>('GET', `/health`, undefined, false);"),
+        "{client}"
+    );
+    assert!(
+        client.contains("/cancel`, undefined, true);"),
+        "cancel sends no body"
+    );
+    assert!(!client.contains("`, true);") && !client.contains("`, false);"));
+}
+
+/// PR 244 review: `POST /research/{name}/continue` takes an optional
+/// `{"message"}` body, so the document marks it optional and the client
+/// takes `body?`.
+#[test]
+fn test_continue_route_documents_an_optional_body() {
+    let client = openapi::typescript_client();
+    assert!(
+        client.contains("postResearchNameContinue(name: string, body?: unknown)"),
+        "{client}"
+    );
+    let document = openapi::document();
+    let body = &document["paths"]["/research/{name}/continue"]["post"]["requestBody"];
+    assert_eq!(body["required"], serde_json::json!(false), "{body}");
+    assert!(
+        document["components"]["schemas"]["ResearchContinueRequest"]["properties"]["message"]
+            .is_object()
+    );
+}

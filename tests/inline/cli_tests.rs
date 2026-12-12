@@ -681,3 +681,37 @@ fn research_config_subcommand_is_reachable() {
         ResearchCliCommand::Config
     ));
 }
+
+/// R-44 review: every create option the CLI parses reaches the run request,
+/// including the ones the execution arm used to drop with `..`.
+#[test]
+fn research_create_forwards_every_option_to_the_run_request() {
+    let cli = TestCli::parse_from([
+        "research",
+        "create",
+        "my-name",
+        "my topic",
+        "--summarization-model",
+        "a:sum",
+        "--oa-enable",
+        "--max-queries",
+        "4",
+        "--max-concepts",
+        "3",
+        "--max-findings",
+        "9",
+        "--brief",
+        "for operators",
+        "--evaluate",
+    ]);
+    let command = super::research_cli_command(cli.command).expect("maps");
+    let req = super::create_run_request(command, Some("argv".to_string())).expect("create");
+    assert_eq!(req.summarization_model.as_deref(), Some("a:sum"));
+    assert_eq!(req.open_access_recovery, Some(true));
+    assert_eq!(req.max_queries, Some(4));
+    assert_eq!(req.max_concepts, Some(3));
+    assert_eq!(req.max_findings, Some(9));
+    assert_eq!(req.brief.as_deref(), Some("for operators"));
+    assert_eq!(req.evaluate, Some(true));
+    assert_eq!(req.invocation.as_deref(), Some("argv"));
+}

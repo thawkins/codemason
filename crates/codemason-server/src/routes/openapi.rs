@@ -45,6 +45,9 @@ pub struct Operation {
     pub auth: bool,
     /// Name of the request-body schema in `components.schemas`, if any.
     pub body_schema: Option<&'static str>,
+    /// `true` when the body may be left out (`requestBody.required: false`,
+    /// and an optional `body?` argument in the typed client).
+    pub body_optional: bool,
     /// Name of the success-response schema in `components.schemas`, if any.
     pub response_schema: Option<&'static str>,
     /// `true` when the operation answers with a `text/event-stream`.
@@ -62,6 +65,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "system",
         auth: false,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -72,6 +76,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "system",
         auth: false,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -82,6 +87,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "config",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -92,6 +98,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "config",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -102,6 +109,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("SessionList"),
         sse: false,
     },
@@ -112,6 +120,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: Some("CreateSessionRequest"),
+        body_optional: false,
         response_schema: Some("Session"),
         sse: false,
     },
@@ -122,6 +131,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("Session"),
         sse: false,
     },
@@ -132,6 +142,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -142,6 +153,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "projects",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("ProjectList"),
         sse: false,
     },
@@ -152,6 +164,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "projects",
         auth: true,
         body_schema: Some("CreateProjectRequest"),
+        body_optional: false,
         response_schema: Some("Project"),
         sse: false,
     },
@@ -162,6 +175,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "projects",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("Project"),
         sse: false,
     },
@@ -172,6 +186,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "projects",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -182,6 +197,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "projects",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("SessionList"),
         sse: false,
     },
@@ -192,6 +208,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("MessageList"),
         sse: false,
     },
@@ -202,6 +219,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: Some("SendMessageRequest"),
+        body_optional: false,
         response_schema: Some("Message"),
         sse: false,
     },
@@ -212,6 +230,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -222,6 +241,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "sessions",
         auth: true,
         body_schema: Some("PermissionReply"),
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -232,6 +252,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "tasks",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("TaskList"),
         sse: false,
     },
@@ -242,6 +263,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "tasks",
         auth: true,
         body_schema: Some("SpawnTaskRequest"),
+        body_optional: false,
         response_schema: Some("Task"),
         sse: false,
     },
@@ -252,6 +274,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "tasks",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("Task"),
         sse: false,
     },
@@ -262,6 +285,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "tasks",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -272,6 +296,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "events",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("Event"),
         sse: true,
     },
@@ -282,6 +307,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "memory",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("MemoryList"),
         sse: false,
     },
@@ -292,6 +318,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "memory",
         auth: true,
         body_schema: Some("MemoryStoreRequest"),
+        body_optional: false,
         response_schema: Some("Memory"),
         sse: false,
     },
@@ -302,6 +329,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "memory",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -312,6 +340,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "memory",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -322,6 +351,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "memory",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -332,6 +362,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "memory",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -342,6 +373,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "memory",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -352,6 +384,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("ResearchList"),
         sse: false,
     },
@@ -362,6 +395,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: Some("ResearchCreateRequest"),
+        body_optional: false,
         response_schema: Some("Research"),
         sse: false,
     },
@@ -372,6 +406,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("Research"),
         sse: false,
     },
@@ -382,6 +417,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: Some("ResearchCreateRequest"),
+        body_optional: false,
         response_schema: Some("Research"),
         sse: false,
     },
@@ -392,6 +428,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -402,6 +439,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("Event"),
         sse: true,
     },
@@ -412,6 +450,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -422,6 +461,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -432,6 +472,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "research",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -441,7 +482,8 @@ pub const ROUTES: &[Operation] = &[
         summary: "Continue a stopped research run",
         tag: "research",
         auth: true,
-        body_schema: None,
+        body_schema: Some("ResearchContinueRequest"),
+        body_optional: true,
         response_schema: None,
         sse: false,
     },
@@ -452,6 +494,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "openai",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("OpenAiModelList"),
         sse: false,
     },
@@ -462,6 +505,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "openai",
         auth: true,
         body_schema: Some("OpenAiChatCompletionRequest"),
+        body_optional: false,
         response_schema: Some("OpenAiChatCompletion"),
         sse: false,
     },
@@ -472,6 +516,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "orchestrator",
         auth: true,
         body_schema: Some("OrchestrateRequest"),
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -482,6 +527,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "orchestrator",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: None,
         sse: false,
     },
@@ -492,6 +538,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "automation",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("AutomationList"),
         sse: false,
     },
@@ -502,6 +549,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "automation",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("AutomationRunList"),
         sse: false,
     },
@@ -512,6 +560,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "automation",
         auth: true,
         body_schema: None,
+        body_optional: false,
         response_schema: Some("AutomationRun"),
         sse: false,
     },
@@ -522,6 +571,7 @@ pub const ROUTES: &[Operation] = &[
         tag: "automation",
         auth: false,
         body_schema: Some("AutomationWebhookRequest"),
+        body_optional: false,
         response_schema: Some("AutomationRun"),
         sse: false,
     },
@@ -611,7 +661,7 @@ fn operation_object(op: &Operation) -> Value {
         obj.insert(
             "requestBody".to_string(),
             json!({
-                "required": true,
+                "required": !op.body_optional,
                 "content": {
                     "application/json": { "schema": { "$ref": format!("#/components/schemas/{schema}") } }
                 }
@@ -885,6 +935,13 @@ fn schemas() -> Value {
             }
         },
         "MemoryList": { "type": "array", "items": { "$ref": "#/components/schemas/Memory" } },
+        "ResearchContinueRequest": {
+            "type": "object",
+            "description": "Optional follow-up for a continued research run.",
+            "properties": {
+                "message": { "type": "string" }
+            }
+        },
         "ResearchCreateRequest": {
             "type": "object",
             "description": "Research creation/update payload; optional fields omitted.",
@@ -1082,7 +1139,13 @@ pub fn typescript_client() -> String {
         let args = params
             .iter()
             .map(|p| format!("{p}: string"))
-            .chain(op.body_schema.map(|_| "body: unknown".to_string()))
+            .chain(op.body_schema.map(|_| {
+                if op.body_optional {
+                    "body?: unknown".to_string()
+                } else {
+                    "body: unknown".to_string()
+                }
+            }))
             .collect::<Vec<_>>()
             .join(", ");
         let mut template_path = op.path.to_string();
@@ -1092,10 +1155,12 @@ pub fn typescript_client() -> String {
                 &format!("${{encodeURIComponent({p})}}"),
             );
         }
+        // `request(method, path, body, auth)`: a bodiless call passes
+        // `undefined` so `auth` lands in its own slot, not in `body`.
         let body_arg = if op.body_schema.is_some() {
             ", body"
         } else {
-            ""
+            ", undefined"
         };
         out.push_str(&format!(
             "  async {}({args}): Promise<unknown> {{\n",

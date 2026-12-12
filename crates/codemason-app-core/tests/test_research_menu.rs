@@ -780,3 +780,33 @@ fn test_research_menu_defaults_show_configured_tuning_knobs() {
         "unset knobs stay blank"
     );
 }
+
+/// PR 244 review: Clarify first has three answers, so an explicit Off sends
+/// `--no-clarify` and overrides `research.clarify`; unset leaves it to the
+/// configuration.
+#[test]
+fn test_research_menu_clarify_off_overrides_the_configuration() {
+    use codemason_research::cli::ResearchCliCommand;
+    let mut create = ResearchCreate::default();
+    create.name = "rust-async".to_string();
+    create.topic = "rust async".to_string();
+    assert!(matches!(
+        option("--clarify").map(|spec| spec.kind),
+        Some(Kind::TriSwitch { .. })
+    ));
+    create.set_tri("--clarify", Some(false));
+    assert!(
+        create.invocation().contains("--no-clarify"),
+        "{}",
+        create.invocation()
+    );
+    match create.to_command() {
+        Ok(ResearchCliCommand::Create { clarify, .. }) => assert_eq!(clarify, Some(false)),
+        other => panic!("expected Create, got {other:?}"),
+    }
+    create.set_tri("--clarify", None);
+    match create.to_command() {
+        Ok(ResearchCliCommand::Create { clarify, .. }) => assert_eq!(clarify, None),
+        other => panic!("expected Create, got {other:?}"),
+    }
+}

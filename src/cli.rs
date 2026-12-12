@@ -278,8 +278,7 @@ pub enum ResearchCommands {
         /// means unbounded.
         #[arg(long, value_name = "N", hide_short_help = true)]
         max_findings: Option<usize>,
-        /// Deprecated no-op: clarification is off by default. Use --clarify
-        /// to ask a single clarifying question for ambiguous topics.
+        /// Do not ask a clarifying question, overriding `research.clarify`.
         #[arg(long, overrides_with = "clarify", hide_short_help = true)]
         no_clarify: bool,
         /// Ask a single clarifying question before web searches when the
@@ -829,6 +828,128 @@ fn research_cli_command(
     })
 }
 
+/// Build the run request for a parsed `create`, or `None` for any other
+/// command.
+///
+/// Every field is forwarded (R-44 review): this is the one place a CLI create
+/// option reaches the run, so a test can check each one arrives.
+///
+/// # Arguments
+///
+/// * `command` - the parsed command.
+/// * `invocation` - the command line recorded for replay.
+fn create_run_request(
+    command: codemason_research::cli::ResearchCliCommand,
+    invocation: Option<String>,
+) -> Option<codemason_research::ResearchRunRequest> {
+    let codemason_research::cli::ResearchCliCommand::Create {
+        name,
+        topic,
+        from_urls,
+        from_files,
+        iterations,
+        depth,
+        tier,
+        mode,
+        research_model,
+        compression_model,
+        final_report_model,
+        max_concurrent_research_units,
+        clarify,
+        format,
+        sources_dir,
+        template,
+        fetch_concurrency,
+        use_local,
+        use_specs,
+        use_low_relevance,
+        papers,
+        use_pdf,
+        local_concurrency,
+        fetch_timeout_secs,
+        web_phase_timeout_secs,
+        local_phase_timeout_secs,
+        search_max_retries,
+        search_retry_base_delay_ms,
+        max_web_results,
+        max_search_calls,
+        max_local_sources,
+        max_synthesis_sources,
+        brief,
+        evaluate,
+        url_cloak,
+        max_age,
+        summarization_model,
+        oa_recovery,
+        max_queries,
+        max_concepts,
+        max_findings,
+    } = command
+    else {
+        return None;
+    };
+    // Every field is bound (no `..`), so an option added to the
+    // command cannot be parsed and then silently dropped here.
+    // Derive a human-readable item title that summarises the topic
+    // (rather than truncating to its first word). Falls back to the
+    // URL when only `--from-urls` was supplied, then the first file
+    // path when only `--from-files` was supplied, then to "Research".
+    let title = codemason_research::derive_title_files(
+        &topic,
+        from_urls.first().map(String::as_str),
+        &from_files,
+    );
+    let req = codemason_research::ResearchRunRequest {
+        name: name.clone(),
+        topic,
+        title: Some(title.clone()),
+        from_urls,
+        from_files,
+        sources_dir,
+        template,
+        depth,
+        tier,
+        mode,
+        clarify,
+        iterations,
+        output_format: format,
+        use_local,
+        use_specs,
+        use_low_relevance,
+        papers,
+        use_pdf,
+        fetch_concurrency,
+        local_concurrency,
+        fetch_timeout_secs,
+        web_phase_timeout_secs,
+        local_phase_timeout_secs,
+        search_max_retries,
+        search_retry_base_delay_ms,
+        max_web_results,
+        max_search_calls,
+        max_local_sources,
+        max_synthesis_sources,
+        brief,
+        summarization_model,
+        research_model,
+        compression_model,
+        final_report_model,
+        max_concurrent_research_units,
+        open_access_recovery: oa_recovery,
+        max_queries,
+        max_concepts,
+        max_findings,
+        // `--evaluate` given -> Some(true); omitted -> None, so the
+        // configured `research.evaluate.enabled` applies.
+        evaluate: evaluate.then_some(true),
+        url_cloak,
+        max_age,
+        // The verbatim command line, for frontmatter replay.
+        invocation,
+    };
+    Some(req)
+}
+
 /// Dispatch `cdmn research ...` sub-commands to the `codemason-research`
 /// crate. A session run prints a readable line per phase on stderr; with
 /// `--json` it emits a `codemason-research:` JSON line for each event on
@@ -1010,102 +1131,14 @@ pub async fn handle_research_command_with_model(
             manager.unarchive(&name).await?;
             cliprintln!("codemason-research: unarchived research/{name}");
         }
-        ResearchCliCommand::Create {
-            name,
-            topic,
-            from_urls,
-            from_files,
-            iterations,
-            depth,
-            tier,
-            mode,
-            research_model,
-            compression_model,
-            final_report_model,
-            max_concurrent_research_units,
-            clarify,
-            format,
-            sources_dir,
-            template,
-            fetch_concurrency,
-            use_local,
-            use_specs,
-            use_low_relevance,
-            papers,
-            use_pdf,
-            local_concurrency,
-            fetch_timeout_secs,
-            web_phase_timeout_secs,
-            local_phase_timeout_secs,
-            search_max_retries,
-            search_retry_base_delay_ms,
-            max_web_results,
-            max_search_calls,
-            max_local_sources,
-            max_synthesis_sources,
-            brief,
-            evaluate,
-            url_cloak,
-            max_age,
-            ..
-        } => {
-            // Derive a human-readable item title that summarises the topic
-            // (rather than truncating to its first word). Falls back to the
-            // URL when only `--from-urls` was supplied, then the first file
-            // path when only `--from-files` was supplied, then to "Research".
-            let title = codemason_research::derive_title_files(
-                &topic,
-                from_urls.first().map(String::as_str),
-                &from_files,
-            );
-            let config_arc = Some(Arc::clone(&startup_config));
-            let req = codemason_research::ResearchRunRequest {
-                name: name.clone(),
-                topic,
-                title: Some(title.clone()),
-                from_urls,
-                from_files,
-                sources_dir,
-                template,
-                depth,
-                tier,
-                mode,
-                clarify,
-                iterations,
-                output_format: format,
-                use_local,
-                use_specs,
-                use_low_relevance,
-                papers,
-                use_pdf,
-                fetch_concurrency,
-                local_concurrency,
-                fetch_timeout_secs,
-                web_phase_timeout_secs,
-                local_phase_timeout_secs,
-                search_max_retries,
-                search_retry_base_delay_ms,
-                max_web_results,
-                max_search_calls,
-                max_local_sources,
-                max_synthesis_sources,
-                brief,
-                research_model,
-                compression_model,
-                final_report_model,
-                max_concurrent_research_units,
-                // `--evaluate` given -> Some(true); omitted -> None, so the
-                // configured `research.evaluate.enabled` applies.
-                evaluate: evaluate.then_some(true),
-                url_cloak,
-                max_age,
-                // Record the verbatim command line for frontmatter replay.
-                invocation: {
-                    let argv: Vec<String> = std::env::args().collect();
-                    Some(argv.join(" "))
-                },
-                ..Default::default()
+        command @ ResearchCliCommand::Create { .. } => {
+            let invocation = Some(std::env::args().collect::<Vec<String>>().join(" "));
+            let Some(req) = create_run_request(command, invocation) else {
+                return Err(CliExit::usage().into());
             };
+            let name = req.name.clone();
+            let title = req.title.clone().unwrap_or_default();
+            let config_arc = Some(Arc::clone(&startup_config));
             let config = codemason_research::build_session_config(&req, config_arc.as_deref());
             // Build a full research session backed by the default tool
             // registry so the CLI can capture web sources when a search API
@@ -1236,21 +1269,23 @@ pub async fn handle_research_command_with_model(
             match manager.continue_item(&name, message.as_deref()).await {
                 Ok(state) => {
                     let topic = state.plan.topic.clone();
-                    let title = name.clone();
+                    let (title, recorded) = match manager.show(&name).await {
+                        Ok(item) => (item.title, item.invocation),
+                        Err(_) => (name.clone(), None),
+                    };
                     cliprintln_err!(
                         "codemason-research: resuming research/{} - topic: {}",
                         name,
                         topic
                     );
                     // Build and run the research session.
-                    let req = codemason_research::ResearchRunRequest {
-                        name: name.clone(),
-                        topic,
-                        from_urls: Vec::new(),
-                        from_files: Vec::new(),
-                        title: Some(title.clone()),
-                        ..Default::default()
-                    };
+                    // The run keeps its recorded options (mode, depth, ...).
+                    let req = codemason_research::ResearchRunRequest::for_continue(
+                        &name,
+                        &title,
+                        &topic,
+                        recorded.as_deref(),
+                    );
                     // Apply `codemason.json` here too, as `create` does.
                     let config_arc = Some(Arc::clone(&startup_config));
                     let mut config =

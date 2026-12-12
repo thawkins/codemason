@@ -705,3 +705,28 @@ fn recorded_values_with_spaces_and_quotes_round_trip() {
     assert_eq!(req.from_files, vec![file.to_string()]);
     assert_eq!(req.sources_dir.as_deref(), Some(dir));
 }
+
+/// R-48 review: a continued run keeps the options it was started with, so a
+/// supervisor run resumes as one; the plan's topic (with its follow-up)
+/// replaces the recorded topic.
+#[test]
+fn for_continue_keeps_the_recorded_options() {
+    let req = ResearchRunRequest::for_continue(
+        "rust-async",
+        "Rust async",
+        "rust async\n\nFollow-up: tokio",
+        Some("/research create rust-async rust async --mode supervisor --depth deep"),
+    );
+    assert_eq!(req.mode.as_deref(), Some("supervisor"));
+    assert_eq!(req.depth.as_deref(), Some("deep"));
+    assert_eq!(req.topic, "rust async\n\nFollow-up: tokio");
+    assert_eq!(req.name, "rust-async");
+    assert_eq!(req.title.as_deref(), Some("Rust async"));
+    let session = build_session_config(&req, None);
+    assert_eq!(session.engine.mode, ResearchMode::Supervisor);
+
+    // With nothing recorded, the run uses the defaults.
+    let bare = ResearchRunRequest::for_continue("x", "X", "topic", None);
+    assert_eq!(bare.mode, None);
+    assert_eq!(bare.topic, "topic");
+}

@@ -752,11 +752,12 @@ impl ResearchCliCommand {
         None
     }
 
-    /// Refuse the first `--flag` that `verb` does not take (R-49), so a typo
-    /// such as `list --archived` is reported instead of silently ignored.
+    /// Refuse the first flag (`-x` or `--x`, as [`Self::is_flag`] reads them)
+    /// that `verb` does not take (R-49), so a typo such as `list --archived`
+    /// is reported instead of silently ignored.
     fn unknown_flag(verb: &str, rest: &[&str], allowed: &[&str]) -> Option<Self> {
         rest.iter()
-            .find(|arg| arg.starts_with("--") && !allowed.contains(arg))
+            .find(|arg| Self::is_flag(arg) && !allowed.contains(arg))
             .map(|arg| Self::Invalid(format!("unknown flag `{arg}` for `{verb}`")))
     }
 
@@ -1018,7 +1019,7 @@ Common create flags:
   --max-findings N                                   Finding cap (default 20; 0 = unbounded)
   --brief <TEXT>                                     Explicit research brief (skips clarification)
   --clarify                                          Ask a clarifying question (off by default)
-  --no-clarify                                       Deprecated no-op; clarification is already off
+  --no-clarify                                       Do not clarify, overriding research.clarify
   --use-local                                        Include local file sources
   --use-specs                                        Include spec documents as sources
   --use-low-relevance                                Keep low-relevance web hits

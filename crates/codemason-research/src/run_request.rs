@@ -181,6 +181,33 @@ impl ResearchRunRequest {
         self.topic.is_empty() && self.from_urls.is_empty() && self.from_files.is_empty()
     }
 
+    /// The request that continues item `name` (`/research continue`, R-48
+    /// review).
+    ///
+    /// The run keeps the options it was started with: the recorded
+    /// `invocation`, when there is one and it parses, supplies the mode,
+    /// depth, format and every other option, so a supervisor or competitive
+    /// run resumes as one (and finds its own checkpoint) instead of as a
+    /// default tiered run. The plan's `topic`, which carries any follow-up,
+    /// replaces the recorded topic; `name` and `title` are the item's.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item name.
+    /// * `title` - the item title.
+    /// * `topic` - the resumed plan's topic.
+    /// * `recorded` - the item's recorded invocation, if any.
+    #[must_use]
+    pub fn for_continue(name: &str, title: &str, topic: &str, recorded: Option<&str>) -> Self {
+        let mut req = recorded
+            .and_then(|line| Self::from_invocation(line).ok())
+            .unwrap_or_default();
+        req.name = name.to_string();
+        req.title = Some(title.to_string());
+        req.topic = topic.to_string();
+        req
+    }
+
     /// Rebuild a [`ResearchRunRequest`] from a recorded front-end invocation
     /// string so `/research update` can replay the original run.
     ///
