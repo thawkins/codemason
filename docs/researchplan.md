@@ -39,8 +39,9 @@ None of these items appear in `docs/PERFPLAN.md`, which already shipped these re
 | 4 | Usability | 12 | ~45 h |
 | 5 | Aesthetics (Material conformance) | 3 | ~10 h |
 | 6 | Surface parity, config, docs | 8 | ~15 h |
+| 7 | Verify the success measures | 7 | ~22 h |
 
-Total: about 160 h. Phases 0 to 3 (about 90 h) give most of the user-visible gain: faster runs, correct reports, cancel and resume, and a UI that stays smooth.
+Total: about 182 h. Phases 0 to 3 (about 90 h) give most of the user-visible gain: faster runs, correct reports, cancel and resume, and a UI that stays smooth.
 
 ---
 
@@ -590,6 +591,66 @@ Wire the CLI `config` subcommand: its handler at `src/cli.rs:1331` cannot be rea
 
 ---
 
+## Phase 7: Verify the success measures (~22 h)
+
+Goal: prove each item under "Success measures" below, and close the gaps that proving them turns up. Phases 0 to 6 are merged (`main` at `f4c825fa`). Each measure gets either a check that runs in CI or a recorded measurement, and the result is written into this plan.
+
+Two facts shape this phase:
+
+- **No baseline was recorded.** Phase 1 asked for one, but none is in the repository, and the engine has no counters for it: `codemason-research/src` has no LLM-call or bytes-fetched count. The "before" side has to be measured now, from `ad59e125`, the `main` commit just before the Phase 1 merge (`60297bb1`).
+- **The GUI has no Continue.** Cancel, delete, archive, unarchive and open folder are in the GUI; continue is reachable only from slash, CLI and HTTP.
+
+### R-51 Run counters (4 h)
+
+- **Evidence:** a run reports no total time, per-phase time, LLM call count or bytes fetched, so the Phase 1 target cannot be checked.
+- **Change:**
+  - Count LLM calls and their tokens at the shared completion path (`complete_raw`, R-16), and bytes fetched in the web gatherer.
+  - Time each phase (gather, analysis, synthesis, write) at the session.
+  - Put the counts on the run outcome and print them at the end of a CLI run (one line under the R-40b progress output). Do not write them into the report.
+- **Verify:** a session test with a fake LLM and fake fetcher asserts the exact call count and byte total.
+
+### R-52 Measure before and after Phase 1 (3 h, plus run time)
+
+- **Change:**
+  - Cut a throwaway branch at `ad59e125`, cherry-pick the R-51 commit onto it (resolving by hand), and never merge it.
+  - Pick one fixed topic. Run `cdmn research create` at `--depth standard` and `--depth deep` on both builds, three times each, same model and config, same day. Record the median of each count.
+  - These are live runs: they spend search and LLM credit. Get the user's go-ahead before starting them, with the expected number of runs (12).
+- **Verify:** a results table in this section: build, depth, total time, per-phase time, LLM calls, bytes fetched. The measure passes at 40% less time and 30% fewer LLM calls at `--depth standard`.
+- **If it fails:** record which phase misses, and add follow-up items to this plan. Do not tune the engine inside this phase.
+
+### R-53 A late failure keeps the gathered sources (3 h)
+
+- **Evidence:** R-03 (bad citation), R-06 (supervisor synthesis), R-16 (`complete_raw`) and R-21 (checkpoint and resume) each have their own tests, but nothing runs the whole path: gather, fail late, continue.
+- **Change:** an end-to-end session test with a fake LLM that fails at final synthesis after gathering, for tiered and supervisor mode. Add only what the existing tests (`test_research_resume.rs`, `test_research_integration.rs`, `test_llm_completion.rs`) do not already cover.
+- **Verify:** after the failure the sources and checkpoint are on disk; `continue` finishes the report with zero new fetches (R-51 counter).
+
+### R-54 Every citation resolves to the right source (3 h)
+
+- **Evidence:** R-04 (stale indices after gap-fill and the synthesis cap) and R-07 (body files colliding across passes) are tested one at a time.
+- **Change:** one session test with gap-fill, the synthesis cap and two web passes all active. The fake LLM cites sources by their content, so a wrong index is visible.
+- **Verify:** every `[#N]` in the written report names the source whose content was cited, and no `[#N]` is left dangling.
+
+### R-55 Lifecycle actions on every surface (5 h)
+
+- **Change:**
+  - Add Continue to the GUI: the List dialog's "More actions" menu, and the next steps on a stopped or failed card (R-31), using `codemason_gui::material` components. It asks for an optional follow-up message.
+  - One parity test with a table of action x surface (cancel, delete, archive, unarchive, continue, open folder x GUI, slash, HTTP) that drives each entry.
+  - Open folder over HTTP is exempt: the folder is on the server, not the client. Say so in SPEC.md's HTTP table rather than adding a route.
+- **Verify:** the parity test fails when any non-exempt cell is removed.
+
+### R-56 Repaint cost stays flat (3 h)
+
+- **Evidence:** R-24 to R-27 throttle refresh, cache the parsed report, build the card log lazily and virtualise the List. A wall-clock check is unreliable here: PERF-078 measured a 94% median swing between two back-to-back runs of the same bench.
+- **Change:** count work instead of time. With a running card and a 200 KB report open, render 100 frames in a kittest harness and count report parses, log line builds and List rows laid out.
+- **Verify:** the report is parsed once, card log and List work stay bounded by what is on screen, and none of the counts grows with the frame count.
+
+### R-57 Close out (1 h)
+
+- **Change:** mark each success measure with its result and the test or table that proves it; set this plan's status to done; CHANGELOG entry.
+- **Verify:** every measure below links to its proof.
+
+---
+
 ## Suggested sequencing
 
 1. **Week 1:** Phase 0 (R-01 to R-10 and the small fixes). Record the performance baseline.
@@ -597,6 +658,7 @@ Wire the CLI `config` subcommand: its handler at `src/cli.rs:1331` cannot be rea
 3. **Week 3:** R-20 (cancel), R-21 (checkpoint and resume), R-30, R-31, R-33.
 4. **Week 4:** R-32, R-34, R-35, R-36 to R-39, R-41 to R-43.
 5. **Week 5:** R-17 to R-19, R-22, Phase 6, R-40.
+6. **Week 6:** Phase 7. R-51 first, because R-52 and R-53 use its counters; R-52's live runs wait for the user's go-ahead.
 
 ### Success measures
 
