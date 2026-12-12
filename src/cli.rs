@@ -283,9 +283,17 @@ pub enum ResearchCommands {
         no_clarify: bool,
         /// Ask a single clarifying question before web searches when the
         /// topic is ambiguous. Defaults to disabled; --clarify enables it.
-        /// A plain switch: the word after it is topic text, not a value.
-        #[arg(long, overrides_with = "no_clarify")]
-        clarify: bool,
+        /// A switch: the word after it is topic text, not a value. Give a
+        /// value only with `=` (`--clarify=false`).
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "true",
+            overrides_with = "no_clarify"
+        )]
+        clarify: Option<bool>,
         /// Model for summarising fetched pages (default: the active model).
         #[arg(long, value_name = "MODEL", hide_short_help = true)]
         summarization_model: Option<String>,
@@ -726,6 +734,18 @@ fn research_cli_command(
             max_age,
             json: _,
         } => {
+            // `--clarify` once took a spaced value; `--clarify false x ...`
+            // would now read `false` as the name (or topic) and turn
+            // clarification on, so that spelling is refused (PR 244 review).
+            let bool_word = |word: &str| matches!(word, "true" | "false");
+            if clarify.is_some()
+                && (bool_word(&name) || topic.first().is_some_and(|word| bool_word(word)))
+            {
+                cliprintln_err!(
+                    "codemason-research: `--clarify` takes no spaced value; write `--clarify=false`, `--no-clarify` or `--clarify`"
+                );
+                return Err(CliExit::usage().into());
+            }
             let topic = topic.join(" ");
             if topic.is_empty() && from_urls.is_empty() && from_files.is_empty() {
                 cliprintln_err!(
@@ -749,9 +769,9 @@ fn research_cli_command(
                 max_concurrent_research_units,
                 // Unset leaves the default (off) to the run.
                 clarify: match (clarify, no_clarify) {
-                    (true, _) => Some(true),
-                    (_, true) => Some(false),
-                    _ => None,
+                    (Some(value), _) => Some(value),
+                    (None, true) => Some(false),
+                    (None, false) => None,
                 },
                 format,
                 sources_dir,
@@ -826,6 +846,46 @@ fn research_cli_command(
             force,
         },
     })
+}
+
+/// Record a CLI argv as a research invocation that replays exactly.
+///
+/// `research update` and `continue` read the recording back with the replay
+/// tokenizer, which splits on spaces. A plain `join(" ")` would turn
+/// `--brief "for senior engineers"` into a one-word brief, so a value holding
+/// a space, quote or backslash is quoted (clap's `--flag=value` form is split
+/// first in that case, so the quoted value stays a value).
+///
+/// # Arguments
+/// * `args` - the process argv, binary first.
+///
+/// # Returns
+/// The invocation string stored in the item's frontmatter.
+fn record_cli_invocation(args: impl IntoIterator<Item = String>) -> String {
+    let needs_quotes = |arg: &str| {
+        arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\')
+    };
+    let quote = |arg: &str| {
+        if needs_quotes(arg) {
+            codemason_research::cli::quote_recorded_value(arg)
+        } else {
+            arg.to_string()
+        }
+    };
+    args.into_iter()
+        .map(|arg| match arg.split_once('=') {
+            // Only a value that needs quoting is split off; a plain
+            // `--flag=value` stays whole, which the replay parser expands
+            // (and maps `--clarify=false` to `--no-clarify`).
+            Some((flag, value))
+                if flag.starts_with("--") && !needs_quotes(flag) && needs_quotes(value) =>
+            {
+                format!("{flag} {}", quote(value))
+            }
+            _ => quote(&arg),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Build the run request for a parsed `create`, or `None` for any other
@@ -1132,7 +1192,7 @@ pub async fn handle_research_command_with_model(
             cliprintln!("codemason-research: unarchived research/{name}");
         }
         command @ ResearchCliCommand::Create { .. } => {
-            let invocation = Some(std::env::args().collect::<Vec<String>>().join(" "));
+            let invocation = Some(record_cli_invocation(std::env::args()));
             let Some(req) = create_run_request(command, invocation) else {
                 return Err(CliExit::usage().into());
             };

@@ -191,6 +191,11 @@ impl ResearchRunRequest {
     /// default tiered run. The plan's `topic`, which carries any follow-up,
     /// replaces the recorded topic; `name` and `title` are the item's.
     ///
+    /// Clarification is always off: the CLI and HTTP continue paths have no
+    /// way to ask the question, and the resumed topic is the one the item
+    /// already ran on, so a recorded `--clarify` or `research.clarify` must
+    /// not stop the run with `NeedsClarification`.
+    ///
     /// # Arguments
     ///
     /// * `name` - the item name.
@@ -200,9 +205,21 @@ impl ResearchRunRequest {
     #[must_use]
     pub fn for_continue(name: &str, title: &str, topic: &str, recorded: Option<&str>) -> Self {
         let mut req = recorded
-            .and_then(|line| Self::from_invocation(line).ok())
+            .and_then(|line| match Self::from_invocation(line) {
+                Ok(req) => Some(req),
+                Err(e) => {
+                    // The run still continues, with default options; say why.
+                    tracing::warn!(
+                        item = name,
+                        error = %e,
+                        "recorded invocation does not parse; continuing with defaults"
+                    );
+                    None
+                }
+            })
             .unwrap_or_default();
         req.name = name.to_string();
+        req.clarify = Some(false);
         req.title = Some(title.to_string());
         req.topic = topic.to_string();
         req

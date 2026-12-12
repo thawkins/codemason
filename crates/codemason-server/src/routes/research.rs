@@ -914,7 +914,9 @@ impl CreateResearchRequest {
             depth: self.depth.clone(),
             tier: self.tier.clone(),
             mode: self.mode.clone(),
-            clarify: None,
+            // The server cannot ask a clarifying question, so a configured
+            // `research.clarify` must not stop the run (PR 244 review).
+            clarify: Some(false),
             iterations: self.iterations,
             output_format: self.format.clone(),
             use_local: self.use_local,
@@ -1241,7 +1243,7 @@ async fn update_research(
         )
         .into_response();
     };
-    let mut run_req = match codemason_research::ResearchRunRequest::from_invocation(&recorded) {
+    let run_req = match replay_request(&recorded, &name, &item.title) {
         Ok(req) => req,
         Err(e) => {
             return error_response(
@@ -1251,9 +1253,6 @@ async fn update_research(
             .into_response();
         }
     };
-    // The item name and title from the frontmatter are authoritative.
-    run_req.name = name.clone();
-    run_req.title = Some(item.title.clone());
 
     // In-flight guard + SSE broadcast channel (shared with POST /research),
     // registered atomically to close the check-then-insert race (FUNC-016).
@@ -1583,6 +1582,32 @@ fn run_event_stream(
             }
         }
     }
+}
+
+/// Rebuild the run request `PUT /research/{name}` replays from an item's
+/// recorded invocation.
+///
+/// The item name and title from the frontmatter are authoritative, and
+/// clarification is off: the server cannot ask the question, so a recorded
+/// `--clarify` or `research.clarify` must not stop the run.
+///
+/// # Arguments
+/// * `recorded` - the item's recorded invocation.
+/// * `name` - the item name.
+/// * `title` - the item title.
+///
+/// # Errors
+/// Returns the parse error when `recorded` does not describe a create run.
+fn replay_request(
+    recorded: &str,
+    name: &str,
+    title: &str,
+) -> Result<codemason_research::ResearchRunRequest, codemason_research::InvocationParseError> {
+    let mut run_req = codemason_research::ResearchRunRequest::from_invocation(recorded)?;
+    run_req.name = name.to_string();
+    run_req.title = Some(title.to_string());
+    run_req.clarify = Some(false);
+    Ok(run_req)
 }
 
 #[cfg(test)]

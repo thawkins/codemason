@@ -730,3 +730,51 @@ fn for_continue_keeps_the_recorded_options() {
     assert_eq!(bare.mode, None);
     assert_eq!(bare.topic, "topic");
 }
+
+/// PR 244 review: a continue cannot answer a clarifying question (CLI and HTTP
+/// have no prompt for it), so it runs with clarification off even when the
+/// item was created with `--clarify` or `research.clarify` is on.
+#[test]
+fn for_continue_turns_clarification_off() {
+    let mut cfg = Config::default();
+    cfg.research.clarify = Some(true);
+    let recorded = ResearchRunRequest::for_continue(
+        "x",
+        "X",
+        "topic",
+        Some("/research create x topic --clarify"),
+    );
+    assert_eq!(recorded.clarify, Some(false));
+    assert!(!build_session_config(&recorded, Some(&cfg)).clarify);
+    let bare = ResearchRunRequest::for_continue("x", "X", "topic", None);
+    assert!(!build_session_config(&bare, Some(&cfg)).clarify);
+}
+
+/// PR 244 review: clap accepts `--flag=value`, so a CLI recording can hold it;
+/// continue must keep that option rather than drop it.
+#[test]
+fn for_continue_reads_equals_form_flags() {
+    let req = ResearchRunRequest::for_continue(
+        "x",
+        "X",
+        "topic",
+        Some("cdmn research create --mode=supervisor --depth=deep x topic"),
+    );
+    assert_eq!(req.mode.as_deref(), Some("supervisor"));
+    assert_eq!(req.depth.as_deref(), Some("deep"));
+}
+
+/// PR 244 review: `--clarify=false` / `--clarify=true` in a recording map to
+/// the switch pair instead of becoming the item name.
+#[test]
+fn from_invocation_reads_clarify_equals_bool() {
+    let off = ResearchRunRequest::from_invocation("cdmn research create --clarify=false x topic")
+        .expect("parses");
+    assert_eq!(off.name, "x");
+    assert_eq!(off.topic, "topic");
+    assert_eq!(off.clarify, Some(false));
+    let on = ResearchRunRequest::from_invocation("cdmn research create x topic --clarify=true")
+        .expect("parses");
+    assert_eq!(on.clarify, Some(true));
+    assert_eq!(on.topic, "topic");
+}

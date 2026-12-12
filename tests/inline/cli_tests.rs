@@ -715,3 +715,64 @@ fn research_create_forwards_every_option_to_the_run_request() {
     assert_eq!(req.evaluate, Some(true));
     assert_eq!(req.invocation.as_deref(), Some("argv"));
 }
+
+/// PR 244 review: the recorded CLI invocation quotes values, so a multi-word
+/// `--brief` replays whole instead of as its first word.
+#[test]
+fn record_cli_invocation_keeps_multi_word_values() {
+    let argv = [
+        "cdmn",
+        "research",
+        "create",
+        "x",
+        "rust async",
+        "--brief",
+        "for senior engineers",
+        "--mode=supervisor",
+        "--sources-dir=my docs",
+    ]
+    .map(String::from);
+    let recorded = super::record_cli_invocation(argv);
+    let req = codemason_research::ResearchRunRequest::from_invocation(&recorded).expect("parses");
+    assert_eq!(req.name, "x");
+    assert_eq!(req.topic, "rust async");
+    assert_eq!(req.brief.as_deref(), Some("for senior engineers"));
+    assert_eq!(req.mode.as_deref(), Some("supervisor"));
+    assert_eq!(req.sources_dir.as_deref(), Some("my docs"));
+}
+
+/// PR 244 review: `--clarify=false` still parses and turns clarification off.
+#[test]
+fn research_create_clarify_accepts_equals_bool() {
+    use codemason_research::cli::ResearchCliCommand;
+    let cli = TestCli::parse_from(["research", "create", "--clarify=false", "x", "rust"]);
+    match super::research_cli_command(cli.command).expect("maps") {
+        ResearchCliCommand::Create {
+            name,
+            topic,
+            clarify,
+            ..
+        } => {
+            assert_eq!(name, "x");
+            assert_eq!(topic, "rust");
+            assert_eq!(clarify, Some(false));
+        }
+        other => panic!("expected Create, got {other:?}"),
+    }
+}
+
+/// PR 244 review: the old `--clarify false` spelling is refused rather than
+/// read as an item named `false` with clarification on.
+#[test]
+fn research_create_refuses_spaced_clarify_bool() {
+    for argv in [
+        ["research", "create", "--clarify", "false", "x", "rust"],
+        ["research", "create", "x", "--clarify", "true", "rust"],
+    ] {
+        let cli = TestCli::parse_from(argv);
+        assert!(
+            super::research_cli_command(cli.command).is_err(),
+            "{argv:?} must be refused"
+        );
+    }
+}

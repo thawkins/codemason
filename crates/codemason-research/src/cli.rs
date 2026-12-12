@@ -320,7 +320,7 @@ impl ResearchCliCommand {
         let (tokens, quoted) = if strict {
             split_args(input)
         } else {
-            split_recorded(input)
+            expand_equals_flags(split_recorded(input))
         };
         let args: Vec<&str> = tokens.iter().map(String::as_str).collect();
         if args.is_empty() {
@@ -1330,6 +1330,41 @@ fn split_args(input: &str) -> (Vec<String>, Vec<bool>) {
 /// may itself hold, which the typed form has no way to express.
 fn split_recorded(input: &str) -> (Vec<String>, Vec<bool>) {
     split_tokens(input, true)
+}
+
+/// Split each unquoted `--flag=value` token of a recorded invocation into
+/// `--flag` and `value`.
+///
+/// clap accepts the `=` form, so a CLI-recorded argv can hold it; the replay
+/// parser reads flags and values as separate tokens. `--clarify=true` and
+/// `--clarify=false` become the `--clarify` / `--no-clarify` switches, since
+/// the replay grammar has no boolean value for that flag.
+///
+/// # Arguments
+/// * `split` - the tokens and their quoted flags from [`split_recorded`].
+///
+/// # Returns
+/// The expanded tokens and quoted flags; a split-off value is not quoted.
+fn expand_equals_flags((tokens, quoted): (Vec<String>, Vec<bool>)) -> (Vec<String>, Vec<bool>) {
+    let mut out_tokens = Vec::with_capacity(tokens.len());
+    let mut out_quoted = Vec::with_capacity(quoted.len());
+    for (token, was_quoted) in tokens.into_iter().zip(quoted) {
+        let split = (!was_quoted && token.starts_with("--"))
+            .then(|| token.split_once('='))
+            .flatten();
+        match split {
+            Some(("--clarify", "true")) => out_tokens.push("--clarify".to_string()),
+            Some(("--clarify", "false")) => out_tokens.push("--no-clarify".to_string()),
+            Some((flag, value)) => {
+                out_tokens.push(flag.to_string());
+                out_quoted.push(false);
+                out_tokens.push(value.to_string());
+            }
+            None => out_tokens.push(token),
+        }
+        out_quoted.push(was_quoted);
+    }
+    (out_tokens, out_quoted)
 }
 
 /// Quote `value` as one token of a recorded invocation.

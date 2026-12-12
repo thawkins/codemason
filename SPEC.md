@@ -4322,6 +4322,9 @@ overrides `--research-model`, `--compression-model`, and `--final-report-model` 
 `--no-clarify` (default) and `--clarify` control whether the pipeline
 asks a single clarifying question when the topic looks ambiguous (FR-005,
 FR-017). Clarification is disabled by default; `--clarify` opts in.
+On `cdmn research create` it takes a value only with `=` (`--clarify=false`);
+`--clarify false` is refused. A continue, and every HTTP create, update or
+continue, runs with clarification off, since none of them can answer it.
 `--brief <TEXT>` supplies an explicit research brief used as
 the mission statement for synthesis (FR-004).
 

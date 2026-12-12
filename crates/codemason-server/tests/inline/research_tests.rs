@@ -270,3 +270,22 @@ async fn run_event_stream_reports_a_lag_as_json() {
     );
     assert!(frames.last().unwrap().contains("done"), "{frames:?}");
 }
+
+/// PR 244 review: the server cannot answer a clarifying question, so an HTTP
+/// create runs with clarification off even when `research.clarify` is on.
+#[test]
+fn to_run_request_turns_clarification_off() {
+    let run = minimal_request("plain", false).to_run_request();
+    assert_eq!(run.clarify, Some(false));
+}
+
+/// PR 244 review: an HTTP update replays the recorded invocation but still
+/// cannot answer a clarifying question, so a recorded `--clarify` is dropped.
+#[test]
+fn replay_request_turns_clarification_off() {
+    let run =
+        super::replay_request("/research create x topic --clarify", "x", "X").expect("parses");
+    assert_eq!(run.clarify, Some(false));
+    assert_eq!(run.name, "x");
+    assert_eq!(run.title.as_deref(), Some("X"));
+}

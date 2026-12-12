@@ -4,6 +4,19 @@
 
 ### Fixed
 
+- Fixed (PR 244 review): with `research.clarify: true`, HTTP create, update
+  and continue and CLI continue failed with `NeedsClarification`, because none
+  of them can answer the question. They now run with clarification off.
+- Fixed: a CLI create is recorded with its values quoted, so continue and
+  update replay a multi-word `--brief`, a path with spaces, or any other
+  spaced value whole instead of cutting it at the first word.
+- Fixed: continue and update read a recorded `--flag=value` (clap's form)
+  instead of dropping the option; a recorded invocation that cannot be parsed
+  is now logged instead of silently replaced by defaults.
+- Changed: `cdmn research create --clarify` takes a value only as
+  `--clarify=true|false`. The old `--clarify false` spelling is refused with a
+  usage error instead of creating an item named `false` with clarification on.
+
 - Fixed: the research List shows only the live runs started in its own
   project and reads its items again when one finishes; a deck that cannot
   be read reports why; the run card stays on the web phase after the topic
