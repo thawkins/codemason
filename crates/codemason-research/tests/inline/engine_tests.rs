@@ -308,3 +308,104 @@ async fn engine_skips_draft_synthesis_for_a_critic_that_ignores_it() {
         "one draft per iteration for a critic that reads it"
     );
 }
+
+/// A search that finds nothing after a delay and records when each call
+/// started.
+#[derive(Debug, Default)]
+struct SlowEmptySearch {
+    starts: Mutex<Vec<std::time::Instant>>,
+}
+
+#[async_trait]
+impl WebSearchTool for SlowEmptySearch {
+    async fn search(&self, _query: &str, _max_results: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        self.starts.lock().unwrap().push(std::time::Instant::now());
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        Ok(Vec::new())
+    }
+}
+
+/// The web deadline is one instant for the whole iterative pass: it is not
+/// renewed per iteration, so once the first iteration runs it out no later
+/// iteration starts a search.
+#[tokio::test]
+async fn engine_does_not_renew_the_web_deadline_per_iteration() {
+    let search = Arc::new(SlowEmptySearch::default());
+    let web = WebGatherer::new(search.clone(), Arc::new(FakeFetch));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    let engine = IterativeEngine::new(
+        Arc::new(HeuristicPlanner::new()),
+        Some(web),
+        Arc::new(NoopAnalysisEngine),
+        Arc::new(SimpleCritic),
+        EngineConfig {
+            max_iterations: 3,
+            max_sources_per_question: 2,
+            max_concurrency: 2,
+            force_deeper: false,
+        },
+    )
+    .with_phase_deadline(Some(deadline));
+
+    engine
+        .run("Rust macros", Arc::new(NoopObserver))
+        .await
+        .unwrap();
+
+    let starts = search.starts.lock().unwrap();
+    assert!(!starts.is_empty(), "the first iteration must search");
+    assert!(
+        starts.iter().all(|t| *t <= deadline),
+        "no search may start after the run's web deadline, starts {:?} after {:?}",
+        starts
+            .iter()
+            .map(|t| t.saturating_duration_since(deadline))
+            .collect::<Vec<_>>(),
+        deadline
+    );
+}
+
+/// A planner that takes 2 s.
+struct SlowPlanner;
+
+#[async_trait]
+impl Planner for SlowPlanner {
+    async fn plan(&self, topic: &str) -> anyhow::Result<crate::state::ResearchPlan> {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        HeuristicPlanner::new().plan(topic).await
+    }
+}
+
+/// The web deadline bounds the planner too: a pass whose deadline passes
+/// while the planner runs ends at the deadline with what it holds.
+#[tokio::test]
+async fn engine_planner_is_bounded_by_the_web_deadline() {
+    let engine = IterativeEngine::new(
+        Arc::new(SlowPlanner),
+        None,
+        Arc::new(NoopAnalysisEngine),
+        Arc::new(SimpleCritic),
+        EngineConfig {
+            max_iterations: 2,
+            max_sources_per_question: 2,
+            max_concurrency: 2,
+            force_deeper: false,
+        },
+    )
+    .with_phase_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(300),
+    ));
+
+    let started = std::time::Instant::now();
+    let state = engine
+        .run("Rust macros", Arc::new(NoopObserver))
+        .await
+        .expect("a planner cut off by the deadline is a partial pass, not an error");
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1500),
+        "the pass must end at the deadline, took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(state.sources.len(), 0, "no sources without a plan");
+}

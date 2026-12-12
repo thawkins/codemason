@@ -1,10 +1,11 @@
 //! Integration tests for the `--web-time` / `web_phase_timeout_secs`
 //! web-gathering phase deadline (Milestone H-001 extension).
 //!
-//! The deadline bounds the *search stage*: when it elapses, no new searches
-//! are issued and the pass proceeds with whatever was found. The fetch stage
-//! is never deadline-bounded - fetches are never gated on or cancelled by the
-//! deadline; each fetch runs to completion or its own `fetch_timeout`.
+//! The deadline is a hard limit on the whole web phase of a run: once it
+//! elapses no new search or fetch starts, fetches still in flight are
+//! dropped, and the run proceeds with the sources captured so far. Every web
+//! pass of the run (the main gather, iterative rounds, supervisor researchers
+//! and gap-fill) shares the one deadline.
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -28,9 +29,8 @@ impl WebSearchTool for FakeSearch {
 }
 
 /// Fetch that returns instantly for `fast` URLs and otherwise returns a
-/// slow-marker page after a moderate sleep (1.5 s). The sleep is long enough
-/// to outlive the test deadlines but short enough to keep the
-/// non-deadline-bounded fetch stage fast.
+/// slow-marker page after a moderate sleep (1.5 s), long enough to outlive
+/// the test deadlines.
 struct MixedFetch {
     fast: Vec<String>,
 }
@@ -171,17 +171,14 @@ async fn test_web_deadline_returns_partial_sources_and_proceeds() {
         .await
         .expect("run should complete despite the deadline");
 
-    // The fetch stage is not deadline-bounded, but the "slow" fetch only
-    // sleeps 1.5 s, so the whole run must stay well under that order of
-    // magnitude (no artificial stall).
     assert!(
         started.elapsed() < std::time::Duration::from_secs(30),
-        "run should stay prompt with moderate fetches, took {:?}",
+        "run should stay prompt, took {:?}",
         started.elapsed()
     );
 
-    // Fetches are never cancelled on the phase deadline: every searched
-    // candidate is fetched and ingested, fast AND slow.
+    // The deadline is a hard limit: the fast pages are kept, the slow fetch
+    // still in flight when it elapses is dropped.
     let web_urls: Vec<&str> = outcome
         .sources
         .iter()
@@ -192,12 +189,12 @@ async fn test_web_deadline_returns_partial_sources_and_proceeds() {
         .collect();
     assert_eq!(
         web_urls.len(),
-        3,
-        "all three searched sources must be captured now that fetches are never cancelled, got {web_urls:?}"
+        2,
+        "only the two fast sources can be captured before the deadline, got {web_urls:?}"
     );
     assert!(
-        web_urls.iter().any(|u| u.contains("slow")),
-        "the slow source must be captured too (its fetch ran to completion): {web_urls:?}"
+        !web_urls.iter().any(|u| u.contains("slow")),
+        "the slow fetch must be dropped at the deadline: {web_urls:?}"
     );
 
     // The deadline was surfaced as a `web_deadline` RunStep diagnostic.
@@ -219,8 +216,8 @@ async fn test_web_deadline_returns_partial_sources_and_proceeds() {
         );
     }
 
-    // The complete corpus (deadline only truncates the *search stage*) must
-    // survive all the way to a written RESEARCH.md citing every source.
+    // The sources captured before the deadline survive to a written
+    // RESEARCH.md.
     let research_md = crate::research_report_path(&research_root, "web-deadline-partial").await;
     assert!(
         research_md.is_file(),
@@ -234,10 +231,6 @@ async fn test_web_deadline_returns_partial_sources_and_proceeds() {
     assert!(
         body.contains("Fast page https://fast-two.example"),
         "RESEARCH.md should cite the second captured source title; got:\n{body}"
-    );
-    assert!(
-        body.contains("slow.example"),
-        "RESEARCH.md must cite the slow source too — its fetch was never cancelled; got:\n{body}"
     );
     assert!(
         body.contains("## References Index"),
@@ -520,8 +513,7 @@ impl codemason_research::QueryDecomposer for MultiQueries {
 }
 
 /// Helper: a fetch tool that records the wall-clock time of every call and
-/// completes every page after a configurable delay. The fetch stage is never
-/// deadline-bounded, so fetches that start are always allowed to finish.
+/// completes every page after a configurable delay.
 struct CountingFetch {
     delay: std::time::Duration,
     call_times: Mutex<Vec<Instant>>,
@@ -530,6 +522,15 @@ struct CountingFetch {
 impl CountingFetch {
     fn calls(&self) -> usize {
         self.call_times.lock().unwrap().len()
+    }
+
+    fn calls_after(&self, deadline: Instant) -> usize {
+        self.call_times
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|t| **t > deadline)
+            .count()
     }
 }
 
@@ -629,12 +630,11 @@ async fn test_no_search_issued_after_deadline() {
     );
 }
 
-/// Fetch-stage deadline neutrality: fetches are never gated on or cancelled
-/// by the phase deadline. With the deadline expiring mid-fetch, every
-/// candidate produced by the search stage is still started and every
-/// in-flight fetch runs to completion (or its own `--fetch-timeout-secs`).
+/// The deadline is a hard limit on the fetch stage too: a page fetched
+/// before it is kept, and the fetches still in flight when it elapses are
+/// dropped rather than awaited.
 #[tokio::test]
-async fn test_fetches_run_to_completion_past_deadline() {
+async fn test_fetches_in_flight_are_dropped_at_deadline() {
     let search = Arc::new(CountingSearch {
         hits: vec![
             hit("https://fast-one.example"),
@@ -644,46 +644,257 @@ async fn test_fetches_run_to_completion_past_deadline() {
         delay: std::time::Duration::ZERO,
         call_times: Mutex::new(Vec::new()),
     });
-    let fetch = Arc::new(CountingFetch {
-        delay: std::time::Duration::from_millis(1500),
-        call_times: Mutex::new(Vec::new()),
-    });
-    // 500 ms deadline: the searches have already resolved, but every fetch
-    // (1500 ms each) will still be in flight when the deadline passes.
+    // The slow fetches take 1.5 s, three times the 500 ms deadline.
     let deadline = Instant::now() + std::time::Duration::from_millis(500);
-    let web = WebGatherer::new(search.clone(), fetch.clone())
-        .with_phase_deadline(Some(deadline))
-        .with_fetch_timeout(std::time::Duration::from_secs(10));
+    let web = WebGatherer::new(
+        search.clone(),
+        Arc::new(MixedFetch {
+            fast: vec!["https://fast-one.example".to_string()],
+        }),
+    )
+    .with_phase_deadline(Some(deadline))
+    .with_fetch_timeout(std::time::Duration::from_secs(10));
 
     let started = Instant::now();
     let result = web
         .gather_with_observer("Rust async runtime", 5, None)
         .await
-        .expect("gather must return every fetched source");
+        .expect("a deadline-truncated gather returns what it captured");
     let elapsed = started.elapsed();
 
-    // The phase now waits for all fetches: 3 x 1500 ms fetches run
-    // concurrently under the default concurrency, so the phase takes at
-    // least ~1.5 s - well past the 500 ms deadline - and never truncates
-    // them.
     assert!(
-        elapsed >= std::time::Duration::from_millis(1400),
-        "the fetch stage must wait for in-flight fetches past the deadline, took {elapsed:?}"
+        elapsed < std::time::Duration::from_millis(1400),
+        "the pass must end at the deadline, not wait for the slow fetches; took {elapsed:?}"
     );
-    assert!(
-        elapsed < std::time::Duration::from_secs(30),
-        "but must not stall unboundedly, took {elapsed:?}"
-    );
+    let urls: Vec<String> = result
+        .sources
+        .iter()
+        .map(|s| s.path_or_url().to_string())
+        .collect();
     assert_eq!(
-        result.sources.len(),
-        3,
-        "every searched candidate must be captured — none cancelled, got {:?}",
-        result.sources
+        urls,
+        vec!["https://fast-one.example".to_string()],
+        "only the page fetched before the deadline is kept"
     );
+}
+
+/// No fetch starts once the deadline has passed: with one fetch at a time and
+/// 300 ms per page, a 500 ms deadline admits two fetch starts at most.
+#[tokio::test]
+async fn test_no_fetch_started_after_deadline() {
+    let search = Arc::new(CountingSearch {
+        hits: (0..5)
+            .map(|i| hit(&format!("https://page-{i}.example")))
+            .collect(),
+        delay: std::time::Duration::ZERO,
+        call_times: Mutex::new(Vec::new()),
+    });
+    let fetch = Arc::new(CountingFetch {
+        delay: std::time::Duration::from_millis(300),
+        call_times: Mutex::new(Vec::new()),
+    });
+    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    let web = WebGatherer::new(search.clone(), fetch.clone())
+        .with_phase_deadline(Some(deadline))
+        .with_fetch_concurrency(1)
+        .with_fetch_timeout(std::time::Duration::from_secs(10));
+
+    web.gather_with_observer("Rust async runtime", 5, None)
+        .await
+        .expect("a deadline-truncated gather returns what it captured");
+
     assert_eq!(
-        fetch.calls(),
-        3,
-        "every candidate may be fetched once, got {:?}",
+        fetch.calls_after(deadline),
+        0,
+        "no fetch may start after the deadline, starts at {:?}",
         fetch.call_times.lock().unwrap()
+    );
+    assert!(
+        fetch.calls() <= 2,
+        "at most two 300 ms fetches fit in 500 ms, got {}",
+        fetch.calls()
+    );
+}
+
+/// A search whose hits echo the query, so the relevance pre-filter keeps
+/// them for whatever sub-questions the planner asks; it counts its calls.
+struct EchoSearch {
+    calls: Mutex<usize>,
+}
+
+#[async_trait::async_trait]
+impl WebSearchTool for EchoSearch {
+    async fn search(&self, query: &str, _max: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        let mut calls = self.calls.lock().unwrap();
+        *calls += 1;
+        Ok(vec![WebSearchHit {
+            url: format!("https://slow-{calls}.example"),
+            title: query.to_string(),
+            snippet: query.to_string(),
+            matched_query: String::new(),
+            search_tool: "test".into(),
+            search_engine: "test".into(),
+            author: None,
+        }])
+    }
+}
+
+/// Supervisor and competitive researchers keep to the run's web deadline: a
+/// researcher whose fetches outlive it returns at the deadline instead of
+/// waiting for them.
+#[tokio::test]
+async fn test_researcher_stops_at_the_run_web_deadline() {
+    use codemason_research::{IterativeResearcherNode, ResearcherNode};
+
+    let search = Arc::new(EchoSearch {
+        calls: Mutex::new(0),
+    });
+    let fetch = Arc::new(CountingFetch {
+        delay: std::time::Duration::from_millis(1500),
+        call_times: Mutex::new(Vec::new()),
+    });
+    // Every fetch takes 1.5 s, three times the 500 ms deadline.
+    let web = WebGatherer::new(search, fetch.clone())
+        .with_fetch_timeout(std::time::Duration::from_secs(10));
+    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    let node =
+        IterativeResearcherNode::new(Some(web), Arc::new(codemason_research::NoopAnalysisEngine))
+            .with_llm_compression(false)
+            .with_web_deadline(Some(deadline));
+
+    let started = Instant::now();
+    node.research(
+        "r1",
+        "Rust async runtime",
+        Arc::new(codemason_research::NoopObserver),
+    )
+    .await
+    .expect("a researcher past its deadline still returns its findings");
+
+    assert!(
+        fetch.calls() > 0,
+        "the researcher must have started fetching"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1400),
+        "the researcher must stop at the deadline, took {:?}",
+        started.elapsed()
+    );
+}
+
+/// A supervisor run hands its researchers the run's web deadline: with every
+/// fetch outliving a 1 s `--web-time`, no fetch starts after the deadline.
+#[tokio::test]
+async fn test_supervisor_run_keeps_to_the_web_deadline() {
+    let fetch = Arc::new(CountingFetch {
+        delay: std::time::Duration::from_millis(1500),
+        call_times: Mutex::new(Vec::new()),
+    });
+    let web = WebGatherer::new(
+        Arc::new(EchoSearch {
+            calls: Mutex::new(0),
+        }),
+        fetch.clone(),
+    )
+    .with_fetch_timeout(std::time::Duration::from_secs(10));
+    let tmp = crate::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&research_root).await.unwrap();
+    let session = ResearchSession::new(
+        ResearchManager::new(&research_root),
+        Some(web),
+        None,
+        Arc::new(codemason_research::NoopAnalysisEngine),
+    );
+    let config = SessionConfig {
+        engine: codemason_research::RunEngineConfig {
+            mode: codemason_research::ResearchMode::Supervisor,
+            ..codemason_research::RunEngineConfig::default()
+        },
+        ..web_only_cfg(Some(1), "Rust async runtime")
+    };
+
+    let started = Instant::now();
+    session
+        .run(
+            "web-deadline-supervisor",
+            "Supervisor",
+            &config,
+            Arc::new(CaptureEvents::default()),
+        )
+        .await
+        .expect("a supervisor run past its web deadline still completes");
+
+    let starts = fetch.call_times.lock().unwrap();
+    assert!(!starts.is_empty(), "the researchers must have fetched");
+    // The deadline is fixed when the researchers start, after `started`, so
+    // `started + 1 s` is an upper bound only with slack for the planning
+    // step; 400 ms covers it while staying under one 1.5 s fetch.
+    let bound = started + std::time::Duration::from_millis(1400);
+    assert!(
+        starts.iter().all(|t| *t <= bound),
+        "no fetch may start after the run's web deadline; starts at {:?}",
+        starts
+            .iter()
+            .map(|t| t.saturating_duration_since(started))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A summarizer that takes 2 s per page.
+struct SlowSummarizer;
+
+#[async_trait::async_trait]
+impl codemason_research::PageSummarizer for SlowSummarizer {
+    async fn summarize_page(
+        &self,
+        url: &str,
+        _body: &str,
+    ) -> anyhow::Result<codemason_research::PageSummary> {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        Ok(codemason_research::PageSummary {
+            url: url.to_string(),
+            summary: "summary".into(),
+            summarized_at: chrono::Utc::now(),
+        })
+    }
+}
+
+/// A page fetched and captured before the deadline is kept with its full
+/// body when the deadline interrupts its summary, rather than lost with the
+/// cancelled enrichment.
+#[tokio::test]
+async fn test_captured_page_survives_a_summary_cut_by_the_deadline() {
+    let search = Arc::new(CountingSearch {
+        hits: vec![hit("https://fast-one.example")],
+        delay: std::time::Duration::ZERO,
+        call_times: Mutex::new(Vec::new()),
+    });
+    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    let web = WebGatherer::new(
+        search,
+        Arc::new(MixedFetch {
+            fast: vec!["https://fast-one.example".to_string()],
+        }),
+    )
+    .with_summarizer(Arc::new(SlowSummarizer))
+    .with_phase_deadline(Some(deadline));
+
+    let started = Instant::now();
+    let result = web
+        .gather_with_observer("Rust async runtime", 5, None)
+        .await
+        .expect("a deadline-truncated gather returns what it captured");
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1400),
+        "the pass must end at the deadline, took {:?}",
+        started.elapsed()
+    );
+    let urls: Vec<&str> = result.sources.iter().map(|s| s.path_or_url()).collect();
+    assert_eq!(
+        urls,
+        ["https://fast-one.example"],
+        "the captured page must be kept though its summary was cut off"
     );
 }

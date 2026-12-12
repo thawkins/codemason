@@ -345,6 +345,9 @@ pub struct IterativeResearcherNode {
     /// mode re-reads the raw sources for the final synthesis, so there the
     /// deterministic summary is enough and the LLM call is skipped (R-11).
     llm_compression: bool,
+    /// The run's web deadline (`--web-time`), shared by every researcher of
+    /// the run; `None` disables it.
+    web_deadline: Option<std::time::Instant>,
 }
 
 impl IterativeResearcherNode {
@@ -371,7 +374,17 @@ impl IterativeResearcherNode {
             brief: None,
             vault: None,
             llm_compression: true,
+            web_deadline: None,
         }
+    }
+
+    /// Bound this researcher's web gathering by the run's web deadline, a
+    /// hard limit shared by every researcher of the run: no search or fetch
+    /// starts after it and no iteration begins once it has passed.
+    #[must_use]
+    pub fn with_web_deadline(mut self, deadline: Option<std::time::Instant>) -> Self {
+        self.web_deadline = deadline;
+        self
     }
 
     /// Override the planner used to decompose sub-topics.
@@ -482,7 +495,8 @@ impl ResearcherNode for IterativeResearcherNode {
             self.analysis.clone(),
             critic,
             self.engine_config,
-        );
+        )
+        .with_phase_deadline(self.web_deadline);
 
         let state = engine.run(sub_topic, observer.clone()).await?;
 
