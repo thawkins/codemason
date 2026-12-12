@@ -753,3 +753,30 @@ fn test_research_menu_every_create_option_is_completed() {
         );
     }
 }
+
+/// R-47: a knob set in `research.limits` (and the summarisation model) is the
+/// value a blank Create field takes, so the dialog shows it.
+#[test]
+fn test_research_menu_defaults_show_configured_tuning_knobs() {
+    let mut research = codemason_config::ResearchConfig::default();
+    research.limits.fetch_concurrency = Some(3);
+    research.limits.max_web_results = Some(40);
+    research.models.summarization_model = Some("a:sum".to_string());
+    let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
+    assert_eq!(
+        defaults.get("--fetch-concurrency").map(String::as_str),
+        Some("3")
+    );
+    assert_eq!(
+        defaults.get("--max-web-results").map(String::as_str),
+        Some("40")
+    );
+    assert_eq!(
+        defaults.get("--summarization-model").map(String::as_str),
+        Some("a:sum")
+    );
+    assert!(
+        !defaults.contains_key("--search-max-retries"),
+        "unset knobs stay blank"
+    );
+}

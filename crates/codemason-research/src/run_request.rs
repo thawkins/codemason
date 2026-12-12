@@ -381,9 +381,9 @@ fn normalize_invocation(invocation: &str) -> String {
 /// Build a fully populated [`SessionConfig`] from a front-end request.
 ///
 /// Explicit fields in `req` take precedence. When a field is `None`/`false`, the
-/// configured `codemason.json` `research.*` values are used for open-access
-/// recovery settings, and the crate-wide constants are used for concurrency,
-/// timeout, and retry defaults.
+/// configured `codemason.json` `research.*` value is used (open-access
+/// recovery, `clarify`, `models.*`, and the `limits.*` concurrency, timeout,
+/// retry and source-cap knobs), and otherwise the crate-wide default.
 ///
 /// Mode-aware defaults: a `competitive` run without an explicit
 /// `--format` defaults to `comparison-table`.
@@ -416,6 +416,10 @@ pub fn build_session_config(
             .map(|r| r.max_queries)
             .unwrap_or(crate::web_gatherer::DEFAULT_MAX_QUERIES)
     });
+
+    // R-47: a per-run flag wins; otherwise `research.limits.*`; otherwise
+    // the built-in default.
+    let limits = cfg_research.map(|r| r.limits.clone()).unwrap_or_default();
 
     let tier = req
         .tier
@@ -453,10 +457,14 @@ pub fn build_session_config(
             // 0 = derive the effective budget from the selected depth (see
             // `SessionConfig::effective_web_budget`); an explicit
             // `--max-web-results` always wins.
-            max_web_results: req.max_web_results.unwrap_or(0),
-            fetch_concurrency: req.fetch_concurrency.unwrap_or(DEFAULT_FETCH_CONCURRENCY),
+            max_web_results: req.max_web_results.or(limits.max_web_results).unwrap_or(0),
+            fetch_concurrency: req
+                .fetch_concurrency
+                .or(limits.fetch_concurrency)
+                .unwrap_or(DEFAULT_FETCH_CONCURRENCY),
             fetch_timeout_secs: req
                 .fetch_timeout_secs
+                .or(limits.fetch_timeout_secs)
                 .unwrap_or(DEFAULT_FETCH_TIMEOUT.as_secs()),
             use_low_relevance: req.use_low_relevance,
             // Precedence: scholarly engines are excluded unless the per-run
@@ -468,31 +476,47 @@ pub fn build_session_config(
             use_pdf_web_sources: req.use_pdf,
             web_phase_timeout_secs: req
                 .web_phase_timeout_secs
+                .or(limits.web_phase_timeout_secs)
                 .or(Some(DEFAULT_WEB_PHASE_TIMEOUT_SECS)),
-            max_search_calls: req.max_search_calls,
+            max_search_calls: req.max_search_calls.or(limits.max_search_calls),
             max_queries,
             max_age: req.max_age,
         },
         local: LocalConfig {
-            max_local_sources: req.max_local_sources.unwrap_or(DEFAULT_MAX_LOCAL_SOURCES),
+            max_local_sources: req
+                .max_local_sources
+                .or(limits.max_local_sources)
+                .unwrap_or(DEFAULT_MAX_LOCAL_SOURCES),
             disable_local: !req.use_local,
             disable_specs: !req.use_specs,
-            local_concurrency: req.local_concurrency.unwrap_or(DEFAULT_LOCAL_CONCURRENCY),
-            local_phase_timeout_secs: req.local_phase_timeout_secs,
+            local_concurrency: req
+                .local_concurrency
+                .or(limits.local_concurrency)
+                .unwrap_or(DEFAULT_LOCAL_CONCURRENCY),
+            local_phase_timeout_secs: req
+                .local_phase_timeout_secs
+                .or(limits.local_phase_timeout_secs),
         },
         analysis: AnalysisConfig {
             depth: req.depth.as_deref().and_then(Depth::parse),
             iterations: req.iterations,
-            max_synthesis_sources: req.max_synthesis_sources,
+            max_synthesis_sources: req.max_synthesis_sources.or(limits.max_synthesis_sources),
             max_concepts,
             max_findings,
-            summarization_model: req.summarization_model.clone(),
+            summarization_model: req
+                .summarization_model
+                .clone()
+                .or_else(|| cfg_research.and_then(|r| r.models.summarization_model.clone())),
             contradiction: None,
         },
         resilience: ResilienceConfig {
-            search_max_retries: req.search_max_retries.unwrap_or(DEFAULT_SEARCH_MAX_RETRIES),
+            search_max_retries: req
+                .search_max_retries
+                .or(limits.search_max_retries)
+                .unwrap_or(DEFAULT_SEARCH_MAX_RETRIES),
             search_retry_base_delay_ms: req
                 .search_retry_base_delay_ms
+                .or(limits.search_retry_base_delay_ms)
                 .unwrap_or(DEFAULT_SEARCH_RETRY_BASE_DELAY_MS),
             // Precedence: explicit `--oa-enable` / `--no-oa` wins; otherwise
             // the configured `research.open_access_recovery`; otherwise off.
@@ -518,7 +542,10 @@ pub fn build_session_config(
                     .unwrap_or(crate::supervisor::DEFAULT_MAX_CONCURRENT_RESEARCH_UNITS)
             }),
         },
-        clarify: req.clarify.unwrap_or(false),
+        clarify: req
+            .clarify
+            .or_else(|| cfg_research.and_then(|r| r.clarify))
+            .unwrap_or(false),
         brief: req.brief.clone(),
         invocation: req.invocation.clone(),
         // A per-run `--*-model` flag wins over the configured

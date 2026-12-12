@@ -633,3 +633,39 @@ fn research_create_accepts_both_spellings_of_renamed_flags() {
         }
     }
 }
+
+/// R-47: `-h` shows the flags most runs need and leaves the tuning knobs to
+/// `--help`, which still lists every flag.
+#[test]
+fn research_create_short_help_hides_tuning_flags() {
+    let mut command = <TestCli as clap::CommandFactory>::command();
+    let create = command
+        .find_subcommand_mut("create")
+        .expect("create subcommand exists");
+    let short = create.render_help().to_string();
+    let long = create.render_long_help().to_string();
+    for shown in [
+        "--from-url",
+        "--depth",
+        "--format",
+        "--brief",
+        "--age",
+        "--clarify",
+    ] {
+        assert!(short.contains(shown), "{shown} missing from -h:\n{short}");
+    }
+    for tuning in [
+        "--fetch-concurrency",
+        "--search-retry-base-delay-ms",
+        "--max-synthesis-sources",
+        "--research-model",
+    ] {
+        assert!(!short.contains(tuning), "{tuning} is in -h:\n{short}");
+        assert!(long.contains(tuning), "{tuning} missing from --help");
+    }
+    let flags = short
+        .lines()
+        .filter(|l| l.trim_start().starts_with("--"))
+        .count();
+    assert!(flags <= 16, "-h lists {flags} flags:\n{short}");
+}

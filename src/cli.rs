@@ -129,6 +129,12 @@ pub async fn run_orchestration_example() -> anyhow::Result<()> {
 #[allow(clippy::large_enum_variant)]
 pub enum ResearchCommands {
     /// Run a gathering session and create a research item.
+    #[command(
+        after_help = "Tuning flags (models, concurrency, timeouts, retries, source and \
+                      output caps) are listed by --help. Set them once under `research` \
+                      in codemason.json (`research.limits`, `research.models`); a flag \
+                      overrides the setting for one run."
+    )]
     Create {
         /// Research name (URL-safe identifier)
         #[arg(value_name = "NAME")]
@@ -164,7 +170,7 @@ pub enum ResearchCommands {
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
         /// Maximum parallel researcher agents in supervisor/competitive modes
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_concurrent_research_units: Option<usize>,
         /// Number of gathering iterations
         #[arg(long)]
@@ -180,7 +186,7 @@ pub enum ResearchCommands {
         #[arg(long)]
         format: Option<String>,
         /// Optional extra sources directory (FR-019)
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         sources_dir: Option<String>,
         /// Optional template name (FR-020)
         #[arg(long)]
@@ -188,16 +194,21 @@ pub enum ResearchCommands {
         /// Override the maximum number of candidate pages fetched in
         /// parallel during the web-gathering phase (default 10). The old
         /// spelling `--fetch-concurrently` still parses.
-        #[arg(long, value_name = "N", alias = "fetch-concurrently")]
+        #[arg(
+            long,
+            value_name = "N",
+            alias = "fetch-concurrently",
+            hide_short_help = true
+        )]
         fetch_concurrency: Option<usize>,
         /// Include the local-file scanning phase
         #[arg(long)]
         use_local: bool,
         /// Include the prior-spec cross-reference phase
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         use_specs: bool,
         /// Keep low-relevance web sources instead of filtering them out.
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         use_low_relevance: bool,
         /// Re-enable scholarly search engines (e.g. OpenAlex) during web
         /// gathering. Scholarly engines are excluded by default; `--papers`
@@ -206,65 +217,70 @@ pub enum ResearchCommands {
         papers: bool,
         /// Allow PDF documents from web search or --from-urls to be captured
         /// as sources. By default PDF web sources are skipped.
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         use_pdf: bool,
         /// Force open-access recovery on for this run. Overrides
         /// `research.open_access_recovery` in codemason.json.
-        #[arg(long, overrides_with = "no_oa")]
+        #[arg(long, overrides_with = "no_oa", hide_short_help = true)]
         oa_enable: bool,
         /// Force open-access recovery off for this run, overriding
         /// `research.open_access_recovery` in codemason.json.
-        #[arg(long, overrides_with = "oa_enable")]
+        #[arg(long, overrides_with = "oa_enable", hide_short_help = true)]
         no_oa: bool,
         /// Override the maximum number of local scoring/spec-scan tasks that run
         /// in parallel during the local-gathering phase (default 8).
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         local_concurrently: Option<usize>,
         /// Override the per-page fetch timeout in seconds (default 30).
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         fetch_timeout_secs: Option<u64>,
         /// Optional wall-clock timeout for the entire web-gathering phase in
         /// seconds (Milestone H-001). When set, the phase is aborted if it
         /// exceeds this duration and a diagnostic is emitted. `--web-time` is
         /// the preferred short alias.
-        #[arg(long, value_name = "N", visible_alias = "web-time")]
+        #[arg(
+            long,
+            value_name = "N",
+            visible_alias = "web-time",
+            hide_short_help = true
+        )]
         web_phase_timeout_secs: Option<u64>,
         /// Optional wall-clock timeout for the entire local-gathering phase in
         /// seconds (Milestone H-001).
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         local_phase_timeout_secs: Option<u64>,
         /// Maximum retry attempts for a failed sub-query search (Milestone H-002).
         /// Defaults to 2. `0` disables retries.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         search_max_retries: Option<u32>,
         /// Base delay in milliseconds for the first search-retry backoff
         /// (Milestone H-002). Defaults to 200 ms.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         search_retry_base_delay_ms: Option<u64>,
         /// Hard cap on the total number of web-search calls the run may issue,
         /// shared across all supervisor/competitive researchers and retries.
         /// When the cap is reached the run proceeds with the sources gathered
         /// so far instead of failing. Omit for no cap.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_search_calls: Option<usize>,
         /// Maximum number of search queries generated by the topic
         /// decomposition process (default 20, or `research.max_queries` from
         /// codemason.json). `0` means unbounded.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_queries: Option<usize>,
         /// Maximum number of concepts rendered in the research report
         /// (default 5, or `research.max_concepts` from codemason.json). `0` means
         /// unbounded.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_concepts: Option<usize>,
         /// Maximum number of findings rendered in the research report
         /// (default 20, or `research.max_findings` from codemason.json). `0`
         /// means unbounded.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_findings: Option<usize>,
         /// Deprecated no-op: clarification is off by default. Use --clarify
         /// to ask a single clarifying question for ambiguous topics.
-        #[arg(long, overrides_with = "clarify")]
+        #[arg(long, overrides_with = "clarify", hide_short_help = true)]
         no_clarify: bool,
         /// Ask a single clarifying question before web searches when the
         /// topic is ambiguous. Defaults to disabled; --clarify enables it.
@@ -272,25 +288,25 @@ pub enum ResearchCommands {
         #[arg(long, overrides_with = "no_clarify")]
         clarify: bool,
         /// Model for summarising fetched pages (default: the active model).
-        #[arg(long, value_name = "MODEL")]
+        #[arg(long, value_name = "MODEL", hide_short_help = true)]
         summarization_model: Option<String>,
         /// Model for the research (gathering) agents.
-        #[arg(long, value_name = "MODEL")]
+        #[arg(long, value_name = "MODEL", hide_short_help = true)]
         research_model: Option<String>,
         /// Model for compressing findings between iterations.
-        #[arg(long, value_name = "MODEL")]
+        #[arg(long, value_name = "MODEL", hide_short_help = true)]
         compression_model: Option<String>,
         /// Model for writing the final report.
-        #[arg(long, value_name = "MODEL")]
+        #[arg(long, value_name = "MODEL", hide_short_help = true)]
         final_report_model: Option<String>,
         /// Maximum web search results kept per query.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_web_results: Option<usize>,
         /// Maximum local files kept as sources.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_local_sources: Option<usize>,
         /// Maximum sources passed to the synthesis step.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         max_synthesis_sources: Option<usize>,
         /// A brief that steers the report: its audience, scope and emphasis.
         #[arg(long, value_name = "TEXT")]
@@ -303,7 +319,7 @@ pub enum ResearchCommands {
         /// `Sources Reference`) as `hxxps://host[.]tld/...` code-span text
         /// instead of clickable links, so automated URL scanners do not flag
         /// or reject the document.
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         url_cloak: bool,
         /// Reject web sources published longer ago than this span (`30d`
         /// days, `6m` months, `2y` years). When set, a web source that carries

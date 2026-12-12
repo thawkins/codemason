@@ -692,7 +692,64 @@ pub fn create_defaults(
             .max_concurrent_research_units
             .to_string(),
     );
+    // R-47: the tuning knobs set once in `research.limits`.
+    let limits = &research.limits;
+    let knobs = [
+        (
+            "--fetch-concurrency",
+            limits.fetch_concurrency.map(|v| v.to_string()),
+        ),
+        (
+            "--local-concurrently",
+            limits.local_concurrency.map(|v| v.to_string()),
+        ),
+        (
+            "--fetch-timeout-secs",
+            limits.fetch_timeout_secs.map(|v| v.to_string()),
+        ),
+        (
+            "--web-phase-timeout-secs",
+            limits.web_phase_timeout_secs.map(|v| v.to_string()),
+        ),
+        (
+            "--local-phase-timeout-secs",
+            limits.local_phase_timeout_secs.map(|v| v.to_string()),
+        ),
+        (
+            "--search-max-retries",
+            limits.search_max_retries.map(|v| v.to_string()),
+        ),
+        (
+            "--search-retry-base-delay-ms",
+            limits.search_retry_base_delay_ms.map(|v| v.to_string()),
+        ),
+        (
+            "--max-search-calls",
+            limits.max_search_calls.map(|v| v.to_string()),
+        ),
+        (
+            "--max-web-results",
+            limits.max_web_results.map(|v| v.to_string()),
+        ),
+        (
+            "--max-local-sources",
+            limits.max_local_sources.map(|v| v.to_string()),
+        ),
+        (
+            "--max-synthesis-sources",
+            limits.max_synthesis_sources.map(|v| v.to_string()),
+        ),
+    ];
+    for (flag, value) in knobs {
+        if let Some(value) = value {
+            out.insert(flag, value);
+        }
+    }
     let models = [
+        (
+            "--summarization-model",
+            &research.models.summarization_model,
+        ),
         ("--research-model", &research.models.research_model),
         ("--compression-model", &research.models.compression_model),
         ("--final-report-model", &research.models.final_report_model),
