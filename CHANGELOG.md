@@ -19,7 +19,8 @@
   relative path no longer aborts a run that can resume.
 - Fixed: `POST /research/{name}/continue` checks the recorded `from_files` and
   `sources_dir` against the project root, as `POST /research` does; a blank
-  follow-up `message` adds no follow-up.
+  follow-up `message` adds no follow-up. `PUT /research/{name}` applies the
+  same path check (a gap that predates PR 244).
 - Fixed: `POST /research/{name}/archive` and `/unarchive` refuse an item whose
   run is live (`409`), and unarchive of an item that is not archived says so.
 - Fixed: `GET /research` accepts `?all` and `?all=1`; the OpenAPI document and

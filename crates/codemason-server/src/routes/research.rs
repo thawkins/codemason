@@ -1353,6 +1353,15 @@ async fn update_research(
             .into_response();
         }
     };
+    // The recorded paths may come from the CLI or the TUI, so they get the
+    // project-root boundary `POST /research` applies.
+    if let Some(refusal) = out_of_root_refusal(
+        &run_req.from_files,
+        run_req.sources_dir.as_ref(),
+        &project_root_for(&state),
+    ) {
+        return error_response(StatusCode::BAD_REQUEST, refusal).into_response();
+    }
 
     // In-flight guard + SSE broadcast channel (shared with POST /research),
     // registered atomically to close the check-then-insert race (FUNC-016).

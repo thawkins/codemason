@@ -4779,7 +4779,8 @@ The research system is exposed via REST endpoints (all auth-protected):
   `404` when no run of that name is in progress. The run returns its item to
   the status it had and ends its stream with `done` / `cancelled`.
 - `PUT /research/{name}` — replay the item's recorded invocation as a new run
-  in the background (`202` with `Location`).
+  in the background (`202` with `Location`; `400` when a recorded
+  `from_files` / `sources_dir` path is outside the project root).
 - `POST /research/{name}/archive` / `POST /research/{name}/unarchive` — hide
   an item from the default list or return it (R-48). `200`, `404`, or `409`
   while a run of it is live (and, for unarchive, when it is not archived).

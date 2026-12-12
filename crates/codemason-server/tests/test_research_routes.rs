@@ -1127,3 +1127,32 @@ async fn test_research_unarchive_refuses_an_item_not_archived() {
     assert!(text.contains("not archived"), "{text}");
     delete_test_item(&root, &name).await;
 }
+
+/// `PUT /research/{name}` replays the recorded `sources_dir` too, so it gets
+/// the same project-root boundary as `POST /research` (pre-existing gap found
+/// in the PR 244 review).
+#[tokio::test]
+async fn test_research_update_refuses_recorded_sources_dir_outside_the_project_root() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    let outside = std::env::temp_dir();
+    create_test_item_with_invocation(
+        &root,
+        &name,
+        &format!(
+            "/research create {name} replay topic --use-local --sources-dir {}",
+            outside.display()
+        ),
+    )
+    .await;
+    let app = router(research_state("tok", &root));
+    let resp = app
+        .oneshot(auth_put("tok", &format!("/research/{name}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let text = body_string(resp).await;
+    assert!(text.contains("sources_dir"), "{text}");
+    delete_test_item(&root, &name).await;
+}
