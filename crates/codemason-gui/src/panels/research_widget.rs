@@ -67,7 +67,7 @@ use egui_commonmark::CommonMarkCache;
 
 use crate::icons::{Icon, icon_label};
 use crate::material::badge::{BadgeTone, badge};
-use crate::material::button::small_button;
+use crate::material::button::focusable_small_button;
 use crate::material::card::{CardKind, card_frame};
 use crate::material::feedback::{circular_progress_sized, error_banner, linear_progress};
 use crate::material::icon_button::{IconButtonKind, icon_button_dense};
@@ -257,7 +257,14 @@ pub fn phase_rows(progress: &ResearchProgress) -> Vec<PhaseRow> {
     // Each phase, the last status reported for it, and the index of that report
     // - the report order is what says which open phase the run is actually in.
     let mut grouped: Vec<(&'static str, StepStatus, usize)> = Vec::new();
-    for (index, step) in progress.steps.iter().enumerate() {
+    // A sub-step (the topic's decomposition) leaves its phase as it was, so
+    // the rail and the progress line stay on the web phase while it searches.
+    for (index, step) in progress
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.reports_phase_state())
+    {
         match grouped
             .iter_mut()
             .find(|(phase, _, _)| *phase == step.phase)
@@ -512,6 +519,18 @@ pub fn progress_line(progress: &ResearchProgress, now: Instant) -> String {
     parts.join(" - ")
 }
 
+/// Draw one of the card's action buttons and report whether it was pressed.
+///
+/// The button takes the keyboard focus, so a reader can reach it with `Tab`
+/// and press it with `Enter` or `Space`, and is registered with
+/// [`crate::panels::keyboard_owner`] so that `Enter` presses it instead of
+/// also sending the prompt's draft.
+fn card_button(ui: &mut egui::Ui, palette: &Palette, label: &str) -> bool {
+    let button = focusable_small_button(ui, palette, label, None);
+    crate::panels::keyboard_owner::register(ui.ctx(), button.id);
+    button.clicked()
+}
+
 /// The suffix that makes a count read as English.
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
@@ -727,14 +746,14 @@ fn next_steps(
         Outcome::Complete => {
             ui.horizontal_wrapped(|ui| {
                 if progress.deck.is_none() {
-                    if small_button(ui, palette, OPEN_REPORT_LABEL, None).clicked() {
+                    if card_button(ui, palette, OPEN_REPORT_LABEL) {
                         action = Some(CardAction::OpenReport);
                     }
-                    if small_button(ui, palette, BUILD_DECK_LABEL, None).clicked() {
+                    if card_button(ui, palette, BUILD_DECK_LABEL) {
                         action = Some(CardAction::BuildDeck);
                     }
                 }
-                if small_button(ui, palette, OPEN_FOLDER_LABEL, None).clicked() {
+                if card_button(ui, palette, OPEN_FOLDER_LABEL) {
                     action = Some(CardAction::OpenFolder);
                 }
             });
@@ -742,10 +761,10 @@ fn next_steps(
         Outcome::Failed => {
             let reason = failure_reason(progress).unwrap_or_else(|| FAILED_WORD.to_string());
             error_banner(ui, palette, &reason, |ui| {
-                if can_retry(progress) && small_button(ui, palette, RETRY_LABEL, None).clicked() {
+                if can_retry(progress) && card_button(ui, palette, RETRY_LABEL) {
                     action = Some(CardAction::Retry);
                 }
-                if small_button(ui, palette, COPY_ERROR_LABEL, None).clicked() {
+                if card_button(ui, palette, COPY_ERROR_LABEL) {
                     action = Some(CardAction::CopyError(reason.clone()));
                 }
             });

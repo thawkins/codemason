@@ -376,3 +376,62 @@ fn test_research_index_search_and_sort() {
     search_and_sort(&mut rows, "", ResearchSort::Updated, true);
     assert_eq!(names(&rows), ["alpha", "beta"], "oldest first");
 }
+
+/// PR #242 review: the List merges only the live runs started in its own
+/// project; a run in another project's session is left out, even when it
+/// shares a name with one of this project's items.
+#[test]
+fn test_research_runs_in_project_leaves_out_another_projects_runs() {
+    use codemason_app_core::research_progress::ResearchProgress;
+    let here = Scratch::new("runs-here");
+    let there = Scratch::new("runs-there");
+    let mut app: App = support::make_app();
+    app.cwd_path = there.root.clone();
+    app.begin_research_progress(ResearchProgress::new("shared", "elsewhere"));
+    app.cwd_path = here.root.clone();
+    app.begin_research_progress(ResearchProgress::new("local", "here"));
+    let names: Vec<&str> = app
+        .research_runs_in_project()
+        .map(|run| run.name.as_str())
+        .collect();
+    assert_eq!(names, ["local"]);
+}
+
+/// PR #242 review: a run that finishes while the List is open is read again
+/// from disk, so its row shows the status it wrote instead of vanishing.
+#[tokio::test]
+async fn test_research_list_reads_again_when_a_run_finishes() {
+    use codemason_app_core::research_progress::ResearchProgress;
+    let scratch = Scratch::new("rescan");
+    let mut app: App = support::make_app();
+    app.cwd_path = scratch.root.clone();
+    app.open_research_list();
+    settle(&mut app).await;
+    assert_eq!(rows_of(&app).len(), 0, "the project starts with no items");
+    app.begin_research_progress(ResearchProgress::new("fresh", "a topic"));
+    app.rescan_research_list_after_runs();
+    // The run writes its report and finishes.
+    scratch.item(
+        "fresh",
+        "RESEARCH-2025-03-01.md",
+        "Fresh",
+        "complete",
+        "2025-03-01T09:00:00Z",
+    );
+    if let Some(run) = app.research_progress.last_mut() {
+        run.done = true;
+    }
+    app.rescan_research_list_after_runs();
+    assert!(
+        app.research_list_rows().is_some(),
+        "the rows on screen stay while the new scan runs"
+    );
+    for _ in 0..600 {
+        app.poll_research_list();
+        if rows_of(&app).iter().any(|row| row.name == "fresh") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the finished run's item was not read within 3s");
+}

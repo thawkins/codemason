@@ -411,3 +411,18 @@ async fn finished_deck_runs_are_pruned_when_they_end() {
         "the oldest finished go first"
     );
 }
+
+/// PR #242 review: a deck the List found but that cannot be read any more is
+/// reported in the session's transcript rather than only logged.
+#[tokio::test]
+async fn research_open_deck_that_cannot_be_read_reports_the_error() {
+    let mut app = app_with_session("deck-read");
+    let mut bus = app.event_bus.clone().subscribe();
+    let missing = temp_dir("deck-read-missing").join("DECK-2025-01-01.md");
+    app.research_open_deck_from_menu("gone", &missing);
+    let report = report_of(&mut bus, "open").await;
+    assert!(
+        report.contains("**Error:** failed to read the deck"),
+        "the failure is reported; got: {report}"
+    );
+}

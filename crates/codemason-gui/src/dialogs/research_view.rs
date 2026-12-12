@@ -51,7 +51,7 @@ use egui_commonmark::CommonMarkCache;
 
 use crate::dialogs::output_view::lines;
 use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
-use crate::material::button::small_button;
+use crate::material::button::focusable_small_button;
 use crate::material::dialog::dialog_headline_close;
 use crate::material::list::dense_item_option;
 use crate::material::text_field::outlined_dense_field;
@@ -503,20 +503,20 @@ fn tools_rows(
             .unwrap_or_else(|| "the item's recorded command".to_string());
         material_hint(ui, palette, &format!("Update runs again: {command}"));
         ui.horizontal(|ui| {
-            if small_button(ui, palette, CONFIRM_UPDATE_LABEL, None).clicked() {
+            if focusable_small_button(ui, palette, CONFIRM_UPDATE_LABEL, None).clicked() {
                 state.confirm_update = false;
                 action = Some(ViewAction::Update);
             }
-            if small_button(ui, palette, BACK_LABEL, None).clicked() {
+            if focusable_small_button(ui, palette, BACK_LABEL, None).clicked() {
                 state.confirm_update = false;
             }
         });
     } else {
         ui.horizontal_wrapped(|ui| {
-            if small_button(ui, palette, OPEN_FOLDER_LABEL, None).clicked() {
+            if focusable_small_button(ui, palette, OPEN_FOLDER_LABEL, None).clicked() {
                 action = Some(ViewAction::OpenFolder);
             }
-            if small_button(ui, palette, COPY_PATH_LABEL, None).clicked() {
+            if focusable_small_button(ui, palette, COPY_PATH_LABEL, None).clicked() {
                 action = Some(ViewAction::CopyPath);
             }
             // A deck opened in the viewer has no item frontmatter, so the
@@ -524,17 +524,17 @@ fn tools_rows(
             if let Some(meta) = &meta {
                 match &meta.deck {
                     Some(deck) => {
-                        if small_button(ui, palette, OPEN_DECK_LABEL, None).clicked() {
+                        if focusable_small_button(ui, palette, OPEN_DECK_LABEL, None).clicked() {
                             action = Some(ViewAction::OpenDeck(deck.clone()));
                         }
                     }
                     None => {
-                        if small_button(ui, palette, BUILD_DECK_LABEL, None).clicked() {
+                        if focusable_small_button(ui, palette, BUILD_DECK_LABEL, None).clicked() {
                             action = Some(ViewAction::BuildDeck);
                         }
                     }
                 }
-                if small_button(ui, palette, UPDATE_LABEL, None).clicked() {
+                if focusable_small_button(ui, palette, UPDATE_LABEL, None).clicked() {
                     state.confirm_update = true;
                 }
             }
@@ -560,12 +560,17 @@ fn tools_rows(
                 FIND_WIDTH,
                 false,
             );
-            if std::mem::take(&mut view.find.focus) {
+            // Enter in the field goes to the next match: egui's single-line
+            // field gives up the focus on Enter, so it is taken back to let
+            // the reader keep pressing Enter.
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if std::mem::take(&mut view.find.focus) || entered {
                 field.request_focus();
             }
             let matches = find_sections(sections, &state.find_text);
-            let next = small_button(ui, palette, NEXT_MATCH_LABEL, None).clicked()
-                || std::mem::take(&mut view.find.next);
+            let next = focusable_small_button(ui, palette, NEXT_MATCH_LABEL, None).clicked()
+                || std::mem::take(&mut view.find.next)
+                || entered;
             if field.changed() {
                 state.find_at = 0;
                 state.jump = matches.first().copied();

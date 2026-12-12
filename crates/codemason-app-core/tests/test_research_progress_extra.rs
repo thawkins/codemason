@@ -489,3 +489,32 @@ fn queries_are_counted_from_the_decomposition_and_each_search() {
     );
     assert!(p.render().contains("Web queries searched: 2 of 3"));
 }
+
+/// PR #242 review: a query whose text contains `captured ` is a searched
+/// query, not a captured page.
+#[test]
+fn a_query_naming_captured_counts_as_a_query_not_a_page() {
+    let mut p = ResearchProgress::new("run", "topic");
+    feed(
+        &mut p,
+        &SessionEvent::WebQuerySearched {
+            query: "Rust captured variables".into(),
+        },
+    );
+    assert_eq!(p.queries_done, 1, "the search is counted as a query");
+    assert_eq!(p.fetched_count, 0, "no page was captured");
+}
+
+/// PR #242 review: an iterative run decomposes every sub-question, and the
+/// searched count runs across all of them, so the total does too.
+#[test]
+fn every_decomposition_adds_to_the_query_total() {
+    let mut p = ResearchProgress::new("run", "topic");
+    for batch in [
+        vec!["a".to_string(), "b".to_string()],
+        vec!["c".to_string()],
+    ] {
+        feed(&mut p, &SessionEvent::QueriesDecomposed { queries: batch });
+    }
+    assert_eq!(p.queries_total, Some(3));
+}

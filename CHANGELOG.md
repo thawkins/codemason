@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- Fixed: the research List shows only the live runs started in its own
+  project and reads its items again when one finishes; a deck that cannot
+  be read reports why; the run card stays on the web phase after the topic
+  is decomposed, counts a query mentioning "captured" as a query, adds up
+  the query total across an iterative run's sub-questions, and names the
+  query whose search finished; the card's and the report viewer's actions
+  can be reached and pressed from the keyboard, and Enter in the viewer's
+  find field goes to the next match.
+
 - Fixed: `/research continue` no longer fails with "not found" on items
   created by a run (they have no `state.json`).
 - Fixed: research config keys `research.models.*` and

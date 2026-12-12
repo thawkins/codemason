@@ -1478,3 +1478,48 @@ fn test_research_view_outline_and_find_scroll_the_body() {
         "find scrolled to the match"
     );
 }
+
+/// PR #242 review: Enter in the find field goes to the next match and leaves
+/// the field focused, so a reader can keep pressing it.
+#[test]
+fn test_research_view_enter_in_find_goes_to_the_next_match() {
+    use codemason_gui::dialogs::research_view::FIND_LABEL;
+    let scratch = Scratch::new("view-find-enter");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "find-enter-run");
+    harness.key_press_modifiers(
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+        egui::Key::F,
+    );
+    harness.run_steps(2);
+    // "part 2" is in sections 2 and 20 to 29.
+    harness.get_by_label(FIND_LABEL).type_text("part 2");
+    harness.run_steps(3);
+    harness.get_by_label("1 of 11 sections");
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    harness.get_by_label("2 of 11 sections");
+    assert!(
+        harness.get_by_label(FIND_LABEL).is_focused(),
+        "the field keeps the keyboard"
+    );
+}
+
+/// PR #242 review: the viewer's actions take the keyboard focus, and Enter on
+/// the focused one presses it.
+#[test]
+fn test_research_view_actions_are_reachable_from_the_keyboard() {
+    use codemason_gui::dialogs::research_view::{CONFIRM_UPDATE_LABEL, UPDATE_LABEL};
+    let scratch = Scratch::new("view-keyboard");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "keyboard-run");
+    harness.get_by_label(UPDATE_LABEL).focus();
+    harness.run();
+    assert!(
+        harness.get_by_label(UPDATE_LABEL).is_focused(),
+        "Update is in the Tab ring"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(2);
+    harness.get_by_label(CONFIRM_UPDATE_LABEL);
+}

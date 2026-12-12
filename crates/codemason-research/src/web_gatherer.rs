@@ -2145,10 +2145,14 @@ impl WebGatherer {
         } else {
             Arc::from(&[][..])
         };
+        // Each future carries its query's index: `buffer_unordered` yields in
+        // completion order, so an index taken after it would name the wrong
+        // query whenever a later search finishes first.
         let search_futures: Vec<_> = queries
             .iter()
-            .map(|q| {
-                search_sub_query(SubQuerySearch {
+            .enumerate()
+            .map(|(idx, q)| {
+                let search = search_sub_query(SubQuerySearch {
                     query: q.clone(),
                     tool: search_tool.clone(),
                     budget: search_budget.clone(),
@@ -2163,12 +2167,12 @@ impl WebGatherer {
                     per_query_allowance,
                     max_retries,
                     base_delay_ms,
-                })
+                });
+                async move { (idx, search.await) }
             })
             .collect();
-        let mut results = futures::stream::iter(search_futures)
-            .buffer_unordered(SEARCH_FANOUT_CONCURRENCY)
-            .enumerate();
+        let mut results =
+            futures::stream::iter(search_futures).buffer_unordered(SEARCH_FANOUT_CONCURRENCY);
 
         // PERF-077: the sub-query text is shared by every hit under it via
         // `Arc<str>` so each hit stores a refcount bump rather than its own

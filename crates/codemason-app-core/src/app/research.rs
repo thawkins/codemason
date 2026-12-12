@@ -1418,6 +1418,43 @@ impl App {
         // Cleared first: the dialog shows its loading state until the scan
         // lands, never the previous project's rows.
         self.research_list_rows = None;
+        self.scan_research_list();
+    }
+
+    /// The live research runs started in this project, for the List to merge
+    /// into the rows it read from disk.
+    ///
+    /// # Returns
+    ///
+    /// Every running tracker whose research root is this project's; a run
+    /// in another project's session is left out even when it shares a name.
+    pub fn research_runs_in_project(
+        &self,
+    ) -> impl Iterator<Item = &crate::research_progress::ResearchProgress> {
+        let root = self.cwd_path.join("research");
+        self.research_progress
+            .iter()
+            .filter(move |run| run.is_running() && run.research_root.as_deref() == Some(&root))
+    }
+
+    /// Read the List's rows again when one of this project's runs has finished
+    /// since the last pass, keeping the rows shown until the new scan lands.
+    ///
+    /// Without it a run finishing while the dialog stays open loses its
+    /// running row and is not shown with the status it wrote until the dialog
+    /// is opened again.
+    pub fn rescan_research_list_after_runs(&mut self) {
+        let live = self.research_runs_in_project().count();
+        let finished = live < self.research_list_live;
+        self.research_list_live = live;
+        if finished && self.research_list_rows.is_some() {
+            self.scan_research_list();
+        }
+    }
+
+    /// Start reading this project's research items on the blocking pool, for
+    /// [`Self::poll_research_list`] to apply.
+    fn scan_research_list(&self) {
         let root = self.cwd_path.join("research");
         let scanned = root.clone();
         let slot = Arc::clone(&self.research_list_scan);
@@ -1567,8 +1604,9 @@ impl App {
     /// Open the deck at `path`, item `name`'s newest `DECK-*.md`, in the
     /// markdown viewer, as `/research open` opens a report (R-32).
     ///
-    /// The file is read off the UI thread; a read that fails is reported in
-    /// the status line.
+    /// The file is read off the UI thread; a read that fails (the deck was
+    /// removed or became unreadable after the List found it) is reported in
+    /// the session's transcript, as a report that cannot be opened is.
     ///
     /// # Arguments
     ///
@@ -1579,19 +1617,17 @@ impl App {
         let name = name.to_string();
         let path = path.to_path_buf();
         self.status = format!("research: opening the deck of '{name}'...");
-        tokio::spawn(async move {
-            match tokio::fs::read_to_string(&path).await {
-                Ok(markdown) => event_bus.publish(Event::OpenResearchView {
-                    name,
-                    path,
-                    markdown,
-                }),
-                Err(error) => tracing::warn!(
-                    path = %path.display(),
-                    %error,
-                    "research: the deck could not be read"
-                ),
-            }
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        self.spawn_research_query(&session_id, "open", async move {
+            let markdown = tokio::fs::read_to_string(&path)
+                .await
+                .map_err(|error| format!("failed to read the deck {}: {error}", path.display()))?;
+            event_bus.publish(Event::OpenResearchView {
+                name,
+                path,
+                markdown,
+            });
+            Ok(None)
         });
     }
 

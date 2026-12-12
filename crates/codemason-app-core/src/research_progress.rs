@@ -68,6 +68,26 @@ pub struct ResearchStep {
     pub status: StepStatus,
 }
 
+/// The detail prefix of the web phase's decomposition line, which lists the
+/// queries the topic was split into.
+const DECOMPOSED_PREFIX: &str = "decomposed into ";
+
+impl ResearchStep {
+    /// Whether this step reports its phase's state.
+    ///
+    /// The topic's decomposition is logged under the web phase as a finished
+    /// step, but it is a sub-step: the searches start after it, so it leaves
+    /// the phase running. A rail reading the phase's state skips it.
+    ///
+    /// # Returns
+    ///
+    /// `false` for the decomposition line, `true` for every other step.
+    #[must_use]
+    pub fn reports_phase_state(&self) -> bool {
+        !(self.phase == SessionPhase::Web.as_str() && self.detail.starts_with(DECOMPOSED_PREFIX))
+    }
+}
+
 /// Accumulated progress for a single `/research create` run.
 #[derive(Debug, Clone)]
 pub struct ResearchProgress {
@@ -176,6 +196,10 @@ pub struct ResearchProgress {
     ///
     /// [`App::research_progress`]: crate::app::App#structfield.research_progress
     pub session_id: Option<String>,
+    /// The `research/` directory of the project the run was started in, so
+    /// a project's Research List merges only its own live runs: the tracker
+    /// list spans every session, and two projects can share an item name.
+    pub research_root: Option<std::path::PathBuf>,
 }
 
 impl ResearchProgress {
@@ -211,6 +235,7 @@ impl ResearchProgress {
             deck: None,
             completes_at_finalize: false,
             session_id: None,
+            research_root: None,
         }
     }
 
@@ -289,7 +314,19 @@ impl ResearchProgress {
         }
 
         // Accumulate per-URL web results as counts rather than log lines.
-        if phase == SessionPhase::Web && status == StepStatus::Done && detail.contains("captured ")
+        // A searched query is matched first: its text can contain `captured `
+        // (`Rust captured variables`), and a capture's detail can carry a
+        // language tag before the word (`[EN] captured ...`), so only the
+        // query's own prefix tells the two apart.
+        if phase == SessionPhase::Web
+            && status == StepStatus::Done
+            && detail.starts_with("searched ")
+        {
+            self.queries_done += 1;
+            return;
+        } else if phase == SessionPhase::Web
+            && status == StepStatus::Done
+            && detail.contains("captured ")
         {
             self.fetched_count += 1;
             return;
@@ -301,12 +338,6 @@ impl ResearchProgress {
             return;
         } else if phase == SessionPhase::Web && status == StepStatus::Excluded {
             self.excluded_live += 1;
-            return;
-        } else if phase == SessionPhase::Web
-            && status == StepStatus::Done
-            && detail.starts_with("searched ")
-        {
-            self.queries_done += 1;
             return;
         } else if phase == SessionPhase::Local
             && status == StepStatus::Done
@@ -327,11 +358,14 @@ impl ResearchProgress {
         if phase == SessionPhase::Web
             && status == StepStatus::Done
             && let Some(count) = detail
-                .strip_prefix("decomposed into ")
+                .strip_prefix(DECOMPOSED_PREFIX)
                 .and_then(|rest| rest.split(' ').next())
                 .and_then(|n| n.parse::<usize>().ok())
         {
-            self.queries_total = Some(count);
+            // An iterative run decomposes every sub-question and
+            // `queries_done` counts across all of them, so the total adds up
+            // the same way rather than naming only the latest batch.
+            self.queries_total = Some(self.queries_total.unwrap_or(0) + count);
         }
 
         // Render a distinct single-shot deadline notice when the web phase
@@ -381,7 +415,10 @@ impl ResearchProgress {
         // If the last step is the same phase and now we're marking it done
         // or skipped, update it in place rather than appending a duplicate
         // line.
+        // The decomposition is a sub-step (see `ResearchStep::reports_phase_state`),
+        // so it is a line of its own and the phase's `Started` line stays.
         if matches!(status, StepStatus::Done | StepStatus::Skipped)
+            && !detail.starts_with(DECOMPOSED_PREFIX)
             && let Some(last) = self.steps.last_mut()
             && last.phase == phase.as_str()
             && last.status == StepStatus::Started

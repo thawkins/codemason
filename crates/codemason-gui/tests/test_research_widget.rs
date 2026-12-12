@@ -574,3 +574,36 @@ fn test_research_widget_failed_deck_uses_the_error_banner() {
     let (harness, _) = card_harness(progress);
     harness.get_by_role_and_label(Role::Alert, "no dated reports to compare");
 }
+
+/// PR #242 review: the topic's decomposition is a step of the web phase, not
+/// its end, so the progress line stays on the web phase while it searches.
+#[test]
+fn test_research_widget_decomposition_keeps_the_web_phase_current() {
+    let mut progress = searching();
+    progress.apply(
+        SessionPhase::Web,
+        StepStatus::Done,
+        "decomposed into 2 queries:\n  - a\n  - b",
+    );
+    let start = progress.started_at;
+    assert_eq!(
+        progress_line(&progress, start),
+        "phase 2/7 - 0/2 queries - 0s"
+    );
+}
+
+/// PR #242 review: a card's next steps take the keyboard focus, and Enter on
+/// the focused one presses it.
+#[test]
+fn test_research_widget_card_actions_are_reachable_from_the_keyboard() {
+    let (mut harness, seen) = card_harness(finished());
+    harness.get_by_label(BUILD_DECK_LABEL).focus();
+    harness.run();
+    assert!(
+        harness.get_by_label(BUILD_DECK_LABEL).is_focused(),
+        "Build deck is in the Tab ring"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*seen.lock().expect("slot"), Some(CardAction::BuildDeck));
+}

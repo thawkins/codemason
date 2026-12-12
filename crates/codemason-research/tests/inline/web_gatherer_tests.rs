@@ -3984,3 +3984,51 @@ async fn gather_keeps_full_body_when_summary_times_out() {
         "the page keeps its full body when the summary times out"
     );
 }
+
+/// PR #242 review: `QuerySearched` names the query whose search finished, not
+/// the query at the position it finished in. The first sub-query's search is
+/// the slowest here, so it finishes last and must be reported last.
+#[tokio::test]
+async fn query_searched_names_the_query_that_finished() {
+    struct SlowFirstSearch;
+    #[async_trait]
+    impl WebSearchTool for SlowFirstSearch {
+        async fn search(
+            &self,
+            query: &str,
+            _max_results: usize,
+        ) -> anyhow::Result<Vec<WebSearchHit>> {
+            if query == "Rust async" {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            Ok(Vec::new())
+        }
+    }
+    #[derive(Default)]
+    struct Searched(Mutex<Vec<String>>);
+    impl GatherObserver for Searched {
+        fn on_event(&self, event: GatherEvent) {
+            if let GatherEvent::QuerySearched { query } = event {
+                self.0.lock().unwrap().push(query);
+            }
+        }
+    }
+    let gatherer = WebGatherer::new(Arc::new(SlowFirstSearch), Arc::new(FakeFetch::default()))
+        .with_decomposer(Arc::new(HeuristicQueryDecomposer::new()));
+    let observer = Searched::default();
+    let result = gatherer
+        .gather_with_observer("Rust async and Tokio runtime", 5, Some(&observer))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.queries.first().map(String::as_str),
+        Some("Rust async")
+    );
+    let searched = observer.0.lock().unwrap();
+    assert_eq!(searched.len(), result.queries.len(), "one per query");
+    assert_eq!(
+        searched.last().map(String::as_str),
+        Some("Rust async"),
+        "the slow first query finishes last; got {searched:?}"
+    );
+}

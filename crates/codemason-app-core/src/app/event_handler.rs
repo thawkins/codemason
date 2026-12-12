@@ -3961,6 +3961,7 @@ impl App {
     /// message's own log to draw.
     fn own_research_progress(&self, progress: &mut crate::research_progress::ResearchProgress) {
         progress.session_id = self.session.session_id.clone();
+        progress.research_root = Some(self.cwd_path.join("research"));
     }
 
     /// Refresh the run's message unless the update only moved a counter and

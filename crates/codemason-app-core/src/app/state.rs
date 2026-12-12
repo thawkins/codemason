@@ -4508,6 +4508,10 @@ pub struct App {
     /// [`App::poll_research_list`] to apply.
     pub research_list_scan:
         Arc<std::sync::Mutex<Option<crate::app::research_menu::ResearchListScan>>>,
+    /// How many of this project's runs were live at the last housekeeping
+    /// pass: when the count drops, a run has finished and the List's rows are
+    /// read again so its row shows the status it wrote to disk.
+    pub research_list_live: usize,
     /// Active benchmark task ID.
     pub active_bench_task_id: Option<String>,
     /// Human-readable summary for the active benchmark task.

@@ -333,9 +333,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                 return;
             };
             let live = app
-                .research_progress
-                .iter()
-                .filter(|run| run.is_running())
+                .research_runs_in_project()
                 .map(|run| (run.name.as_str(), run.topic.as_str()));
             let mut rows = with_live_runs(rows, live);
             let show_archived = ctx.data(|d| d.get_temp::<bool>(archived_id()).unwrap_or(false));

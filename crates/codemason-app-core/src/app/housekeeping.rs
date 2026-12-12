@@ -95,6 +95,7 @@ impl App {
             // the dialog fills without the frame that opened it waiting on the
             // whole collection.
             self.poll_research_list();
+            self.rescan_research_list_after_runs();
 
             // Write research progress the refresh throttle held back (R-24).
             self.flush_research_progress();
