@@ -820,12 +820,13 @@ As of v1.0.100, `/research create` caps the web-gathering phase at 180 seconds
 by default. Use `--web-time N` (or `--web-phase-timeout-secs N`) to change the
 deadline; set `--web-time 0` to disable it.
 
-When the deadline elapses, the run ingests everything gathered so far and
-continues to analysis/synthesis with the partial source set. The deadline
-bounds the *search stage* only: no new search is started after the deadline.
-The fetch stage is never gated on or cancelled by the deadline — every
-candidate found by a truncated search stage is fetched to completion, and each
-fetch is individually capped by `--fetch-timeout-secs` (default 30 s).
+The deadline is a hard limit on the run's whole web phase. It starts when the
+run's first web pass starts and is shared by every web pass of the run: the
+main gather, every `--iterations`/`--depth deep` round, every supervisor or
+competitive researcher, and gap-fill. When it elapses, no new search or fetch
+starts, fetches still in flight are dropped, and the run continues to
+analysis/synthesis with the sources captured so far. Each fetch is also
+capped on its own by `--fetch-timeout-secs` (default 30 s).
 
 The GUI status bar shows a live `web:M:SS` countdown while the web phase is
 active, and a single quantified notice is added to the research progress message
@@ -1066,7 +1067,7 @@ These flags control the performance and resilience of the gathering phases.
 | `--fetch-concurrently N` | 10 | Number of candidate pages fetched in parallel during web gathering. `0` is clamped to `1`. |
 | `--local-concurrently N` | 8 | Parallel local-file scoring tasks. `0` is clamped to `1`. |
 | `--fetch-timeout-secs N` | 30 | Per-page fetch timeout. Pages exceeding this are treated as fetch failures. |
-| `--web-time N` | 180 | Wall-clock timeout for the web *search stage* (alias of `--web-phase-timeout-secs`). When the deadline passes, everything gathered so far is ingested and the run continues to analysis/synthesis with the partial source set. `0` disables the deadline. No new search is started after the deadline; fetches are never gated on or cancelled by it — each fetch is individually capped by `--fetch-timeout-secs`. |
+| `--web-time N` | 180 | Hard wall-clock limit on the run's whole web phase (alias of `--web-phase-timeout-secs`), shared by every web pass, iteration and researcher. When it passes, no new search or fetch starts, fetches in flight are dropped, and the run continues to analysis/synthesis with the sources captured so far. `0` disables the deadline. |
 | `--local-phase-timeout-secs N` | none | Wall-clock timeout for the entire local phase. Aborts if exceeded. |
 | `--search-max-retries N` | 2 | Retries per failed sub-query. `0` disables retries. |
 | `--search-retry-base-delay-ms N` | 200 | First retry delay in ms, doubled each retry (200, 400, 800...). |
@@ -1804,9 +1805,8 @@ Web search engine keys are top-level in `codemason.json`:
   default the web phase is capped at 180 seconds, after which everything
   gathered so far is ingested and the run continues to analysis/synthesis.
   Set `--web-time 0` to remove the cap on slow networks. Once the deadline
-  elapses, no new search is started; every candidate found is still fetched
-  to completion (each capped by `--fetch-timeout-secs`, default 30 s), so
-  the phase always returns.
+  elapses, no new search or fetch starts and fetches in flight are dropped,
+  so the web phase ends on time.
 - **Re-run with the same name** to leverage the source vault — if enough
   sources are already cached, web search is skipped and the run is nearly
   instant.
@@ -1826,7 +1826,7 @@ Web search engine keys are top-level in `codemason.json`:
 | `0 sources` or very few | Search backends blocked / rate-limited | Run `/websearch test`; wait or add an API-backed engine |
 | `LLM synthesis failed — using mechanical fallback` | No API key, model down, or output malformed | Check provider setup; the report still contains deterministic summaries |
 | `CITATION_VERIFICATION_FAILED` | A citation marker `[#N]` points to a missing source | Run again with `--tier full`; the gate blocks shipment |
-| `web phase deadline reached` | The 180-second web phase deadline passed (slow network or many candidate pages) | The run continues with the sources gathered so far; raise `--web-time N` or lower `--fetch-concurrently` for fuller coverage. The deadline stops new searches from being started (search stage only); fetches already queued always finish, each capped by `--fetch-timeout-secs`. |
+| `web phase deadline reached` | The 180-second web phase deadline passed (slow network or many candidate pages) | The run continues with the sources gathered so far; raise `--web-time N` for fuller coverage. The deadline is a hard limit: no search or fetch starts after it, and fetches in flight are dropped. |
 | `local phase timed out` | Large project with many files | Raise `--local-phase-timeout-secs` or lower `--local-concurrently` |
 | Name rejected | Invalid research name | Use 3–64 lowercase ASCII letters/digits/hyphens starting with a letter |
 | `research/<name>` already exists | Duplicate create | Use `/research open <name>` or pick a new name |

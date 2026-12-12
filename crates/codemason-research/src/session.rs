@@ -58,10 +58,8 @@ struct GatherEventForwarder {
 /// holds, where `capped` URLs were dropped by the fetch budget; the reason
 /// columns always sum back to `excluded`. The `fetch` reason column is
 /// additionally broken down by fine-grained fetch-failure cause so the cause of
-/// each network-stage drop is visible. `cancelled` is structurally 0 - the
-/// fetch stage is not deadline-bounded and never cancels fetches on the phase
-/// deadline; it is rendered only if a future truncation site ever makes it
-/// non-zero.
+/// each network-stage drop is visible. `cancelled` counts candidates the
+/// phase deadline left unfetched or dropped in flight.
 fn format_width_sweep_detail(
     query_count: usize,
     engines: &[String],
@@ -1963,7 +1961,10 @@ impl ResearchSession {
             // Only the competitive comparison table reads the researcher
             // summaries; elsewhere the final synthesis re-reads the sources.
             .with_llm_compression(config.engine.mode == ResearchMode::Competitive)
-            .with_vault(vault);
+            .with_vault(vault)
+            // The researchers are the run's web phase: one deadline, fixed as
+            // they start, bounds all of them (`--web-time`).
+            .with_web_deadline(web_phase_deadline(config));
         let node: Arc<dyn crate::supervisor::ResearcherNode> = Arc::new(node);
 
         let concurrency = supervisor_cfg.max_concurrent_research_units.max(1);
@@ -2317,6 +2318,45 @@ struct RunState {
     pdf_count: usize,
     /// YouTube sources counted by the gather phase.
     youtube_count: usize,
+    /// The run's web deadline (`--web-time`), fixed when its first web pass
+    /// starts and shared by every later one; `None` until then, or when the
+    /// deadline is disabled.
+    web_deadline: Option<Instant>,
+}
+
+impl RunState {
+    /// The run's web deadline: fixed by the first call, which starts the
+    /// run's web time, and returned unchanged by every later call, so each
+    /// web pass of the run (the main gather, iterative rounds, gap-fill)
+    /// stops at the same instant.
+    ///
+    /// # Arguments
+    /// * `config` - supplies `web.web_phase_timeout_secs`.
+    ///
+    /// # Returns
+    /// The deadline, or `None` when `--web-time` is 0.
+    fn web_deadline(&mut self, config: &SessionConfig) -> Option<Instant> {
+        if self.web_deadline.is_none() {
+            self.web_deadline = web_phase_deadline(config);
+        }
+        self.web_deadline
+    }
+}
+
+/// A web deadline `web.web_phase_timeout_secs` from now, or `None` when the
+/// timeout is 0 (disabled).
+///
+/// # Arguments
+/// * `config` - the run configuration.
+///
+/// # Returns
+/// The instant the run's web phase must end by.
+fn web_phase_deadline(config: &SessionConfig) -> Option<Instant> {
+    config
+        .web
+        .web_phase_timeout_secs
+        .filter(|secs| *secs > 0)
+        .map(|secs| Instant::now() + std::time::Duration::from_secs(secs))
 }
 
 /// Forwards session events until its run is cancelled, then drops them
@@ -2714,6 +2754,7 @@ impl ResearchSession {
             excluded_count: 0,
             pdf_count: 0,
             youtube_count: 0,
+            web_deadline: None,
         }
     }
 
@@ -2925,8 +2966,11 @@ impl ResearchSession {
         // Decompose is the first step for every tier except dissertation.
         router.run_step_if(RunStep::Decompose, router_observer, || {});
 
+        // One deadline for the run's whole web phase, starting now.
+        let web_deadline = state.web_deadline(config);
         if use_iterative && engine_cfg.max_iterations > 1 {
-            self.gather_iterative(config, observer, state).await;
+            self.gather_iterative(config, observer, state, web_deadline)
+                .await;
         } else {
             // -- Overlapped gather step (Milestone D-001) -----------------
             //
@@ -2935,8 +2979,15 @@ impl ResearchSession {
             // phases still emit their own diagnostic events so the UI shows
             // progress separately. The combined result is the union of web,
             // local, and spec sources.
-            self.gather_overlapped(project_root, config, allow_pdf_web_sources, observer, state)
-                .await;
+            self.gather_overlapped(
+                project_root,
+                config,
+                allow_pdf_web_sources,
+                observer,
+                state,
+                web_deadline,
+            )
+            .await;
         }
         tracing::info!(
             phase = "gather",
@@ -2967,17 +3018,19 @@ impl ResearchSession {
     /// * `config` - the run configuration.
     /// * `observer` - receives the web phase and any `WebSearchFailed` event.
     /// * `state` - iterative sources, queries and exclusions are added here.
+    /// * `web_deadline` - the run's web deadline, shared by every iteration.
     async fn gather_iterative(
         &self,
         config: &SessionConfig,
         observer: &Arc<dyn SessionObserver>,
         state: &mut RunState,
+        web_deadline: Option<Instant>,
     ) {
         observer.on_event(SessionEvent::Phase {
             phase: SessionPhase::Web,
         });
         match self
-            .run_iterative_pass(&state.topic, config, observer.clone())
+            .run_iterative_pass(&state.topic, config, observer.clone(), web_deadline)
             .instrument(tracing::info_span!("research_phase", phase = "web"))
             .await
         {
@@ -3010,6 +3063,7 @@ impl ResearchSession {
     /// * `allow_pdf_web_sources` - whether PDF web sources are gathered.
     /// * `observer` - receives the local/spec capture events.
     /// * `state` - web and local sources, queries and counters are added here.
+    /// * `web_deadline` - the run's web deadline.
     async fn gather_overlapped(
         &self,
         project_root: &Path,
@@ -3017,6 +3071,7 @@ impl ResearchSession {
         allow_pdf_web_sources: bool,
         observer: &Arc<dyn SessionObserver>,
         state: &mut RunState,
+        web_deadline: Option<Instant>,
     ) {
         let (web_r, local_r) = self
             .overlapped_gather(
@@ -3025,6 +3080,7 @@ impl ResearchSession {
                 config,
                 allow_pdf_web_sources,
                 observer,
+                web_deadline,
             )
             .await;
         if let Ok(result) = web_r {
@@ -3339,10 +3395,14 @@ impl ResearchSession {
                     // lookup); the gap queries themselves are searched as
                     // they are, with no decomposer call (R-12b).
                     let combined_query = gap_queries.join(" | ");
+                    // Gap-fill is part of the run's web phase: it shares the
+                    // run's one web deadline, so a run whose web time is
+                    // spent searches and fetches nothing more here.
                     let web = gap_fill_gatherer(
                         apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
                         &gap_queries,
-                    );
+                    )
+                    .with_phase_deadline(state.web_deadline(config));
                     match web
                         .gather_with_observer(&combined_query, budget, Some(&forwarder))
                         .await
@@ -4554,6 +4614,7 @@ impl ResearchSession {
         config: &SessionConfig,
         allow_pdf_web_sources: bool,
         observer: &Arc<dyn SessionObserver>,
+        web_deadline: Option<Instant>,
     ) -> (
         std::result::Result<crate::web_gatherer::GatherResult, crate::web_gatherer::WebGatherError>,
         std::result::Result<Vec<Source>, crate::local_gatherer::LocalGatherError>,
@@ -4567,13 +4628,10 @@ impl ResearchSession {
         let web_fut = async {
             if let Some(web) = &self.web {
                 let web_budget = config.effective_web_budget();
-                // H-001 / --web-time: convert the optional phase timeout into
-                // a wall-clock deadline for the *search stage*. When the
-                // deadline passes the search stage returns with whatever was
-                // searched so far (plus a `web_deadline` RunStep diagnostic)
-                // and every candidate found is then fetched to completion -
-                // fetches are never gated on or cancelled by the deadline.
-                // `--web-time 0` disables the deadline entirely.
+                // H-001 / --web-time: the run's web deadline is a hard limit.
+                // When it passes the pass returns with the sources captured
+                // so far (plus a `web_deadline` RunStep diagnostic).
+                // `--web-time 0` disables it.
                 let vault = open_project_vault(project_root).await;
                 let summarizer: Option<Arc<dyn crate::page_summarizer::PageSummarizer>> =
                     self.provider_registry.as_ref().and_then(|registry| {
@@ -4608,15 +4666,7 @@ impl ResearchSession {
                     });
                 let mut web = apply_run_web_settings(web.clone(), config, allow_pdf_web_sources)
                     .with_sufficient_sources(config.engine.tier.sufficient_sources())
-                    .with_phase_deadline(
-                        config
-                            .web
-                            .web_phase_timeout_secs
-                            .filter(|secs| *secs > 0)
-                            .map(|secs| {
-                                std::time::Instant::now() + std::time::Duration::from_secs(secs)
-                            }),
-                    );
+                    .with_phase_deadline(web_deadline);
                 if let Some(vault) = vault {
                     web = web.with_vault(vault);
                 }
@@ -4712,6 +4762,7 @@ impl ResearchSession {
         topic: &str,
         config: &SessionConfig,
         observer: Arc<dyn SessionObserver>,
+        web_deadline: Option<Instant>,
     ) -> Result<(Vec<Source>, Vec<String>, u32, usize)> {
         let planner = self.planner_or_default();
         let critic = self.critic_or_default();
@@ -4740,16 +4791,8 @@ impl ResearchSession {
             critic,
             config.engine_config(),
         )
-        // FR-006: the iterative path must honour the same web-phase deadline
-        // as the overlapped single-pass path (search stage only; the fetch
-        // stage is never deadline-bounded). `Some(0)` disables it.
-        .with_phase_deadline(
-            config
-                .web
-                .web_phase_timeout_secs
-                .filter(|secs| *secs > 0)
-                .map(std::time::Duration::from_secs),
-        );
+        // FR-006: every iteration shares the run's one web deadline.
+        .with_phase_deadline(web_deadline);
         let state = engine
             .run(topic, observer)
             .await

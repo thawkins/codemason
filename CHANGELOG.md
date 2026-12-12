@@ -13,6 +13,13 @@
   can be reached and pressed from the keyboard, and Enter in the viewer's
   find field goes to the next match.
 
+- Fixed: `--web-time` is now a hard limit on a run's whole web phase. Before,
+  it only stopped new searches: every page already found was still fetched,
+  each `--iterations`/`--depth deep` round got the full time again, and
+  supervisor and competitive researchers had no limit at all, so gathering ran
+  long past the deadline. Now one deadline covers every web pass of the run;
+  when it passes, no search or fetch starts, fetches in flight are dropped, and
+  the run continues with the sources captured so far.
 - Fixed: `/research continue` no longer fails with "not found" on items
   created by a run (they have no `state.json`).
 - Fixed: research config keys `research.models.*` and

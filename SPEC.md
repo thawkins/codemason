@@ -4771,18 +4771,20 @@ deadline and allows the web phase to run to natural completion (FR-007). When
 the web-gathering phase exceeds the deadline the run ingests everything gathered
 so far and proceeds to analysis/synthesis with the partial source set, emitting
 a single `web_deadline` `RunStep` diagnostic that carries the effective deadline
-and the number of sources captured (FR-004). No new search is started
-after the deadline: the decomposer call and each sub-query search-result wait
-are deadline-bounded (FR-008). The fetch stage is never gated on or cancelled by
-the deadline: every candidate produced by the search stage is fetched to
-completion and in-flight fetches always run to completion (or their own
-`fetch_timeout_secs` cap). At the
+and the number of sources captured (FR-004). The deadline is a hard limit: no
+new search or fetch starts after it (the decomposer call and every search- and
+fetch-result wait are deadline-bounded, FR-008), and fetches still in flight
+are dropped. One deadline covers the run's whole web phase: it is fixed when
+the first web pass starts and shared by the overlapped gather, every iteration
+of the iterative engine (which stops iterating once it passes), every
+supervisor or competitive researcher, and gap-fill. At the
 start of a web-gathering phase the system emits a `web_phase_start` `RunStep`
 carrying the remaining effective deadline in seconds; the GUI renders this as a
 live `web:M:SS` countdown in the status-bar wait segment, computed from a stored
 wall-clock `Instant` at render time and updated at least once per second while
-the phase is active (FR-009, FR-010, FR-013). The same deadline is applied to
-every iteration of the iterative research engine (FR-006).
+the phase is active (FR-009, FR-010, FR-013). Every iteration of the iterative
+research engine shares the run's one deadline; it is not renewed per iteration
+(FR-006).
 
 Web-search quota controls: `max_search_calls` (CLI `--max-search-calls N`)
 places a hard cap on the total web-search calls a single run may issue. The

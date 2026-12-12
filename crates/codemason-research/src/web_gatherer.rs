@@ -1097,11 +1097,9 @@ pub enum GatherEvent {
         /// These count as considered but are neither captured nor excluded,
         /// so `considered == captured + excluded + capped + cancelled` holds.
         capped: usize,
-        /// Fetches cancelled when the phase deadline truncated the pass.
-        /// Structurally 0 - the fetch stage is not deadline-bounded and
-        /// in-flight fetches are never cancelled; the field is retained so
-        /// the balance invariant stays checkable if truncation behavior
-        /// changes. Also neither captured nor excluded.
+        /// Candidates left unfetched, or dropped in flight, because the
+        /// phase deadline ended the fetch stage. Neither captured nor
+        /// excluded.
         cancelled: usize,
     },
     /// The vault already contained enough sources to satisfy the query for the
@@ -1242,12 +1240,10 @@ pub struct WebGatherer {
     oa_min_full_text_chars: usize,
     /// HTTP client used for Unpaywall/Europe PMC queries.
     oa_client: Option<Arc<dyn OpenAccessClient>>,
-    /// Optional wall-clock deadline for the *search stage* of the gather pass.
-    /// When set, [`WebGatherer::gather_with_observer`] stops issuing searches
-    /// once the deadline passes and proceeds to the fetch stage with whatever
-    /// was captured. The fetch stage is never deadline-bounded: fetches are
-    /// started for every candidate and in-flight fetches are never cancelled
-    /// on deadline. `None` (the default) means no deadline.
+    /// Optional wall-clock deadline for the gather pass, a hard limit: once it
+    /// passes, [`WebGatherer::gather_with_observer`] starts no new search or
+    /// fetch, drops the fetches still in flight, and returns the sources
+    /// captured so far. `None` (the default) means no deadline.
     phase_deadline: Option<Instant>,
     /// Optional LLM page summarizer (T-012 / T-013). When configured, each
     /// captured web page body is summarized before it is stored in the vault
@@ -1355,10 +1351,10 @@ impl WebGatherer {
     /// that point is returned so the caller can proceed to analysis/synthesis
     /// with whatever was gathered.
     ///
-    /// The fetch stage is NOT deadline-bounded: every candidate produced by
-    /// the search stage is fetched to completion, in-flight fetches are
-    /// never cancelled on deadline, and each fetch is individually capped by
-    /// `fetch_timeout`, so the stage remains bounded without one.
+    /// The fetch stage is bounded too: no fetch starts after the deadline and
+    /// fetches still in flight are dropped. A session hands every web pass of
+    /// one run the same instant, so the limit covers the run's whole web
+    /// phase.
     #[must_use]
     pub fn with_phase_deadline(mut self, deadline: Option<Instant>) -> Self {
         self.phase_deadline = deadline;
@@ -1503,9 +1499,7 @@ impl WebGatherer {
     /// connections and memory. The default is [`DEFAULT_FETCH_CONCURRENCY`]
     /// (10).
     ///
-    /// This bounds the maximum in-flight HTTP connections at any moment; it
-    /// does not gate on the phase deadline (the fetch stage is not
-    /// deadline-bounded and fetches are never cancelled on deadline).
+    /// This bounds the maximum in-flight HTTP connections at any moment.
     #[must_use]
     pub fn with_fetch_concurrency(mut self, n: usize) -> Self {
         self.fetch_concurrency = n.max(1);
@@ -1519,9 +1513,8 @@ impl WebGatherer {
     /// is [`DEFAULT_FETCH_TIMEOUT`] (30 seconds). A zero duration is treated
     /// as the default.
     ///
-    /// This per-fetch cap is the bound that keeps the fetch stage finite now
-    /// that the stage is not deadline-bounded: every fetch runs to completion
-    /// or to this timeout, whichever comes first.
+    /// This per-fetch cap applies with or without a phase deadline; the
+    /// deadline, when set, ends the whole fetch stage.
     #[must_use]
     pub fn with_fetch_timeout(mut self, timeout: Duration) -> Self {
         self.fetch_timeout = if timeout.is_zero() {
@@ -1972,10 +1965,9 @@ impl WebGatherer {
     /// search is started; the search loop breaks and everything captured so
     /// far proceeds to the fetch stage.
     ///
-    /// The fetch stage is NOT deadline-bounded: every candidate produced by
-    /// the search stage is fetched to completion and in-flight fetches are
-    /// never cancelled on deadline; each fetch is individually capped by
-    /// `fetch_timeout`, so the stage never runs unbounded.
+    /// The fetch stage is bounded the same way: no fetch starts after the
+    /// deadline, and the fetches still in flight when it elapses are dropped;
+    /// the pages captured before it are returned.
     pub async fn gather_with_observer(
         &self,
         topic: &str,
@@ -1991,12 +1983,9 @@ impl WebGatherer {
 
         tracing::info!(topic, max_results, "research: starting web-gathering phase");
 
-        // Phase deadline (H-001 / --web-time): when set, the *search stage*
-        // of the gather pass becomes best-effort. Once the deadline passes we
-        // stop issuing new searches and proceed to fetching. The fetch stage
-        // is not deadline-bounded: every candidate produced by the search
-        // stage is fetched to completion and in-flight fetches are never
-        // cancelled on deadline.
+        // Phase deadline (H-001 / --web-time): a hard limit on the pass. Once
+        // it passes no new search or fetch starts, the fetches in flight are
+        // dropped, and the pass returns what it captured.
         let deadline = self.phase_deadline;
         let deadline_secs = deadline
             .map(|d| {
@@ -2036,9 +2025,9 @@ impl WebGatherer {
         // flight are shut down rather than left holding their connections
         // until the pass returns. Their hits are already collected, so the
         // shutdown costs no gathered output.
-        // The fetch stage below is deliberately NOT bounded this way: no
-        // fetch start is gated on the deadline and in-flight fetches are
-        // never cancelled.
+        // The fetch loop waits through the same macro, so the deadline ends
+        // the fetch stage too: no fetch starts after it, and dropping the
+        // fetch stream drops the fetches still in flight.
         let mut truncated = false;
         let remaining = || {
             deadline.map_or_else(
@@ -2049,25 +2038,31 @@ impl WebGatherer {
         // Await the next stream item, but bound the wait by the phase
         // deadline so a stalled search cannot outlive the budget.
         //
-        // This macro is the mechanism behind the no-new-search guarantee
-        // (FR-008): every stream wait in the search loop is
-        // deadline-bounded, so after the deadline elapses the loop sees
-        // `truncated` and breaks instead of polling more work. The fetch
-        // loop deliberately does NOT use this macro - fetches run to
-        // completion regardless of the deadline.
+        // This macro is the mechanism behind the hard limit: every stream
+        // wait in the search and fetch loops is deadline-bounded, so after
+        // the deadline elapses the loop sees `None` and `truncated` and stops
+        // instead of polling more work.
         macro_rules! next_bounded {
+            // A deadline that has already passed returns at once without
+            // polling: `timeout` polls its future once before checking the
+            // clock, and that poll would start new work past the deadline.
             // Only mark truncation when the deadline actually elapsed: a
             // `Duration::ZERO` timeout on an unready stream also yields
             // Err(Elapsed) (e.g. when no deadline is configured), which must
             // not be mistaken for a deadline hit.
             ($stream:expr) => {
-                match tokio::time::timeout(remaining(), $stream.next()).await {
-                    Ok(item) => item,
-                    Err(_) => {
-                        if deadline.is_some() {
-                            truncated = true;
+                if deadline.is_some_and(|d| d <= std::time::Instant::now()) {
+                    truncated = true;
+                    None
+                } else {
+                    match tokio::time::timeout(remaining(), $stream.next()).await {
+                        Ok(item) => item,
+                        Err(_) => {
+                            if deadline.is_some() {
+                                truncated = true;
+                            }
+                            None
                         }
-                        None
                     }
                 }
             };
@@ -2315,10 +2310,8 @@ impl WebGatherer {
         //
         // Concurrency bound: only `fetch_concurrency` fetch futures are polled
         // at any moment; `buffer_unordered` does not start a new fetch until
-        // an in-flight one resolves. The fetch loop is NOT deadline-bounded:
-        // every queued candidate is started and every in-flight fetch runs to
-        // completion or its own `fetch_timeout`, never cancelled on the phase
-        // deadline.
+        // an in-flight one resolves. The fetch loop is deadline-bounded: see
+        // the drain below.
         let fetch_concurrency = self.fetch_concurrency.max(1);
         let fetch_tool = self.fetch.clone();
         let fetch_timeout = self.fetch_timeout;
@@ -2381,20 +2374,32 @@ impl WebGatherer {
                     }
                 });
         let mut stream = futures::stream::iter(fetch_futures).buffer_unordered(fetch_concurrency);
-        // The fetch stage is deliberately NOT deadline-bounded: once the
-        // search stage produced the candidate set, every candidate fetch is
-        // started regardless of the phase deadline and in-flight fetches are
-        // never cancelled on deadline - each fetch is still individually
-        // capped by `fetch_timeout`, so the stage stays bounded.
+        // The phase deadline is a hard limit on the fetch stage too: each wait
+        // is bounded by it, so once it passes no further fetch is started and
+        // dropping the stream drops the fetches still in flight. The pages
+        // captured before it are kept.
         let mut collected: Vec<(usize, Option<Source>)> =
             Vec::with_capacity(candidate_total.min(UNCAPTED_MAX_RESULTS));
-        while let Some(entry) = stream.next().await {
+        while let Some(entry) = next_bounded!(stream) {
             collected.push(entry);
         }
         drop(stream);
-        let tally = tally_cell
+        let mut tally = tally_cell
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A page whose enrichment the deadline dropped was already captured
+        // and reported: keep it, with its full body, from the held copy.
+        let held = std::mem::take(&mut tally.held);
+        let done: HashSet<usize> = collected
+            .iter()
+            .filter(|(_, source)| source.is_some())
+            .map(|(index, _)| *index)
+            .collect();
+        collected.extend(
+            held.into_iter()
+                .filter(|(index, _)| !done.contains(index))
+                .map(|(index, source)| (index, Some(source))),
+        );
         Ok(self.finish_sweep(
             collected,
             queries,
@@ -2535,6 +2540,7 @@ impl WebGatherer {
             per_engine,
             excluded_by_reason,
             failed_by_kind,
+            held: _,
         } = tally;
         // Restore search-ranking order so `web-NN.md` numbers track hit
         // position rather than fetch-completion timing.
@@ -2567,7 +2573,7 @@ impl WebGatherer {
         );
         // Emit the timeout diagnostic when the configured deadline has passed
         // by the end of the pass. The deadline's own state is the ground
-        // truth: the unbounded fetch stage can outlive it without any
+        // truth: post-fetch work can carry the pass past it without any
         // bounded wait expiring.
         if deadline.is_some_and(|d| d <= std::time::Instant::now()) {
             let captured = sources.len();
@@ -2583,11 +2589,10 @@ impl WebGatherer {
                 "research: web phase deadline reached; proceeding with sources gathered so far"
             );
         }
-        // Cancellation accounting (T-006): the fetch stage never cancels
-        // fetches for the phase deadline, so this is structurally 0; the
-        // derived counter is kept so the WidthSweepSummary balance invariant
-        // `considered == captured + excluded + capped + cancelled` still
-        // holds if a future truncation site is added to the fetch stage.
+        // Cancellation accounting (T-006): candidates the deadline left
+        // unfetched or dropped in flight, derived so the WidthSweepSummary
+        // balance `considered == captured + excluded + capped + cancelled`
+        // holds.
         let cancelled_count =
             considered_count.saturating_sub(sources.len() + excluded_count + capped_count);
         let per_engine_stats: Vec<EngineSweepStat> = per_engine.into_values().collect();
@@ -3223,6 +3228,35 @@ impl WebGatherer {
             })),
         );
         let captured_at = Utc::now();
+        // Credit the capture now that it is decided, before the enrichment
+        // below, which a phase deadline may cut off.
+        bump_engine_stats(
+            &mut lock_unpoisoned(tally).per_engine,
+            &hit.search_engine,
+            |s| s.captured += 1,
+        );
+        let mut source = Source::Web {
+            url: page.url.clone(),
+            title: title.clone(),
+            captured_at,
+            published_at: page.published_at,
+            body_path,
+            body: body.to_string(),
+            relevance,
+            search_tool: hit.search_tool.clone(),
+            search_engine: hit.search_engine.clone(),
+            content_type: page.content_type.clone(),
+            page_type: page.page_type.clone(),
+            media_type: media_type.clone(),
+            language: detected_language.clone(),
+            author: page.author.clone(),
+            oa_recovery,
+        };
+        // Under a deadline the enrichment can be dropped mid-way: hold the
+        // full-body source so the pass keeps the page it already reported.
+        if self.phase_deadline.is_some() {
+            lock_unpoisoned(tally).held.push((index, source.clone()));
+        }
         let body_for_source = self
             .summarize_and_store(
                 &page,
@@ -3234,30 +3268,10 @@ impl WebGatherer {
                 observer,
             )
             .await;
-        // Credit the capture before `hit.search_engine` is moved
-        // into the source below, so no clone is needed.
-        bump_engine_stats(
-            &mut lock_unpoisoned(tally).per_engine,
-            &hit.search_engine,
-            |s| s.captured += 1,
-        );
-        Some(Source::Web {
-            url: page.url.clone(),
-            title,
-            captured_at,
-            published_at: page.published_at,
-            body_path,
-            body: body_for_source,
-            relevance,
-            search_tool: hit.search_tool,
-            search_engine: hit.search_engine,
-            content_type: page.content_type.clone(),
-            page_type: page.page_type.clone(),
-            media_type: media_type.clone(),
-            language: detected_language.clone(),
-            author: page.author.clone(),
-            oa_recovery,
-        })
+        if let Source::Web { body, .. } = &mut source {
+            *body = body_for_source;
+        }
+        Some(source)
     }
 
     /// When open-access recovery is on and `page` is a short scholarly page,
@@ -3518,6 +3532,11 @@ struct SweepTally {
     // reason column on the totals row breaks down into the individual
     // fetch failure modes.
     failed_by_kind: std::collections::BTreeMap<FetchFailureKind, usize>,
+    // Pages captured but still being enriched (summary, vault store), with
+    // their full body, held only under a phase deadline: when the deadline
+    // drops an enrichment in flight, the page is kept from here instead of
+    // being lost after its capture was already reported.
+    held: Vec<(usize, Source)>,
 }
 
 impl SweepTally {
