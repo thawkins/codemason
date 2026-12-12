@@ -72,7 +72,8 @@
 - Added: Continue for research items in the GUI: in the List's row menu, with
   an optional follow-up question, and on a stopped or failed run card.
 - Added: `cdmn research create` ends with one line of the run's work: total
-  and per-phase time, LLM requests and tokens, and megabytes fetched.
+  and per-stage time (web and local gathering, which run together, are one
+  `gather+analysis` stage), LLM requests and tokens, and megabytes fetched.
 
 - Added: `cdmn research create` takes the nine options it lacked
   (`--summarization-model`, `--research-model`, `--compression-model`,

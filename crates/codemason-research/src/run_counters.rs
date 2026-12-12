@@ -98,12 +98,43 @@ impl RunCounters {
     }
 }
 
-/// Times each [`SessionPhase`] of one run from its phase events.
+/// The stage label the gather and the corpus work after it are timed under.
+///
+/// A session announces `web` and `local` back to back and then awaits both
+/// gatherers together, and announces `specs` once the local result is in;
+/// the next announcement is `synthesize`. A clock fed only announcements
+/// cannot split that span, so it times it as one stage under a label that
+/// says what it holds: both gatherers and the corpus analysis that follows.
+pub const GATHER_STAGE: &str = "gather+analysis";
+
+/// The stage `phase` is timed under: [`GATHER_STAGE`] for the gather phases,
+/// the phase's own name otherwise.
+///
+/// # Arguments
+///
+/// * `phase` - the phase a run announced.
+#[must_use]
+pub const fn stage_of(phase: SessionPhase) -> &'static str {
+    match phase {
+        SessionPhase::Web | SessionPhase::Local | SessionPhase::Specs => GATHER_STAGE,
+        SessionPhase::Setup
+        | SessionPhase::Synthesize
+        | SessionPhase::Assemble
+        | SessionPhase::Finalize
+        | SessionPhase::SupervisorPlan
+        | SessionPhase::SupervisorDelegate
+        | SessionPhase::SupervisorSynthesize
+        | SessionPhase::SupervisorFinalize => phase.as_str(),
+    }
+}
+
+/// Times each stage of one run from its phase events: the span from one
+/// announcement to the next, charged to [`stage_of`] the announced phase.
 #[derive(Debug)]
 pub struct PhaseClock {
     started: Instant,
-    current: Option<(SessionPhase, Instant)>,
-    totals: Vec<(SessionPhase, Duration)>,
+    current: Option<(&'static str, Instant)>,
+    totals: Vec<(&'static str, Duration)>,
 }
 
 impl Default for PhaseClock {
@@ -123,55 +154,56 @@ impl PhaseClock {
         }
     }
 
-    /// Close the running phase and start `phase`. A phase entered twice (a
-    /// supervisor run re-enters some) adds to its earlier time.
+    /// Close the running stage and start `phase`'s. A stage entered twice (a
+    /// supervisor run re-enters some phases, and the gather is announced as
+    /// three phases) adds to its earlier time.
     ///
     /// # Arguments
     ///
     /// * `phase` - the phase the run has entered.
     pub fn enter(&mut self, phase: SessionPhase) {
         self.close(Instant::now());
-        self.current = Some((phase, Instant::now()));
+        self.current = Some((stage_of(phase), Instant::now()));
     }
 
-    /// Close the running phase and return the total and per-phase times, in
-    /// the order the phases were first entered.
+    /// Close the running stage and return the total and per-stage times, in
+    /// the order the stages were first entered.
     #[must_use]
-    pub fn finish(mut self) -> (Duration, Vec<(SessionPhase, Duration)>) {
+    pub fn finish(mut self) -> (Duration, Vec<(&'static str, Duration)>) {
         let now = Instant::now();
         self.close(now);
         (now.duration_since(self.started), self.totals)
     }
 
     fn close(&mut self, now: Instant) {
-        if let Some((phase, since)) = self.current.take() {
+        if let Some((stage, since)) = self.current.take() {
             let spent = now.duration_since(since);
-            match self.totals.iter_mut().find(|(p, _)| *p == phase) {
+            match self.totals.iter_mut().find(|(s, _)| *s == stage) {
                 Some((_, total)) => *total += spent,
-                None => self.totals.push((phase, spent)),
+                None => self.totals.push((stage, spent)),
             }
         }
     }
 }
 
 /// One line summarising a run's work, for the end of a CLI run:
-/// `run: 312.4s (web 120.1s, synthesize 150.0s); 42 LLM calls, 120000 in /
-/// 30000 out tokens; 3.2 MB fetched`.
+/// `run: 312.4s (gather+analysis 120.1s, synthesize 150.0s); 42 LLM calls,
+/// 120000 in / 30000 out tokens; 3.2 MB fetched`.
 ///
 /// # Arguments
 ///
 /// * `total` - the run's wall-clock time.
-/// * `phases` - per-phase times, as [`PhaseClock::finish`] returns them.
+/// * `phases` - per-stage times, as [`PhaseClock::finish`] returns them.
 /// * `counters` - the run's counts, as [`RunCounters::since`] returns them.
 #[must_use]
 pub fn summary_line(
     total: Duration,
-    phases: &[(SessionPhase, Duration)],
+    phases: &[(&'static str, Duration)],
     counters: RunCounters,
 ) -> String {
     let phases = phases
         .iter()
-        .map(|(phase, spent)| format!("{} {:.1}s", phase.as_str(), spent.as_secs_f64()))
+        .map(|(stage, spent)| format!("{stage} {:.1}s", spent.as_secs_f64()))
         .collect::<Vec<_>>()
         .join(", ");
     // Lossy for byte counts past 2^53, which no run reaches.

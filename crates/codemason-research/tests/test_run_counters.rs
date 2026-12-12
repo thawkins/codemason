@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use codemason_research::run_counters::{PhaseClock, RunCounters, summary_line};
+use codemason_research::run_counters::{GATHER_STAGE, PhaseClock, RunCounters, summary_line};
 use codemason_research::session::{NoopObserver, SessionPhase};
 use codemason_research::{
     LlmAnalysisEngine, ResearchManager, ResearchSession, SessionConfig, WebConfig, WebFetchTool,
@@ -161,7 +161,7 @@ fn test_phase_clock_adds_a_reentered_phase_in_first_entry_order() {
     std::thread::sleep(Duration::from_millis(20));
     let (total, phases) = clock.finish();
     let names: Vec<_> = phases.iter().map(|(p, _)| *p).collect();
-    assert_eq!(names, vec![SessionPhase::Web, SessionPhase::Synthesize]);
+    assert_eq!(names, vec![GATHER_STAGE, "synthesize"]);
     assert!(phases[0].1 >= Duration::from_millis(40), "{phases:?}");
     assert!(phases[1].1 >= Duration::from_millis(20), "{phases:?}");
     assert!(total >= phases[0].1 + phases[1].1);
@@ -172,8 +172,8 @@ fn test_run_counters_summary_line() {
     let line = summary_line(
         Duration::from_millis(312_400),
         &[
-            (SessionPhase::Web, Duration::from_millis(120_100)),
-            (SessionPhase::Synthesize, Duration::from_secs(150)),
+            (GATHER_STAGE, Duration::from_millis(120_100)),
+            ("synthesize", Duration::from_secs(150)),
         ],
         RunCounters {
             llm_calls: 42,
@@ -184,7 +184,61 @@ fn test_run_counters_summary_line() {
     );
     assert_eq!(
         line,
-        "run: 312.4s (web 120.1s, synthesize 150.0s); 42 LLM calls, \
+        "run: 312.4s (gather+analysis 120.1s, synthesize 150.0s); 42 LLM calls, \
          120000 in / 30000 out tokens; 3.2 MB fetched"
     );
+}
+
+/// Review of R-51: a provider that reports usage after its finish event still
+/// has its tokens counted at every request site that drains a stream: the
+/// planner, the query decomposer and the subject summary.
+#[tokio::test]
+async fn test_run_counters_count_usage_reported_after_finish() {
+    use codemason_research::planner::{LlmPlanner, Planner};
+    use codemason_research::{LlmQueryDecomposer, QueryDecomposer};
+
+    let mock = MockLlm::new()
+        .with_usage_after_finish(100, 20)
+        .with_fallback(Reply::text(
+            r#"{"topic": "async", "title": "Async", "questions": [], "queries": []}"#,
+        ));
+
+    let before = RunCounters::snapshot();
+    // The answers need not parse: each site falls back after counting.
+    let _ = LlmPlanner::new(mock.registry(), "mock", "m")
+        .plan("Rust async runtimes")
+        .await;
+    let _ = LlmQueryDecomposer::new(mock.registry(), "mock", "m")
+        .decompose("Rust async runtimes")
+        .await;
+    let _ = LlmAnalysisEngine::new(mock.registry(), "mock", "m")
+        .summarize_subject("tokio is a runtime")
+        .await;
+    let run = RunCounters::snapshot().since(before);
+
+    assert_eq!(mock.state().calls(), 3, "each site made one request");
+    assert_eq!(run.input_tokens, 300, "every site counted its input tokens");
+    assert_eq!(
+        run.output_tokens, 60,
+        "every site counted its output tokens"
+    );
+}
+
+/// Review of R-51: the session announces `web` and `local` back to back and
+/// then runs both gatherers together, so their announcements cannot time
+/// them apart. The clock times the whole span, through `specs` and the corpus
+/// analysis after it, as one stage named for that work - not as `local`.
+#[test]
+fn test_phase_clock_times_the_concurrent_gather_as_one_stage() {
+    let mut clock = PhaseClock::new();
+    clock.enter(SessionPhase::Web);
+    clock.enter(SessionPhase::Local);
+    std::thread::sleep(Duration::from_millis(30));
+    clock.enter(SessionPhase::Specs);
+    std::thread::sleep(Duration::from_millis(30));
+    clock.enter(SessionPhase::Synthesize);
+    let (_, stages) = clock.finish();
+    let names: Vec<_> = stages.iter().map(|(s, _)| *s).collect();
+    assert_eq!(names, vec![GATHER_STAGE, "synthesize"]);
+    assert!(stages[0].1 >= Duration::from_millis(60), "{stages:?}");
 }

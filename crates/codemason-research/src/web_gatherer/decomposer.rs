@@ -421,7 +421,9 @@ impl LlmQueryDecomposer {
                     output_tokens,
                 } => crate::run_counters::record_llm_usage(input_tokens, output_tokens),
                 StreamEvent::Error { message } => anyhow::bail!("provider error: {message}"),
-                StreamEvent::Finish { .. } => break,
+                // Keep draining after a finish: some providers report usage
+                // after it (as `complete_once` does).
+                StreamEvent::Finish { .. } => {}
                 _ => {}
             }
         }

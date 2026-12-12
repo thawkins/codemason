@@ -7,15 +7,16 @@
 //! is the final synthesis; when it fails the run still finishes, with a
 //! mechanical digest that says so, and keeps every source it gathered.
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use codemason_research::{
-    InputConfig, LlmAnalysisEngine, LocalConfig, NoopObserver, ResearchManager, ResearchMode,
-    ResearchSession, SessionConfig, WebConfig, WebFetchTool, WebFetchedPage, WebGatherer,
-    WebSearchHit, WebSearchTool,
+    InputConfig, LlmAnalysisEngine, LocalConfig, ResearchManager, ResearchMode, ResearchSession,
+    SessionConfig, SessionEvent, SessionObserver, Source, WebConfig, WebFetchTool, WebFetchedPage,
+    WebGatherer, WebSearchHit, WebSearchTool,
 };
 
 #[path = "mock_llm.rs"]
@@ -67,6 +68,18 @@ impl WebFetchTool for CountingFetch {
     }
 }
 
+/// Records the URL of every page the gather captured, before any synthesis.
+#[derive(Default)]
+struct Captured(Mutex<BTreeSet<String>>);
+
+impl SessionObserver for Captured {
+    fn on_event(&self, event: SessionEvent) {
+        if let SessionEvent::WebCaptured { url, .. } = event {
+            self.0.lock().unwrap().insert(url);
+        }
+    }
+}
+
 fn config(mode: ResearchMode) -> SessionConfig {
     let mut config = SessionConfig {
         input: InputConfig {
@@ -107,15 +120,26 @@ async fn late_failure_keeps_sources(mode: ResearchMode) {
         ),
     );
 
+    let captured = Arc::new(Captured::default());
     let outcome = session
-        .run("late", "Late", &config(mode), Arc::new(NoopObserver))
+        .run("late", "Late", &config(mode), captured.clone())
         .await
         .expect("a failed synthesis does not fail the run");
 
     assert!(fetch.fetches.load(Ordering::SeqCst) > 0, "the run gathered");
     assert!(mock.state().calls() > 0, "the synthesis was attempted");
+    let captured = captured.0.lock().unwrap().clone();
+    assert!(captured.len() > 1, "the gather captured several pages");
+    let kept: BTreeSet<String> = outcome
+        .sources
+        .iter()
+        .filter_map(|source| match source {
+            Source::Web { url, .. } => Some(url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kept, captured, "every captured page reaches the outcome");
     let kept = outcome.sources.len();
-    assert!(kept > 0, "the gathered sources reach the outcome");
 
     let item = root.join("late");
     let report = std::fs::read_dir(&item)
@@ -132,10 +156,18 @@ async fn late_failure_keeps_sources(mode: ResearchMode) {
         report.contains(&format!("sources: {kept} ")),
         "the report records every kept source"
     );
-    let on_disk = std::fs::read_dir(item.join("sources"))
-        .map(|d| d.filter_map(Result::ok).count())
-        .unwrap_or(0);
-    assert!(on_disk > 0, "the sources are on disk");
+    let on_disk: String = std::fs::read_dir(item.join("sources"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+        .collect();
+    for url in &captured {
+        assert!(report.contains(url.as_str()), "the report cites {url}");
+        assert!(
+            on_disk.contains(url.as_str()),
+            "{url} is saved under sources/"
+        );
+    }
 }
 
 #[tokio::test]

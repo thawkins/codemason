@@ -50,6 +50,7 @@ pub struct MockState {
     prompts: Mutex<Vec<String>>,
     clients_created: AtomicUsize,
     usage: Mutex<Option<(u64, u64)>>,
+    usage_after_finish: std::sync::atomic::AtomicBool,
     responder: Mutex<Option<Responder>>,
 }
 
@@ -129,6 +130,15 @@ impl MockLlm {
     pub fn with_usage(self, input: u64, output: u64) -> Self {
         *self.state.usage.lock().unwrap() = Some((input, output));
         self
+    }
+
+    /// Report usage after the finish event rather than before it, as some
+    /// OpenAI-compatible providers do.
+    pub fn with_usage_after_finish(self, input: u64, output: u64) -> Self {
+        self.state
+            .usage_after_finish
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.with_usage(input, output)
     }
 
     /// Answer every unscripted call with `respond(prompt)`; the prompt is the
@@ -231,14 +241,19 @@ impl LlmClient for MockClient {
             Reply::Events(events) => Ok(Box::pin(futures::stream::iter(events))),
             Reply::Text(text, reason) => {
                 let mut events = vec![StreamEvent::TextDelta { text }];
-                let usage = *state.usage.lock().unwrap();
-                if let Some((input_tokens, output_tokens)) = usage {
-                    events.push(StreamEvent::Usage {
+                let usage = (*state.usage.lock().unwrap()).map(|(input_tokens, output_tokens)| {
+                    StreamEvent::Usage {
                         input_tokens,
                         output_tokens,
-                    });
+                    }
+                });
+                if state.usage_after_finish.load(Ordering::SeqCst) {
+                    events.push(StreamEvent::Finish { reason });
+                    events.extend(usage);
+                } else {
+                    events.extend(usage);
+                    events.push(StreamEvent::Finish { reason });
                 }
-                events.push(StreamEvent::Finish { reason });
                 Ok(Box::pin(futures::stream::iter(events)))
             }
         }
