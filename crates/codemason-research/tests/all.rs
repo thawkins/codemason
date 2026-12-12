@@ -142,6 +142,8 @@ mod test_research_config_event;
 mod test_research_config_fallbacks;
 #[path = "test_research_late_failure.rs"]
 mod test_research_late_failure;
+#[path = "test_research_tier_steps.rs"]
+mod test_research_tier_steps;
 #[path = "test_run_counters.rs"]
 mod test_run_counters;
 
