@@ -426,3 +426,24 @@ async fn research_open_deck_that_cannot_be_read_reports_the_error() {
         "the failure is reported; got: {report}"
     );
 }
+
+/// R-49: creating a name already on disk is refused before the run is
+/// claimed or logged, instead of failing inside the spawned run.
+#[tokio::test]
+async fn research_create_existing_name_is_refused_before_the_run() {
+    let dir = temp_dir("create-exists");
+    std::fs::create_dir_all(dir.join("research/kilo/sources")).expect("create item dir");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    app.execute_slash_command("/research create kilo rust async")
+        .await;
+    assert_eq!(app.status, "research: create name exists");
+    let text = joined_text(&app);
+    assert!(text.contains("already exists"), "got: {text}");
+    assert!(
+        app.research_progress
+            .iter()
+            .all(|p| p.name != "kilo" || !p.is_running()),
+        "no run of kilo is left running"
+    );
+}

@@ -677,13 +677,29 @@ impl App {
             } => {
                 // Reject an unusable name before announcing the run or seeding
                 // its progress tracker.
-                if let Err(e) = ResearchName::try_new(&name) {
-                    self.status = "research: create invalid name".to_string();
+                let research_name = match ResearchName::try_new(&name) {
+                    Ok(research_name) => research_name,
+                    Err(e) => {
+                        self.status = "research: create invalid name".to_string();
+                        self.refuse_research_run(
+                            &name,
+                            &topic,
+                            Some(&invocation),
+                            &format!("invalid research name `{name}`: {e}"),
+                        );
+                        return;
+                    }
+                };
+                // A name already on disk is refused here (R-49), not after
+                // the run has been claimed, logged and spawned only to fail
+                // in the manager's create.
+                if ResearchIo::item_dir(manager.root(), &research_name).is_dir() {
+                    self.status = "research: create name exists".to_string();
                     self.refuse_research_run(
                         &name,
                         &topic,
                         Some(&invocation),
-                        &format!("invalid research name `{name}`: {e}"),
+                        &codemason_research::ResearchError::AlreadyExists(name.clone()).to_string(),
                     );
                     return;
                 }
