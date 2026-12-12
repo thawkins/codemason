@@ -49,6 +49,9 @@ use tracing::info;
 /// so the TUI/CLI can display why web sources were not captured.
 struct GatherEventForwarder {
     observer: Arc<dyn SessionObserver>,
+    /// Whether this pass opens the run's web phase. Gap-fill continues the
+    /// phase under the same deadline, so it does not announce it again.
+    opens_web_phase: bool,
 }
 
 /// Build the width-sweep progress detail: a one-line summary followed by a
@@ -288,6 +291,7 @@ impl GatherObserver for GatherEventForwarder {
                     )),
                 });
             }
+            GatherEvent::PhaseStarted { .. } if !self.opens_web_phase => {}
             GatherEvent::PhaseStarted { deadline_secs } => {
                 // FR-009: surface the effective web-phase deadline at the
                 // start of the gather phase so UI layers can render a live
@@ -2872,7 +2876,7 @@ impl ResearchSession {
         // For supervisor/competitive modes, create a mode-aware router so the
         // run manifest records the graph steps instead of the tiered pipeline.
         // The router is passed into  and driven there.
-        let router = TierRouter::new_with_mode(
+        let mut router = TierRouter::new_with_mode(
             &run_tag,
             name_str,
             &state.topic,
@@ -2880,6 +2884,11 @@ impl ResearchSession {
             config.engine.mode,
         );
         let router_observer = TierRouterToSessionObserver::new(observer.clone());
+        // A step runs only when it is the next pending one, so an unimplemented
+        // step must be skipped before the steps after it are reached. Skipping
+        // `chapter_partition` (the dissertation tier's first step) at the end
+        // of the analysis left every dissertation step pending.
+        Self::skip_stub_steps(config, &mut router, &router_observer);
         (router, router_observer)
     }
 
@@ -3125,8 +3134,7 @@ impl ResearchSession {
     }
 
     /// Run the deterministic analysis steps between gathering and synthesis:
-    /// the corpus analyses, the gap-fill fetch, the triple draft, and the
-    /// stub-step skips.
+    /// the corpus analyses, the gap-fill fetch and the triple draft.
     ///
     /// # Arguments
     /// * `config` - the run configuration.
@@ -3156,7 +3164,6 @@ impl ResearchSession {
             .await;
         artifacts.triple_draft =
             Self::run_triple_draft(observer, &state.topic, &artifacts, router, router_observer);
-        Self::skip_stub_steps(config, router, router_observer);
         artifacts
     }
 
@@ -3390,6 +3397,7 @@ impl ResearchSession {
                     let budget = config.effective_web_budget().clamp(3, 10);
                     let forwarder = GatherEventForwarder {
                         observer: observer.clone(),
+                        opens_web_phase: false,
                     };
                     // The combined string only labels the pass (logs, vault
                     // lookup); the gap queries themselves are searched as
@@ -4687,6 +4695,7 @@ impl ResearchSession {
                 }
                 let forwarder = GatherEventForwarder {
                     observer: observer.clone(),
+                    opens_web_phase: true,
                 };
                 let result = web
                     .gather_with_observer(topic, web_budget, Some(&forwarder))

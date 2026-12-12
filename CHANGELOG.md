@@ -18,6 +18,13 @@
   `--clarify=true|false`. The old `--clarify false` spelling is refused with a
   usage error, wherever the flag sits, instead of creating an item named
   `false` (or adding `false` to the topic) with clarification on.
+- Fixed: the default `full` research tier skipped most of its pipeline since
+  the first release: its step list put the corpus critic before the evidence
+  digest the critic reads, so the digest, gap-fill, triple draft, critics,
+  patcher, cite check, polish and readability audit never ran. The
+  `dissertation` tier ran none of its steps, because its unimplemented first
+  step was marked skipped only after the steps it blocked. Gap-fill also no
+  longer announces a second web phase.
 
 - Fixed: the research List shows only the live runs started in its own
   project and reads its items again when one finishes; a deck that cannot
@@ -71,6 +78,16 @@
   changes a run.
 
 ### Added
+
+- Added: the research plan's Phase 7 checks each success measure with a test
+  or a recorded measurement. A standard run is 63% faster than before Phase 1
+  but makes 10% more LLM calls; follow-ups R-58 and R-59 are in
+  `docs/researchplan.md`.
+- Added: Continue for research items in the GUI: in the List's row menu, with
+  an optional follow-up question, and on a stopped or failed run card.
+- Added: `cdmn research create` ends with one line of the run's work: total
+  and per-stage time (web and local gathering, which run together, are one
+  `gather+analysis` stage), LLM requests and tokens, and megabytes fetched.
 
 - Added: `cdmn research create` takes the nine options it lacked
   (`--summarization-model`, `--research-model`, `--compression-model`,

@@ -4650,7 +4650,9 @@ phase rail. A finished card offers its next steps (`research_widget::CardAction`
 Open report, Build deck and Open folder; a failed card states its error in a
 Material error banner (`material::feedback::error_banner`) with Retry, which
 replays the card's recorded `/research` command (`App::research_run_from_card`),
-and Copy error. The status bar shows an assist chip `Research: <phase>[ m:ss] -
+Continue and Copy error. A cancelled card of a create, continue or update run
+offers Continue too (`research_widget::can_continue`), which runs `/research
+continue <name>` (`App::research_continue_from_menu`). The status bar shows an assist chip `Research: <phase>[ m:ss] -
 N running` while any run is live in any session (`status_bar::research_chip`);
 a click focuses the session that owns the newest run and scrolls its transcript
 to that run's card (`messages::scroll_to_research`).
@@ -4660,9 +4662,16 @@ with live runs merged in as `running` rows (`research_menu::with_live_runs`).
 Archived rows show behind a **Show archived** chip. A search field filters the
 rows and the column headings sort them (`research_menu::search_and_sort`); each
 title carries its topic as supporting text. A row's primary action is View; its
-menu holds View deck, Open folder, Copy path, Update, Archive or Unarchive, and
-Delete (`ResearchManage`). Update and Delete ask first, and Update's
-confirmation shows the recorded command it will replay.
+menu holds View deck, Open folder, Copy path, Update, Continue (not on an
+archived row), Archive or Unarchive, and Delete (`ResearchManage`). Update,
+Continue and Delete ask first; Update's confirmation shows the recorded command
+it will replay, and Continue's has a field for an optional follow-up question.
+
+`codemason_research::cli::LIFECYCLE_ACTIONS` lists each lifecycle action with
+its `/research` verb and HTTP route: cancel, delete, archive, unarchive and
+continue are on all three surfaces. Open folder is the window's own: it opens
+the item's folder in the file manager of the machine the window runs on, which
+a typed command and a remote HTTP client do not have.
 
 The **report viewer** (`dialogs::research_view`) shows, above the report, the
 item's status, source count and update time (`research_menu::research_view_meta`;

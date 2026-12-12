@@ -256,6 +256,17 @@ pub fn table_row(
     response
 }
 
+/// How many table rows have been laid out in this process, for tests that
+/// check a long table lays out only the rows in view (R-27, R-56).
+static ROWS_LAID_OUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The number of table rows laid out so far (see [`ROWS_LAID_OUT`]).
+#[doc(hidden)]
+#[must_use]
+pub fn rows_laid_out() -> usize {
+    ROWS_LAID_OUT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Draw `count` rows in a vertical scroll area at most `max_height` points
 /// tall, laying out only the rows in view.
 ///
@@ -282,6 +293,7 @@ pub fn table_rows(
             .max_height(max_height)
             .show_rows(ui, ROW_HEIGHT, count, |ui, range| {
                 for index in range {
+                    ROWS_LAID_OUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     row(ui, index);
                 }
             });

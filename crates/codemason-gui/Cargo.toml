@@ -67,6 +67,9 @@ codemason-llm = { path = "../codemason-llm" }
 # The spec-progress card's tests drive a real `SpecImplRunner`, because the
 # card is built from the run's own state.
 codemason-specs = { workspace = true }
+# The lifecycle parity test checks the List against the research crate's
+# action table (R-55).
+codemason-research = { path = "../codemason-research" }
 egui_kittest = { workspace = true }
 parking_lot = { workspace = true }
 tempfile = "3.5"

@@ -1078,11 +1078,51 @@ pub async fn handle_research_command_with_model(
     // can pipe. Shared by the `create`, `continue` and `update` subcommands.
     // R-40b: readable phase lines on stderr by default; `--json` streams every
     // event on stdout instead, as this observer always did before.
+    //
+    // R-51: it also times each phase from the phase events and, once the run
+    // returns, prints the run's work (time, LLM calls, tokens, bytes) on
+    // stderr. The CLI runs one session per process, so the process-wide
+    // counters' difference is exactly this run's.
     struct CliObserver {
         json: bool,
+        counters: codemason_research::run_counters::RunCounters,
+        clock: std::sync::Mutex<Option<codemason_research::run_counters::PhaseClock>>,
+    }
+    impl CliObserver {
+        fn new(json: bool) -> Arc<Self> {
+            Arc::new(Self {
+                json,
+                counters: codemason_research::run_counters::RunCounters::snapshot(),
+                clock: std::sync::Mutex::new(Some(
+                    codemason_research::run_counters::PhaseClock::new(),
+                )),
+            })
+        }
+        /// Print the run's work summary; a second call prints nothing.
+        fn report(&self) {
+            use codemason_research::run_counters::{RunCounters, summary_line};
+            let clock = match self.clock.lock() {
+                Ok(mut guard) => guard.take(),
+                Err(poisoned) => poisoned.into_inner().take(),
+            };
+            if let Some(clock) = clock {
+                let (total, phases) = clock.finish();
+                let counters = RunCounters::snapshot().since(self.counters);
+                cliprintln_err!("{}", summary_line(total, &phases, counters));
+            }
+        }
     }
     impl SessionObserver for CliObserver {
         fn on_event(&self, event: SessionEvent) {
+            if let SessionEvent::Phase { phase, .. } = &event {
+                let mut guard = match self.clock.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(clock) = guard.as_mut() {
+                    clock.enter(*phase);
+                }
+            }
             match codemason_research::render_session_event_cli(&event, self.json) {
                 Some(codemason_research::CliEventLine::Stdout(line)) => cliprintln!("{line}"),
                 Some(codemason_research::CliEventLine::Stderr(line)) => cliprintln_err!("{line}"),
@@ -1268,15 +1308,10 @@ pub async fn handle_research_command_with_model(
                 config.web.max_queries,
             )
             .with_cancel(cancel.clone());
-            match session
-                .run(
-                    &name,
-                    &title,
-                    &config,
-                    Arc::new(CliObserver { json: json_events }),
-                )
-                .await
-            {
+            let observer = CliObserver::new(json_events);
+            let result = session.run(&name, &title, &config, observer.clone()).await;
+            observer.report();
+            match result {
                 Ok(outcome) => {
                     let mut summary = format!(
                         "codemason-research: created research/{} ({} sources",
@@ -1320,15 +1355,10 @@ pub async fn handle_research_command_with_model(
                     req.topic = format!("{} (clarification: {})", req.topic, answer);
                     let config =
                         codemason_research::build_session_config(&req, config_arc.as_deref());
-                    match session
-                        .run(
-                            &name,
-                            &title,
-                            &config,
-                            Arc::new(CliObserver { json: json_events }),
-                        )
-                        .await
-                    {
+                    let observer = CliObserver::new(json_events);
+                    let result = session.run(&name, &title, &config, observer.clone()).await;
+                    observer.report();
+                    match result {
                         Ok(outcome) => {
                             let mut summary = format!(
                                 "codemason-research: created research/{} ({} sources",
@@ -1417,15 +1447,10 @@ pub async fn handle_research_command_with_model(
                         config.web.max_queries,
                     )
                     .with_cancel(cancel_on_ctrl_c());
-                    match session
-                        .run(
-                            &name,
-                            &title,
-                            &config,
-                            Arc::new(CliObserver { json: json_events }),
-                        )
-                        .await
-                    {
+                    let observer = CliObserver::new(json_events);
+                    let result = session.run(&name, &title, &config, observer.clone()).await;
+                    observer.report();
+                    match result {
                         Ok(outcome) => {
                             cliprintln!(
                                 "codemason-research: continued research/{} ({} sources{})",
@@ -1500,15 +1525,12 @@ pub async fn handle_research_command_with_model(
                 config.web.max_queries,
             )
             .with_cancel(cancel.clone());
-            match session
-                .run(
-                    &name,
-                    &item.title,
-                    &config,
-                    Arc::new(CliObserver { json: json_events }),
-                )
-                .await
-            {
+            let observer = CliObserver::new(json_events);
+            let result = session
+                .run(&name, &item.title, &config, observer.clone())
+                .await;
+            observer.report();
+            match result {
                 Ok(outcome) => {
                     cliprintln!(
                         "codemason-research: updated research/{} ({} sources{})",
@@ -1533,15 +1555,12 @@ pub async fn handle_research_command_with_model(
                     req.topic = format!("{} (clarification: {})", req.topic, answer);
                     let config =
                         codemason_research::build_session_config(&req, config_arc.as_deref());
-                    match session
-                        .run(
-                            &name,
-                            &item.title,
-                            &config,
-                            Arc::new(CliObserver { json: json_events }),
-                        )
-                        .await
-                    {
+                    let observer = CliObserver::new(json_events);
+                    let result = session
+                        .run(&name, &item.title, &config, observer.clone())
+                        .await;
+                    observer.report();
+                    match result {
                         Ok(outcome) => {
                             cliprintln!(
                                 "codemason-research: updated research/{} ({} sources{})",

@@ -580,3 +580,37 @@ fn list_show_and_delete_refuse_unknown_flags() {
         }
     ));
 }
+
+/// R-55: the slash column of the lifecycle parity table. Every action with a
+/// command form is a completed verb, and `/research <verb> <name>` parses to
+/// that action for that item rather than to a usage error.
+#[test]
+fn lifecycle_actions_parse_as_slash_commands() {
+    use codemason_research::cli::{LIFECYCLE_ACTIONS, VERBS};
+    for action in LIFECYCLE_ACTIONS {
+        let Some(verb) = action.slash else {
+            continue;
+        };
+        assert!(VERBS.contains(&verb), "{verb} is not a completed verb");
+        let line = if verb == "delete" {
+            format!("{verb} item --yes")
+        } else {
+            format!("{verb} item")
+        };
+        let parsed = ResearchCliCommand::parse(&line);
+        let debug = format!("{parsed:?}");
+        assert!(
+            debug.contains("\"item\""),
+            "/research {line} does not name the item: {debug}"
+        );
+        assert!(
+            !matches!(
+                parsed,
+                ResearchCliCommand::Help
+                    | ResearchCliCommand::Invalid(..)
+                    | ResearchCliCommand::Unknown(_)
+            ),
+            "/research {line} is not a command: {debug}"
+        );
+    }
+}

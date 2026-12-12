@@ -136,10 +136,18 @@ mod test_provider_stats;
 mod test_reconcile;
 #[path = "test_research_baseline.rs"]
 mod test_research_baseline;
+#[path = "test_research_citations_resolve.rs"]
+mod test_research_citations_resolve;
 #[path = "test_research_config_event.rs"]
 mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]
 mod test_research_config_fallbacks;
+#[path = "test_research_late_failure.rs"]
+mod test_research_late_failure;
+#[path = "test_research_tier_steps.rs"]
+mod test_research_tier_steps;
+#[path = "test_run_counters.rs"]
+mod test_run_counters;
 
 #[path = "test_research_cancel.rs"]
 mod test_research_cancel;

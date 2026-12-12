@@ -2035,6 +2035,12 @@ detects missing links, and stops adaptively.
 Run any of these from the GUI prompt. Each run reports in one progress card in
 the transcript: the command line, the phases, the per-engine counts table, the
 result or the reason it failed (or was refused) are all inside the card.
+A stopped or failed card offers **Continue**, as does each item's row menu in
+**Research > List**, which also takes an optional follow-up question. From a
+shell, `cdmn research create` ends with one line on stderr: the run's total
+and per-stage time, LLM calls and tokens, and data fetched. The web and local
+gather run in parallel, so they and the corpus analysis after them are timed
+as one `gather+analysis` stage.
 
 ```text
 /research create rust-async async/await idioms in stable Rust

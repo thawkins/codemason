@@ -11,9 +11,9 @@ use std::thread::ThreadId;
 
 use async_trait::async_trait;
 use codemason_research::{
-    InputConfig, LocalConfig, NoopAnalysisEngine, ResearchManager, ResearchSession, SessionConfig,
-    SessionEvent, SessionObserver, WebConfig, WebFetchTool, WebFetchedPage, WebGatherer,
-    WebSearchHit, WebSearchTool,
+    AnalysisEvent, InputConfig, LocalConfig, NoopAnalysisEngine, ResearchManager, ResearchSession,
+    SessionConfig, SessionEvent, SessionObserver, WebConfig, WebFetchTool, WebFetchedPage,
+    WebGatherer, WebSearchHit, WebSearchTool,
 };
 
 /// Records the thread each analysis event arrives on.
@@ -24,7 +24,21 @@ struct AnalysisThreads {
 
 impl SessionObserver for AnalysisThreads {
     fn on_event(&self, event: SessionEvent) {
-        if matches!(event, SessionEvent::Analysis(_)) {
+        // The corpus steps only. Gap-fill fetches pages, so it awaits on the
+        // worker, and the triple draft is built from the small digest; both
+        // emit Analysis events too, now that the full tier runs them.
+        if matches!(
+            event,
+            SessionEvent::Analysis(
+                AnalysisEvent::ContradictionGraph { .. }
+                    | AnalysisEvent::LociAnalysis { .. }
+                    | AnalysisEvent::DepthInvestigation { .. }
+                    | AnalysisEvent::CrossLocusReconcile { .. }
+                    | AnalysisEvent::SourceTensions { .. }
+                    | AnalysisEvent::EvidenceDigest { .. }
+                    | AnalysisEvent::CorpusCritic { .. }
+            )
+        ) {
             self.threads
                 .lock()
                 .unwrap()

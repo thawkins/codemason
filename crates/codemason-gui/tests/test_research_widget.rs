@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_gui::material::stepper::StepState;
 use codemason_gui::panels::research_widget::{
-    BUILD_DECK_LABEL, CANCELLED_WORD, COMPLETE_WORD, COPY_ERROR_LABEL, CardAction,
+    BUILD_DECK_LABEL, CANCELLED_WORD, COMPLETE_WORD, CONTINUE_LABEL, COPY_ERROR_LABEL, CardAction,
     OPEN_FOLDER_LABEL, OPEN_REPORT_LABEL, Outcome, PHASES_LABEL, PhaseRow, RETRY_LABEL, STOP_LABEL,
     TOOL_LABEL, activity, counters, deadline_fraction, outcome, phase_rows, phase_title,
     progress_line, run_ui,
@@ -636,4 +636,83 @@ fn test_research_widget_marker_uses_material_roles_in_light_and_dark() {
             "{name}"
         );
     }
+}
+
+/// R-55: a stopped (cancelled) or failed card of a run that worked on an item
+/// offers Continue, and a click reaches the caller; a deck or cluster card,
+/// which leaves nothing to continue, does not.
+#[test]
+fn test_research_widget_stopped_and_failed_cards_offer_continue() {
+    let mut cancelled = searching().with_invocation("/research create rust-async async");
+    cancelled.apply(
+        SessionPhase::Finalize,
+        StepStatus::Skipped,
+        "rust-async cancelled; sources gathered so far are kept",
+    );
+    cancelled.fail();
+    assert_eq!(outcome(&cancelled), Outcome::Cancelled);
+    let (mut harness, seen) = card_harness(cancelled);
+    harness.get_by_label(CONTINUE_LABEL).click();
+    harness.run();
+    assert_eq!(*seen.lock().expect("slot"), Some(CardAction::Continue));
+
+    let mut failed = searching().with_invocation("/research continue rust-async");
+    failed.apply(SessionPhase::Synthesize, StepStatus::Error, "boom");
+    failed.fail();
+    let (harness, _) = card_harness(failed);
+    harness.get_by_label(CONTINUE_LABEL);
+
+    let mut cluster = searching().with_invocation("/research cluster rust-async");
+    cluster.apply(SessionPhase::Web, StepStatus::Error, "boom");
+    cluster.fail();
+    let (harness, _) = card_harness(cluster);
+    assert!(harness.query_by_label(CONTINUE_LABEL).is_none());
+
+    let (harness, _) = card_harness(finished());
+    assert!(
+        harness.query_by_label(CONTINUE_LABEL).is_none(),
+        "a complete card has its own next steps"
+    );
+}
+
+/// R-56: over 100 frames a running card builds its log text only while the
+/// log is open, and then at most once per frame: the work does not grow with
+/// the frames already drawn.
+#[test]
+fn test_research_widget_log_work_stays_flat_over_100_frames() {
+    let palette = support_material::palette();
+    let mut progress = searching();
+    for n in 0..50 {
+        progress.apply(SessionPhase::Web, StepStatus::Started, format!("query {n}"));
+    }
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 420.0))
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            );
+        });
+    let builds = codemason_gui::panels::research_widget::record_builds;
+    let before = builds();
+    for _ in 0..100 {
+        harness.run();
+    }
+    assert_eq!(builds() - before, 0, "a collapsed log is never built");
+
+    harness.get_by_role(Role::ListItem).click();
+    harness.run();
+    let opened = builds();
+    for _ in 0..100 {
+        harness.run();
+    }
+    let per_frame = (builds() - opened) as f64 / 100.0;
+    assert!(
+        per_frame <= 1.0,
+        "an open log is built at most once per frame: {per_frame}"
+    );
 }

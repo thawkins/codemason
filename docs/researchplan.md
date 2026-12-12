@@ -1,6 +1,6 @@
 # Research System Improvement Plan
 
-Status: proposed (2026-12-11). Baseline: `main` at `aaecfd10` (Version 1.0.190).
+Status: done (2026-12-12), with follow-ups R-58 and R-59. Proposed 2026-12-11. Baseline: `main` at `aaecfd10` (Version 1.0.190).
 
 This plan comes from a read-only review of the research system covering three areas:
 
@@ -39,8 +39,9 @@ None of these items appear in `docs/PERFPLAN.md`, which already shipped these re
 | 4 | Usability | 12 | ~45 h |
 | 5 | Aesthetics (Material conformance) | 3 | ~10 h |
 | 6 | Surface parity, config, docs | 8 | ~15 h |
+| 7 | Verify the success measures | 7 | ~22 h |
 
-Total: about 160 h. Phases 0 to 3 (about 90 h) give most of the user-visible gain: faster runs, correct reports, cancel and resume, and a UI that stays smooth.
+Total: about 182 h. Phases 0 to 3 (about 90 h) give most of the user-visible gain: faster runs, correct reports, cancel and resume, and a UI that stays smooth.
 
 ---
 
@@ -590,6 +591,90 @@ Wire the CLI `config` subcommand: its handler at `src/cli.rs:1331` cannot be rea
 
 ---
 
+## Phase 7: Verify the success measures (~22 h)
+
+Goal: prove each item under "Success measures" below, and close the gaps that proving them turns up. Phases 0 to 6 are merged (`main` at `f4c825fa`). Each measure gets either a check that runs in CI or a recorded measurement, and the result is written into this plan.
+
+Two facts shape this phase:
+
+- **No baseline was recorded.** Phase 1 asked for one, but none is in the repository, and the engine has no counters for it: `codemason-research/src` has no LLM-call or bytes-fetched count. The "before" side has to be measured now, from `ad59e125`, the `main` commit just before the Phase 1 merge (`60297bb1`).
+- **The GUI has no Continue.** Cancel, delete, archive, unarchive and open folder are in the GUI; continue is reachable only from slash, CLI and HTTP.
+
+### R-51 Run counters (4 h)
+
+- **Evidence:** a run reports no total time, per-phase time, LLM call count or bytes fetched, so the Phase 1 target cannot be checked.
+- **Change:**
+  - Count LLM requests and their reported tokens at every `client.chat` call (completions, subject summaries, the planner, the query decomposer), and page body bytes at the web gatherer's fetches. The counts are process-wide (`run_counters`): a run builds its engines in many places, and a counter at the request site cannot miss one.
+  - Time each stage from the `SessionEvent::Phase` events the CLI observer already receives. A run announces `web` and `local` together and runs both gatherers at once, so `web`, `local` and `specs` are timed as one `gather+analysis` stage (review of PR 245).
+  - Print one summary line at the end of a CLI run, on stderr. The CLI runs one session per process, so the counts are exactly that run's. They go on no outcome and into no report.
+- **Verify:** a session test with a fake LLM and fake fetcher asserts the counted requests, tokens and bytes equal what the fakes served.
+
+### R-52 Measure before and after Phase 1 (3 h, plus run time)
+
+- **Change:**
+  - Cut a throwaway branch at `ad59e125`, cherry-pick the R-51 commit onto it (resolving by hand), and never merge it.
+  - Pick one fixed topic. Run `cdmn research create` at `--depth standard` and `--depth deep` on both builds, three times each, same model and config, same day. Record the median of each count.
+  - These are live runs: they spend search and LLM credit. Get the user's go-ahead before starting them, with the expected number of runs (12).
+- **Verify:** a results table in this section: build, depth, total time, per-phase time, LLM calls, bytes fetched. The measure passes at 40% less time and 30% fewer LLM calls at `--depth standard`.
+- **If it fails:** record which phase misses, and add follow-up items to this plan. Do not tune the engine inside this phase.
+- **Result (2026-12-12):** 12 runs, interleaved. Topic: "How do Rust async runtimes (tokio, async-std, smol) differ in scheduling and IO?". Model: `router/router` (the default). Before: `ad59e125` + R-51. After: the R-51 commit (`654927ff`), so before the tier fix (`a69b27d8`). Each cell is the median of three runs. Gather is `local` at standard depth and `web` at deep depth; the two gatherers run at the same time, so their times overlap and are not added. The counted LLM calls equal the provider's own `done frame` lines in each run's log.
+
+  | Build | Depth | Total | Gather | Synthesize | Assemble | LLM calls | Tokens in / out | Fetched |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | before | standard | 638.9 s | 565.5 s | 68.8 s | 8.4 s | 183 | 561 k / 123 k | 1.9 MB |
+  | after | standard | 238.6 s | 158.4 s | 49.9 s | 7.6 s | 201 | 628 k / 142 k | 2.2 MB |
+  | before | deep | 718.4 s | 241.4 s | 66.5 s | 426.8 s | 10 | 1114 k / 41 k | 7.0 MB |
+  | after | deep | 1029.1 s | 186.3 s | 178.7 s | 644.2 s | 15 | 740 k / 135 k | 8.6 MB |
+
+  - **Time: met.** Standard depth is 63% faster (638.9 s to 238.6 s); every "after" standard run (175 to 241 s) beat every "before" one (611 to 709 s). Almost all of it is the gather phase (565 s to 158 s).
+  - **LLM calls: missed.** Standard depth makes 10% *more* calls (183 to 201), not 30% fewer. The after build's phase lines put 180 to 240 calls of each run in the gather phase and 3 after it, so Phase 1 made the gather concurrent without making it ask less.
+  - **Deep depth is slower and noisier**, and not part of the measure. Assemble runs 117 to 1154 s after the last LLM call in both builds (one run wrote 722 sources), so it is CPU work, not LLM work.
+  - Follow-ups: R-58 and R-59 below.
+
+### R-53 A late failure keeps the gathered sources (3 h)
+
+- **Evidence:** R-03 (bad citation), R-06 (supervisor synthesis), R-16 (`complete_raw`) and R-21 (checkpoint and resume) each have their own tests, but nothing runs the whole path: gather, fail late, continue.
+- **Change:** an end-to-end session test with a fake LLM that fails at final synthesis after gathering, for tiered and supervisor mode. Add only what the existing tests (`test_research_resume.rs`, `test_research_integration.rs`, `test_llm_completion.rs`) do not already cover: they cover a *cancelled* run resuming from its checkpoint, but not an LLM *failure*.
+- **Verify:** the run does not fail. It writes a report whose summary says the synthesis failed, followed by the mechanical digest, and keeps every gathered source in the outcome, the report and `sources/`. (In both modes the final synthesis is the only LLM call after the gather, so it is the late failure that matters.)
+
+### R-54 Every citation resolves to the right source (3 h)
+
+- **Evidence:** R-04 (stale indices after gap-fill and the synthesis cap) and R-07 (body files colliding across passes) are tested one at a time.
+- **Change:** one session test with gap-fill, the synthesis cap and two web passes all active. The fake LLM cites sources by their content, so a wrong index is visible.
+- **Verify:** every `[#N]` in the written report names the source whose content was cited, and no `[#N]` is left dangling.
+
+### R-55 Lifecycle actions on every surface (5 h)
+
+- **Change:**
+  - Add Continue to the GUI: the List dialog's "More actions" menu, whose confirmation takes an optional follow-up question, and the next steps on a cancelled or failed card (R-31) of a create, continue or update run, using `codemason_gui::material` components.
+  - One table of action x surface, `codemason_research::cli::LIFECYCLE_ACTIONS` (cancel, delete, archive, unarchive, continue, open folder; slash verb and HTTP route). The GUI does not depend on the server, so each surface's tests check their own column against it: the List offers every action (Cancel is the running card's Stop), every verb parses, every route is in `openapi::ROUTES`.
+  - Open folder is exempt on slash and HTTP: it opens the folder in the file manager of the machine the window runs on, which a typed command and a remote client do not have. SPEC.md says so rather than adding a command or route.
+- **Verify:** each column's test fails when a non-exempt cell is removed.
+
+### R-56 Repaint cost stays flat (3 h)
+
+- **Evidence:** R-24 to R-27 throttle refresh, cache the parsed report, build the card log lazily and virtualise the List. A wall-clock check is unreliable here: PERF-078 measured a 94% median swing between two back-to-back runs of the same bench.
+- **Change:** count work instead of time. With a running card and a 200 KB report open, render 100 frames in a kittest harness and count report parses, log line builds and List rows laid out.
+- **Verify:** the report is parsed once, card log and List work stay bounded by what is on screen, and none of the counts grows with the frame count.
+- **Result:** `test_research_repaint_work_stays_flat_over_100_frames` (a 200 KB report is parsed once in 100 frames; a 120-item List lays out the same rows, fewer than 40, every frame) and `test_research_widget_log_work_stays_flat_over_100_frames` (a collapsed log is never built). An open log is rebuilt once per frame, from the whole run record rather than the lines in view; that is flat over frames but grows with the run's length. Follow-up if long runs show it: cache the record by step count.
+
+### R-58 Fewer LLM calls in the standard gather (follow-up, not estimated)
+
+- **Evidence:** R-52: a standard run makes 180 to 240 LLM calls in its gather phase, about one per subject summarized, before and after Phase 1.
+- **Change:** to be designed: batch subject summaries, or skip those relevance already rejects. Re-run R-52's standard rows to check.
+
+### R-59 Deep assemble time (follow-up, not estimated)
+
+- **Evidence:** R-52: a deep run's assemble takes 2 to 19 minutes with no LLM calls, in both builds, and grows with the source count.
+- **Change:** profile assemble on a saved deep corpus and fix what dominates.
+
+### R-57 Close out (1 h)
+
+- **Change:** mark each success measure with its result and the test or table that proves it; set this plan's status to done; CHANGELOG entry.
+- **Verify:** every measure below links to its proof.
+
+---
+
 ## Suggested sequencing
 
 1. **Week 1:** Phase 0 (R-01 to R-10 and the small fixes). Record the performance baseline.
@@ -597,11 +682,17 @@ Wire the CLI `config` subcommand: its handler at `src/cli.rs:1331` cannot be rea
 3. **Week 3:** R-20 (cancel), R-21 (checkpoint and resume), R-30, R-31, R-33.
 4. **Week 4:** R-32, R-34, R-35, R-36 to R-39, R-41 to R-43.
 5. **Week 5:** R-17 to R-19, R-22, Phase 6, R-40.
+6. **Week 6:** Phase 7. R-51 first, because R-52 and R-53 use its counters; R-52's live runs wait for the user's go-ahead.
 
 ### Success measures
 
 - A `--depth standard` run on the baseline topic is at least 40% faster, with at least 30% fewer LLM calls (measured before and after Phase 1).
+  - **Half met (R-52).** 63% faster; 10% more LLM calls, not 30% fewer. See R-52's table; R-58 follows up.
 - No run loses its gathered sources to a single late failure (R-03, R-06, R-16, R-21).
+  - **Met (R-53).** `tests/test_research_late_failure.rs`: a tiered and a supervisor run whose every LLM call fails still finish, say the synthesis failed, and keep every source.
 - Every `[#N]` in a report resolves to the right source (R-04, R-07).
+  - **Met (R-54).** `tests/test_research_citations_resolve.rs`: a full-tier run with gap-fill and a source cap cites each source by a marker only its page holds, and every `[#N]` lands on that page's References row. Proving it found that the full and dissertation tiers skipped most of their pipeline (fixed in `a69b27d8`).
 - Cancel, delete, archive and unarchive, continue, and open folder are reachable from the GUI, slash and HTTP.
+  - **Met (R-55),** with open folder GUI-only by design. `codemason_research::cli::LIFECYCLE_ACTIONS` is the table; `test_research_list_offers_every_lifecycle_action`, `lifecycle_actions_parse_as_slash_commands` and `test_every_research_lifecycle_action_has_its_route` check each column.
 - With a run card visible and a 200 KB report open, the GUI repaint cost stays flat (R-24 to R-27).
+  - **Met (R-56),** counted rather than timed: see R-56's result. An open card log is rebuilt each frame from the whole record (follow-up noted there).
