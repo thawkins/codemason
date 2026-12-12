@@ -158,6 +158,49 @@ pub fn outlined_text_field_with_id(
     field(ui, palette, id, label, text, false, None, supporting, error)
 }
 
+/// [`outlined_text_field_with_id`] with placeholder text: what the field
+/// means when left blank (R-36), drawn in the empty editor while it has the
+/// focus.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the field fills its available width.
+/// * `palette` - the colours.
+/// * `id` - the editor's id.
+/// * `label` - the field's label, also its accessible name.
+/// * `text` - the text being edited.
+/// * `placeholder` - the text shown while the field is empty and focused.
+/// * `supporting` - optional supporting (or error) text under the field.
+/// * `error` - whether the field is in the error state.
+///
+/// # Returns
+///
+/// The response of the text edit inside the field.
+#[allow(clippy::too_many_arguments)]
+pub fn outlined_text_field_placeholder(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    placeholder: &str,
+    supporting: Option<&str>,
+    error: bool,
+) -> Response {
+    field_with_placeholder(
+        ui,
+        palette,
+        id,
+        label,
+        text,
+        false,
+        None,
+        supporting,
+        error,
+        Some(placeholder),
+    )
+}
+
 /// [`outlined_text_field`] for a field whose text is a secret: the editor
 /// masks what is typed and what it holds, and refuses to copy it
 /// (`egui`'s password mode), while the field keeps the same look and the
@@ -774,7 +817,29 @@ fn field(
     supporting: Option<&str>,
     error: bool,
 ) -> Response {
+    field_with_placeholder(
+        ui, palette, id, label, text, password, reveal, supporting, error, None,
+    )
+}
+
+/// [`field`] with placeholder text, drawn in the empty editor while it has the
+/// focus (M3: the label sits in the box while the field is empty and idle, so a
+/// placeholder there would be drawn over it).
+#[allow(clippy::too_many_arguments)]
+fn field_with_placeholder(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id: Id,
+    label: &str,
+    text: &mut String,
+    password: bool,
+    reveal: Option<&mut bool>,
+    supporting: Option<&str>,
+    error: bool,
+    placeholder: Option<&str>,
+) -> Response {
     let m3 = &palette.m3;
+    let focused = ui.memory(|m| m.has_focus(id));
     let width = ui.available_width();
     // The whole field takes clicks (not keyboard focus: Tab goes straight to
     // the editor), so a click on its padding edits it too.
@@ -793,13 +858,16 @@ fn field(
         input
     };
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
-    let edit = TextEdit::singleline(text)
+    let mut edit = TextEdit::singleline(text)
         .id(id)
         .frame(Frame::NONE)
         .font(egui::FontId::proportional(INPUT_SIZE))
         .password(password && !revealed)
         .text_color(on_surface)
         .desired_width(edit_area.width());
+    if focused && let Some(placeholder) = placeholder {
+        edit = edit.hint_text(egui::RichText::new(placeholder).color(rgb(m3.on_surface_variant)));
+    }
     let response = ui.place(edit_area, edit);
     if field.clicked() {
         ui.memory_mut(|m| m.request_focus(response.id));

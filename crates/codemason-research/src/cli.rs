@@ -216,6 +216,12 @@ pub enum ResearchCliCommand {
         /// URL-safe research item name.
         name: String,
     },
+    /// `codemason research unarchive <name>` - return an archived item to
+    /// `complete`, so lists show it again (R-32).
+    Unarchive {
+        /// URL-safe research item name.
+        name: String,
+    },
     /// `codemason research continue <name> [--message <text>]`
     Continue {
         /// URL-safe research item name.
@@ -329,6 +335,9 @@ impl ResearchCliCommand {
             "open" => Self::parse_open(&args[1..]),
             "delete" => Self::parse_delete(&args[1..]),
             "archive" => Self::parse_archive(&args[1..]),
+            "unarchive" => Self::Unarchive {
+                name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
+            },
             // `resume` is `continue` under its other name (R-21).
             "resume" => Self::parse_continue(&args[1..]),
             "continue" => Self::parse_continue(&args[1..]),
@@ -355,6 +364,7 @@ impl ResearchCliCommand {
             | Self::Open { name }
             | Self::Delete { name, .. }
             | Self::Archive { name }
+            | Self::Unarchive { name }
             | Self::Cancel { name }
             | Self::Continue { name, .. }
             | Self::Update { name }
@@ -379,6 +389,7 @@ impl ResearchCliCommand {
             Self::Search { .. } => "search",
             Self::Delete { .. } => "delete",
             Self::Archive { .. } => "archive",
+            Self::Unarchive { .. } => "unarchive",
             Self::Continue { .. } => "continue",
             Self::Update { .. } => "update",
             Self::Cluster { .. } => "cluster",
@@ -949,6 +960,7 @@ impl ResearchCliCommand {
   search <query> [--json]          Search research items
   delete <name> [--yes]            Delete a research item
   archive <name>                   Archive a research item
+  unarchive <name>                 Return an archived item to the list
   continue <name> [--message ...]  Continue a run (resume: same), with a follow-up
   update <name>                    Replay the recorded invocation for a run
   cancel <name>                    Stop a run in progress
@@ -1463,6 +1475,9 @@ pub fn session_event_json(event: &crate::session::SessionEvent) -> String {
         SessionEvent::QueriesDecomposed { queries } => {
             ("queries", serde_json::json!({ "queries": queries }))
         }
+        SessionEvent::WebQuerySearched { query } => {
+            ("query_searched", serde_json::json!({ "query": query }))
+        }
         SessionEvent::WebCaptured {
             url,
             title,
@@ -1735,6 +1750,103 @@ pub fn session_event_json(event: &crate::session::SessionEvent) -> String {
 #[must_use]
 pub fn render_session_event_json(event: &crate::session::SessionEvent) -> String {
     format!("codemason-research: {}", session_event_json(event))
+}
+
+/// Where a CLI run prints one session event (R-40b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliEventLine {
+    /// The `codemason-research: {json}` line, on stdout (`--json`).
+    Stdout(String),
+    /// A short line for a person, on stderr (the default).
+    Stderr(String),
+}
+
+/// Choose how a CLI run prints `event` (R-40b): with `json`, every event as
+/// its JSON line on stdout for a pipe; otherwise a readable line on stderr
+/// for the events a person follows a run by, and nothing for the rest, so
+/// stdout keeps only the run's summary.
+///
+/// # Arguments
+///
+/// * `event` - the session event.
+/// * `json` - whether the caller asked for the event stream (`--json`).
+///
+/// # Returns
+///
+/// The line to print and where, or `None` for an event a person need not see.
+#[must_use]
+pub fn render_session_event_cli(
+    event: &crate::session::SessionEvent,
+    json: bool,
+) -> Option<CliEventLine> {
+    if json {
+        return Some(CliEventLine::Stdout(render_session_event_json(event)));
+    }
+    render_session_event_human(event).map(CliEventLine::Stderr)
+}
+
+/// A readable line for the session events that mark a run's progress
+/// (R-40b): each phase, the planned and searched web queries, a failed step,
+/// a question the run needs answered, and the final source count.
+///
+/// # Returns
+///
+/// The line, or `None` for the many per-source and internal events.
+#[must_use]
+pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Option<String> {
+    use crate::session::SessionEvent;
+    match event {
+        SessionEvent::Phase { phase } => Some(format!("research: phase {}", phase.as_str())),
+        SessionEvent::QueriesDecomposed { queries } => {
+            Some(format!("research: {} web queries planned", queries.len()))
+        }
+        SessionEvent::WebQuerySearched { query } => Some(format!("research: searched \"{query}\"")),
+        SessionEvent::RunStep {
+            step,
+            status,
+            detail,
+        } if status == "failed" => Some(match detail {
+            Some(detail) => format!("research: step {step} failed: {detail}"),
+            None => format!("research: step {step} failed"),
+        }),
+        SessionEvent::NeedsClarification { question } => {
+            Some(format!("research: needs clarification: {question}"))
+        }
+        SessionEvent::Done {
+            total_sources,
+            excluded_count,
+            ..
+        } => Some(format!(
+            "research: gathered {total_sources} sources ({excluded_count} excluded)"
+        )),
+        // Per-source, per-step and internal detail: the JSON stream has it.
+        SessionEvent::RunStep { .. }
+        | SessionEvent::WebCaptured { .. }
+        | SessionEvent::FromUrlBodyPreview { .. }
+        | SessionEvent::FromFileBodyPreview { .. }
+        | SessionEvent::LocalCaptured { .. }
+        | SessionEvent::SpecCaptured { .. }
+        | SessionEvent::WebSearchFailed { .. }
+        | SessionEvent::WebFetchFailed { .. }
+        | SessionEvent::WebSourceExcluded { .. }
+        | SessionEvent::SourceFailed { .. }
+        | SessionEvent::PlanUpdated { .. }
+        | SessionEvent::SubQuestionStatusChanged { .. }
+        | SessionEvent::VerificationResult { .. }
+        | SessionEvent::IterationCompleted { .. }
+        | SessionEvent::FollowUpQueries { .. }
+        | SessionEvent::Analysis(..)
+        | SessionEvent::Synthesis(..)
+        | SessionEvent::TierDone { .. }
+        | SessionEvent::SupervisorPlanUpdated { .. }
+        | SessionEvent::CompetitiveEntities { .. }
+        | SessionEvent::ResearcherSpawned { .. }
+        | SessionEvent::ResearcherProgress { .. }
+        | SessionEvent::ResearcherNote { .. }
+        | SessionEvent::ResearcherCompleted { .. }
+        | SessionEvent::SupervisorMerged { .. }
+        | SessionEvent::ConfigSnapshot { .. } => None,
+    }
 }
 
 /// Render a completed deck run as the single machine-readable JSON line the

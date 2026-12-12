@@ -1,5 +1,25 @@
 //! The Research menu's List dialog: the project's research items as a
-//! scrollable table, with an **Update** and a **View** button against each.
+//! scrollable table, with a **View** button and a row menu against each.
+//!
+//! # Run management (R-32 to R-34)
+//!
+//! **View** is the row's one button. Everything else is in its row menu
+//! ([`MORE_LABEL`]): View deck (when the item has a `DECK-*.md`), Open folder,
+//! Copy path, Update, Archive or Unarchive, and Delete. Update re-runs the
+//! whole pipeline and overwrites the report, and Delete cannot be undone, so
+//! both first turn the dialog into a confirmation - Update's shows the command
+//! it will replay - and run only on its confirm button.
+//!
+//! A search field keeps the rows whose name, title, topic or status contains
+//! its text, and each column heading sorts by that column, again to reverse
+//! (R-35). The topic is drawn under the title as supporting text. (R-41's
+//! `material::table` does not exist yet, so the headings are this dialog's own
+//! clickable labels; they move to that component when it lands.)
+//!
+//! Archived items are hidden until the **Show archived** chip is on. A run
+//! going now is listed as `running` (merged from app-core's trackers when the
+//! dialog draws, so it appears without a re-scan), and a folder whose report
+//! cannot be read as `unreadable`, so the list never contradicts a run's card.
 //!
 //! The Research tab's **List** (and the native menu's **Research > List**)
 //! opens it ([`open`]), which asks app-core to read the focused session's
@@ -41,21 +61,66 @@
 //! backends), and this crate's Material components and palette.
 
 use codemason_app_core::app::App;
-use codemason_app_core::app::research_menu::ResearchRow;
+use codemason_app_core::app::research_menu::{
+    ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, search_and_sort,
+    with_live_runs,
+};
 use egui::Id;
 
 use crate::dialogs::{material_hint, material_modal_closable};
+use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
+use crate::material::chip::{ChipKind, chip};
 use crate::material::feedback::linear_progress;
+use crate::material::icon_button::{IconButtonKind, icon_button};
+use crate::material::menu::{menu_frame, menu_item};
+use crate::material::text_field::outlined_text_field;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, palette_for, rgb};
 
 /// Title of the dialog, also its accessible name.
 pub const RESEARCH_LIST_TITLE: &str = "Research items";
 
-/// The button that re-runs the item on its row, as `/research update` does.
+/// The row menu entry that re-runs the item, as `/research update` does,
+/// after a confirmation (R-33).
 pub const UPDATE_LABEL: &str = "Update";
+
+/// Accessible name prefix of a row's menu button (R-32).
+pub const MORE_LABEL: &str = "More actions for";
+
+/// The row menu entry that opens the item's newest deck.
+pub const VIEW_DECK_LABEL: &str = "View deck";
+
+/// The row menu entry that opens the item's folder.
+pub const OPEN_FOLDER_LABEL: &str = "Open folder";
+
+/// The row menu entry that copies the item's folder path.
+pub const COPY_PATH_LABEL: &str = "Copy path";
+
+/// The row menu entry that archives the item.
+pub const ARCHIVE_LABEL: &str = "Archive";
+
+/// The row menu entry that returns an archived item to the list.
+pub const UNARCHIVE_LABEL: &str = "Unarchive";
+
+/// The row menu entry that deletes the item, after a confirmation.
+pub const DELETE_LABEL: &str = "Delete";
+
+/// The chip that shows archived items too (R-32).
+pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
+
+/// Label of the List's search field (R-35).
+pub const SEARCH_LABEL: &str = "Search research items";
+
+/// Accessible name prefix of a sortable column heading (R-35).
+pub const SORT_BY_LABEL: &str = "Sort by";
+
+/// The confirmation's button that runs the confirmed action.
+pub const CONFIRM_LABEL: &str = "Confirm";
+
+/// The confirmation's button that goes back to the table.
+pub const BACK_LABEL: &str = "Back";
 
 /// The button that opens the item's report in the markdown viewer, as
 /// `/research open` does.
@@ -74,6 +139,9 @@ pub const READING: &str = "Reading this project's research items...";
 /// The table's column headings, in drawing order. The last column holds the
 /// row's two buttons and has no heading of its own.
 pub const COLUMNS: [&str; 4] = ["Name", "Title", "Status", "Updated"];
+
+/// Width of the search field, in points.
+const SEARCH_WIDTH: f32 = 320.0;
 
 /// Width of the dialog, in points.
 const WIDTH: f32 = 980.0;
@@ -113,13 +181,54 @@ const COLUMN_GAP: f32 = 12.0;
 /// below it, so the actions sit comfortably inside the row.
 const ROW_HEIGHT: f32 = 44.0;
 
-/// What a row's button does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a row's button or menu entry does.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResearchActionKind {
-    /// Re-run the item, as `/research update <name>` does.
+    /// Re-run the item, as `/research update <name>` does (confirmed).
     Update,
     /// Show the item's report, as `/research open <name>` does.
     View,
+    /// Show this deck file in the viewer.
+    ViewDeck(std::path::PathBuf),
+    /// Open the item's folder in the system file manager.
+    OpenFolder,
+    /// Copy the item's folder path.
+    CopyPath,
+    /// Archive, unarchive or delete (confirmed) the item.
+    Manage(ResearchManage),
+}
+
+/// An action the reader must confirm before it runs (R-33): the dialog shows
+/// this instead of its table until Confirm or Back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pending {
+    /// The action to run on Confirm.
+    action: ResearchAction,
+    /// What the confirmation says.
+    question: String,
+}
+
+/// The egui memory slot of the confirmation the dialog is showing.
+fn pending_id() -> Id {
+    Id::unique("codemason_research_list_pending")
+}
+
+/// The egui memory slot of the search field's text (R-35).
+fn query_id() -> Id {
+    Id::unique("codemason_research_list_query")
+}
+
+/// The egui memory slot of the sort column and direction (R-35).
+fn sort_id() -> Id {
+    Id::unique("codemason_research_list_sort")
+}
+
+/// The sort the List opens with: newest first.
+const DEFAULT_SORT: (ResearchSort, bool) = (ResearchSort::Updated, false);
+
+/// The egui memory slot of the Show archived chip.
+fn archived_id() -> Id {
+    Id::unique("codemason_research_list_archived")
 }
 
 /// What the dialog hands the shell: an item and what was asked of it.
@@ -177,6 +286,8 @@ fn status_tone(status: &str) -> BadgeTone {
         "complete" => BadgeTone::Success,
         "in-progress" => BadgeTone::Primary,
         "archived" => BadgeTone::Neutral,
+        STATUS_RUNNING => BadgeTone::Primary,
+        STATUS_UNREADABLE => BadgeTone::Error,
         _ => BadgeTone::Secondary,
     }
 }
@@ -199,6 +310,8 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
     }
     let palette = palette_for(app, ctx);
     let mut chosen: Option<ResearchAction> = None;
+    // An action the confirmation released, which runs without asking again.
+    let mut confirmed = false;
     let (modal, close) = material_modal_closable(
         ctx,
         &palette,
@@ -207,22 +320,137 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
         WIDTH,
         CLOSE_LIST,
         |ui| {
-            match app.research_list_rows() {
+            if let Some(pending) = ctx.data(|d| d.get_temp::<Pending>(pending_id())) {
+                chosen = confirm(ui, &palette, pending);
+                confirmed = chosen.is_some();
+                return;
+            }
+            let Some(rows) = app.research_list_rows() else {
                 // The scan app-core started when the dialog opened has not
                 // landed yet, so what it will hold is not known: say so rather
                 // than draw an empty table.
-                None => reading(ui, &palette),
-                Some([]) => material_hint(ui, &palette, NOTHING_TO_SHOW),
-                Some(rows) => chosen = table(ctx, ui, &palette, rows),
+                reading(ui, &palette);
+                return;
+            };
+            let live = app
+                .research_runs_in_project()
+                .map(|run| (run.name.as_str(), run.topic.as_str()));
+            let mut rows = with_live_runs(rows, live);
+            let show_archived = ctx.data(|d| d.get_temp::<bool>(archived_id()).unwrap_or(false));
+            let mut query = ctx.data(|d| d.get_temp::<String>(query_id()).unwrap_or_default());
+            ui.horizontal(|ui| {
+                ui.allocate_ui(egui::vec2(SEARCH_WIDTH, ui.available_height()), |ui| {
+                    outlined_text_field(ui, &palette, SEARCH_LABEL, &mut query, None, false);
+                });
+                ui.add_space(space::SM);
+                if chip(
+                    ui,
+                    &palette,
+                    ChipKind::Filter {
+                        selected: show_archived,
+                    },
+                    None,
+                    SHOW_ARCHIVED_LABEL,
+                )
+                .clicked()
+                {
+                    ctx.data_mut(|d| d.insert_temp(archived_id(), !show_archived));
+                }
+            });
+            ctx.data_mut(|d| d.insert_temp(query_id(), query.clone()));
+            ui.add_space(space::SM);
+            if !show_archived {
+                rows.retain(|row| row.status != "archived");
+            }
+            let (sort, ascending) = ctx.data(|d| {
+                d.get_temp::<(ResearchSort, bool)>(sort_id())
+                    .unwrap_or(DEFAULT_SORT)
+            });
+            search_and_sort(&mut rows, &query, sort, ascending);
+            if rows.is_empty() {
+                material_hint(ui, &palette, NOTHING_TO_SHOW);
+            } else {
+                chosen = table(ctx, ui, &palette, &rows);
             }
         },
     );
+    // A row asked for an action that must be confirmed first: show the
+    // confirmation in place of the table, and run nothing yet.
+    if let Some(action) = chosen.take_if(|action| !confirmed && needs_confirm(&action.kind)) {
+        let question = confirm_question(app, &action);
+        ctx.data_mut(|d| d.insert_temp(pending_id(), Pending { action, question }));
+    }
     // Esc or a click outside closes too.
     if chosen.is_some() || close || modal.should_close() {
-        ctx.data_mut(|d| d.remove::<()>(state_id()));
+        ctx.data_mut(|d| {
+            d.remove::<()>(state_id());
+            d.remove::<Pending>(pending_id());
+        });
         return chosen;
     }
     None
+}
+
+/// Whether `kind` must be confirmed before it runs (R-33): Update re-runs the
+/// whole pipeline and overwrites the report, and Delete cannot be undone.
+fn needs_confirm(kind: &ResearchActionKind) -> bool {
+    matches!(
+        kind,
+        ResearchActionKind::Update | ResearchActionKind::Manage(ResearchManage::Delete)
+    )
+}
+
+/// What the confirmation for `action` says: Update's names the command it
+/// will replay, so the reader sees what will run (R-33).
+fn confirm_question(app: &App, action: &ResearchAction) -> String {
+    match action.kind {
+        ResearchActionKind::Manage(ResearchManage::Delete) => format!(
+            "Delete research/{} and everything in it? This cannot be undone.",
+            action.name
+        ),
+        _ => {
+            let recorded = app
+                .research_list_rows()
+                .and_then(|rows| rows.iter().find(|row| row.name == action.name))
+                .and_then(|row| row.invocation.clone());
+            match recorded {
+                Some(line) => format!(
+                    "Re-run {} and overwrite its report? This replays:\n\n{line}",
+                    action.name
+                ),
+                None => format!(
+                    "Re-run {} and overwrite its report? It recorded no command to \
+                     replay, so the update will say so.",
+                    action.name
+                ),
+            }
+        }
+    }
+}
+
+/// Draw the confirmation the dialog shows in place of its table.
+///
+/// # Returns
+///
+/// The confirmed action on Confirm; `None` while it waits, or after Back
+/// (which returns to the table).
+fn confirm(ui: &mut egui::Ui, palette: &Palette, pending: Pending) -> Option<ResearchAction> {
+    ui.label(
+        egui::RichText::new(&pending.question)
+            .size(text_size::BODY)
+            .color(rgb(palette.m3.on_surface)),
+    );
+    ui.add_space(space::MD);
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        if button(ui, palette, ButtonKind::Text, None, BACK_LABEL).clicked() {
+            ui.ctx().data_mut(|d| d.remove::<Pending>(pending_id()));
+        }
+        if button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked() {
+            chosen = Some(pending.action.clone());
+        }
+    });
+    chosen
 }
 
 /// Draw what the dialog shows while its rows are being read.
@@ -361,28 +589,51 @@ fn table_height(ctx: &egui::Context) -> f32 {
 /// * `title_width` - the width of the title column, in points.
 fn heading_row(ui: &mut egui::Ui, palette: &Palette, title_width: f32) {
     let colour = rgb(palette.m3.on_surface_variant);
-    let heading = |ui: &mut egui::Ui, width: f32, label: &str| {
+    let current = ui.ctx().data(|d| {
+        d.get_temp::<(ResearchSort, bool)>(sort_id())
+            .unwrap_or(DEFAULT_SORT)
+    });
+    let heading = |ui: &mut egui::Ui, width: f32, label: &str, key: ResearchSort| {
         column(ui, width, |ui| {
-            if label.is_empty() {
-                return;
-            }
-            ui.add(
+            // The sorted column carries an ASCII arrow for its direction.
+            let marker = match current {
+                (sorted, true) if sorted == key => " ^",
+                (sorted, false) if sorted == key => " v",
+                _ => "",
+            };
+            let response = ui.add(
                 egui::Label::new(
-                    egui::RichText::new(label)
+                    egui::RichText::new(format!("{label}{marker}"))
                         .size(text_size::SMALL)
                         .color(colour),
                 )
                 .truncate()
-                .selectable(false),
+                .selectable(false)
+                .sense(egui::Sense::click()),
             );
+            let name = format!("{SORT_BY_LABEL} {label}");
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_role(egui::accesskit::Role::Button);
+                node.set_label(name);
+            });
+            if response.clicked() {
+                // A second click on the sorted column reverses it; a new
+                // column starts in its natural direction (A to Z, newest
+                // first for Updated).
+                let next = match current {
+                    (sorted, ascending) if sorted == key => (key, !ascending),
+                    _ => (key, key != ResearchSort::Updated),
+                };
+                ui.ctx().data_mut(|d| d.insert_temp(sort_id(), next));
+            }
         });
     };
     ui.horizontal(|ui| {
-        heading(ui, NAME_WIDTH, COLUMNS[0]);
-        heading(ui, title_width, COLUMNS[1]);
-        heading(ui, STATUS_WIDTH, COLUMNS[2]);
-        heading(ui, UPDATED_WIDTH, COLUMNS[3]);
-        heading(ui, ACTIONS_WIDTH, "");
+        heading(ui, NAME_WIDTH, COLUMNS[0], ResearchSort::Name);
+        heading(ui, title_width, COLUMNS[1], ResearchSort::Title);
+        heading(ui, STATUS_WIDTH, COLUMNS[2], ResearchSort::Status);
+        heading(ui, UPDATED_WIDTH, COLUMNS[3], ResearchSort::Updated);
+        column(ui, ACTIONS_WIDTH, |_| {});
     });
 }
 
@@ -414,7 +665,23 @@ fn item_row(
                 ui.add(egui::Label::new(egui::RichText::new(&row.name).color(content)).truncate());
             });
             column(ui, title_width, |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(&row.title).color(content)).truncate());
+                // The topic under the title, as supporting text (R-35).
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&row.title).color(content)).truncate(),
+                    );
+                    if !row.topic.is_empty() && row.topic != row.title {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&row.topic)
+                                    .size(text_size::SMALL)
+                                    .color(supporting),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
             });
             column(ui, STATUS_WIDTH, |ui| {
                 badge(ui, palette, status_tone(&row.status), &row.status);
@@ -426,20 +693,23 @@ fn item_row(
                 );
             });
             column(ui, ACTIONS_WIDTH, |ui| {
-                // The visible word is the action; the accessible name adds the
-                // item, so a screen reader hears which row a button belongs to.
-                let update = named(ui, palette, UPDATE_LABEL, &row.name);
-                ui.add_space(space::XS);
-                let view = named(ui, palette, VIEW_LABEL, &row.name);
-                if update.clicked() {
-                    chosen = Some(ResearchAction {
-                        kind: ResearchActionKind::Update,
-                        name: row.name.clone(),
-                    });
-                }
+                // View is the row's one button (R-33); a row with no report
+                // to open (unreadable, or running before its first write)
+                // draws it disabled.
+                let readable = row.status != STATUS_UNREADABLE && !row.created_at.is_empty();
+                let view = ui
+                    .add_enabled_ui(readable, |ui| named(ui, palette, VIEW_LABEL, &row.name))
+                    .inner;
                 if view.clicked() {
                     chosen = Some(ResearchAction {
                         kind: ResearchActionKind::View,
+                        name: row.name.clone(),
+                    });
+                }
+                ui.add_space(space::XS);
+                if let Some(kind) = row_menu(ui, palette, row) {
+                    chosen = Some(ResearchAction {
+                        kind,
                         name: row.name.clone(),
                     });
                 }
@@ -448,6 +718,63 @@ fn item_row(
         chosen
     })
     .inner
+}
+
+/// Draw a row's menu button and, while it is open, its menu (R-32).
+///
+/// # Returns
+///
+/// The entry chosen this frame, if any.
+fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<ResearchActionKind> {
+    let label = format!("{MORE_LABEL} {}", row.name);
+    let response = icon_button(
+        ui,
+        palette,
+        IconButtonKind::Standard,
+        Icon::ChevronDown,
+        &label,
+        None,
+    );
+    let running = row.status == STATUS_RUNNING;
+    let mut entries: Vec<(&str, ResearchActionKind)> = Vec::new();
+    if let Some(deck) = &row.deck {
+        entries.push((VIEW_DECK_LABEL, ResearchActionKind::ViewDeck(deck.clone())));
+    }
+    entries.push((OPEN_FOLDER_LABEL, ResearchActionKind::OpenFolder));
+    entries.push((COPY_PATH_LABEL, ResearchActionKind::CopyPath));
+    // A running item is changed by its run; managing it now would race it.
+    if !running && row.status != STATUS_UNREADABLE {
+        entries.push((UPDATE_LABEL, ResearchActionKind::Update));
+        if row.status == "archived" {
+            entries.push((
+                UNARCHIVE_LABEL,
+                ResearchActionKind::Manage(ResearchManage::Unarchive),
+            ));
+        } else {
+            entries.push((
+                ARCHIVE_LABEL,
+                ResearchActionKind::Manage(ResearchManage::Archive),
+            ));
+        }
+    }
+    if !running {
+        entries.push((
+            DELETE_LABEL,
+            ResearchActionKind::Manage(ResearchManage::Delete),
+        ));
+    }
+    egui::Popup::menu(&response)
+        .frame(menu_frame(palette))
+        .show(|ui| {
+            let mut picked = None;
+            for (label, kind) in entries {
+                if menu_item(ui, palette, None, label, None).clicked() {
+                    picked = Some(kind);
+                }
+            }
+            picked
+        })
+        .and_then(|shown| shown.inner)
 }
 
 /// Draw a row action, named for the item it acts on.

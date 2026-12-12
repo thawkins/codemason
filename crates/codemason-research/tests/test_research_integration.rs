@@ -149,6 +149,28 @@ async fn write_document_persists_supports_files_and_index() {
     assert!(index.contains("rust-async"));
 }
 
+/// R-32: unarchive returns an archived item to `complete`, so the default list
+/// shows it again; the `unarchive` verb parses to the command.
+#[tokio::test]
+async fn unarchive_returns_an_archived_item_to_the_list() {
+    let tmp = crate::test_temp_dir().unwrap();
+    let mgr = ResearchManager::new(tmp.path());
+    mgr.create("rust-async", "Rust Async", "topic")
+        .await
+        .unwrap();
+    mgr.archive("rust-async").await.unwrap();
+    mgr.unarchive("rust-async").await.unwrap();
+    let listed = mgr.list(false).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, ResearchStatus::Complete);
+    assert_eq!(
+        codemason_research::cli::ResearchCliCommand::parse("unarchive rust-async"),
+        codemason_research::cli::ResearchCliCommand::Unarchive {
+            name: "rust-async".to_string()
+        }
+    );
+}
+
 #[tokio::test]
 async fn archive_then_default_list_excludes_item() {
     let tmp = crate::test_temp_dir().unwrap();

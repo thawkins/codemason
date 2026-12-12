@@ -421,3 +421,46 @@ fn render_session_event_json_prefixes_kind() {
         [] as [std::string::String; 0]
     );
 }
+
+/// R-40b: by default a phase goes to stderr as a readable line and a
+/// per-source event prints nothing; with `--json` every event goes to stdout
+/// as its JSON line.
+#[test]
+fn test_cli_session_event_routes_human_lines_to_stderr_and_json_to_stdout() {
+    use codemason_research::session::{SessionEvent, SessionPhase};
+    use codemason_research::{CliEventLine, render_session_event_cli};
+    let phase = SessionEvent::Phase {
+        phase: SessionPhase::Web,
+    };
+    assert_eq!(
+        render_session_event_cli(&phase, false),
+        Some(CliEventLine::Stderr(format!(
+            "research: phase {}",
+            SessionPhase::Web.as_str()
+        )))
+    );
+    let step = SessionEvent::RunStep {
+        step: "web".to_string(),
+        status: "completed".to_string(),
+        detail: None,
+    };
+    assert_eq!(render_session_event_cli(&step, false), None);
+    let failed = SessionEvent::RunStep {
+        step: "web".to_string(),
+        status: "failed".to_string(),
+        detail: Some("timeout".to_string()),
+    };
+    assert_eq!(
+        render_session_event_cli(&failed, false),
+        Some(CliEventLine::Stderr(
+            "research: step web failed: timeout".to_string()
+        ))
+    );
+    match render_session_event_cli(&step, true) {
+        Some(CliEventLine::Stdout(line)) => {
+            assert!(line.starts_with("codemason-research: {"), "{line}");
+            assert!(line.contains("\"run_step\""), "{line}");
+        }
+        other => panic!("expected a stdout JSON line, got {other:?}"),
+    }
+}

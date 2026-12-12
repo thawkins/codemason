@@ -10,7 +10,10 @@
 mod support;
 
 use codemason_app_core::app::App;
-use codemason_app_core::app::research_menu::{ResearchRow, research_index};
+use codemason_app_core::app::research_menu::{
+    ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, research_index, search_and_sort,
+    with_live_runs,
+};
 
 /// A scratch project directory holding the research items a test writes,
 /// removed on drop.
@@ -123,8 +126,13 @@ fn test_research_index_lists_items_newest_first() {
     );
 }
 
+/// R-32/R-34: archived items are listed with their status (the dialog hides
+/// them behind its chip), a folder with no report is listed as unreadable
+/// rather than hidden, and `_templates` is still not an item. (Before R-32
+/// archived items and report-less folders were skipped; the plan changed that
+/// rule, so this test replaced the one pinning it.)
 #[test]
-fn test_research_index_leaves_out_archived_reports_items_with_no_report_and_folders() {
+fn test_research_index_lists_archived_and_unreadable_items_and_skips_folders() {
     let scratch = Scratch::new("skips");
     scratch
         .item(
@@ -144,11 +152,46 @@ fn test_research_index_leaves_out_archived_reports_items_with_no_report_and_fold
         .dir("no-report-yet")
         .dir("_templates");
     let rows = scratch.rows();
-    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    let named: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.status.as_str()))
+        .collect();
     assert_eq!(
-        names,
-        ["kept"],
-        "archived items are left out without --all, and a folder with no report is not an item"
+        named,
+        [
+            ("kept", "complete"),
+            ("archived-run", "archived"),
+            ("no-report-yet", STATUS_UNREADABLE),
+        ],
+    );
+}
+
+/// R-34: a run going now is merged in: its listed item reads `running`, and a
+/// run with no report yet gets a row of its own, first.
+#[test]
+fn test_research_index_merges_live_runs() {
+    let scratch = Scratch::new("live");
+    scratch.item(
+        "kept",
+        "RESEARCH-2025-02-14.md",
+        "Kept",
+        "complete",
+        "2025-02-14T09:00:00Z",
+    );
+    let rows = with_live_runs(
+        &scratch.rows(),
+        [("kept", "kept topic"), ("fresh", "a new topic")],
+    );
+    let named: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.title.as_str(), row.status.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            ("fresh", "a new topic", STATUS_RUNNING),
+            ("kept", "Kept", STATUS_RUNNING),
+        ]
     );
 }
 
@@ -295,4 +338,100 @@ fn test_research_index_accepts_leading_blank_lines() {
     let rows = scratch.rows();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].title, "Leading blank");
+}
+
+/// R-35: the search keeps rows matching name, title, topic or status, ignoring
+/// case, and each column sorts both ways.
+#[test]
+fn test_research_index_search_and_sort() {
+    let scratch = Scratch::new("search-sort");
+    scratch
+        .item(
+            "beta",
+            "RESEARCH-2025-02-14.md",
+            "Async Runtimes",
+            "complete",
+            "2025-02-14T09:00:00Z",
+        )
+        .item(
+            "alpha",
+            "RESEARCH-2025-02-13.md",
+            "Zig build system",
+            "draft",
+            "2025-02-13T09:00:00Z",
+        );
+    let names =
+        |rows: &[ResearchRow]| -> Vec<String> { rows.iter().map(|row| row.name.clone()).collect() };
+    let mut rows = scratch.rows();
+    search_and_sort(&mut rows, "ASYNC", ResearchSort::Updated, false);
+    assert_eq!(names(&rows), ["beta"], "the title matches, ignoring case");
+    let mut rows = scratch.rows();
+    search_and_sort(&mut rows, "draft", ResearchSort::Updated, false);
+    assert_eq!(names(&rows), ["alpha"], "the status matches");
+    let mut rows = scratch.rows();
+    search_and_sort(&mut rows, "", ResearchSort::Name, true);
+    assert_eq!(names(&rows), ["alpha", "beta"]);
+    search_and_sort(&mut rows, " ", ResearchSort::Name, false);
+    assert_eq!(names(&rows), ["beta", "alpha"]);
+    search_and_sort(&mut rows, "", ResearchSort::Updated, true);
+    assert_eq!(names(&rows), ["alpha", "beta"], "oldest first");
+}
+
+/// PR #242 review: the List merges only the live runs started in its own
+/// project; a run in another project's session is left out, even when it
+/// shares a name with one of this project's items.
+#[test]
+fn test_research_runs_in_project_leaves_out_another_projects_runs() {
+    use codemason_app_core::research_progress::ResearchProgress;
+    let here = Scratch::new("runs-here");
+    let there = Scratch::new("runs-there");
+    let mut app: App = support::make_app();
+    app.cwd_path = there.root.clone();
+    app.begin_research_progress(ResearchProgress::new("shared", "elsewhere"));
+    app.cwd_path = here.root.clone();
+    app.begin_research_progress(ResearchProgress::new("local", "here"));
+    let names: Vec<&str> = app
+        .research_runs_in_project()
+        .map(|run| run.name.as_str())
+        .collect();
+    assert_eq!(names, ["local"]);
+}
+
+/// PR #242 review: a run that finishes while the List is open is read again
+/// from disk, so its row shows the status it wrote instead of vanishing.
+#[tokio::test]
+async fn test_research_list_reads_again_when_a_run_finishes() {
+    use codemason_app_core::research_progress::ResearchProgress;
+    let scratch = Scratch::new("rescan");
+    let mut app: App = support::make_app();
+    app.cwd_path = scratch.root.clone();
+    app.open_research_list();
+    settle(&mut app).await;
+    assert_eq!(rows_of(&app).len(), 0, "the project starts with no items");
+    app.begin_research_progress(ResearchProgress::new("fresh", "a topic"));
+    app.rescan_research_list_after_runs();
+    // The run writes its report and finishes.
+    scratch.item(
+        "fresh",
+        "RESEARCH-2025-03-01.md",
+        "Fresh",
+        "complete",
+        "2025-03-01T09:00:00Z",
+    );
+    if let Some(run) = app.research_progress.last_mut() {
+        run.done = true;
+    }
+    app.rescan_research_list_after_runs();
+    assert!(
+        app.research_list_rows().is_some(),
+        "the rows on screen stay while the new scan runs"
+    );
+    for _ in 0..600 {
+        app.poll_research_list();
+        if rows_of(&app).iter().any(|row| row.name == "fresh") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the finished run's item was not read within 3s");
 }

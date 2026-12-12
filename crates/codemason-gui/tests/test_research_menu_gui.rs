@@ -17,13 +17,14 @@ mod support;
 use codemason_app_core::app::research_menu::{CREATE_OPTIONS, GROUPS};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::research_create::{
-    CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
+    ADVANCED_LABEL, CANCEL_CREATE, NAME_LABEL, OK_CREATE, RESEARCH_CREATE_TITLE, TOPIC_LABEL,
     is_open as create_open,
 };
 use codemason_gui::dialogs::research_list as list_dialog;
 use codemason_gui::dialogs::research_list::{
-    CLOSE_LIST, NOTHING_TO_SHOW, READING, RESEARCH_LIST_TITLE, UPDATE_LABEL, VIEW_LABEL,
-    is_open as list_open,
+    ARCHIVE_LABEL, CLOSE_LIST, CONFIRM_LABEL, DELETE_LABEL, MORE_LABEL, NOTHING_TO_SHOW, READING,
+    RESEARCH_LIST_TITLE, SEARCH_LABEL, SHOW_ARCHIVED_LABEL, SORT_BY_LABEL, UNARCHIVE_LABEL,
+    UPDATE_LABEL, VIEW_LABEL, is_open as list_open,
 };
 use codemason_gui::dialogs::research_view::RESEARCH_VIEW_TITLE;
 use codemason_gui::keys::default_keymap;
@@ -322,8 +323,11 @@ fn test_research_tab_entries_are_the_research_menus_own_actions() {
     assert_eq!(tab.groups[0].label, "Research");
 }
 
+/// R-36: the dialog opens on the topic (the name is suggested from it), with
+/// the other options behind Advanced. (Before R-36 it opened on the name; the
+/// plan changed that, so this test replaced the one pinning it.)
 #[test]
-fn test_research_create_opens_with_name_then_topic_and_a_tab_per_group() {
+fn test_research_create_opens_with_topic_then_name_and_advanced() {
     let scratch = Scratch::new("create-opens");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
@@ -334,11 +338,21 @@ fn test_research_create_opens_with_name_then_topic_and_a_tab_per_group() {
             .next()
             .is_some()
     );
-    assert!(harness.get_by_label(NAME_LABEL).is_focused());
+    assert!(harness.get_by_label(TOPIC_LABEL).is_focused());
     assert!(
-        harness.query_all_by_label(TOPIC_LABEL).next().is_some(),
-        "the topic is offered"
+        harness.query_all_by_label(NAME_LABEL).next().is_some(),
+        "the name is offered"
     );
+    assert!(
+        harness.query_all_by_label(ADVANCED_LABEL).next().is_some(),
+        "the other options are behind Advanced"
+    );
+}
+
+/// Open the Create dialog's Advanced section.
+fn open_advanced(harness: &mut Harness<'static, Shell>) {
+    harness.get_by_label(ADVANCED_LABEL).click();
+    harness.run();
 }
 
 #[test]
@@ -346,8 +360,9 @@ fn test_research_create_offers_every_create_option_on_its_group_tab() {
     let scratch = Scratch::new("create-options");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
-    // Every option `/research create` documents is reachable: the tab of its
-    // group holds its field. The loop covers the option list, so an option
+    open_advanced(&mut harness);
+    // Every option `/research create` documents is reachable: the first
+    // screen or the tab of its group holds its field. The loop covers the option list, so an option
     // added there without a dialog change is caught here.
     for group in GROUPS {
         open_tab(&mut harness, group);
@@ -385,6 +400,8 @@ fn test_research_create_ok_stays_disabled_until_the_name_is_a_research_name() {
             .is_disabled(),
         "Start research begins disabled"
     );
+    harness.get_by_label(NAME_LABEL).click();
+    harness.run();
     harness.get_by_label(NAME_LABEL).type_text("Has Space");
     harness.run();
     // A research name is lowercase letters, digits and hyphens from a letter,
@@ -403,8 +420,11 @@ fn test_research_create_marks_an_option_the_command_would_refuse() {
     let scratch = Scratch::new("create-option-error");
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     open_entry(&mut harness, "Create");
+    harness.get_by_label(NAME_LABEL).click();
+    harness.run();
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
     harness.run();
+    open_advanced(&mut harness);
     // `--iterations` takes an integer, so the command refuses "3x" and the
     // dialog says so before anything is started.
     harness.get_by_label("Iterations").click();
@@ -436,6 +456,8 @@ fn test_research_create_starts_the_run_with_the_typed_values() {
     open_entry(&mut harness, "Create");
     // Each field is clicked before it is typed into: typing goes to whichever
     // field holds the keyboard, which is the one last clicked.
+    harness.get_by_label(NAME_LABEL).click();
+    harness.run();
     harness.get_by_label(NAME_LABEL).type_text("rust-async");
     harness.run();
     harness.get_by_label(TOPIC_LABEL).click();
@@ -713,14 +735,14 @@ fn test_research_list_opens_a_table_of_the_projects_items() {
         harness.query_all_by_label("complete").next().is_some(),
         "the item's status is a column"
     );
-    // Each row carries its two actions, named for the item they act on so a
-    // screen reader hears which row a button belongs to.
+    // Each row carries View and its menu (R-32/R-33), named for the item
+    // they act on so a screen reader hears which row a button belongs to.
     assert!(
         harness
-            .query_all_by_label(&format!("{UPDATE_LABEL} topic-a"))
+            .query_all_by_label(&format!("{MORE_LABEL} topic-a"))
             .next()
             .is_some(),
-        "the row can be updated"
+        "the row has a menu"
     );
     assert!(
         harness
@@ -749,9 +771,12 @@ fn test_research_list_columns_line_up_and_actions_sit_beside_them() {
     let dialog = harness
         .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
         .rect();
-    let update_a = harness.get_by_label("Update topic-a").rect();
-    let view_a = harness.get_by_label("View topic-a").rect();
-    let update_b = harness.get_by_label("Update topic-b").rect();
+    // View is first and the row's menu beside it (R-33).
+    let update_a = harness.get_by_label("View topic-a").rect();
+    let view_a = harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .rect();
+    let update_b = harness.get_by_label("View topic-b").rect();
     // The two rows' columns line up: the same button in each row starts at the
     // same x.
     assert!(
@@ -760,11 +785,11 @@ fn test_research_list_columns_line_up_and_actions_sit_beside_them() {
         update_a.left(),
         update_b.left()
     );
-    // Update sits left of View, both at the row's right edge and inside the
+    // View sits left of the menu, both at the row's right edge and inside the
     // dialog, so neither is pushed out by a long title.
     assert!(
         update_a.right() < view_a.left(),
-        "Update sits left of View: {} vs {}",
+        "View sits left of the menu: {} vs {}",
         update_a.right(),
         view_a.left()
     );
@@ -832,9 +857,22 @@ fn test_research_list_update_runs_the_update_command() {
     let (_runtime, mut harness) = rig(scratch.dir.dir());
     let mut bus = harness.state().app().event_bus.subscribe();
     open_list(&mut harness);
+    // Update is in the row's menu, behind a confirmation (R-33).
     harness
-        .get_by_label(&format!("{UPDATE_LABEL} topic-a"))
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
         .click();
+    harness.run();
+    harness.get_by_label(UPDATE_LABEL).click();
+    harness.run();
+    assert!(list_open(&harness.ctx), "Update asks before it runs");
+    assert!(
+        harness
+            .query_all_by_label_contains("recorded no command to replay")
+            .next()
+            .is_some(),
+        "the confirmation says what the update would replay"
+    );
+    harness.get_by_label(CONFIRM_LABEL).click();
     harness.run();
     assert!(
         !list_open(&harness.ctx),
@@ -970,7 +1008,8 @@ fn test_research_list_scrolls_sideways_to_its_actions_in_a_narrow_window() {
     let dialog = harness
         .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
         .rect();
-    let view = format!("{VIEW_LABEL} topic-a");
+    // The row's last action is its menu button (R-32).
+    let view = format!("{MORE_LABEL} topic-a");
     let before = harness.get_by_label(&view).rect();
     assert!(
         before.right() > dialog.right(),
@@ -981,7 +1020,10 @@ fn test_research_list_scrolls_sideways_to_its_actions_in_a_narrow_window() {
     // The table scrolls sideways - the heading row and the item rows together -
     // so the actions can be brought into view instead of being cut off past the
     // dialog's edge.
-    harness.hover_at(dialog.center());
+    // Over the table's row: the dialog's centre can fall on the Show archived
+    // chip above the table, which does not scroll.
+    let row = harness.get_by_label("topic-a").rect();
+    harness.hover_at(row.center());
     harness.run_steps(3);
     harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Page,
@@ -1117,12 +1159,18 @@ fn test_research_view_prepares_the_report_once() {
         1,
         "ten frames prepare the report once"
     );
-    assert!(
-        harness.query_by_label("Section 1").is_some(),
-        "the first section is drawn"
-    );
-    assert!(
-        harness.query_by_label("Section 60").is_none(),
+    // The outline beside the body (R-40) lists every heading as an option;
+    // these count the body's own text only.
+    let in_body = |label: &str| {
+        harness
+            .query_all_by_label(label)
+            .filter(|node| node.accesskit_node().role() != Role::ListBoxOption)
+            .count()
+    };
+    assert_eq!(in_body("Section 1"), 1, "the first section is drawn");
+    assert_eq!(
+        in_body("Section 60"),
+        0,
         "a section far below the view is not laid out"
     );
 }
@@ -1145,4 +1193,333 @@ fn test_research_list_draws_only_visible_rows() {
         .count();
     assert!(drawn > 0, "the first rows are drawn");
     assert!(drawn < 40, "only the rows in view are drawn: {drawn}");
+}
+
+/// R-31: a card button runs its `/research` command through the same path a
+/// typed command takes, and refuses a line that is not one.
+#[test]
+fn test_research_card_runs_its_recorded_research_command() {
+    let scratch = Scratch::new("card-run");
+    scratch.item("topic-a", "Topic A");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    let mut bus = harness.state().app().event_bus.subscribe();
+    {
+        let _enter = runtime.enter();
+        harness.state_mut().app_mut().research_run_from_card(
+            "topic-a",
+            "Topic A",
+            "/research open topic-a",
+        );
+    }
+    let event = wait_for(&mut bus, |event| {
+        matches!(event, Event::OpenResearchView { .. })
+    });
+    let Event::OpenResearchView { name, .. } = event else {
+        unreachable!("the waiter matched an open-research-view event");
+    };
+    assert_eq!(name, "topic-a");
+
+    let app = harness.state_mut().app_mut();
+    app.research_run_from_card("topic-a", "Topic A", "rm -rf /");
+    assert!(
+        app.status.contains("no /research command"),
+        "a line that is not a /research command is refused: {}",
+        app.status
+    );
+}
+
+/// Write an item whose frontmatter records `status` and `invocation`.
+fn item_with(scratch: &Scratch, name: &str, status: &str, invocation: Option<&str>) {
+    let dir = scratch.dir.dir().join("research").join(name);
+    std::fs::create_dir_all(&dir).expect("research item dir");
+    let invocation = invocation
+        .map(|line| format!("invocation: \"{line}\"\n"))
+        .unwrap_or_default();
+    std::fs::write(
+        dir.join("RESEARCH-2025-02-14.md"),
+        format!(
+            "---\nname: {name}\ntitle: {name}\ntopic: {name}\nstatus: {status}\n\
+             created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\n{invocation}---\n\n\
+             # {name}\n"
+        ),
+    )
+    .expect("report");
+}
+
+/// R-32: archived items are hidden until Show archived is on, and then their
+/// menu offers Unarchive instead of Archive.
+#[test]
+fn test_research_list_shows_archived_items_behind_the_chip() {
+    let scratch = Scratch::new("list-archived");
+    scratch.item("kept", "Kept");
+    item_with(&scratch, "old", "archived", None);
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    assert!(harness.query_all_by_label("old").next().is_none());
+    harness.get_by_label(SHOW_ARCHIVED_LABEL).click();
+    harness.run();
+    assert!(
+        harness.query_all_by_label("old").next().is_some(),
+        "the chip shows the archived item"
+    );
+    harness.get_by_label(&format!("{MORE_LABEL} old")).click();
+    harness.run();
+    harness.get_by_label(UNARCHIVE_LABEL);
+    assert!(harness.query_by_label(ARCHIVE_LABEL).is_none());
+}
+
+/// R-33: Update's confirmation shows the command it will replay.
+#[test]
+fn test_research_list_update_confirmation_shows_the_recorded_command() {
+    let scratch = Scratch::new("list-update-confirm");
+    item_with(
+        &scratch,
+        "topic-a",
+        "complete",
+        Some("/research create topic-a rust async"),
+    );
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(UPDATE_LABEL).click();
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label_contains("/research create topic-a rust async")
+            .next()
+            .is_some(),
+        "the confirmation names the recorded command"
+    );
+}
+
+/// R-32: Delete asks first, then deletes the item as `/research delete --yes`.
+#[test]
+fn test_research_list_delete_asks_then_deletes() {
+    let scratch = Scratch::new("list-delete");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let mut bus = harness.state().app().event_bus.subscribe();
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(DELETE_LABEL).click();
+    harness.run();
+    let item = scratch.dir.dir().join("research").join("topic-a");
+    assert!(item.exists(), "nothing is deleted before the confirmation");
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    wait_for(
+        &mut bus,
+        |event| matches!(event, Event::ReportBlock { text, .. } if text.contains("Deleted research/topic-a")),
+    );
+    assert!(!item.exists(), "the item's folder is gone");
+}
+
+/// R-35: the search field narrows the rows, a heading sorts by its column, and
+/// the topic is shown under the title.
+#[test]
+fn test_research_list_searches_sorts_and_shows_the_topic() {
+    let scratch = Scratch::new("list-search");
+    scratch.item("zeta", "Zeta");
+    scratch.item("alpha", "Alpha");
+    let topical = scratch.dir.dir().join("research").join("topical");
+    std::fs::create_dir_all(&topical).expect("item dir");
+    std::fs::write(
+        topical.join("RESEARCH-2025-02-14.md"),
+        "---\nname: topical\ntitle: Short title\ntopic: how async runtimes schedule work\n\
+         status: complete\ncreated: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\n---\n",
+    )
+    .expect("report");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    assert!(
+        harness
+            .query_all_by_label("how async runtimes schedule work")
+            .next()
+            .is_some(),
+        "the topic is shown under the title"
+    );
+    // Name order, A to Z, by the Name heading.
+    harness
+        .get_by_label(&format!("{SORT_BY_LABEL} Name"))
+        .click();
+    harness.run();
+    let alpha = harness.get_by_label("alpha").rect();
+    let zeta = harness.get_by_label("zeta").rect();
+    assert!(alpha.top() < zeta.top(), "alpha sorts above zeta");
+    harness
+        .get_by_label(&format!("{SORT_BY_LABEL} Name"))
+        .click();
+    harness.run();
+    let alpha = harness.get_by_label("alpha").rect();
+    let zeta = harness.get_by_label("zeta").rect();
+    assert!(alpha.top() > zeta.top(), "a second click reverses it");
+
+    harness.get_by_label(SEARCH_LABEL).click();
+    harness.run();
+    harness.get_by_label(SEARCH_LABEL).type_text("zet");
+    harness.run();
+    assert!(harness.query_all_by_label("alpha").next().is_none());
+    assert!(harness.query_all_by_label("zeta").next().is_some());
+}
+
+/// Open the viewer on a 60-section report in item `name`, whose frontmatter
+/// records 7 sources and the command that made it.
+fn open_long_report(
+    scratch: &Scratch,
+    runtime: &tokio::runtime::Runtime,
+    harness: &mut Harness<'static, Shell>,
+    name: &str,
+) {
+    let dir = scratch.dir.dir().join("research").join(name);
+    std::fs::create_dir_all(&dir).expect("item dir");
+    let body: String = (1..=60)
+        .map(|n| {
+            // Tall sections, so the body shows only the first few.
+            format!(
+                "## Section {n}\n\nText of part {n}.\n\n{}",
+                "A filler line.\n\n".repeat(8)
+            )
+        })
+        .collect();
+    let path = dir.join("RESEARCH-2025-02-14.md");
+    std::fs::write(
+        &path,
+        format!(
+            "---\nname: {name}\ntitle: {name}\ntopic: {name}\nstatus: complete\n\
+             created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\nsources: 7\n\
+             invocation: \"/research {name} a topic\"\n---\n\n{body}"
+        ),
+    )
+    .expect("report");
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::OpenResearchView {
+                name: name.to_string(),
+                path,
+                markdown: body,
+            }),
+    );
+    harness.run_steps(3);
+}
+
+/// Whether the body (not the outline) shows `label`.
+fn body_shows(harness: &Harness<'static, Shell>, label: &str) -> bool {
+    harness
+        .query_all_by_label(label)
+        .any(|node| node.accesskit_node().role() != Role::ListBoxOption)
+}
+
+/// R-40: the viewer states the item's metadata, and Update says what it will
+/// run before it runs.
+#[test]
+fn test_research_view_shows_metadata_and_confirms_update() {
+    use codemason_gui::dialogs::research_view::{BACK_LABEL, CONFIRM_UPDATE_LABEL, UPDATE_LABEL};
+    let scratch = Scratch::new("view-meta");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "meta-run");
+    harness.get_by_label("complete - 7 sources - updated 2025-02-14 09:00 UTC");
+    harness.get_by_label("Open folder");
+    harness.get_by_label("Copy path");
+    harness.get_by_label("Build deck");
+    harness.get_by_label(UPDATE_LABEL).click();
+    harness.run();
+    harness.get_by_label("Update runs again: /research meta-run a topic");
+    harness.get_by_label(CONFIRM_UPDATE_LABEL);
+    harness.get_by_label(BACK_LABEL).click();
+    harness.run();
+    assert!(
+        harness.query_by_label(CONFIRM_UPDATE_LABEL).is_none(),
+        "Back leaves without running"
+    );
+    assert!(harness.state().app().research_view.is_some());
+}
+
+/// R-40: a heading in the outline scrolls the body to it, and Ctrl+F finds
+/// text and goes to its section.
+#[test]
+fn test_research_view_outline_and_find_scroll_the_body() {
+    use codemason_gui::dialogs::research_view::FIND_LABEL;
+    let scratch = Scratch::new("view-outline");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "outline-run");
+    // Section 12 is in the outline's view but below the body's.
+    assert!(!body_shows(&harness, "Section 12"), "starts at the top");
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "Section 12")
+        .click();
+    harness.run_steps(3);
+    assert!(
+        body_shows(&harness, "Section 12"),
+        "the outline scrolled to it"
+    );
+    assert!(!body_shows(&harness, "Section 1"), "the top left the view");
+    harness.key_press_modifiers(
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+        egui::Key::F,
+    );
+    harness.run_steps(2);
+    assert!(
+        harness.get_by_label(FIND_LABEL).is_focused(),
+        "Ctrl+F focuses find"
+    );
+    harness.get_by_label(FIND_LABEL).type_text("part 45.");
+    harness.run_steps(3);
+    harness.get_by_label("1 of 1 sections");
+    assert!(
+        body_shows(&harness, "Section 45"),
+        "find scrolled to the match"
+    );
+}
+
+/// PR #242 review: Enter in the find field goes to the next match and leaves
+/// the field focused, so a reader can keep pressing it.
+#[test]
+fn test_research_view_enter_in_find_goes_to_the_next_match() {
+    use codemason_gui::dialogs::research_view::FIND_LABEL;
+    let scratch = Scratch::new("view-find-enter");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "find-enter-run");
+    harness.key_press_modifiers(
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+        egui::Key::F,
+    );
+    harness.run_steps(2);
+    // "part 2" is in sections 2 and 20 to 29.
+    harness.get_by_label(FIND_LABEL).type_text("part 2");
+    harness.run_steps(3);
+    harness.get_by_label("1 of 11 sections");
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    harness.get_by_label("2 of 11 sections");
+    assert!(
+        harness.get_by_label(FIND_LABEL).is_focused(),
+        "the field keeps the keyboard"
+    );
+}
+
+/// PR #242 review: the viewer's actions take the keyboard focus, and Enter on
+/// the focused one presses it.
+#[test]
+fn test_research_view_actions_are_reachable_from_the_keyboard() {
+    use codemason_gui::dialogs::research_view::{CONFIRM_UPDATE_LABEL, UPDATE_LABEL};
+    let scratch = Scratch::new("view-keyboard");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "keyboard-run");
+    harness.get_by_label(UPDATE_LABEL).focus();
+    harness.run();
+    assert!(
+        harness.get_by_label(UPDATE_LABEL).is_focused(),
+        "Update is in the Tab ring"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(2);
+    harness.get_by_label(CONFIRM_UPDATE_LABEL);
 }

@@ -190,6 +190,10 @@ impl GatherObserver for GatherEventForwarder {
                     error: "web search returned 0 hits".into(),
                 });
             }
+            GatherEvent::QuerySearched { query } => {
+                self.observer
+                    .on_event(SessionEvent::WebQuerySearched { query });
+            }
             GatherEvent::QueriesDecomposed { queries } => {
                 // Forward immediately so the UI can render the decomposed
                 // sub-queries as soon as they are generated, before the
@@ -994,6 +998,11 @@ pub enum SessionEvent {
     QueriesDecomposed {
         /// Decomposed web-gathering queries.
         queries: Vec<String>,
+    },
+    /// One decomposed query's search finished (R-30).
+    WebQuerySearched {
+        /// The query whose search finished.
+        query: String,
     },
     /// The web-gathering phase captured a single source.
     WebCaptured {

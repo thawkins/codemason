@@ -363,3 +363,27 @@ fn test_material_feedback_card_tooltip_says_only_what_it_has() {
     harness.get_by_label("Shell");
     harness.get_by_label("done");
 }
+
+/// R-31: an error banner announces the whole error as an alert and draws the
+/// actions it is given beneath it.
+#[test]
+fn test_material_error_banner_states_the_error_and_its_actions() {
+    let palette = support_material::palette();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(300.0, 200.0))
+        .build_ui(move |ui| {
+            codemason_gui::material::feedback::error_banner(
+                ui,
+                &palette,
+                "the provider refused the request because the key has expired",
+                |ui| {
+                    let _ = ui.button("Retry");
+                },
+            );
+        });
+    harness.get_by_role_and_label(
+        Role::Alert,
+        "the provider refused the request because the key has expired",
+    );
+    harness.get_by_label("Retry");
+}

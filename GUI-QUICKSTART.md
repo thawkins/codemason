@@ -718,6 +718,19 @@ codemason will:
 MODIFIED) in a preformatted block so the columns are not distorted by
 markdown rendering; `/research search` prints a bullet list of matches.
 
+**Research > Create** opens on the topic and suggests a name from it; Depth,
+Tier, Mode and Format are on the first screen and every other option is under
+**Advanced**. **Ctrl+Enter** or **Start research** starts the run.
+
+While a run works, its card shows a progress line and the status bar shows
+`Research: <phase> - N running` (click it to go to the card). A finished card
+offers **Open report**, **Build deck** and **Open folder**; a failed card states
+the error with **Retry** and **Copy error**. **Research > List** searches and
+sorts items, shows archived ones behind **Show archived**, and has a menu per
+row (View deck, Open folder, Copy path, Update, Archive/Unarchive, Delete). The
+report viewer shows the item's status and sources, the same actions, an
+outline of headings, and **Ctrl+F** to find text.
+
 A running research card has a **Stop** button in its header; the ribbon's
 Research tab has **Stop** too, for the newest run. `/research cancel <name>`
 does the same. A stopped run's card reads **Cancelled**. If it had finished

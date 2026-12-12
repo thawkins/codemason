@@ -177,8 +177,23 @@ enum BlockAction {
     },
     /// The reader decided the pending plan `decision` this frame.
     Plan(PlanDecision),
-    /// The reader pressed Stop on the research run named here (R-20).
-    CancelResearch(String),
+    /// The reader pressed a button on a research run's card: Stop (R-20) or
+    /// one of the next steps of a stopped run (R-31).
+    Research(ResearchCardClick),
+}
+
+/// A button pressed on a research run's card, with what app-core needs to act
+/// on it without looking the run up again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ResearchCardClick {
+    /// The run's item name.
+    name: String,
+    /// The run's topic, for a refusal card.
+    topic: String,
+    /// The command that started the run, which Retry replays.
+    invocation: Option<String>,
+    /// The button pressed.
+    action: research_widget::CardAction,
 }
 
 /// The space between two blocks of one message: the added gap plus the
@@ -661,13 +676,12 @@ fn settled_plan_card_height(rows: RowHeights) -> f32 {
 }
 
 /// The estimated height of a research run's collapsed card, in points: the
-/// card's padding, its header, the topic, the phase rail, the activity line,
-/// the counts and the disclosure row.
+/// card's padding, its header, the progress line, the topic, the phase rail,
+/// the activity line, the counts and the disclosure row.
 ///
-/// This is the card once the run has stopped, which is the tallest it takes: a
-/// running card draws no rail, activity line or counts (see
-/// [`crate::panels::research_widget`]), so the estimate runs a few rows long
-/// until the run ends and the measured height replaces it.
+/// This is the running card (R-30), which is the tallest it takes: it adds a
+/// progress line under its header that a stopped card drops, so the estimate
+/// runs one row long once the run ends and the measured height replaces it.
 ///
 /// Its opened log is not modelled, as an opened Auto-fix row's details are
 /// not: the estimate only has to be close, because the card is measured once
@@ -681,16 +695,17 @@ fn settled_plan_card_height(rows: RowHeights) -> f32 {
 ///
 /// The height the card is expected to take.
 fn research_card_height(rows: RowHeights) -> f32 {
-    // The header, the topic, the activity and the counts are one row each; the
-    // rail is a node and the label beneath it; the disclosure is a dense row.
+    // The header, the progress line, the topic, the activity and the counts
+    // are one row each; the rail is a node and the label beneath it; the
+    // disclosure is a dense row.
     let labels = rows.label.mul_add(
-        4.0,
+        5.0,
         crate::material::stepper::NODE + crate::material::stepper::LABEL_GAP,
     );
     let chrome = CARD_PADDING.mul_add(2.0, crate::material::list::DENSE_HEIGHT);
     // The card spaces its bands by `space::SM`, with a tighter gap either side
     // of the rail.
-    let gaps = space::SM.mul_add(4.0, space::XS * 2.0);
+    let gaps = space::SM.mul_add(5.0, space::XS * 2.0);
     CARD_STROKE.mul_add(2.0, labels + chrome + gaps)
 }
 
@@ -783,8 +798,8 @@ pub struct MessagesView {
     /// [`MessagesView::apply_actions`] to publish through app-core's single
     /// resolution path.
     pending_plan: Option<PlanDecision>,
-    /// The research run whose Stop button was pressed this frame (R-20).
-    pending_cancel: Option<String>,
+    /// The research card button pressed this frame (R-20, R-31).
+    pending_research: Option<ResearchCardClick>,
 }
 
 impl std::fmt::Debug for Entry {
@@ -926,7 +941,7 @@ impl Default for MessagesView {
             pending_diff: None,
             pending_question: None,
             pending_plan: None,
-            pending_cancel: None,
+            pending_research: None,
         }
     }
 }
@@ -1101,6 +1116,14 @@ impl MessagesView {
                     let total = self.offsets.last().copied().unwrap_or(0.0);
                     let max = (total - ui.available_height()).max(0.0);
                     scroll = scroll.vertical_scroll_offset((max - points).max(0.0));
+                } else if let Some(top) = ui
+                    .ctx()
+                    .data_mut(|d| d.remove_temp::<String>(scroll_to_research_id()))
+                    .and_then(|name| self.research_card_top(&name))
+                {
+                    // The research chip's request (R-39): the run's card at
+                    // the top of the view.
+                    scroll = scroll.vertical_scroll_offset(top);
                 } else if outcome.evicted_height > 0.0 && !self.at_bottom {
                     // Keep the same message at the top of the viewport while
                     // the user is scrolled up: the content above it shrank.
@@ -1192,8 +1215,8 @@ impl MessagesView {
             // known, so draw again now rather than at the next event.
             ctx.request_repaint();
         }
-        if let Some(name) = self.pending_cancel.take() {
-            app.request_research_cancel(&name);
+        if let Some(click) = self.pending_research.take() {
+            apply_research_click(ctx, app, click);
             ctx.request_repaint();
         }
         if let Some(decision) = self.pending_plan.take() {
@@ -1872,6 +1895,24 @@ impl MessagesView {
     }
 
     /// Recompute the cumulative offsets from the entry heights.
+    /// Where the newest card of the research run `name` starts, in points
+    /// from the top of the content (R-39).
+    ///
+    /// # Returns
+    ///
+    /// The card's top, or `None` when no message holds that run's card.
+    fn research_card_top(&mut self, name: &str) -> Option<f32> {
+        let index = self.entries.iter().rposition(|entry| {
+            entry.blocks.iter().any(
+                |block| matches!(block, TranscriptBlock::ResearchRun { name: run, .. } if run == name),
+            )
+        })?;
+        if self.offsets_dirty {
+            self.rebuild_offsets();
+        }
+        self.offsets.get(index).copied()
+    }
+
     fn rebuild_offsets(&mut self) {
         self.offsets.clear();
         self.offsets.reserve(self.entries.len() + 1);
@@ -1975,7 +2016,7 @@ impl MessagesView {
                         });
                     }
                     BlockAction::Plan(decision) => self.pending_plan = Some(decision),
-                    BlockAction::CancelResearch(name) => self.pending_cancel = Some(name),
+                    BlockAction::Research(click) => self.pending_research = Some(click),
                 }
             }
             self.laid_out += 1;
@@ -2266,8 +2307,15 @@ fn draw_blocks(
                     &progress.name == name && progress.session_id.as_deref() == Some(style.session)
                 }) {
                     Some(progress) => {
-                        if research_widget::run_ui(ui, palette, progress, markdown, root) {
-                            actions.push(BlockAction::CancelResearch(name.clone()));
+                        if let Some(action) =
+                            research_widget::run_ui(ui, palette, progress, markdown, root)
+                        {
+                            actions.push(BlockAction::Research(ResearchCardClick {
+                                name: name.clone(),
+                                topic: progress.topic.clone(),
+                                invocation: progress.invocation.clone(),
+                                action,
+                            }));
                         }
                     }
                     None => markdown_ui(ui, markdown, text, root),
@@ -2290,6 +2338,43 @@ fn draw_blocks(
         let height = ui.text_style_height(&egui::TextStyle::Body);
         let (rect, _) = ui.allocate_exact_size(vec2(CARET_WIDTH, height), Sense::hover());
         ui.painter().rect_filled(rect, 1.0, palette.accent);
+    }
+}
+
+/// Carry out a button pressed on a research run's card (R-20, R-31).
+///
+/// Every action goes through app-core's own entry points - the ones the
+/// Research menu and the typed commands use - so a card button and its typed
+/// command do the same thing.
+fn apply_research_click(ctx: &egui::Context, app: &mut App, click: ResearchCardClick) {
+    use research_widget::CardAction;
+    let ResearchCardClick {
+        name,
+        topic,
+        invocation,
+        action,
+    } = click;
+    match action {
+        CardAction::Stop => {
+            app.request_research_cancel(&name);
+        }
+        CardAction::OpenReport => app.research_open_from_menu(&name),
+        CardAction::BuildDeck => {
+            app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
+        }
+        CardAction::Retry => {
+            if let Some(line) = invocation {
+                app.research_run_from_card(&name, &topic, &line);
+            }
+        }
+        CardAction::OpenFolder => {
+            let folder = app.cwd_path.join("research").join(&name);
+            ctx.open_url(egui::OpenUrl::new_tab(format!(
+                "file://{}",
+                folder.display()
+            )));
+        }
+        CardAction::CopyError(reason) => ctx.copy_text(reason),
     }
 }
 
@@ -2702,6 +2787,24 @@ pub fn scroll_to_bottom(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(scroll_to_bottom_id(), true));
     // The prompt is drawn after the transcript, so the request this frame is
     // taken by the next one: ask for it.
+    ctx.request_repaint();
+}
+
+/// egui id of a pending request to show a research run's card.
+fn scroll_to_research_id() -> egui::Id {
+    egui::Id::unique("transcript_scroll_to_research")
+}
+
+/// Scroll the transcript to the card of the research run `name` (R-39): the
+/// status bar's research chip raises this after focusing the run's session,
+/// and the next [`MessagesView::show_messages`] takes it.
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the request.
+/// * `name` - the run's item name.
+pub fn scroll_to_research(ctx: &egui::Context, name: &str) {
+    ctx.data_mut(|d| d.insert_temp(scroll_to_research_id(), name.to_string()));
     ctx.request_repaint();
 }
 

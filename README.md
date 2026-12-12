@@ -247,11 +247,16 @@ per-project state lives in `.codemason/`. Start with
   bar, and a `28 steps` row that opens the full log - and, once it stops, a rail
   of the phases it reported with the one it stopped in, one line saying what it
   last did, and its fetched/failed/excluded counts with the zeros left out, so
-  the progress reads as one picture instead of a list of a line per event, and
+  the progress reads as one picture instead of a list of a line per event (a
+  running card adds a `phase 2/7 - 12/20 queries - 3m12s` line and its rail; a
+  finished card offers Open report, Build deck and Open folder, and a failed
+  one Retry and Copy error), and
   no research run writes the window's status line (the ribbon's top right,
   beside the tabs) - the card is where a run reports, so `/research create`,
   `update`, `continue`, `cluster` and `deck` leave `Ready` there while they run,
-  and only a command that refuses leaves a line there - and a `/research deck`
+  and only a command that refuses leaves a line there; the status bar instead
+  shows a `Research: <phase> - N running` chip while any run is live in any
+  session, which opens that run's session at its card - and a `/research deck`
   run draws the same card over its stage list, native
   file dialogs for attaching images and opening projects (an image staged for
   the next message shows as a removable thumbnail above the editor, its close
@@ -423,8 +428,12 @@ per-project state lives in `.codemason/`. Start with
   spec already implemented or verified is listed but cannot be chosen, because
   `/spec impl` refuses it). The **Research** tab after it, the last one before
   **Help**, carries **Create** (a dialog of the `/research create` options:
-  Name and Topic, then one Material tab per option group - Run, Sources,
-  Models, Limits, Options - holding a field for every flag the command takes,
+  Topic first, with the Name suggested from it, then Depth, Tier, Mode and
+  Format with a hint per value, and under Advanced one Material tab per option
+  group - Run, Sources, Models, Limits, Options - each saying when it has an
+  error or how many fields it changes, holding a field for every flag the
+  command takes (model options are dropdowns over the configured models, and
+  only Ctrl+Enter or Start begins a run),
   over the option list itself rather than a copy of it, so a value the command
   would refuse is marked where it was typed and Start research waits for a
   valid research name and every field on every tab to be usable; the four
@@ -441,12 +450,17 @@ per-project state lives in `.codemason/`. Start with
   comparison table); any other blank field is the option left out too, so the
   run's configured default applies exactly as it does to a typed command) and
   **List** (this project's
-  research items as a large Material dialog: a scrollable table of every item's
-  name, title, status and the day it was last written, with an **Update** and a
-  **View** button against each row - Update runs `/research update <name>`,
+  research items as a large Material dialog: a searchable, sortable table of
+  every item's name, title with its topic, status and the day it was last
+  written, including running runs, unreadable items and - behind a Show
+  archived chip - archived ones, with a **View** button and a row menu (View
+  deck, Open folder, Copy path, Update, Archive or Unarchive, Delete; Update
+  and Delete ask first) against each row - Update runs `/research update <name>`,
   replaying the invocation the item recorded and rewriting its report, and View
   runs `/research open <name>`, showing that item's `RESEARCH.md` in a markdown
-  viewer with the transcript's own renderer, which pages with
+  viewer with the transcript's own renderer, headed by the item's status,
+  source count and update time and its actions, with an outline of the
+  report's headings and Ctrl+F find, which pages with
   PageUp/PageDown, moves a line at a time with the arrows and jumps to either
   end with Ctrl+PageUp/PageDown, its position shared with the wheel and the
   scroll bar; each button is named for the item it acts on, the `X` in the

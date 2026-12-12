@@ -11,8 +11,10 @@ use std::time::{Duration, Instant};
 use codemason_app_core::research_progress::{ResearchProgress, SessionPhase, StepStatus};
 use codemason_gui::material::stepper::StepState;
 use codemason_gui::panels::research_widget::{
-    CANCELLED_WORD, COMPLETE_WORD, Outcome, PHASES_LABEL, PhaseRow, STOP_LABEL, TOOL_LABEL,
-    activity, counters, deadline_fraction, outcome, phase_rows, phase_title, run_ui,
+    BUILD_DECK_LABEL, CANCELLED_WORD, COMPLETE_WORD, COPY_ERROR_LABEL, CardAction,
+    OPEN_FOLDER_LABEL, OPEN_REPORT_LABEL, Outcome, PHASES_LABEL, PhaseRow, RETRY_LABEL, STOP_LABEL,
+    TOOL_LABEL, activity, counters, deadline_fraction, outcome, phase_rows, phase_title,
+    progress_line, run_ui,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -270,10 +272,15 @@ fn test_research_widget_phase_titles_are_readable() {
     assert_eq!(phase_title("future_phase"), "future_phase");
 }
 
+/// R-30: a running card draws its rail with the current phase, and a line
+/// saying how far the run has got. (Before R-30 a running card drew no rail;
+/// the plan changed that rule, so this test replaced the one pinning it.)
 #[test]
-fn test_research_widget_draws_one_group_and_no_rail_while_running() {
+fn test_research_widget_draws_one_group_and_the_rail_while_running() {
     let palette = support_material::palette();
-    let progress = searching();
+    let mut progress = searching();
+    progress.queries_total = Some(20);
+    progress.queries_done = 12;
     let harness = support_material::builder()
         .with_size(egui::vec2(600.0, 320.0))
         .build_ui(move |ui| {
@@ -287,14 +294,42 @@ fn test_research_widget_draws_one_group_and_no_rail_while_running() {
             );
         });
     harness.get_by_role_and_label(Role::Group, &format!("{TOOL_LABEL} rust-async"));
-    // A running card is its headline, its topic, the web phase's window and the
-    // log it stands in for: the rail summarises what the run did, so it appears
-    // once the run has stopped (see
-    // [`test_research_widget_draws_a_completed_run_as_complete`]).
     assert!(
-        harness.query_by_label_contains(PHASES_LABEL).is_none(),
-        "a running card carries no rail"
+        harness.query_by_label_contains(PHASES_LABEL).is_some(),
+        "a running card carries its rail"
     );
+    assert!(
+        harness
+            .query_by_label_contains("phase 2/7 - 12/20 queries")
+            .is_some(),
+        "a running card says how far the run has got"
+    );
+}
+
+/// R-30: the progress line counts the phase along the run's mode, states
+/// queries once the topic is decomposed, and the time since the run began.
+#[test]
+fn test_research_widget_progress_line_states_phase_queries_and_time() {
+    let mut progress = searching();
+    let start = progress.started_at;
+    assert_eq!(
+        progress_line(&progress, start + Duration::from_secs(5)),
+        "phase 2/7 - 5s"
+    );
+    progress.queries_total = Some(20);
+    progress.queries_done = 12;
+    assert_eq!(
+        progress_line(&progress, start + Duration::from_secs(192)),
+        "phase 2/7 - 12/20 queries - 3m12s"
+    );
+    let mut supervisor = ResearchProgress::new("s", "t");
+    supervisor.apply(
+        SessionPhase::SupervisorPlan,
+        StepStatus::Started,
+        "planning",
+    );
+    let start = supervisor.started_at;
+    assert_eq!(progress_line(&supervisor, start), "phase 2/5 - 0s");
 }
 
 #[test]
@@ -383,7 +418,8 @@ fn test_research_widget_stop_button_reports_a_click_while_running() {
                 &progress,
                 &mut markdown,
                 std::path::Path::new("."),
-            ) {
+            ) == Some(CardAction::Stop)
+            {
                 seen.store(true, Ordering::SeqCst);
             }
         });
@@ -454,4 +490,120 @@ fn test_research_widget_collapsed_log_is_not_built() {
         before,
         "five frames with the log collapsed build no log text"
     );
+}
+
+/// Draw `progress`'s card and record the last action it reported.
+fn card_harness(
+    progress: ResearchProgress,
+) -> (
+    egui_kittest::Harness<'static>,
+    std::sync::Arc<std::sync::Mutex<Option<CardAction>>>,
+) {
+    let palette = support_material::palette();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let slot = seen.clone();
+    let harness = support_material::builder()
+        .with_size(egui::vec2(600.0, 420.0))
+        .build_ui(move |ui| {
+            let mut markdown = egui_commonmark::CommonMarkCache::default();
+            if let Some(action) = run_ui(
+                ui,
+                &palette,
+                &progress,
+                &mut markdown,
+                std::path::Path::new("."),
+            ) {
+                *slot.lock().expect("slot") = Some(action);
+            }
+        });
+    (harness, seen)
+}
+
+/// R-31: a finished card offers its next steps, and a click reaches the caller.
+#[test]
+fn test_research_widget_complete_card_offers_next_steps() {
+    let (mut harness, seen) = card_harness(finished());
+    harness.get_by_label(OPEN_REPORT_LABEL);
+    harness.get_by_label(OPEN_FOLDER_LABEL);
+    harness.get_by_label(BUILD_DECK_LABEL).click();
+    harness.run();
+    assert_eq!(*seen.lock().expect("slot"), Some(CardAction::BuildDeck));
+    assert!(harness.query_by_label(RETRY_LABEL).is_none());
+}
+
+/// R-31: a failed card states its error in full on an error banner, with Retry
+/// (when it recorded a `/research` command) and Copy error.
+#[test]
+fn test_research_widget_failed_card_states_the_error_with_retry_and_copy() {
+    let reason = format!(
+        "synthesis failed: {}",
+        "provider refused the request ".repeat(8).trim_end()
+    );
+    let mut progress = searching().with_invocation("/research create rust-async async");
+    progress.apply(SessionPhase::Synthesize, StepStatus::Error, reason.clone());
+    progress.fail();
+    let (mut harness, seen) = card_harness(progress);
+    harness.get_by_role_and_label(Role::Alert, &reason);
+    harness.get_by_label(RETRY_LABEL);
+    harness.get_by_label(COPY_ERROR_LABEL).click();
+    harness.run();
+    assert_eq!(
+        *seen.lock().expect("slot"),
+        Some(CardAction::CopyError(reason)),
+        "Copy error carries the whole reason"
+    );
+
+    // A run with no recorded /research command cannot be replayed.
+    let mut bare = searching();
+    bare.apply(SessionPhase::Web, StepStatus::Error, "boom");
+    bare.fail();
+    let (harness, _) = card_harness(bare);
+    assert!(harness.query_by_label(RETRY_LABEL).is_none());
+    harness.get_by_label(COPY_ERROR_LABEL);
+}
+
+/// R-31: a failed deck run states its reason on the error banner too, not as
+/// `palette.error` text.
+#[test]
+fn test_research_widget_failed_deck_uses_the_error_banner() {
+    let mut progress = ResearchProgress::new("deck", "deck");
+    let mut deck = codemason_app_core::deck_progress::DeckTracker::new();
+    deck.failure = Some("no dated reports to compare".to_string());
+    deck.finished = true;
+    progress.deck = Some(deck);
+    let (harness, _) = card_harness(progress);
+    harness.get_by_role_and_label(Role::Alert, "no dated reports to compare");
+}
+
+/// PR #242 review: the topic's decomposition is a step of the web phase, not
+/// its end, so the progress line stays on the web phase while it searches.
+#[test]
+fn test_research_widget_decomposition_keeps_the_web_phase_current() {
+    let mut progress = searching();
+    progress.apply(
+        SessionPhase::Web,
+        StepStatus::Done,
+        "decomposed into 2 queries:\n  - a\n  - b",
+    );
+    let start = progress.started_at;
+    assert_eq!(
+        progress_line(&progress, start),
+        "phase 2/7 - 0/2 queries - 0s"
+    );
+}
+
+/// PR #242 review: a card's next steps take the keyboard focus, and Enter on
+/// the focused one presses it.
+#[test]
+fn test_research_widget_card_actions_are_reachable_from_the_keyboard() {
+    let (mut harness, seen) = card_harness(finished());
+    harness.get_by_label(BUILD_DECK_LABEL).focus();
+    harness.run();
+    assert!(
+        harness.get_by_label(BUILD_DECK_LABEL).is_focused(),
+        "Build deck is in the Tab ring"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*seen.lock().expect("slot"), Some(CardAction::BuildDeck));
 }

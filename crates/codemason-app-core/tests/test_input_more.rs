@@ -591,6 +591,7 @@ async fn research_view_scroll_and_close() {
         scroll_offset: 0,
         max_scroll: 100,
         line_cache: OutputViewLineCache::default(),
+        find: Default::default(),
     });
     assert!(matches!(
         handle_key(&mut app, kmod(KeyCode::PageUp, KeyModifiers::CONTROL)).await,

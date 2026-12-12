@@ -28,18 +28,33 @@
 //! the same synchronisation the tool-output overlay does
 //! ([`crate::dialogs::output_view`]).
 //!
+//! Above the body (R-40) sit the item's metadata (status, sources, when it
+//! last changed; from its frontmatter through
+//! [`research_view_meta`](codemason_app_core::app::research_menu::research_view_meta)),
+//! an actions row (Open folder, Copy path, Open or Build deck, and Update,
+//! which states the command it will run and asks first), and the find bar
+//! Ctrl+F opens. Beside the body an outline lists the report's headings. A
+//! heading's click, or Enter in the find bar, scrolls the body to the section
+//! that holds it: every section is measured once drawn, so its top is exact.
+//! Token use is not shown: a run totals it (R-16) but the item does not
+//! record it.
+//!
 //! Dependencies: `egui`, `egui_commonmark` (the renderer's cache),
 //! `codemason-app-core` (the view state), and this crate's Material components,
 //! palette and message renderer.
 
 use codemason_app_core::app::App;
+use codemason_app_core::app::research_menu::{ResearchViewMeta, research_view_meta};
 use codemason_app_core::input_event::Key;
 use egui::Id;
 use egui_commonmark::CommonMarkCache;
 
 use crate::dialogs::output_view::lines;
 use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
+use crate::material::button::focusable_small_button;
 use crate::material::dialog::dialog_headline_close;
+use crate::material::list::dense_item_option;
+use crate::material::text_field::outlined_dense_field;
 use crate::metrics::{space, text_size};
 use crate::palette::palette_for;
 use crate::panels::messages::{PreparedDocument, markdown_section, prepare_document};
@@ -56,7 +71,34 @@ pub const NO_REPORT_BODY: &str =
 pub const CLOSE_VIEW: &str = "Close";
 
 /// The viewer's key legend.
-pub const FOOTER_HINT: &str = "PgUp/PgDn scroll  Ctrl+PgUp/PgDn jump  Esc close";
+pub const FOOTER_HINT: &str = "PgUp/PgDn scroll  Ctrl+PgUp/PgDn jump  Ctrl+F find  Esc close";
+
+/// The actions row's buttons (R-40).
+pub const OPEN_FOLDER_LABEL: &str = "Open folder";
+/// Copy the item folder's path.
+pub const COPY_PATH_LABEL: &str = "Copy path";
+/// Open the item's newest deck in the viewer.
+pub const OPEN_DECK_LABEL: &str = "Open deck";
+/// Build a deck from the report.
+pub const BUILD_DECK_LABEL: &str = "Build deck";
+/// Run the item's recorded command again, after a confirmation.
+pub const UPDATE_LABEL: &str = "Update";
+/// The confirmation's button that runs the update.
+pub const CONFIRM_UPDATE_LABEL: &str = "Run update";
+/// The confirmation's button that goes back without running.
+pub const BACK_LABEL: &str = "Back";
+/// The find bar's field.
+pub const FIND_LABEL: &str = "Find in report";
+/// The find bar's button that goes to the next match.
+pub const NEXT_MATCH_LABEL: &str = "Next match";
+/// The title of the heading outline beside the report.
+pub const OUTLINE_LABEL: &str = "Report outline";
+
+/// The outline column's width.
+const OUTLINE_WIDTH: f32 = 220.0;
+
+/// The find field's width.
+const FIND_WIDTH: f32 = 260.0;
 
 /// Share of the window the viewer takes, each way.
 const SIZE_SHARE: egui::Vec2 = egui::vec2(0.86, 0.86);
@@ -85,6 +127,71 @@ struct Viewer {
     /// Each section's measured height, so a section out of view is skipped
     /// and only its space is kept (R-25).
     layout: SectionLayout,
+    /// The open report's metadata, read once per report (R-40).
+    meta: Option<((std::path::PathBuf, usize), Option<ResearchViewMeta>)>,
+    /// The section the body is to scroll to on the next frame (R-40).
+    jump: Option<usize>,
+    /// The find bar's text, and which of its matches the body is on.
+    find_text: String,
+    find_at: usize,
+    /// Whether the actions row is asking to confirm Update.
+    confirm_update: bool,
+}
+
+/// An action the viewer's controls asked for, run once the dialog is drawn
+/// (R-40).
+enum ViewAction {
+    OpenFolder,
+    CopyPath,
+    OpenDeck(std::path::PathBuf),
+    BuildDeck,
+    Update,
+}
+
+/// The headings of `sections` that start one, with the section index, its
+/// level (1 or 2) and its text (R-40).
+///
+/// # Arguments
+///
+/// * `sections` - a prepared report's sections.
+///
+/// # Returns
+///
+/// `(section, level, title)` for each section that opens with a heading.
+#[must_use]
+pub fn outline(sections: &[String]) -> Vec<(usize, usize, String)> {
+    sections
+        .iter()
+        .enumerate()
+        .filter_map(|(index, section)| {
+            let line = section.lines().find(|line| !line.trim().is_empty())?;
+            let line = line.trim_start();
+            let level = line.chars().take_while(|c| *c == '#').count();
+            let title = line[level..].trim();
+            ((1..=2).contains(&level) && !title.is_empty())
+                .then(|| (index, level, title.trim_end_matches('#').trim().to_string()))
+        })
+        .collect()
+}
+
+/// The sections of `sections` whose text holds `query`, ignoring case
+/// (R-40).
+///
+/// # Returns
+///
+/// The matching section indices, in order; none for a blank query.
+#[must_use]
+pub fn find_sections(sections: &[String], query: &str) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| section.to_lowercase().contains(&query))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// The measured height of each section of a prepared report (R-25).
@@ -214,6 +321,17 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pushed = state.pushed.take();
+    // The metadata is read once per report, as the document is prepared.
+    if let Some(view) = app.research_view.as_ref() {
+        let key = (view.path.clone(), view.markdown.len());
+        if state.meta.as_ref().is_none_or(|(k, _)| *k != key) {
+            state.meta = Some((key, research_view_meta(&view.path)));
+            state.find_text.clear();
+            state.find_at = 0;
+            state.confirm_update = false;
+        }
+    }
+    let mut action = None;
     let key_scrolled = pushed.is_some_and(|(at, _)| at != offset_lines);
     let mut settled = None;
     let mut close = false;
@@ -230,6 +348,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         size,
         |ui| {
             close = dialog_headline_close(ui, &palette, &title, CLOSE_VIEW);
+            action = tools_rows(ui, &palette, app, &mut state);
             let width = ui.available_width();
             let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
             ui.allocate_ui(egui::vec2(width, body), |ui| {
@@ -240,8 +359,56 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 // A line of the document body, the unit app-core counts its
                 // offset in.
                 let row = ui.text_style_height(&egui::TextStyle::Body).max(1.0);
+                let outline_rows = state
+                    .prepared
+                    .as_ref()
+                    .map(|(_, document)| outline(&document.sections))
+                    .unwrap_or_default();
+                let full = egui::Rect::from_min_size(
+                    ui.available_rect_before_wrap().min,
+                    egui::vec2(width, body),
+                );
+                let mut body_rect = full;
+                if outline_rows.len() > 1 {
+                    // The outline beside the body: a click scrolls the body
+                    // to the heading's section.
+                    let column =
+                        egui::Rect::from_min_size(full.min, egui::vec2(OUTLINE_WIDTH, body));
+                    body_rect.min.x += OUTLINE_WIDTH + space::MD;
+                    let mut column_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(column)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    // The outline's title names the list for a screen reader too.
+                    material_hint(&mut column_ui, &palette, OUTLINE_LABEL);
+                    egui::ScrollArea::vertical()
+                        .id_salt("codemason_research_view_outline")
+                        .show(&mut column_ui, |ui| {
+                            ui.set_width(OUTLINE_WIDTH - space::MD);
+                            for (section, level, heading) in &outline_rows {
+                                let indent = if *level > 1 { space::MD } else { 0.0 };
+                                if dense_item_option(ui, &palette, indent, heading, false).clicked()
+                                {
+                                    state.jump = Some(*section);
+                                }
+                            }
+                        });
+                }
+                let mut body_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(body_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
                 let mut area = egui::ScrollArea::vertical().id_salt(BODY);
-                if key_scrolled {
+                if let Some(top) = state.jump.take().and_then(|section| {
+                    let heights = &state.layout.heights;
+                    heights
+                        .get(..section)
+                        .and_then(|above| above.iter().copied().sum::<Option<f32>>())
+                }) {
+                    area = area.vertical_scroll_offset(top);
+                } else if key_scrolled {
                     // app-core counts from the bottom (0 is the report's last
                     // line), so what the area scrolls from the top is what the
                     // room leaves past that line.
@@ -249,7 +416,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     let from_top = (room - f32::from(offset_lines)).max(0.0) * row;
                     area = area.vertical_scroll_offset(from_top);
                 }
-                let output = area.show_viewport(ui, |ui, viewport| {
+                let output = area.show_viewport(&mut body_ui, |ui, viewport| {
                     let Some(view) = app.research_view.as_ref() else {
                         return;
                     };
@@ -293,5 +460,162 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         view.scroll_offset = at;
         state.pushed = Some((at, max_lines));
     }
+    drop(state);
+    if let Some(action) = action {
+        run_action(ctx, app, action);
+    }
     true
+}
+
+/// Draw the metadata line, the actions row (with Update's confirmation) and,
+/// while open, the find bar (R-40).
+///
+/// # Returns
+///
+/// The action a button asked for, run once the dialog is drawn.
+fn tools_rows(
+    ui: &mut egui::Ui,
+    palette: &crate::palette::Palette,
+    app: &mut App,
+    state: &mut Viewer,
+) -> Option<ViewAction> {
+    let meta = state.meta.as_ref().and_then(|(_, meta)| meta.clone());
+    if let Some(meta) = &meta {
+        let sources = if meta.sources == 1 {
+            "source"
+        } else {
+            "sources"
+        };
+        material_hint(
+            ui,
+            palette,
+            &format!(
+                "{} - {} {sources} - updated {}",
+                meta.status, meta.sources, meta.updated
+            ),
+        );
+    }
+    let mut action = None;
+    if state.confirm_update {
+        let command = meta
+            .as_ref()
+            .and_then(|meta| meta.invocation.clone())
+            .unwrap_or_else(|| "the item's recorded command".to_string());
+        material_hint(ui, palette, &format!("Update runs again: {command}"));
+        ui.horizontal(|ui| {
+            if focusable_small_button(ui, palette, CONFIRM_UPDATE_LABEL, None).clicked() {
+                state.confirm_update = false;
+                action = Some(ViewAction::Update);
+            }
+            if focusable_small_button(ui, palette, BACK_LABEL, None).clicked() {
+                state.confirm_update = false;
+            }
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            if focusable_small_button(ui, palette, OPEN_FOLDER_LABEL, None).clicked() {
+                action = Some(ViewAction::OpenFolder);
+            }
+            if focusable_small_button(ui, palette, COPY_PATH_LABEL, None).clicked() {
+                action = Some(ViewAction::CopyPath);
+            }
+            // A deck opened in the viewer has no item frontmatter, so the
+            // item's own actions are left out.
+            if let Some(meta) = &meta {
+                match &meta.deck {
+                    Some(deck) => {
+                        if focusable_small_button(ui, palette, OPEN_DECK_LABEL, None).clicked() {
+                            action = Some(ViewAction::OpenDeck(deck.clone()));
+                        }
+                    }
+                    None => {
+                        if focusable_small_button(ui, palette, BUILD_DECK_LABEL, None).clicked() {
+                            action = Some(ViewAction::BuildDeck);
+                        }
+                    }
+                }
+                if focusable_small_button(ui, palette, UPDATE_LABEL, None).clicked() {
+                    state.confirm_update = true;
+                }
+            }
+        });
+    }
+    let Some(view) = app.research_view.as_mut() else {
+        return action;
+    };
+    if view.find.open {
+        let sections = state
+            .prepared
+            .as_ref()
+            .map(|(_, document)| document.sections.as_slice())
+            .unwrap_or_default();
+        let id = egui::Id::unique(FIND_LABEL);
+        ui.horizontal(|ui| {
+            let field = outlined_dense_field(
+                ui,
+                palette,
+                id,
+                FIND_LABEL,
+                &mut state.find_text,
+                FIND_WIDTH,
+                false,
+            );
+            // Enter in the field goes to the next match: egui's single-line
+            // field gives up the focus on Enter, so it is taken back to let
+            // the reader keep pressing Enter.
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if std::mem::take(&mut view.find.focus) || entered {
+                field.request_focus();
+            }
+            let matches = find_sections(sections, &state.find_text);
+            let next = focusable_small_button(ui, palette, NEXT_MATCH_LABEL, None).clicked()
+                || std::mem::take(&mut view.find.next)
+                || entered;
+            if field.changed() {
+                state.find_at = 0;
+                state.jump = matches.first().copied();
+            } else if next && !matches.is_empty() {
+                state.find_at = (state.find_at + 1) % matches.len();
+                state.jump = matches.get(state.find_at).copied();
+            }
+            let count = match (state.find_text.trim().is_empty(), matches.len()) {
+                (true, _) => String::new(),
+                (false, 0) => "No matches".to_string(),
+                (false, total) => format!("{} of {total} sections", state.find_at + 1),
+            };
+            material_hint(ui, palette, &count);
+        });
+    }
+    action
+}
+
+/// Run an action the viewer's buttons asked for (R-40).
+fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
+    let Some(view) = app.research_view.as_ref() else {
+        return;
+    };
+    let name = view.name.clone();
+    let folder = view.base_dir.clone();
+    let topic = research_view_meta(&view.path)
+        .map(|meta| meta.topic)
+        .unwrap_or_default();
+    match action {
+        ViewAction::OpenFolder => {
+            ctx.open_url(egui::OpenUrl::new_tab(format!(
+                "file://{}",
+                folder.display()
+            )));
+        }
+        ViewAction::CopyPath => ctx.copy_text(folder.display().to_string()),
+        ViewAction::OpenDeck(path) => app.research_open_deck_from_menu(&name, &path),
+        ViewAction::BuildDeck => {
+            // The run's card in the transcript shows its progress.
+            app.research_view = None;
+            app.research_run_from_card(&name, &topic, &format!("/research deck {name}"));
+        }
+        ViewAction::Update => {
+            app.research_view = None;
+            app.research_update_from_menu(&name);
+        }
+    }
 }

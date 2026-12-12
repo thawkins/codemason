@@ -2,8 +2,9 @@
 //!
 //! One row, kept to what the user needs while working:
 //!
-//! - the compaction/compression activity, the `/research` web-phase
-//!   countdown, the provider health dot with `Model:` and the model label, the
+//! - the compaction/compression activity, the research chip (phase, web
+//!   countdown and live run count; a click shows the run's card), the
+//!   provider health dot with `Model:` and the model label, the
 //!   thinking level, the agent, and the share of the context window the last
 //!   request used;
 //! - states that need attention, shown only while they apply: the quota from
@@ -414,21 +415,18 @@ fn summary(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
             command = Some(UiCommand::AutofixPanel);
         }
     }
-    if let Some(deadline) = app
-        .research_progress
-        .iter()
-        .filter(|p| !p.done)
-        .find_map(|p| p.web_phase_deadline)
-    {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if !remaining.is_zero() {
-            let secs = remaining.as_secs();
-            item(
-                ui,
-                format!("web:{}:{:02}", secs / 60, secs % 60),
-                palette.color(ThemeColor::Info),
-                true,
-            );
+    if let Some(research) = research_chip(app, std::time::Instant::now()) {
+        // An assist chip (R-39): it says which phase a run is in and how many
+        // are going, in any session, and a click takes the reader to the run.
+        let chip = chip_dense(ui, palette, ChipKind::Assist, None, &research.label);
+        if plain_tooltip(chip, palette, &research.label).clicked() {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(research_jump_id(), research.clone()));
+        }
+        if research.label.contains(':') {
+            // The web phase's countdown is in the label: tick it.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
         }
     }
     let (compact, compress) = (
@@ -597,6 +595,71 @@ fn details(ui: &mut egui::Ui, app: &App, palette: &Palette) -> Option<UiCommand>
     .inner
 }
 
+/// The status bar's research chip (R-39): what it says, and the run a click
+/// goes to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResearchChip {
+    /// The chip's text, also its accessible name:
+    /// `Research: Web 1:23 - 2 running`.
+    pub label: String,
+    /// The session that owns the run the click goes to.
+    pub session_id: Option<String>,
+    /// The run's item name, whose card the transcript scrolls to.
+    pub name: String,
+}
+
+/// The research chip for `app`'s live runs, if any is going (R-39).
+///
+/// It names the phase of the newest live run - with the web phase's time left
+/// while that window is open - and how many runs are going in every session.
+/// This replaces the `web:1:23` item, which showed only during the web phase
+/// and only for the first run.
+///
+/// # Arguments
+///
+/// * `app` - the App whose trackers are read.
+/// * `now` - the instant the web countdown is measured from.
+///
+/// # Returns
+///
+/// The chip, or `None` while no run is going.
+#[must_use]
+pub fn research_chip(app: &App, now: std::time::Instant) -> Option<ResearchChip> {
+    let live: Vec<_> = app
+        .research_progress
+        .iter()
+        .filter(|run| run.is_running())
+        .collect();
+    let run = live.last()?;
+    let phase = if run.deck.is_some() {
+        "deck".to_string()
+    } else {
+        crate::panels::research_widget::phase_rows(run)
+            .into_iter()
+            .rfind(|row| row.state == crate::material::stepper::StepState::Current)
+            .map_or_else(
+                || "starting".to_string(),
+                |row| crate::panels::research_widget::phase_title(row.phase).to_string(),
+            )
+    };
+    let clock = run
+        .web_phase_deadline
+        .map(|deadline| deadline.saturating_duration_since(now).as_secs())
+        .filter(|secs| *secs > 0)
+        .map(|secs| format!(" {}:{:02}", secs / 60, secs % 60))
+        .unwrap_or_default();
+    Some(ResearchChip {
+        label: format!("Research: {phase}{clock} - {} running", live.len()),
+        session_id: run.session_id.clone(),
+        name: run.name.clone(),
+    })
+}
+
+/// The egui memory slot of a research chip click not yet carried out.
+fn research_jump_id() -> egui::Id {
+    egui::Id::unique("status_bar_research_jump")
+}
+
 /// Draw the status bar into `ui`.
 ///
 /// Like the TUI, it refreshes the App's cached model label first, so the
@@ -627,6 +690,19 @@ pub fn status_bar_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) -> Opt
         egui::Sense::hover(),
     );
     bar.widget_info(|| WidgetInfo::labeled(Role::Status, true, STATUS_BAR_LABEL));
+    // A research chip click (R-39): focus the session that owns the run, then
+    // scroll its transcript to the run's card.
+    if let Some(jump) = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp::<ResearchChip>(research_jump_id()))
+    {
+        if let Some(session) = jump.session_id.as_deref()
+            && let Err(error) = app.switch_to_session(session)
+        {
+            tracing::warn!(%error, "research chip: could not focus the run's session");
+        }
+        crate::panels::messages::scroll_to_research(ui.ctx(), &jump.name);
+    }
     inner.inner
 }
 

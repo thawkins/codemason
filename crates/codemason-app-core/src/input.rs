@@ -1259,8 +1259,26 @@ fn file_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
 /// [`KeyResult::Done`] with the viewer's scroll action while a viewer is open
 /// (every other key is swallowed); [`KeyResult::Pass`] otherwise.
 fn viewer_key(app: &mut App, key: KeyInput) -> KeyResult {
-    // Research markdown viewer: intercept scroll/close keys.
-    if app.research_view.is_some() {
+    // Research markdown viewer: intercept scroll/close keys, and the find
+    // bar's (R-40): Ctrl+F opens it, Enter goes to the next match, Esc
+    // closes the bar before the viewer.
+    if let Some(view) = app.research_view.as_mut() {
+        match key.key {
+            Key::Char('f') if key.mods.contains(Modifiers::CTRL) => {
+                view.find.open = true;
+                view.find.focus = true;
+                return KeyResult::Done(None);
+            }
+            Key::Enter if view.find.open => {
+                view.find.next = true;
+                return KeyResult::Done(None);
+            }
+            Key::Esc if view.find.open => {
+                view.find = crate::app::ResearchViewFind::default();
+                return KeyResult::Done(None);
+            }
+            _ => {}
+        }
         return KeyResult::Done(match key.key {
             Key::PageUp if key.mods.contains(Modifiers::CTRL) => {
                 Some(InputAction::ResearchViewToStart)

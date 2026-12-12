@@ -2108,11 +2108,14 @@ cdmn research create --use-local --papers local-only "Project error handling"
 cdmn research create --url-cloak vendors "Managed vector db vendors"
 cdmn research create --max-age 30d llm-pricing "Current frontier model pricing"
 cdmn research list          # aligned table; add --json for machine-readable output
+# create, continue and update print a line per phase on stderr; add --json to
+# stream every event as a `codemason-research: {json}` line on stdout
 cdmn research reindex       # rebuild research/INDEX.md after moving items by hand
 cdmn research open rust-async
 cdmn research search "async"
 cdmn research show rust-async
 cdmn research archive rust-async
+cdmn research unarchive rust-async
 cdmn research delete rust-async --yes
 ```
 

@@ -2,14 +2,27 @@
 //! asked for instead of typed.
 //!
 //! The Research tab's **Create** (and the native menu's **Research > Create**)
-//! opens it ([`open`]). [`show`] draws a Material dialog with the two
-//! positionals the command reads first (**Name**, then **Topic**), then one
-//! Material tab per option group ([`GROUPS`]) holding that group's fields, so
-//! the dialog is the command's option list in one place: an option added to
-//! [`CREATE_OPTIONS`] appears here without the dialog being edited.
+//! opens it ([`open`]). [`show`] draws a Material dialog whose first screen is
+//! what most runs set (R-36): **Topic** (multi-line), **Name** (suggested from
+//! the topic until the reader types one, [`suggest_research_name`]), and the
+//! four [`PRIMARY_OPTIONS`] - Depth, Tier, Mode, Format - whose hints say what
+//! each value does. Every other option is under **Advanced**: one Material tab
+//! per option group ([`GROUPS`]), so the dialog is still the command's whole
+//! option list: an option added to [`CREATE_OPTIONS`] appears here without the
+//! dialog being edited. A tab carries a badge (R-37): an error badge when one
+//! of its fields holds a value the command would refuse, otherwise how many of
+//! its fields hold a value. The error line under the fields is a link: it opens
+//! the tab of the field it is about and focuses that field.
 //!
-//! Ok (or Enter) closes it and hands the shell the values
-//! ([`ResearchCreate`]), which passes them to
+//! A model option is a dropdown over the configured models, and a blank field
+//! shows the value the configuration gives it as placeholder text while it is
+//! focused ([`CreateContext`], read when the dialog opens).
+//!
+//! Start (or Ctrl+Enter) closes it and hands the shell the values. Enter alone
+//! starts nothing (R-38): a run can take many minutes and cost real money, and
+//! Enter in one of thirty fields is too easy a way to start one. Topic and
+//! Brief are multi-line, so Enter there is a new line. The shell passes the
+//! values ([`ResearchCreate`]) to
 //! [`App::research_create_from_menu`](codemason_app_core::app::App::research_create_from_menu) -
 //! the same backend `/research create`
 //! reaches, with every option as a value rather than as command text, so a
@@ -47,19 +60,26 @@
 //! Dependencies: `egui`, `codemason-app-core` (the option list and the name
 //! rule), and this crate's Material components and palette.
 
+use std::sync::Arc;
+
 use codemason_app_core::app::research_menu::{
-    CREATE_OPTIONS, Choice, GROUPS, Kind, OptionSpec, ResearchCreate, valid_research_name,
+    CREATE_OPTIONS, Choice, CreateContext, GROUPS, Kind, OptionSpec, PRIMARY_OPTIONS,
+    ResearchCreate, suggest_research_name, valid_research_name,
 };
 use egui::Id;
 
 use crate::dialogs::material_modal_response;
+use crate::material::badge::BadgeTone;
 use crate::material::button::{ButtonKind, button};
 use crate::material::checkbox::checkbox_row;
 use crate::material::dialog::dialog_actions;
+use crate::material::list::{Disclosure, dense_item};
 use crate::material::segmented::segmented_buttons;
 use crate::material::select::select;
-use crate::material::tabs::primary_tabs;
-use crate::material::text_field::outlined_text_field_with_id;
+use crate::material::tabs::{TabBadge, primary_tabs_badged};
+use crate::material::text_field::{
+    outlined_text_area, outlined_text_field_placeholder, outlined_text_field_with_id,
+};
 use crate::metrics::space;
 use crate::palette::Palette;
 
@@ -73,8 +93,17 @@ pub const NAME_LABEL: &str = "Name";
 pub const TOPIC_LABEL: &str = "Topic";
 
 /// Supporting text under the name field.
-const NAME_HINT: &str = "The run's directory name: 3-64 lowercase letters, digits and -, starting \
-                         with a letter";
+const NAME_HINT: &str = "The run's directory name, suggested from the topic: 3-64 lowercase \
+                         letters, digits and -, starting with a letter";
+
+/// The disclosure that opens every option beyond the first screen (R-36).
+pub const ADVANCED_LABEL: &str = "Advanced options";
+
+/// The first entry of a model dropdown: the option left blank.
+const DEFAULT_MODEL: &str = "Default";
+
+/// Height of the Topic and Brief areas, in points.
+const AREA_HEIGHT: f32 = 76.0;
 
 /// Supporting text under the topic field.
 const TOPIC_HINT: &str = "What to research; may be left blank for a run seeded from URLs or files";
@@ -93,19 +122,20 @@ pub const OK_CREATE: &str = "Start research";
 pub const CANCEL_CREATE: &str = "Cancel";
 
 /// The dialog's keyboard hint: the keys it answers.
-const HINT: &str = "Enter start  Esc cancel";
+const HINT: &str = "Ctrl+Enter start  Esc cancel";
 
 /// Width of the dialog, in points.
 const WIDTH: f32 = 620.0;
 
 /// The points the dialog needs around the scrolling field area: the headline,
-/// the two positionals, the tab strip, the action row and the surface's own
+/// the first screen (Topic, Name and the four primary options, R-36), the
+/// Advanced disclosure, the tab strip, the action row and the surface's own
 /// padding.
 ///
 /// The field area takes what is left of the window less this, so the Start and
 /// Cancel buttons stay on screen however many options a group holds - the
 /// run's 39 options would otherwise put them several screens down.
-const CHROME_HEIGHT: f32 = 470.0;
+const CHROME_HEIGHT: f32 = 880.0;
 
 /// Tallest the field area grows, in points, so a tall window does not spread a
 /// group's handful of fields over the whole dialog.
@@ -129,6 +159,22 @@ fn focus_id() -> Id {
     Id::unique("codemason_research_create_dialog_focus")
 }
 
+/// The egui memory slot of what the dialog shows beside its fields.
+fn context_id() -> Id {
+    Id::unique("codemason_research_create_dialog_context")
+}
+
+/// The egui memory slot set once the reader has typed a name of their own,
+/// which ends the suggestion from the topic.
+fn named_id() -> Id {
+    Id::unique("codemason_research_create_dialog_named")
+}
+
+/// The egui memory slot of whether Advanced is open.
+fn advanced_id() -> Id {
+    Id::unique("codemason_research_create_dialog_advanced")
+}
+
 /// The egui memory slot of the option group the dialog is showing.
 fn tab_id() -> Id {
     Id::unique("codemason_research_create_dialog_tab")
@@ -143,16 +189,23 @@ fn field_id(flag: &str) -> Id {
     Id::unique("codemason_research_create_field").with(flag)
 }
 
-/// Open the Create dialog with every field empty, on the first tab, the name
+/// Open the Create dialog with every field empty, Advanced closed, the topic
 /// focused.
 ///
 /// # Arguments
 ///
 /// * `ctx` - the window's context.
-pub fn open(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(state_id(), SharedCreate::default()));
-    ctx.data_mut(|d| d.insert_temp(tab_id(), 0_usize));
-    ctx.data_mut(|d| d.insert_temp(focus_id(), true));
+/// * `context` - the configured models and blank-field defaults
+///   ([`App::research_create_context`](codemason_app_core::app::App::research_create_context)).
+pub fn open(ctx: &egui::Context, context: CreateContext) {
+    ctx.data_mut(|d| {
+        d.insert_temp(state_id(), SharedCreate::default());
+        d.insert_temp(context_id(), Arc::new(context));
+        d.insert_temp(tab_id(), 0_usize);
+        d.insert_temp(focus_id(), true);
+        d.insert_temp(named_id(), false);
+        d.insert_temp(advanced_id(), false);
+    });
 }
 
 /// Whether the Create dialog is open.
@@ -280,6 +333,11 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
         .data(|d| d.get_temp::<usize>(tab_id()))
         .unwrap_or(0)
         .min(GROUPS.len().saturating_sub(1));
+    let context = ctx
+        .data(|d| d.get_temp::<Arc<CreateContext>>(context_id()))
+        .unwrap_or_default();
+    let mut named = ctx.data(|d| d.get_temp::<bool>(named_id()).unwrap_or(false));
+    let mut advanced = ctx.data(|d| d.get_temp::<bool>(advanced_id()).unwrap_or(false));
     let modal = material_modal_response(
         ctx,
         palette,
@@ -287,6 +345,25 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
         RESEARCH_CREATE_TITLE,
         WIDTH,
         |ui| {
+            // Topic first (R-36): it is what the run is for, and the name is
+            // suggested from it.
+            let topic = outlined_text_area(
+                ui,
+                palette,
+                field_id("topic"),
+                TOPIC_LABEL,
+                &mut state.topic,
+                AREA_HEIGHT,
+                Some(TOPIC_HINT),
+                false,
+            );
+            if focused {
+                topic.request_focus();
+            }
+            ui.add_space(space::LG);
+            if !named {
+                state.name = suggest_research_name(&state.topic);
+            }
             // A name that is typed but is not a research name is the error
             // state, not a hint: `/research create` would refuse it.
             let bad_name = !state.name.trim().is_empty() && !valid_research_name(&state.name);
@@ -299,53 +376,72 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
                 Some(NAME_HINT),
                 bad_name,
             );
-            if focused {
-                name.request_focus();
+            // A name typed by the reader is theirs: the topic no longer
+            // rewrites it.
+            named |= name.changed();
+            ui.add_space(space::LG);
+            for spec in CREATE_OPTIONS
+                .iter()
+                .filter(|spec| PRIMARY_OPTIONS.contains(&spec.flag))
+            {
+                draw_option(ui, palette, state, spec, &context);
+                ui.add_space(space::MD);
             }
-            let mut submitted = name.lost_focus();
-            ui.add_space(space::LG);
-            let topic = outlined_text_field_with_id(
-                ui,
-                palette,
-                field_id("topic"),
-                TOPIC_LABEL,
-                &mut state.topic,
-                Some(TOPIC_HINT),
-                false,
-            );
-            submitted |= topic.lost_focus();
-            ui.add_space(space::LG);
-            // One tab per option group, and one row per option of the group on
-            // show, drawn from the option list itself so a new flag needs no
-            // change here.
-            primary_tabs(ui, palette, GROUPS, &mut tab);
-            ui.add_space(space::LG);
-            let group = GROUPS.get(tab).copied().unwrap_or(GROUPS[0]);
-            let fields_height = (ctx.content_rect().height() - CHROME_HEIGHT)
-                .clamp(FIELDS_MIN_HEIGHT, FIELDS_MAX_HEIGHT);
-            egui::ScrollArea::vertical()
-                .id_salt("codemason_research_create_fields")
-                .max_height(fields_height)
-                .show(ui, |ui| {
-                    for spec in CREATE_OPTIONS.iter().filter(|spec| spec.group == group) {
-                        submitted |= draw_option(ui, palette, state, spec);
-                        ui.add_space(space::LG);
-                    }
-                });
-            // Enter in any field submits, as the module docs say. Each text
-            // field is a single-line editor, so Enter ends its edit instead of
-            // inserting a newline; without this it would only drop the focus and
-            // create nothing. `spec_create::show` reads its fields the same way.
-            let entered = submitted && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let disclosure = if advanced {
+                Disclosure::Expanded
+            } else {
+                Disclosure::Collapsed
+            };
+            if dense_item(ui, palette, 0.0, disclosure, None, ADVANCED_LABEL, &[]).clicked() {
+                advanced = !advanced;
+            }
+            if advanced {
+                ui.add_space(space::SM);
+                // One tab per option group, and one row per option of the group
+                // on show, drawn from the option list itself so a new flag needs
+                // no change here.
+                let badges: Vec<Option<TabBadge>> = GROUPS
+                    .iter()
+                    .map(|group| group_badge(state, group))
+                    .collect();
+                primary_tabs_badged(ui, palette, GROUPS, &mut tab, &badges);
+                ui.add_space(space::LG);
+                let group = GROUPS.get(tab).copied().unwrap_or(GROUPS[0]);
+                let fields_height = (ctx.content_rect().height() - CHROME_HEIGHT)
+                    .clamp(FIELDS_MIN_HEIGHT, FIELDS_MAX_HEIGHT);
+                egui::ScrollArea::vertical()
+                    .id_salt("codemason_research_create_fields")
+                    .max_height(fields_height)
+                    .show(ui, |ui| {
+                        for spec in CREATE_OPTIONS.iter().filter(|spec| {
+                            spec.group == group && !PRIMARY_OPTIONS.contains(&spec.flag)
+                        }) {
+                            draw_option(ui, palette, state, spec, &context);
+                            ui.add_space(space::LG);
+                        }
+                    });
+            }
+            // Ctrl+Enter starts the run; Enter alone does not (R-38).
+            let entered = ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.command);
             // The check covers every tab, not only the group on show: an
             // unusable value stays unusable where it was typed.
             // Checked once a frame: the error line and Ok's state share it.
             // Ok needs what `/research create` needs: a well-formed name and
             // no option holding a value the command would refuse.
-            let problem = state.problem();
+            let problem = state.problem_at();
             let ok_ready = valid_research_name(&state.name) && problem.is_none();
-            if let Some(problem) = problem {
-                crate::material::dialog::dialog_error(ui, palette, &problem);
+            if let Some((spec, problem)) = problem {
+                // The error line takes the reader to its field (R-37).
+                let line = crate::material::dialog::dialog_error(ui, palette, &problem)
+                    .interact(egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if line.clicked() {
+                    if let Some(index) = GROUPS.iter().position(|group| *group == spec.group) {
+                        tab = index;
+                    }
+                    advanced |= !PRIMARY_OPTIONS.contains(&spec.flag);
+                    ui.memory_mut(|m| m.request_focus(field_id(spec.flag)));
+                }
             }
             ui.add_space(space::LG);
             dialog_actions(ui, |ui| {
@@ -367,13 +463,41 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
         drop(guard);
         ctx.data_mut(|d| {
             d.remove::<SharedCreate>(state_id());
+            d.remove::<Arc<CreateContext>>(context_id());
             d.remove::<usize>(tab_id());
         });
         return chosen;
     }
     drop(guard);
-    ctx.data_mut(|d| d.insert_temp(tab_id(), tab));
+    ctx.data_mut(|d| {
+        d.insert_temp(tab_id(), tab);
+        d.insert_temp(named_id(), named);
+        d.insert_temp(advanced_id(), advanced);
+    });
     None
+}
+
+/// The badge a group's tab carries (R-37): an error badge when one of its
+/// fields would be refused, else how many of its fields hold a value; none
+/// for a group left at its defaults. The first screen's options are counted
+/// there, not on their tab.
+fn group_badge(state: &ResearchCreate, group: &str) -> Option<TabBadge> {
+    let (error, changed) = state.group_status(group, PRIMARY_OPTIONS);
+    if error {
+        Some(TabBadge {
+            tone: BadgeTone::Error,
+            text: "!".to_string(),
+            spoken: "has an error".to_string(),
+        })
+    } else if changed > 0 {
+        Some(TabBadge {
+            tone: BadgeTone::Secondary,
+            text: changed.to_string(),
+            spoken: format!("{changed} changed"),
+        })
+    } else {
+        None
+    }
 }
 
 /// Draw one option's row.
@@ -384,17 +508,14 @@ pub fn show(ctx: &egui::Context, palette: &Palette) -> Option<ResearchCreate> {
 /// * `palette` - the colours.
 /// * `state` - the values being edited.
 /// * `spec` - the option to draw.
-///
-/// # Returns
-///
-/// Whether the row's editor ended its edit this frame, which is how a dialog
-/// reads Enter in any of its text fields.
+/// * `context` - the configured models and blank-field defaults.
 fn draw_option(
     ui: &mut egui::Ui,
     palette: &Palette,
     state: &mut ResearchCreate,
     spec: &'static OptionSpec,
-) -> bool {
+    context: &CreateContext,
+) {
     match spec.kind {
         Kind::Switch => {
             let mut on = state.is_on(spec.flag);
@@ -402,7 +523,6 @@ fn draw_option(
                 on = !on;
                 state.set_on(spec.flag, on);
             }
-            false
         }
         Kind::TriSwitch { .. } => {
             crate::dialogs::material_hint(ui, palette, spec.label);
@@ -411,7 +531,6 @@ fn draw_option(
                 state.set_tri(spec.flag, tri_value(index));
             }
             crate::dialogs::material_hint(ui, palette, spec.hint);
-            false
         }
         // An enumerated option is a closed set, so it is a dropdown rather than
         // a field the reader has to spell a value into: the menu holds exactly
@@ -438,21 +557,110 @@ fn draw_option(
                 *state.text_mut(spec.flag) = choice_value(choice, index, default).to_string();
             }
             crate::dialogs::material_hint(ui, palette, spec.hint);
-            false
         }
-        Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Age => {
+        // A model option offers the configured models (R-36); with none
+        // configured it stays a field, so a model can still be named.
+        Kind::Text if is_model_option(spec) && !context.models.is_empty() => {
+            model_select(ui, palette, state, spec, context);
+        }
+        // The brief is prose, so it is multi-line (R-38).
+        Kind::Text if spec.flag == "--brief" => {
             let error = spec.error(state.text(spec.flag)).is_some();
-            let text = state.text_mut(spec.flag);
-            let field = outlined_text_field_with_id(
+            outlined_text_area(
                 ui,
                 palette,
                 field_id(spec.flag),
                 spec.label,
-                text,
+                state.text_mut(spec.flag),
+                AREA_HEIGHT,
                 Some(spec.hint),
                 error,
             );
-            field.lost_focus()
+        }
+        Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Age => {
+            let error = spec.error(state.text(spec.flag)).is_some();
+            let text = state.text_mut(spec.flag);
+            // A blank field shows the value the configuration gives it.
+            match context.defaults.get(spec.flag) {
+                Some(default) => {
+                    outlined_text_field_placeholder(
+                        ui,
+                        palette,
+                        field_id(spec.flag),
+                        spec.label,
+                        text,
+                        default,
+                        Some(spec.hint),
+                        error,
+                    );
+                }
+                None => {
+                    outlined_text_field_with_id(
+                        ui,
+                        palette,
+                        field_id(spec.flag),
+                        spec.label,
+                        text,
+                        Some(spec.hint),
+                        error,
+                    );
+                }
+            }
         }
     }
+}
+
+/// Whether `spec` names a model (`--research-model` and its siblings).
+fn is_model_option(spec: &OptionSpec) -> bool {
+    spec.flag.ends_with("-model")
+}
+
+/// A model option as a dropdown over the configured models (R-36): its first
+/// entry is the option left blank, labelled with the configured default when
+/// there is one.
+fn model_select(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    state: &mut ResearchCreate,
+    spec: &'static OptionSpec,
+    context: &CreateContext,
+) {
+    let blank = match context.defaults.get(spec.flag) {
+        Some(model) => format!("{DEFAULT_MODEL} ({model})"),
+        None => DEFAULT_MODEL.to_string(),
+    };
+    let current = state.text(spec.flag).trim().to_string();
+    let mut labels: Vec<&str> = std::iter::once(blank.as_str())
+        .chain(context.models.iter().map(String::as_str))
+        .collect();
+    // A value typed elsewhere (a recorded run) that is not configured is kept
+    // as an entry, so opening the menu does not lose it.
+    if !current.is_empty() && !context.models.contains(&current) {
+        labels.push(&current);
+    }
+    let mut index = labels
+        .iter()
+        .skip(1)
+        .position(|label| *label == current)
+        .map_or(0, |at| at + 1);
+    let chosen = select(
+        ui,
+        palette,
+        field_id(spec.flag),
+        spec.label,
+        &labels,
+        &mut index,
+    );
+    if chosen.changed() {
+        let value = if index == 0 {
+            String::new()
+        } else {
+            labels
+                .get(index)
+                .map(|label| (*label).to_string())
+                .unwrap_or_default()
+        };
+        *state.text_mut(spec.flag) = value;
+    }
+    crate::dialogs::material_hint(ui, palette, spec.hint);
 }

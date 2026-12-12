@@ -960,6 +960,14 @@ impl App {
                     Ok(Some(format!("[ok] Archived research/{name}.")))
                 });
             }
+            ResearchCliCommand::Unarchive { name } => {
+                self.status = format!("research: unarchiving '{name}'...");
+                let mgr = manager.clone();
+                self.spawn_research_query(&session_id, "unarchive", async move {
+                    mgr.unarchive(&name).await.map_err(|e| e.to_string())?;
+                    Ok(Some(format!("[ok] Unarchived research/{name}.")))
+                });
+            }
             ResearchCliCommand::Continue { name, message } => {
                 // Add the follow-up to the item's plan (marking it in
                 // progress), then re-run the session on the plan's topic -
@@ -1344,6 +1352,36 @@ impl App {
         }
     }
 
+    /// What the Research menu's Create dialog shows beside its fields (R-36):
+    /// the configured models a model option offers, and the value each option
+    /// takes when left blank, from the loaded configuration.
+    ///
+    /// Read when the dialog opens, so a configuration changed since shows.
+    /// A configuration that fails to load gives the built-in defaults, as a
+    /// run would use them.
+    #[must_use]
+    pub fn research_create_context(&self) -> crate::app::research_menu::CreateContext {
+        let research = codemason_agent::Config::load_for(&self.cwd_path)
+            .unwrap_or_default()
+            .research;
+        // The registry is a hash map: sorted by provider, so the list reads the
+        // same every time the dialog opens.
+        let mut providers = self.provider_registry.list();
+        providers.sort_by(|a, b| a.id.cmp(&b.id));
+        let models = providers
+            .iter()
+            .flat_map(|provider| {
+                self.models_for_provider(&provider.id)
+                    .into_iter()
+                    .map(|model| format!("{}:{}", model.provider_id, model.id))
+            })
+            .collect();
+        crate::app::research_menu::CreateContext {
+            models,
+            defaults: crate::app::research_menu::create_defaults(&research),
+        }
+    }
+
     /// The research items the Research menu's List dialog shows, under the
     /// focused session's `research/` root.
     ///
@@ -1380,6 +1418,43 @@ impl App {
         // Cleared first: the dialog shows its loading state until the scan
         // lands, never the previous project's rows.
         self.research_list_rows = None;
+        self.scan_research_list();
+    }
+
+    /// The live research runs started in this project, for the List to merge
+    /// into the rows it read from disk.
+    ///
+    /// # Returns
+    ///
+    /// Every running tracker whose research root is this project's; a run
+    /// in another project's session is left out even when it shares a name.
+    pub fn research_runs_in_project(
+        &self,
+    ) -> impl Iterator<Item = &crate::research_progress::ResearchProgress> {
+        let root = self.cwd_path.join("research");
+        self.research_progress
+            .iter()
+            .filter(move |run| run.is_running() && run.research_root.as_deref() == Some(&root))
+    }
+
+    /// Read the List's rows again when one of this project's runs has finished
+    /// since the last pass, keeping the rows shown until the new scan lands.
+    ///
+    /// Without it a run finishing while the dialog stays open loses its
+    /// running row and is not shown with the status it wrote until the dialog
+    /// is opened again.
+    pub fn rescan_research_list_after_runs(&mut self) {
+        let live = self.research_runs_in_project().count();
+        let finished = live < self.research_list_live;
+        self.research_list_live = live;
+        if finished && self.research_list_rows.is_some() {
+            self.scan_research_list();
+        }
+    }
+
+    /// Start reading this project's research items on the blocking pool, for
+    /// [`Self::poll_research_list`] to apply.
+    fn scan_research_list(&self) {
         let root = self.cwd_path.join("research");
         let scanned = root.clone();
         let slot = Arc::clone(&self.research_list_scan);
@@ -1484,6 +1559,103 @@ impl App {
             },
             format!("/research open {name}"),
         );
+    }
+
+    /// Archive, unarchive or delete the research item `name` from the List
+    /// dialog's row menu (R-32), as `/research archive`, `/research
+    /// unarchive` and `/research delete <name> --yes` do.
+    ///
+    /// The dialog has already asked the reader to confirm a delete, so the
+    /// command carries `--yes`.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, as the List dialog's row carries it.
+    /// * `action` - what to do with it.
+    pub fn research_manage_from_menu(
+        &mut self,
+        name: &str,
+        action: crate::app::research_menu::ResearchManage,
+    ) {
+        use crate::app::research_menu::ResearchManage;
+        use codemason_research::cli::ResearchCliCommand;
+        self.session.force_new_message = true;
+        let name = name.to_string();
+        let (cmd, invocation) = match action {
+            ResearchManage::Archive => (
+                ResearchCliCommand::Archive { name: name.clone() },
+                format!("/research archive {name}"),
+            ),
+            ResearchManage::Unarchive => (
+                ResearchCliCommand::Unarchive { name: name.clone() },
+                format!("/research unarchive {name}"),
+            ),
+            ResearchManage::Delete => (
+                ResearchCliCommand::Delete {
+                    name: name.clone(),
+                    yes: true,
+                },
+                format!("/research delete {name} --yes"),
+            ),
+        };
+        self.dispatch_research_command(cmd, invocation);
+    }
+
+    /// Open the deck at `path`, item `name`'s newest `DECK-*.md`, in the
+    /// markdown viewer, as `/research open` opens a report (R-32).
+    ///
+    /// The file is read off the UI thread; a read that fails (the deck was
+    /// removed or became unreadable after the List found it) is reported in
+    /// the session's transcript, as a report that cannot be opened is.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name, the viewer's title.
+    /// * `path` - the deck file the List row found.
+    pub fn research_open_deck_from_menu(&mut self, name: &str, path: &std::path::Path) {
+        let event_bus = self.event_bus.clone();
+        let name = name.to_string();
+        let path = path.to_path_buf();
+        self.status = format!("research: opening the deck of '{name}'...");
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        self.spawn_research_query(&session_id, "open", async move {
+            let markdown = tokio::fs::read_to_string(&path)
+                .await
+                .map_err(|error| format!("failed to read the deck {}: {error}", path.display()))?;
+            event_bus.publish(Event::OpenResearchView {
+                name,
+                path,
+                markdown,
+            });
+            Ok(None)
+        });
+    }
+
+    /// Run a `/research` command from a run card's button (R-31): Retry
+    /// replays the card's recorded invocation, Build deck runs
+    /// `/research deck <name>`.
+    ///
+    /// The command is parsed as a typed one is and refused, like a menu
+    /// action, while a turn is executing. A line that is not a `/research`
+    /// command is refused with a status message rather than run: only the
+    /// research commands a card recorded are replayed here.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the run's item name, for the refusal card.
+    /// * `topic` - the run's topic, for the refusal card.
+    /// * `invocation` - the command line to run, starting `/research `.
+    pub fn research_run_from_card(&mut self, name: &str, topic: &str, invocation: &str) {
+        let Some(args) = invocation.trim().strip_prefix("/research ") else {
+            self.status = "research: the card has no /research command to run".to_string();
+            return;
+        };
+        self.session.force_new_message = true;
+        if self.research_menu_refuse_while_busy(invocation, name, topic, invocation) {
+            return;
+        }
+        let cmd = codemason_research::cli::ResearchCliCommand::parse(args);
+        self.dispatch_research_command(cmd, invocation.trim().to_string());
     }
 
     /// Refuse a Research menu action that would start work while a turn is

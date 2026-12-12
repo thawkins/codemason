@@ -487,6 +487,21 @@ impl ResearchManager {
         self.transition_status(name, ResearchStatus::Archived).await
     }
 
+    /// Return an archived research item to `complete`, so lists show it
+    /// again (R-32). An item that is not archived is left as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the item does not exist or its report cannot be
+    /// read or written.
+    pub async fn unarchive(&self, name: &str) -> Result<()> {
+        let item = self.show(name).await?;
+        if item.status != ResearchStatus::Archived {
+            return Ok(());
+        }
+        self.transition_status(name, ResearchStatus::Complete).await
+    }
+
     /// Transition a research item to a new status. Writes the updated
     /// frontmatter back to the report and refreshes the index.
     ///

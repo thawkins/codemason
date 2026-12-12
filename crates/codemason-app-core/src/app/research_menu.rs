@@ -47,7 +47,7 @@ use std::collections::BTreeMap;
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};
 use codemason_research::io::pick_research_file_name;
 use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
-use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName, ResearchStatus};
+use codemason_research::{AgeSpan, ResearchIo, ResearchItem, ResearchName};
 
 /// How an option's value is written, which is also how it is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,29 +309,32 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
     OptionSpec {
         flag: "--depth",
         label: "Depth",
-        hint: "shallow | standard | deep",
+        hint: "shallow: 1 pass, 2 sources a question, quickest; standard: 3 passes, 3 \
+               sources; deep: 5 passes, 5 sources, slowest",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Depth),
     },
     OptionSpec {
         flag: "--tier",
         label: "Tier",
-        hint: "light | full | dissertation",
+        hint: "light: quick draft and polish; full: all 16 pipeline steps; dissertation: \
+               a chaptered long-form report",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Tier),
     },
     OptionSpec {
         flag: "--mode",
         label: "Mode",
-        hint: "tiered | supervisor | competitive",
+        hint: "tiered: one adversarial pipeline; supervisor: parallel sub-topic \
+               researchers; competitive: compares a set of entities",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Mode),
     },
     OptionSpec {
         flag: "--format",
         label: "Format",
-        hint: "report | executive-summary | comparison-table | source-bibliography | imrad | \
-               newsletter",
+        hint: "The shape of the written result: a full report, a short executive summary, \
+               a comparison table, a bibliography, an IMRaD paper or a newsletter",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Format),
     },
@@ -613,6 +616,95 @@ pub fn valid_research_name(name: &str) -> bool {
     ResearchName::try_new(name.trim()).is_ok()
 }
 
+/// The options the Create dialog shows on its first screen, beside Topic and
+/// Name (R-36); every other option is under its Advanced section.
+pub const PRIMARY_OPTIONS: &[&str] = &["--depth", "--tier", "--mode", "--format"];
+
+/// A research name suggested from `topic` (R-36): its words, lowercase, joined
+/// by `-`, cut to the name rule's 64 characters.
+///
+/// The result always passes [`valid_research_name`] when the topic has at
+/// least one ASCII letter or digit: a name that would start with a digit is
+/// prefixed `r-`, and one shorter than three characters is padded with
+/// `-run`. A topic with neither gives an empty suggestion.
+///
+/// # Arguments
+///
+/// * `topic` - the topic typed so far.
+///
+/// # Returns
+///
+/// The suggested name, or `""` when the topic suggests none.
+#[must_use]
+pub fn suggest_research_name(topic: &str) -> String {
+    let words: Vec<String> = topic
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    let mut name = words.join("-");
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert_str(0, "r-");
+    }
+    if name.len() < 3 {
+        name.push_str("-run");
+    }
+    name.truncate(64);
+    name.trim_end_matches('-').to_string()
+}
+
+/// What the Create dialog shows beside its fields (R-36): the models a model
+/// option can be set to, and the value each option takes when left blank.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CreateContext {
+    /// The configured models, as `provider:model`, in the order the model
+    /// picker lists them.
+    pub models: Vec<String>,
+    /// The effective value of an option left blank, keyed by its flag, for the
+    /// options the configuration sets.
+    pub defaults: BTreeMap<&'static str, String>,
+}
+
+/// The effective blank-field values the research configuration sets (R-36).
+///
+/// # Arguments
+///
+/// * `research` - the `research` section of the loaded configuration.
+///
+/// # Returns
+///
+/// One entry per option whose default the configuration holds.
+#[must_use]
+pub fn create_defaults(
+    research: &codemason_config::config::ResearchConfig,
+) -> BTreeMap<&'static str, String> {
+    let mut out = BTreeMap::new();
+    out.insert("--max-concepts", research.max_concepts.to_string());
+    out.insert("--max-findings", research.max_findings.to_string());
+    out.insert("--max-queries", research.max_queries.to_string());
+    out.insert(
+        "--max-concurrent-research-units",
+        research
+            .supervisor
+            .max_concurrent_research_units
+            .to_string(),
+    );
+    let models = [
+        ("--research-model", &research.models.research_model),
+        ("--compression-model", &research.models.compression_model),
+        ("--final-report-model", &research.models.final_report_model),
+    ];
+    for (flag, model) in models {
+        if let Some(model) = model {
+            out.insert(flag, model.clone());
+        }
+    }
+    out
+}
+
 /// What the Research menu's Create dialog hands over: the two positionals and
 /// one value per [`CREATE_OPTIONS`] entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -704,9 +796,43 @@ impl ResearchCreate {
     /// command's refusal carries, or `None` when every value is usable.
     #[must_use]
     pub fn problem(&self) -> Option<String> {
+        self.problem_at().map(|(_, problem)| problem)
+    }
+
+    /// [`Self::problem`] with the option it is about, so a dialog can take the
+    /// reader to the field (R-37).
+    #[must_use]
+    pub fn problem_at(&self) -> Option<(&'static OptionSpec, String)> {
+        CREATE_OPTIONS.iter().find_map(|spec| {
+            spec.error(self.text(spec.flag))
+                .map(|problem| (spec, problem))
+        })
+    }
+
+    /// How a group's options stand (R-37): whether any holds a value the
+    /// command would refuse, and how many hold a value at all (a blank option
+    /// is its default, so a value is a change from it).
+    ///
+    /// # Arguments
+    ///
+    /// * `group` - the group's heading, one of [`GROUPS`].
+    /// * `skip` - flags not counted (the ones a dialog shows elsewhere).
+    ///
+    /// # Returns
+    ///
+    /// `(has_error, changed)`.
+    #[must_use]
+    pub fn group_status(&self, group: &str, skip: &[&str]) -> (bool, usize) {
         CREATE_OPTIONS
             .iter()
-            .find_map(|spec| spec.error(self.text(spec.flag)))
+            .filter(|spec| spec.group == group && !skip.contains(&spec.flag))
+            .fold((false, 0), |(error, changed), spec| {
+                let value = self.text(spec.flag);
+                (
+                    error || spec.error(value).is_some(),
+                    changed + usize::from(!value.trim().is_empty()),
+                )
+            })
     }
 
     /// The `/research create` command these values name.
@@ -977,13 +1103,39 @@ pub struct ResearchRow {
     pub title: String,
     /// The free-form topic the run was created for.
     pub topic: String,
-    /// The lifecycle status (`draft`, `in-progress`, `complete`).
+    /// The lifecycle status (`draft`, `in-progress`, `complete`,
+    /// `archived`), or [`STATUS_RUNNING`] for a run going now and
+    /// [`STATUS_UNREADABLE`] for a folder whose report cannot be read.
     pub status: String,
     /// The creation instant, RFC 3339.
     pub created_at: String,
     /// The last-write instant, RFC 3339.
     pub modified_at: String,
+    /// The command the item's frontmatter recorded, which `/research update`
+    /// replays: the List's Update confirmation shows it (R-33).
+    pub invocation: Option<String>,
+    /// The newest `DECK-*.md` in the item's folder, which the row's View deck
+    /// opens (R-32).
+    pub deck: Option<std::path::PathBuf>,
 }
+
+/// What the List dialog's row menu asks of an item (R-32).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResearchManage {
+    /// Archive it, as `/research archive` does.
+    Archive,
+    /// Return it from the archive, as `/research unarchive` does.
+    Unarchive,
+    /// Delete it, as `/research delete --yes` does.
+    Delete,
+}
+
+/// The status of a List row for a run going now (R-34).
+pub const STATUS_RUNNING: &str = "running";
+
+/// The status of a List row whose folder has no report that can be read
+/// (R-34).
+pub const STATUS_UNREADABLE: &str = "unreadable";
 
 impl ResearchRow {
     /// The `YYYY-MM-DD` day the item was last written, as the dialog's
@@ -997,8 +1149,13 @@ impl ResearchRow {
     }
 }
 
-/// Every research item under `research_root`, newest first, archived items
-/// left out.
+/// Every research item under `research_root`, newest first.
+///
+/// Archived items are included, with the `archived` status, so the List's
+/// Show archived chip can offer them (R-32). A folder that holds no report, or
+/// a report whose frontmatter does not parse, is listed as
+/// [`STATUS_UNREADABLE`] rather than skipped (R-34): a run that failed early
+/// leaves such a folder, and a list that hid it would contradict its card.
 ///
 /// This is what the Research menu's List dialog draws: a dialog cannot await,
 /// so the same items `/research list` lists are read here synchronously, from
@@ -1036,36 +1193,212 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
             continue;
         };
         // One unreadable item (no report yet, a hand edit that will not parse,
-        // permissions) must not hide every other item from the dialog.
-        let Some(report) = report_path(&dir) else {
-            continue;
+        // permissions) is listed as such, never hides the others.
+        let item = report_path(&dir)
+            .ok_or("no report")
+            .and_then(|report| read_frontmatter_block(&report).ok_or("report cannot be read"))
+            .and_then(|text| {
+                let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
+                ResearchItem::from_frontmatter(&frontmatter)
+                    .map_err(|_| "frontmatter does not parse")
+            });
+        let deck = newest_deck(&dir);
+        let row = match item {
+            Ok(item) => ResearchRow {
+                name: name.to_string(),
+                title: item.title,
+                topic: item.topic,
+                status: item.status.as_str().to_string(),
+                created_at: item.created_at.to_rfc3339(),
+                modified_at: item.modified_at.to_rfc3339(),
+                invocation: item.invocation,
+                deck,
+            },
+            Err(reason) => ResearchRow {
+                name: name.to_string(),
+                title: name.to_string(),
+                topic: reason.to_string(),
+                status: STATUS_UNREADABLE.to_string(),
+                created_at: String::new(),
+                modified_at: String::new(),
+                invocation: None,
+                deck,
+            },
         };
-        let Some(text) = read_frontmatter_block(&report) else {
-            continue;
-        };
-        let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
-        let Ok(item) = ResearchItem::from_frontmatter(&frontmatter) else {
-            continue;
-        };
-        // `/research list` leaves archived items out without `--all`, and the
-        // menu has no `--all`, so the dialog does not offer them either.
-        if item.status == ResearchStatus::Archived {
-            continue;
-        }
-        rows.push(ResearchRow {
-            name: name.to_string(),
-            title: item.title,
-            topic: item.topic,
-            status: item.status.as_str().to_string(),
-            created_at: item.created_at.to_rfc3339(),
-            modified_at: item.modified_at.to_rfc3339(),
-        });
+        rows.push(row);
     }
     // Newest first, as `/research list` sorts. Every timestamp is rendered by
     // the same RFC 3339 writer, so comparing them as text is comparing them in
     // time.
     rows.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
     rows
+}
+
+/// The newest `DECK-*.md` file in an item's folder, by name: deck names carry
+/// their date (`DECK-YYYY-MM-DD.md`), so the greatest name is the newest.
+/// What the research viewer shows about the open report (R-40).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResearchViewMeta {
+    /// The item's status, as `/research list` names it.
+    pub status: String,
+    /// How many sources the item cites.
+    pub sources: usize,
+    /// When the item last changed, as `2026-12-11 14:03 UTC`.
+    pub updated: String,
+    /// The item's topic.
+    pub topic: String,
+    /// The command line that made the item, which Update runs again.
+    pub invocation: Option<String>,
+    /// The newest slide deck in the item's folder, if one was built.
+    pub deck: Option<std::path::PathBuf>,
+}
+
+/// Read what the research viewer shows about the report at `report` (R-40):
+/// its frontmatter's status, source count, update time, topic and command,
+/// and the newest deck beside it.
+///
+/// Token use is not here: the engine totals it during a run (R-16) but does
+/// not record it in the item.
+///
+/// # Arguments
+///
+/// * `report` - the item's `RESEARCH.md`.
+///
+/// # Returns
+///
+/// The metadata, or `None` when the report or its frontmatter cannot be read.
+#[must_use]
+pub fn research_view_meta(report: &std::path::Path) -> Option<ResearchViewMeta> {
+    let text = read_frontmatter_block(report)?;
+    let (frontmatter, _) = ResearchIo::split_frontmatter(&text);
+    let item = ResearchItem::from_frontmatter(&frontmatter).ok()?;
+    // The frontmatter records the sources as a count (`sources: 12`), which
+    // `from_frontmatter` does not read back into `item.sources`.
+    let sources = frontmatter
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("sources:"))
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0);
+    Some(ResearchViewMeta {
+        status: item.status.as_str().to_string(),
+        sources,
+        updated: item.modified_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+        topic: item.topic,
+        invocation: item.invocation,
+        deck: report.parent().and_then(newest_deck),
+    })
+}
+
+fn newest_deck(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+        .filter(|name| {
+            name.starts_with("DECK-")
+                && std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        })
+        .max()
+        .map(|name| dir.join(name))
+}
+
+/// A column the List can be sorted by (R-35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResearchSort {
+    /// By item name.
+    Name,
+    /// By title.
+    Title,
+    /// By status word.
+    Status,
+    /// By the last-write instant (the default, newest first).
+    #[default]
+    Updated,
+}
+
+/// Keep the rows that match `query` and order them by `sort` (R-35).
+///
+/// The query matches, ignoring case, anywhere in a row's name, title, topic
+/// or status; a blank query keeps every row. Rows that sort equal keep their
+/// order, so a column's ties stay newest first.
+///
+/// # Arguments
+///
+/// * `rows` - the rows to filter and sort, in place.
+/// * `query` - the search field's text.
+/// * `sort` - the column to order by.
+/// * `ascending` - `true` for A to Z (oldest first for Updated).
+pub fn search_and_sort(
+    rows: &mut Vec<ResearchRow>,
+    query: &str,
+    sort: ResearchSort,
+    ascending: bool,
+) {
+    let query = query.trim().to_lowercase();
+    if !query.is_empty() {
+        rows.retain(|row| {
+            [&row.name, &row.title, &row.topic, &row.status]
+                .iter()
+                .any(|field| field.to_lowercase().contains(&query))
+        });
+    }
+    rows.sort_by(|a, b| {
+        let order = match sort {
+            ResearchSort::Name => a.name.cmp(&b.name),
+            ResearchSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            ResearchSort::Status => a.status.cmp(&b.status),
+            ResearchSort::Updated => a.modified_at.cmp(&b.modified_at),
+        };
+        if ascending { order } else { order.reverse() }
+    });
+}
+
+/// The List's rows with the runs going now merged in (R-34).
+///
+/// A run whose item is already listed has its row's status replaced by
+/// [`STATUS_RUNNING`]; a run whose item has no report yet gets a row of its
+/// own, first, titled with its topic. The scan reads the disk and the runs are
+/// app-core's trackers, so the two are merged when the dialog draws rather than
+/// when the scan lands: a run that starts or ends while the dialog is open shows
+/// at once.
+///
+/// # Arguments
+///
+/// * `rows` - the scanned rows.
+/// * `live` - each running run's item name and topic.
+///
+/// # Returns
+///
+/// The rows with the running ones marked or added.
+#[must_use]
+pub fn with_live_runs<'a>(
+    rows: &[ResearchRow],
+    live: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<ResearchRow> {
+    let mut merged = rows.to_vec();
+    let mut added = Vec::new();
+    // A new run's row is stamped as written now, so newest-first puts it at
+    // the top where a run that just started belongs.
+    let now = chrono::Utc::now().to_rfc3339();
+    for (name, topic) in live {
+        match merged.iter_mut().find(|row| row.name == name) {
+            Some(row) => row.status = STATUS_RUNNING.to_string(),
+            None => added.push(ResearchRow {
+                name: name.to_string(),
+                title: topic.to_string(),
+                topic: topic.to_string(),
+                status: STATUS_RUNNING.to_string(),
+                created_at: String::new(),
+                modified_at: now.clone(),
+                invocation: None,
+                deck: None,
+            }),
+        }
+    }
+    added.extend(merged);
+    added
 }
 
 /// The most of a report [`read_frontmatter_block`] reads looking for the

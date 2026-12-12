@@ -68,6 +68,26 @@ pub struct ResearchStep {
     pub status: StepStatus,
 }
 
+/// The detail prefix of the web phase's decomposition line, which lists the
+/// queries the topic was split into.
+const DECOMPOSED_PREFIX: &str = "decomposed into ";
+
+impl ResearchStep {
+    /// Whether this step reports its phase's state.
+    ///
+    /// The topic's decomposition is logged under the web phase as a finished
+    /// step, but it is a sub-step: the searches start after it, so it leaves
+    /// the phase running. A rail reading the phase's state skips it.
+    ///
+    /// # Returns
+    ///
+    /// `false` for the decomposition line, `true` for every other step.
+    #[must_use]
+    pub fn reports_phase_state(&self) -> bool {
+        !(self.phase == SessionPhase::Web.as_str() && self.detail.starts_with(DECOMPOSED_PREFIX))
+    }
+}
+
 /// Accumulated progress for a single `/research create` run.
 #[derive(Debug, Clone)]
 pub struct ResearchProgress {
@@ -111,6 +131,15 @@ pub struct ResearchProgress {
     /// Specs referenced with `--use-specs`, counted like
     /// [`Self::local_count`].
     pub spec_count: usize,
+    /// How many web sub-queries the topic was decomposed into, once the
+    /// `QueriesDecomposed` event has reported them (R-30).
+    pub queries_total: Option<usize>,
+    /// How many of those sub-queries have finished searching (R-30):
+    /// counted, not logged, like [`Self::local_count`].
+    pub queries_done: usize,
+    /// When the tracker was built, which is when the run started: the card's
+    /// header states the time since (R-30).
+    pub started_at: std::time::Instant,
     /// How many times the run's transcript message has been rewritten
     /// (R-24). Read by tests and diagnostics to check the refresh throttle.
     pub message_refreshes: u64,
@@ -167,6 +196,10 @@ pub struct ResearchProgress {
     ///
     /// [`App::research_progress`]: crate::app::App#structfield.research_progress
     pub session_id: Option<String>,
+    /// The `research/` directory of the project the run was started in, so
+    /// a project's Research List merges only its own live runs: the tracker
+    /// list spans every session, and two projects can share an item name.
+    pub research_root: Option<std::path::PathBuf>,
 }
 
 impl ResearchProgress {
@@ -186,6 +219,9 @@ impl ResearchProgress {
             excluded_live: 0,
             local_count: 0,
             spec_count: 0,
+            queries_total: None,
+            queries_done: 0,
+            started_at: std::time::Instant::now(),
             message_refreshes: 0,
             last_refresh: None,
             refresh_pending: false,
@@ -199,6 +235,7 @@ impl ResearchProgress {
             deck: None,
             completes_at_finalize: false,
             session_id: None,
+            research_root: None,
         }
     }
 
@@ -277,7 +314,19 @@ impl ResearchProgress {
         }
 
         // Accumulate per-URL web results as counts rather than log lines.
-        if phase == SessionPhase::Web && status == StepStatus::Done && detail.contains("captured ")
+        // A searched query is matched first: its text can contain `captured `
+        // (`Rust captured variables`), and a capture's detail can carry a
+        // language tag before the word (`[EN] captured ...`), so only the
+        // query's own prefix tells the two apart.
+        if phase == SessionPhase::Web
+            && status == StepStatus::Done
+            && detail.starts_with("searched ")
+        {
+            self.queries_done += 1;
+            return;
+        } else if phase == SessionPhase::Web
+            && status == StepStatus::Done
+            && detail.contains("captured ")
         {
             self.fetched_count += 1;
             return;
@@ -302,6 +351,21 @@ impl ResearchProgress {
         {
             self.spec_count += 1;
             return;
+        }
+
+        // The decomposition stays a log line (it lists the queries); its
+        // count is the denominator of the card's `done/total queries`.
+        if phase == SessionPhase::Web
+            && status == StepStatus::Done
+            && let Some(count) = detail
+                .strip_prefix(DECOMPOSED_PREFIX)
+                .and_then(|rest| rest.split(' ').next())
+                .and_then(|n| n.parse::<usize>().ok())
+        {
+            // An iterative run decomposes every sub-question and
+            // `queries_done` counts across all of them, so the total adds up
+            // the same way rather than naming only the latest batch.
+            self.queries_total = Some(self.queries_total.unwrap_or(0) + count);
         }
 
         // Render a distinct single-shot deadline notice when the web phase
@@ -351,7 +415,10 @@ impl ResearchProgress {
         // If the last step is the same phase and now we're marking it done
         // or skipped, update it in place rather than appending a duplicate
         // line.
+        // The decomposition is a sub-step (see `ResearchStep::reports_phase_state`),
+        // so it is a line of its own and the phase's `Started` line stays.
         if matches!(status, StepStatus::Done | StepStatus::Skipped)
+            && !detail.starts_with(DECOMPOSED_PREFIX)
             && let Some(last) = self.steps.last_mut()
             && last.phase == phase.as_str()
             && last.status == StepStatus::Started
@@ -454,6 +521,15 @@ impl ResearchProgress {
         }
         for note in &self.notes {
             out.push_str(&format!("  {note}\n"));
+        }
+        if self.queries_done > 0 {
+            out.push_str(&format!(
+                "[totals] Web queries searched: {}{}\n",
+                self.queries_done,
+                self.queries_total
+                    .map(|total| format!(" of {total}"))
+                    .unwrap_or_default()
+            ));
         }
         if self.local_count > 0 || self.spec_count > 0 {
             out.push_str(&format!(
@@ -590,6 +666,17 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
                 };
                 (SessionPhase::Web, "queries", detail, None, 0, 0, 0)
             }
+            // Counted by the tracker (R-30), never logged: the card states
+            // done/total queries instead of a line per query.
+            SessionEvent::WebQuerySearched { query } => (
+                SessionPhase::Web,
+                "query_searched",
+                format!("searched {}", sanitize_for_display(query)),
+                None,
+                0,
+                0,
+                0,
+            ),
             SessionEvent::WebSearchFailed { error } => (
                 SessionPhase::Web,
                 "error",
@@ -1290,8 +1377,8 @@ pub fn decode_progress_event(message: &str) -> Option<DecodedProgress> {
     let phase = parse_phase(&payload.phase)?;
     let status = match payload.status.as_str() {
         "started" | "in_progress" | "pending" => StepStatus::Started,
-        "completed" | "captured" | "done" | "queries" | "preview" | "config" | "event"
-        | "tier done" => StepStatus::Done,
+        "completed" | "captured" | "done" | "queries" | "query_searched" | "preview" | "config"
+        | "event" | "tier done" => StepStatus::Done,
         "failed" | "failed_url" | "error" => StepStatus::Error,
         "excluded_url" => StepStatus::Excluded,
         "skipped" => StepStatus::Skipped,

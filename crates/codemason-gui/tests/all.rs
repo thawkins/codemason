@@ -247,6 +247,8 @@ mod test_question_widget;
 mod test_quit_confirm_gui;
 #[path = "test_research.rs"]
 mod test_research;
+#[path = "test_research_create_dialog.rs"]
+mod test_research_create_dialog;
 #[path = "test_research_menu_gui.rs"]
 mod test_research_menu_gui;
 #[path = "test_research_view_sections.rs"]

@@ -26,10 +26,12 @@
 //! | bar | how much of the web phase's window has gone | `Web phase: 41s left`, re-drawn every second |
 //! | disclosure | `28 steps`, opening the log these replaced | the log itself |
 //!
-//! The rail, the activity line and the counters are a summary of what the run
-//! did, so a running card does not carry them: while the marker turns the card
-//! is its headline, its topic, the web phase's window and the disclosure, and
-//! the three bands appear once the run has stopped.
+//! The rail, the activity line and the counters are drawn while the run goes
+//! as well as after it (R-30): a run takes minutes, and a card that only turns
+//! a marker says nothing about how far it has got. A running card adds one
+//! line under its header, [`progress_line`]: the phase it is in of the phases
+//! its mode runs, the web queries searched of those decomposed, and the time
+//! since it started (`phase 2/7 - 12/20 queries - 3m12s`).
 //!
 //! Three rules do the work, and they are the reason a step is not simply
 //! redrawn smaller:
@@ -65,8 +67,9 @@ use egui_commonmark::CommonMarkCache;
 
 use crate::icons::{Icon, icon_label};
 use crate::material::badge::{BadgeTone, badge};
+use crate::material::button::focusable_small_button;
 use crate::material::card::{CardKind, card_frame};
-use crate::material::feedback::{circular_progress_sized, linear_progress};
+use crate::material::feedback::{circular_progress_sized, error_banner, linear_progress};
 use crate::material::icon_button::{IconButtonKind, icon_button_dense};
 use crate::material::label_large;
 use crate::material::list::{Disclosure, dense_item};
@@ -104,6 +107,21 @@ pub const CANCELLED_WORD: &str = "Cancelled";
 
 /// Accessible name and hover text of a running card's Stop button.
 pub const STOP_LABEL: &str = "Stop this research run";
+
+/// Label of a finished card's button that opens the report (R-31).
+pub const OPEN_REPORT_LABEL: &str = "Open report";
+
+/// Label of a finished card's button that builds a diff deck (R-31).
+pub const BUILD_DECK_LABEL: &str = "Build deck";
+
+/// Label of a finished card's button that opens the item's folder (R-31).
+pub const OPEN_FOLDER_LABEL: &str = "Open folder";
+
+/// Label of a failed card's button that re-runs its command (R-31).
+pub const RETRY_LABEL: &str = "Retry";
+
+/// Label of a failed card's button that copies the error (R-31).
+pub const COPY_ERROR_LABEL: &str = "Copy error";
 
 /// What the activity line says before the run has reported a step.
 pub const STARTING: &str = "Starting";
@@ -145,6 +163,23 @@ pub enum Outcome {
     Failed,
     /// The run was stopped by the reader (R-20).
     Cancelled,
+}
+
+/// What the reader asked of a run's card this frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardAction {
+    /// Stop the running run (R-20).
+    Stop,
+    /// Open the finished run's report in the viewer (R-31).
+    OpenReport,
+    /// Build a diff deck for the finished run's item (R-31).
+    BuildDeck,
+    /// Open the run's item folder in the system file manager (R-31).
+    OpenFolder,
+    /// Re-run the failed run's recorded command (R-31).
+    Retry,
+    /// Copy the failed run's error, in full (R-31).
+    CopyError(String),
 }
 
 /// One phase of a research run, as the rail and the activity line see it.
@@ -222,7 +257,14 @@ pub fn phase_rows(progress: &ResearchProgress) -> Vec<PhaseRow> {
     // Each phase, the last status reported for it, and the index of that report
     // - the report order is what says which open phase the run is actually in.
     let mut grouped: Vec<(&'static str, StepStatus, usize)> = Vec::new();
-    for (index, step) in progress.steps.iter().enumerate() {
+    // A sub-step (the topic's decomposition) leaves its phase as it was, so
+    // the rail and the progress line stay on the web phase while it searches.
+    for (index, step) in progress
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.reports_phase_state())
+    {
         match grouped
             .iter_mut()
             .find(|(phase, _, _)| *phase == step.phase)
@@ -405,6 +447,90 @@ pub fn counters(progress: &ResearchProgress) -> Vec<String> {
     out
 }
 
+/// The phases a tiered run goes through, in order: the denominator of
+/// [`progress_line`]'s `phase n/m` for a run that is not a supervisor run.
+const TIERED_PHASES: &[&str] = &[
+    "setup",
+    "web",
+    "local",
+    "specs",
+    "synthesize",
+    "assemble",
+    "finalize",
+];
+
+/// The phases a supervisor run goes through, in order.
+const SUPERVISOR_PHASES: &[&str] = &[
+    "setup",
+    "supervisor_plan",
+    "supervisor_delegate",
+    "supervisor_synthesize",
+    "supervisor_finalize",
+];
+
+/// How far a running card's run has got, in one line (R-30):
+/// `phase 2/7 - 12/20 queries - 3m12s`.
+///
+/// The phase is the rail's current node counted along the phases the run's
+/// mode goes through, not along the rail (which only lists the phases reported
+/// so far, so its length would grow with the count). The query part is left
+/// out until the topic has been decomposed, and the phase part until a phase
+/// has started.
+///
+/// # Arguments
+///
+/// * `progress` - the run's tracker.
+/// * `now` - the instant the elapsed time is measured to.
+///
+/// # Returns
+///
+/// The parts that are known, joined by ` - `; the elapsed time always.
+#[must_use]
+pub fn progress_line(progress: &ResearchProgress, now: Instant) -> String {
+    let mut parts = Vec::new();
+    let supervisor = progress
+        .steps
+        .iter()
+        .any(|step| step.phase.starts_with("supervisor_"));
+    let track = if supervisor {
+        SUPERVISOR_PHASES
+    } else {
+        TIERED_PHASES
+    };
+    let current = phase_rows(progress)
+        .into_iter()
+        .rfind(|row| row.state == StepState::Current)
+        .and_then(|row| track.iter().position(|phase| *phase == row.phase));
+    if let Some(index) = current {
+        parts.push(format!("phase {}/{}", index + 1, track.len()));
+    }
+    if let Some(total) = progress.queries_total {
+        parts.push(format!(
+            "{}/{total} queries",
+            progress.queries_done.min(total)
+        ));
+    }
+    let secs = now.saturating_duration_since(progress.started_at).as_secs();
+    parts.push(if secs >= 60 {
+        format!("{}m{:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    });
+    parts.join(" - ")
+}
+
+/// Draw one of the card's action buttons and report whether it was pressed.
+///
+/// The button takes the keyboard focus, so a reader can reach it with `Tab`
+/// and press it with `Enter` or `Space`, and is registered with
+/// [`crate::panels::keyboard_owner`] so that `Enter` presses it instead of
+/// also sending the prompt's draft.
+fn card_button(ui: &mut egui::Ui, palette: &Palette, label: &str) -> bool {
+    let button = focusable_small_button(ui, palette, label, None);
+    crate::panels::keyboard_owner::register(ui.ctx(), button.id);
+    button.clicked()
+}
+
 /// The suffix that makes a count read as English.
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
@@ -517,20 +643,35 @@ fn disclosure_word(count: usize, noun: &str) -> String {
 ///
 /// # Returns
 ///
-/// `true` when the reader pressed the card's Stop button this frame.
+/// The action the reader chose on the card this frame, if any: Stop while it
+/// runs, the next steps once it has stopped (R-31).
 pub fn run_ui(
     ui: &mut egui::Ui,
     palette: &Palette,
     progress: &ResearchProgress,
     markdown: &mut CommonMarkCache,
     root: &Path,
-) -> bool {
+) -> Option<CardAction> {
     let outcome = outcome(progress);
     let mut stop = false;
+    let mut action = None;
     let frame = card_frame(CardKind::Filled, palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = space::SM;
         stop = header(ui, palette, progress, outcome);
+        if outcome == Outcome::Running && progress.deck.is_none() {
+            line(
+                ui,
+                palette,
+                &progress_line(progress, Instant::now()),
+                text_size::SMALL,
+                rgb(palette.m3.on_surface_variant),
+                Weight::Regular,
+            );
+            // The elapsed time is stated in seconds.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
         line(
             ui,
             palette,
@@ -544,6 +685,7 @@ pub fn run_ui(
             Some(deck) => deck_body(ui, palette, progress, deck, outcome, markdown, root),
             None => research_body(ui, palette, progress, outcome, markdown, root),
         }
+        action = next_steps(ui, palette, progress, outcome);
     });
     let response = ui.interact(
         frame.response.rect,
@@ -552,7 +694,83 @@ pub fn run_ui(
     );
     let name = headline(progress);
     response.widget_info(|| WidgetInfo::labeled(Role::Group, true, &name));
-    stop
+    if stop { Some(CardAction::Stop) } else { action }
+}
+
+/// The failed run's error, in full: a deck run's failure reason, or the detail
+/// of the error step a session run ended on.
+///
+/// # Arguments
+///
+/// * `progress` - the run's tracker.
+///
+/// # Returns
+///
+/// The error text, or `None` when the run did not end on an error.
+#[must_use]
+pub fn failure_reason(progress: &ResearchProgress) -> Option<String> {
+    if let Some(deck) = &progress.deck {
+        return deck.failure.clone();
+    }
+    progress
+        .steps
+        .last()
+        .filter(|step| step.status == StepStatus::Error)
+        .map(|step| step.detail.clone())
+}
+
+/// Whether a failed card can offer Retry: its recorded command is a
+/// `/research` command, which is what a card can replay.
+#[must_use]
+pub fn can_retry(progress: &ResearchProgress) -> bool {
+    progress
+        .invocation
+        .as_deref()
+        .is_some_and(|line| line.trim_start().starts_with("/research "))
+}
+
+/// The buttons a stopped card offers (R-31): a finished run's next steps, or a
+/// failed run's error in full with Retry and Copy error.
+///
+/// A running or cancelled card offers none here (a running card's Stop is in
+/// its header).
+fn next_steps(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    progress: &ResearchProgress,
+    outcome: Outcome,
+) -> Option<CardAction> {
+    let mut action = None;
+    match outcome {
+        Outcome::Running | Outcome::Cancelled => {}
+        Outcome::Complete => {
+            ui.horizontal_wrapped(|ui| {
+                if progress.deck.is_none() {
+                    if card_button(ui, palette, OPEN_REPORT_LABEL) {
+                        action = Some(CardAction::OpenReport);
+                    }
+                    if card_button(ui, palette, BUILD_DECK_LABEL) {
+                        action = Some(CardAction::BuildDeck);
+                    }
+                }
+                if card_button(ui, palette, OPEN_FOLDER_LABEL) {
+                    action = Some(CardAction::OpenFolder);
+                }
+            });
+        }
+        Outcome::Failed => {
+            let reason = failure_reason(progress).unwrap_or_else(|| FAILED_WORD.to_string());
+            error_banner(ui, palette, &reason, |ui| {
+                if can_retry(progress) && card_button(ui, palette, RETRY_LABEL) {
+                    action = Some(CardAction::Retry);
+                }
+                if card_button(ui, palette, COPY_ERROR_LABEL) {
+                    action = Some(CardAction::CopyError(reason.clone()));
+                }
+            });
+        }
+    }
+    action
 }
 
 /// The words the card's headline draws, and the accessible name it carries.
@@ -653,7 +871,7 @@ fn state_badge(outcome: Outcome) -> Option<(BadgeTone, &'static str)> {
 /// * `ui` - the card's body.
 /// * `palette` - the colours to draw with.
 /// * `progress` - the run's live tracker.
-/// * `outcome` - whether the run is still going.
+/// * `outcome` - how the run ended, or that it has not.
 /// * `markdown` - the transcript's markdown cache.
 /// * `root` - the folder a relative path in the log is read from.
 fn research_body(
@@ -664,23 +882,19 @@ fn research_body(
     markdown: &mut CommonMarkCache,
     root: &Path,
 ) {
-    // A running card carries no status block: its marker already says the run is
-    // under way, and the phase, the activity and the counts are the summary of
-    // what the run did, so they are drawn once it has stopped. Until then the
-    // card is its headline, its topic, the web phase's window while that window
-    // is open, and the disclosure onto the live log.
-    if outcome != Outcome::Running {
-        let rows = phase_rows(progress);
-        let steps: Vec<Step<'_>> = rows
-            .iter()
-            .map(|row| Step::new(phase_title(row.phase), row.state))
-            .collect();
-        if !steps.is_empty() {
-            stepper(ui, palette, &steps, PHASES_LABEL);
-        }
-        ui.add_space(space::XS);
-        activity_and_counts(ui, palette, progress);
+    // The rail, the activity and the counts are drawn while the run goes too
+    // (R-30), so the card says where a long run has got, not only that it is
+    // going.
+    let rows = phase_rows(progress);
+    let steps: Vec<Step<'_>> = rows
+        .iter()
+        .map(|row| Step::new(phase_title(row.phase), row.state))
+        .collect();
+    if !steps.is_empty() {
+        stepper(ui, palette, &steps, PHASES_LABEL);
     }
+    ui.add_space(space::XS);
+    activity_and_counts(ui, palette, progress, outcome);
     deadline(ui, palette, progress);
     log(
         ui,
@@ -707,43 +921,33 @@ fn deck_body(
     root: &Path,
 ) {
     let running = outcome == Outcome::Running;
-    // As for a session run, a deck run's rail and counts appear once it has
-    // stopped; its failure reason is drawn whenever there is one.
-    if !running {
-        let mut states: Vec<StepState> = deck
-            .rows
-            .iter()
-            .map(|row| stage_state(row.status))
-            .collect();
-        // The stage the run is in is the last one it started; a deck run walks its
-        // fixed list in order, so the newest start is the last one reported.
-        let current = deck
-            .rows
-            .iter()
-            .rposition(|row| row.status == DeckStepStatus::Started);
-        settle_open_states(&mut states, running, current);
-        let steps: Vec<Step<'_>> = deck
-            .rows
-            .iter()
-            .zip(states)
-            .map(|(row, state)| Step::new(row.stage.label(), state))
-            .collect();
-        if !steps.is_empty() {
-            stepper(ui, palette, &steps, STAGES_LABEL);
-        }
-        ui.add_space(space::XS);
-        activity_and_counts(ui, palette, progress);
+    // As for a session run, a deck run's rail and counts are drawn while it
+    // runs and after (R-30); its failure reason whenever there is one.
+    let mut states: Vec<StepState> = deck
+        .rows
+        .iter()
+        .map(|row| stage_state(row.status))
+        .collect();
+    // The stage the run is in is the last one it started; a deck run walks its
+    // fixed list in order, so the newest start is the last one reported.
+    let current = deck
+        .rows
+        .iter()
+        .rposition(|row| row.status == DeckStepStatus::Started);
+    settle_open_states(&mut states, running, current);
+    let steps: Vec<Step<'_>> = deck
+        .rows
+        .iter()
+        .zip(states)
+        .map(|(row, state)| Step::new(row.stage.label(), state))
+        .collect();
+    if !steps.is_empty() {
+        stepper(ui, palette, &steps, STAGES_LABEL);
     }
-    if let Some(reason) = &deck.failure {
-        line(
-            ui,
-            palette,
-            &format!("{FAILED_WORD}: {reason}"),
-            text_size::SMALL,
-            palette.error,
-            Weight::Regular,
-        );
-    }
+    ui.add_space(space::XS);
+    // A failure is stated in full by the card's error banner (R-31), never as
+    // `palette.error` text, which the module's colour rule forbids.
+    activity_and_counts(ui, palette, progress, outcome);
     log(
         ui,
         palette,
@@ -759,15 +963,25 @@ fn deck_body(
 }
 
 /// The activity line and, beside it, the counts that are not zero.
-fn activity_and_counts(ui: &mut egui::Ui, palette: &Palette, progress: &ResearchProgress) {
-    line(
-        ui,
-        palette,
-        &activity(progress),
-        text_size::BODY,
-        rgb(palette.m3.on_surface),
-        Weight::Regular,
-    );
+///
+/// A failed run's last activity is its error, which the error banner states in
+/// full, so the activity line is left out rather than drawn twice, once cut.
+fn activity_and_counts(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    progress: &ResearchProgress,
+    outcome: Outcome,
+) {
+    if outcome != Outcome::Failed {
+        line(
+            ui,
+            palette,
+            &activity(progress),
+            text_size::BODY,
+            rgb(palette.m3.on_surface),
+            Weight::Regular,
+        );
+    }
     let counts = counters(progress);
     if counts.is_empty() {
         return;

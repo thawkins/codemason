@@ -450,3 +450,71 @@ fn note_leaves_the_phase_steps_alone() {
     assert_eq!(progress.notes, vec!["o refused: a second run".to_string()]);
     assert!(progress.render().contains("  o refused: a second run\n"));
 }
+
+// ---------------------------------------------------------------------------
+// R-30: query counters
+// ---------------------------------------------------------------------------
+
+/// Decode `event` as the TUI observer would and apply it to `p`.
+fn feed(p: &mut ResearchProgress, event: &SessionEvent) {
+    let decoded = decode_progress_event(&encode_progress_event("run", "topic", event))
+        .expect("every session event decodes");
+    p.apply(decoded.phase, decoded.status, decoded.detail);
+}
+
+#[test]
+fn queries_are_counted_from_the_decomposition_and_each_search() {
+    let mut p = ResearchProgress::new("run", "topic");
+    feed(
+        &mut p,
+        &SessionEvent::QueriesDecomposed {
+            queries: vec!["a".into(), "b".into(), "c".into()],
+        },
+    );
+    assert_eq!(p.queries_total, Some(3));
+    let logged = p.steps.len();
+    for query in ["a", "b"] {
+        feed(
+            &mut p,
+            &SessionEvent::WebQuerySearched {
+                query: query.into(),
+            },
+        );
+    }
+    assert_eq!(p.queries_done, 2);
+    assert_eq!(
+        p.steps.len(),
+        logged,
+        "a finished query is counted, not logged"
+    );
+    assert!(p.render().contains("Web queries searched: 2 of 3"));
+}
+
+/// PR #242 review: a query whose text contains `captured ` is a searched
+/// query, not a captured page.
+#[test]
+fn a_query_naming_captured_counts_as_a_query_not_a_page() {
+    let mut p = ResearchProgress::new("run", "topic");
+    feed(
+        &mut p,
+        &SessionEvent::WebQuerySearched {
+            query: "Rust captured variables".into(),
+        },
+    );
+    assert_eq!(p.queries_done, 1, "the search is counted as a query");
+    assert_eq!(p.fetched_count, 0, "no page was captured");
+}
+
+/// PR #242 review: an iterative run decomposes every sub-question, and the
+/// searched count runs across all of them, so the total does too.
+#[test]
+fn every_decomposition_adds_to_the_query_total() {
+    let mut p = ResearchProgress::new("run", "topic");
+    for batch in [
+        vec!["a".to_string(), "b".to_string()],
+        vec!["c".to_string()],
+    ] {
+        feed(&mut p, &SessionEvent::QueriesDecomposed { queries: batch });
+    }
+    assert_eq!(p.queries_total, Some(3));
+}

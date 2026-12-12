@@ -113,3 +113,27 @@ fn test_research_view_sections_follow_markdown_structure() {
         document.sections[0]
     );
 }
+
+/// R-40: the outline lists each section's H1 or H2 heading, and find names
+/// the sections that hold the text, ignoring case.
+#[test]
+fn test_research_view_outline_and_find() {
+    use codemason_gui::dialogs::research_view::{find_sections, outline};
+    let document = prepare_document(
+        "Preamble.\n\n# Title\n\nIntro.\n\n## First ##\n\nAlpha beta.\n\n### Deep\n\n## Second\n\nBETA gamma.\n",
+    );
+    let rows = outline(&document.sections);
+    let titles: Vec<_> = rows
+        .iter()
+        .map(|(_, level, title)| (*level, title.as_str()))
+        .collect();
+    assert_eq!(titles, vec![(1, "Title"), (2, "First"), (2, "Second")]);
+    let first = rows[1].0;
+    let second = rows[2].0;
+    assert_eq!(
+        find_sections(&document.sections, "beta"),
+        vec![first, second]
+    );
+    assert_eq!(find_sections(&document.sections, "gamma"), vec![second]);
+    assert_eq!(find_sections(&document.sections, "  "), Vec::<usize>::new());
+}

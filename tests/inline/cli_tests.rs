@@ -502,3 +502,22 @@ async fn read_answer_or_cancel_returns_the_answer() {
         .expect("no read error");
     assert_eq!(answer.as_deref(), Some("tokio\n"));
 }
+
+/// R-40b: `--json` asks for the event stream on create, continue and update,
+/// and is off by default.
+#[test]
+fn json_flag_selects_the_event_stream() {
+    let json_of = |args: &[&str]| match TestCli::parse_from(args).command {
+        ResearchCommands::Create { json, .. }
+        | ResearchCommands::Continue { json, .. }
+        | ResearchCommands::Update { json, .. } => json,
+        other => panic!("expected a session command, got {other:?}"),
+    };
+    assert!(!json_of(&["research", "create", "my-name", "my topic"]));
+    assert!(json_of(&[
+        "research", "create", "my-name", "my topic", "--json"
+    ]));
+    assert!(json_of(&["research", "continue", "--json", "my-name"]));
+    assert!(json_of(&["research", "update", "my-name", "--json"]));
+    assert!(!json_of(&["research", "update", "my-name"]));
+}

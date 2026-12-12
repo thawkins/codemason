@@ -1106,16 +1106,29 @@ async fn gather_with_observer_emits_search_failed_on_search_error() {
     assert_eq!(result.sources, [] as [crate::source::Source; 0]);
     assert_eq!(result.queries, vec!["topic".to_string()]);
     let events = obs.0.lock().unwrap();
-    assert_eq!(events.len(), 3);
+    // R-30 added one `QuerySearched` per sub-query, so the run reports four
+    // events where it reported three.
+    assert_eq!(events.len(), 4, "got {events:?}");
     assert!(
         matches!(&events[0], GatherEvent::QueriesDecomposed { queries } if queries == &["topic".to_string()])
     );
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| matches!(event, GatherEvent::QuerySearched { query } if query == "topic")
+            )
+            .count(),
+        1,
+        "one search finished for the one query"
+    );
     assert!(
-        matches!(&events[1],
+        // The outcome follows the query's `QuerySearched` (R-30).
+        matches!(&events[2],
             GatherEvent::SearchFailed { error } if error.contains("api key missing")
         ),
         "got {:?}",
-        events[1]
+        events[2]
     );
 }
 #[tokio::test]
@@ -1136,11 +1149,25 @@ async fn gather_with_observer_emits_no_hits_when_search_is_empty() {
     assert_eq!(result.sources, [] as [crate::source::Source; 0]);
     assert_eq!(result.queries, vec!["rust async".to_string()]);
     let events = obs.0.lock().unwrap();
-    assert_eq!(events.len(), 3);
+    // R-30 added one `QuerySearched` per sub-query, so the run reports four
+    // events where it reported three.
+    assert_eq!(events.len(), 4, "got {events:?}");
     assert!(
         matches!(&events[0], GatherEvent::QueriesDecomposed { queries } if queries == &["rust async".to_string()])
     );
-    assert!(matches!(events[1], GatherEvent::SearchReturnedNoHits));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, GatherEvent::QuerySearched { query } if query == "rust async"))
+            .count(),
+        1,
+        "one search finished for the one query"
+    );
+    // The outcome follows the query's `QuerySearched` (R-30).
+    assert!(
+        matches!(events[2], GatherEvent::SearchReturnedNoHits),
+        "got {events:?}"
+    );
 }
 #[tokio::test]
 async fn gather_with_observer_emits_fetch_failed_for_each_bad_url() {
@@ -3955,5 +3982,53 @@ async fn gather_keeps_full_body_when_summary_times_out() {
             .body()
             .is_some_and(|b| b.contains("body-https://h0.example")),
         "the page keeps its full body when the summary times out"
+    );
+}
+
+/// PR #242 review: `QuerySearched` names the query whose search finished, not
+/// the query at the position it finished in. The first sub-query's search is
+/// the slowest here, so it finishes last and must be reported last.
+#[tokio::test]
+async fn query_searched_names_the_query_that_finished() {
+    struct SlowFirstSearch;
+    #[async_trait]
+    impl WebSearchTool for SlowFirstSearch {
+        async fn search(
+            &self,
+            query: &str,
+            _max_results: usize,
+        ) -> anyhow::Result<Vec<WebSearchHit>> {
+            if query == "Rust async" {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            Ok(Vec::new())
+        }
+    }
+    #[derive(Default)]
+    struct Searched(Mutex<Vec<String>>);
+    impl GatherObserver for Searched {
+        fn on_event(&self, event: GatherEvent) {
+            if let GatherEvent::QuerySearched { query } = event {
+                self.0.lock().unwrap().push(query);
+            }
+        }
+    }
+    let gatherer = WebGatherer::new(Arc::new(SlowFirstSearch), Arc::new(FakeFetch::default()))
+        .with_decomposer(Arc::new(HeuristicQueryDecomposer::new()));
+    let observer = Searched::default();
+    let result = gatherer
+        .gather_with_observer("Rust async and Tokio runtime", 5, Some(&observer))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.queries.first().map(String::as_str),
+        Some("Rust async")
+    );
+    let searched = observer.0.lock().unwrap();
+    assert_eq!(searched.len(), result.queries.len(), "one per query");
+    assert_eq!(
+        searched.last().map(String::as_str),
+        Some("Rust async"),
+        "the slow first query finishes last; got {searched:?}"
     );
 }
