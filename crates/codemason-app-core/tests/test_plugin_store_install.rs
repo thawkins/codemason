@@ -529,3 +529,54 @@ async fn installing_a_plugin_publishes_its_commands_and_skills() {
             .collect::<Vec<_>>()
     );
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn installing_a_plugin_re_resolves_user_command_collisions() {
+    let _lock = crate::global_env_lock();
+    let temp = temp_dir("install-user-command-collision");
+    let _global = support::GlobalConfigGuard::install(&temp, "{}");
+    let source = claude_source(&temp, "review-kit");
+    // A project command named after the skill the plugin ships. While no skill
+    // holds the name it loads; once the plugin is in, the skill owns it and the
+    // command must stop being offered - `try_user_command` resolves before
+    // `try_plugin_command`, so a stale entry would execute the command for a
+    // name the menu now shows as the skill.
+    let commands = temp.join(".codemason").join("commands");
+    std::fs::create_dir_all(&commands).expect("commands dir");
+    std::fs::write(
+        commands.join("kit-reviewer.md"),
+        "---\ndescription: Project review\n---\nReview $ARGUMENTS\n",
+    )
+    .expect("command file");
+
+    let mut app = open_with_kind(
+        temp.clone(),
+        StoreKind::Claude,
+        vec![entry("review-kit", source.to_str().unwrap())],
+    );
+    // The set a running session holds: loaded before the plugin was installed,
+    // when nothing else claimed the name.
+    app.user_commands = codemason_agent::user_command::load_user_commands(
+        &temp,
+        &std::collections::BTreeSet::new(),
+    )
+    .0;
+    assert!(
+        app.user_commands.iter().any(|c| c.name == "kit-reviewer"),
+        "the project command loads while no builtin or skill holds its name"
+    );
+
+    handle_key(&mut app, key(KeyCode::Enter)).await;
+    drain_install(&mut app);
+
+    assert!(
+        !app.user_commands.iter().any(|c| c.name == "kit-reviewer"),
+        "the plugin's same-named skill takes the name back, so dispatch reaches \
+         the skill instead of the stale user command: {:?}",
+        app.user_commands
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+    );
+}

@@ -401,13 +401,24 @@ impl crate::app::App {
     /// A plugin contributes on two surfaces: the `commands/*.md` prompt commands
     /// ([`App::plugin_commands`](crate::app::App)) and the `skills/` directories
     /// skill discovery scans. An install, a removal and an enable/disable can
-    /// change either, so both are re-read here. The command list is resolved
-    /// afresh, and the cached user-invocable skill registry is dropped so the
-    /// next `/` menu build reloads it: without that, a plugin installed
-    /// mid-session contributes nothing to the `/` menu until the project is
-    /// switched or the app restarted, which reads as "installed but dead".
+    /// change either, so both are re-read here, and the cached user-invocable
+    /// skill registry is dropped so the next `/` menu build reloads it: without
+    /// that, a plugin installed mid-session contributes nothing to the `/` menu
+    /// until the project is switched or the app restarted, which reads as
+    /// "installed but dead".
+    ///
+    /// The user commands (`commands/*.md`) are re-resolved with the others
+    /// because their set depends on the skills: a command whose name a skill
+    /// already holds is excluded when it loads
+    /// ([`user_commands_for_surface`](crate::app::state::user_commands_for_surface)).
+    /// Leaving that list stale would let dispatch run a user command for a name
+    /// the menu now offers as the plugin's skill - `try_user_command` resolves
+    /// before `try_plugin_command` - and would keep a command missing after the
+    /// plugin holding its name is disabled or removed. This is the same pair the
+    /// project-switch path refreshes.
     pub fn refresh_plugin_command_surface(&mut self) {
         self.plugin_commands = crate::app::state::plugin_commands_for_surface(&self.cwd_path);
+        self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
         self.cached_skill_registry = None;
     }
 }
