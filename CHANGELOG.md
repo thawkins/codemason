@@ -4,6 +4,44 @@
 
 ### Fixed
 
+- Fixed: 38 defects found by a bug hunt of the agent session loop,
+  permissions, execution backends, Auto-fix and the LLM providers. Each fix
+  has a test that fails without it.
+  - **Permissions.** A `$(...)` opened inside double quotes
+    (`echo "$(date)"; rm -rf x`) no longer hides the commands after it from the
+    permission check, and `2>&1` / `&>` no longer split off a bogus
+    sub-command. The `on_permission_denied` hook now fires. A loop's read-only
+    and scope rules re-check input a PreToolUse hook rewrote, allow reads that
+    redirect output (`grep x a.rs > /dev/null`, `2>/dev/null`), and block
+    writes to bare filenames (`rm Cargo.toml`) and to every redirection target.
+  - **Agent loop.** A stalled model stream is retried instead of hanging the
+    turn forever. A refused tool call (unknown tool, bad arguments) no longer
+    sends the provider a tool result with no matching tool use (a 400). A loop
+    that ended as goal-achieved stays ended when a Stop hook continues the
+    turn. ACP and remote turns return their reply to sub-agent callers. A
+    cancelled turn can no longer leave an old transcript marked current.
+  - **Sandbox backends.** Two parallel first tool calls provision a container
+    sandbox once. A failed `append`/`rm` inside the sandbox is reported as a
+    failure, a provisioning failure is replayed only in its own session, and a
+    `Bash` timeout now kills the command inside the sandbox. A character split
+    across two remote-stream chunks is no longer corrupted.
+  - **Data.** Archive import keeps each cron job's schedule, start time,
+    enabled and stateful flags and its loop state, and a failed gzip write is
+    reported. Diverted `wait_agents` batch files no longer overwrite each
+    other. Batch-edit rollback restores the right file and runs when a backup
+    write fails, backups are removed after a successful commit, and
+    concurrency 0 no longer hangs.
+  - **Auto-fix.** A request whose check, suite, status or discussion list runs
+    past the page cap is no longer reported ready to merge. On GitHub a
+    just-pushed commit with no check run or status yet waits up to five minutes
+    before it can be reported ready.
+  - **Providers.** A changed API key or base URL takes effect on the next turn
+    instead of after a restart, for every provider and for the Model Router's
+    downstream clients. Bedrock falls back to the `default` AWS profile, and
+    `AWS_BEDROCK_REGION` / `AWS_REGION` beat a profile's region. The Model
+    Router tries higher tiers before lower ones, no longer counts the current
+    prompt as history, and matches mixed-case LaTeX arrows.
+
 - Fixed: the default `full` research tier skipped most of its pipeline since
   the first release: its step list put the corpus critic before the evidence
   digest the critic reads, so the digest, gap-fill, triple draft, critics,

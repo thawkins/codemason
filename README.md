@@ -608,7 +608,9 @@ per-project state lives in `.codemason/`. Start with
   evidence, not the absence of a failure: on GitLab the head commit needs a
   successful pipeline - a missing one, one for another commit, or a
   `manual`/`skipped` one is not a green verdict - because `mergeable` alone is
-  also reported for a merge request whose pipeline is optional. That verdict
+  also reported for a merge request whose pipeline is optional; on GitHub a
+  just-pushed commit with no check run or status yet waits up to five minutes
+  before it can be reported ready. That verdict
   is fail-closed - an unknown reviewer identity or an unreadable review-thread
   list is never reported as ready - and a plain conversation comment does not
   hold it back. A wake-up belongs to the request it was computed for: if the
