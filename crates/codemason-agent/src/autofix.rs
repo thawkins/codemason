@@ -1081,6 +1081,39 @@ struct GithubCi {
     reported: bool,
     /// Whether all three lists were read to their end.
     complete: bool,
+    /// When the earliest failure in `failed` was reported (a check run's
+    /// `completed_at`, a suite's or status's `updated_at`); `None` when there
+    /// is no failure or none carries a readable time.
+    first_failed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// How long a CI failure waits for the commit's other checks to finish
+/// before it wakes the session anyway.
+///
+/// A failure waits while anything is still running so that the session is
+/// woken once, with every failed job, rather than once per job as each one
+/// fails - which spent an attempt per job on one commit and paused Auto-fix
+/// while the agent was already fixing it. The wait is bounded so a check that
+/// never finishes (a runner that went away) cannot hold a real failure back.
+const CI_SETTLE_MAX: chrono::Duration = chrono::Duration::minutes(10);
+
+/// Whether CI failures should wait for the checks still running: true while
+/// anything is in flight and the earliest failure is younger than
+/// [`CI_SETTLE_MAX`]. A failure whose time is unreadable does not wait, so a
+/// response without timestamps behaves as before.
+fn ci_settling(ci: &GithubCi, now: chrono::DateTime<chrono::Utc>) -> bool {
+    ci.in_flight > 0
+        && ci
+            .first_failed_at
+            .is_some_and(|at| now.signed_duration_since(at) < CI_SETTLE_MAX)
+}
+
+/// The RFC 3339 time in `value`, if it is one.
+fn forge_time(value: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    value
+        .as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&chrono::Utc))
 }
 
 /// Whether `pull` has gone unchanged for longer than [`NO_CI_GRACE`]. A push
@@ -1130,7 +1163,11 @@ async fn github_snapshot(
     // repository with no CI is reported late rather than never.
     let ci_reported = ci.reported || github_pull_quiet(&pull, chrono::Utc::now());
     let ci_complete = ci.complete;
-    push_kind(&mut items, TriggerKind::Ci, ci.failed);
+    // Failures wait for the rest of CI (see `CI_SETTLE_MAX`); readiness above
+    // still sees them, so a request with a failure is never ready meanwhile.
+    if !ci_settling(&ci, chrono::Utc::now()) {
+        push_kind(&mut items, TriggerKind::Ci, ci.failed);
+    }
 
     // The forge's own verdict. A request it reports as behind, blocked or
     // unstable is not ready even with nothing in the item lists: GitHub's
@@ -1279,6 +1316,12 @@ async fn github_ci(
     // CI: failed check runs and failed commit statuses for the head commit.
     let mut failed = Vec::new();
     let mut in_flight = 0usize;
+    let mut first_failed_at: Option<chrono::DateTime<chrono::Utc>> = None;
+    let mut note_failure = |at: Option<chrono::DateTime<chrono::Utc>>| {
+        if let Some(at) = at {
+            first_failed_at = Some(first_failed_at.map_or(at, |first| first.min(at)));
+        }
+    };
     let (runs, runs_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
@@ -1299,6 +1342,7 @@ async fn github_ci(
             continue;
         };
         let name = run["name"].as_str().unwrap_or("check");
+        note_failure(forge_time(&run["completed_at"]));
         failed.push(TriggerItem {
             id: format!("check:{id}"),
             text: format!("- job `{name}`"),
@@ -1337,6 +1381,7 @@ async fn github_ci(
             .as_str()
             .or_else(|| suite["app"]["slug"].as_str())
             .unwrap_or("CI");
+        note_failure(forge_time(&suite["updated_at"]));
         failed.push(TriggerItem::new(
             format!("suite:{id}"),
             format!("- {app} has a workflow that failed to start (no job ran)"),
@@ -1365,6 +1410,7 @@ async fn github_ci(
             continue;
         };
         let detail = entry["description"].as_str().unwrap_or_default();
+        note_failure(forge_time(&entry["updated_at"]));
         failed.push(TriggerItem::new(
             format!("status:{id}"),
             format!("- status `{context}`: {detail}"),
@@ -1378,6 +1424,7 @@ async fn github_ci(
         in_flight,
         reported,
         complete: runs_complete && suites_complete && statuses_complete,
+        first_failed_at,
     })
 }
 

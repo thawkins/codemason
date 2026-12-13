@@ -487,6 +487,88 @@ async fn test_autofix_watcher_cap_reached_mid_poll_defers_the_pause() {
     assert_eq!(paused[0].0, "paused", "the next poll pauses: {paused:?}");
 }
 
+/// Answers the check-run list of `SHA_A` with `runs`, ahead of whatever
+/// [`GithubPoll`] mounted.
+async fn mount_check_runs(server: &MockServer, runs: Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/acme/app/commits/{SHA_A}/check-runs")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "check_runs": runs })))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_waits_for_ci_to_settle_then_wakes_once() {
+    // A wake-up per failing job while CI still ran woke the session again and
+    // again on one commit, each time spending an attempt, and paused it while
+    // it was already fixing. A failure now waits until nothing is running and
+    // wakes once with every failed job.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let now = chrono::Utc::now().to_rfc3339();
+
+    GithubPoll::default().mount(&server).await;
+    mount_check_runs(
+        &server,
+        json!([
+            { "id": 21, "name": "lint", "status": "completed", "conclusion": "failure",
+              "completed_at": now, "app": { "slug": "other-ci" } },
+            { "id": 22, "name": "test", "status": "in_progress", "conclusion": null,
+              "app": { "slug": "other-ci" } }
+        ]),
+    )
+    .await;
+    assert!(
+        triggers(&watcher.tick().await).is_empty(),
+        "a failure waits while another check still runs"
+    );
+
+    GithubPoll::default().mount(&server).await;
+    mount_check_runs(
+        &server,
+        json!([
+            { "id": 21, "name": "lint", "status": "completed", "conclusion": "failure",
+              "completed_at": now, "app": { "slug": "other-ci" } },
+            { "id": 22, "name": "test", "status": "completed", "conclusion": "failure",
+              "completed_at": now, "app": { "slug": "other-ci" } }
+        ]),
+    )
+    .await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "ci");
+    assert!(fired[0].1.contains("attempt 1/3"), "{:?}", fired[0]);
+    assert!(fired[0].2.contains("`lint`"), "{}", fired[0].2);
+    assert!(fired[0].2.contains("`test`"), "{}", fired[0].2);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_does_not_wait_for_ci_to_settle_for_ever() {
+    // A check that never finishes (a runner that went away) must not hold a
+    // real failure back for good: past the settle limit it wakes anyway.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let long_ago = (chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339();
+
+    GithubPoll::default().mount(&server).await;
+    mount_check_runs(
+        &server,
+        json!([
+            { "id": 21, "name": "lint", "status": "completed", "conclusion": "failure",
+              "completed_at": long_ago, "app": { "slug": "other-ci" } },
+            { "id": 22, "name": "test", "status": "queued", "conclusion": null,
+              "app": { "slug": "other-ci" } }
+        ]),
+    )
+    .await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "ci");
+}
+
 #[tokio::test]
 async fn test_autofix_watcher_tick_resumes_from_the_first_deferred_binding() {
     // A tick that runs out of budget defers the tail of the watch list. The
