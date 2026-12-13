@@ -511,33 +511,36 @@ fn add_refuses_an_unsafe_subpath_instead_of_installing_the_whole_repo() {
 
 /// RS-04: the size cap is enforced while git runs, not only after it exits.
 /// A `post-checkout` hook (injected through `GIT_CONFIG_*` command-line config)
-/// stalls the clone after the oversized tree is on disk; without an in-flight
-/// size poll the install would only fail at the timeout, as an I/O error.
+/// grows the checked-out tree past the cap and then stalls the clone; without
+/// an in-flight size poll the install would only fail at the timeout, as an
+/// I/O error.
 #[test]
 fn add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run() {
     set_test_git_limits();
     let _env = crate::global_env_lock();
     let root = temp_dir("git-stall");
     let (url, remote) = remote_with_plugin(&root, ".", "Stall");
-    std::fs::write(remote.join("blob.bin"), vec![b'x'; 8192]).expect("blob");
     // Only a clone of this repository stalls; any other clone running in the
     // same process meanwhile runs the hook as a no-op.
     std::fs::write(remote.join("RS04_STALL"), "").expect("marker");
     git(&remote, &["add", "-A"]);
-    git(&remote, &["commit", "-q", "-m", "blob"]);
+    git(&remote, &["commit", "-q", "-m", "stall"]);
 
     let hooks = root.join("hooks");
     std::fs::create_dir_all(&hooks).expect("hooks dir");
     let hook = hooks.join("post-checkout");
-    // The stalling hook records its pid and then becomes the `sleep`, so the
-    // test can check the kill reached git's descendants too.
+    // The committed repository stays under the cap, so git cannot be killed
+    // before the hook runs. The hook records its pid first, then writes the
+    // oversized file and becomes the `sleep`: the size poll kills the clone
+    // only once the pid is known, and the test can check the kill reached
+    // git's descendants too.
     let pid_file = root.join("hook.pid");
     let pid_path = pid_file.to_string_lossy().replace('\\', "/");
     std::fs::write(
         &hook,
         format!(
-            "#!/bin/sh\nif [ -f RS04_STALL ]; then echo $$ > '{pid_path}'; exec sleep 10; fi\n\
-             exit 0\n"
+            "#!/bin/sh\nif [ -f RS04_STALL ]; then echo $$ > '{pid_path}'; \
+             printf '%8192s' x > blob.bin; exec sleep 10; fi\nexit 0\n"
         ),
     )
     .expect("hook");
