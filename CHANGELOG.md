@@ -48,6 +48,20 @@
   research viewer has a fourth tab, **Table**, with column chips, suggested
   columns from the report's headings, progress, a sortable grid, quote
   tooltips and **unverified** badges.
+- HTTP routes for research collections and tables: `GET /research/_collections`,
+  `PUT|DELETE /research/_collections/{collection}`,
+  `POST /research/{name}/move`, `GET|POST /research/{name}/table`, and
+  `collection` / `tags` on `POST /research`. A collection may not pin a local
+  file outside the project root.
+- The research Table tab's **Export CSV** writes the table to
+  `research/<name>/export/TABLE-<date>.csv`.
+- The research schedule form's **Custom** cadence takes a schedule expression
+  (`every 12h`, `from <time> every 7d`) and previews its next run; research
+  cards in the Cron dialog name the item and offer **Open report**.
+- Material components `chip_input` and `editable_list`
+  (`codemason_gui::material::editable`). The Create dialog's Tags and site
+  fields are chip inputs; the plan review queries and a collection's pinned
+  sources are editable lists.
 
 ### Removed
 

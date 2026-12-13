@@ -49,3 +49,41 @@ async fn test_research_extract_app_needs_columns_or_rerun() {
     let text = joined_text(&app);
     assert!(text.contains("--rerun"), "{text}");
 }
+
+/// Gap G7: Export CSV writes a loaded table under the item's `export/`
+/// folder and records the path in the Table tab's state; with no table it
+/// reports why.
+#[tokio::test]
+async fn test_research_extract_export_csv_writes_and_records_the_path() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = support::make_app();
+    app.cwd_path = dir.path().to_path_buf();
+    let root = dir.path().join("research");
+    std::fs::create_dir_all(root.join("trial")).expect("item dir");
+    app.research_extract_load("trial");
+    app.research_extract_export_csv("trial");
+    assert!(
+        app.research_extract
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("no extracted table")),
+        "{:?}",
+        app.research_extract
+    );
+    std::fs::write(
+        root.join("trial/TABLE.json"),
+        r#"{"columns":[{"name":"Dose","instruction":"Dose"}],"rows":[
+            {"source":1,"title":"A","url":"https://a.example",
+             "cells":[{"value":"10 mg","quote":"10 mg","verified":true}]}]}"#,
+    )
+    .expect("table");
+    app.research_extract_export_csv("trial");
+    let csv = app.research_extract.csv.clone().expect("a path");
+    assert!(csv.contains("export"), "{csv}");
+    assert!(
+        std::fs::read_to_string(&csv)
+            .expect("csv")
+            .contains("10 mg")
+    );
+    assert_eq!(app.research_extract.error, None);
+}

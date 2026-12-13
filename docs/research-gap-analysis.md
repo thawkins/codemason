@@ -105,7 +105,8 @@ quality.
 **Status: implemented** (`domain_filter.rs`). As built, it differs from the
 first draft in three ways: hits are filtered after search for every backend
 (no backend-native domain lists), there are no config keys, and the dialog
-uses the existing comma-separated text field instead of a new chip input.
+first used the comma-separated text field (Phase 4 made the two site fields
+chip inputs).
 
 **Engine:**
 - `DomainFilter { include, exclude, prefer }` on `WebConfig` and
@@ -186,10 +187,12 @@ Alerts and Routines re-run research and report what changed.
   is focused: a status line and log entry, and in the GUI a snackbar with
   **View changes**.
 - GUI: the List row menu's **Schedule updates...** opens the form in the
-  dialog's confirmation panel (Daily / Weekly / Monthly, no Custom; a typed
-  `every <duration>` covers that). The next run is shown under the row's status
-  badge rather than in a new column. Cron dialog cards get a **Research**
-  badge; the "Open report" card action was not built.
+  dialog's confirmation panel (Daily / Weekly / Monthly / Custom; Custom
+  takes a schedule expression - the cron grammar has no five-field cron lines
+  - with a live next-run preview, added in Phase 4). The next run is shown
+  under the row's status badge rather than in a new column. Cron dialog cards
+  get a **Research** badge, name the item they update and, since Phase 4,
+  offer **Open report**.
 - No HTTP route and no `cdmn research schedule`: schedules fire only while the
   app's scheduler runs, so they are managed from the app.
 
@@ -390,8 +393,9 @@ built:
   default).
 - A session with no gate never pauses: the CLI (no flag), HTTP runs and
   scheduled updates. There is no `POST /research/:name/plan`.
-- GUI: a modal **Review the research plan** dialog (editable queries, one per
-  line; **Start research**, **Cancel run**) instead of a Plan state inside the
+- GUI: a modal **Review the research plan** dialog (editable queries - a
+  text area at first, an `editable_list` since Phase 4; **Start research**,
+  **Cancel run**) instead of a Plan state inside the
   run card, and the status line instead of a status-bar chip. The Create
   dialog's **Review the plan before searching** switch is in Options.
 
@@ -466,13 +470,14 @@ CRUD.
   grouped by collection.
 - Commands: `/research collection list|show|create|delete` (create takes
   instructions only; pinned sources and defaults are edited in the GUI) and
-  `/research move <name> <collection|none>`. No HTTP routes, and the CLI
-  (`cdmn research`) has no `--collection`/`--tag`.
+  `/research move <name> <collection|none>`. The CLI (`cdmn research`) has
+  no `--collection`/`--tag`. HTTP routes were added in Phase 4.
 - GUI as designed, except: the Collection editor is a page inside the List
-  dialog rather than its own dialog; pinned sources are a one-per-line text
-  area rather than a list with Add file.../Add URL; the four defaults are
-  text fields; the Create dialog's Collection and Tags are text fields in the
-  Run group rather than a select at the top.
+  dialog rather than its own dialog; pinned sources are an `editable_list`
+  (since Phase 4) with one add field for URLs and paths rather than Add
+  file.../Add URL; the four defaults are text fields; the Create dialog's
+  Collection is a text field in the Run group rather than a select at the
+  top, and Tags is a chip input (since Phase 4).
 
 ---
 
@@ -539,13 +544,12 @@ NotebookLM data tables.
   with an error, not a failed table.
 - Suggested columns come from the latest report's `##` headings only;
   `entities.rs` is not used.
-- No HTTP `POST /research/:name/extract` and no SSE; the CLI (`cdmn
-  research`) refuses `extract` because it needs the app's selected model. The
-  GUI's progress comes from app events.
+- No SSE; the CLI (`cdmn research`) refuses `extract` because it needs the
+  app's selected model. The GUI's progress comes from app events. HTTP
+  (`GET|POST /research/{name}/table`) was added in Phase 4.
 - GUI as designed, except: a column is edited in fields under the chip bar
-  rather than a small dialog, and there is no Export CSV button (the CSV and
-  markdown are written on every extract and the tab names the CSV's path;
-  the markdown table can be exported with G2).
+  rather than a small dialog. **Export CSV** (Phase 4) writes the table to
+  the item's `export/` folder; a CSV is also written on every extract.
 
 ---
 
@@ -571,6 +575,24 @@ small engine changes on existing paths and are useful on their own.
 Research View tabs (Report / Sources / Ask) that G7 extends later.
 
 **Phase 3** (about 2 weeks): G6 collections, then G7 extraction tables.
+
+**Phase 4** (about 1 week): close what Phases 1 to 3 deferred.
+
+- **Status: implemented.** HTTP routes for collections
+  (`GET /research/_collections`, `PUT|DELETE /research/_collections/{c}`,
+  `POST /research/{name}/move`, `collection`/`tags` on `POST /research`) and
+  tables (`GET|POST /research/{name}/table`); the Table tab's **Export CSV**;
+  the schedule form's **Custom** cadence with a next-run preview and the Cron
+  card's **Open report**; and the section 5 components `chip_input` and
+  `editable_list` (`material/editable.rs`), used for the Create dialog's Tags
+  and site lists, the plan review queries and a collection's pinned sources.
+- Deviations: the collection routes live under `/research/_collections`
+  (research names start with a letter, so the path cannot shadow an item);
+  a pinned local file outside the project root is refused, as `from_files`
+  is; the table routes use the default agent's model, as Ask's route does;
+  From URLs/From files stay text fields because their values are too long
+  for chips; there is still no `cdmn research` support for collections,
+  tables or schedules.
 
 Each gap ships as its own PR with SPEC.md section 11, `docs/howtos/research.md`,
 QUICKSTART.md and CHANGELOG.md updated, and with a test shown to fail

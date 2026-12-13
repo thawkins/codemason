@@ -854,3 +854,20 @@ fn test_site_filter_options_reach_the_command_and_replay() {
         .expect("the dialog's command line replays");
     assert_eq!(replayed.domain_filter, domain_filter);
 }
+
+/// Gaps G1/G6: `set_lines` writes values so `lines` reads the same values
+/// back, a comma or backslash inside one included; the chip fields rely on it.
+#[test]
+fn test_set_lines_round_trips_through_lines() {
+    let mut create = bare();
+    let values = vec![
+        "rust".to_string(),
+        "a,b".to_string(),
+        r"C:\notes\a.md".to_string(),
+        r"back\,slash".to_string(),
+    ];
+    create.set_lines("--tag", &values);
+    assert_eq!(create.lines("--tag"), values);
+    create.set_lines("--tag", &[]);
+    assert_eq!(create.lines("--tag"), Vec::<String>::new());
+}

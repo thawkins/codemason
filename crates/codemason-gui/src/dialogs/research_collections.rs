@@ -5,7 +5,7 @@
 //!   collection with its item count; choosing one filters the table.
 //!   **+ New collection** opens the editor on a blank collection.
 //! - The editor page takes the table's place: name (fixed once saved),
-//!   instructions, pinned sources (one URL or file path per line) and the
+//!   instructions, pinned sources (an editable list of URLs and file paths) and the
 //!   four run defaults. **Save collection** and **Delete collection** are
 //!   handed to the shell as list actions; **Back** returns to the table.
 //! - The move picker lists the collections and **No collection** for the
@@ -19,6 +19,7 @@ use codemason_app_core::app::research_menu::ResearchRow;
 
 use crate::material::button::{ButtonKind, button};
 use crate::material::chip::{ChipKind, chip_dense};
+use crate::material::editable::editable_lines;
 use crate::material::list::dense_item_option;
 use crate::material::sheet::{drawer_item_with_count, sheet_frame};
 use crate::material::text_field::{outlined_text_area, outlined_text_field};
@@ -46,8 +47,14 @@ pub const NAME_FIELD: &str = "Collection name";
 /// The editor's instructions field.
 pub const INSTRUCTIONS_FIELD: &str = "Instructions for every run";
 
-/// The editor's pinned sources field.
-pub const PINNED_FIELD: &str = "Pinned sources, one URL or file path per line";
+/// The label of each pinned source row: row `n` is `"Pinned source n"`.
+pub const PINNED_FIELD: &str = "Pinned source";
+
+/// The label of the field that pins another source.
+pub const ADD_PINNED: &str = "Pin a URL or file path";
+
+/// The tallest the pinned source rows grow before they scroll, in points.
+const PINNED_HEIGHT: f32 = 168.0;
 
 /// The editor's save button.
 pub const SAVE_COLLECTION: &str = "Save collection";
@@ -278,15 +285,19 @@ pub fn editor(
                 false,
             );
             ui.add_space(space::MD);
-            outlined_text_area(
+            crate::dialogs::material_hint(
+                ui,
+                palette,
+                "Pinned sources: URLs are fetched and files are read at the start of every run",
+            );
+            editable_lines(
                 ui,
                 palette,
                 egui::Id::unique("codemason_research_collection_pinned"),
                 PINNED_FIELD,
+                ADD_PINNED,
                 &mut draft.pinned,
-                88.0,
-                Some("URLs are fetched and files are read at the start of every run"),
-                false,
+                PINNED_HEIGHT,
             );
             for (label, value) in DEFAULT_FIELDS.iter().zip(draft.defaults.iter_mut()) {
                 ui.add_space(space::SM);

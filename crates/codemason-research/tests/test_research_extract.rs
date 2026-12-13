@@ -5,7 +5,8 @@ use std::path::Path;
 
 use codemason_research::ask::AskModel;
 use codemason_research::extract::{
-    ExtractColumn, ExtractError, extract, load_table, quote_found, render_csv, suggest_columns,
+    ExtractColumn, ExtractError, export_csv, extract, load_table, quote_found, render_csv,
+    suggest_columns,
 };
 
 /// Write `sources/web-NN.md` for each `(title, body)`, numbered from 1.
@@ -156,4 +157,27 @@ fn test_research_extract_helpers() {
         .map(|c| c.name)
         .collect();
     assert_eq!(names, ["Efficacy", "Adverse events"]);
+}
+
+/// Gap G7: `export_csv` refuses an item with no table, and writes a saved
+/// table under the item's `export/` folder.
+#[tokio::test]
+async fn test_research_extract_export_csv() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    let root = tmp.path();
+    fixture(root, "trial", &[("Real", "It enrolled 120 patients.")]);
+    assert!(matches!(
+        export_csv(root, "trial"),
+        Err(ExtractError::NoTable(_))
+    ));
+    extract(root, "trial", columns(), &StubModel, &|_, _| {})
+        .await
+        .expect("extract");
+    let path = export_csv(root, "trial").expect("export");
+    assert_eq!(path.parent(), Some(root.join("trial/export").as_path()));
+    let table = load_table(root, "trial").expect("load").expect("table");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("csv"),
+        render_csv(&table)
+    );
 }

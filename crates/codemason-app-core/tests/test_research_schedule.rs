@@ -8,6 +8,7 @@ mod support;
 use codemason_app_core::app::research_schedule::{
     NOTIFY_ALWAYS_FLAG, RESEARCH_CRON_AGENT, ResearchAlert, diff_findings,
     parse_research_cron_prompt, research_cron_id, research_cron_prompt, schedule_for,
+    schedule_preview,
 };
 use codemason_types::event::Event;
 
@@ -179,4 +180,17 @@ fn test_research_unschedule_removes_the_event() {
     app.research_unschedule("ai-tools").expect("removed");
     assert_eq!(app.research_schedules(), Vec::<(String, String)>::new());
     assert!(app.research_unschedule("ai-tools").is_err());
+}
+
+/// Gap G3: the Custom schedule preview accepts what the scheduler parses and
+/// says why it refuses anything else.
+#[test]
+fn test_research_schedule_preview() {
+    assert!(
+        schedule_preview("every 12h")
+            .expect("valid")
+            .starts_with("Next run: ")
+    );
+    assert!(schedule_preview("sometimes").is_err());
+    assert!(schedule_preview("").is_err());
 }

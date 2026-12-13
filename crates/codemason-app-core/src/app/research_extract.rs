@@ -121,6 +121,31 @@ impl crate::app::App {
         };
     }
 
+    /// Write `name`'s table as a CSV under its `export/` folder, from the
+    /// Table tab's **Export CSV**, and show the path there.
+    ///
+    /// # Arguments
+    /// * `name` - the item the viewer shows.
+    pub fn research_extract_export_csv(&mut self, name: &str) {
+        let root = self.cwd_path.join("research");
+        match codemason_research::extract::export_csv(&root, name) {
+            Ok(path) => {
+                let path = path.display().to_string();
+                self.status = format!("research: exported the table of '{name}' to {path}");
+                if self.research_extract.name == name {
+                    self.research_extract.csv = Some(path);
+                    self.research_extract.error = None;
+                }
+            }
+            Err(e) => {
+                self.status = format!("research: could not export the table of '{name}'");
+                if self.research_extract.name == name {
+                    self.research_extract.error = Some(e.to_string());
+                }
+            }
+        }
+    }
+
     /// Columns to offer for `name`: its report's own section headings.
     #[must_use]
     pub fn research_extract_suggestions(&self, name: &str) -> Vec<ExtractColumn> {

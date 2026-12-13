@@ -1076,7 +1076,7 @@ impl ResearchCreate {
     /// # Arguments
     ///
     /// * `flag` - the option's flag.
-    fn lines(&self, flag: &str) -> Vec<String> {
+    pub fn lines(&self, flag: &str) -> Vec<String> {
         let mut values = Vec::new();
         let mut current = String::new();
         let mut chars = self.text(flag).chars();
@@ -1106,6 +1106,23 @@ impl ResearchCreate {
             values.push(value.to_string());
         }
         values
+    }
+
+    /// Set a [`Kind::Lines`] option to `values`, written so [`Self::lines`]
+    /// reads them back: comma-separated, with a comma or backslash inside a
+    /// value escaped. The dialog's chip fields edit an option this way.
+    ///
+    /// # Arguments
+    ///
+    /// * `flag` - the option's flag.
+    /// * `values` - the values, in order.
+    pub fn set_lines(&mut self, flag: &'static str, values: &[String]) {
+        let text = values
+            .iter()
+            .map(|v| v.replace('\\', "\\\\").replace(',', "\\,"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        *self.text_mut(flag) = text;
     }
 
     /// A [`Kind::Integer`] value, or `None` when it was left blank.

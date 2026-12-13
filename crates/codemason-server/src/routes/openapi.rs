@@ -99,6 +99,16 @@ const QUERY_PARAMS: &[(&str, &str, &[QueryParam])] = &[
             description: "`pdf` (default), `docx`, `html`, `bib` or `ris`.",
         }],
     ),
+    (
+        "GET",
+        "/research/{name}/table",
+        &[QueryParam {
+            name: "format",
+            schema_type: "string",
+            ts_type: "string",
+            description: "`json` (default) or `csv`.",
+        }],
+    ),
 ];
 
 /// The query parameters `op` takes, in order; empty for most operations.
@@ -552,6 +562,72 @@ pub const ROUTES: &[Operation] = &[
         body_schema: Some("ResearchAskRequest"),
         body_optional: false,
         response_schema: Some("ResearchAskTurn"),
+        sse: false,
+    },
+    Operation {
+        path: "/research/{name}/move",
+        method: "POST",
+        summary: "Put a research item in a collection, or take it out",
+        tag: "research",
+        auth: true,
+        body_schema: Some("ResearchMoveRequest"),
+        body_optional: false,
+        response_schema: None,
+        sse: false,
+    },
+    Operation {
+        path: "/research/{name}/table",
+        method: "GET",
+        summary: "Fetch a research item's extraction table as JSON or CSV",
+        tag: "research",
+        auth: true,
+        body_schema: None,
+        body_optional: false,
+        response_schema: Some("ResearchTable"),
+        sse: false,
+    },
+    Operation {
+        path: "/research/{name}/table",
+        method: "POST",
+        summary: "Extract a table from a research item's sources",
+        tag: "research",
+        auth: true,
+        body_schema: Some("ResearchExtractRequest"),
+        body_optional: false,
+        response_schema: Some("ResearchTable"),
+        sse: false,
+    },
+    Operation {
+        path: "/research/_collections",
+        method: "GET",
+        summary: "List research collections",
+        tag: "research",
+        auth: true,
+        body_schema: None,
+        body_optional: false,
+        response_schema: Some("ResearchCollectionList"),
+        sse: false,
+    },
+    Operation {
+        path: "/research/_collections/{collection}",
+        method: "PUT",
+        summary: "Create or replace a research collection",
+        tag: "research",
+        auth: true,
+        body_schema: Some("ResearchCollection"),
+        body_optional: false,
+        response_schema: Some("ResearchCollection"),
+        sse: false,
+    },
+    Operation {
+        path: "/research/_collections/{collection}",
+        method: "DELETE",
+        summary: "Delete a research collection",
+        tag: "research",
+        auth: true,
+        body_schema: None,
+        body_optional: false,
+        response_schema: None,
         sse: false,
     },
     Operation {
@@ -1047,6 +1123,51 @@ fn schemas() -> Value {
                 "unknown_citations": { "type": "array", "items": { "type": "integer" } },
                 "covered": { "type": "boolean" },
                 "asked_at": { "type": "string" }
+            }
+        },
+        "ResearchMoveRequest": {
+            "type": "object",
+            "description": "The collection to move a research item into; null takes it out.",
+            "properties": {
+                "collection": { "type": ["string", "null"] }
+            }
+        },
+        "ResearchCollection": {
+            "type": "object",
+            "description": "A research collection. The path names it; a body name is ignored.",
+            "properties": {
+                "name": { "type": "string" },
+                "instructions": { "type": "string" },
+                "pinned_sources": { "type": "array", "items": { "type": "string" } },
+                "defaults": {
+                    "type": "object",
+                    "properties": {
+                        "depth": { "type": "string" },
+                        "tier": { "type": "string" },
+                        "mode": { "type": "string" },
+                        "format": { "type": "string" }
+                    }
+                }
+            }
+        },
+        "ResearchCollectionList": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/ResearchCollection" }
+        },
+        "ResearchExtractRequest": {
+            "type": "object",
+            "description": "Columns as \"Name: instruction\"; empty re-uses the saved table's.",
+            "properties": {
+                "columns": { "type": "array", "items": { "type": "string" } }
+            }
+        },
+        "ResearchTable": {
+            "type": "object",
+            "description": "An extraction table, as TABLE.json records it.",
+            "properties": {
+                "columns": { "type": "array", "items": { "type": "object" } },
+                "rows": { "type": "array", "items": { "type": "object" } },
+                "extracted_at": { "type": ["string", "null"] }
             }
         },
         "ResearchCreateRequest": {

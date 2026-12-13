@@ -165,6 +165,9 @@ pub enum ExtractError {
     /// No columns were given and none are saved.
     #[error("no columns: give --column \"Name: instruction\" (or --rerun after a first extract)")]
     NoColumns,
+    /// The item has no extracted table yet.
+    #[error("research/{0} has no extracted table yet")]
+    NoTable(String),
     /// A file could not be read or written.
     #[error("{0}")]
     Io(String),
@@ -494,4 +497,31 @@ pub async fn extract(
     )
     .await?;
     Ok((table, csv))
+}
+
+/// Write `name`'s saved table as `research/<name>/export/TABLE-<date>.csv`,
+/// beside the report exports, for a table loaded from `TABLE.json` rather
+/// than just extracted.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+///
+/// # Returns
+/// The CSV's path.
+///
+/// # Errors
+/// [`ExtractError::NoTable`] when the item has no table with rows, and
+/// [`ExtractError::Io`] when the file cannot be read or written.
+pub fn export_csv(root: &Path, name: &str) -> Result<PathBuf, ExtractError> {
+    let table = load_table(root, name)?
+        .filter(|table| !table.rows.is_empty())
+        .ok_or_else(|| ExtractError::NoTable(name.to_string()))?;
+    // `load_table` has checked the name.
+    let dir = root.join(name).join("export");
+    let io = |e: std::io::Error| ExtractError::Io(e.to_string());
+    std::fs::create_dir_all(&dir).map_err(io)?;
+    let path = dir.join(format!("TABLE-{}.csv", Utc::now().format("%Y-%m-%d")));
+    std::fs::write(&path, render_csv(&table)).map_err(io)?;
+    Ok(path)
 }

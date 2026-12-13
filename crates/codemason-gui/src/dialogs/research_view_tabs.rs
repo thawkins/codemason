@@ -80,6 +80,8 @@ pub enum TabAction {
     Extract(Vec<codemason_app_core::app::research_extract::ExtractColumn>),
     /// Offer the report's section headings as columns (gap G7).
     SuggestColumns,
+    /// Write the table as a CSV under the item's `export/` folder (gap G7).
+    ExportCsv,
 }
 
 /// The host of `url`, or the URL itself when it has none.

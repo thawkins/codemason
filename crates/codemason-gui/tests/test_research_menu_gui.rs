@@ -2311,3 +2311,184 @@ fn test_research_view_table_tab() {
         "{state:?}"
     );
 }
+
+/// Gap G3: the schedule form's Custom segment takes a schedule expression,
+/// previews its next run, and refuses to confirm one the scheduler would
+/// not take.
+#[test]
+fn test_research_list_schedule_form_takes_a_custom_expression() {
+    use codemason_gui::dialogs::research_list::{
+        CUSTOM_CADENCE, CUSTOM_SCHEDULE_LABEL, SCHEDULE_LABEL,
+    };
+    let scratch = Scratch::new("list-schedule-custom");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run();
+    harness.get_by_label(CUSTOM_CADENCE).click();
+    harness.run();
+    harness.get_by_label(CUSTOM_SCHEDULE_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(CUSTOM_SCHEDULE_LABEL)
+        .type_text("sometimes");
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    assert!(
+        harness.state().app().research_schedules().is_empty(),
+        "an expression the scheduler refuses is not confirmed"
+    );
+    harness.get_by_label(CUSTOM_SCHEDULE_LABEL).click();
+    harness.run();
+    for _ in 0.."sometimes".len() {
+        harness.key_press(egui::Key::Backspace);
+    }
+    harness.run();
+    harness
+        .get_by_label(CUSTOM_SCHEDULE_LABEL)
+        .type_text("every 12h");
+    harness.run();
+    assert!(
+        harness.query_by_label_contains("Next run: ").is_some(),
+        "the field previews the next run"
+    );
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let row = harness
+        .state()
+        .app()
+        .storage
+        .get_cron_event("research-topic-a")
+        .expect("read")
+        .expect("the form stored a schedule");
+    assert_eq!(row.schedule_raw, "every 12h");
+}
+
+/// Gap G6: the collection editor's pinned sources are an editable list: a
+/// source added in the last row is saved, and a row's remove button drops it.
+#[test]
+fn test_research_list_collection_editor_pins_sources() {
+    use codemason_gui::dialogs::research_collections::{
+        ADD_PINNED, EDIT_COLLECTION, SAVE_COLLECTION,
+    };
+    use codemason_gui::material::editable::remove_label;
+    use codemason_research::collection::{Collection, load, save};
+    let scratch = Scratch::new("list-collection-pins");
+    let root = scratch.dir.dir().join("research");
+    item_in(&scratch, "topic-b", "science");
+    save(
+        &root,
+        &Collection {
+            name: "science".to_string(),
+            pinned_sources: vec!["https://old.example".to_string()],
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    harness.get_by_label(EDIT_COLLECTION).click();
+    harness.run();
+    harness
+        .get_by_label(&remove_label("https://old.example"))
+        .click();
+    harness.run();
+    harness.get_by_label(ADD_PINNED).click();
+    harness.run();
+    harness
+        .get_by_label(ADD_PINNED)
+        .type_text("https://new.example");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.get_by_label(SAVE_COLLECTION).click();
+    harness.run();
+    assert_eq!(
+        load(&root, "science").expect("saved").pinned_sources,
+        vec!["https://new.example".to_string()]
+    );
+}
+
+/// Gap G5: the plan dialog's queries are an editable list: a removed query
+/// is not searched and an added one is.
+#[test]
+fn test_research_plan_dialog_edits_the_query_list() {
+    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_gui::dialogs::research_plan::{ADD_QUERY, START_RESEARCH};
+    use codemason_gui::material::editable::remove_label;
+    use codemason_research::PlanDecision;
+    let scratch = Scratch::new("plan-review-list");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    {
+        let app = harness.state_mut().app_mut();
+        app.research_plan_gates
+            .lock()
+            .expect("gates")
+            .insert("runtimes".to_string(), tx);
+        app.research_plan = Some(Box::new(PendingPlan {
+            name: "runtimes".to_string(),
+            topic: "rust async runtimes".to_string(),
+            queries: "tokio\nsmol".to_string(),
+        }));
+    }
+    harness.run();
+    harness.get_by_label(&remove_label("smol")).click();
+    harness.run();
+    harness.get_by_label(ADD_QUERY).click();
+    harness.run();
+    harness.get_by_label(ADD_QUERY).type_text("glommio");
+    harness.run();
+    harness.get_by_label(START_RESEARCH).click();
+    harness.run();
+    assert_eq!(
+        rx.try_recv().expect("the run got its decision"),
+        PlanDecision::Approve(vec!["tokio".to_string(), "glommio".to_string()])
+    );
+}
+
+/// Gap G7: the Table tab's Export CSV writes the loaded table to the item's
+/// `export/` folder and shows the path.
+#[test]
+fn test_research_view_table_tab_exports_csv() {
+    use codemason_gui::dialogs::research_table_tab::EXPORT_CSV;
+    let scratch = Scratch::new("view-table-csv");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "table-run");
+    std::fs::write(
+        scratch.dir.dir().join("research/table-run/TABLE.json"),
+        r#"{"columns":[{"name":"Speed","instruction":"How fast?"}],"rows":[
+            {"source":1,"title":"Overview","url":"https://site1.example/a",
+             "cells":[{"value":"fast","quote":"Runtimes schedule tasks.","verified":true}]}]}"#,
+    )
+    .expect("table");
+    open_long_report(&scratch, &runtime, &mut harness, "table-run");
+    harness.get_by_label("Table").click();
+    harness.run();
+    harness.get_by_label(EXPORT_CSV).click();
+    harness.run();
+    let csv = scratch
+        .dir
+        .dir()
+        .join("research/table-run/export")
+        .join(format!(
+            "TABLE-{}.csv",
+            chrono::Utc::now().format("%Y-%m-%d")
+        ));
+    let text = std::fs::read_to_string(&csv).expect("the CSV was written");
+    assert!(text.contains("fast"), "{text}");
+    assert!(
+        harness
+            .query_by_label_contains(&format!("Saved as {}", csv.display()))
+            .is_some(),
+        "the tab shows the path"
+    );
+}

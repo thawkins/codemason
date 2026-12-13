@@ -582,10 +582,17 @@ by commas, and can be repeated.
 In the GUI, the Research List has a drawer on the left: **All research** and
 each collection with its item count. Choosing a collection filters the table
 and shows **Edit collection**; **+ New collection** opens the same editor
-(name, instructions, pinned sources one per line, the four defaults). Tags
-show as filter chips beside **Show archived**, and the row menu has **Move to
+(name, instructions, pinned sources as a list - each row has a remove
+button and the last field pins another - and the four defaults). Tags show as
+filter chips beside **Show archived**, and the row menu has **Move to
 collection...**. The Create dialog's Run group has **Collection** and
-**Tags**.
+**Tags**; a tag becomes a chip on Enter or a comma.
+
+Over HTTP, `GET /research/_collections` lists collections,
+`PUT /research/_collections/<name>` saves one (pinned files must be inside
+the project), `POST /research/<item>/move` with `{"collection": "science"}`
+(or `null`) moves an item, and `POST /research` takes `collection` and
+`tags`.
 
 ### 4.6F Extraction tables (`/research extract`)
 
@@ -615,7 +622,13 @@ chip: click it to edit its name and instruction, **+ Column** adds one, and
 table** shows a progress bar while it runs. In the grid, a click on a heading
 sorts by that column, a click on a source opens it in the Sources tab,
 hovering a cell shows its quote, and an **unverified** badge marks a quote
-not found in its source.
+not found in its source. **Export CSV** writes the table to
+`research/<name>/export/TABLE-<date>.csv`, which helps when the table was
+loaded from an earlier extract.
+
+Over HTTP, `GET /research/<name>/table` returns `TABLE.json` (`?format=csv`
+for the CSV) and `POST /research/<name>/table` with `{"columns": [...]}`
+extracts with the default agent's model.
 
 ### 4.7 `/research cluster <name>`
 

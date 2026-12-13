@@ -121,6 +121,25 @@ pub fn schedule_for(cadence: &str) -> String {
         .map_or_else(|| trimmed.to_string(), |(_, expr)| (*expr).to_string())
 }
 
+/// When the custom schedule `expr` would first run, for the Schedule form's
+/// live preview: the same parser `cron_add` uses, so a schedule the preview
+/// accepts is one the scheduler takes.
+///
+/// # Arguments
+/// * `expr` - a schedule expression (`every 12h`, `from <ISO-8601> every 7d`).
+///
+/// # Returns
+/// `"Next run: <local time>"`.
+///
+/// # Errors
+/// Why `expr` is not a schedule.
+pub fn schedule_preview(expr: &str) -> Result<String, String> {
+    let parsed = codemason_types::parse_schedule(expr.trim(), chrono::Utc::now())
+        .map_err(|e| e.to_string())?;
+    let local = parsed.next_due.with_timezone(&chrono::Local);
+    Ok(format!("Next run: {}", local.format("%Y-%m-%d %H:%M")))
+}
+
 /// What a scheduled update found, published to the App.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchAlert {

@@ -67,7 +67,7 @@ use codemason_app_core::app::research_menu::{
     ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, search_and_sort,
     with_live_runs,
 };
-use codemason_app_core::app::research_schedule::CADENCES;
+use codemason_app_core::app::research_schedule::{CADENCES, schedule_preview};
 use egui::Id;
 
 use crate::dialogs::research_collections::{
@@ -135,6 +135,15 @@ pub const UNSCHEDULE_LABEL: &str = "Remove schedule";
 
 /// The schedule form's checkbox: alert only when findings change.
 pub const NOTIFY_CHANGES_LABEL: &str = "Only notify when findings change";
+
+/// The schedule form's segment for a schedule typed as an expression.
+pub const CUSTOM_CADENCE: &str = "Custom";
+
+/// The schedule form's custom expression field.
+pub const CUSTOM_SCHEDULE_LABEL: &str = "Schedule expression";
+
+/// The custom field's supporting text while it is empty.
+const CUSTOM_HINT: &str = "For example: every 12h, or from 2026-01-05T09:00:00Z every 7d";
 
 /// The prefix of a row menu's export entries ("Export as PDF", ...).
 pub const EXPORT_AS_LABEL: &str = "Export as";
@@ -283,8 +292,11 @@ struct Pending {
     /// The follow-up typed into Continue's confirmation (R-55).
     follow_up: String,
     /// The schedule form's cadence: an index into
-    /// [`CADENCES`](codemason_app_core::app::research_schedule::CADENCES).
+    /// [`CADENCES`](codemason_app_core::app::research_schedule::CADENCES),
+    /// or one past its end for [`CUSTOM_CADENCE`].
     cadence: usize,
+    /// The schedule form's custom expression.
+    custom: String,
     /// The schedule form's "only notify when findings change" box.
     changes_only: bool,
     /// The move picker's choice (gap G6); `None` is No collection.
@@ -638,6 +650,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                     question,
                     follow_up: String::new(),
                     cadence: 0,
+                    custom: String::new(),
                     changes_only: true,
                     target: None,
                 },
@@ -778,14 +791,44 @@ fn confirm(
         ui.add_space(space::MD);
     }
     if scheduling {
-        let before = (pending.cadence, pending.changes_only);
-        let labels: Vec<&str> = CADENCES.iter().map(|(label, _)| *label).collect();
+        let before = (
+            pending.cadence,
+            pending.changes_only,
+            pending.custom.clone(),
+        );
+        let labels: Vec<&str> = CADENCES
+            .iter()
+            .map(|(label, _)| *label)
+            .chain(std::iter::once(CUSTOM_CADENCE))
+            .collect();
         segmented_buttons(ui, palette, &labels, &mut pending.cadence);
         ui.add_space(space::MD);
+        if pending.cadence == CADENCES.len() {
+            let preview = schedule_preview(&pending.custom);
+            let (supporting, error) = match &preview {
+                Ok(next) => (next.clone(), false),
+                Err(_) if pending.custom.trim().is_empty() => (CUSTOM_HINT.to_string(), false),
+                Err(e) => (e.clone(), true),
+            };
+            outlined_text_field(
+                ui,
+                palette,
+                CUSTOM_SCHEDULE_LABEL,
+                &mut pending.custom,
+                Some(&supporting),
+                error,
+            );
+            ui.add_space(space::MD);
+        }
         if checkbox(ui, palette, pending.changes_only, NOTIFY_CHANGES_LABEL).clicked() {
             pending.changes_only = !pending.changes_only;
         }
-        if (pending.cadence, pending.changes_only) != before {
+        if (
+            pending.cadence,
+            pending.changes_only,
+            pending.custom.clone(),
+        ) != before
+        {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(pending_id(), pending.clone()));
         }
@@ -805,7 +848,16 @@ fn confirm(
         if button(ui, palette, ButtonKind::Text, None, BACK_LABEL).clicked() {
             ui.ctx().data_mut(|d| d.remove::<Pending>(pending_id()));
         }
-        if button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked() {
+        // A custom schedule the scheduler would refuse cannot be confirmed.
+        let ready = !scheduling
+            || pending.cadence < CADENCES.len()
+            || schedule_preview(&pending.custom).is_ok();
+        let confirmed = ui
+            .add_enabled_ui(ready, |ui| {
+                button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked()
+            })
+            .inner;
+        if confirmed {
             let mut action = pending.action.clone();
             if continuing {
                 let follow_up = pending.follow_up.trim();
@@ -813,12 +865,14 @@ fn confirm(
                     ResearchActionKind::Continue((!follow_up.is_empty()).then(|| follow_up.into()));
             }
             if scheduling {
-                let (label, _) = CADENCES
-                    .get(pending.cadence)
-                    .copied()
-                    .unwrap_or(CADENCES[0]);
+                // A cadence word, or the custom expression as typed
+                // (`schedule_for` passes an expression through).
+                let cadence = match CADENCES.get(pending.cadence) {
+                    Some((label, _)) => label.to_ascii_lowercase(),
+                    None => pending.custom.trim().to_string(),
+                };
                 action.kind = ResearchActionKind::Schedule {
-                    cadence: label.to_ascii_lowercase(),
+                    cadence,
                     notify_always: !pending.changes_only,
                 };
             }

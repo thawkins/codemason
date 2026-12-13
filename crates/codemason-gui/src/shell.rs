@@ -1027,6 +1027,12 @@ impl Shell {
     fn run_cron_request(&mut self, ctx: &egui::Context, request: dialogs::cron::CronRequest) {
         use dialogs::cron::CronRequest;
         let outcome = match request {
+            // The dialog has closed itself; the viewer opens in its place.
+            CronRequest::OpenReport(name) => {
+                self.app.research_open_from_menu(&name);
+                ctx.request_repaint();
+                return;
+            }
             CronRequest::Add {
                 id,
                 agent,

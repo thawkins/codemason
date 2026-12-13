@@ -736,6 +736,7 @@ fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
         ViewAction::Tab(TabAction::Extract(columns)) => {
             app.research_extract_from_menu(&name, columns);
         }
+        ViewAction::Tab(TabAction::ExportCsv) => app.research_extract_export_csv(&name),
         // Settled in `show`, which owns the tab state.
         ViewAction::Tab(TabAction::ShowSource(_) | TabAction::SuggestColumns) => {}
     }

@@ -2147,7 +2147,8 @@ Turn a run's sources into a table, one row per source:
 /research extract tokio-io --column "Throughput: requests per second reported" --column "Runtime: which runtime"
 ```
 
-In the GUI, open the report and use the **Table** tab.
+In the GUI, open the report and use the **Table** tab; **Export CSV** saves
+it under the item's `export/` folder.
 
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (extended with depth investigations and

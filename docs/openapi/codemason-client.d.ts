@@ -245,6 +245,36 @@ export class CodemasonClient {
     return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/ask`, body, true);
   }
 
+  /** POST /research/{name}/move - Put a research item in a collection, or take it out */
+  async postResearchNameMove(name: string, body: unknown): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/move`, body, true);
+  }
+
+  /** GET /research/{name}/table - Fetch a research item's extraction table as JSON or CSV */
+  async getResearchNameTable(name: string, query?: { format?: string }): Promise<unknown> {
+    return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}/table${CodemasonClient.query(query)}`, undefined, true);
+  }
+
+  /** POST /research/{name}/table - Extract a table from a research item's sources */
+  async postResearchNameTable(name: string, body: unknown): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/table`, body, true);
+  }
+
+  /** GET /research/_collections - List research collections */
+  async getResearchCollections(): Promise<unknown> {
+    return this.request<unknown>('GET', `/research/_collections`, undefined, true);
+  }
+
+  /** PUT /research/_collections/{collection} - Create or replace a research collection */
+  async putResearchCollectionsCollection(collection: string, body: unknown): Promise<unknown> {
+    return this.request<unknown>('PUT', `/research/_collections/${encodeURIComponent(collection)}`, body, true);
+  }
+
+  /** DELETE /research/_collections/{collection} - Delete a research collection */
+  async deleteResearchCollectionsCollection(collection: string): Promise<unknown> {
+    return this.request<unknown>('DELETE', `/research/_collections/${encodeURIComponent(collection)}`, undefined, true);
+  }
+
   /** POST /research/{name}/continue - Continue a stopped research run */
   async postResearchNameContinue(name: string, body?: unknown): Promise<unknown> {
     return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/continue`, body, true);

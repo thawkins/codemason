@@ -11,6 +11,8 @@
 //!   source in the Sources tab. Hovering a cell shows its supporting quote;
 //!   a value whose quote was not found in the source carries an
 //!   **unverified** badge. A click on a heading sorts by that column.
+//! - **Export CSV** writes the table to the item's `export/` folder and shows
+//!   the path; every extract also writes a CSV beside the report.
 //!
 //! The tab only draws and reports what was asked
 //! ([`TabAction`](super::research_view_tabs::TabAction)); the viewer runs it.
@@ -41,6 +43,10 @@ pub const SUGGEST_COLUMNS: &str = "Suggest columns";
 
 /// The button that runs the extraction.
 pub const EXTRACT_BUTTON: &str = "Extract table";
+
+/// The button that writes the table as a CSV under the item's `export/`
+/// folder.
+pub const EXPORT_CSV: &str = "Export CSV";
 
 /// The column editor's name field.
 pub const COLUMN_NAME: &str = "Column name";
@@ -257,9 +263,20 @@ pub fn table_tab(
         crate::dialogs::material_hint(ui, palette, TABLE_HINT);
         return action;
     };
-    if let Some(csv) = &state.csv {
-        crate::dialogs::material_hint(ui, palette, &format!("Saved as {csv}"));
-    }
+    ui.horizontal(|ui| {
+        let busy = state.running.is_some();
+        let clicked = ui
+            .add_enabled_ui(!busy, |ui| {
+                button(ui, palette, ButtonKind::Outlined, None, EXPORT_CSV).clicked()
+            })
+            .inner;
+        if clicked {
+            action = Some(TabAction::ExportCsv);
+        }
+        if let Some(csv) = &state.csv {
+            crate::dialogs::material_hint(ui, palette, &format!("Saved as {csv}"));
+        }
+    });
     let mut columns = vec![TableColumn {
         label: SOURCE_HEADING,
         share: 1.5,

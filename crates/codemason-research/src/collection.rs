@@ -47,7 +47,9 @@ pub struct CollectionDefaults {
 /// A research collection.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Collection {
-    /// URL-safe name; also the file name.
+    /// URL-safe name; also the file name. Optional in JSON: the file name
+    /// (or the HTTP route's path) supplies it.
+    #[serde(default)]
     pub name: String,
     /// Put in front of the brief of every run created in the collection.
     #[serde(default)]
