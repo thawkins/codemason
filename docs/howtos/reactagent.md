@@ -28,7 +28,7 @@ unrecoverable error).
 | Public entry (plain text prompt) | `process_message` — `processor.rs` |
 | Public entry (pre-built `Message`, multipart/images) | `process_user_message` — `processor.rs` |
 | **The core loop** | inline `loop { ... }` inside `process_user_message` (`processor.rs`) |
-| Per-step helpers | `crates/codemason-agent/src/session/loop_steps.rs` — `prepare_client`, `build_turn_system_prompt`, `build_turn_chat_messages`, `call_llm_step`, `finalize_assistant_message` |
+| Per-step helpers | `crates/codemason-agent/src/session/loop_steps.rs` — `prepare_client`, `build_turn_system_prompt`, `build_turn_chat_messages`, `call_llm_step` |
 | Loop-run state machine | `LoopSpec` / `LoopTracker` / `StopCondition` — `crates/codemason-agent/src/session/loop_state.rs` |
 
 `SessionProcessor` orchestrates the loop: it accepts a user message, streams an
