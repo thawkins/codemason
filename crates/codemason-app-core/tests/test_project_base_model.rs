@@ -25,7 +25,12 @@ fn app_with_base_model(base: &ModelRef) -> App {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the cwd
 async fn test_project_base_model_seeds_the_first_session() {
+    // `make_app` takes its launch directory from the process cwd, which is
+    // process-global: hold the crate lock so a sibling test's
+    // `set_current_dir` cannot move the launch project out from under it.
+    let _env = crate::global_env_lock();
     let mut app = app_with_base_model(&model("anthropic", "claude-base"));
     app.session.selected_model = Some("openai/global-default".to_string());
     app.session.selected_model_ctx_window = Some(1234);
@@ -45,7 +50,11 @@ async fn test_project_base_model_seeds_the_first_session() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the cwd
 async fn test_project_base_model_seeds_each_new_session_and_model_stays_per_session() {
+    // See `test_project_base_model_seeds_the_first_session`: the launch
+    // project comes from the process cwd.
+    let _env = crate::global_env_lock();
     let mut app = app_with_base_model(&model("anthropic", "claude-base"));
     app.execute_slash_command("/session list").await;
     let first = app.session.session_id.clone().expect("first");
@@ -77,7 +86,11 @@ async fn test_project_base_model_seeds_each_new_session_and_model_stays_per_sess
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the cwd
 async fn test_project_base_model_absent_inherits_the_focused_model() {
+    // See `test_project_base_model_seeds_the_first_session`: the launch
+    // project comes from the process cwd.
+    let _env = crate::global_env_lock();
     let mut app = support::make_app();
     app.session.selected_model = Some("openai/gpt-picked".to_string());
     app.execute_slash_command("/session list").await;
