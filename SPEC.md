@@ -2945,10 +2945,14 @@ with the GUI polls each bound, open request every `vcs.autofix.poll_secs`
 (default 60, minimum 30) and at once after `/autofix on`. `cdmn serve` and
 `cdmn run` start a watcher too, but only one watcher per database polls: each
 tick first takes or renews a lease (`autofix.watcher.lease` in `settings`,
-holder id and expiry, written in one IMMEDIATE transaction by
+holder id, rank and expiry, written in one IMMEDIATE transaction by
 `Storage::try_take_lease`). The lease lasts two poll periods plus the tick
 budget, and a dropped watcher releases it so another takes over on its next
-tick. A watcher that cannot read the lease polls anyway. GitHub reads go
+tick. A watcher with a window (`AutofixWatcher::interactive`, rank 1) takes a
+live lease from a headless one (rank 0), because the window can open any
+session and show its notices. While a tick runs, `LeaseKeeper` renews the
+lease every third of its lifetime, and the tick checks it again before each
+binding, stopping once another watcher holds it. A watcher that cannot read the lease polls anyway. GitHub reads go
 through one `EtagCache` per `PullRequestCounts`: a `GET` sends the last ETag
 seen for that URL and token as `If-None-Match`, and a `304` is answered from the
 cached body, which GitHub does not count against the rate limit. Entries are
@@ -3141,8 +3145,11 @@ once per commit. A refusal (a `200` that did not merge, or a 405, 406, 409 or
 (`MERGE_REFUSAL_COOLDOWN`, held per watcher process); a transient failure (5xx,
 timeout) is retried on the next poll. A GitHub 405 that names the merge queue
 adds the request to the queue instead (GraphQL `enqueuePullRequest` with
-`expectedHeadOid` set to the polled head commit): the claim is kept, and a
-prompt-less `merge_queued` notice is published once. **Merge it** reports the
+`expectedHeadOid` set to the polled head commit). Auto-merge is checked again
+after the node-id lookup, right before the mutation. A merged or queued claim
+is settled (`Storage::settle_autofix_claim` clears its token), so the
+stale-claim sweep never withdraws it, and a prompt-less `merge_queued` notice
+is published once. **Merge it** reports the
 same outcome. Turning Auto-merge on also turns
 Auto-fix on (only a watched binding gets a ready verdict) and wakes the
 watcher; turning it off leaves Auto-fix as it is. The Auto-fix panel card of a
@@ -3161,8 +3168,8 @@ re-read at once. The panel is re-read every 2 s while it is shown and every
 15 s while it is hidden (the status bar's Auto-fix line reads the same view);
 each request's attempt counts are one grouped query
 (`Storage::autofix_attempts_by_kind`). A card's right-click menu (or
-`Shift+F10`) offers **Open session**, **Resume Auto-fix** on a paused or
-switched-off request (`App::resume_autofix`, the same as `/autofix on`), and
+`Shift+F10`) offers **Open session**, **Resume Auto-fix** on a paused request
+(a switched-off one has no card) (`App::resume_autofix`, the same as `/autofix on`), and
 **Remove**. `/autofix merge on|off` sets Auto-merge, as the session menu's
 `Auto-merge` row toggles it.
 

@@ -1936,7 +1936,7 @@ pub async fn merge_request(
                         .to_ascii_lowercase()
                         .contains("merge queue") =>
                 {
-                    return github_enqueue(client, repo, number, &snap.head_sha).await;
+                    return github_enqueue(client, repo, number, &snap.head_sha, still_armed).await;
                 }
                 Err(e) => return Err(FetchError::from_api(&e)),
             };
@@ -2005,6 +2005,11 @@ pub async fn merge_request(
 /// GraphQL is the only API for it, and it takes the pull request's node id,
 /// so that is read first. Branch clean-up is left to the queue's merge.
 ///
+/// `still_armed` is asked again after that lookup, right before the mutation:
+/// the refused merge and the lookup are two round trips in which Auto-merge
+/// can be switched off, Auto-fix paused or the session rebound, and a queued
+/// request merges later with nobody asking again.
+///
 /// # Errors
 ///
 /// Returns the forge's failure as a [`FetchError`].
@@ -2013,6 +2018,7 @@ async fn github_enqueue(
     repo: &str,
     number: u64,
     head_sha: &str,
+    still_armed: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<MergeOutcome, FetchError> {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
     let found = client
@@ -2028,6 +2034,9 @@ async fn github_enqueue(
             path: "graphql pullRequest.id".to_string(),
         });
     };
+    if !still_armed() {
+        return Ok(MergeOutcome::Cancelled);
+    }
     let queued = client
         .graphql(
             "mutation AutofixEnqueue($id: ID!, $sha: GitObjectID!) { \
@@ -2153,6 +2162,42 @@ impl Drop for ClaimLease {
     }
 }
 
+/// Keeps the watcher's poll lease ([`LEASE_KEY`]) renewed while a tick runs,
+/// and stops renewing it when dropped.
+///
+/// [`ClaimLease`] does the same for a merge claim, for the same reason: the
+/// work under the lease can outlast the lease.
+struct LeaseKeeper(tokio::task::JoinHandle<()>);
+
+impl LeaseKeeper {
+    /// Renews the lease every `ttl / 3` until dropped, or until another
+    /// watcher holds it.
+    fn hold(storage: Arc<Storage>, holder: String, rank: u8, ttl: Duration) -> Self {
+        let every = (ttl / 3).max(Duration::from_millis(1));
+        Self(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(every);
+            // The tick just took the lease; the first renewal is due later.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                match storage.try_take_lease(LEASE_KEY, &holder, rank, ttl) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "autofix: could not renew the poll lease");
+                    }
+                }
+            }
+        }))
+    }
+}
+
+impl Drop for LeaseKeeper {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The message of a panic payload, for a log line and the heartbeat.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     let text = payload
@@ -2195,6 +2240,11 @@ pub const HEARTBEAT_KEY: &str = "autofix.watcher";
 /// recorded a wake-up first published it on its own bus, so a headless run
 /// could take another session's corrective turn.
 pub const LEASE_KEY: &str = "autofix.watcher.lease";
+/// Lease rank of a watcher with no window (`cdmn serve`, `cdmn run`).
+pub const LEASE_RANK_HEADLESS: u8 = 0;
+/// Lease rank of a watcher with a window, which takes the lease from a
+/// headless one (see [`AutofixWatcher::interactive`]).
+pub const LEASE_RANK_INTERACTIVE: u8 = 1;
 /// Most poll problems kept in the heartbeat.
 const MAX_PROBLEMS: usize = 10;
 
@@ -2317,6 +2367,9 @@ pub struct AutofixWatcher {
     started_at: String,
     /// This watcher's id in the poll lease ([`LEASE_KEY`]).
     lease_holder: String,
+    /// This watcher's precedence for the lease: [`LEASE_RANK_INTERACTIVE`] for
+    /// a front end with a window, [`LEASE_RANK_HEADLESS`] otherwise.
+    lease_rank: u8,
 }
 
 impl Drop for AutofixWatcher {
@@ -2373,7 +2426,23 @@ impl AutofixWatcher {
             polling: Arc::new(AtomicBool::new(false)),
             started_at: chrono::Utc::now().to_rfc3339(),
             lease_holder: uuid::Uuid::new_v4().to_string(),
+            lease_rank: LEASE_RANK_HEADLESS,
         }
+    }
+
+    /// Gives this watcher the interactive front end's precedence for the poll
+    /// lease ([`LEASE_RANK_INTERACTIVE`]): it takes the lease from a headless
+    /// watcher at its next tick, and a headless one cannot take it back while
+    /// it is live.
+    ///
+    /// The lease decides which process's bus a wake-up is published on. A
+    /// window can open any session and show its notices; a headless consumer
+    /// has no window and runs every turn as its default agent. So when both
+    /// run, the window is the one that should hear about every request.
+    #[must_use]
+    pub fn interactive(mut self) -> Self {
+        self.lease_rank = LEASE_RANK_INTERACTIVE;
+        self
     }
 
     /// Sets how long one tick may run before the bindings it has not reached
@@ -2462,6 +2531,16 @@ impl AutofixWatcher {
             return Vec::new();
         }
         let _scanning = self.scanning();
+        // The budget is checked between bindings, so one binding's paginated
+        // reads can run past the lease. The keeper renews it while the tick
+        // runs; `poll_all` asks [`Self::hold_lease`] again before each binding
+        // and stops once another watcher has taken over.
+        let _keeper = LeaseKeeper::hold(
+            Arc::clone(&self.storage),
+            self.lease_holder.clone(),
+            self.lease_rank,
+            self.lease_ttl(),
+        );
         let polled = std::panic::AssertUnwindSafe(self.poll_all())
             .catch_unwind()
             .await;
@@ -2484,10 +2563,10 @@ impl AutofixWatcher {
     /// ticks. A database error does not stop polling: one watcher too many is
     /// the state before the lease existed, and none at all is worse.
     fn hold_lease(&self) -> bool {
-        let ttl = self.poll * 2 + self.tick_budget;
+        let ttl = self.lease_ttl();
         match self
             .storage
-            .try_take_lease(LEASE_KEY, &self.lease_holder, ttl)
+            .try_take_lease(LEASE_KEY, &self.lease_holder, self.lease_rank, ttl)
         {
             Ok(held) => {
                 if !held {
@@ -2500,6 +2579,11 @@ impl AutofixWatcher {
                 true
             }
         }
+    }
+
+    /// How long a taken or renewed lease lasts.
+    fn lease_ttl(&self) -> Duration {
+        self.poll * 2 + self.tick_budget
     }
 
     /// Marks a tick as running for as long as the guard lives, including when
@@ -2544,7 +2628,15 @@ impl AutofixWatcher {
             .and_then(|id| bindings.iter().position(|b| b.session_id >= id))
             .unwrap_or(0);
         let mut first_deferred: Option<String> = None;
+        let mut lease_lost = false;
         for binding in bindings[start..].iter().chain(&bindings[..start]) {
+            // Another watcher took the lease during this tick (one with a
+            // window outranks a headless one): it polls from now on, and
+            // carrying on here would publish the same wake-ups twice.
+            if lease_lost || !self.hold_lease() {
+                lease_lost = true;
+                continue;
+            }
             if tokio::time::Instant::now() >= deadline {
                 skipped += 1;
                 if first_deferred.is_none() {
@@ -2576,6 +2668,10 @@ impl AutofixWatcher {
             .resume_from
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = first_deferred;
+        if lease_lost {
+            tracing::info!("autofix: another watcher took the poll lease mid-tick; stopping");
+            return published;
+        }
         if skipped > 0 {
             problems.push(format!(
                 "{skipped} binding(s) not polled: the tick's budget of {}s ran out",
@@ -2971,7 +3067,15 @@ impl AutofixWatcher {
             outcome,
             Ok(MergeOutcome::Merged(_) | MergeOutcome::Queued(_))
         );
-        if !settled {
+        if settled {
+            // The claim now records a merge the forge owns. Nobody renews it
+            // from here on, so it is settled rather than left for the
+            // stale-claim sweep, which would otherwise withdraw a queued
+            // request's claim after one poll and ask the forge again.
+            if let Err(e) = self.storage.settle_autofix_claim(&claim) {
+                tracing::warn!(error = %e, session_id, "autofix: could not settle the merge claim");
+            }
+        } else {
             self.withdraw_claim(&claim, session_id);
         }
         let refused = match &outcome {

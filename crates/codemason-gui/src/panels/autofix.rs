@@ -32,8 +32,8 @@
 //!   lines. A click on the card opens the request's page in the browser through
 //!   `App::open_url`, the same way the sessions sidebar's request list opens
 //!   one, and a right-click anywhere on the card opens its menu: [`OPEN_SESSION`]
-//!   focuses the request's session, [`RESUME`] (on a paused or switched-off
-//!   request) turns Auto-fix back on (`App::resume_autofix`), and [`REMOVE`]
+//!   focuses the request's session, [`RESUME`] (on a paused request; a
+//!   switched-off one has no card) turns Auto-fix back on (`App::resume_autofix`), and [`REMOVE`]
 //!   stops Auto-fix watching the request behind a confirmation
 //!   (`App::open_autofix_remove`);
 //! - under each card, the request's wake-ups ([`WAKEUPS_LABEL`]): one dense
@@ -123,7 +123,7 @@ pub const REMOVE: &str = "Remove";
 /// happens; the card's own click opens the request's page instead.
 pub const OPEN_SESSION: &str = "Open session";
 
-/// The card menu's entry on a paused or switched-off request: turn Auto-fix
+/// The card menu's entry on a paused request: turn Auto-fix
 /// back on, as `/autofix on` does in that session.
 pub const RESUME: &str = "Resume Auto-fix";
 
@@ -901,7 +901,9 @@ fn card(
     }
     // The menu's contents are drawn only while it is open, so a closed menu
     // costs one hover-and-secondary-click check per card.
-    let resumable = request.mode != AutofixMode::On;
+    // A switched-off request has no card (`autofix_view` leaves it out), so
+    // paused is the only state a card can be resumed from.
+    let resumable = request.mode == AutofixMode::Paused;
     let chosen = card_menu(ui, &response, rect, resumable, palette);
     let session = |choice| (chosen == Some(choice)).then(|| request.session_id.clone());
     RowOutcome {
@@ -912,8 +914,7 @@ fn card(
     }
 }
 
-/// The card's menu ([`OPEN_SESSION`], [`RESUME`] on a request that is not
-/// running, [`REMOVE`]), opened the same way by the pointer and by the
+/// The card's menu ([`OPEN_SESSION`], [`RESUME`] on a paused request, [`REMOVE`]), opened the same way by the pointer and by the
 /// keyboard.
 ///
 /// A right-click opens it at the pointer. `Shift+F10` on the focused card opens
@@ -927,7 +928,7 @@ fn card(
 /// * `ui` - the ui the card was drawn in, for its input and its context.
 /// * `response` - the card's response, which is what the menu belongs to.
 /// * `rect` - the card's rectangle, the anchor a key-opened menu uses.
-/// * `resumable` - whether the request is paused or off, so [`RESUME`] is offered.
+/// * `resumable` - whether the request is paused, so [`RESUME`] is offered.
 /// * `palette` - the colours.
 ///
 /// # Returns

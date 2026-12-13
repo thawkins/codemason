@@ -4440,6 +4440,39 @@ impl Storage {
         Ok(removed > 0)
     }
 
+    /// Marks a claim as done with: the forge merged the request or took it
+    /// into its merge queue, so the claim is now a record, not a lease.
+    ///
+    /// [`Storage::reclaim_stale_autofix_claim`] only withdraws rows that still
+    /// carry a `claim_token`, so clearing it keeps the sweep from treating a
+    /// queued request's claim - which nobody renews once the poll returns - as
+    /// a crash survivor and asking the forge again while the queue still holds
+    /// the request.
+    ///
+    /// # Returns
+    ///
+    /// Whether the claim was still this poll's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn settle_autofix_claim(&self, claim: &AutofixClaim) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let settled = conn.execute(
+            "UPDATE autofix_events SET claim_token = NULL \
+             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4 \
+               AND claim_token = ?5",
+            params![
+                claim.session_id,
+                claim.head_sha,
+                claim.kind,
+                claim.item,
+                claim.token
+            ],
+        )?;
+        Ok(settled > 0)
+    }
+
     /// Puts a live claim's age back to now, so the stale-claim sweep cannot
     /// mistake an in-flight merge for a crashed one.
     ///
@@ -6042,9 +6075,10 @@ impl Storage {
 
     /// Takes or renews the lease named `key` for `holder`, for `ttl` from now.
     ///
-    /// A lease is a settings row holding `holder` and an expiry time. It is
-    /// taken when the row is missing, expired, or already `holder`'s; another
-    /// holder's live lease is left alone. The read and the write are one
+    /// A lease is a settings row holding `holder`, its `rank` and an expiry
+    /// time. It is taken when the row is missing, expired, already `holder`'s,
+    /// or held at a lower rank; another holder's live lease at the same or a
+    /// higher rank is left alone. The read and the write are one
     /// IMMEDIATE transaction, so two processes cannot both take it.
     ///
     /// The expiry is stored rather than inferred from the caller's own
@@ -6055,6 +6089,8 @@ impl Storage {
     ///
     /// * `key` - the settings key the lease lives under.
     /// * `holder` - an id unique to the would-be holder.
+    /// * `rank` - the holder's precedence: a higher rank takes a live lease
+    ///   from a lower one. A row written without a rank reads as 0.
     /// * `ttl` - how long the lease lasts unless renewed.
     ///
     /// # Returns
@@ -6068,6 +6104,7 @@ impl Storage {
         &self,
         key: &str,
         holder: &str,
+        rank: u8,
         ttl: std::time::Duration,
     ) -> Result<bool> {
         let mut conn = lock_conn!(self)?;
@@ -6088,13 +6125,18 @@ impl Storage {
                 .as_str()
                 .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
                 .is_some_and(|t| t > now);
-            if other && live {
+            let outranked = lease["rank"].as_u64().unwrap_or(0) >= u64::from(rank);
+            if other && live && outranked {
                 return Ok(false);
             }
         }
         let ttl = chrono::Duration::from_std(ttl).unwrap_or(chrono::Duration::MAX);
         let expires_at = now.checked_add_signed(ttl).unwrap_or(now);
-        let value = serde_json::json!({ "holder": holder, "expires_at": expires_at.to_rfc3339() });
+        let value = serde_json::json!({
+            "holder": holder,
+            "rank": rank,
+            "expires_at": expires_at.to_rfc3339(),
+        });
         tx.execute(
             "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
             params![key, value.to_string(), now.to_rfc3339()],

@@ -4363,3 +4363,199 @@ async fn test_autofix_watcher_github_sends_an_inline_comment_with_no_thread_id_t
          conversation: {review}"
     );
 }
+
+/// A responder that runs `effect` against the database while answering, so a
+/// test can change state in the middle of a poll, between two forge calls.
+struct DuringRequest<F: Fn(&Storage) + Send + Sync> {
+    storage: Arc<Storage>,
+    effect: F,
+    answer: ResponseTemplate,
+}
+
+impl<F: Fn(&Storage) + Send + Sync> wiremock::Respond for DuringRequest<F> {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        (self.effect)(&self.storage);
+        self.answer.clone()
+    }
+}
+
+/// Mounts the merge-queue path up to the node-id lookup: settings, the direct
+/// merge refused for want of the queue (once), and `effect` run while the
+/// lookup is answered.
+async fn mount_merge_queue_lookup(
+    server: &MockServer,
+    storage: &Arc<Storage>,
+    effect: impl Fn(&Storage) + Send + Sync + 'static,
+) {
+    get(
+        server,
+        "/repos/acme/app",
+        json!({ "allow_squash_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(ResponseTemplate::new(405).set_body_json(json!({
+            "message": "Changes must be made through the merge queue"
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixPullId"))
+        .respond_with(DuringRequest {
+            storage: Arc::clone(storage),
+            effect,
+            answer: ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "repository": { "pullRequest": { "id": "PR_node7" } } }
+            })),
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_enqueue_is_cancelled_when_disarmed_during_the_lookup() {
+    // The refused merge and the node-id lookup are two round trips. Auto-merge
+    // switched off in between must stop the enqueue: a queued request merges
+    // later with nobody asking again.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    mount_merge_queue_lookup(&server, &storage, |storage| {
+        assert!(storage.set_session_automerge("s", false).expect("off"));
+    })
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixEnqueue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "enqueuePullRequest": { "mergeQueueEntry": { "position": 1 } } }
+        })))
+        .with_priority(1)
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_queued_claim_survives_the_stale_claim_sweep() {
+    // Nobody renews a claim once the poll that queued the request returns, so
+    // the stale-claim sweep (one poll period) used to withdraw it and the next
+    // poll asked the forge again while the queue still held the request.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher =
+        github_watcher(&storage, &server).with_poll_interval(std::time::Duration::from_millis(1));
+    GithubPoll::default().mount(&server).await;
+    mount_merge_queue_lookup(&server, &storage, |_| {}).await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixEnqueue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "enqueuePullRequest": { "mergeQueueEntry": { "position": 1 } } }
+        })))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    assert_eq!(kinds(&watcher.tick().await), ["ready", "merge_queued"]);
+    // Past the sweep's window of one poll period.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a queued request is not merged or enqueued again"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_interactive_watcher_takes_the_lease_from_a_headless_one() {
+    // The lease decides whose bus a wake-up lands on. A window can open any
+    // session and show its notices; a headless consumer runs every turn as its
+    // default agent. So a window outranks `cdmn serve` for the lease.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    GithubPoll::default().mount(&server).await;
+    let headless = github_watcher(&storage, &server);
+    let window = github_watcher(&storage, &server).interactive();
+
+    let _ = headless.tick().await;
+    assert_eq!(pull_requests_read(&server).await, 1);
+    let _ = window.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        2,
+        "the window takes a live lease from a headless watcher"
+    );
+    let _ = headless.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        2,
+        "the headless watcher cannot take it back"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_stops_mid_tick_when_the_lease_is_taken() {
+    // A tick that has lost its lease would publish the same wake-ups as the
+    // watcher that took it over. The lease is checked before each binding, so
+    // the bindings after the takeover are left to the new holder.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    // Session `a` sorts before `s`, so its poll runs first.
+    storage
+        .create_session("a", "/nonexistent/first")
+        .expect("a");
+    storage
+        .set_session_request(&SessionRequest {
+            session_id: "a".to_string(),
+            forge: "github".to_string(),
+            host: "example.invalid".to_string(),
+            repo: "acme/first".to_string(),
+            number: 7,
+            title: "First".to_string(),
+            web_url: "https://example.invalid/first/7".to_string(),
+            head_branch: "first".to_string(),
+            state: "open".to_string(),
+        })
+        .expect("bind a");
+    assert!(storage.set_session_autofix("a", true).expect("on"));
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/first/pulls/7"))
+        .respond_with(DuringRequest {
+            storage: Arc::clone(&storage),
+            effect: |storage: &Storage| {
+                assert!(
+                    storage
+                        .try_take_lease(
+                            codemason_agent::autofix::LEASE_KEY,
+                            "window",
+                            codemason_agent::autofix::LEASE_RANK_INTERACTIVE,
+                            std::time::Duration::from_secs(600),
+                        )
+                        .expect("lease")
+                );
+            },
+            answer: ResponseTemplate::new(404),
+        })
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let watcher = github_watcher(&storage, &server);
+
+    let _ = watcher.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        0,
+        "the binding after the takeover is not polled by the old holder"
+    );
+}

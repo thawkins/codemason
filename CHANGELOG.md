@@ -7,10 +7,12 @@
 - `/autofix merge on|off` turns Auto-merge on or off. Previously it could be
   switched only from the session menu.
 - The Auto-fix panel's card menu offers **Open session**, and **Resume
-  Auto-fix** on a paused or switched-off request, as well as **Remove**.
+  Auto-fix** on a paused request, as well as **Remove**.
 - Auto-merge adds a pull request to the merge queue (GraphQL
   `enqueuePullRequest`, pinned to the polled head commit) when its branch
-  refuses a direct merge because a merge queue is required.
+  refuses a direct merge because a merge queue is required. Auto-merge is checked
+  again just before the request is queued, and a queued request is not
+  queued again later.
 - The Auto-fix watcher says why a request it cannot report ready is held:
   GitHub `behind`, `blocked` or `unstable`, a GitLab status such as
   `need_rebase` or `not_approved`, a draft, or a check still pending more than
@@ -27,7 +29,9 @@
 - Only one Auto-fix watcher per database polls, through a lease row in the
   settings table. The GUI, `cdmn serve` and `cdmn run` no longer each poll
   every request, and a headless run no longer takes another session's
-  wake-up.
+  wake-up. A watcher with a window (GUI, TUI) takes the lease from a headless
+  one, so the window hears every wake-up while both run. The lease is renewed
+  while a long poll runs, and a watcher that loses it mid-poll stops there.
 - A refused auto-merge (405/406/409/422, or a 200 that did not merge) waits
   30 minutes before the same commit is tried again, instead of being retried
   every poll. A transient failure is still retried on the next poll.

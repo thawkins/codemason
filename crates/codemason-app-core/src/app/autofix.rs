@@ -1115,7 +1115,11 @@ impl App {
             Arc::clone(&self.event_bus),
             Arc::new(move |remote| counts.source_for(remote)),
             &config,
-        );
+        )
+        // A window takes the poll lease from `cdmn serve` or `cdmn run`, so the
+        // wake-ups for the sessions it can open are published where it hears
+        // them.
+        .interactive();
         self.autofix_wake = Some(watcher.wake_handle());
         self.autofix_polling = Some(watcher.polling_handle());
         // Runs for the life of the process.
