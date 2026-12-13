@@ -124,7 +124,7 @@ pub struct BedrockProvider;
 impl Provider for BedrockProvider {
     /// Returns `"bedrock"` (FR-008).
     fn id(&self) -> &'static str {
-        "bedrock"
+        super::bedrock_credentials::BEDROCK_PROVIDER_ID
     }
 
     /// Returns `"Amazon Bedrock"` (FR-008).

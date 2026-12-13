@@ -712,3 +712,51 @@ async fn import_rekeys_loop_state_to_the_imported_cron_job() {
         "the exported id must not be written: it may name a live job here"
     );
 }
+
+/// An archive whose second cron job has an invalid schedule used to fail only
+/// after the session, its messages and the first (enabled) job were already
+/// persisted: the job stayed active and a retry duplicated everything, with
+/// no `ImportResult` to clean up from. A failed import must persist nothing.
+#[tokio::test]
+async fn import_with_an_invalid_cron_schedule_persists_nothing() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("bad-cron.tar.gz");
+    let cron_jobs = serde_json::to_vec(&json!([
+        cron_export("cron-good", "every 5m", true, false),
+        cron_export("cron-bad", "not a schedule", true, false),
+    ]))
+    .expect("cron json");
+    let transcript =
+        serde_json::to_vec(&vec![Message::user_text("crafted", "hello")]).expect("transcript");
+    write_crafted_archive(
+        &archive_path,
+        &[
+            ("manifest.json", &manifest_json("/tmp", json!({}))),
+            ("transcript.json", &transcript[..]),
+            ("cron_jobs.json", &cron_jobs[..]),
+        ],
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let config = ImportConfig {
+        activate_cron: true,
+        verify_checksums: false,
+        restore_loop_state: false,
+        ..Default::default()
+    };
+    let err = import_session_archive(&storage, None, &archive_path, &config)
+        .await
+        .expect_err("an invalid schedule must fail the import");
+    assert!(
+        format!("{err:#}").contains("cron-bad"),
+        "error names the bad job: {err:#}"
+    );
+    assert!(
+        storage.list_cron_events().expect("list cron").is_empty(),
+        "no cron job may stay active after a failed import"
+    );
+    assert!(
+        storage.list_sessions().expect("list sessions").is_empty(),
+        "no session may be created by a failed import"
+    );
+}

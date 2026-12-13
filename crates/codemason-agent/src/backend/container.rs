@@ -57,6 +57,7 @@
 //! fail the turn and surface the provisioning error ([`BackendErrorKind::Provision`]).
 //! The backend never runs the tool on the host instead.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -92,18 +93,20 @@ const FILE_EXEC_TIMEOUT_SECS: u64 = 120;
 /// truncated, matching the core tools' output discipline.
 const MAX_OUTPUT_LINES: usize = 500;
 
-/// Provisioning state of a session's sandbox.
-enum ProvisionState {
-    /// The container has not been started yet.
-    Unprovisioned,
+/// Provisioning state of the sandbox, shared by every session using it.
+#[derive(Default)]
+struct ProvisionState {
     /// The container is up and every `exec` targets it.
-    Ready,
-    /// Provisioning failed for `session`; the message is replayed on every later
-    /// dispatch in that session so the failure is stable there and the tool is
-    /// never run on the host (FR-031). The backend is cached process-wide, so a
-    /// dispatch from any other session retries provisioning instead of
-    /// inheriting a possibly transient failure until restart.
-    Failed { session: String, message: String },
+    ready: bool,
+    /// Provisioning failures keyed by the session that hit them. Each message
+    /// is replayed on every later dispatch in that session so the failure is
+    /// stable there and the tool is never run on the host (FR-031). The backend
+    /// is cached process-wide, so a dispatch from any other session retries
+    /// provisioning instead of inheriting a possibly transient failure until
+    /// restart. Failures are kept per session (not in one slot) so another
+    /// session's retry - whether it succeeds or fails - cannot replace or clear
+    /// this session's sticky error.
+    failures: HashMap<String, String>,
 }
 
 /// The `podman`/`docker` execution backend (FR-001).
@@ -137,7 +140,7 @@ pub struct ContainerBackend {
     /// [`Self::ensure_ready`]. Without it two concurrent first dispatches both
     /// saw `Unprovisioned` and both provisioned: one call's `rm -f` removed the
     /// container the other had just started, or its `run` hit the name clash
-    /// and recorded a sticky `Failed` state.
+    /// and recorded a sticky failure.
     provision_lock: tokio::sync::Mutex<()>,
 }
 
@@ -188,7 +191,7 @@ impl ContainerBackend {
             owner: descriptor.display_name().to_string(),
             credential_names,
             resolver: Arc::new(MapSecretResolver::default()),
-            state: Mutex::new(ProvisionState::Unprovisioned),
+            state: Mutex::new(ProvisionState::default()),
             provision_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -289,30 +292,27 @@ impl ContainerBackend {
         if let Err(error) = &result
             && let Ok(mut guard) = self.state.lock()
         {
-            *guard = ProvisionState::Failed {
-                session: session_id.to_string(),
-                message: error.message().to_string(),
-            };
+            guard
+                .failures
+                .insert(session_id.to_string(), error.message().to_string());
         }
         result
     }
 
     /// The outcome of an earlier provisioning as seen by `session_id`, or
     /// `None` when it should (re)provision: unprovisioned, or a failure that
-    /// another session hit.
+    /// only other sessions hit. The session's own failure is checked before
+    /// shared readiness so it stays sticky after another session provisions.
     fn settled_state(&self, session_id: &str) -> Option<Result<(), BackendError>> {
         let guard = self.state.lock().ok()?;
-        match &*guard {
-            ProvisionState::Ready => Some(Ok(())),
-            ProvisionState::Failed { session, message } if session == session_id => {
-                Some(Err(BackendError::new(
-                    self.runtime.kind(),
-                    BackendErrorKind::Provision,
-                    message.clone(),
-                )))
-            }
-            ProvisionState::Failed { .. } | ProvisionState::Unprovisioned => None,
+        if let Some(message) = guard.failures.get(session_id) {
+            return Some(Err(BackendError::new(
+                self.runtime.kind(),
+                BackendErrorKind::Provision,
+                message.clone(),
+            )));
         }
+        guard.ready.then_some(Ok(()))
     }
 
     /// Start (or reuse) the sandbox container. Callers hold
@@ -344,7 +344,7 @@ impl ContainerBackend {
         // credential is never reused for a session that needs it (FR-010).
         if self.container_running(&bin).await && self.container_has_credentials(&bin).await {
             if let Ok(mut guard) = self.state.lock() {
-                *guard = ProvisionState::Ready;
+                guard.ready = true;
             }
             return Ok(());
         }
@@ -382,7 +382,7 @@ impl ContainerBackend {
         match started {
             Ok(output) if output.status.success() => {
                 if let Ok(mut guard) = self.state.lock() {
-                    *guard = ProvisionState::Ready;
+                    guard.ready = true;
                 }
                 tracing::info!(
                     runtime = self.runtime.as_str(),

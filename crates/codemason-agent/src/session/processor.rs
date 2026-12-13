@@ -4862,24 +4862,39 @@ impl SessionProcessor {
         // pick up the analyzer's misconfigured client.
         let main_key = format!("{provider_id}/{model_id}");
         let cache_key = format!("security_analyzer:{main_key}");
-        if let Some(cached) = {
-            let cache = self.llm_client_cache.read();
-            cache
-                .get(&main_key)
-                .and_then(|entry| entry.client_for_key(&api_key))
-                .or_else(|| {
-                    cache
-                        .get(&cache_key)
-                        .and_then(|entry| entry.client_for(&api_key, None))
-                })
-        } {
-            return Some((cached, model_id, timeout_secs));
-        }
         let mut options: HashMap<String, serde_json::Value> = HashMap::new();
         options.insert(
             "model_id".to_string(),
             serde_json::Value::String(model_id.clone()),
         );
+        // Each entry is checked against the credentials its own options
+        // resolve to: the main turn's client was built with the configured
+        // provider options, the analyzer's own with `options` above.
+        let main_fingerprint =
+            codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                &provider_id,
+                &api_key,
+                &cfg.provider_client_options(&provider_id, &model_id),
+            );
+        let own_fingerprint =
+            codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                &provider_id,
+                &api_key,
+                &options,
+            );
+        if let Some(cached) = {
+            let cache = self.llm_client_cache.read();
+            cache
+                .get(&main_key)
+                .and_then(|entry| entry.client_for_key(main_fingerprint))
+                .or_else(|| {
+                    cache
+                        .get(&cache_key)
+                        .and_then(|entry| entry.client_for(own_fingerprint, None))
+                })
+        } {
+            return Some((cached, model_id, timeout_secs));
+        }
         match provider.create_client(&api_key, None, &options).await {
             Ok(c) => {
                 let arc: Arc<dyn crate::llm::LlmClient> = Arc::from(c);
@@ -4897,7 +4912,7 @@ impl SessionProcessor {
                 }
                 cache.insert(
                     cache_key,
-                    CachedLlmClient::new(Arc::clone(&arc), &api_key, None),
+                    CachedLlmClient::new(Arc::clone(&arc), own_fingerprint, None),
                 );
                 Some((arc, model_id, timeout_secs))
             }
@@ -4996,10 +5011,13 @@ impl SessionProcessor {
 ///
 /// The cache is keyed by `provider/model`, so without these a client built
 /// with an old API key or base URL was reused for the rest of the process
-/// after the user changed either. Only hashes are kept, never the key itself.
+/// after the user changed either. The credential fingerprint comes from
+/// [`codemason_llm::providers::bedrock_credentials::client_credential_fingerprint`],
+/// which also covers the AWS credentials Bedrock resolves inside
+/// `create_client`. Only hashes are kept, never a secret.
 #[derive(Clone)]
 pub struct CachedLlmClient {
-    /// Hash of the API key the client was built with.
+    /// Fingerprint of the credentials the client was built with.
     key_hash: u64,
     /// Hash of the base URL the client was built with.
     base_url_hash: u64,
@@ -5012,38 +5030,44 @@ impl CachedLlmClient {
     ///
     /// # Arguments
     /// * `client` - the client `create_client` returned.
-    /// * `api_key` - the API key it was built with.
+    /// * `credential_fingerprint` - `client_credential_fingerprint` of the
+    ///   provider, API key and options it was built with.
     /// * `base_url` - the base URL it was built with, if any.
     #[must_use]
     pub fn new(
         client: Arc<dyn crate::llm::LlmClient>,
-        api_key: &str,
+        credential_fingerprint: u64,
         base_url: Option<&str>,
     ) -> Self {
         Self {
-            key_hash: credential_hash(api_key),
+            key_hash: credential_fingerprint,
             base_url_hash: credential_hash(&base_url),
             client,
         }
     }
 
-    /// The client, when it was built with exactly this API key and base URL.
+    /// The client, when it was built with exactly these credentials and base
+    /// URL.
     #[must_use]
     pub fn client_for(
         &self,
-        api_key: &str,
+        credential_fingerprint: u64,
         base_url: Option<&str>,
     ) -> Option<Arc<dyn crate::llm::LlmClient>> {
-        (self.client_for_key(api_key).is_some() && self.base_url_hash == credential_hash(&base_url))
-            .then(|| Arc::clone(&self.client))
+        (self.client_for_key(credential_fingerprint).is_some()
+            && self.base_url_hash == credential_hash(&base_url))
+        .then(|| Arc::clone(&self.client))
     }
 
-    /// The client, when it was built with this API key (any base URL). For a
-    /// caller that does not resolve the base URL itself, such as the security
-    /// analyzer borrowing the main turn's warm client.
+    /// The client, when it was built with these credentials (any base URL).
+    /// For a caller that does not resolve the base URL itself, such as the
+    /// security analyzer borrowing the main turn's warm client.
     #[must_use]
-    pub fn client_for_key(&self, api_key: &str) -> Option<Arc<dyn crate::llm::LlmClient>> {
-        (self.key_hash == credential_hash(api_key)).then(|| Arc::clone(&self.client))
+    pub fn client_for_key(
+        &self,
+        credential_fingerprint: u64,
+    ) -> Option<Arc<dyn crate::llm::LlmClient>> {
+        (self.key_hash == credential_fingerprint).then(|| Arc::clone(&self.client))
     }
 }
 
@@ -5724,10 +5748,12 @@ mod tool_phase {
                     // refused call still gets a `ToolResult` below, and a
                     // result whose `tool_use_id` has no matching tool use in
                     // the same request is rejected by the provider (400).
+                    // Its input is normalised to an object for the same
+                    // reason; the record below keeps the original value.
                     assistant_content_parts.push(ContentPart::ToolUse {
                         id: tc.id.clone(),
                         name: tc.name.clone(),
-                        input: input.clone(),
+                        input: crate::session::history::provider_tool_input(&input),
                     });
                     if let Err(refusal) = &resolved.tool {
                         // A refusal is answered here, before the tool task is

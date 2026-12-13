@@ -206,8 +206,28 @@ pub fn split_bash_command(command: &str) -> Vec<String> {
         current.clear();
     };
 
+    // True when the last character pushed was backslash-escaped, so a literal
+    // `\>` is not mistaken for the `>` of a `>&` redirection.
+    let mut prev_escaped = false;
+
     while let Some(c) = chars.next() {
+        let after_escape = std::mem::replace(&mut prev_escaped, false);
         match c {
+            // Bash escapes: outside quotes a backslash makes the next character
+            // literal; inside double quotes only `$`, backtick, `"`, `\` and
+            // newline are escapable; inside single quotes it is literal. Without
+            // this, `echo \'; rm x` opened a phantom quote and `rm` was never
+            // judged on its own.
+            '\\' if !in_single_quote => {
+                current.push(c);
+                if let Some(&next) = chars.peek()
+                    && (!in_double_quote || matches!(next, '$' | '`' | '"' | '\\' | '\n'))
+                {
+                    chars.next();
+                    current.push(next);
+                    prev_escaped = true;
+                }
+            }
             '\'' if !in_double_quote => {
                 in_single_quote = !in_single_quote;
                 current.push(c);
@@ -232,7 +252,7 @@ pub fn split_bash_command(command: &str) -> Vec<String> {
             }
             // The `&` of a redirection (`2>&1`, `<&3`, `&>`, `&>>`) is not a
             // separator; splitting it produced bogus sub-commands such as `1`.
-            '&' if matches!(current.chars().last(), Some('>' | '<'))
+            '&' if (!after_escape && matches!(current.chars().last(), Some('>' | '<')))
                 || chars.peek() == Some(&'>') =>
             {
                 current.push(c);

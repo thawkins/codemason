@@ -51,6 +51,64 @@ impl std::fmt::Debug for AwsCredentials {
     }
 }
 
+/// Provider id of Amazon Bedrock (FR-008), shared by
+/// `BedrockProvider::id` and [`client_credential_fingerprint`].
+pub const BEDROCK_PROVIDER_ID: &str = "bedrock";
+
+/// Fingerprint of the credentials a provider's `create_client` would build a
+/// client with, for deciding whether a cached client is still valid.
+///
+/// Callers that keep warm clients (the router's downstream cache and the
+/// session's `llm_client_cache`) re-resolve credentials on every call and
+/// reuse a client only while this value is unchanged. For most providers the
+/// API key is the credential. Bedrock ignores the API key: its
+/// `create_client` resolves AWS credentials itself from the environment and
+/// the selected profile, so for Bedrock the resolved access key, secret key,
+/// session token and region are folded in too. Without that, a rotated AWS
+/// secret or session token, or a changed profile, kept the client signing
+/// with the old credentials for the rest of the process.
+///
+/// Only a hash is returned, so no copy of a secret is kept. The hash is
+/// in-process only (`DefaultHasher`) and must never be logged or persisted.
+///
+/// # Arguments
+///
+/// * `provider_id` - the provider the client is built for.
+/// * `api_key` - the API key resolved for this call.
+/// * `options` - the options passed to `create_client` (Bedrock reads
+///   `profile` and `region` from them).
+///
+/// # Returns
+///
+/// A hash that changes whenever the credentials the client would be built
+/// with change.
+#[allow(clippy::implicit_hasher)] // the same plain std HashMap `create_client` receives
+#[must_use]
+pub fn client_credential_fingerprint(
+    provider_id: &str,
+    api_key: &str,
+    options: &HashMap<String, serde_json::Value>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    api_key.hash(&mut hasher);
+    if provider_id == BEDROCK_PROVIDER_ID {
+        match resolve_aws_credentials(options) {
+            Ok(creds) => {
+                creds.access_key.hash(&mut hasher);
+                creds.secret_key.hash(&mut hasher);
+                creds.session_token.hash(&mut hasher);
+                creds.region.hash(&mut hasher);
+            }
+            // No credentials: `create_client` fails the same way, so nothing
+            // is cached under this value. Hashing a marker keeps it distinct
+            // from every resolved set.
+            Err(_) => "no-aws-credentials".hash(&mut hasher),
+        }
+    }
+    hasher.finish()
+}
+
 /// Resolves AWS credentials using the standard provider chain.
 ///
 /// Precedence:

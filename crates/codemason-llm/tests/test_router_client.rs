@@ -4,6 +4,10 @@
 //! correct tier (bucket), resolves the primary model for that tier, and
 //! delegates the request to a downstream provider's client.
 
+// The Rust 2024 `std::env::set_var` migration: the Bedrock credential-rotation
+// test sets `AWS_*` variables while holding `crate::global_env_lock()`.
+#![allow(unsafe_code)]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -906,5 +910,111 @@ async fn test_router_rebuilds_downstream_client_after_key_rotation() {
         *keys.lock().unwrap(),
         vec!["old-key".to_string(), "new-key".to_string()],
         "the client is reused for an unchanged key and rebuilt after rotation"
+    );
+}
+
+/// Bedrock resolves AWS credentials inside `create_client` and ignores the
+/// API key and base URL, so a router cache keyed on those two kept reusing a
+/// downstream client signed with a rotated AWS secret. A changed secret must
+/// make the router build a fresh downstream client.
+// The env lock is held across both awaited calls on purpose: the credentials
+// each call resolves must not change under it.
+#[allow(clippy::await_holding_lock)]
+#[tokio::test]
+async fn test_router_rotated_aws_secret_rebuilds_bedrock_downstream_client() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingBedrock {
+        create_count: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for CountingBedrock {
+        fn id(&self) -> &'static str {
+            "bedrock"
+        }
+        fn name(&self) -> &'static str {
+            "Counting Bedrock"
+        }
+        fn default_models(&self) -> Vec<ModelInfo> {
+            vec![]
+        }
+        fn as_any_static(&self) -> &dyn std::any::Any {
+            self
+        }
+        async fn create_client(
+            &self,
+            _api_key: &str,
+            _base_url: Option<&str>,
+            _options: &HashMap<String, Value>,
+        ) -> Result<Box<dyn LlmClient>> {
+            self.create_count.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(MockLlmClient::with_scenario(
+                MockScenario::SimpleTextReply,
+            )))
+        }
+    }
+
+    let _env = crate::global_env_lock();
+    const VARS: &[&str] = &[
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_REGION",
+        "AWS_BEDROCK_REGION",
+        "AWS_PROFILE",
+        "AWS_SHARED_CREDENTIALS_FILE",
+    ];
+    let saved: Vec<(&str, Option<String>)> =
+        VARS.iter().map(|v| (*v, std::env::var(v).ok())).collect();
+    for var in VARS {
+        // SAFETY: the binary-wide env lock is held for the whole test.
+        unsafe { std::env::remove_var(var) };
+    }
+
+    let create_count = Arc::new(AtomicUsize::new(0));
+    let mut registry = ProviderRegistry::new();
+    registry.register(Box::new(CountingBedrock {
+        create_count: Arc::clone(&create_count),
+    }));
+    let mut config = RouterConfig::default();
+    for tier in [Tier::Simple, Tier::Medium, Tier::Complex, Tier::Reasoning] {
+        config.tiers.insert(
+            tier.to_string(),
+            TierConfig {
+                models: vec![TierEntry {
+                    provider_id: "bedrock".to_string(),
+                    model: "nova-lite".to_string(),
+                }],
+                timeout_ms: None,
+            },
+        );
+    }
+    let client = RouterClient::new(config, Some(Arc::new(registry)), None);
+
+    for secret in ["first-secret", "second-secret"] {
+        // SAFETY: the binary-wide env lock is held for the whole test.
+        unsafe {
+            std::env::set_var("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE");
+            std::env::set_var("AWS_SECRET_ACCESS_KEY", secret);
+        }
+        let stream = client
+            .chat(request_with_prompt("hi"))
+            .await
+            .expect("router call succeeds");
+        collect_events(stream).await;
+    }
+    for (var, value) in saved {
+        // SAFETY: the binary-wide env lock is still held.
+        match value {
+            Some(v) => unsafe { std::env::set_var(var, v) },
+            None => unsafe { std::env::remove_var(var) },
+        }
+    }
+
+    assert_eq!(
+        create_count.load(Ordering::SeqCst),
+        2,
+        "a rotated AWS secret must rebuild the Bedrock downstream client"
     );
 }

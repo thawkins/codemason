@@ -925,7 +925,7 @@ fn parts_to_chat_content_sync(parts: &[MessagePart]) -> ChatContent {
                 content_parts.push(ContentPart::ToolUse {
                     id: call_id.clone(),
                     name: tool.clone(),
-                    input: state.input.clone(),
+                    input: provider_tool_input(&state.input),
                 });
             }
             MessagePart::Reasoning { text, signature } => {
@@ -953,6 +953,32 @@ fn parts_to_chat_content_sync(parts: &[MessagePart]) -> ChatContent {
     ChatContent::Parts(content_parts)
 }
 
+/// The `input` a provider-facing [`ContentPart::ToolUse`] carries for a call
+/// whose recorded arguments are `input`.
+///
+/// A refused call keeps whatever its arguments decoded to (`null` when they
+/// would not decode, or an array / scalar the schema check refused) so the TUI
+/// can show what the model sent. Anthropic requires `tool_use.input` to be an
+/// object and rejects anything else with a 400, which would fail the very
+/// request that carries the refusal back to the model. So every site that
+/// builds a provider-facing tool use maps a non-object to `{}`; the record
+/// itself is left untouched.
+///
+/// # Arguments
+///
+/// * `input` - the call's recorded arguments.
+///
+/// # Returns
+///
+/// `input` unchanged when it is an object, otherwise an empty object.
+pub(crate) fn provider_tool_input(input: &Value) -> Value {
+    if input.is_object() {
+        input.clone()
+    } else {
+        Value::Object(serde_json::Map::new())
+    }
+}
+
 pub(crate) async fn parts_to_chat_content(parts: &[MessagePart]) -> ChatContent {
     let mut content_parts: Vec<ContentPart> = Vec::new();
 
@@ -974,7 +1000,7 @@ pub(crate) async fn parts_to_chat_content(parts: &[MessagePart]) -> ChatContent 
                 content_parts.push(ContentPart::ToolUse {
                     id: call_id.clone(),
                     name: tool.clone(),
-                    input: state.input.clone(),
+                    input: provider_tool_input(&state.input),
                 });
             }
             MessagePart::Reasoning { text, signature } => {

@@ -181,16 +181,27 @@ async fn commit_all_rollback_restores_files_sharing_a_stem() {
     assert_eq!(std::fs::read_to_string(&toml).unwrap(), "toml-original\n");
 }
 
+/// Make `dir` read-only (`0o555`) or writable again (`0o755`).
+#[cfg(unix)]
+fn set_readonly(dir: &std::path::Path, readonly: bool) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = if readonly { 0o555 } else { 0o755 };
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("set permissions");
+}
+
 /// A backup that cannot be written is a per-file error like any other: the
 /// batch reports it and rolls back the files already written, instead of
 /// returning `Err` and leaving those files half-applied.
+#[cfg(unix)]
 #[tokio::test]
 async fn commit_all_rolls_back_when_a_backup_write_fails() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let a = write(dir.path(), "a.txt", "a-original\n");
-    let b = write(dir.path(), "b.txt", "b-original\n");
-    // A directory at b's backup path makes the backup write fail.
-    std::fs::create_dir_all(dir.path().join("b.txt.codemason_backup")).expect("block backup");
+    let b = write(dir.path(), "locked/b.txt", "b-original\n");
+    // Backup names are unique, so a blocker file cannot be planted at b's
+    // backup path; a read-only parent directory makes the backup create fail.
+    let locked = dir.path().join("locked");
+    set_readonly(&locked, true);
 
     let mut staging = EditStaging::new(false);
     staging
@@ -206,6 +217,7 @@ async fn commit_all_rolls_back_when_a_backup_write_fails() {
         .commit_all(1)
         .await
         .expect("backup failure must be reported per file, not as Err");
+    set_readonly(&locked, false);
     assert_eq!(result.errors.len(), 1, "one error for b");
     assert_eq!(result.errors[0].0, b);
     assert!(result.applied.is_empty(), "rollback clears applied");
@@ -260,6 +272,70 @@ async fn commit_all_rollback_ignores_stale_backup() {
         !gone.exists(),
         "rollback restored a stale backup: {:?}",
         std::fs::read_to_string(&gone).ok()
+    );
+}
+
+/// Every `*.codemason_backup*` file directly under `dir`.
+fn backup_files(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .expect("read_dir")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".codemason_backup"))
+        .collect()
+}
+
+/// Editing `a.txt` must not overwrite or delete a user's own
+/// `a.txt.codemason_backup`, and staging both paths in one batch must apply
+/// both edits: the backup for `a.txt` used to be written over the second
+/// target (making its checksum check fail) and rollback then renamed it away.
+#[tokio::test]
+async fn commit_all_backup_does_not_clobber_a_staged_backup_named_file() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let a = write(dir.path(), "a.txt", "a-original\n");
+    let user_backup = write(dir.path(), "a.txt.codemason_backup", "user-data\n");
+
+    let result = apply_batch_edits(
+        vec![
+            (a.clone(), "a-new\n".to_string()),
+            (user_backup.clone(), "user-new\n".to_string()),
+        ],
+        1,
+        false,
+    )
+    .await
+    .expect("apply_batch_edits");
+    assert!(
+        result.conflicts.is_empty(),
+        "conflicts: {:?}",
+        result.conflicts
+    );
+    assert_eq!(result.applied.len(), 2, "both edits applied");
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "a-new\n");
+    assert_eq!(std::fs::read_to_string(&user_backup).unwrap(), "user-new\n");
+}
+
+/// A successful commit removes only the backups it created: a pre-existing,
+/// unstaged `a.txt.codemason_backup` belongs to the user and must survive.
+#[tokio::test]
+async fn commit_all_success_keeps_an_unrelated_backup_named_file() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let a = write(dir.path(), "a.txt", "a-original\n");
+    let user_backup = write(dir.path(), "a.txt.codemason_backup", "user-data\n");
+
+    let result = apply_batch_edits(vec![(a.clone(), "a-new\n".to_string())], 1, false)
+        .await
+        .expect("apply_batch_edits");
+    assert_eq!(result.applied, vec![a.clone()]);
+    assert_eq!(
+        std::fs::read_to_string(&user_backup).ok().as_deref(),
+        Some("user-data\n"),
+        "user's file was overwritten or deleted"
+    );
+    assert_eq!(
+        backup_files(dir.path()),
+        vec!["a.txt.codemason_backup".to_string()],
+        "only the user's file remains; no commit backup leaked"
     );
 }
 

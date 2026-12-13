@@ -286,13 +286,21 @@ impl SessionProcessor {
             // `create_client` is amortised over the whole session instead of
             // being re-created on every turn.
             let cache_key = format!("{}/{}", model_ref.provider_id, model_ref.model_id);
-            // The entry is reused only when it was built with the key and base
-            // URL resolved for this turn; otherwise it is rebuilt and replaced.
+            // The entry is reused only when it was built with the credentials
+            // and base URL resolved for this turn; otherwise it is rebuilt and
+            // replaced. The fingerprint covers the AWS credentials Bedrock
+            // resolves inside `create_client`, which ignore `api_key`.
+            let credential_fingerprint =
+                codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                    &model_ref.provider_id,
+                    &api_key,
+                    &options,
+                );
             let cached = self
                 .llm_client_cache
                 .read()
                 .get(&cache_key)
-                .and_then(|entry| entry.client_for(&api_key, base_url.as_deref()));
+                .and_then(|entry| entry.client_for(credential_fingerprint, base_url.as_deref()));
             if let Some(cached) = cached {
                 cached
             } else {
@@ -322,7 +330,7 @@ impl SessionProcessor {
                                 cache_key,
                                 crate::session::processor::CachedLlmClient::new(
                                     Arc::clone(&arc),
-                                    &api_key,
+                                    credential_fingerprint,
                                     base_url.as_deref(),
                                 ),
                             );

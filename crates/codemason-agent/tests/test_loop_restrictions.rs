@@ -293,6 +293,69 @@ fn test_deny_reason_bash_write_to_bare_read_only_filename() {
     );
 }
 
+/// A source path keeps its scope check when a redirection is glued to it
+/// (`key>/dev/null`) or when a quoted / escaped filename contains a
+/// redirection character (`'outside/a>b'`).
+#[test]
+fn test_deny_reason_bash_scope_keeps_paths_beside_redirections() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    for command in [
+        "cat secrets/key>/dev/null",
+        "cat secrets/key 2>/dev/null",
+        "cat 'outside/a>b'",
+        "cat \"outside/a<b\"",
+        "cat outside/a\\>b",
+        "cat < outside/in.txt",
+        "cat src/a.rs >>outside/log",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(
+            reason.contains("scope violation"),
+            "{command}: reason: {reason}"
+        );
+    }
+    for command in ["cat src/a.rs>/dev/null", "cat 'src/a>b' 2>&1 | head"] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "in-scope command must be allowed: {command}"
+        );
+    }
+}
+
+/// A write command's operands stay protected when a redirection is glued to
+/// them, when they are quoted with redirection characters, and when they
+/// start with `-` after the `--` option terminator.
+#[test]
+fn test_deny_reason_bash_read_only_keeps_operands_beside_redirections() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string(), "*.txt".to_string()];
+    for command in [
+        "rm tests/a.rs>/dev/null",
+        "rm 'tests/a<b'",
+        "rm tests/a\\>b",
+        "rm -f -- -notes.txt",
+        "echo x >| tests/a.rs",
+        "echo x &>>tests/a.rs",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+    // Reading from a read-only file via `<` is not a write.
+    assert_eq!(
+        spec.deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "wc -l < tests/a.rs > out.log"})
+        ),
+        None
+    );
+}
+
 // --- Integration: the permission layer denies and observes ------------------
 
 /// The mock returns one of these per `chat` call, in order; the last entry

@@ -229,7 +229,9 @@ pub(crate) fn messages_to_chat_messages(messages: &[Message]) -> Vec<LlmChatMess
                     parts.push(ContentPart::ToolUse {
                         id: call_id.clone(),
                         name: tool.clone(),
-                        input: state.input.clone(),
+                        // Providers require an object; a refused, undecodable call
+                        // records `null`.
+                        input: crate::session::history::provider_tool_input(&state.input),
                     });
                     let result_text = state
                         .output

@@ -136,3 +136,60 @@ fn test_split_keeps_ampersand_in_redirections() {
         vec!["ls".to_string(), "rm -rf docs/".to_string()]
     );
 }
+
+#[test]
+fn test_split_honours_backslash_escapes() {
+    // `\>` is a literal argument, so the following `&` backgrounds `echo` and
+    // `rm -rf x` is a second command. Treating the escaped `>` as a
+    // redirection kept both together and hid `rm` from the permission check.
+    assert_eq!(
+        split_bash_command("echo \\>&rm -rf x"),
+        vec!["echo \\>".to_string(), "rm -rf x".to_string()]
+    );
+    // An escaped quote opens no quoted region, so the separator after it is
+    // live and the next command must be judged on its own.
+    assert_eq!(
+        split_bash_command("echo \\'; rm -rf x"),
+        vec!["echo \\'".to_string(), "rm -rf x".to_string()]
+    );
+    assert_eq!(
+        split_bash_command("echo \\\"; rm -rf x"),
+        vec!["echo \\\"".to_string(), "rm -rf x".to_string()]
+    );
+    // An escaped separator is a literal argument, not a split point.
+    assert_eq!(
+        split_bash_command(r"echo a\;b \& c\|d"),
+        vec![r"echo a\;b \& c\|d".to_string()]
+    );
+    // An escaped `$(` opens no substitution, so the `;` after it still splits.
+    assert_eq!(
+        split_bash_command("echo \\$(; rm -rf x"),
+        vec!["echo \\$(".to_string(), "rm -rf x".to_string()]
+    );
+    // An escaped backslash does not escape what follows it.
+    assert_eq!(
+        split_bash_command(r"echo \\; rm -rf x"),
+        vec!["echo \\\\".to_string(), "rm -rf x".to_string()]
+    );
+}
+
+#[test]
+fn test_split_backslash_inside_quotes() {
+    // Inside double quotes `\"` does not close the string, so the `;` that
+    // follows is still quoted.
+    assert_eq!(
+        split_bash_command("echo \"a\\\";b\" && ls"),
+        vec!["echo \"a\\\";b\"".to_string(), "ls".to_string()]
+    );
+    // Inside single quotes a backslash is literal: `'\'` is a complete
+    // string, so the `;` after it splits.
+    assert_eq!(
+        split_bash_command("echo '\\'; rm -rf x"),
+        vec!["echo '\\'".to_string(), "rm -rf x".to_string()]
+    );
+    // Inside double quotes `\'` keeps its backslash and the `'` opens nothing.
+    assert_eq!(
+        split_bash_command("echo \"\\'\"; rm -rf x"),
+        vec!["echo \"\\'\"".to_string(), "rm -rf x".to_string()]
+    );
+}

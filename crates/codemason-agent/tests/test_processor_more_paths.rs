@@ -2083,6 +2083,17 @@ async fn test_refused_call_tool_result_has_matching_tool_use() -> Result<()> {
             "tool_result {id} has no matching tool_use in the same request"
         );
     }
+    // The refused `[1, 2]` arguments are not an object; Anthropic rejects a
+    // non-object `tool_use.input` with a 400, so the provider-facing block
+    // must carry an object even though the record keeps the original value.
+    for p in &parts {
+        if let ContentPart::ToolUse { id, input, .. } = p {
+            assert!(
+                input.is_object(),
+                "tool_use {id} input must be an object, got {input}"
+            );
+        }
+    }
     Ok(())
 }
 

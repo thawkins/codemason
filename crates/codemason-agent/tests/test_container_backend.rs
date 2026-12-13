@@ -871,6 +871,66 @@ async fn container_provision_failure_is_sticky_per_session_only() {
     assert_eq!(calls.lines().count(), 2, "one failed and one fresh `run`");
 }
 
+/// A session's provisioning failure stays sticky for that session even after
+/// another session retries: a second session failing must not replace the
+/// first session's error, and a second session succeeding must not turn the
+/// first session's next dispatch into a success.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_provision_failure_survives_another_sessions_retry() {
+    let dir = scratch_dir("container-sticky-retry");
+    let marker = dir.join("fail-run");
+    // `run` fails with the marker's text while the marker exists.
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) exit 1 ;;\n  rm) exit 0 ;;\n  run) \
+             if [ -e '{marker}' ]; then cat '{marker}' >&2; exit 1; fi; echo cid; exit 0 ;;\n  \
+             exec) echo hi; exit 0 ;;",
+            marker = marker.display()
+        ),
+    );
+
+    let a = ctx();
+    let mut b = ctx();
+    b.session_id = "container-test-b".to_string();
+    let mut c = ctx();
+    c.session_id = "container-test-c".to_string();
+    let backend = ContainerBackend::from_descriptor(
+        &descriptor("podman", Some("example/image:latest")),
+        &a.working_dir,
+    )
+    .with_runtime_path(runtime);
+    let (bash, runs) = NamedTool::new("Bash");
+    let err_text = |r: anyhow::Result<ToolOutput>| match r {
+        Ok(out) => panic!("expected a provisioning error, got {out:?}"),
+        Err(e) => e.to_string(),
+    };
+
+    std::fs::write(&marker, "failure-of-a").expect("marker a");
+    let a_err = err_text(dispatch_bash(&backend, &bash, &a).await);
+    assert!(a_err.contains("failure-of-a"), "a's own failure: {a_err}");
+
+    std::fs::write(&marker, "failure-of-b").expect("marker b");
+    let b_err = err_text(dispatch_bash(&backend, &bash, &b).await);
+    assert!(b_err.contains("failure-of-b"), "b's own failure: {b_err}");
+    let a_again = err_text(dispatch_bash(&backend, &bash, &a).await);
+    assert!(
+        a_again.contains("failure-of-a"),
+        "a must replay its own failure, not b's: {a_again}"
+    );
+
+    std::fs::remove_file(&marker).expect("clear marker");
+    let c_ok = dispatch_bash(&backend, &bash, &c).await;
+    assert!(c_ok.is_ok(), "a new session provisions: {c_ok:?}");
+    let a_after = dispatch_bash(&backend, &bash, &a).await;
+    assert!(
+        a_after.is_err_and(|e| e.to_string().contains("failure-of-a")),
+        "a must still replay its failure after another session succeeds"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "no host execution");
+}
+
 /// A `Bash` timeout must kill the command *inside* the sandbox, not only the
 /// host-side `exec` client (killing the client leaves the in-container process
 /// running for the rest of the sandbox's life), and must report a timed-out

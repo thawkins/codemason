@@ -412,13 +412,20 @@ impl RouterClient {
         // connection pool (TLS, keep-alive) is amortised across loop steps
         // instead of being torn down and rebuilt on every delegated call.
         let cache_key = format!("{}:{}", entry.provider_id, entry.model);
-        // The key and base URL are re-resolved on every call (the user may
-        // rotate a key mid-session), so a cached client is only valid while
-        // both are unchanged. A hash avoids keeping another copy of the key.
+        // The credentials and base URL are re-resolved on every call (the
+        // user may rotate a key mid-session), so a cached client is only
+        // valid while both are unchanged. The credential part covers the AWS
+        // credentials Bedrock resolves inside `create_client`. A hash avoids
+        // keeping another copy of any secret.
         let credential_fingerprint = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            api_key.hash(&mut hasher);
+            super::bedrock_credentials::client_credential_fingerprint(
+                &entry.provider_id,
+                &api_key,
+                &options,
+            )
+            .hash(&mut hasher);
             base_url.hash(&mut hasher);
             hasher.finish()
         };

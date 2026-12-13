@@ -723,6 +723,87 @@ async fn history_tool_result_marker_and_error_fallbacks() {
     );
 }
 
+/// A refused call whose arguments would not decode is recorded with
+/// `input: null` (or another non-object, e.g. `[1, 2]`). The record keeps that
+/// value for diagnostics, but the provider-facing `tool_use` must carry an
+/// object: Anthropic rejects a non-object `input` with a 400. Both the sync
+/// path and the async (image) rebuild path are checked.
+#[tokio::test]
+async fn history_tool_use_input_is_always_an_object() {
+    let refused = |call_id: &str, input: serde_json::Value| {
+        Message::new(
+            "s1",
+            Role::Assistant,
+            vec![MessagePart::ToolCall {
+                tool: "tool_info".to_string(),
+                call_id: call_id.to_string(),
+                state: Box::new(ToolCallState {
+                    status: ToolCallStatus::Error,
+                    input,
+                    output: None,
+                    error: Some("arguments did not decode".to_string()),
+                    duration_ms: None,
+                }),
+            }],
+        )
+    };
+    let history = vec![
+        refused("null", serde_json::Value::Null),
+        refused("array", json!([1, 2])),
+        refused("string", json!("raw")),
+        refused("object", json!({ "keep": 1 })),
+    ];
+    // An image part (unreadable path, so it is dropped) forces the async path.
+    let image = Message::new(
+        "s1",
+        Role::User,
+        vec![MessagePart::Image(Box::new(
+            codemason_types::message::ImageData {
+                mime_type: "image/png".into(),
+                path: PathBuf::from("/nonexistent/codemason-test.png"),
+            },
+        ))],
+    );
+    let mut with_image = vec![image];
+    with_image.extend(history.iter().cloned());
+
+    for chat in [
+        history_to_chat_messages(&history).await,
+        history_to_chat_messages(&with_image).await,
+    ] {
+        let inputs: Vec<(String, serde_json::Value)> = chat
+            .iter()
+            .filter_map(|m| match &m.content {
+                codemason_types::llm::ChatContent::Parts(parts) => Some(parts),
+                codemason_types::llm::ChatContent::Text(_) => None,
+            })
+            .flatten()
+            .filter_map(|p| match p {
+                codemason_types::llm::ContentPart::ToolUse { id, input, .. } => {
+                    Some((id.clone(), input.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inputs.len(), 4, "every tool use is forwarded: {inputs:?}");
+        for (id, input) in &inputs {
+            assert!(
+                input.is_object(),
+                "tool_use {id} input must be an object: {input}"
+            );
+        }
+        assert!(
+            inputs.contains(&("object".to_string(), json!({ "keep": 1 }))),
+            "an object input is forwarded unchanged: {inputs:?}"
+        );
+    }
+    // The stored record keeps the original value for diagnostics.
+    assert!(matches!(
+        &history[0].parts[0],
+        MessagePart::ToolCall { state, .. } if state.input.is_null()
+    ));
+}
+
 #[tokio::test]
 async fn history_sync_path_and_compaction_role() {
     let user = Message::new(

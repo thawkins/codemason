@@ -535,6 +535,59 @@ pub async fn import_session_archive(
         })?;
     }
 
+    // Parse trigger rules and every cron job before the first persistent
+    // write, so a malformed sidecar fails the import with nothing stored.
+    let mut triggers: Vec<TriggerRule> = Vec::new();
+    if config.import_triggers {
+        let triggers_path = temp_dir.path().join("triggers.json");
+        if triggers_path.exists() {
+            let triggers_content =
+                fs::read_to_string(&triggers_path).context("Failed to read triggers.json")?;
+            triggers =
+                serde_json::from_str(&triggers_content).context("Failed to parse triggers.json")?;
+        }
+    }
+
+    // A bad schedule
+    // found mid-import used to leave the session, its messages and the jobs
+    // before it (enabled, so they fired) in storage while returning `Err`, and
+    // a retry duplicated them with no `ImportResult` to clean up from.
+    let mut cron_events: Vec<(String, CronEvent)> = Vec::new();
+    if config.activate_cron {
+        let cron_path = temp_dir.path().join("cron_jobs.json");
+        if cron_path.exists() {
+            let cron_content =
+                fs::read_to_string(&cron_path).context("Failed to read cron_jobs.json")?;
+            let cron_exports: Vec<CronEventExport> =
+                serde_json::from_str(&cron_content).context("Failed to parse cron_jobs.json")?;
+
+            for cron_export in cron_exports {
+                // Re-parse the original expression, as every creation path
+                // does, so a one-shot stays one-shot and a `from <ts>` job
+                // keeps its start, with next_due computed from it.
+                let parsed =
+                    parse_schedule(&cron_export.schedule_raw, Utc::now()).with_context(|| {
+                        format!(
+                            "Invalid schedule {:?} for cron job {}",
+                            cron_export.schedule_raw, cron_export.id
+                        )
+                    })?;
+                let mut cron_event = CronEvent::new(
+                    uuid::Uuid::new_v4().to_string(),
+                    cron_export.agent_type,
+                    cron_export.prompt,
+                    parsed.schedule,
+                    cron_export.schedule_raw,
+                    parsed.next_due,
+                );
+                cron_event.enabled = cron_export.enabled;
+                cron_event.stateful = cron_export.stateful;
+                cron_event.reset_session = cron_export.reset_session;
+                cron_events.push((cron_export.id, cron_event));
+            }
+        }
+    }
+
     // Generate a new session ID and create it
     let session_id = uuid::Uuid::new_v4().to_string();
     storage.create_session(&session_id, &session_dir.to_string_lossy())?;
@@ -560,69 +613,27 @@ pub async fn import_session_archive(
         imported_count += 1;
     }
 
-    // Import trigger rules if present and enabled
+    // Import the trigger rules parsed above.
     let mut triggers_imported = 0;
-    if config.import_triggers {
-        let triggers_path = temp_dir.path().join("triggers.json");
-        if triggers_path.exists() {
-            let triggers_content =
-                fs::read_to_string(&triggers_path).context("Failed to read triggers.json")?;
-            let triggers: Vec<TriggerRule> =
-                serde_json::from_str(&triggers_content).context("Failed to parse triggers.json")?;
-
-            if let Some(engine) = trigger_engine {
-                for trigger in triggers {
-                    // add_rule unconditionally consumes the rule and reports
-                    // the assigned id, so every presented rule counts.
-                    // INTENTIONAL: trigger runtime is optional; its absence is not fatal
-                    let _ = engine.runtime().add_rule(trigger);
-                    triggers_imported += 1;
-                }
-            }
+    if let Some(engine) = trigger_engine {
+        for trigger in triggers {
+            // add_rule unconditionally consumes the rule and reports
+            // the assigned id, so every presented rule counts.
+            // INTENTIONAL: trigger runtime is optional; its absence is not fatal
+            let _ = engine.runtime().add_rule(trigger);
+            triggers_imported += 1;
         }
     }
 
-    // Import cron jobs if present and enabled
+    // Import the cron jobs validated above.
     let mut cron_jobs_imported = 0;
     // Exported event id -> id the job was imported under, so restored loop
     // state is written where the imported job will read it.
     let mut imported_cron_ids: HashMap<String, String> = HashMap::new();
-    if config.activate_cron {
-        let cron_path = temp_dir.path().join("cron_jobs.json");
-        if cron_path.exists() {
-            let cron_content =
-                fs::read_to_string(&cron_path).context("Failed to read cron_jobs.json")?;
-            let cron_exports: Vec<CronEventExport> =
-                serde_json::from_str(&cron_content).context("Failed to parse cron_jobs.json")?;
-
-            for cron_export in cron_exports {
-                // Re-parse the original expression, as every creation path
-                // does, so a one-shot stays one-shot and a `from <ts>` job
-                // keeps its start, with next_due computed from it.
-                let parsed =
-                    parse_schedule(&cron_export.schedule_raw, Utc::now()).with_context(|| {
-                        format!(
-                            "Invalid schedule {:?} for cron job {}",
-                            cron_export.schedule_raw, cron_export.id
-                        )
-                    })?;
-                let new_id = uuid::Uuid::new_v4().to_string();
-                let mut cron_event = CronEvent::new(
-                    new_id.clone(),
-                    cron_export.agent_type,
-                    cron_export.prompt,
-                    parsed.schedule,
-                    cron_export.schedule_raw,
-                    parsed.next_due,
-                );
-                cron_event.enabled = cron_export.enabled;
-                cron_event.stateful = cron_export.stateful;
-                cron_event.reset_session = cron_export.reset_session;
-                storage.insert_cron_event(&cron_event)?;
-                imported_cron_ids.insert(cron_export.id, new_id);
-                cron_jobs_imported += 1;
-            }
-        }
+    for (old_id, cron_event) in cron_events {
+        storage.insert_cron_event(&cron_event)?;
+        imported_cron_ids.insert(old_id, cron_event.id);
+        cron_jobs_imported += 1;
     }
 
     // Restore loop state files if enabled
