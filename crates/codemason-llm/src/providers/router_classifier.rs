@@ -890,11 +890,6 @@ impl PromptClassifier {
         }
     }
 
-    /// Dimension 15: Image attachment - public convenience wrapper.
-    pub fn score_image_attachment_pub(attachments: &AttachmentInfo) -> f64 {
-        Self::score_image_attachment(attachments)
-    }
-
     /// Compute the maximum nesting depth of parentheses in `text`.
     fn max_paren_depth(text: &str) -> usize {
         let mut depth = 0usize;

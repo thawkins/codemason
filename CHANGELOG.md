@@ -63,9 +63,29 @@
 - Config: a `telemetry` block, `experimental.open_telemetry` and
   `agent_perf.profiling` are no longer read; an older config that still has
   them loads unchanged.
+- Removed dead code found by the scan in `docs/plans/DEADCODE.md`: 26 `pub`
+  items with no caller in the workspace (and the then-empty
+  `codemason-app-core::input_prompt` module), the superseded
+  `refusal_outcome` module, `finalize_assistant_message` and the agent-loop
+  fields only it read, unused masterfetch constants, and 13
+  `#[allow(dead_code)]` attributes that no longer suppressed anything. No
+  behaviour change.
 
 ### Fixed
 
+- Fixed: a `git` clone that `plugin add` killed (over the size cap or past
+  the timeout) left the processes git had started, such as a hook or a remote
+  helper, running with git's inherited handles. git now runs in its own process
+  group and the kill ends its whole tree (`taskkill /T` on Windows), which also
+  clears the nextest leak report for
+  `add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run` on Windows.
+- Chapter partitioning clamps to 12 chapters, but its fallback had only 8
+  dimensions, so a short topic could get at most 8; it now has 12.
+- Research gap-fill now keeps to the run's limits. It ignored
+  `--max-search-calls`, and it fetched every hit of every gap query before
+  keeping at most its budget. It also left its excluded pages out of the
+  run's excluded count. The main, iterative, chapter and gap-fill passes now
+  draw from one run-wide search budget.
 - Fixed: the empty Auto-fix panel offered `/autofix on`, which fails in a
   session with no bound request - the usual case for an empty panel. It now
   offers `/autofix bind`, or `/autofix on` for a bound session whose Auto-fix
@@ -268,6 +288,12 @@
 
 ### Added
 
+- `--chapter-count N` for `--tier dissertation` research runs (FR-013), on
+  `/research create`, `cdmn research create`, the create dialog and
+  `POST /research`. The dissertation tier's `chapter_partition` step now runs
+  instead of being skipped as a stub: it splits the topic into N chapters
+  (default 5, max 12) and searches each chapter's queries after the main
+  gather. Before this the partitioner existed but was never compiled.
 - Added: the research plan's Phase 7 checks each success measure with a test
   or a recorded measurement. A standard run is 63% faster than before Phase 1
   but makes 10% more LLM calls; follow-ups R-58 and R-59 are in

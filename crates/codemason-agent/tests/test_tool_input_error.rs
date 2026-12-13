@@ -304,7 +304,6 @@ fn both_gates_build_their_refusal_with_the_shared_constructor() {
         "crates/codemason-agent/src/session/processor.rs",
         "crates/codemason-agent/src/session/dispatch.rs",
         "crates/codemason-agent/src/session/tool_input_error.rs",
-        "crates/codemason-agent/src/session/refusal_outcome.rs",
     ] {
         let path = root.join(relative);
         source.push_str(

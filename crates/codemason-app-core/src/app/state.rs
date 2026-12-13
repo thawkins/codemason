@@ -1446,13 +1446,6 @@ pub const ROW_ACTION_TOGGLE_HINT: &str = "Left/Right toggle the selection";
 /// keeps meaning exactly one thing: the option the cursor is on.
 pub const ROW_ACTION_WORKTREE_HINT: &str = "W toggles the session's worktree and branch";
 
-/// The second footer line: which option performs, which cancels, and how to
-/// leave without acting (spec `teamssetup` FR-028, FR-032).
-///
-/// The outcome line is built per action from [`RowAction::confirm_label`], so
-/// it names the same verb its button does rather than a generic `Yes`.
-pub const ROW_ACTION_CANCEL_HINT: &str = "Esc cancels";
-
 /// The row-action dialog's outcome hint for `action`: the verb's own label,
 /// then what Enter and Esc do.
 ///

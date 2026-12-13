@@ -989,57 +989,66 @@ async fn container_bash_timeout_kills_the_in_sandbox_command() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn container_bash_timeout_is_reported_as_a_timeout_under_load() {
-    // The sandbox script used to infer "the watchdog fired" from whether it
-    // could still kill the watchdog. A watchdog that has just killed the
-    // command is itself still alive for a moment, so on a busy machine the
-    // command's exit and that kill raced and a timeout came back as a plain
-    // exit 137. Many timeouts at once make that window likely.
-    const RUNS: usize = 24;
-    let dir = scratch_dir("container-bash-timeout-load");
+/// The watchdog's own exit can trail the kill it sends: the outer `wait` sees
+/// the command die while the watchdog shell is still alive. That ordering must
+/// still report a timeout, not the killed command's exit status 137. A
+/// `setsid` shim keeps the watchdog alive for a second after its kill, so the
+/// late ordering happens on every run instead of only on a loaded CI host.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_bash_timeout_reported_when_the_watchdog_exits_late() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = scratch_dir("container-bash-timeout-late-watchdog");
+    let real_setsid = ["/usr/bin/setsid", "/bin/setsid"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .expect("setsid is installed");
+    let shims = dir.join("shims");
+    std::fs::create_dir_all(&shims).expect("shim dir");
+    let shim = shims.join("setsid");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = sh ] && [ \"$2\" = -c ]; then\n\
+             \x20 case \"$3\" in *'kill -KILL'*) exec {real_setsid} sh -c \"$3; sleep 1\" ;; esac\n\
+             fi\n\
+             exec {real_setsid} \"$@\"\n"
+        ),
+    )
+    .expect("write setsid shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod shim");
     let runtime = scripted_runtime(
         &dir,
-        "  container) echo true; exit 0 ;;\n  exec) shift 2; exec \"$@\" ;;",
+        &format!(
+            "  container) echo true; exit 0 ;;\n  exec) shift 2; PATH='{}':\"$PATH\" exec \"$@\" ;;",
+            shims.display()
+        ),
     );
     let workspace = dir.join("ws");
     std::fs::create_dir_all(&workspace).expect("workspace");
-    let ctx = Arc::new(ctx());
+
+    let ctx = ctx();
     let mut desc = descriptor("podman", Some("example/image:latest"));
     desc.workspace = Some(workspace.display().to_string());
-    let backend = Arc::new(
-        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime),
-    );
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
 
-    let runs = (0..RUNS).map(|_| {
-        let backend = Arc::clone(&backend);
-        let ctx = Arc::clone(&ctx);
-        tokio::spawn(async move {
-            let (bash, _) = NamedTool::new("Bash");
-            ExecutionBackend::execute_tool(
-                backend.as_ref(),
-                BackendToolCall {
-                    tool: &bash,
-                    input: json!({ "command": "exec sleep 300", "timeout": 1 }),
-                    ctx: &ctx,
-                },
-            )
-            .await
-            .map(|output| output.content)
-            .map_err(|e| format!("{e:#}"))
-        })
-    });
-    let mut plain_exits = Vec::new();
-    for run in runs {
-        match run.await.expect("join") {
-            Err(error) if error.contains("timed out after 1 seconds") => {}
-            other => plain_exits.push(other),
-        }
-    }
+    let (bash, _) = NamedTool::new("Bash");
+    let result = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &bash,
+            input: json!({ "command": "echo partial; exec sleep 300", "timeout": 1 }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+
+    let error = format!("{:#}", result.expect_err("a timeout is a Bash failure"));
     assert!(
-        plain_exits.is_empty(),
-        "{} of {RUNS} timeouts were not reported as timeouts: {:?}",
-        plain_exits.len(),
-        plain_exits.first()
+        error.contains("timed out after 1 seconds") && error.contains("partial"),
+        "timeout error must name the timeout and keep partial output: {error}"
     );
 }

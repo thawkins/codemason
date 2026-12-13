@@ -23,8 +23,6 @@
 //! - the events describe the stages the orchestration actually runs, so a
 //!   surface cannot disagree with the outcome it later prints.
 
-use std::sync::Arc;
-
 use crate::deck::DeckElement;
 
 /// One stage of a deck run, in the order the orchestration performs it.
@@ -240,13 +238,6 @@ pub fn element_label(element: Option<DeckElement>) -> &'static str {
         None => "deck",
     }
 }
-
-/// A shared, type-erased progress sink.
-///
-/// The orchestration takes `&dyn DeckProgress` for the same reason it takes
-/// `&dyn DeckModel`: the caller owns the lifetime. This alias exists so a caller
-/// that needs to hand ownership into a spawned task can keep one.
-pub type SharedDeckProgress = Arc<dyn DeckProgress>;
 
 #[cfg(test)]
 #[path = "../tests/inline/deck_progress_tests.rs"]

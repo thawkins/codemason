@@ -54,15 +54,6 @@ const DNS_REBINDING_SUFFIXES: &[&str] = &[".nip.io", ".sslip.io", ".xip.io", ".n
 /// Cloud metadata endpoint hostnames that must never be fetched.
 const CLOUD_METADATA_HOSTS: &[&str] = &["metadata.google.internal", "metadata.azure.com"];
 
-/// Cloud metadata endpoint IP literal `169.254.169.254`.
-///
-/// This constant is currently unused by the active validation path, which
-/// rejects cloud metadata by hostname via [`CLOUD_METADATA_HOSTS`]. It is
-/// retained as a documented literal in case IP-literal metadata URLs need to
-/// be blocked explicitly in the future.
-#[allow(dead_code)]
-const CLOUD_METADATA_IP: &str = "169.254.169.254";
-
 /// Error returned when a URL fails SSRF / security validation.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SecurityError {

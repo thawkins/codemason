@@ -204,7 +204,6 @@ pub fn read_cron_log(working_dir: &Path, event_id: Option<&str>) -> Vec<CronLogE
 /// Delete all `cron-*.jsonl` files in the log directory.
 ///
 /// Returns the number of files removed. Used by tests for cleanup.
-#[allow(dead_code)]
 pub fn clear_cron_logs(working_dir: &Path) -> usize {
     let log_dir = log_dir(working_dir);
     if !log_dir.exists() {

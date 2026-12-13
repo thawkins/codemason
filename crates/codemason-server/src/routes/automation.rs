@@ -31,21 +31,12 @@ use axum::{
 use chrono::Utc;
 use serde_json::{Value, json};
 
-use codemason_agent::automation::{
-    AutomationService, backend_descriptor, compute_next_due, session_backend_override,
-};
+use codemason_agent::automation::{AutomationService, backend_descriptor, compute_next_due};
 
 use super::{
     AppState, bearer_token, check_rate_limit, constant_time_eq, error_response,
     internal_error_response, serialize_response,
 };
-
-/// Resolve the execution-backend descriptor a session override names, if any
-/// (FR-033). Exposed for diagnostics and tests.
-#[must_use]
-pub fn override_descriptor(session_id: &str) -> Option<codemason_config::BackendConfig> {
-    session_backend_override(session_id)
-}
 
 /// The public automation webhook ingress (FR-013).
 ///

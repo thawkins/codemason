@@ -67,9 +67,6 @@ pub const MIN_WIDTH: u16 = 20;
 /// Section key of the `Pinned` pseudo-project; NUL keeps it apart from ids.
 #[doc(hidden)]
 pub const PINNED_KEY: &str = "\0pinned";
-/// ASCII marker shown before a session's request count; it stands for a
-/// branch.
-pub const BRANCH_MARK: char = 'Y';
 
 /// Sidebar layout and cached session data.
 #[derive(Debug)]

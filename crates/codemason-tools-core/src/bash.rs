@@ -613,9 +613,6 @@ pub fn is_safe_command(cmd: &str) -> bool {
 ///
 /// These commands are auto-approved without user prompting (Layer 1).
 #[must_use]
-// reason: used by codemason-tui via the public crate; flagged dead only when
-// bash.rs is re-included into the test crate via #[path], where it is not called.
-#[allow(dead_code)]
 pub fn get_safe_commands() -> Vec<&'static str> {
     SAFE_COMMANDS.to_vec()
 }
@@ -625,9 +622,6 @@ pub fn get_safe_commands() -> Vec<&'static str> {
 /// Used by the TUI to display the complete security policy in `/bash show`.
 /// Returns: (`banned_commands`, `denied_commands`, `denied_command_patterns`, `denied_patterns`)
 #[must_use]
-// reason: used by codemason-tui via the public crate; flagged dead only when
-// bash.rs is re-included into the test crate via #[path], where it is not called.
-#[allow(dead_code)]
 pub fn get_builtin_lists() -> (
     Vec<&'static str>,
     Vec<&'static str>,
@@ -1119,10 +1113,6 @@ pub fn build_powershell_wrapper(state_file: &str, script_file: &str) -> String {
 /// [`BashTool::execute`] before executing and by [`spawn_background_shell`]
 /// before spawning a long-running process, so the two paths cannot drift
 /// (ANTIPAT F-13).
-// reason: used by `BashTool::execute` and `spawn_background_shell` in the lib;
-// flagged dead only when bash.rs is re-included into the test crate via
-// #[path], where neither call site is exercised.
-#[allow(dead_code)]
 pub async fn validate_shell_command(command: &str, working_dir: &std::path::Path) -> Result<()> {
     let shell = get_shell();
 
@@ -1298,23 +1288,46 @@ fn kill_process_group(pgid: i32) -> std::io::Result<()> {
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn start_kill_tree(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {
-        #[cfg(unix)]
-        if let Ok(pgid) = i32::try_from(pid) {
-            // INTENTIONAL: the group may already have exited
-            let _ = kill_process_group(pgid);
-        }
-        #[cfg(windows)]
-        {
-            // INTENTIONAL: best effort; the direct kill below still runs
-            let _ = std::process::Command::new("taskkill")
-                .args(["/T", "/F", "/PID", &pid.to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+        kill_descendants(pid);
     }
     // INTENTIONAL: the child may already have exited
     let _ = child.start_kill();
+}
+
+/// Kill a blocking (`std`) child and every process it started.
+///
+/// The synchronous twin of [`start_kill_tree`], for callers that spawn with
+/// [`std::process::Command`]. On Unix the child must have been spawned as the
+/// leader of its own process group (`CommandExt::process_group(0)`); otherwise
+/// only the direct child is killed. Best effort: the caller still waits for
+/// the child.
+///
+/// # Arguments
+///
+/// * `child` - the running child to kill, with its descendants.
+pub fn kill_std_child_tree(child: &mut std::process::Child) {
+    kill_descendants(child.id());
+    // INTENTIONAL: the child may already have exited
+    let _ = child.kill();
+}
+
+/// Signal the process tree rooted at `pid`: its process group on Unix, its
+/// whole tree through `taskkill /T` on Windows. Best effort.
+fn kill_descendants(pid: u32) {
+    #[cfg(unix)]
+    if let Ok(pgid) = i32::try_from(pid) {
+        // INTENTIONAL: the group may already have exited
+        let _ = kill_process_group(pgid);
+    }
+    #[cfg(windows)]
+    {
+        // INTENTIONAL: best effort; the caller's direct kill still runs
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }
 
 /// Describe a process exit status for the tool result.
@@ -1589,10 +1602,6 @@ impl StreamCapture {
 /// piped, and `kill_on_drop(true)` so dropping the handle terminates the
 /// process. The command is validated through [`validate_shell_command`] before
 /// spawning.
-// reason: used by the `bg` tool in bg.rs within the lib; flagged dead only
-// when bash.rs is re-included into the test crate via #[path], where the bg
-// path is not exercised.
-#[allow(dead_code)]
 pub async fn spawn_background_shell(
     command: &str,
     working_dir: &std::path::Path,

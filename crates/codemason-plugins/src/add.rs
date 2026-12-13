@@ -582,8 +582,10 @@ fn confined_dest_dir(store: &Path, id: &str) -> Result<PathBuf, AddError> {
 ///
 /// stderr is drained on a separate thread while the deadline is polled: a
 /// child blocked on a full pipe would otherwise never exit. Stalled HTTP
-/// transfers are also aborted by git itself (`GIT_HTTP_LOW_SPEED_*`), so the
-/// remote helper does not outlive a killed `git`.
+/// transfers are also aborted by git itself (`GIT_HTTP_LOW_SPEED_*`). A kill
+/// ends git's whole process tree: killing only `git` left a running hook or
+/// remote helper holding git's inherited handles (on Windows also the calling
+/// process's own stdout and stderr).
 ///
 /// `watch` is an optional `(directory, max bytes)` pair: while git runs, the
 /// directory's size ([`tree_size`]) is polled and git is killed with
@@ -608,6 +610,10 @@ fn git_run(args: &[&str], cwd: Option<&Path>, watch: Option<(&Path, u64)>) -> Re
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
+    // git's own process group, so a kill reaches what git started (a hook,
+    // a remote helper) and not only git itself.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let git_err = |detail: String| AddError::Io(IoError::message(format!("git {verb}: {detail}")));
     let mut child = command.spawn().map_err(|e| git_err(e.to_string()))?;
     let stderr_reader = child.stderr.take().map(|mut pipe| {
@@ -652,8 +658,7 @@ fn git_run(args: &[&str], cwd: Option<&Path>, watch: Option<(&Path, u64)>) -> Re
             // the caller still measures the finished tree.
             let size = tree_size(dir, max).unwrap_or(0);
             if size > max {
-                // INTENTIONAL: the child may already have exited; either way it is gone.
-                let _ = child.kill();
+                codemason_tools_core::bash::kill_std_child_tree(&mut child);
                 // INTENTIONAL: reap the killed child; its status is irrelevant.
                 let _ = child.wait();
                 return Err(AddError::TooLarge { size, max });
@@ -661,8 +666,7 @@ fn git_run(args: &[&str], cwd: Option<&Path>, watch: Option<(&Path, u64)>) -> Re
         }
         tick = tick.wrapping_add(1);
         if std::time::Instant::now() >= deadline {
-            // INTENTIONAL: the child may already have exited; either way it is gone.
-            let _ = child.kill();
+            codemason_tools_core::bash::kill_std_child_tree(&mut child);
             // INTENTIONAL: reap the killed child; its status is irrelevant.
             let _ = child.wait();
             return Err(git_err(format!(

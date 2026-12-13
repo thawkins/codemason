@@ -81,6 +81,7 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
         mode: None,
         summarization_model: None,
         tier: None,
+        chapter_count: None,
         web_phase_timeout_secs: None,
         local_phase_timeout_secs: None,
         search_max_retries: None,
