@@ -2523,15 +2523,17 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
         WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool,
     };
 
-    // Search returns one hit immediately; the fetch is moderately slow
-    // (2 s) so it stays in flight when the 1 s search-stage deadline
-    // fires. The fetch is NOT cancelled: the run waits for it (fetch
-    // timeout is an hour, so it cannot fire first).
+    // Search returns one hit immediately; the fetch takes a minute, so it is
+    // still in flight when the 1 s web-phase deadline fires (the fetch
+    // timeout is an hour, so it cannot fire first). The run can only end
+    // in time by dropping it. The gap between the fetch and the bound below
+    // is wide so the check holds on a loaded machine: a 2 s fetch against a
+    // 2 s bound failed whenever the work after the deadline took over 1 s.
     struct SlowFetch;
     #[async_trait]
     impl WebFetchTool for SlowFetch {
         async fn fetch(&self, _url: &str) -> anyhow::Result<WebFetchedPage> {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            tokio::time::sleep(std::time::Duration::from_mins(1)).await;
             Ok(WebFetchedPage {
                 published_at: None,
                 url: _url.to_string(),
@@ -2614,10 +2616,10 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
     let started = std::time::Instant::now();
     let outcome = session.run("h001timeout", "Test", &cfg, obs.clone()).await;
     assert!(outcome.is_ok(), "run should complete even with timeout");
-    // The 1 s deadline fired while the 2 s fetch was in flight: the run
+    // The 1 s deadline fired while the 1 min fetch was in flight: the run
     // must not have waited for it (the deadline is a hard limit).
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(2),
+        started.elapsed() < std::time::Duration::from_secs(15),
         "the in-flight fetch must be dropped at the deadline, took {:?}",
         started.elapsed()
     );
