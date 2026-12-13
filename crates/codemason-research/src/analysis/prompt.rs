@@ -99,13 +99,6 @@ impl<'a> SynthesisPromptBuilder<'a> {
         self
     }
 
-    /// Borrow the active config immutably.
-    #[allow(dead_code)]
-    // reserved for T-003..T-008 prompt configuration wiring
-    pub(crate) const fn cfg(&self) -> &SynthesisPromptConfig {
-        &self.config
-    }
-
     /// Produce the final prompt string.
     pub(crate) fn build(&self) -> String {
         let mut prompt = String::new();
