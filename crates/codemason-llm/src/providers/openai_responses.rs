@@ -16,7 +16,6 @@
 //! - Tracks `cache_write_tokens` separately in usage
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -619,24 +618,6 @@ impl LlmClient for ResponsesApiClient {
         // turned into `StreamEvent::Error` inside `parse_sse_stream`).
         Ok(self.parse_sse_stream(response))
     }
-}
-
-/// Usage details specific to Responses API.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ResponsesApiUsage {
-    /// Number of input tokens.
-    pub input_tokens: u64,
-    /// Number of output tokens (includes reasoning tokens).
-    pub output_tokens: u64,
-    /// Number of reasoning tokens used.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning_tokens: Option<u64>,
-    /// Number of tokens written to cache.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_write_tokens: Option<u64>,
-    /// Number of tokens read from cache.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_read_tokens: Option<u64>,
 }
 
 #[cfg(test)]
