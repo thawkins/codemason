@@ -143,25 +143,25 @@ MD/DOCX/PDF; Elicit and Consensus also export RIS/BIB.
 - `Source` (title, author, URL, date) for citations.
 - `document.rs` for bibliography rendering.
 
-**Engine:** a new `export.rs` with an `ExportFormat` enum:
-- **Pdf**: parse markdown (the GUI's `markdown_document` already relies on a
-  parser), map it to `PdfWriteTool`'s JSON blocks, and write the file.
-- **Docx**: write a minimal WordprocessingML document (headings, paragraphs,
-  lists, tables, hyperlinks).
-- **Html**: one self-contained file with inline CSS. Run
-  `neutralise_fenced_body` and `mask_url_credentials` over it first, as the
-  markdown path already does.
-- **Bibtex / Ris**: one entry per cited source (`cited_source_indices`).
-- Output goes to `research/<name>/export/RESEARCH-<date>.<ext>`.
+**Status: implemented** (`export.rs`). As built:
+- BibTeX/RIS read the report's numbered source table (`References Index`,
+  or the `CORPA` companion's `Sources Reference`), because the item's
+  frontmatter does not hold the source list.
+- The List row menu has flat **Export as ...** entries rather than a submenu.
+- The GUI reports the written path in the transcript rather than in a
+  snackbar.
 
-**Commands:** `/research export <name> --format pdf|docx|html|bib|ris`, CLI
-`research export`, and HTTP `GET /research/:name/export?format=`.
+**Engine:** `ExportFormat` (Pdf, Docx, Html, Bibtex, Ris) and
+`export_item(manager, name, format)`, writing
+`research/<name>/export/RESEARCH-<date>.<ext>`. PDF goes through
+`pdf_write::write_pdf_file`; DOCX is written with `zip`; HTML is rendered by
+`pulldown-cmark`, with raw HTML escaped.
 
-**GUI:**
-- Research View action row: an **Export** button opening a `menu_frame` with
-  the five formats.
-- Research List row menu: the same submenu.
-- On success, a `snackbar` with "Open file" and "Open folder" actions.
+**Commands:** `/research export <name> --format <fmt>`, `cdmn research
+export`, `GET /research/{name}/export?format=`.
+
+**GUI:** an **Export** button with a format menu in Research View, and
+**Export as ...** entries in the List row menu.
 
 **Test:** export a fixture report to each format. Assert that the DOCX unzips
 to a valid `document.xml` with the right heading count, that the BibTeX entry

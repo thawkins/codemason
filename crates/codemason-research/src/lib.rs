@@ -65,6 +65,7 @@ pub mod domain_filter;
 pub mod engine;
 pub mod entities;
 pub mod evaluation;
+pub mod export;
 pub mod gather_log;
 pub mod io;
 pub mod item;
@@ -155,6 +156,7 @@ pub use entities::{
     extract_entities_for_competitive_analysis, infer_competitive_set,
 };
 pub use evaluation::{EvaluationScorecard, evaluate_report, render_scorecard};
+pub use export::{ExportError, ExportFormat, export_item};
 pub use io::{IndexEntry, ResearchIo, ResearchIoError, is_valid_template_name};
 pub use item::{
     DERIVED_TITLE_MAX_CHARS, ResearchItem, ResearchItemError, derive_title, derive_title_files,

@@ -42,6 +42,8 @@
 //! name rule, the `--age` span parser, the report's frontmatter and the report
 //! file naming).
 
+/// The research export formats, re-exported for the GUI's Export menus.
+pub use codemason_research::ExportFormat;
 use std::collections::BTreeMap;
 
 use codemason_research::cli::{ResearchCliCommand, parse_depth, parse_mode, parse_tier};

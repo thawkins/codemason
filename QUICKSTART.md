@@ -2091,6 +2091,17 @@ a site covers its subdomains), `--exclude-site <SITES>` to drop sites, and
 
 In the GUI the same options are on the Create dialog's Advanced > Sources tab.
 
+Export a report as PDF, Word, HTML or citations (written to
+`research/<name>/export/`):
+
+```text
+/research export tokio-io --format docx
+/research export tokio-io --format bib
+```
+
+In the GUI, use the viewer's **Export** button or the List row menu's
+**Export as ...** entries.
+
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (extended with depth investigations and
 source tensions). The `--mode` flag selects the execution strategy:

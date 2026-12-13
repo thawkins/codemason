@@ -988,6 +988,20 @@ impl App {
                     Ok(Some(format!("[ok] Archived research/{name}.")))
                 });
             }
+            ResearchCliCommand::Export { name, format } => {
+                self.status = format!("research: exporting '{name}' as {format}...");
+                let mgr = manager.clone();
+                self.spawn_research_query(&session_id, "export", async move {
+                    let path = codemason_research::export_item(&mgr, &name, format)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(format!(
+                        "[ok] Exported research/{name} as {}: {}",
+                        format.label(),
+                        path.display()
+                    )))
+                });
+            }
             ResearchCliCommand::Unarchive { name } => {
                 self.status = format!("research: unarchiving '{name}'...");
                 let mgr = manager.clone();
@@ -1619,6 +1633,29 @@ impl App {
                 name: name.to_string(),
             },
             format!("/research open {name}"),
+        );
+    }
+
+    /// Export the research item `name` from the View dialog's or the List
+    /// dialog's **Export** menu, as `/research export <name> --format <fmt>`
+    /// does. The result line names the written file.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name.
+    /// * `format` - the export format the menu entry names.
+    pub fn research_export_from_menu(
+        &mut self,
+        name: &str,
+        format: codemason_research::ExportFormat,
+    ) {
+        self.session.force_new_message = true;
+        self.dispatch_research_command(
+            codemason_research::cli::ResearchCliCommand::Export {
+                name: name.to_string(),
+                format,
+            },
+            format!("/research export {name} --format {format}"),
         );
     }
 

@@ -238,6 +238,14 @@ pub enum ResearchCliCommand {
         /// URL-safe research item name.
         name: String,
     },
+    /// `codemason research export <name> [--format pdf|docx|html|bib|ris]` -
+    /// write the newest report to `research/<name>/export/` in that format.
+    Export {
+        /// URL-safe research item name.
+        name: String,
+        /// The export format; `pdf` when `--format` is omitted.
+        format: crate::export::ExportFormat,
+    },
     /// `codemason research cluster <name> [--force]`
     Cluster {
         /// URL-safe research item name.
@@ -346,6 +354,7 @@ impl ResearchCliCommand {
             "continue" => Self::parse_continue(&args[1..]),
             "update" => Self::parse_update(&args[1..]),
             "cluster" => Self::parse_cluster(&args[1..]),
+            "export" => Self::parse_export(&args[1..]),
             "deck" => Self::parse_deck(&args[1..]),
             "config" => Self::Config,
             "reindex" => Self::Reindex,
@@ -372,6 +381,7 @@ impl ResearchCliCommand {
             | Self::Continue { name, .. }
             | Self::Update { name }
             | Self::Cluster { name, .. }
+            | Self::Export { name, .. }
             | Self::Deck { name, .. } => name.is_empty().then_some("a research item name"),
             Self::Search { query, .. } => query.is_empty().then_some("a search query"),
             _ => None,
@@ -396,6 +406,7 @@ impl ResearchCliCommand {
             Self::Continue { .. } => "continue",
             Self::Update { .. } => "update",
             Self::Cluster { .. } => "cluster",
+            Self::Export { .. } => "export",
             Self::Deck { .. } => "deck",
             Self::Config => "config",
             Self::Reindex => "reindex",
@@ -877,6 +888,36 @@ impl ResearchCliCommand {
         }
     }
 
+    /// Parse `export <name> [--format <fmt>]`; an unknown format is refused
+    /// naming the accepted ones.
+    fn parse_export(rest: &[&str]) -> Self {
+        if let Some(flag) = rest
+            .iter()
+            .find(|a| a.starts_with("--") && **a != "--format" && !a.starts_with("--format="))
+        {
+            return Self::Invalid(format!("unknown flag `{flag}` for `export`"));
+        }
+        let name = Self::first_positional(rest, &["--format"]).unwrap_or_default();
+        let raw = rest
+            .iter()
+            .position(|a| *a == "--format")
+            .and_then(|i| rest.get(i + 1))
+            .copied()
+            .or_else(|| rest.iter().find_map(|a| a.strip_prefix("--format=")));
+        let format = match raw {
+            None => crate::export::ExportFormat::Pdf,
+            Some(raw) => match crate::export::ExportFormat::parse(raw) {
+                Some(format) => format,
+                None => {
+                    return Self::Invalid(format!(
+                        "invalid value for `--format {raw}`: expected pdf, docx, html, bib or ris"
+                    ));
+                }
+            },
+        };
+        Self::Export { name, format }
+    }
+
     fn parse_cluster(rest: &[&str]) -> Self {
         Self::Cluster {
             name: Self::first_positional(rest, &[]).unwrap_or_default(),
@@ -1001,6 +1042,7 @@ impl ResearchCliCommand {
   update <name>                    Replay the recorded invocation for a run
   cancel <name>                    Stop a run in progress
   cluster <name> [--force]         Extract concept clusters for a run
+  export <name> [--format <fmt>]   Export the newest report (pdf, docx, html, bib, ris)
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings
   reindex                          Rebuild the research index from disk
@@ -1100,6 +1142,7 @@ pub const VERBS: &[&str] = &[
     "update",
     "cancel",
     "cluster",
+    "export",
     "deck",
     "config",
     "reindex",

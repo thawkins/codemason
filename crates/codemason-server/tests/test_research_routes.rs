@@ -1156,3 +1156,52 @@ async fn test_research_update_refuses_recorded_sources_dir_outside_the_project_r
     assert!(text.contains("sources_dir"), "{text}");
     delete_test_item(&root, &name).await;
 }
+
+/// `GET /research/{name}/export` returns the exported file with its content
+/// type, refuses an unknown format (`400`) and an unknown item (`404`).
+#[tokio::test]
+async fn test_research_export_route() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "export topic").await;
+    let state = research_state("tok", &root);
+
+    let resp = router(state.clone())
+        .oneshot(auth_get(
+            "tok",
+            &format!("/research/{name}/export?format=html"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "text/html; charset=utf-8");
+    assert!(
+        resp.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("attachment")
+    );
+    let html = body_string(resp).await;
+    assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+    assert!(
+        root.join(&name).join("export").is_dir(),
+        "the export is written under the item"
+    );
+
+    let resp = router(state.clone())
+        .oneshot(auth_get(
+            "tok",
+            &format!("/research/{name}/export?format=odt"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let resp = router(state)
+        .oneshot(auth_get("tok", "/research/no-such-item-xyz/export"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    delete_test_item(&root, &name).await;
+}

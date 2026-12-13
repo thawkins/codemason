@@ -467,6 +467,26 @@ default and is recorded in frontmatter so `/research update` replays it.
 /research create vendors "Managed vector database vendors" --url-cloak
 ```
 
+### 4.6A `/research export <name> [--format <fmt>]`
+
+Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>`:
+
+| Format | Output |
+|--------|--------|
+| `pdf` (default) | The report as a PDF: headings, paragraphs, lists and tables |
+| `docx` | A Word document with the same structure |
+| `html` | One self-contained web page with inline styles |
+| `bib` | BibTeX entries for the sources the report cites |
+| `ris` | RIS records for the sources the report cites, for Zotero, EndNote or Mendeley |
+
+```text
+/research export rust-async --format html
+```
+
+A new report gets its own dated export, so an earlier export is never
+overwritten. In the GUI, the viewer's **Export** button and the List row
+menu's **Export as ...** entries do the same.
+
 ### 4.7 `/research cluster <name>`
 
 Extract up to 20 core concepts from the captured sources of an existing

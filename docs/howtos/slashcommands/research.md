@@ -27,6 +27,7 @@ a background task while the status bar shows `[wait] research: <name>...`.
 /research continue <name> [--message <text>]
 /research update <name>
 /research cluster <name> [--force]
+/research export <name> [--format pdf|docx|html|bib|ris]
 /research deck <name> [--from <date>] [--to <date>] [--elements <list>] [--include-old] [--out <path>] [--force]
 /research config
 ```
@@ -62,6 +63,7 @@ step reports as a `title` `RunStep` event.
 | `continue <name> [--message <text>]` | Continues an existing project with an optional steering message. A run stopped after gathering resumes from its checkpoint without fetching again. `resume` is another name for it. |
 | `update <name>` | Refreshes an existing project's findings. |
 | `cluster <name> [--force]` | Runs research clustering on the project; `--force` re-runs over existing clusters. |
+| `export <name> [--format <fmt>]` | Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>` as `pdf` (default), `docx`, `html`, `bib` (BibTeX) or `ris`. BibTeX and RIS list the sources the report cites. Also in the GUI: the viewer's **Export** button and the List row menu's **Export as** entries. |
 | `deck <name> [flags]` | Writes a Markdown diff deck comparing two of the item's dated reports (default: the two newest) to `DECK-<YYYY-MM-DD>.md` in the item directory. See the deck flag table below and [research.md](../research.md#412-research-deck-name---the-diff-deck) for the workflow. |
 | `config` | Shows the resolved research configuration. |
 | `help` | Prints the subcommand table. |

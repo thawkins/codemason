@@ -118,6 +118,9 @@ pub const UNARCHIVE_LABEL: &str = "Unarchive";
 /// The row menu entry that deletes the item, after a confirmation.
 pub const DELETE_LABEL: &str = "Delete";
 
+/// The prefix of a row menu's export entries ("Export as PDF", ...).
+pub const EXPORT_AS_LABEL: &str = "Export as";
+
 /// The chip that shows archived items too (R-32).
 pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
 
@@ -221,6 +224,8 @@ pub enum ResearchActionKind {
     CopyPath,
     /// Archive, unarchive or delete (confirmed) the item.
     Manage(ResearchManage),
+    /// Export the newest report, as `/research export <name> --format` does.
+    Export(codemason_app_core::app::research_menu::ExportFormat),
 }
 
 /// An action the reader must confirm before it runs (R-33): the dialog shows
@@ -715,34 +720,54 @@ fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<R
         None,
     );
     let running = row.status == STATUS_RUNNING;
-    let mut entries: Vec<(&str, ResearchActionKind)> = Vec::new();
+    let mut entries: Vec<(String, ResearchActionKind)> = Vec::new();
     if let Some(deck) = &row.deck {
-        entries.push((VIEW_DECK_LABEL, ResearchActionKind::ViewDeck(deck.clone())));
+        entries.push((
+            VIEW_DECK_LABEL.to_string(),
+            ResearchActionKind::ViewDeck(deck.clone()),
+        ));
     }
-    entries.push((OPEN_FOLDER_LABEL, ResearchActionKind::OpenFolder));
-    entries.push((COPY_PATH_LABEL, ResearchActionKind::CopyPath));
+    entries.push((
+        OPEN_FOLDER_LABEL.to_string(),
+        ResearchActionKind::OpenFolder,
+    ));
+    entries.push((COPY_PATH_LABEL.to_string(), ResearchActionKind::CopyPath));
     // A running item is changed by its run; managing it now would race it.
     if !running && row.status != STATUS_UNREADABLE {
-        entries.push((UPDATE_LABEL, ResearchActionKind::Update));
+        // A report that can be read can be exported.
+        entries.extend(
+            codemason_app_core::app::research_menu::ExportFormat::ALL
+                .into_iter()
+                .map(|format| {
+                    (
+                        format!("{EXPORT_AS_LABEL} {}", format.label()),
+                        ResearchActionKind::Export(format),
+                    )
+                }),
+        );
+        entries.push((UPDATE_LABEL.to_string(), ResearchActionKind::Update));
         // An archived item is unarchived before it is worked on again.
         if row.status != "archived" {
-            entries.push((CONTINUE_LABEL, ResearchActionKind::Continue(None)));
+            entries.push((
+                CONTINUE_LABEL.to_string(),
+                ResearchActionKind::Continue(None),
+            ));
         }
         if row.status == "archived" {
             entries.push((
-                UNARCHIVE_LABEL,
+                UNARCHIVE_LABEL.to_string(),
                 ResearchActionKind::Manage(ResearchManage::Unarchive),
             ));
         } else {
             entries.push((
-                ARCHIVE_LABEL,
+                ARCHIVE_LABEL.to_string(),
                 ResearchActionKind::Manage(ResearchManage::Archive),
             ));
         }
     }
     if !running {
         entries.push((
-            DELETE_LABEL,
+            DELETE_LABEL.to_string(),
             ResearchActionKind::Manage(ResearchManage::Delete),
         ));
     }
@@ -751,7 +776,7 @@ fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<R
         .show(|ui| {
             let mut picked = None;
             for (label, kind) in entries {
-                if menu_item(ui, palette, None, label, None).clicked() {
+                if menu_item(ui, palette, None, &label, None).clicked() {
                     picked = Some(kind);
                 }
             }

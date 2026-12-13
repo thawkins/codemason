@@ -83,6 +83,8 @@ pub const OPEN_DECK_LABEL: &str = "Open deck";
 pub const BUILD_DECK_LABEL: &str = "Build deck";
 /// Run the item's recorded command again, after a confirmation.
 pub const UPDATE_LABEL: &str = "Update";
+/// Open the export menu (PDF, DOCX, HTML, BibTeX, RIS).
+pub const EXPORT_LABEL: &str = "Export";
 /// The confirmation's button that runs the update.
 pub const CONFIRM_UPDATE_LABEL: &str = "Run update";
 /// The confirmation's button that goes back without running.
@@ -146,6 +148,7 @@ enum ViewAction {
     OpenDeck(std::path::PathBuf),
     BuildDeck,
     Update,
+    Export(codemason_app_core::app::research_menu::ExportFormat),
 }
 
 /// The headings of `sections` that start one, with the section index, its
@@ -537,6 +540,27 @@ fn tools_rows(
                 if focusable_small_button(ui, palette, UPDATE_LABEL, None).clicked() {
                     state.confirm_update = true;
                 }
+                let export = focusable_small_button(ui, palette, EXPORT_LABEL, None);
+                if let Some(format) = egui::Popup::menu(&export)
+                    .frame(crate::material::menu::menu_frame(palette))
+                    .show(|ui| {
+                        codemason_app_core::app::research_menu::ExportFormat::ALL
+                            .into_iter()
+                            .find(|format| {
+                                crate::material::menu::menu_item(
+                                    ui,
+                                    palette,
+                                    None,
+                                    format.label(),
+                                    None,
+                                )
+                                .clicked()
+                            })
+                    })
+                    .and_then(|shown| shown.inner)
+                {
+                    action = Some(ViewAction::Export(format));
+                }
             }
         });
     }
@@ -617,5 +641,7 @@ fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
             app.research_view = None;
             app.research_update_from_menu(&name);
         }
+        // The viewer stays open; the transcript line names the written file.
+        ViewAction::Export(format) => app.research_export_from_menu(&name, format),
     }
 }

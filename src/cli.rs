@@ -426,6 +426,15 @@ pub enum ResearchCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Export the newest report of a research item to
+    /// `research/<name>/export/` as PDF, DOCX, HTML, BibTeX or RIS.
+    Export {
+        /// Research name
+        name: String,
+        /// Export format: pdf, docx, html, bib or ris.
+        #[arg(long, value_name = "FORMAT", default_value = "pdf")]
+        format: String,
+    },
     /// Extract top 10 concepts from the web-source documents under a research
     /// item and write them to `CONCEPTS.md`.
     Cluster {
@@ -839,6 +848,15 @@ fn research_cli_command(
         },
         ResearchCommands::Update { name, .. } => ResearchCliCommand::Update { name },
         ResearchCommands::Cluster { name, force } => ResearchCliCommand::Cluster { name, force },
+        ResearchCommands::Export { name, format } => {
+            let Some(format) = codemason_research::ExportFormat::parse(&format) else {
+                cliprintln_err!(
+                    "codemason-research: invalid --format `{format}`: expected pdf, docx, html, bib or ris"
+                );
+                return Err(CliExit::usage().into());
+            };
+            ResearchCliCommand::Export { name, format }
+        }
         ResearchCommands::Deck {
             name,
             from,
@@ -1318,6 +1336,13 @@ pub async fn handle_research_command_with_model(
         ResearchCliCommand::Unarchive { name } => {
             manager.unarchive(&name).await?;
             cliprintln!("codemason-research: unarchived research/{name}");
+        }
+        ResearchCliCommand::Export { name, format } => {
+            let path = codemason_research::export_item(&manager, &name, format).await?;
+            cliprintln!(
+                "codemason-research: exported research/{name} to {}",
+                path.display()
+            );
         }
         command @ ResearchCliCommand::Create { .. } => {
             let argv: Vec<String> = std::env::args().collect();

@@ -213,6 +213,25 @@ impl Cursor {
     }
 }
 
+/// Write a PDF from the same structured content [`PdfWriteTool`] accepts
+/// (`{"title": ..., "elements": [...]}`), for callers that build a document
+/// themselves rather than through a tool call (e.g. `/research export`).
+///
+/// # Arguments
+/// * `path` - the output file; parent directories are created.
+/// * `content` - the document content.
+/// * `working_dir` - the directory relative image paths resolve against.
+///
+/// # Returns
+/// The number of pages written.
+///
+/// # Errors
+/// Returns an error when the content is malformed or the file cannot be
+/// written.
+pub fn write_pdf_file(path: &Path, content: &Value, working_dir: &Path) -> Result<usize> {
+    write_pdf(path, content, working_dir)
+}
+
 fn write_pdf(path: &Path, content: &Value, working_dir: &Path) -> Result<usize> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)

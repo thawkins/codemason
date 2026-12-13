@@ -9,6 +9,11 @@
   `prefer_sites` on `POST /research`), also on the Create dialog's Sources tab.
   Restrict mode adds a `site:` hint to every search query; excluded hits show in
   a `site` column of the progress table. Replayed by `/research update`.
+- `/research export <name> --format pdf|docx|html|bib|ris` (and
+  `cdmn research export`, `GET /research/{name}/export`): writes the newest
+  report to `research/<name>/export/`. BibTeX and RIS list the cited sources.
+  In the GUI: the viewer's **Export** menu and the List row menu's
+  **Export as ...** entries.
 
 ### Removed
 

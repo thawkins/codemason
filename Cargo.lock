@@ -1680,6 +1680,7 @@ dependencies = [
  "ctor",
  "futures",
  "proptest",
+ "pulldown-cmark",
  "regex",
  "reqwest",
  "rusqlite",
@@ -1692,6 +1693,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]

@@ -227,11 +227,13 @@ fn parse_delete_requires_name() {
 }
 
 /// R-21: the `export` and `import` stubs were removed until they exist.
+/// `export` now exists (gap G2, `--format` only), so the old stub's
+/// `--output` flag is refused rather than accepted; `import` is still unknown.
 #[test]
 fn parse_export_and_import_are_unknown() {
     assert_eq!(
         ResearchCliCommand::parse("export item --output /tmp/out"),
-        ResearchCliCommand::Unknown("export".to_string())
+        ResearchCliCommand::Invalid("unknown flag `--output` for `export`".to_string())
     );
     assert_eq!(
         ResearchCliCommand::parse("import /tmp/item.md --name renamed"),

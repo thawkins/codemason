@@ -144,6 +144,8 @@ mod test_research_citations_resolve;
 mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]
 mod test_research_config_fallbacks;
+#[path = "test_research_export.rs"]
+mod test_research_export;
 #[path = "test_research_late_failure.rs"]
 mod test_research_late_failure;
 #[path = "test_research_tier_steps.rs"]

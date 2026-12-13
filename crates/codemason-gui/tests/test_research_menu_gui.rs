@@ -1787,3 +1787,66 @@ fn test_research_repaint_work_stays_flat_over_100_frames() {
         "every frame lays out the same rows"
     );
 }
+
+/// Wait until `path` exists: an export runs on the runtime, so the file lands
+/// a moment after the click that asked for it.
+fn wait_for_file(harness: &mut Harness<'static, Shell>, path: &std::path::Path) {
+    for _ in 0..600 {
+        harness.run_steps(1);
+        if path.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{} was not written within 6s", path.display());
+}
+
+/// Gap G2: the List row menu offers every export format, and an entry writes
+/// the report in that format under the item's `export/` folder.
+#[test]
+fn test_research_list_row_menu_exports_the_report() {
+    use codemason_gui::dialogs::research_list::EXPORT_AS_LABEL;
+    let scratch = Scratch::new("list-export");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    for label in ["PDF", "Word (DOCX)", "HTML page", "BibTeX", "RIS"] {
+        harness.get_by_label(&format!("{EXPORT_AS_LABEL} {label}"));
+    }
+    harness
+        .get_by_label(&format!("{EXPORT_AS_LABEL} HTML page"))
+        .click();
+    let out = scratch
+        .dir
+        .dir()
+        .join("research/topic-a/export/RESEARCH-2025-02-14.html");
+    wait_for_file(&mut harness, &out);
+    let html = std::fs::read_to_string(&out).expect("export readable");
+    assert!(html.contains("A fixture report."), "{html}");
+}
+
+/// Gap G2: the viewer's Export button opens the format menu, and a format
+/// writes the export while the viewer stays open.
+#[test]
+fn test_research_view_export_menu_writes_the_file() {
+    use codemason_gui::dialogs::research_view::EXPORT_LABEL;
+    let scratch = Scratch::new("view-export");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "export-run");
+    harness.get_by_label(EXPORT_LABEL).click();
+    harness.run();
+    harness.get_by_label("Word (DOCX)").click();
+    let out = scratch
+        .dir
+        .dir()
+        .join("research/export-run/export/RESEARCH-2025-02-14.docx");
+    wait_for_file(&mut harness, &out);
+    assert!(
+        harness.state().app().research_view.is_some(),
+        "viewer stays open"
+    );
+}

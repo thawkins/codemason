@@ -17,6 +17,8 @@
 //! - `POST   /research/{name}/continue` - resume a stopped run, with an
 //!   optional follow-up `message`, in the background (R-48)
 //! - `POST   /research/{name}/cancel` - stop a live run (R-20)
+//! - `GET    /research/{name}/export?format=pdf|docx|html|bib|ris` - write
+//!   the newest report to `research/{name}/export/` and return the file
 //!
 //! All endpoints are mounted under the auth-protected router in
 //! `routes/mod.rs`.
@@ -72,6 +74,7 @@ pub fn research_routes() -> Router<AppState> {
         .route("/{name}/archive", post(archive_research))
         .route("/{name}/unarchive", post(unarchive_research))
         .route("/{name}/continue", post(continue_research))
+        .route("/{name}/export", get(export_research))
 }
 
 /// SSE event name of a research session event.
@@ -294,6 +297,69 @@ async fn archive_research(
             .into_response(),
         Err(e) => research_error_response(e).into_response(),
     }
+}
+
+/// Query parameters for `GET /research/{name}/export`.
+#[derive(Debug, Deserialize)]
+struct ExportResearchQuery {
+    /// `pdf` (default), `docx`, `html`, `bib` or `ris`.
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// Export item `name`'s newest report: `200` with the file as an attachment,
+/// `400` for an unknown format, `404` when there is no such item.
+async fn export_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<ExportResearchQuery>,
+) -> axum::response::Response {
+    let raw = query.format.as_deref().unwrap_or("pdf");
+    let Some(format) = codemason_research::ExportFormat::parse(raw) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            format!("unknown export format `{raw}`: expected pdf, docx, html, bib or ris"),
+        )
+        .into_response();
+    };
+    let manager = ResearchManager::new(research_root(&state));
+    let path = match codemason_research::export_item(&manager, &name, format).await {
+        Ok(path) => path,
+        Err(codemason_research::ExportError::Research(e)) => {
+            return research_error_response(e).into_response();
+        }
+        Err(e) => return internal_error_response("research export", e).into_response(),
+    };
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(e) => return internal_error_response("research export read", e).into_response(),
+    };
+    let content_type = match format {
+        codemason_research::ExportFormat::Pdf => "application/pdf",
+        codemason_research::ExportFormat::Docx => {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }
+        codemason_research::ExportFormat::Html => "text/html; charset=utf-8",
+        codemason_research::ExportFormat::Bibtex => "application/x-bibtex; charset=utf-8",
+        codemason_research::ExportFormat::Ris => "application/x-research-info-systems",
+    };
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export")
+        .to_string();
+    (
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, content_type.to_string()),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}-{file_name}\""),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 /// The `409` for a status change refused because a run of `name` is live.
