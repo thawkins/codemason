@@ -235,6 +235,11 @@ export class CodemasonClient {
     return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/unarchive`, undefined, true);
   }
 
+  /** GET /research/{name}/export - Download the newest report as PDF, DOCX, HTML, BibTeX or RIS */
+  async getResearchNameExport(name: string, query?: { format?: string }): Promise<unknown> {
+    return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}/export${CodemasonClient.query(query)}`, undefined, true);
+  }
+
   /** POST /research/{name}/continue - Continue a stopped research run */
   async postResearchNameContinue(name: string, body?: unknown): Promise<unknown> {
     return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/continue`, body, true);

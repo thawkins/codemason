@@ -70,24 +70,36 @@ pub struct QueryParam {
 /// The query parameters of each operation that takes any, by method and
 /// path. Kept beside [`ROUTES`] rather than in [`Operation`] because only a
 /// few operations take one.
-const QUERY_PARAMS: &[(&str, &str, &[QueryParam])] = &[(
-    "GET",
-    "/research/",
-    &[
-        QueryParam {
-            name: "all",
-            schema_type: "boolean",
-            ts_type: "boolean",
-            description: "Include archived items, as `list --all` does.",
-        },
-        QueryParam {
-            name: "q",
+const QUERY_PARAMS: &[(&str, &str, &[QueryParam])] = &[
+    (
+        "GET",
+        "/research/",
+        &[
+            QueryParam {
+                name: "all",
+                schema_type: "boolean",
+                ts_type: "boolean",
+                description: "Include archived items, as `list --all` does.",
+            },
+            QueryParam {
+                name: "q",
+                schema_type: "string",
+                ts_type: "string",
+                description: "Keep the items whose name, title, topic or status contains this text.",
+            },
+        ],
+    ),
+    (
+        "GET",
+        "/research/{name}/export",
+        &[QueryParam {
+            name: "format",
             schema_type: "string",
             ts_type: "string",
-            description: "Keep the items whose name, title, topic or status contains this text.",
-        },
-    ],
-)];
+            description: "`pdf` (default), `docx`, `html`, `bib` or `ris`.",
+        }],
+    ),
+];
 
 /// The query parameters `op` takes, in order; empty for most operations.
 #[must_use]
@@ -513,6 +525,17 @@ pub const ROUTES: &[Operation] = &[
         path: "/research/{name}/unarchive",
         method: "POST",
         summary: "Return an archived research item to the list",
+        tag: "research",
+        auth: true,
+        body_schema: None,
+        body_optional: false,
+        response_schema: None,
+        sse: false,
+    },
+    Operation {
+        path: "/research/{name}/export",
+        method: "GET",
+        summary: "Download the newest report as PDF, DOCX, HTML, BibTeX or RIS",
         tag: "research",
         auth: true,
         body_schema: None,
