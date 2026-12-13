@@ -133,6 +133,20 @@ Progress:
   `ResumeResult`, the consistency validator, and `ActivityLog`'s replay,
   rollback, resume, branch and checkpoint/interruption helpers. The
   `EventKind` schema and `run_status` are unchanged.
+- `codemason-config`: done. Removed `acp_enabled`, `enabled_acp_agents`,
+  `resolve_acp_agent` (superseded by `acp_agent_for`, which never falls back
+  to `default_agent`), both `stores_mut`, `invalidate_compiled_caches` and
+  `global_instructions_dir`. Kept `is_denied`, `is_inject_and_run`.
+  Owner decisions open:
+  - `has_unknown_execution_backend`: meant to let a caller warn about a
+    mistyped `execution_backend`; nothing shows that warning. Wire it up or
+    delete it.
+  - `automation_enabled`: SPEC.md and `docs/howtos/config.md` say automation
+    is off unless an `automation` block sets `enabled: true`, and this
+    function implements that. Production ignores it: `automation_config()`
+    defaults the switch to on (`automation.rs`). Harmless today (no block
+    means no automations), but spec and code disagree; decide which is right
+    before deleting the function.
 
 ## Execution order and verification
 

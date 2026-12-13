@@ -32,6 +32,10 @@
   JSON Lines export are unchanged, and existing logs still load. Also
   removed the unused `html_to_plain_text`, `decode_entities` and
   `instance_scheme` helpers from `codemason-types`.
+- Removed unused `codemason-config` helpers: `acp_enabled`,
+  `enabled_acp_agents`, `resolve_acp_agent`, the `stores_mut` accessors,
+  `invalidate_compiled_caches` and `global_instructions_dir`. ACP routing is
+  unchanged: it never used them.
 
 ### Fixed
 
