@@ -130,6 +130,12 @@ pub struct ContainerBackend {
     resolver: Arc<dyn SecretResolver>,
     /// Provisioning state.
     state: Mutex<ProvisionState>,
+    /// Held across the whole check / `rm -f` / `run` sequence of
+    /// [`Self::ensure_ready`]. Without it two concurrent first dispatches both
+    /// saw `Unprovisioned` and both provisioned: one call's `rm -f` removed the
+    /// container the other had just started, or its `run` hit the name clash
+    /// and recorded a sticky `Failed` state.
+    provision_lock: tokio::sync::Mutex<()>,
 }
 
 impl ContainerBackend {
@@ -180,7 +186,18 @@ impl ContainerBackend {
             credential_names,
             resolver: Arc::new(MapSecretResolver::default()),
             state: Mutex::new(ProvisionState::Unprovisioned),
+            provision_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Point the sandbox at a specific runtime binary instead of the one found
+    /// on `PATH` at construction. Test seam: lets a test drive provisioning
+    /// with a scripted runtime.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_runtime_path(mut self, path: PathBuf) -> Self {
+        self.runtime_path = Some(path);
+        self
     }
 
     /// Supply the credential store the sandbox resolves its credentials from at
@@ -257,20 +274,35 @@ impl ContainerBackend {
     /// error is sticky: a later dispatch replays it rather than retrying or
     /// falling back to host execution (FR-031).
     async fn ensure_ready(&self) -> Result<(), BackendError> {
-        if let Ok(guard) = self.state.lock() {
-            match &*guard {
-                ProvisionState::Ready => return Ok(()),
-                ProvisionState::Failed(message) => {
-                    return Err(BackendError::new(
-                        self.runtime.kind(),
-                        BackendErrorKind::Provision,
-                        message.clone(),
-                    ));
-                }
-                ProvisionState::Unprovisioned => {}
-            }
+        if let Some(settled) = self.settled_state() {
+            return settled;
         }
+        let _provisioning = self.provision_lock.lock().await;
+        // A concurrent dispatch may have provisioned (or failed) the sandbox
+        // while this one waited for the lock.
+        if let Some(settled) = self.settled_state() {
+            return settled;
+        }
+        self.provision().await
+    }
 
+    /// The outcome of an earlier provisioning, or `None` while unprovisioned.
+    fn settled_state(&self) -> Option<Result<(), BackendError>> {
+        let guard = self.state.lock().ok()?;
+        match &*guard {
+            ProvisionState::Ready => Some(Ok(())),
+            ProvisionState::Failed(message) => Some(Err(BackendError::new(
+                self.runtime.kind(),
+                BackendErrorKind::Provision,
+                message.clone(),
+            ))),
+            ProvisionState::Unprovisioned => None,
+        }
+    }
+
+    /// Start (or reuse) the sandbox container. Callers hold
+    /// [`Self::provision_lock`].
+    async fn provision(&self) -> Result<(), BackendError> {
         let Some(bin) = self.runtime_path.clone() else {
             return Err(self.fail(format!(
                 "container runtime '{}' was not found on PATH; the {} backend cannot \

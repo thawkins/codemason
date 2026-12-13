@@ -5616,6 +5616,15 @@ mod tool_phase {
                     // model sent; it is `Value::Null` only when the payload would
                     // not decode at all.
                     let input: Value = resolved.input.clone();
+                    // The tool use is recorded before the refusal check: a
+                    // refused call still gets a `ToolResult` below, and a
+                    // result whose `tool_use_id` has no matching tool use in
+                    // the same request is rejected by the provider (400).
+                    assistant_content_parts.push(ContentPart::ToolUse {
+                        id: tc.id.clone(),
+                        name: tc.name.clone(),
+                        input: input.clone(),
+                    });
                     if let Err(refusal) = &resolved.tool {
                         // A refusal is answered here, before the tool task is
                         // spawned, so no hook, permission check or backend call
@@ -5650,11 +5659,6 @@ mod tool_phase {
                         }
                         continue;
                     }
-                    assistant_content_parts.push(ContentPart::ToolUse {
-                        id: tc.id.clone(),
-                        name: tc.name.clone(),
-                        input: input.clone(),
-                    });
                     // Publish the fully-assembled tool arguments so the TUI can
                     // render the call summary regardless of provider-specific
                     // streaming quirks (some local providers omit ToolCallEnd

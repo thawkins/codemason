@@ -64,6 +64,8 @@ enum ScriptedReply {
     Tools(Vec<(String, String)>),
     /// An arbitrary scripted event sequence.
     Events(Vec<StreamEvent>),
+    /// A stream that never yields an event (a stalled connection).
+    Stall,
 }
 
 #[derive(Clone)]
@@ -159,6 +161,7 @@ impl LlmClient for ScriptedClient {
                 events
             }
             ScriptedReply::Events(events) => events,
+            ScriptedReply::Stall => return Ok(Box::pin(stream::pending())),
         };
         Ok(Box::pin(stream::iter(events)))
     }
@@ -2001,6 +2004,126 @@ async fn test_schema_violation_names_the_parameter_and_is_marked_on_the_wire() -
         refusal_results(&captured, 1),
         vec![true],
         "the refused call's tool result is marked is_error (FR-014)"
+    );
+    Ok(())
+}
+
+/// A refused call's tool result must be paired with its tool use in the next
+/// request of the same turn. The refusal branch used to `continue` before the
+/// `ToolUse` part was pushed, so the provider received a `tool_result` whose
+/// `tool_use_id` matched no `tool_use` - which Anthropic and OpenAI-style APIs
+/// reject with a 400.
+#[tokio::test]
+async fn test_refused_call_tool_result_has_matching_tool_use() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, captured, _dir) = make_plain(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::ToolCall {
+                name: "tool_info".to_string(),
+                args: "[1, 2]".to_string(),
+            },
+            ScriptedReply::Text("retried".to_string()),
+        ],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    processor
+        .process_message(
+            &session.id,
+            "list the tools",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("refused turn succeeds");
+
+    let requests = captured_requests(&captured);
+    let second = requests.get(1).expect("a second request was sent");
+    let parts: Vec<&ContentPart> = second
+        .messages
+        .iter()
+        .filter_map(|m| match &m.content {
+            ChatContent::Parts(parts) => Some(parts),
+            ChatContent::Text(_) => None,
+        })
+        .flatten()
+        .collect();
+    let result_ids: Vec<&String> = parts
+        .iter()
+        .filter_map(|p| match p {
+            ContentPart::ToolResult { tool_use_id, .. } => Some(tool_use_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        result_ids.len(),
+        1,
+        "the refusal is sent back as one result"
+    );
+    for id in result_ids {
+        assert!(
+            parts
+                .iter()
+                .any(|p| matches!(p, ContentPart::ToolUse { id: use_id, .. } if use_id == id)),
+            "tool_result {id} has no matching tool_use in the same request"
+        );
+    }
+    Ok(())
+}
+
+/// A stream that stops sending data is retried once the stall timeout fires.
+/// The synthesised stall error used to leave the inner read loop running: it
+/// polled the stalled stream again, timed out again and published another
+/// "will retry" notice every stall period, so the turn never ended.
+#[tokio::test]
+async fn test_stalled_stream_is_retried_not_polled_forever() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::Stall,
+            ScriptedReply::Text("recovered".to_string()),
+        ],
+        Vec::new(),
+        false,
+        StreamConfig {
+            max_retries: 1,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        128_000,
+        default_config(),
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    let mut agent = make_agent();
+    agent.stall_timeout_secs = Some(1);
+
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        processor.process_message(
+            &session.id,
+            "hello",
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        ),
+    )
+    .await
+    .expect("a stalled stream must not hang the turn")
+    .expect("the retried turn succeeds");
+
+    assert_eq!(reply.text_content(), "recovered");
+    assert_eq!(
+        captured_count(&captured),
+        2,
+        "the stall triggered one retry"
     );
     Ok(())
 }

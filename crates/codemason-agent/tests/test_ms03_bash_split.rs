@@ -90,3 +90,25 @@ fn test_split_ignores_double_ampersand_inside_single_quotes() {
     let parts = split_bash_command("echo 'a && b'");
     assert_eq!(parts, vec!["echo 'a && b'".to_string()]);
 }
+
+#[test]
+fn test_split_closes_substitution_opened_inside_double_quotes() {
+    // A `$(` opened inside double quotes used to never close (the `)` arm
+    // required `!in_double_quote`), so the depth stayed at 1 and every later
+    // separator was swallowed: `rm -rf x` hid inside the `echo` part and was
+    // never judged on its own.
+    let parts = split_bash_command("echo \"$(date)\"; rm -rf x");
+    assert_eq!(
+        parts,
+        vec!["echo \"$(date)\"".to_string(), "rm -rf x".to_string()]
+    );
+}
+
+#[test]
+fn test_split_keeps_separator_inside_quoted_substitution() {
+    let parts = split_bash_command("echo \"$(echo \"a;b\")\" && ls");
+    assert_eq!(
+        parts,
+        vec!["echo \"$(echo \"a;b\")\"".to_string(), "ls".to_string()]
+    );
+}

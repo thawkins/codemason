@@ -222,7 +222,11 @@ pub fn split_bash_command(command: &str) -> Vec<String> {
                 current.push('$');
                 current.push('(');
             }
-            ')' if !in_single_quote && !in_double_quote && substitution_depth > 0 => {
+            // No `!in_double_quote` guard: a `$(` opened inside double quotes
+            // (`"$(date)"`) is closed by its `)` inside those same quotes. With
+            // the guard the depth stayed at 1 and every later separator was
+            // swallowed, hiding the following commands from the permission check.
+            ')' if !in_single_quote && substitution_depth > 0 => {
                 substitution_depth -= 1;
                 current.push(c);
             }

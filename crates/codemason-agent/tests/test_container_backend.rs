@@ -645,3 +645,59 @@ async fn sandbox_bash_still_enforces_the_seven_layer_validator() {
 
     remove_sandbox(runtime, &container, &volume);
 }
+
+/// Two concurrent first dispatches provision the sandbox once. Without a lock
+/// across the check / `rm -f` / `run` sequence both saw `Unprovisioned` and both
+/// ran it, so one call's `rm -f` removed the container the other had just
+/// started (or its `run` hit the name clash and left a sticky `Failed` state).
+#[cfg(unix)]
+#[tokio::test]
+async fn concurrent_first_dispatches_provision_the_sandbox_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp")
+        .join(format!("container-race-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let log = dir.join("calls.log");
+    let _ = std::fs::remove_file(&log); // INTENTIONAL: a fresh log per run.
+    // A scripted runtime: no container is running yet, `run` is slow enough for
+    // the two dispatches to overlap, and `exec` succeeds.
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  container) exit 1 ;;\n  rm) echo rm >> '{log}'; exit 0 ;;\n  \
+         run) echo run >> '{log}'; sleep 1; echo cid; exit 0 ;;\n  exec) echo hi; exit 0 ;;\nesac\nexit 0\n",
+        log = log.display()
+    );
+    let runtime = dir.join("podman");
+    std::fs::write(&runtime, script).expect("write scripted runtime");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
+        .expect("make scripted runtime executable");
+
+    let ctx = ctx();
+    let backend = ContainerBackend::from_descriptor(
+        &descriptor("podman", Some("example/image:latest")),
+        &ctx.working_dir,
+    )
+    .with_runtime_path(runtime);
+    let (bash, _) = NamedTool::new("Bash");
+    let call = || {
+        ExecutionBackend::execute_tool(
+            &backend,
+            BackendToolCall {
+                tool: &bash,
+                input: json!({ "command": "echo hi" }),
+                ctx: &ctx,
+            },
+        )
+    };
+
+    let (first, second) = tokio::join!(call(), call());
+    assert!(first.is_ok(), "first dispatch: {first:?}");
+    assert!(second.is_ok(), "second dispatch: {second:?}");
+    let calls = std::fs::read_to_string(&log).expect("runtime call log");
+    assert_eq!(
+        calls.lines().filter(|l| *l == "run").count(),
+        1,
+        "the sandbox must be started once, calls: {calls:?}"
+    );
+}
