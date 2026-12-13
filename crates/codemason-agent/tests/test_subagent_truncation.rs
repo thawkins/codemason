@@ -17,7 +17,7 @@
 //!    - `wait_agents` `ToolOutput.content` is exempt from the generic
 //!      12k head+tail cut: when the combined batch exceeds the inline
 //!      budget, the full payload is diverted to
-//!      `log/subagents/wait-batch-<ts>.md` and a per-task index (with
+//!      `log/subagents/wait-batch-<hash>.md` and a per-task index (with
 //!      `output_file` paths and previews) is handed back instead.
 //!
 //! 2. **Combined-batch context truncation** - even when every individual
@@ -120,4 +120,41 @@ fn test_list_agents_short_result_not_marked() {
     let out = tool_result_content_for_llm("list_agents", content, None);
     assert_eq!(out.as_ref(), content);
     assert!(!out.contains("batch"));
+}
+
+/// Pull the diverted batch-file path out of an exempt-path index header.
+fn batch_path_from_index(out: &str) -> std::path::PathBuf {
+    let start = out.find("written to ").expect("index names the batch file") + "written to ".len();
+    let end = start
+        + out[start..]
+            .find(". Use `read`")
+            .expect("path is terminated");
+    std::path::PathBuf::from(&out[start..end])
+}
+
+/// Two oversized batches converted back to back (as a full history rebuild
+/// does, well inside one millisecond) must each keep their own file: a
+/// timestamp-only name let the second write replace the first, so the first
+/// index pointed the model at the other batch's findings.
+#[test]
+fn test_wait_agents_back_to_back_batches_do_not_overwrite_each_other() {
+    sandbox_log_root();
+    let first = format!("batch A\n{}", "first batch finding. ".repeat(2_000));
+    let second = format!("batch B\n{}", "second batch finding. ".repeat(2_000));
+    assert!(first.len() > 32_000 && second.len() > 32_000);
+
+    let out_a = tool_result_content_for_llm("wait_agents", &first, None);
+    let out_b = tool_result_content_for_llm("wait_agents", &second, None);
+
+    let path_a = batch_path_from_index(&out_a);
+    let path_b = batch_path_from_index(&out_b);
+    assert_ne!(path_a, path_b, "two batches were given the same file");
+    assert_eq!(
+        std::fs::read_to_string(&path_a).expect("batch A on disk"),
+        first
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path_b).expect("batch B on disk"),
+        second
+    );
 }

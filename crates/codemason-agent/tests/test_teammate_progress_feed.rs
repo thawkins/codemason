@@ -135,14 +135,18 @@ async fn wait_until<F: Fn() -> bool>(done: F, bound: Duration) -> bool {
 /// teammate to its own build.
 #[tokio::test]
 async fn test_a_teammates_own_events_keep_it_alive_past_the_watchdog_window() {
-    let fx = fixture("prog-lived", Duration::from_millis(60)).await;
+    // The window is 20 event gaps wide. With a 60 ms window (three gaps) a
+    // scheduling stall of more than 60 ms in a loaded full-suite run - or the
+    // spawn-to-first-event gap - let the watchdog fail a member that was making
+    // progress, so the test failed only under load.
+    let fx = fixture("prog-lived", Duration::from_millis(400)).await;
     let _feed = fx
         .manager
         .watch_teammate_progress_for_test(&fx.agent_id, &fx.session_id);
     Arc::clone(&fx.manager).start_watchdog();
 
     // Five windows' worth of work, one event per 20 ms.
-    for step in 0..15 {
+    for step in 0..100 {
         match step % 3 {
             0 => fx.bus.publish(Event::TextDelta {
                 session_id: fx.session_id.clone(),

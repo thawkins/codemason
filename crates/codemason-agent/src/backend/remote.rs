@@ -732,6 +732,9 @@ pub async fn relay_turn(
 
     let mut stream = Box::pin(response.bytes_stream());
     let mut buffer = String::new();
+    // Bytes of a UTF-8 character split across two network chunks, held until
+    // the rest arrives so it is not decoded as two replacement characters.
+    let mut pending: Vec<u8> = Vec::new();
     let mut outcome = RemoteTurnOutcome::default();
     let deadline = tokio::time::Instant::now() + TURN_TIMEOUT;
 
@@ -769,7 +772,8 @@ pub async fn relay_turn(
                 ));
             }
             Ok(Some(Ok(bytes))) => {
-                buffer.push_str(&String::from_utf8_lossy(&bytes));
+                pending.extend_from_slice(&bytes);
+                buffer.push_str(&take_complete_utf8(&mut pending));
                 for frame in drain_frames(&mut buffer) {
                     let Some((name, data)) = parse_sse_frame(&frame) else {
                         continue;
@@ -806,6 +810,42 @@ pub async fn relay_turn(
             }
         }
     }
+}
+
+/// Decode and drain `pending` up to any incomplete UTF-8 sequence at its end.
+///
+/// The trailing partial character (at most 3 bytes) stays in `pending` for the
+/// next chunk; genuinely invalid bytes are still replaced with U+FFFD.
+fn take_complete_utf8(pending: &mut Vec<u8>) -> String {
+    let complete = match std::str::from_utf8(pending) {
+        Ok(_) => pending.len(),
+        // `error_len() == None` means the input ended mid-character.
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        // Invalid bytes earlier on: keep only an incomplete tail, if any.
+        Err(_) => pending.len() - incomplete_utf8_tail(pending),
+    };
+    let text = String::from_utf8_lossy(&pending[..complete]).into_owned();
+    pending.drain(..complete);
+    text
+}
+
+/// Length of an incomplete UTF-8 sequence at the end of `bytes` (0 to 3).
+fn incomplete_utf8_tail(bytes: &[u8]) -> usize {
+    for back in 1..=bytes.len().min(3) {
+        let byte = bytes[bytes.len() - back];
+        if byte & 0xC0 == 0x80 {
+            // Continuation byte: keep looking for the lead byte.
+            continue;
+        }
+        let needed = match byte {
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => return 0,
+        };
+        return if needed > back { back } else { 0 };
+    }
+    0
 }
 
 /// Split `buffer` into complete SSE frames, leaving any partial tail in place.

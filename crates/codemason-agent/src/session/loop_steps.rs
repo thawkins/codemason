@@ -279,7 +279,22 @@ impl SessionProcessor {
             // `create_client` is amortised over the whole session instead of
             // being re-created on every turn.
             let cache_key = format!("{}/{}", model_ref.provider_id, model_ref.model_id);
-            if let Some(cached) = self.llm_client_cache.read().get(&cache_key).map(Arc::clone) {
+            // The entry is reused only when it was built with the credentials
+            // and base URL resolved for this turn; otherwise it is rebuilt and
+            // replaced. The fingerprint covers the AWS credentials Bedrock
+            // resolves inside `create_client`, which ignore `api_key`.
+            let credential_fingerprint =
+                codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                    &model_ref.provider_id,
+                    &api_key,
+                    &options,
+                );
+            let cached = self
+                .llm_client_cache
+                .read()
+                .get(&cache_key)
+                .and_then(|entry| entry.client_for(credential_fingerprint, base_url.as_deref()));
+            if let Some(cached) = cached {
                 cached
             } else {
                 match provider
@@ -295,14 +310,23 @@ impl SessionProcessor {
                         {
                             let mut cache = self.llm_client_cache.write();
                             const MAX_LLM_CLIENTS: usize = 8;
-                            if cache.len() >= MAX_LLM_CLIENTS {
+                            // A rebuilt entry replaces its own slot, so only a
+                            // new key needs room.
+                            if cache.len() >= MAX_LLM_CLIENTS && !cache.contains_key(&cache_key) {
                                 // Evict an arbitrary entry (HashMap has no
                                 // ordering, so this is effectively random).
                                 if let Some(key) = cache.keys().next().cloned() {
                                     cache.remove(&key);
                                 }
                             }
-                            cache.insert(cache_key, arc.clone());
+                            cache.insert(
+                                cache_key,
+                                crate::session::processor::CachedLlmClient::new(
+                                    Arc::clone(&arc),
+                                    credential_fingerprint,
+                                    base_url.as_deref(),
+                                ),
+                            );
                         }
                         arc
                     }
@@ -1085,6 +1109,11 @@ impl SessionProcessor {
                     let stall_secs = agent
                         .stall_timeout_secs
                         .unwrap_or(self.stream_config.timeout_secs);
+                    // Set when the poll below timed out. The stalled stream is
+                    // never polled again: the synthesised error is handled and
+                    // the read loop ends, so the retry / fatal checks after it
+                    // run. Polling it again only timed out again, forever.
+                    let mut stream_stalled = false;
                     let next_event = match tokio::time::timeout(
                         std::time::Duration::from_secs(stall_secs),
                         stream.next(),
@@ -1093,6 +1122,7 @@ impl SessionProcessor {
                     {
                         Ok(event) => event,
                         Err(_) => {
+                            stream_stalled = true;
                             debug!(
                                 stall_secs,
                                 "Stream stalled - no data for {stall_secs}s, \
@@ -1246,6 +1276,10 @@ impl SessionProcessor {
                                 StreamErrorAction::Fatal(message) => {
                                     fatal_stream_error = Some(message);
                                 }
+                            }
+                            if stream_stalled {
+                                self.flush_stream_buffer(session_id, &mut stream_buffer);
+                                break;
                             }
                         }
                         StreamEvent::RateLimit {

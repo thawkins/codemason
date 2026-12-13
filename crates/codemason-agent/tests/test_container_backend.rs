@@ -645,3 +645,346 @@ async fn sandbox_bash_still_enforces_the_seven_layer_validator() {
 
     remove_sandbox(runtime, &container, &volume);
 }
+
+/// Two concurrent first dispatches provision the sandbox once. Without a lock
+/// across the check / `rm -f` / `run` sequence both saw `Unprovisioned` and both
+/// ran it, so one call's `rm -f` removed the container the other had just
+/// started (or its `run` hit the name clash and left a sticky `Failed` state).
+#[cfg(unix)]
+#[tokio::test]
+async fn concurrent_first_dispatches_provision_the_sandbox_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp")
+        .join(format!("container-race-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let log = dir.join("calls.log");
+    let _ = std::fs::remove_file(&log); // INTENTIONAL: a fresh log per run.
+    // A scripted runtime: no container is running yet, `run` is slow enough for
+    // the two dispatches to overlap, and `exec` succeeds.
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  container) exit 1 ;;\n  rm) echo rm >> '{log}'; exit 0 ;;\n  \
+         run) echo run >> '{log}'; sleep 1; echo cid; exit 0 ;;\n  exec) echo hi; exit 0 ;;\nesac\nexit 0\n",
+        log = log.display()
+    );
+    let runtime = dir.join("podman");
+    std::fs::write(&runtime, script).expect("write scripted runtime");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
+        .expect("make scripted runtime executable");
+
+    let ctx = ctx();
+    let backend = ContainerBackend::from_descriptor(
+        &descriptor("podman", Some("example/image:latest")),
+        &ctx.working_dir,
+    )
+    .with_runtime_path(runtime);
+    let (bash, _) = NamedTool::new("Bash");
+    let call = || {
+        ExecutionBackend::execute_tool(
+            &backend,
+            BackendToolCall {
+                tool: &bash,
+                input: json!({ "command": "echo hi" }),
+                ctx: &ctx,
+            },
+        )
+    };
+
+    let (first, second) = tokio::join!(call(), call());
+    assert!(first.is_ok(), "first dispatch: {first:?}");
+    assert!(second.is_ok(), "second dispatch: {second:?}");
+    let calls = std::fs::read_to_string(&log).expect("runtime call log");
+    assert_eq!(
+        calls.lines().filter(|l| *l == "run").count(),
+        1,
+        "the sandbox must be started once, calls: {calls:?}"
+    );
+}
+
+/// A fresh `target/temp/<name>-<pid>` scratch directory.
+#[cfg(unix)]
+fn scratch_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp")
+        .join(format!("{name}-{}", std::process::id()));
+    // INTENTIONAL: a fresh scratch tree per run; absence is fine.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+/// Write a scripted `podman` into `dir` and return its path. `arms` holds the
+/// `case "$1"` arms.
+#[cfg(unix)]
+fn scripted_runtime(dir: &std::path::Path, arms: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let runtime = dir.join("podman");
+    std::fs::write(
+        &runtime,
+        format!("#!/bin/sh\ncase \"$1\" in\n{arms}\nesac\nexit 0\n"),
+    )
+    .expect("write scripted runtime");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
+        .expect("make scripted runtime executable");
+    runtime
+}
+
+/// Dispatch `Bash` with `echo hi` through `backend` for `ctx`.
+#[cfg(unix)]
+async fn dispatch_bash(
+    backend: &ContainerBackend,
+    tool: &NamedTool,
+    ctx: &ToolContext,
+) -> anyhow::Result<ToolOutput> {
+    ExecutionBackend::execute_tool(
+        backend,
+        BackendToolCall {
+            tool,
+            input: json!({ "command": "echo hi" }),
+            ctx,
+        },
+    )
+    .await
+}
+
+/// A failed `append_to_file` / `rm` inside the sandbox must fail the call. The
+/// scripts used to end in `; echo ...`, so the shell exited 0 and the model was
+/// told the write or delete had happened.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_append_and_rm_report_a_failed_shell_step() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    // The runtime reports the container as running and runs `exec` scripts on
+    // the host inside the scratch workspace, so the real shell exit status is
+    // what `file_output` sees.
+    let dir = scratch_dir("container-exit-status");
+    let runtime = scripted_runtime(
+        &dir,
+        "  container) echo true; exit 0 ;;\n  exec) shift 2; exec \"$@\" ;;",
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(workspace.join("adir")).expect("dir target for append");
+    std::fs::create_dir_all(workspace.join("locked")).expect("locked dir");
+    std::fs::write(workspace.join("locked/keep.txt"), "x").expect("file to rm");
+    std::fs::set_permissions(
+        workspace.join("locked"),
+        std::fs::Permissions::from_mode(0o555),
+    )
+    .expect("make dir read-only");
+
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+
+    let (append, _) = NamedTool::new("append_to_file");
+    let appended = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &append,
+            input: json!({ "path": "adir", "content": "more" }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+    let (rm, _) = NamedTool::new("rm");
+    let removed = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &rm,
+            input: json!({ "path": "locked/keep.txt" }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+    // Restore write permission so the scratch tree can be cleaned up next run.
+    std::fs::set_permissions(
+        workspace.join("locked"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("restore dir permissions");
+
+    assert!(
+        appended.is_err(),
+        "append to a directory must fail: {appended:?}"
+    );
+    assert!(
+        workspace.join("locked/keep.txt").exists() && removed.is_err(),
+        "an rm that could not delete must fail: {removed:?}"
+    );
+}
+
+/// A provisioning failure is replayed for the session that hit it (FR-031: the
+/// turn fails, nothing runs on the host), but the backend is cached for the
+/// whole process, so a new session must get a fresh provisioning attempt rather
+/// than inherit the failure until restart.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_provision_failure_is_sticky_per_session_only() {
+    let dir = scratch_dir("container-sticky");
+    let marker = dir.join("fail-run");
+    let log = dir.join("calls.log");
+    std::fs::write(&marker, "").expect("failure marker");
+    // `run` fails while the marker exists; no container is running.
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) exit 1 ;;\n  rm) exit 0 ;;\n  run) echo run >> '{log}'; \
+             if [ -e '{marker}' ]; then echo 'pull timed out' >&2; exit 1; fi; echo cid; exit 0 ;;\n  \
+             exec) echo hi; exit 0 ;;",
+            log = log.display(),
+            marker = marker.display()
+        ),
+    );
+
+    let first = ctx();
+    let mut second = ctx();
+    second.session_id = "container-test-2".to_string();
+    let backend = ContainerBackend::from_descriptor(
+        &descriptor("podman", Some("example/image:latest")),
+        &first.working_dir,
+    )
+    .with_runtime_path(runtime);
+    let (bash, runs) = NamedTool::new("Bash");
+
+    assert!(
+        dispatch_bash(&backend, &bash, &first).await.is_err(),
+        "first provision fails"
+    );
+    // The cause is fixed (e.g. the registry is reachable again).
+    std::fs::remove_file(&marker).expect("clear failure marker");
+    assert!(
+        dispatch_bash(&backend, &bash, &first).await.is_err(),
+        "the failing session replays its error"
+    );
+    let retried = dispatch_bash(&backend, &bash, &second).await;
+    assert!(
+        retried.is_ok(),
+        "a new session must retry provisioning: {retried:?}"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "no host execution");
+    let calls = std::fs::read_to_string(&log).expect("runtime call log");
+    assert_eq!(calls.lines().count(), 2, "one failed and one fresh `run`");
+}
+
+/// A session's provisioning failure stays sticky for that session even after
+/// another session retries: a second session failing must not replace the
+/// first session's error, and a second session succeeding must not turn the
+/// first session's next dispatch into a success.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_provision_failure_survives_another_sessions_retry() {
+    let dir = scratch_dir("container-sticky-retry");
+    let marker = dir.join("fail-run");
+    // `run` fails with the marker's text while the marker exists.
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) exit 1 ;;\n  rm) exit 0 ;;\n  run) \
+             if [ -e '{marker}' ]; then cat '{marker}' >&2; exit 1; fi; echo cid; exit 0 ;;\n  \
+             exec) echo hi; exit 0 ;;",
+            marker = marker.display()
+        ),
+    );
+
+    let a = ctx();
+    let mut b = ctx();
+    b.session_id = "container-test-b".to_string();
+    let mut c = ctx();
+    c.session_id = "container-test-c".to_string();
+    let backend = ContainerBackend::from_descriptor(
+        &descriptor("podman", Some("example/image:latest")),
+        &a.working_dir,
+    )
+    .with_runtime_path(runtime);
+    let (bash, runs) = NamedTool::new("Bash");
+    let err_text = |r: anyhow::Result<ToolOutput>| match r {
+        Ok(out) => panic!("expected a provisioning error, got {out:?}"),
+        Err(e) => e.to_string(),
+    };
+
+    std::fs::write(&marker, "failure-of-a").expect("marker a");
+    let a_err = err_text(dispatch_bash(&backend, &bash, &a).await);
+    assert!(a_err.contains("failure-of-a"), "a's own failure: {a_err}");
+
+    std::fs::write(&marker, "failure-of-b").expect("marker b");
+    let b_err = err_text(dispatch_bash(&backend, &bash, &b).await);
+    assert!(b_err.contains("failure-of-b"), "b's own failure: {b_err}");
+    let a_again = err_text(dispatch_bash(&backend, &bash, &a).await);
+    assert!(
+        a_again.contains("failure-of-a"),
+        "a must replay its own failure, not b's: {a_again}"
+    );
+
+    std::fs::remove_file(&marker).expect("clear marker");
+    let c_ok = dispatch_bash(&backend, &bash, &c).await;
+    assert!(c_ok.is_ok(), "a new session provisions: {c_ok:?}");
+    let a_after = dispatch_bash(&backend, &bash, &a).await;
+    assert!(
+        a_after.is_err_and(|e| e.to_string().contains("failure-of-a")),
+        "a must still replay its failure after another session succeeds"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "no host execution");
+}
+
+/// A `Bash` timeout must kill the command *inside* the sandbox, not only the
+/// host-side `exec` client (killing the client leaves the in-container process
+/// running for the rest of the sandbox's life), and must report a timed-out
+/// Bash failure with the partial output, as the local backend does.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_bash_timeout_kills_the_in_sandbox_command() {
+    // `exec` runs the script on the host, standing in for the sandbox shell.
+    let dir = scratch_dir("container-bash-timeout");
+    let runtime = scripted_runtime(
+        &dir,
+        "  container) echo true; exit 0 ;;\n  exec) shift 2; exec \"$@\" ;;",
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+
+    let (bash, _) = NamedTool::new("Bash");
+    let result = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &bash,
+            input: json!({
+                "command": "echo partial; sh -c 'echo $$ > pid; exec sleep 300'",
+                "timeout": 1
+            }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+
+    let pid = std::fs::read_to_string(workspace.join("pid")).expect("pid written");
+    let proc_dir = std::path::Path::new("/proc").join(pid.trim());
+    // A SIGKILLed process can linger briefly before it is reaped.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while proc_dir.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let survived = proc_dir.exists();
+    if survived {
+        // INTENTIONAL: clean up the leaked process before failing.
+        let _ = std::process::Command::new("kill")
+            .args(["-9", pid.trim()])
+            .status();
+    }
+    assert!(!survived, "the in-sandbox command survived the timeout");
+    let error = format!("{:#}", result.expect_err("a timeout is a Bash failure"));
+    assert!(
+        error.contains("timed out after 1 seconds") && error.contains("partial"),
+        "timeout error must name the timeout and keep partial output: {error}"
+    );
+}

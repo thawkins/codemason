@@ -214,6 +214,208 @@ fn test_deny_reason_bash_out_of_scope_path_token() {
     assert!(reason.contains("scope violation"), "reason: {reason}");
 }
 
+/// A reading command that only redirects its output is not a write to the
+/// paths it reads: only the redirection target is checked against read-only.
+#[test]
+fn test_deny_reason_bash_redirected_read_of_read_only_path_allowed() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    for command in [
+        "grep foo tests/test_a.rs > /dev/null",
+        "cat tests/x.rs 2>/dev/null",
+        "grep foo tests/test_a.rs > out.log 2>&1",
+    ] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "redirected read must be allowed: {command}"
+        );
+    }
+    // Redirecting INTO a read-only path is still a write, even when another
+    // redirection (`2>&1`) follows it.
+    for command in [
+        "echo x > tests/a.rs",
+        "echo x >tests/a.rs 2>&1",
+        "echo x > tests/a.rs 2>/dev/null",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+}
+
+/// Redirection tokens (`2>/dev/null`, `> /dev/null`) are not file operations
+/// subject to the scope boundary.
+#[test]
+fn test_deny_reason_bash_dev_null_redirection_not_scope_violation() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    for command in [
+        "cargo test 2>/dev/null",
+        "ls src/ > /dev/null",
+        "cargo build &>/dev/null",
+    ] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "discarding output must not be a scope violation: {command}"
+        );
+    }
+    // A redirection to a real out-of-scope file is still a scope violation.
+    let reason = spec
+        .deny_reason("Bash", &serde_json::json!({"command": "ls 2>/var/log/x"}))
+        .unwrap_or_default();
+    assert!(reason.contains("scope violation"), "reason: {reason}");
+}
+
+/// File-mutating bash commands on bare filenames (no `/`) are checked
+/// against read-only globs like the equivalent Write/Edit call.
+#[test]
+fn test_deny_reason_bash_write_to_bare_read_only_filename() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["Cargo.toml".to_string(), "*.lock".to_string()];
+    for command in [
+        "rm Cargo.lock",
+        "mv Cargo.toml x",
+        "sed -i s/a/b/ Cargo.toml",
+        "cargo fmt && rm -f 'Cargo.lock'",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+    // Reading a bare read-only filename stays allowed.
+    assert_eq!(
+        spec.deny_reason("Bash", &serde_json::json!({"command": "cat Cargo.toml"})),
+        None
+    );
+}
+
+/// A source path keeps its scope check when a redirection is glued to it
+/// (`key>/dev/null`) or when a quoted / escaped filename contains a
+/// redirection character (`'outside/a>b'`).
+#[test]
+fn test_deny_reason_bash_scope_keeps_paths_beside_redirections() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    for command in [
+        "cat secrets/key>/dev/null",
+        "cat secrets/key 2>/dev/null",
+        "cat 'outside/a>b'",
+        "cat \"outside/a<b\"",
+        "cat outside/a\\>b",
+        "cat < outside/in.txt",
+        "cat src/a.rs >>outside/log",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(
+            reason.contains("scope violation"),
+            "{command}: reason: {reason}"
+        );
+    }
+    for command in ["cat src/a.rs>/dev/null", "cat 'src/a>b' 2>&1 | head"] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "in-scope command must be allowed: {command}"
+        );
+    }
+}
+
+/// A write command's operands stay protected when a redirection is glued to
+/// them, when they are quoted with redirection characters, and when they
+/// start with `-` after the `--` option terminator.
+#[test]
+fn test_deny_reason_bash_read_only_keeps_operands_beside_redirections() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string(), "*.txt".to_string()];
+    for command in [
+        "rm tests/a.rs>/dev/null",
+        "rm 'tests/a<b'",
+        "rm tests/a\\>b",
+        "rm -f -- -notes.txt",
+        "echo x >| tests/a.rs",
+        "echo x &>>tests/a.rs",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+    // Reading from a read-only file via `<` is not a write.
+    assert_eq!(
+        spec.deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "wc -l < tests/a.rs > out.log"})
+        ),
+        None
+    );
+}
+
+/// A write nested in a command substitution, a process substitution, a
+/// subshell or a compound-command keyword is still a write: the shell runs it
+/// before (or as part of) the visible command.
+#[test]
+fn test_deny_reason_bash_read_only_sees_nested_commands() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    for command in [
+        "echo $(rm tests/a.rs)",
+        "echo \"$(rm tests/a.rs)\"",
+        "echo `rm tests/a.rs`",
+        "echo \"`rm tests/a.rs`\"",
+        "echo $(cat x; rm tests/a.rs)",
+        "echo $(echo $(rm tests/a.rs))",
+        "diff <(rm tests/a.rs) b",
+        "(rm tests/a.rs)",
+        "{ rm tests/a.rs; }",
+        "if true; then rm tests/a.rs; fi",
+        "for f in x; do rm tests/a.rs; done",
+        "! rm tests/a.rs",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+    // Quoted text is not executed.
+    for command in ["echo '$(rm tests/a.rs)'", "echo \"\\$(rm tests/a.rs)\""] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "{command}"
+        );
+    }
+}
+
+/// The scope check sees paths read inside a command substitution.
+#[test]
+fn test_deny_reason_bash_scope_sees_nested_commands() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    for command in [
+        "cat \"src/$(cat secrets/key)\"",
+        "cat src/`cat secrets/key`",
+        "cat src/$(cat secrets/key)",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("scope"), "{command}: reason: {reason}");
+    }
+    assert_eq!(
+        spec.deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "echo $(cat src/a.rs)"})
+        ),
+        None
+    );
+}
+
 // --- Integration: the permission layer denies and observes ------------------
 
 /// The mock returns one of these per `chat` call, in order; the last entry

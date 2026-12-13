@@ -659,6 +659,78 @@ async fn acp_turn_renders_every_update_kind() {
     assert_eq!(assistant_text(&processor, &session_id), "Hello from ACP");
 }
 
+/// An ACP agent that reports one already-completed `tool_call`, then a second
+/// call that is updated to `in_progress` before it completes.
+const ACP_TOOL_LIFECYCLE_AGENT: &str = r#"
+import sys, json
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def update(body):
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": "s-1", "update": body}})
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    method = req.get("method")
+    rid = req.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s-1"}})
+    elif method == "session/prompt":
+        update({"sessionUpdate": "tool_call", "toolCallId": "tc-1",
+                "title": "run tests", "status": "completed"})
+        update({"sessionUpdate": "tool_call", "toolCallId": "tc-2",
+                "title": "build", "status": "pending"})
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "tc-2",
+                "title": "build", "status": "in_progress"})
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "tc-2",
+                "title": "build", "status": "completed"})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        sys.stdout.flush()
+"#;
+
+#[tokio::test]
+async fn acp_turn_ends_each_tool_call_once_with_its_id() {
+    // A terminal `tool_call` must end with its own call id and title (a UI pairs
+    // start and end by id), and a non-terminal `tool_call_update`
+    // (`in_progress`) must not end the call early.
+    let script = write_script("rad_tool_lifecycle_agent.py", ACP_TOOL_LIFECYCLE_AGENT);
+    let processor = make_processor(acp_config("rad-acp-life", &script));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("rad-acp-life", "Rad ACP lifecycle");
+
+    let mut rx = processor.event_bus.subscribe();
+    let cancel = Arc::new(AtomicBool::new(false));
+    processor
+        .process_message(&session_id, "hi", &agent, cancel)
+        .await
+        .expect("the ACP relay must succeed");
+
+    let ends: Vec<(String, String)> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::ToolCallEnd { call_id, tool, .. } => Some((call_id, tool)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        vec![
+            ("tc-1".to_string(), "run tests".to_string()),
+            ("tc-2".to_string(), "build".to_string()),
+        ],
+        "each call ends once, on its terminal status, with its own id and title"
+    );
+}
+
 #[tokio::test]
 async fn acp_turn_failure_on_subprocess_exit_publishes_describe() {
     // FR-036: a subprocess that exits before replying fails the turn; the failure
@@ -829,4 +901,54 @@ async fn automation_override_wins_over_the_session_stored_backend() {
     assert!(result.is_ok(), "the automation's backend wins: {result:?}");
     assert_eq!(assistant_text(&processor, &session_id), "Hello world");
     handle.abort();
+}
+
+#[tokio::test]
+async fn test_remote_turn_returns_the_persisted_assistant_reply() {
+    // A sub-agent task or forked skill reads its result from the message
+    // `process_message` returns, so a remote turn must hand back the mirrored
+    // reply rather than a fresh empty message.
+    let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
+    let processor = make_processor(remote_config(&uid(), &url));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("general", "General");
+
+    let reply = processor
+        .process_message(
+            &session_id,
+            "say hello",
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("a healthy relay must succeed");
+
+    assert_eq!(
+        reply.text_content(),
+        "Hello world",
+        "the returned message carries the mirrored reply"
+    );
+    handle.abort();
+}
+
+#[tokio::test]
+async fn test_acp_turn_returns_the_persisted_assistant_reply() {
+    // Same contract as the remote turn: the caller gets the relayed text.
+    let script = write_script("rad_reply_agent.py", ACP_MULTI_UPDATE_AGENT);
+    let processor = make_processor(acp_config("rad-acp-reply", &script));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("rad-acp-reply", "Rad ACP");
+
+    let reply = processor
+        .process_message(&session_id, "hi", &agent, Arc::new(AtomicBool::new(false)))
+        .await
+        .expect("the ACP relay must succeed");
+
+    assert_eq!(
+        reply.text_content(),
+        "Hello from ACP",
+        "the returned message carries the relayed reply"
+    );
 }

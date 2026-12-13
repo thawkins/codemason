@@ -17,11 +17,11 @@
 //! ```
 //!
 //! The image is expected to provide a minimal POSIX shell userland (`sh`, `sed`,
-//! `grep`, `find`, `base64`); the container command is `sleep infinity` so the
-//! sandbox stays up for the whole session and each tool call is one cheap
-//! `exec`. The container is created before the first tool call is dispatched, so
-//! the project is "made available to it" (FR-009) as a workspace that survives the
-//! session.
+//! `grep`, `find`, `base64`, and `setsid` for the `Bash` timeout watchdog); the
+//! container command is `sleep infinity` so the sandbox stays up for the whole
+//! session and each tool call is one cheap `exec`. The container is created
+//! before the first tool call is dispatched, so the project is "made available
+//! to it" (FR-009) as a workspace that survives the session.
 //!
 //! ## Workspace isolation (FR-020, FR-035)
 //!
@@ -57,6 +57,7 @@
 //! fail the turn and surface the provisioning error ([`BackendErrorKind::Provision`]).
 //! The backend never runs the tool on the host instead.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -92,15 +93,20 @@ const FILE_EXEC_TIMEOUT_SECS: u64 = 120;
 /// truncated, matching the core tools' output discipline.
 const MAX_OUTPUT_LINES: usize = 500;
 
-/// Provisioning state of a session's sandbox.
-enum ProvisionState {
-    /// The container has not been started yet.
-    Unprovisioned,
+/// Provisioning state of the sandbox, shared by every session using it.
+#[derive(Default)]
+struct ProvisionState {
     /// The container is up and every `exec` targets it.
-    Ready,
-    /// Provisioning failed; the stored message is replayed on every dispatch so
-    /// the failure is stable and the tool is never run on the host (FR-031).
-    Failed(String),
+    ready: bool,
+    /// Provisioning failures keyed by the session that hit them. Each message
+    /// is replayed on every later dispatch in that session so the failure is
+    /// stable there and the tool is never run on the host (FR-031). The backend
+    /// is cached process-wide, so a dispatch from any other session retries
+    /// provisioning instead of inheriting a possibly transient failure until
+    /// restart. Failures are kept per session (not in one slot) so another
+    /// session's retry - whether it succeeds or fails - cannot replace or clear
+    /// this session's sticky error.
+    failures: HashMap<String, String>,
 }
 
 /// The `podman`/`docker` execution backend (FR-001).
@@ -130,6 +136,12 @@ pub struct ContainerBackend {
     resolver: Arc<dyn SecretResolver>,
     /// Provisioning state.
     state: Mutex<ProvisionState>,
+    /// Held across the whole check / `rm -f` / `run` sequence of
+    /// [`Self::ensure_ready`]. Without it two concurrent first dispatches both
+    /// saw `Unprovisioned` and both provisioned: one call's `rm -f` removed the
+    /// container the other had just started, or its `run` hit the name clash
+    /// and recorded a sticky failure.
+    provision_lock: tokio::sync::Mutex<()>,
 }
 
 impl ContainerBackend {
@@ -179,8 +191,19 @@ impl ContainerBackend {
             owner: descriptor.display_name().to_string(),
             credential_names,
             resolver: Arc::new(MapSecretResolver::default()),
-            state: Mutex::new(ProvisionState::Unprovisioned),
+            state: Mutex::new(ProvisionState::default()),
+            provision_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Point the sandbox at a specific runtime binary instead of the one found
+    /// on `PATH` at construction. Test seam: lets a test drive provisioning
+    /// with a scripted runtime.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_runtime_path(mut self, path: PathBuf) -> Self {
+        self.runtime_path = Some(path);
+        self
     }
 
     /// Supply the credential store the sandbox resolves its credentials from at
@@ -240,11 +263,9 @@ impl ContainerBackend {
             .collect()
     }
 
-    /// Record a provisioning failure, returning the structured error.
+    /// Build a provisioning failure; [`Self::ensure_ready`] records it against
+    /// the dispatching session.
     fn fail(&self, message: String) -> BackendError {
-        if let Ok(mut guard) = self.state.lock() {
-            *guard = ProvisionState::Failed(message.clone());
-        }
         BackendError::new(self.runtime.kind(), BackendErrorKind::Provision, message)
     }
 
@@ -254,23 +275,49 @@ impl ContainerBackend {
     ///
     /// Returns a [`BackendErrorKind::Provision`] failure when the runtime is
     /// missing, no image is configured, or the container cannot be started. The
-    /// error is sticky: a later dispatch replays it rather than retrying or
-    /// falling back to host execution (FR-031).
-    async fn ensure_ready(&self) -> Result<(), BackendError> {
-        if let Ok(guard) = self.state.lock() {
-            match &*guard {
-                ProvisionState::Ready => return Ok(()),
-                ProvisionState::Failed(message) => {
-                    return Err(BackendError::new(
-                        self.runtime.kind(),
-                        BackendErrorKind::Provision,
-                        message.clone(),
-                    ));
-                }
-                ProvisionState::Unprovisioned => {}
-            }
+    /// error is sticky for `session_id`: a later dispatch in that session
+    /// replays it rather than retrying or falling back to host execution
+    /// (FR-031); another session retries.
+    async fn ensure_ready(&self, session_id: &str) -> Result<(), BackendError> {
+        if let Some(settled) = self.settled_state(session_id) {
+            return settled;
         }
+        let _provisioning = self.provision_lock.lock().await;
+        // A concurrent dispatch may have provisioned (or failed) the sandbox
+        // while this one waited for the lock.
+        if let Some(settled) = self.settled_state(session_id) {
+            return settled;
+        }
+        let result = self.provision().await;
+        if let Err(error) = &result
+            && let Ok(mut guard) = self.state.lock()
+        {
+            guard
+                .failures
+                .insert(session_id.to_string(), error.message().to_string());
+        }
+        result
+    }
 
+    /// The outcome of an earlier provisioning as seen by `session_id`, or
+    /// `None` when it should (re)provision: unprovisioned, or a failure that
+    /// only other sessions hit. The session's own failure is checked before
+    /// shared readiness so it stays sticky after another session provisions.
+    fn settled_state(&self, session_id: &str) -> Option<Result<(), BackendError>> {
+        let guard = self.state.lock().ok()?;
+        if let Some(message) = guard.failures.get(session_id) {
+            return Some(Err(BackendError::new(
+                self.runtime.kind(),
+                BackendErrorKind::Provision,
+                message.clone(),
+            )));
+        }
+        guard.ready.then_some(Ok(()))
+    }
+
+    /// Start (or reuse) the sandbox container. Callers hold
+    /// [`Self::provision_lock`].
+    async fn provision(&self) -> Result<(), BackendError> {
         let Some(bin) = self.runtime_path.clone() else {
             return Err(self.fail(format!(
                 "container runtime '{}' was not found on PATH; the {} backend cannot \
@@ -297,7 +344,7 @@ impl ContainerBackend {
         // credential is never reused for a session that needs it (FR-010).
         if self.container_running(&bin).await && self.container_has_credentials(&bin).await {
             if let Ok(mut guard) = self.state.lock() {
-                *guard = ProvisionState::Ready;
+                guard.ready = true;
             }
             return Ok(());
         }
@@ -335,7 +382,7 @@ impl ContainerBackend {
         match started {
             Ok(output) if output.status.success() => {
                 if let Ok(mut guard) = self.state.lock() {
-                    *guard = ProvisionState::Ready;
+                    guard.ready = true;
                 }
                 tracing::info!(
                     runtime = self.runtime.as_str(),
@@ -527,13 +574,21 @@ impl ExecutionBackend for ContainerBackend {
                 .map_err(|error| {
                     anyhow::anyhow!("bash command rejected by the 7-layer validator: {error}")
                 })?;
-            self.ensure_ready().await?;
+            self.ensure_ready(&call.ctx.session_id).await?;
 
-            let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120);
-            let script = format!("cd {} && {command}", sq(&self.workspace));
+            let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120).max(1);
+            let script = sandbox_timeout_script(
+                &format!("cd {} && {command}", sq(&self.workspace)),
+                timeout_secs,
+            );
             let started = Instant::now();
+            // The in-sandbox watchdog enforces `timeout_secs`; the host deadline
+            // is only a backstop for a wedged runtime, so it gets a grace period.
             let output = self
-                .exec_in_container(&script, Duration::from_secs(timeout_secs.max(1)))
+                .exec_in_container(
+                    &script,
+                    Duration::from_secs(timeout_secs.saturating_add(SANDBOX_TIMEOUT_GRACE_SECS)),
+                )
                 .await
                 .with_context(|| {
                     format!(
@@ -541,12 +596,18 @@ impl ExecutionBackend for ContainerBackend {
                         self.container, self.runtime
                     )
                 })?;
-            return Ok(self.bash_output(output, started.elapsed(), timeout_secs, &command));
+            let elapsed = started.elapsed();
+            if output.status.code() == Some(SANDBOX_TIMEOUT_EXIT)
+                && elapsed >= Duration::from_secs(timeout_secs)
+            {
+                return Err(sandbox_timeout_error(&output, timeout_secs, &command));
+            }
+            return Ok(self.bash_output(output, elapsed, &command));
         }
 
         // 2. The file/search subset the sandbox can serve through `exec`.
         if let Some(script) = container_script(&tool_name, &call.input, &self.workspace)? {
-            self.ensure_ready().await?;
+            self.ensure_ready(&call.ctx.session_id).await?;
             let output = self
                 .exec_in_container(&script, Duration::from_secs(FILE_EXEC_TIMEOUT_SECS))
                 .await
@@ -584,7 +645,6 @@ impl ContainerBackend {
         &self,
         output: std::process::Output,
         elapsed: Duration,
-        timeout_secs: u64,
         command: &str,
     ) -> crate::tool::ToolOutput {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -605,11 +665,6 @@ impl ContainerBackend {
         }
         if content.is_empty() {
             content = "(no output)".to_string();
-        }
-        if !output.status.success() && output.status.code().is_none() {
-            content = format!(
-                "Command timed out after {timeout_secs}s inside the sandbox and was killed.\n{content}"
-            );
         }
         let content = codemason_types::sanitize::redact_secrets(&content);
         let content =
@@ -635,6 +690,65 @@ impl ContainerBackend {
             })),
         }
     }
+}
+
+/// Exit status the sandbox watchdog script reports when it killed the command
+/// (the same value GNU `timeout` uses).
+const SANDBOX_TIMEOUT_EXIT: i32 = 124;
+
+/// Extra seconds the host-side `exec` deadline allows beyond the `Bash`
+/// timeout, so the in-sandbox watchdog fires first.
+const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
+
+/// Wrap `inner` so the sandbox itself kills it after `timeout_secs`.
+///
+/// Killing the host-side `exec` client does not signal the process inside the
+/// container, so the timeout has to be enforced in there. Busybox `timeout`
+/// only signals its direct child (a `cmd; sleep` or a pipeline would survive),
+/// so the command runs in its own session via `setsid` and a watchdog kills
+/// that whole process group. The script exits [`SANDBOX_TIMEOUT_EXIT`] when
+/// the watchdog fired, otherwise with the command's own status.
+fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
+    format!(
+        "setsid sh -lc {inner} & c=$!; \
+         setsid sh -c \"sleep {timeout_secs}; kill -KILL -$c\" 2>/dev/null & w=$!; \
+         wait $c; rc=$?; \
+         if kill -KILL -$w 2>/dev/null; then exit $rc; fi; exit {SANDBOX_TIMEOUT_EXIT}",
+        inner = sq(inner)
+    )
+}
+
+/// The `Bash` timeout failure, worded like the host `Bash` tool's so both
+/// backends report a timeout the same way, with the partial output kept.
+fn sandbox_timeout_error(
+    output: &std::process::Output,
+    timeout_secs: u64,
+    command: &str,
+) -> anyhow::Error {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut partial = stdout.into_owned();
+    if !stderr.is_empty() {
+        if !partial.is_empty() {
+            partial.push('\n');
+        }
+        partial.push_str("[stderr]\n");
+        partial.push_str(&stderr);
+    }
+    let partial = codemason_types::sanitize::redact_secrets(&partial);
+    let partial =
+        codemason_tools_core::truncate::truncate_content(&partial, MAX_OUTPUT_LINES.max(40));
+    let partial_note = if partial.is_empty() {
+        " No output was captured before the timeout.".to_string()
+    } else {
+        format!("\nPartial output captured before timeout:\n{partial}")
+    };
+    anyhow::anyhow!(
+        "Command timed out after {timeout_secs} seconds inside the sandbox and was killed. \
+         The command did not complete within the timeout; investigate the reason it \
+         stalled. Command: {}{partial_note}",
+        codemason_types::sanitize::redact_secrets(command)
+    )
 }
 
 /// Translate a core file/search tool into a sandbox `sh -lc` script.
@@ -681,7 +795,7 @@ fn container_script(tool: &str, input: &Value, workspace: &str) -> anyhow::Resul
             let path = container_path(workspace, required_str(input, "path")?)?;
             let content = required_str(input, "content")?;
             format!(
-                "f={path}; mkdir -p \"$(dirname \"$f\")\"; printf '%s' {payload} | base64 -d >> \"$f\"; echo \"appended to $f\"",
+                "f={path}; mkdir -p \"$(dirname \"$f\")\"; printf '%s' {payload} | base64 -d >> \"$f\" && echo \"appended to $f\"",
                 path = sq(&path),
                 payload = sq(&base64_std(content.as_bytes())),
             )
@@ -693,7 +807,7 @@ fn container_script(tool: &str, input: &Value, workspace: &str) -> anyhow::Resul
             }
             let path = container_path(workspace, raw)?;
             format!(
-                "f={path}; if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then echo \"Error: $f is a directory\"; exit 1; fi; rm -f \"$f\"; echo \"removed $f\"",
+                "f={path}; if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then echo \"Error: $f is a directory\"; exit 1; fi; rm -f \"$f\" && echo \"removed $f\"",
                 path = sq(&path),
             )
         }

@@ -573,3 +573,190 @@ async fn import_reports_a_missing_transcript() {
         .expect_err("a missing transcript must be rejected");
     assert!(err.to_string().contains("transcript.json"), "err: {err}");
 }
+
+// ---------------------------------------------------------------------------
+// Cron schedule fidelity and loop-state re-keying on import.
+// ---------------------------------------------------------------------------
+
+/// Build one exported cron-job JSON entry.
+fn cron_export(id: &str, raw: &str, enabled: bool, stateful: bool) -> serde_json::Value {
+    json!({
+        "id": id,
+        "agent_type": "general",
+        "prompt": "scheduled work",
+        "schedule_form": "repeat_now",
+        "start_at": null,
+        "duration_secs": null,
+        "schedule_raw": raw,
+        "enabled": enabled,
+        "next_due": "2024-01-01T00:00:00Z",
+        "created_at": "2024-01-01T00:00:00Z",
+        "last_fired": null,
+        "stateful": stateful,
+    })
+}
+
+/// Import used to rebuild every job as `repeat_now(duration or 300)` due now
+/// and enabled: a one-shot became a job firing every 5 minutes forever, a
+/// disabled job came back enabled, and a `from <ts> every <d>` job lost its
+/// start. The imported schedule must match the exported expression.
+#[tokio::test]
+async fn import_keeps_cron_schedule_form_start_and_enabled_flag() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("cron-forms.tar.gz");
+    let cron_jobs = serde_json::to_vec(&json!([
+        cron_export("cron-once", "at 2099-01-01T00:00:00Z", false, false),
+        cron_export(
+            "cron-from",
+            "from 2099-06-01T00:00:00Z every 1h",
+            true,
+            false
+        ),
+    ]))
+    .expect("cron json");
+    write_crafted_archive(
+        &archive_path,
+        &[
+            ("manifest.json", &manifest_json("/tmp", json!({}))),
+            ("transcript.json", b"[]"),
+            ("cron_jobs.json", &cron_jobs[..]),
+        ],
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let config = ImportConfig {
+        activate_cron: true,
+        verify_checksums: false,
+        restore_loop_state: false,
+        ..Default::default()
+    };
+    let result = import_session_archive(&storage, None, &archive_path, &config)
+        .await
+        .expect("import");
+    assert_eq!(result.cron_jobs_imported, 2);
+
+    let imported = storage.list_cron_events().expect("list cron");
+    let once = imported
+        .iter()
+        .find(|c| c.schedule_raw.starts_with("at "))
+        .expect("one-shot imported");
+    assert_eq!(once.schedule_form, "one_shot", "one-shot became {once:?}");
+    assert_eq!(once.duration_secs, None);
+    assert!(
+        once.next_due.starts_with("2099-01-01"),
+        "one-shot must stay due at its time: {once:?}"
+    );
+    assert!(!once.enabled, "a disabled job must stay disabled");
+
+    let from = imported
+        .iter()
+        .find(|c| c.schedule_raw.starts_with("from "))
+        .expect("repeat-from imported");
+    assert_eq!(from.schedule_form, "repeat_from", "got {from:?}");
+    assert_eq!(from.duration_secs, Some(3600));
+    assert!(
+        from.start_at
+            .as_deref()
+            .is_some_and(|s| s.starts_with("2099-06-01")),
+        "start time must survive: {from:?}"
+    );
+    assert!(from.enabled);
+}
+
+/// Restored loop state used to keep the exported event id while the imported
+/// job got a fresh id and `stateful = false`, so no job ever read it. The
+/// state must land under the imported job's id, and the job stay stateful.
+#[tokio::test]
+#[serial_test::serial]
+async fn import_rekeys_loop_state_to_the_imported_cron_job() {
+    let config_root = crate::test_temp_dir().expect("config root");
+    let _env = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
+
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("loop-state.tar.gz");
+    let cron_jobs = serde_json::to_vec(&json!([cron_export("cron-old", "every 5m", true, true)]))
+        .expect("cron json");
+    write_crafted_archive(
+        &archive_path,
+        &[
+            ("manifest.json", &manifest_json("/tmp", json!({}))),
+            ("transcript.json", b"[]"),
+            ("cron_jobs.json", &cron_jobs[..]),
+            ("loop-state/cron-old.txt", b"carried state"),
+        ],
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let config = ImportConfig {
+        activate_cron: true,
+        restore_loop_state: true,
+        verify_checksums: false,
+        ..Default::default()
+    };
+    let result = import_session_archive(&storage, None, &archive_path, &config)
+        .await
+        .expect("import");
+    assert_eq!(result.loop_state_files_restored, 1);
+
+    let imported = storage.list_cron_events().expect("list cron");
+    assert_eq!(imported.len(), 1);
+    assert!(imported[0].stateful, "a stateful job must stay stateful");
+    let loop_state_dir = config_root.path().join("codemason").join("loop-state");
+    assert_eq!(
+        std::fs::read_to_string(loop_state_dir.join(format!("{}.txt", imported[0].id)))
+            .expect("loop state under the imported job's id"),
+        "carried state"
+    );
+    assert!(
+        !loop_state_dir.join("cron-old.txt").exists(),
+        "the exported id must not be written: it may name a live job here"
+    );
+}
+
+/// An archive whose second cron job has an invalid schedule used to fail only
+/// after the session, its messages and the first (enabled) job were already
+/// persisted: the job stayed active and a retry duplicated everything, with
+/// no `ImportResult` to clean up from. A failed import must persist nothing.
+#[tokio::test]
+async fn import_with_an_invalid_cron_schedule_persists_nothing() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("bad-cron.tar.gz");
+    let cron_jobs = serde_json::to_vec(&json!([
+        cron_export("cron-good", "every 5m", true, false),
+        cron_export("cron-bad", "not a schedule", true, false),
+    ]))
+    .expect("cron json");
+    let transcript =
+        serde_json::to_vec(&vec![Message::user_text("crafted", "hello")]).expect("transcript");
+    write_crafted_archive(
+        &archive_path,
+        &[
+            ("manifest.json", &manifest_json("/tmp", json!({}))),
+            ("transcript.json", &transcript[..]),
+            ("cron_jobs.json", &cron_jobs[..]),
+        ],
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let config = ImportConfig {
+        activate_cron: true,
+        verify_checksums: false,
+        restore_loop_state: false,
+        ..Default::default()
+    };
+    let err = import_session_archive(&storage, None, &archive_path, &config)
+        .await
+        .expect_err("an invalid schedule must fail the import");
+    assert!(
+        format!("{err:#}").contains("cron-bad"),
+        "error names the bad job: {err:#}"
+    );
+    assert!(
+        storage.list_cron_events().expect("list cron").is_empty(),
+        "no cron job may stay active after a failed import"
+    );
+    assert!(
+        storage.list_sessions().expect("list sessions").is_empty(),
+        "no session may be created by a failed import"
+    );
+}

@@ -273,7 +273,10 @@ invocation:
   ```
 
   The image must provide a minimal POSIX shell userland (`sh`, `sed`, `Grep`,
-  `find`, `base64`); the container command is `sleep infinity`, so the sandbox
+  `find`, `base64`, and `setsid`, which runs a `Bash` command in its own
+  process group so its timeout kills the whole command inside the sandbox -
+  killing the host-side `exec` client alone would leave it running); the
+  container command is `sleep infinity`, so the sandbox
   stays up for the whole session and each tool call is one cheap `exec`. The
   container is created before the first tool call, so the project is made
   available to it before any dispatch (FR-009). A default image is required - if
@@ -447,7 +450,8 @@ check). If `podman` is missing, the `/backend` row for a Podman backend reads
 ### Step 2 - Build a sandbox image
 
 The image must provide a minimal POSIX shell userland. A small Debian-slim base
-is enough (`coreutils` supplies `base64`, `findutils` supplies `find`):
+is enough (`coreutils` supplies `base64`, `findutils` supplies `find`,
+`util-linux` supplies `setsid`):
 
 `Dockerfile`:
 

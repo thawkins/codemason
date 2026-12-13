@@ -801,8 +801,9 @@ impl PromptClassifier {
             "\\infty",
             "\\forall",
             "\\exists",
-            "\\Rightarrow",
-            "\\Leftrightarrow",
+            // Lowercase: the scan text is lowercased before matching.
+            "\\rightarrow",
+            "\\leftrightarrow",
             "\\times",
             "\\div",
             "\\leq",

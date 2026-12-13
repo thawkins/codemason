@@ -2,6 +2,15 @@
 
 **Version:** 1.0.190
 
+> **Bug-hunt fixes: 38 defects in the agent, its backends and the LLM providers
+> (unreleased).** No crate is added or removed. Four commits fix 4 high, 19
+> medium and 14 low findings of a bug hunt over the nine highest-risk units
+> (`codemason-agent` `session/`, `backend/`, `file_ops/`, `autofix.rs`;
+> `codemason-llm` `providers/`), plus a stale-credential LLM client cache found
+> while fixing them (`CachedLlmClient` in `session/processor.rs`). 38 files
+> changed, +2,715/-241 lines; each fix has a test shown to fail without it, and
+> the 3,805 tests of the two crates pass.
+
 > **Build, test and coverage costs re-measured (unreleased, `d8d0e7fa`).** The
 > five phases were re-run on cargo 1.100.1 / rustc 1.100.1: `cargo clean` 5 s,
 > release build 11 m 22 s, debug build 2 m 26 s, the full test suite 8 m 30 s

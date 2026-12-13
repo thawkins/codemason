@@ -136,3 +136,27 @@ fn test_git_state_describe() {
     };
     assert_eq!(state.describe(), "branch main @ abc123");
 }
+
+#[test]
+fn test_compute_change_summary_ignores_untouched_oversized_file() {
+    let dir = target_temp::test_temp_dir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(root.join("a.txt"), "original\n").expect("a");
+    // A pre-existing asset over the capture cap: the capture skips it, so the
+    // summary must not report it as created when the loop never touched it.
+    let oversized = usize::try_from(MAX_CAPTURED_FILE_BYTES).expect("cap fits usize") + 1;
+    std::fs::write(root.join("big.bin"), vec![0u8; oversized]).expect("big");
+
+    let snapshot = take_snapshot("s1", "m1", &[root.join("a.txt")]).expect("snapshot");
+    let capture = LoopCapture {
+        snapshot: Some(snapshot),
+        git: None,
+    };
+
+    let summary = compute_change_summary(&capture, root);
+    assert_eq!(
+        summary,
+        ChangeSummary::default(),
+        "an untouched oversized file is not a loop change"
+    );
+}

@@ -155,7 +155,9 @@ export OLLAMA_HOST="http://your-server:11434"
 ### Option H: Amazon Bedrock (AWS Credentials)
 
 ```bash
-# Set AWS credentials (or use an AWS profile)
+# Set AWS credentials (or use an AWS profile: the `profile` option, then
+# AWS_PROFILE, then the `default` profile; AWS_BEDROCK_REGION / AWS_REGION
+# override a profile's region)
 export AWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"
 export AWS_SECRET_ACCESS_KEY="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 export AWS_REGION="us-east-1"

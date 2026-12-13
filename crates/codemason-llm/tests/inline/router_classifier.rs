@@ -285,6 +285,18 @@ fn test_score_mathematical_complexity_proof() {
     );
 }
 
+/// The scan text is lowercased before matching, so mixed-case LaTeX markers
+/// such as `\Rightarrow` must be listed in lowercase to ever count.
+#[test]
+fn test_score_mathematical_complexity_counts_mixed_case_latex_arrows() {
+    let score =
+        PromptClassifier::score_mathematical_complexity(r"p \Rightarrow q \Leftrightarrow r");
+    assert!(
+        (score - 0.35).abs() < 1e-9,
+        "both LaTeX arrows should count as markers, got {score}"
+    );
+}
+
 // -- Image attachment dimension tests -------------------------------
 
 #[test]

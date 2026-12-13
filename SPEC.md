@@ -2998,7 +2998,13 @@ notice and sends the session nothing. GitHub requires
 check run, suite or commit status still queued or running (a suite with no
 check run that has been unfinished for over ten minutes is an installed app
 that never runs anything, not CI about to start, and does not hold "ready"
-back: `autofix::IDLE_SUITE_GRACE`), **and** no review
+back: `autofix::IDLE_SUITE_GRACE`), evidence that CI has registered for the
+head commit - at least one check run or commit status, or a pull request whose
+`updated_at` (which a push moves) is more than five minutes old
+(`autofix::NO_CI_GRACE`), so a just-pushed commit is not reported ready in the
+moment before its checks appear while a repository with no CI still becomes
+ready - the check-run, check-suite and commit-status lists read to their end,
+**and** no review
 outstanding: no inline comment outside a resolved review thread, no open
 review thread with a comment by someone other than the token's user, and no
 reviewer who asked for changes and has not since approved or whose review
@@ -3011,7 +3017,8 @@ token user's own; traversal that does not reach the end within the page cap
 reports the list as unread rather than as empty. GitLab requires
 `detailed_merge_status == mergeable` (or,
 where the installation does not report it, `merge_status == can_be_merged`
-with no `has_conflicts`), **and a successful head pipeline** - a positive
+with no `has_conflicts`), its discussion list read to its end, **and a
+successful head pipeline** - a positive
 result for that exact commit, never merely the absence of a failed job, so a
 missing pipeline (nothing has run yet for a just-pushed commit), a pipeline
 whose `sha` is another commit, a `manual` or `skipped` pipeline, and a failed

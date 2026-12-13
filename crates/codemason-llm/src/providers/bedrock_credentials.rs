@@ -2,7 +2,8 @@
 //!
 //! Resolves AWS credentials from the standard provider chain:
 //! 1. Environment variables (`AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`)
-//! 2. Named profile in `~/.aws/credentials` (via `AWS_PROFILE` or config option)
+//! 2. Named profile in `~/.aws/credentials` (via `AWS_PROFILE` or config option,
+//!    else `default`)
 //! 3. IAM instance metadata (EC2/ECS) - optional, best-effort
 //!
 //! Implements FR-001, FR-002, FR-003 of the BedrockAWS specification.
@@ -50,18 +51,78 @@ impl std::fmt::Debug for AwsCredentials {
     }
 }
 
+/// Provider id of Amazon Bedrock (FR-008), shared by
+/// `BedrockProvider::id` and [`client_credential_fingerprint`].
+pub const BEDROCK_PROVIDER_ID: &str = "bedrock";
+
+/// Fingerprint of the credentials a provider's `create_client` would build a
+/// client with, for deciding whether a cached client is still valid.
+///
+/// Callers that keep warm clients (the router's downstream cache and the
+/// session's `llm_client_cache`) re-resolve credentials on every call and
+/// reuse a client only while this value is unchanged. For most providers the
+/// API key is the credential. Bedrock ignores the API key: its
+/// `create_client` resolves AWS credentials itself from the environment and
+/// the selected profile, so for Bedrock the resolved access key, secret key,
+/// session token and region are folded in too. Without that, a rotated AWS
+/// secret or session token, or a changed profile, kept the client signing
+/// with the old credentials for the rest of the process.
+///
+/// Only a hash is returned, so no copy of a secret is kept. The hash is
+/// in-process only (`DefaultHasher`) and must never be logged or persisted.
+///
+/// # Arguments
+///
+/// * `provider_id` - the provider the client is built for.
+/// * `api_key` - the API key resolved for this call.
+/// * `options` - the options passed to `create_client` (Bedrock reads
+///   `profile` and `region` from them).
+///
+/// # Returns
+///
+/// A hash that changes whenever the credentials the client would be built
+/// with change.
+#[allow(clippy::implicit_hasher)] // the same plain std HashMap `create_client` receives
+#[must_use]
+pub fn client_credential_fingerprint(
+    provider_id: &str,
+    api_key: &str,
+    options: &HashMap<String, serde_json::Value>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    api_key.hash(&mut hasher);
+    if provider_id == BEDROCK_PROVIDER_ID {
+        match resolve_aws_credentials(options) {
+            Ok(creds) => {
+                creds.access_key.hash(&mut hasher);
+                creds.secret_key.hash(&mut hasher);
+                creds.session_token.hash(&mut hasher);
+                creds.region.hash(&mut hasher);
+            }
+            // No credentials: `create_client` fails the same way, so nothing
+            // is cached under this value. Hashing a marker keeps it distinct
+            // from every resolved set.
+            Err(_) => "no-aws-credentials".hash(&mut hasher),
+        }
+    }
+    hasher.finish()
+}
+
 /// Resolves AWS credentials using the standard provider chain.
 ///
 /// Precedence:
 /// 1. `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` environment variables
-/// 2. Named profile from `AWS_PROFILE` environment variable or `profile` option
+/// 2. Named profile from the `profile` option or `AWS_PROFILE` environment
+///    variable, falling back to the `default` profile
 /// 3. IAM instance metadata (best-effort, logged on failure)
 ///
 /// Region resolution precedence:
 /// 1. `AWS_BEDROCK_REGION` environment variable (Bedrock-specific override, FR-006)
 /// 2. `AWS_REGION` environment variable (FR-005)
-/// 3. `region` from `options` HashMap (FR-004)
-/// 4. Default `us-east-1`
+/// 3. `region` key of the resolved profile (profile credentials only)
+/// 4. `region` from `options` HashMap (FR-004)
+/// 5. Default `us-east-1`
 ///
 /// # Errors
 ///
@@ -86,12 +147,18 @@ pub fn resolve_aws_credentials(
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty())
         .map(String::from)
-        .or_else(|| codemason_config::credential_env::read_config_env("AWS_PROFILE"));
+        .or_else(|| codemason_config::credential_env::read_config_env("AWS_PROFILE"))
+        // The standard AWS chain reads the `[default]` profile when no profile
+        // is named; most setups (`aws configure`) only write that section.
+        .unwrap_or_else(|| "default".to_string());
 
-    if let Some(profile) = profile_name
-        && let Some(creds) = creds_from_profile(&profile, &region)?
-    {
-        tracing::debug!(region = %region, profile = %profile, source = "aws_profile", "Resolved AWS credentials");
+    if let Some(mut creds) = creds_from_profile(&profile_name, &region)? {
+        // The profile's `region` key may only fill in for an unset env region:
+        // AWS_BEDROCK_REGION / AWS_REGION outrank it (FR-005, FR-006).
+        if let Some(env_region) = env_region() {
+            creds.region = env_region;
+        }
+        tracing::debug!(region = %region, profile = %profile_name, source = "aws_profile", "Resolved AWS credentials");
         return Ok(creds);
     }
 
@@ -104,13 +171,11 @@ pub fn resolve_aws_credentials(
     );
 
     // Build an actionable error message (FR-002)
-    let mut sources_tried = vec!["AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY env vars"];
-    if codemason_config::credential_env::read_config_env("AWS_PROFILE").is_some()
-        || options.get("profile").is_some()
-    {
-        sources_tried.push("AWS profile in ~/.aws/credentials");
-    }
-    sources_tried.push("IAM instance metadata (not available)");
+    let sources_tried = [
+        "AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY env vars",
+        "AWS profile in ~/.aws/credentials",
+        "IAM instance metadata (not available)",
+    ];
 
     bail!(
         "No AWS credentials found for Bedrock provider. \
@@ -129,13 +194,7 @@ pub fn resolve_aws_credentials(
 /// 4. Default `us-east-1`
 #[allow(clippy::implicit_hasher)] // called with the same plain std HashMap as resolve_aws_credentials
 pub fn resolve_region(options: &std::collections::HashMap<String, serde_json::Value>) -> String {
-    // FR-006: Bedrock-specific region override
-    if let Some(region) = codemason_config::credential_env::read_config_env("AWS_BEDROCK_REGION") {
-        return region;
-    }
-
-    // FR-005: General AWS region
-    if let Some(region) = codemason_config::credential_env::read_config_env("AWS_REGION") {
+    if let Some(region) = env_region() {
         return region;
     }
 
@@ -148,6 +207,15 @@ pub fn resolve_region(options: &std::collections::HashMap<String, serde_json::Va
 
     // Default
     "us-east-1".to_string()
+}
+
+/// Returns the region set by environment variable, if any.
+///
+/// 1. `AWS_BEDROCK_REGION` (FR-006, Bedrock-specific override)
+/// 2. `AWS_REGION` (FR-005)
+fn env_region() -> Option<String> {
+    codemason_config::credential_env::read_config_env("AWS_BEDROCK_REGION")
+        .or_else(|| codemason_config::credential_env::read_config_env("AWS_REGION"))
 }
 
 /// Attempts to read credentials from environment variables.

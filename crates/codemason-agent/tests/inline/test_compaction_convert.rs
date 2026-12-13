@@ -171,6 +171,46 @@ fn test_messages_to_chat_messages_emits_tool_result_followup() {
 }
 
 #[test]
+fn test_messages_to_chat_messages_tool_use_input_is_always_an_object() {
+    // A refused call whose arguments could not be decoded records `null`;
+    // Anthropic rejects a tool_use whose input is not an object.
+    for recorded in [serde_json::Value::Null, serde_json::json!("pwd")] {
+        let msg = Message {
+            id: "m1".to_string(),
+            session_id: "s1".to_string(),
+            role: Role::Assistant,
+            parts: vec![MessagePart::ToolCall {
+                tool: "Bash".to_string(),
+                call_id: "call_n".to_string(),
+                state: Box::new(ToolCallState {
+                    status: ToolCallStatus::Error,
+                    input: recorded.clone(),
+                    output: None,
+                    error: Some("refused".to_string()),
+                    duration_ms: None,
+                }),
+            }],
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            edit_seq: 0,
+        };
+        let chat = messages_to_chat_messages(&[msg]);
+        let input = match &chat[0].content {
+            ChatContent::Parts(parts) => parts.iter().find_map(|p| match p {
+                ContentPart::ToolUse { input, .. } => Some(input.clone()),
+                _ => None,
+            }),
+            ChatContent::Text(_) => None,
+        };
+        let input = input.expect("assistant message must carry the ToolUse");
+        assert!(
+            input.is_object(),
+            "tool_use input recorded as {recorded} must reach the provider as an object, got {input}"
+        );
+    }
+}
+
+#[test]
 fn test_compaction_role_maps_to_assistant_chat_role() {
     // A compaction Message must be emitted as an `assistant` chat message so
     // providers that do not understand a custom role still receive the summary.

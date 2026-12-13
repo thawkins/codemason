@@ -468,7 +468,9 @@ async fn test_schema_violation_stops_before_hooks_and_permissions() -> Result<()
     let config = serde_json::json!({
         "hooks": [{
             "trigger": "pre_tool_use",
-            "command": format!("touch {}", marker.display()),
+            // Forward slashes: hooks run in a POSIX shell, which reads a
+            // Windows `\` as an escape and would touch a different path.
+            "command": format!("touch '{}'", marker.display().to_string().replace('\\', "/")),
             "timeout_secs": 5,
         }]
     })
@@ -1456,5 +1458,79 @@ async fn test_the_permission_stage_runs_once_per_call_in_both_modes() -> Result<
              ran sequentially or concurrently (parallel_tool_calls = {parallel})"
         );
     }
+    Ok(())
+}
+
+/// A call refused by a permission rule fires the `on_permission_denied` hooks.
+///
+/// The permission layer spells its refusal "Permission denied by user or
+/// policy"; the hook trigger used to look for a lowercase "permission denied"
+/// and so never fired.
+#[tokio::test]
+async fn test_permission_denial_fires_on_permission_denied_hook() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let marker_dir = crate::test_temp_dir().expect("marker dir");
+    let marker = marker_dir.path().join("denied-hook-ran");
+    let config = serde_json::json!({
+        "hooks": [{
+            "trigger": "on_permission_denied",
+            // Forward slashes: hooks run in a POSIX shell, which reads a
+            // Windows `\` as an escape and would touch a different path.
+            "command": format!("touch '{}'", marker.display().to_string().replace('\\', "/")),
+            "timeout_secs": 5,
+        }]
+    })
+    .to_string();
+    let harness = make_processor(
+        event_bus,
+        vec![
+            ScriptedReply::ToolCall {
+                name: "write".to_string(),
+                args: r#"{"path": "denied.txt", "content": "hi"}"#.to_string(),
+            },
+            ScriptedReply::Text("recovered".to_string()),
+        ],
+        vec![PermissionRule {
+            permission: Permission::Custom("file:write".to_string()),
+            pattern: Some("**".to_string()),
+            action: PermissionAction::Deny,
+        }],
+        false,
+        &config,
+    )?;
+    let session = harness
+        .processor
+        .session_manager
+        .create_session(harness.working_dir.clone())
+        .expect("session created");
+
+    let reply = harness
+        .processor
+        .process_message(
+            &session.id,
+            "write it",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("a denied call must not fail the turn");
+
+    let (_, status, error) = first_tool_call_state(&reply).expect("the call is recorded");
+    assert_eq!(status, ToolCallStatus::Error);
+    assert!(
+        error.unwrap_or_default().starts_with("Permission denied"),
+        "the call was refused by the permission rule"
+    );
+    // `fire_hooks` runs the hook on a spawned task; give it time to land.
+    for _ in 0..50 {
+        if marker.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(
+        marker.exists(),
+        "the on_permission_denied hook must fire for a permission-rule denial"
+    );
     Ok(())
 }

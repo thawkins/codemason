@@ -90,3 +90,106 @@ fn test_split_ignores_double_ampersand_inside_single_quotes() {
     let parts = split_bash_command("echo 'a && b'");
     assert_eq!(parts, vec!["echo 'a && b'".to_string()]);
 }
+
+#[test]
+fn test_split_closes_substitution_opened_inside_double_quotes() {
+    // A `$(` opened inside double quotes used to never close (the `)` arm
+    // required `!in_double_quote`), so the depth stayed at 1 and every later
+    // separator was swallowed: `rm -rf x` hid inside the `echo` part and was
+    // never judged on its own.
+    let parts = split_bash_command("echo \"$(date)\"; rm -rf x");
+    assert_eq!(
+        parts,
+        vec!["echo \"$(date)\"".to_string(), "rm -rf x".to_string()]
+    );
+}
+
+#[test]
+fn test_split_keeps_separator_inside_quoted_substitution() {
+    let parts = split_bash_command("echo \"$(echo \"a;b\")\" && ls");
+    assert_eq!(
+        parts,
+        vec!["echo \"$(echo \"a;b\")\"".to_string(), "ls".to_string()]
+    );
+}
+
+#[test]
+fn test_split_keeps_ampersand_in_redirections() {
+    // The `&` in `2>&1`, `<&3`, `&>` and `&>>` is part of a redirection, not a
+    // background separator. Splitting it produced bogus sub-commands such as
+    // `1`, which the permission loop then prompted for (and could grant).
+    assert_eq!(
+        split_bash_command("cargo build 2>&1 | tail -5"),
+        vec!["cargo build 2>&1".to_string(), "tail -5".to_string()]
+    );
+    assert_eq!(
+        split_bash_command("cat <&3; ls &> out; ls &>> log"),
+        vec![
+            "cat <&3".to_string(),
+            "ls &> out".to_string(),
+            "ls &>> log".to_string()
+        ]
+    );
+    // SEC-011: a bare background `&` must still split.
+    assert_eq!(
+        split_bash_command("ls & rm -rf docs/"),
+        vec!["ls".to_string(), "rm -rf docs/".to_string()]
+    );
+}
+
+#[test]
+fn test_split_honours_backslash_escapes() {
+    // `\>` is a literal argument, so the following `&` backgrounds `echo` and
+    // `rm -rf x` is a second command. Treating the escaped `>` as a
+    // redirection kept both together and hid `rm` from the permission check.
+    assert_eq!(
+        split_bash_command("echo \\>&rm -rf x"),
+        vec!["echo \\>".to_string(), "rm -rf x".to_string()]
+    );
+    // An escaped quote opens no quoted region, so the separator after it is
+    // live and the next command must be judged on its own.
+    assert_eq!(
+        split_bash_command("echo \\'; rm -rf x"),
+        vec!["echo \\'".to_string(), "rm -rf x".to_string()]
+    );
+    assert_eq!(
+        split_bash_command("echo \\\"; rm -rf x"),
+        vec!["echo \\\"".to_string(), "rm -rf x".to_string()]
+    );
+    // An escaped separator is a literal argument, not a split point.
+    assert_eq!(
+        split_bash_command(r"echo a\;b \& c\|d"),
+        vec![r"echo a\;b \& c\|d".to_string()]
+    );
+    // An escaped `$(` opens no substitution, so the `;` after it still splits.
+    assert_eq!(
+        split_bash_command("echo \\$(; rm -rf x"),
+        vec!["echo \\$(".to_string(), "rm -rf x".to_string()]
+    );
+    // An escaped backslash does not escape what follows it.
+    assert_eq!(
+        split_bash_command(r"echo \\; rm -rf x"),
+        vec!["echo \\\\".to_string(), "rm -rf x".to_string()]
+    );
+}
+
+#[test]
+fn test_split_backslash_inside_quotes() {
+    // Inside double quotes `\"` does not close the string, so the `;` that
+    // follows is still quoted.
+    assert_eq!(
+        split_bash_command("echo \"a\\\";b\" && ls"),
+        vec!["echo \"a\\\";b\"".to_string(), "ls".to_string()]
+    );
+    // Inside single quotes a backslash is literal: `'\'` is a complete
+    // string, so the `;` after it splits.
+    assert_eq!(
+        split_bash_command("echo '\\'; rm -rf x"),
+        vec!["echo '\\'".to_string(), "rm -rf x".to_string()]
+    );
+    // Inside double quotes `\'` keeps its backslash and the `'` opens nothing.
+    assert_eq!(
+        split_bash_command("echo \"\\'\"; rm -rf x"),
+        vec!["echo \"\\'\"".to_string(), "rm -rf x".to_string()]
+    );
+}

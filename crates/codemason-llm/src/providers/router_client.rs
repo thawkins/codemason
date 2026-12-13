@@ -44,7 +44,9 @@ pub struct RouterClient {
     /// Cache of downstream `(provider, model)` -> client so a delegated call
     /// reuses a warm client (and its connection pool) instead of rebuilding
     /// one - and re-establishing TLS/keep-alive - on every loop step (H2).
-    downstream_clients: Mutex<HashMap<String, Arc<dyn LlmClient>>>,
+    /// Each client is stored with a fingerprint of the API key and base URL
+    /// it was built from, so a rotated key or changed base URL rebuilds it.
+    downstream_clients: Mutex<HashMap<String, (u64, Arc<dyn LlmClient>)>>,
 }
 
 impl RouterClient {
@@ -201,9 +203,15 @@ impl LlmClient for RouterClient {
             return self.delegate_downstream(cached, request).await;
         }
 
-        // Build history text from messages for context-aware classification.
-        let history_text = request
+        // Build history text from the messages before the current user prompt.
+        // The prompt itself is classified separately, so including it would
+        // make every request look like it has prior context.
+        let prompt_idx = request
             .messages
+            .iter()
+            .rposition(|m| m.role == "user")
+            .unwrap_or(request.messages.len());
+        let history_text = request.messages[..prompt_idx]
             .iter()
             .map(|m| match &m.content {
                 crate::llm::ChatContent::Text(t) => t.as_str(),
@@ -404,12 +412,28 @@ impl RouterClient {
         // connection pool (TLS, keep-alive) is amortised across loop steps
         // instead of being torn down and rebuilt on every delegated call.
         let cache_key = format!("{}:{}", entry.provider_id, entry.model);
-        let downstream = match self
-            .downstream_clients
-            .lock()
-            .ok()
-            .and_then(|g| g.get(&cache_key).cloned())
-        {
+        // The credentials and base URL are re-resolved on every call (the
+        // user may rotate a key mid-session), so a cached client is only
+        // valid while both are unchanged. The credential part covers the AWS
+        // credentials Bedrock resolves inside `create_client`. A hash avoids
+        // keeping another copy of any secret.
+        let credential_fingerprint = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            super::bedrock_credentials::client_credential_fingerprint(
+                &entry.provider_id,
+                &api_key,
+                &options,
+            )
+            .hash(&mut hasher);
+            base_url.hash(&mut hasher);
+            hasher.finish()
+        };
+        let downstream = match self.downstream_clients.lock().ok().and_then(|g| {
+            g.get(&cache_key)
+                .filter(|(fingerprint, _)| *fingerprint == credential_fingerprint)
+                .map(|(_, client)| Arc::clone(client))
+        }) {
             Some(client) => client,
             None => {
                 let created = provider
@@ -423,7 +447,7 @@ impl RouterClient {
                     })?;
                 let arc: Arc<dyn LlmClient> = Arc::from(created);
                 if let Ok(mut guard) = self.downstream_clients.lock() {
-                    guard.insert(cache_key, arc.clone());
+                    guard.insert(cache_key, (credential_fingerprint, arc.clone()));
                 }
                 arc
             }
@@ -675,19 +699,14 @@ fn select_tier_entry_with_fallback(
     let tiers = super::router_config::Tier::all();
     let requested_idx = tiers.iter().position(|t| *t == tier)?;
 
-    // Build candidate tier order: higher tiers first, then lower tiers,
-    // skipping the requested tier itself (already checked by the caller).
-    let mut candidates: Vec<super::router_config::Tier> = Vec::new();
-    for offset in 1..tiers.len() {
-        if requested_idx + offset < tiers.len() {
-            candidates.push(tiers[requested_idx + offset]);
-        }
-        if requested_idx >= offset {
-            candidates.push(tiers[requested_idx - offset]);
-        }
-    }
+    // Build candidate tier order: every higher tier first (nearest upward),
+    // then lower tiers (nearest downward), skipping the requested tier itself
+    // (already checked by the caller). A capable model is preferred over a
+    // weaker one when the requested tier is unconfigured.
+    let higher = tiers.iter().skip(requested_idx + 1);
+    let lower = tiers.iter().take(requested_idx).rev();
 
-    candidates.into_iter().find_map(|fallback_tier| {
+    higher.chain(lower).copied().find_map(|fallback_tier| {
         let tier_config = config.tier_config(fallback_tier);
         select_tier_entry(&tier_config, requires_vision, needs_tools, registry)
             .cloned()

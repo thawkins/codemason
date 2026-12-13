@@ -500,12 +500,254 @@ fn candidate_paths(input: &Value) -> Vec<String> {
     found
 }
 
+/// One simple command of a bash command string, split into argument words and
+/// redirection targets by [`parse_bash_command`].
+#[derive(Debug, Default)]
+struct BashSimpleCommand {
+    /// Argument words (command name first) with quotes and escapes removed.
+    words: Vec<String>,
+    /// Redirection targets; `true` marks an output (write) redirection.
+    redirects: Vec<(String, bool)>,
+}
+
+/// Characters that end an unquoted shell word.
+fn is_shell_metachar(c: char) -> bool {
+    c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')')
+}
+
+/// Reserved words that may precede a simple command (`then rm x`, `! rm x`,
+/// `{ rm x; }`). They are dropped from the front of a command so the command
+/// that actually runs is the one checked.
+const BASH_RESERVED_WORDS: &[&str] = &[
+    "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "time",
+];
+
+/// Read the body of a `(...)` group whose opening `(` ends just before `*i`,
+/// leaving `*i` after the matching `)`. Quotes and escapes are skipped so a
+/// quoted `)` does not close the group. An unclosed group runs to the end.
+fn read_balanced_parens(chars: &[char], i: &mut usize) -> String {
+    let start = *i;
+    let mut depth = 1usize;
+    while let Some(&c) = chars.get(*i) {
+        *i += 1;
+        match c {
+            '\\' => *i += 1,
+            '\'' => {
+                while chars.get(*i).is_some_and(|q| *q != '\'') {
+                    *i += 1;
+                }
+                *i += 1;
+            }
+            '"' => {
+                while let Some(&q) = chars.get(*i) {
+                    *i += if q == '\\' { 2 } else { 1 };
+                    if q == '"' {
+                        break;
+                    }
+                }
+            }
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return chars[start..*i - 1].iter().collect();
+                }
+            }
+            _ => {}
+        }
+    }
+    chars
+        .get(start..)
+        .map(|rest| rest.iter().collect())
+        .unwrap_or_default()
+}
+
+/// Read the body of a backtick substitution whose opening backtick ends just
+/// before `*i`, leaving `*i` after the closing backtick.
+fn read_backticks(chars: &[char], i: &mut usize) -> String {
+    let mut body = String::new();
+    while let Some(&c) = chars.get(*i) {
+        *i += 1;
+        match c {
+            '`' => break,
+            '\\' => {
+                body.extend(chars.get(*i));
+                *i += 1;
+            }
+            _ => body.push(c),
+        }
+    }
+    body
+}
+
+/// Read one shell word starting at `*i`, removing quotes and backslash
+/// escapes so a quoted or escaped `>`, `<`, `;` or space stays part of the
+/// filename. Returns the word and whether any part of it was quoted or
+/// escaped (a quoted `2` before `>` is an argument, not a file descriptor).
+/// The body of each `$(...)` or backtick substitution (unquoted or inside
+/// double quotes) is pushed to `subs` and left out of the word: the shell runs
+/// it as a command of its own.
+fn read_shell_word(chars: &[char], i: &mut usize, subs: &mut Vec<String>) -> (String, bool) {
+    let mut word = String::new();
+    let mut quoted = false;
+    while let Some(&c) = chars.get(*i) {
+        match c {
+            '\'' => {
+                quoted = true;
+                *i += 1;
+                while let Some(&q) = chars.get(*i) {
+                    *i += 1;
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '"' => {
+                quoted = true;
+                *i += 1;
+                while let Some(&q) = chars.get(*i) {
+                    *i += 1;
+                    match q {
+                        '"' => break,
+                        '$' if chars.get(*i) == Some(&'(') => {
+                            *i += 1;
+                            subs.push(read_balanced_parens(chars, i));
+                        }
+                        '`' => subs.push(read_backticks(chars, i)),
+                        // Inside double quotes a backslash escapes only these.
+                        '\\' if matches!(chars.get(*i), Some('"' | '\\' | '$' | '`')) => {
+                            word.extend(chars.get(*i));
+                            *i += 1;
+                        }
+                        _ => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                quoted = true;
+                word.extend(chars.get(*i + 1));
+                *i += 2;
+            }
+            '$' if chars.get(*i + 1) == Some(&'(') => {
+                *i += 2;
+                subs.push(read_balanced_parens(chars, i));
+            }
+            '`' => {
+                *i += 1;
+                subs.push(read_backticks(chars, i));
+            }
+            _ if is_shell_metachar(c) => break,
+            _ => {
+                word.push(c);
+                *i += 1;
+            }
+        }
+    }
+    (word, quoted)
+}
+
+/// Split a bash command string into simple commands (on unquoted `;`, `&`,
+/// `|`, `&&`, `||`, newline), each with its argument words and redirection
+/// targets kept apart.
+///
+/// Best-effort shell tokenizer: quoting and backslash escapes are honoured so
+/// a filename such as `'a>b'` is one argument, and a redirection glued to an
+/// argument (`key>/dev/null`) ends that argument rather than swallowing it.
+/// Redirections handled: `>`, `>>`, `>|`, `<`, `<>`, `&>`, `&>>`, an optional
+/// numeric fd prefix (`2>`), and duplications (`2>&1`, `<&0`, `>&-`), which
+/// name no file. Here-doc / here-string words (`<<`, `<<<`) are not files.
+///
+/// Nested commands are returned as simple commands of their own: command
+/// substitution (`$(...)`, backticks, also inside double quotes), process
+/// substitution (`<(...)`, `>(...)`) and subshell / group bodies (`(...)`,
+/// `{ ...; }`), with a leading reserved word (`then`, `do`, `!`) dropped.
+/// Variable and other expansions are not interpreted.
+fn parse_bash_command(command: &str) -> Vec<BashSimpleCommand> {
+    let chars: Vec<char> = command.chars().collect();
+    let mut commands = Vec::new();
+    let mut current = BashSimpleCommand::default();
+    let mut subs = Vec::new();
+    let mut i = 0;
+    while let Some(&c) = chars.get(i) {
+        if c.is_whitespace() && c != '\n' {
+            i += 1;
+            continue;
+        }
+        let at = |offset: usize| chars.get(i + offset).copied();
+        let op_len = match (c, at(1), at(2)) {
+            ('<' | '>', Some('('), _) => {
+                i += 2;
+                subs.push(read_balanced_parens(&chars, &mut i));
+                continue;
+            }
+            ('&', Some('>'), Some('>')) => 3,
+            ('&', Some('>'), _) => 2,
+            ('>' | '<', Some('&'), _) => 2,
+            ('>', Some('>' | '|'), _) => 2,
+            ('>', _, _) => 1,
+            ('<', Some('<'), Some('<')) => 3,
+            ('<', Some('<' | '>'), _) => 2,
+            ('<', _, _) => 1,
+            ('\n' | ';' | '|' | '&' | '(' | ')', _, _) => {
+                commands.push(std::mem::take(&mut current));
+                i += 1;
+                continue;
+            }
+            _ => 0,
+        };
+        if op_len == 0 {
+            let (word, quoted) = read_shell_word(&chars, &mut i, &mut subs);
+            if !quoted && current.words.is_empty() && BASH_RESERVED_WORDS.contains(&word.as_str()) {
+                continue;
+            }
+            // An unquoted all-digit word glued to `>`/`<` is a file
+            // descriptor (`2>`), not an argument.
+            let is_fd = !quoted
+                && !word.is_empty()
+                && word.chars().all(|d| d.is_ascii_digit())
+                && matches!(chars.get(i), Some('>' | '<'));
+            if !is_fd {
+                current.words.push(word);
+            }
+            continue;
+        }
+        let here_doc = c == '<' && at(1) == Some('<');
+        let write = c != '<' || at(1) == Some('>');
+        // `>&` / `<&`: a duplication unless the word names a file (`>&file`).
+        let dup = c != '&' && at(1) == Some('&');
+        i += op_len;
+        while chars
+            .get(i)
+            .is_some_and(|w| w.is_whitespace() && *w != '\n')
+        {
+            i += 1;
+        }
+        let (target, _) = read_shell_word(&chars, &mut i, &mut subs);
+        let is_fd_dup = dup && (target == "-" || target.chars().all(|d| d.is_ascii_digit()));
+        if !target.is_empty() && !here_doc && !is_fd_dup {
+            current.redirects.push((target, write));
+        }
+    }
+    commands.push(current);
+    for sub in subs {
+        commands.extend(parse_bash_command(&sub));
+    }
+    commands.retain(|cmd| !cmd.words.is_empty() || !cmd.redirects.is_empty());
+    commands
+}
+
 /// Extract path-looking tokens from a bash command string for scope /
-/// read-only checks. Only tokens containing a `/` (or `~`) are considered
-/// paths; flags (`-rf`, `--force`) and plain words are skipped.
+/// read-only checks: argument words and redirection targets alike. Only
+/// tokens containing a `/` (or starting with `~`) are considered paths;
+/// flags (`-rf`, `--force`) and plain words are skipped.
 fn bash_path_tokens(command: &str) -> Vec<String> {
-    command
-        .split_whitespace()
+    parse_bash_command(command)
+        .into_iter()
+        .flat_map(|cmd| {
+            let redirects = cmd.redirects.into_iter().map(|(target, _)| target);
+            cmd.words.into_iter().chain(redirects)
+        })
         // URLs (`https://...`) are not filesystem paths, and `key=value`
         // tokens whose value side is not path-like (e.g. `--format=json`)
         // are options, not write targets. Treating either as a path produced
@@ -516,73 +758,66 @@ fn bash_path_tokens(command: &str) -> Vec<String> {
             None => true,
         })
         .filter(|token| token.contains('/') || token.starts_with('~'))
-        .map(|token| {
-            token
-                .trim_matches(|c: char| c == '"' || c == '\'' || c == ';')
-                .to_string()
-        })
-        .filter(|token| !token.is_empty())
+        // Discarding output is not a file operation: `/dev/null` is outside
+        // any scope glob, so keeping it denied every `2>/dev/null` command.
+        .filter(|token| token != DEV_NULL)
         .collect()
 }
 
-/// Sub-commands of a bash command string (best-effort split on
-/// `&&`/`||`/`;`, mirroring the permission layer's approach), trimmed.
-fn bash_sub_commands(command: &str) -> Vec<String> {
-    command
-        .split(['&', '|', ';'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect()
-}
+/// The null device, exempt from scope checks (see [`bash_path_tokens`]).
+const DEV_NULL: &str = "/dev/null";
 
-/// Whether one bash sub-command mutates the filesystem.
+/// Whether one bash simple command mutates the files named by its arguments.
 ///
 /// Best-effort heuristic: file-mutating command names count unconditionally;
-/// `sed` counts when an in-place flag (`-i`) is present; output redirection
-/// (`>`, `>>`) counts. Package managers / build tools and `git` are NOT
-/// treated as path writes here - destructive commands are the concern of the
-/// checkpoint layer (spec T-010), not the read-only path constraint.
-fn bash_sub_command_is_write(sub_command: &str) -> bool {
-    let tokens: Vec<&str> = sub_command.split_whitespace().collect();
-    let Some(name) = tokens.first() else {
+/// `sed` counts when an in-place flag (`-i`) is present. Output redirection
+/// is not counted here: it writes only its target, which
+/// [`bash_write_targets`] reports, never the command's arguments (so
+/// `grep pat tests/a.rs > /dev/null` does not write `tests/a.rs`). Package
+/// managers / build tools and `git` are NOT treated as path writes here -
+/// destructive commands are the concern of the checkpoint layer (spec
+/// T-010), not the read-only path constraint.
+fn bash_command_writes_args(words: &[String]) -> bool {
+    let Some(name) = words.first() else {
         return false;
     };
-    if BASH_WRITE_COMMANDS.contains(name) {
+    if BASH_WRITE_COMMANDS.contains(&name.as_str()) {
         return true;
     }
-    if *name == "sed" {
-        // In-place edit detection: the short bundled form (`-i`, `-ibak`),
-        // any bundled short-flag cluster containing `i` after the dash, and
-        // the long `--in-place` form.
-        let in_place = tokens.iter().any(|t| {
-            (*t == "--in-place")
+    // In-place edit detection: the short bundled form (`-i`, `-ibak`), any
+    // bundled short-flag cluster containing `i` after the dash, and the long
+    // `--in-place` form.
+    name == "sed"
+        && words.iter().any(|t| {
+            (t == "--in-place")
                 || (t.starts_with('-') && !t.starts_with("--") && t.len() > 1 && t.contains('i'))
-        });
-        if in_place {
-            return true;
-        }
-    }
-    // Output redirection writes the target path; detect both `>` and `>>`.
-    sub_command.contains('>')
+        })
 }
 
-/// The output-redirection target of a bash sub-command, if any: the token
-/// immediately after the last `>` (e.g. `echo x > out.log` yields
-/// `out.log`). Only the redirection target is considered, so path arguments
-/// of reading commands (`grep pat tests/ > /dev/null`) are not mistaken for
-/// the write target.
-fn bash_redirection_target(sub_command: &str) -> Option<String> {
-    let index = sub_command.rfind('>')?;
-    sub_command[index + 1..]
-        .split_whitespace()
-        .next()
-        .map(|token| {
-            token
-                .trim_matches(|c: char| c == '"' || c == '\'')
-                .to_string()
-        })
-        .filter(|token| !token.is_empty())
+/// Every path a bash simple command writes: for a file-mutating command each
+/// operand (non-option argument after the name, bare filenames included, and
+/// every argument after the `--` option terminator even when it starts with
+/// `-`), plus every output-redirection target. All redirection targets are
+/// reported, so `echo x > tests/a.rs 2>/dev/null` still yields `tests/a.rs`.
+fn bash_write_targets(cmd: &BashSimpleCommand) -> Vec<String> {
+    let mut targets = Vec::new();
+    if bash_command_writes_args(&cmd.words) {
+        let mut options_ended = false;
+        for word in cmd.words.iter().skip(1) {
+            if !options_ended && word == "--" {
+                options_ended = true;
+            } else if (options_ended || !word.starts_with('-')) && !word.is_empty() {
+                targets.push(word.clone());
+            }
+        }
+    }
+    targets.extend(
+        cmd.redirects
+            .iter()
+            .filter(|(_, write)| *write)
+            .map(|(target, _)| target.clone()),
+    );
+    targets
 }
 
 impl LoopSpec {
@@ -645,17 +880,8 @@ impl LoopSpec {
             // below still apply to every path token in the command.
             if let Some(matchers) = &read_only_matchers {
                 let command = input.get("command").and_then(Value::as_str).unwrap_or("");
-                for sub_command in bash_sub_commands(command) {
-                    let targets: Vec<String> = if bash_sub_command_is_write(&sub_command) {
-                        bash_path_tokens(&sub_command)
-                    } else {
-                        Vec::new()
-                    };
-                    let mut candidates = targets;
-                    if let Some(target) = bash_redirection_target(&sub_command) {
-                        candidates.push(target);
-                    }
-                    for path in &candidates {
+                for sub_command in parse_bash_command(command) {
+                    for path in &bash_write_targets(&sub_command) {
                         if matchers.iter().any(|m| m.is_match(path)) {
                             return Some(self.read_only_violation(path));
                         }
