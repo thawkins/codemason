@@ -2,7 +2,38 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/autofix merge on|off` turns Auto-merge on or off. Previously it could be
+  switched only from the session menu.
+- The Auto-fix panel's card menu offers **Open session**, and **Resume
+  Auto-fix** on a paused or switched-off request, as well as **Remove**.
+- Auto-merge adds a pull request to the merge queue (GraphQL
+  `enqueuePullRequest`, pinned to the polled head commit) when its branch
+  refuses a direct merge because a merge queue is required.
+- The Auto-fix watcher says why a request it cannot report ready is held:
+  GitHub `behind`, `blocked` or `unstable`, a GitLab status such as
+  `need_rebase` or `not_approved`, a draft, or a check still pending more than
+  an hour after the last push.
+
 ### Changed
+
+- Auto-fix's GitHub reads are conditional (`If-None-Match` with a shared ETag
+  cache). GitHub does not count a `304 Not Modified` against the rate limit,
+  so an unchanged pull request no longer costs any rate limit per poll.
+- A CI failure waits until the commit's other checks finish (at most 10
+  minutes), then wakes the session once with every failed job, instead of
+  once per job as each failed.
+- Only one Auto-fix watcher per database polls, through a lease row in the
+  settings table. The GUI, `cdmn serve` and `cdmn run` no longer each poll
+  every request, and a headless run no longer takes another session's
+  wake-up.
+- A refused auto-merge (405/406/409/422, or a 200 that did not merge) waits
+  30 minutes before the same commit is tried again, instead of being retried
+  every poll. A transient failure is still retried on the next poll.
+- While the Auto-fix panel is hidden, its read runs every 15 s instead of
+  every 2 s; each request's attempt counts are now read in one query.
+- GitHub Enterprise's `has_hooks` merge state counts as mergeable.
 
 - Internal simplification, no behavior change (about 3,500 fewer lines):
   shared test fixtures for the agent `SessionProcessor` and scripted LLM

@@ -110,7 +110,9 @@ fn test_autofix_panel_hidden_is_read_at_the_slower_status_cadence() {
     // not. Hidden, only the status bar needs it, and a slower cadence serves
     // that; shown, the pane keeps its two-second refresh.
     let mut app = app_watching_one_request();
-    let three_seconds_ago = std::time::Instant::now() - std::time::Duration::from_secs(3);
+    let three_seconds_ago = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(3))
+        .expect("the clock is past three seconds");
 
     assert!(!app.show_autofix_panel);
     app.autofix_panel_read_at = Some(three_seconds_ago);
