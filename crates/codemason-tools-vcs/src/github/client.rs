@@ -79,6 +79,76 @@ impl RepoMetadata {
     }
 }
 
+/// Most responses an [`EtagCache`] holds; inserting past it empties the cache.
+///
+/// The Auto-fix watcher reads about nine URLs per watched request, so this
+/// covers over a hundred requests. Emptying instead of evicting one entry
+/// keeps the cache a plain map: the only cost of a clear is one round of
+/// unconditional reads.
+const ETAG_CACHE_MAX_ENTRIES: usize = 1024;
+
+/// The last response seen per URL, for conditional GETs.
+///
+/// A [`GitHubClient`] given one ([`GitHubClient::with_etag_cache`]) sends the
+/// cached ETag as `If-None-Match`, and a `304 Not Modified` is answered with the
+/// cached body. GitHub does not count a 304 against the rate limit, so a
+/// poller that re-reads unchanged resources (the Auto-fix watcher) stops
+/// spending it. The cache is shared through an `Arc` so it outlives the
+/// clients, which are cheap and built per request.
+///
+/// Entries are keyed by a fingerprint of the token as well as the URL: what
+/// one token may read, another may not, so a body is only ever served back to
+/// the token it was read with. The token itself is not stored.
+#[derive(Default)]
+pub struct EtagCache {
+    entries: std::sync::Mutex<std::collections::HashMap<(u64, String), (String, Value)>>,
+}
+
+impl std::fmt::Debug for EtagCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Bodies can be large and carry repository data; count them only.
+        let len = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len();
+        f.debug_struct("EtagCache").field("entries", &len).finish()
+    }
+}
+
+impl EtagCache {
+    /// The cached `(etag, body)` of `key`, if any.
+    fn lookup(&self, key: &(u64, String)) -> Option<(String, Value)> {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(key)
+            .cloned()
+    }
+
+    /// Remembers `body` as the response of `key` that `etag` validates.
+    fn store(&self, key: (u64, String), etag: String, body: Value) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries.len() >= ETAG_CACHE_MAX_ENTRIES && !entries.contains_key(&key) {
+            entries.clear();
+        }
+        entries.insert(key, (etag, body));
+    }
+}
+
+/// A fingerprint of `token` for keying an [`EtagCache`], so the cache never
+/// holds the token itself. It only separates tokens within one process, so a
+/// non-cryptographic hash is enough.
+fn token_fingerprint(token: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    token.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Lightweight authenticated GitHub API client.
 ///
 /// The `base_url` defaults to `https://api.github.com` but can be overridden
@@ -89,6 +159,8 @@ pub struct GitHubClient {
     token: String,
     client: reqwest::Client,
     base_url: String,
+    /// Conditional-GET cache, when the caller supplied one.
+    etags: Option<std::sync::Arc<EtagCache>>,
 }
 
 impl GitHubClient {
@@ -100,6 +172,7 @@ impl GitHubClient {
             token,
             client: crate::http_client::shared_client(),
             base_url: "https://api.github.com".to_string(),
+            etags: None,
         })
     }
 
@@ -110,6 +183,7 @@ impl GitHubClient {
             token,
             client: crate::http_client::shared_client(),
             base_url: "https://api.github.com".to_string(),
+            etags: None,
         }
     }
 
@@ -122,7 +196,15 @@ impl GitHubClient {
             token,
             client: crate::http_client::shared_client(),
             base_url: base_url.trim_end_matches('/').to_string(),
+            etags: None,
         }
+    }
+
+    /// Makes [`GitHubClient::get`] conditional on `cache`: see [`EtagCache`].
+    #[must_use]
+    pub fn with_etag_cache(mut self, cache: std::sync::Arc<EtagCache>) -> Self {
+        self.etags = Some(cache);
+        self
     }
 
     /// The OAuth App client ID used for device flow login.
@@ -176,13 +258,39 @@ impl GitHubClient {
             anyhow::bail!("refusing to send the GitHub token to a foreign origin: {url}");
         }
 
-        let resp = self
-            .request(reqwest::Method::GET, &url)
+        // With a cache, the request is conditional on the last response seen
+        // for this URL and token; a 304 is answered from the cache.
+        let key = self
+            .etags
+            .as_ref()
+            .map(|_| (token_fingerprint(&self.token), url.clone()));
+        let cached = match (&self.etags, &key) {
+            (Some(cache), Some(key)) => cache.lookup(key),
+            _ => None,
+        };
+        let mut request = self.request(reqwest::Method::GET, &url);
+        if let Some((etag, _)) = &cached {
+            request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+        }
+        let resp = request
             .send()
             .await
             .with_context(|| format!("GitHub GET {path} failed"))?;
-
-        self.handle_response(resp, path).await
+        if resp.status() == reqwest::StatusCode::NOT_MODIFIED
+            && let Some((_, body)) = cached
+        {
+            return Ok(body);
+        }
+        let etag = resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let body = self.handle_response(resp, path).await?;
+        if let (Some(cache), Some(key), Some(etag)) = (&self.etags, key, etag) {
+            cache.store(key, etag, body.clone());
+        }
+        Ok(body)
     }
 
     /// The GraphQL endpoint for this client's API host.
