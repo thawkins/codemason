@@ -1822,7 +1822,8 @@ provider entry (`thinking`, `env`, `models`) still merges.
       ]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": true
+      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 10,
+      "default_on": true, "wake_on_green": true
     }
   }
 }
@@ -3115,7 +3116,17 @@ on later polls of the same commit. Turning Auto-merge on also turns
 Auto-fix on (only a watched binding gets a ready verdict) and wakes the
 watcher; turning it off leaves Auto-fix as it is. The Auto-fix panel card of a
 request with Auto-merge on leads its second line with `auto-merge on`, and
-`autofix_status` reports `automerge`.
+`autofix_status` reports `automerge`. Auto-merge acts only on a running
+binding's ready verdict, so while Auto-fix is paused the card says
+`auto-merge held` instead, and the session menu row reads
+`Auto-merge: on (held until Auto-fix runs)` while Auto-fix is off or paused.
+The panel's tab counts watched and paused requests (`Auto-fix (2)`). Its empty
+state offers `/autofix bind` for a session with no bound request and
+`/autofix on` for a bound session whose Auto-fix is off. A request whose
+wake-ups or attempt counts could not be read says
+`Wake-up history could not be read` instead of `No wake-ups yet` and shows no
+counts. `/autofix on|off` clears `autofix_panel_read_at`, so the panel is
+re-read at once.
 
 
 Each new item is stored in `autofix_events` once it has woken the session, so a
@@ -3200,6 +3211,21 @@ spending them. The pause notice names the kind that tripped it
 tripped the cap are recorded before the pause, so resuming with `/autofix on`
 does not re-wake the session about the unchanged commit - only genuinely new
 work at that commit, or a new commit, does.
+The per-commit count restarts on every push, so it alone cannot stop an agent
+that pushes on each wake-up ("CI red, push, CI red" for ever). A second cap,
+`vcs.autofix.max_total_attempts` (default 10), counts the request's wake-ups of
+every kind across all its commits since Auto-fix was last turned on (ready
+notices are not wake-ups and do not count); reaching it pauses the binding the
+same way (`PR #12 auto-fix paused: 10 wake-ups since it was turned on; needs you`
+when only this cap tripped), and `/autofix on` restarts it too. It is a counter on
+the binding (`autofix_wakeups`), not a count of `autofix_events`, so the history
+prune cannot lower it; it is checked again inside the recording transaction, so
+two watchers cannot both spend the last attempt. A poll that has already woken
+the session does not pause it for a later kind in the same poll: the pause
+waits for the next poll, so the wake-up just sent is not dropped.
+A tick that runs out of its budget defers the bindings it has not reached, and
+the next tick starts at the first one it deferred, so a slow forge cannot keep
+the same requests at the end of the watch list unpolled tick after tick.
 A poll that cannot read the forge (a 5xx, a rate limit) backs the binding off
 instead of asking again next period: the wait doubles per consecutive failure
 up to an hour, or is the forge's own `Retry-After`/`x-ratelimit-reset` when it

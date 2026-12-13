@@ -38,6 +38,9 @@ pub const REVIEW_HEADLINE: &str = "there are new review comments or discussion n
 pub const WAITING_FACT: &str = "waiting on you";
 /// The fact naming a request Auto-merge will merge without asking.
 pub const AUTOMERGE_FACT: &str = "auto-merge on";
+/// The fact naming a request whose Auto-merge is on but cannot act, because
+/// Auto-fix - whose ready verdict it merges on - is paused.
+pub const AUTOMERGE_HELD_FACT: &str = "auto-merge held";
 /// The fact naming a bound session that has been archived, which the watcher
 /// skips.
 pub const ARCHIVED_FACT: &str = "session archived";

@@ -31,6 +31,31 @@
 
 ### Fixed
 
+- Fixed: the empty Auto-fix panel offered `/autofix on`, which fails in a
+  session with no bound request - the usual case for an empty panel. It now
+  offers `/autofix bind`, or `/autofix on` for a bound session whose Auto-fix
+  is off.
+- Fixed: Auto-merge read "on" in the session menu and on a paused card while
+  Auto-fix was off or paused, although it can merge only while Auto-fix runs.
+  The menu now says `Auto-merge: on (held until Auto-fix runs)` and the card
+  `auto-merge held`.
+- Fixed: the Auto-fix tab count left out paused requests, the ones waiting on
+  the user.
+- Fixed: after `/autofix on|off` the Auto-fix panel kept showing the old state
+  until its next periodic read; it is now re-read at once.
+- Fixed: a wake-up history or attempt count the panel could not read was shown
+  as `No wake-ups yet` and zero attempts; the card now says
+  `Wake-up history could not be read`.
+- Fixed: Auto-fix could wake a session without end when the agent pushed a
+  new commit on every wake-up. The attempt cap counts wake-ups per head commit,
+  so each push restarted it and "CI red, push, CI red" never paused. A new
+  per-request cap, `vcs.autofix.max_total_attempts` (default 10), counts
+  wake-ups across all commits since Auto-fix was last turned on and pauses the
+  binding when reached.
+- Fixed: when an Auto-fix tick ran out of its time budget, the bindings at the
+  end of the watch list were deferred on every tick and never polled, because
+  each tick restarted at the head of a list always read in the same order. The
+  next tick now starts at the first binding the last one deferred.
 - Fixed: the `codemason-gui` `test_startup` tests intermittently aborted on
   Windows with `0xc0000409` after passing. Their scratch project lies inside
   the repository, so each launch indexed the whole checkout into its

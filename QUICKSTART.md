@@ -1472,7 +1472,9 @@ To have codemason merge it for you, pick **Auto-merge: on** in the session
 row's menu: once the request is ready (checks green on the latest commit, no
 conflicts, every review thread resolved, and the forge says it can merge) it
 is merged with the repository's default method and its branch is deleted.
-The request's card in the Auto-fix panel then starts with `auto-merge on`.
+The request's card in the Auto-fix panel then starts with `auto-merge on`
+(`auto-merge held` while Auto-fix is paused: it merges only while Auto-fix
+runs, and the menu row says `Auto-merge: on (held until Auto-fix runs)`).
 The ribbon's **Agent > Run** group carries both ends of that cycle without a
 typed prompt. **Wrap it**, after **Resume**, asks first - a confirmation dialog
 names what it is about to do, and the command runs only when you confirm it with
@@ -1510,7 +1512,8 @@ cannot set them); the enterprise token comes from `GH_ENTERPRISE_TOKEN`:
       "hosts": [{ "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": true
+      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 10,
+      "default_on": true, "wake_on_green": true
     }
   }
 }
