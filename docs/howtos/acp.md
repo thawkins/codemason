@@ -118,7 +118,7 @@ a registered, **enabled** ACP agent when either:
 2. the agent's own `name` equals a registered ACP agent id.
 
 There is deliberately no fallback to `acp.default_agent` for a normal agent.
-`default_agent` only names the agent `codemason acp` drives when
+`default_agent` only names the agent `codemason acp-server` drives when
 `server_agent` is unset (see below), not a silent reroute.
 
 So the two ways to route a turn to Claude Code are:
