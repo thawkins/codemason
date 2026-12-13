@@ -39,6 +39,10 @@
   every 2 s; each request's attempt counts are now read in one query.
 - GitHub Enterprise's `has_hooks` merge state counts as mergeable.
 
+## [1.0.191] - 2026-12-14
+
+### Changed
+
 - Internal simplification, no behavior change (about 3,500 fewer lines):
   shared test fixtures for the agent `SessionProcessor` and scripted LLM
   mock, file-level research test mocks, a `symbol_at` base for codeindex
@@ -464,6 +468,11 @@
   under `cargo nextest`, which gives each test its own. `STATS.md` takes the
   new figures, and its crate table drops `codemason-telemetry` - the workspace
   is 18 crates plus the root `codemason` binary package.
+- Changed (docs): `STATS.md` holds statistics only. Its 1,386-line changelog
+  preamble and its per-release generation history are gone, replaced by a
+  pointer to [`CHANGELOG.md`](CHANGELOG.md) for release notes and
+  [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) for build, test and coverage
+  costs; every metrics section is unchanged.
 
 ## [1.0.190] - 2026-12-11
 
