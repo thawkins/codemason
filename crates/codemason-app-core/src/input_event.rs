@@ -128,24 +128,3 @@ pub struct KeyInput {
     /// Modifiers held during the press.
     pub mods: Modifiers,
 }
-
-/// A frontend-neutral UI event.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum UiEvent {
-    /// A key press.
-    Key(KeyInput),
-    /// Pasted text.
-    Paste(String),
-    /// Scroll by a signed number of lines.
-    Scroll {
-        /// Lines to scroll (negative is up).
-        lines: i32,
-    },
-    /// Viewport resized.
-    Resize {
-        /// New width in columns.
-        cols: u16,
-        /// New height in rows.
-        rows: u16,
-    },
-}
