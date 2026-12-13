@@ -30,156 +30,32 @@
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
 
-use std::collections::HashMap;
+#[path = "support/scripted_llm.rs"]
+mod scripted_llm;
+
+use scripted_llm::{ScriptedProvider, ScriptedReply};
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32};
 
 use anyhow::Result;
 use codemason_agent::agent::{AgentInfo, ModelRef};
 use codemason_agent::event::EventBus;
-use codemason_agent::llm::{
-    ChatContent, ChatRequest, ContentPart, LlmClient, LlmFinishReason, StreamEvent,
-};
+use codemason_agent::llm::{ChatContent, ChatRequest, ContentPart};
 use codemason_agent::message::{MessagePart, ToolCallStatus};
 use codemason_agent::permission::PermissionChecker;
-use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
+use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool;
+use codemason_config::Config as CodemasonConfig;
 use codemason_config::permission::{Permission, PermissionAction, PermissionRule};
-use codemason_config::{Capabilities, Config as CodemasonConfig, Cost};
-use futures::stream;
 
 // ---------------------------------------------------------------------------
 // Helpers (same pattern as test_loop_checkpoints.rs)
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug)]
-enum ScriptedReply {
-    ToolCallNamed { name: &'static str, args: String },
-    TextOnly(&'static str),
-}
-
-#[derive(Clone)]
-struct ScriptedProvider {
-    replies: Arc<Mutex<Vec<ScriptedReply>>>,
-    call_count: Arc<AtomicU32>,
-    shared_captured: Arc<Mutex<Vec<ChatRequest>>>,
-}
-
-struct ScriptedClient {
-    replies: Arc<Mutex<Vec<ScriptedReply>>>,
-    call_count: Arc<AtomicU32>,
-    captured: Arc<Mutex<Vec<ChatRequest>>>,
-}
-
-#[async_trait::async_trait]
-impl LlmClient for ScriptedClient {
-    async fn chat(
-        &self,
-        request: ChatRequest,
-    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        self.captured.lock().expect("captured lock").push(request);
-        self.call_count.fetch_add(1, Ordering::SeqCst);
-        let reply = {
-            let mut replies = self.replies.lock().expect("replies lock");
-            if replies.len() > 1 {
-                replies.remove(0)
-            } else {
-                replies
-                    .last()
-                    .cloned()
-                    .unwrap_or(ScriptedReply::TextOnly("done"))
-            }
-        };
-        let events: Vec<StreamEvent> = match reply {
-            ScriptedReply::TextOnly(text) => vec![
-                StreamEvent::TextDelta {
-                    text: text.to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::Stop,
-                },
-            ],
-            ScriptedReply::ToolCallNamed { name, args } => vec![
-                StreamEvent::ToolCallStart {
-                    id: "call_1".to_string(),
-                    name: name.to_string(),
-                },
-                StreamEvent::ToolCallDelta {
-                    id: "call_1".to_string(),
-                    args_json: args,
-                },
-                StreamEvent::ToolCallEnd {
-                    id: "call_1".to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::ToolUse,
-                },
-            ],
-        };
-        Ok(Box::pin(stream::iter(events)))
-    }
-}
-
-#[async_trait::async_trait]
-impl Provider for ScriptedProvider {
-    fn id(&self) -> &'static str {
-        "ollama"
-    }
-    fn name(&self) -> &'static str {
-        "Ollama"
-    }
-    fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
-            name: "Qwen3".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-                reasoning: false,
-                streaming: true,
-            },
-            context_window: 128_000,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        }]
-    }
-    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
-        self
-    }
-    async fn create_client(
-        &self,
-        _api_key: &str,
-        _base_url: Option<&str>,
-        _options: &HashMap<String, serde_json::Value>,
-    ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(ScriptedClient {
-            replies: Arc::clone(&self.replies),
-            call_count: Arc::clone(&self.call_count),
-            captured: Arc::clone(&self.shared_captured),
-        }))
-    }
-}
 
 type MakeProcessorResult = (
     Arc<SessionProcessor>,
@@ -198,6 +74,7 @@ fn make_processor_deny(
         replies: Arc::new(Mutex::new(replies)),
         call_count: Arc::new(AtomicU32::new(0)),
         shared_captured: Arc::clone(&captured),
+        ..Default::default()
     }));
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
@@ -397,6 +274,7 @@ async fn test_approved_write_executes_and_returns_success() -> Result<()> {
             ])),
             call_count: Arc::new(AtomicU32::new(0)),
             shared_captured: Arc::clone(&captured),
+            ..Default::default()
         }));
         let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
         let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));

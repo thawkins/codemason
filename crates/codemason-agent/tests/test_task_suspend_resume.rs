@@ -13,166 +13,31 @@
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
 
-use std::collections::HashMap;
-use std::pin::Pin;
+#[path = "support/scripted_llm.rs"]
+mod scripted_llm;
+
+use scripted_llm::{ScriptedProvider, ScriptedReply};
 use std::sync::Arc;
 use std::sync::Mutex;
 
 use anyhow::Result;
 use codemason_agent::event::{Event, EventBus};
-use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
+use codemason_agent::llm::ChatRequest;
 use codemason_agent::permission::PermissionChecker;
-use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
+use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskResult, TaskStatus};
 use codemason_agent::tool;
-use codemason_config::{Capabilities, Config as CodemasonConfig, Cost};
+use codemason_config::Config as CodemasonConfig;
 use codemason_types::{ThinkingConfig, ThinkingLevel};
 use futures::FutureExt;
-use futures::stream;
 
 #[path = "task_support/mod.rs"]
 mod task_support;
 use task_support::{entry_full, manager};
 
 // -- Scripted provider (mirrors `test_loop_interrupt.rs`) --------------------
-
-#[derive(Clone, Debug)]
-enum ScriptedReply {
-    /// A named tool call followed by `Finish { ToolUse }`.
-    ToolCallNamed { name: &'static str, args: String },
-    /// Text-only response ending with `Finish { Stop }` (goal achieved).
-    TextOnly(&'static str),
-}
-
-#[derive(Clone)]
-struct ScriptedProvider {
-    replies: Arc<Mutex<Vec<ScriptedReply>>>,
-    shared_captured: Arc<Mutex<Vec<ChatRequest>>>,
-}
-
-struct ScriptedClient {
-    replies: Arc<Mutex<Vec<ScriptedReply>>>,
-    captured: Arc<Mutex<Vec<ChatRequest>>>,
-}
-
-#[async_trait::async_trait]
-impl LlmClient for ScriptedClient {
-    async fn chat(
-        &self,
-        request: ChatRequest,
-    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        self.captured
-            .lock()
-            .expect("captured requests lock")
-            .push(request);
-        // Strict in-order consumption: each call serves the next scripted
-        // reply; once the script is exhausted the final entry repeats.
-        let reply = {
-            let mut replies = self.replies.lock().expect("replies lock");
-            if replies.len() > 1 {
-                replies.remove(0)
-            } else {
-                replies
-                    .last()
-                    .cloned()
-                    .unwrap_or(ScriptedReply::TextOnly("done"))
-            }
-        };
-        // Hold the stream briefly before delivering events so the turn is
-        // still live when the test task resumes and issues its suspend. The
-        // scripted reply here is a tool call, so - even if the suspend lands
-        // mid-flight - the next iteration's safe-point gate always parks the
-        // loop before the second LLM request.
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        let events: Vec<StreamEvent> = match reply {
-            ScriptedReply::TextOnly(text) => vec![
-                StreamEvent::TextDelta {
-                    text: text.to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::Stop,
-                },
-            ],
-            ScriptedReply::ToolCallNamed { name, args } => vec![
-                StreamEvent::ToolCallStart {
-                    id: "call_1".to_string(),
-                    name: name.to_string(),
-                },
-                StreamEvent::ToolCallDelta {
-                    id: "call_1".to_string(),
-                    args_json: args,
-                },
-                StreamEvent::ToolCallEnd {
-                    id: "call_1".to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::ToolUse,
-                },
-            ],
-        };
-        Ok(Box::pin(stream::iter(events)))
-    }
-}
-
-#[async_trait::async_trait]
-impl Provider for ScriptedProvider {
-    fn id(&self) -> &'static str {
-        "ollama"
-    }
-
-    fn name(&self) -> &'static str {
-        "Scripted Mock Ollama"
-    }
-
-    fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
-            name: "Qwen3".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 128_000,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: Some(ThinkingConfig::new(ThinkingLevel::Auto)),
-        }]
-    }
-
-    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
-        self
-    }
-
-    async fn create_client(
-        &self,
-        _api_key: &str,
-        _base_url: Option<&str>,
-        _options: &HashMap<String, serde_json::Value>,
-    ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(ScriptedClient {
-            replies: Arc::clone(&self.replies),
-            captured: Arc::clone(&self.shared_captured),
-        }))
-    }
-}
 
 // -- Processor / manager builders ---------------------------------------------
 
@@ -187,6 +52,9 @@ async fn make_suspension_fixture(
     provider_registry.register(Box::new(ScriptedProvider {
         replies: Arc::new(Mutex::new(replies)),
         shared_captured: Arc::clone(&captured),
+        chat_delay: Some(std::time::Duration::from_millis(50)),
+        thinking_config: Some(ThinkingConfig::new(ThinkingLevel::Auto)),
+        ..Default::default()
     }));
 
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
