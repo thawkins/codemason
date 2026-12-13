@@ -1923,3 +1923,132 @@ fn test_research_alert_snackbar_opens_the_changes() {
     );
     assert!(app.status.contains("topic-a"), "{}", app.status);
 }
+
+/// Write two captured web sources for item `name`.
+fn write_sources(scratch: &Scratch, name: &str) {
+    let dir = scratch
+        .dir
+        .dir()
+        .join("research")
+        .join(name)
+        .join("sources");
+    std::fs::create_dir_all(&dir).expect("sources dir");
+    for (n, title, body) in [
+        (1, "Overview", "Runtimes schedule tasks."),
+        (
+            2,
+            "Benchmarks",
+            "Tokio reached 1.2 million requests per second.",
+        ),
+    ] {
+        std::fs::write(
+            dir.join(format!("web-0{n}.md")),
+            format!(
+                "# Web source\n\n- URL: https://site{n}.example/a\n- Title: {title}\n\n\
+                 ```text\n{body}\n```\n"
+            ),
+        )
+        .expect("source");
+    }
+}
+
+/// Gap G4: the viewer's Sources tab lists the item's sources and shows one's
+/// text; an answer in the Ask tab draws its citations as chips, flags one
+/// outside the passages, and a chip opens its source.
+#[test]
+fn test_research_view_sources_and_ask_tabs() {
+    use codemason_app_core::app::research_ask::{AskNotice, AskTurn};
+    let scratch = Scratch::new("view-ask");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "ask-run");
+    open_long_report(&scratch, &runtime, &mut harness, "ask-run");
+
+    harness.get_by_label("Sources").click();
+    harness.run();
+    harness
+        .get_by_label("[#2] Benchmarks - site2.example - not cited")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label_contains("1.2 million requests")
+            .is_some(),
+        "the selected source's text is shown"
+    );
+
+    harness.get_by_label("Ask").click();
+    harness.run();
+    let notice = AskNotice {
+        name: "ask-run".to_string(),
+        question: "How fast was Tokio?".to_string(),
+        result: Ok(AskTurn {
+            question: "How fast was Tokio?".to_string(),
+            answer: "It reached 1.2 million requests per second [#2] [#9].".to_string(),
+            cited: vec![2, 9],
+            unknown_citations: vec![9],
+            covered: true,
+            asked_at: chrono::Utc::now(),
+        }),
+    };
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::AgentNotice {
+                session_id: String::new(),
+                message: notice.to_notice(),
+            }),
+    );
+    harness.run();
+    harness.get_by_label("How fast was Tokio?");
+    harness.get_by_label("[#9] not in sources");
+    harness.get_by_label("[#2]").click();
+    harness.run();
+    harness.get_by_label("[#2] Benchmarks - site2.example - not cited");
+    assert!(
+        harness
+            .query_by_label_contains("1.2 million requests per second.")
+            .is_some(),
+        "the chip opened its source"
+    );
+}
+
+/// Gap G4: a question asked with no model selected reports why in the Ask
+/// tab instead of hanging.
+#[test]
+fn test_research_view_ask_without_a_model_says_so() {
+    use codemason_gui::dialogs::research_view_tabs::{ASK_BUTTON, ASK_FIELD_LABEL};
+    let scratch = Scratch::new("view-ask-nomodel");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "ask-none");
+    open_long_report(&scratch, &runtime, &mut harness, "ask-none");
+    harness.state_mut().app_mut().session.selected_model = None;
+    harness.get_by_label("Ask").click();
+    harness.run();
+    harness.get_by_label(ASK_FIELD_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(ASK_FIELD_LABEL)
+        .type_text("How fast was Tokio?");
+    harness.run();
+    harness.get_by_label(ASK_BUTTON).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .app()
+            .research_ask
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("no model selected")),
+        "{:?}",
+        harness.state().app().research_ask
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("no model selected")
+            .next()
+            .is_some(),
+        "the Ask tab shows the error"
+    );
+}

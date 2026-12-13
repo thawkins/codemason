@@ -20,6 +20,13 @@
   and raises an alert when findings changed. In the GUI: the List row menu's
   **Schedule updates...** form, the next run under the row's status, a
   **Research** badge on the Cron dialog card, and a **View changes** snackbar.
+- `/research ask <name> <question>` (and `POST /research/{name}/ask`): answers a
+  question from the item's own captured sources only, citing them as `[#N]`,
+  without re-running the research. Each turn is saved to
+  `research/<name>/ASK.jsonl`; a citation to a source the answer was not given
+  is flagged. In the GUI the research viewer has **Report | Sources | Ask**
+  tabs: the Ask tab is a chat thread whose citation chips open the source, with
+  **Research this further** to continue the item with the question.
 
 ### Removed
 

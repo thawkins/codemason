@@ -75,6 +75,7 @@ pub fn research_routes() -> Router<AppState> {
         .route("/{name}/unarchive", post(unarchive_research))
         .route("/{name}/continue", post(continue_research))
         .route("/{name}/export", get(export_research))
+        .route("/{name}/ask", post(ask_research))
 }
 
 /// SSE event name of a research session event.
@@ -309,6 +310,67 @@ struct ExportResearchQuery {
 
 /// Export item `name`'s newest report: `200` with the file as an attachment,
 /// `400` for an unknown format, `404` when there is no such item.
+/// Body of `POST /research/{name}/ask`.
+#[derive(Deserialize)]
+struct AskResearchRequest {
+    /// The question.
+    question: String,
+}
+
+/// Answer a question from item `name`'s own sources (gap G4), as
+/// `/research ask` does, and return the recorded turn.
+///
+/// `400` for an empty question or an item with no sources, `404` for an
+/// unknown item, `503` when no model is configured, `502` when the model call
+/// fails.
+async fn ask_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<AskResearchRequest>,
+) -> axum::response::Response {
+    let manager = ResearchManager::new(research_root(&state));
+    if let Err(e) = manager.show(&name).await {
+        return research_error_response(e).into_response();
+    }
+    if body.question.trim().is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "a question is required".to_string(),
+        )
+        .into_response();
+    }
+    let cfg = state.config.read().await.clone();
+    let provider_registry = state.session_processor.provider_registry.clone();
+    let Some(model_ref) = codemason_agent::agent::resolve_agent_with_model(
+        &cfg.default_agent,
+        &cfg,
+        &provider_registry,
+    )
+    .ok()
+    .and_then(|agent| agent.model.clone()) else {
+        return error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no model is configured for the default agent".to_string(),
+        )
+        .into_response();
+    };
+    let model = codemason_agent::research_adapter::OneShotAskModel {
+        provider_registry,
+        storage: Some(state.storage.clone()),
+        model_ref,
+    };
+    match codemason_research::ask::ask(manager.root(), &name, &body.question, &model).await {
+        Ok(turn) => (StatusCode::OK, Json(turn)).into_response(),
+        Err(e @ codemason_research::AskError::Model(_)) => {
+            error_response(StatusCode::BAD_GATEWAY, e.to_string()).into_response()
+        }
+        Err(e @ codemason_research::AskError::Io(_)) => {
+            internal_error_response("research ask", e).into_response()
+        }
+        Err(e) => error_response(StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+}
+
 async fn export_research(
     State(state): State<AppState>,
     Path(name): Path<String>,

@@ -1347,6 +1347,12 @@ pub async fn handle_research_command_with_model(
         // The CLI has no `schedule` sub-command (clap never builds these): a
         // schedule lives in the app's cron table and fires only while the
         // app's scheduler is running.
+        ResearchCliCommand::Ask { .. } => {
+            anyhow::bail!(
+                "research ask needs the app's selected model: use `/research ask` \
+                 or the research viewer's Ask tab"
+            );
+        }
         ResearchCliCommand::Schedule { .. } | ResearchCliCommand::Unschedule { .. } => {
             anyhow::bail!(
                 "research schedules are managed in the app: use `/research schedule` \

@@ -30,6 +30,7 @@ a background task while the status bar shows `[wait] research: <name>...`.
 /research export <name> [--format pdf|docx|html|bib|ris]
 /research schedule <name> <daily|weekly|monthly|every <duration>> [--notify-always]
 /research unschedule <name>
+/research ask <name> <question>
 /research deck <name> [--from <date>] [--to <date>] [--elements <list>] [--include-old] [--out <path>] [--force]
 /research config
 ```

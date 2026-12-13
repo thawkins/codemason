@@ -511,6 +511,33 @@ with Daily / Weekly / Monthly and an "Only notify when findings change" box;
 a scheduled row shows its next run under its status and offers
 **Remove schedule**.
 
+### 4.6C `/research ask <name> <question>`
+
+Answers a question from the item's own captured web sources, without
+searching again. The sources are split into passages, the passages that best
+match the question (and the last two questions) are sent to the selected
+model, and the model is told to answer only from them and cite them as `[#N]`,
+the numbers the report uses. When the passages do not cover the question the
+answer says so.
+
+```text
+/research ask rust-async which runtime had the highest throughput?
+```
+
+Every question and answer is appended to `research/<name>/ASK.jsonl`. A
+citation to a source the answer was not given is flagged with a warning rather
+than hidden. `POST /research/{name}/ask` with `{"question": "..."}` does the
+same and returns the turn as JSON.
+
+In the GUI, the research viewer has three tabs:
+
+- **Report**: the report.
+- **Sources**: each captured source by number, title and host, and whether the
+  report cites it; select one to read its captured text.
+- **Ask**: the question thread. Citations are chips that open the source in the
+  Sources tab, and **Research this further** continues the item with the
+  question as its follow-up.
+
 ### 4.7 `/research cluster <name>`
 
 Extract up to 20 core concepts from the captured sources of an existing

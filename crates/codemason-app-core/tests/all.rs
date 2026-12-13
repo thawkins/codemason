@@ -503,6 +503,8 @@ mod test_rename_dialog;
 mod test_render_cost_scaling;
 #[path = "test_research_app_more.rs"]
 mod test_research_app_more;
+#[path = "test_research_ask_app.rs"]
+mod test_research_ask_app;
 #[path = "test_research_clarification.rs"]
 mod test_research_clarification;
 #[path = "test_research_cluster.rs"]

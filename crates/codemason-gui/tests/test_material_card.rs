@@ -9,7 +9,9 @@
 #[path = "support_material.rs"]
 mod support_material;
 
-use codemason_gui::material::card::{CardKind, card_frame, corner_radius, padding, paint_card};
+use codemason_gui::material::card::{
+    BUBBLE_INSET, BubbleRole, CardKind, card_frame, chat_bubble, corner_radius, padding, paint_card,
+};
 use codemason_gui::metrics::radius;
 use codemason_gui::palette::rgb;
 
@@ -91,4 +93,18 @@ fn test_material_card_paint_card_draws_the_frames_surface() {
             }
         }
     }
+}
+
+#[test]
+fn test_material_card_chat_bubbles_tell_the_roles_apart() {
+    let palette = support_material::palette();
+    let m3 = palette.m3;
+    let user = chat_bubble(BubbleRole::User, &palette);
+    let assistant = chat_bubble(BubbleRole::Assistant, &palette);
+    assert_eq!(user.fill, rgb(m3.secondary_container));
+    assert_eq!(assistant.fill, rgb(m3.surface_container_high));
+    assert_ne!(user.fill, assistant.fill);
+    assert_eq!(user.outer_margin.left, BUBBLE_INSET);
+    assert_eq!(assistant.outer_margin.left, 0);
+    assert_eq!(user.corner_radius, egui::CornerRadius::same(radius::MD));
 }

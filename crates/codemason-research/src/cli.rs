@@ -257,6 +257,14 @@ pub enum ResearchCliCommand {
         /// Alert after every run, not only when findings change.
         notify_always: bool,
     },
+    /// `/research ask <name> <question>` - answer a question from the item's
+    /// own sources.
+    Ask {
+        /// URL-safe research item name.
+        name: String,
+        /// The question: every word after the name.
+        question: String,
+    },
     /// `/research unschedule <name>` - remove the item's schedule.
     Unschedule {
         /// URL-safe research item name.
@@ -372,6 +380,13 @@ impl ResearchCliCommand {
             "cluster" => Self::parse_cluster(&args[1..]),
             "export" => Self::parse_export(&args[1..]),
             "schedule" => Self::parse_schedule(&args[1..]),
+            "ask" => {
+                let mut words = args[1..].iter();
+                Self::Ask {
+                    name: words.next().map(|w| (*w).to_string()).unwrap_or_default(),
+                    question: words.copied().collect::<Vec<_>>().join(" "),
+                }
+            }
             "unschedule" => Self::Unschedule {
                 name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
             },
@@ -404,6 +419,13 @@ impl ResearchCliCommand {
             | Self::Export { name, .. }
             | Self::Unschedule { name }
             | Self::Deck { name, .. } => name.is_empty().then_some("a research item name"),
+            Self::Ask { name, question } => {
+                if name.is_empty() {
+                    Some("a research item name")
+                } else {
+                    question.trim().is_empty().then_some("a question")
+                }
+            }
             Self::Schedule { name, schedule, .. } => {
                 if name.is_empty() {
                     Some("a research item name")
@@ -438,6 +460,7 @@ impl ResearchCliCommand {
             Self::Cluster { .. } => "cluster",
             Self::Export { .. } => "export",
             Self::Schedule { .. } => "schedule",
+            Self::Ask { .. } => "ask",
             Self::Unschedule { .. } => "unschedule",
             Self::Deck { .. } => "deck",
             Self::Config => "config",
@@ -1098,6 +1121,7 @@ impl ResearchCliCommand {
                                    Re-run on a schedule (daily, weekly, monthly or
                                    `every <duration>`); alert when findings change
   unschedule <name>                Remove a run's schedule
+  ask <name> <question>            Answer a question from a run's own sources
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings
   reindex                          Rebuild the research index from disk
@@ -1200,6 +1224,7 @@ pub const VERBS: &[&str] = &[
     "export",
     "schedule",
     "unschedule",
+    "ask",
     "deck",
     "config",
     "reindex",

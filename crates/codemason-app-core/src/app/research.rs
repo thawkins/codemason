@@ -1013,6 +1013,10 @@ impl App {
                 };
                 self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
             }
+            ResearchCliCommand::Ask { name, question } => {
+                self.research_ask_load(&name);
+                self.spawn_research_ask(&name, &question, Some(session_id.clone()));
+            }
             ResearchCliCommand::Unschedule { name } => {
                 let body = match self.research_unschedule(&name) {
                     Ok(line) => format!("[ok] {line}"),

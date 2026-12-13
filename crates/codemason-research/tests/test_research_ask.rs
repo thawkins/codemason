@@ -1,0 +1,192 @@
+//! Tests for `ask` (gap G4): passage chunking and ranking over an item's
+//! `sources/web-NN.md`, the answer checks, and the `ASK.jsonl` thread.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use codemason_research::ask::{
+    AskModel, NOT_COVERED_MARKER, PASSAGE_CHARS, Passage, ask, check_answer, chunk_text,
+    load_passages, load_thread, rank_passages,
+};
+use codemason_research::{AskError, ResearchName};
+
+/// Write `sources/web-NN.md` for each `(title, body)`, numbered from 1.
+fn fixture(root: &Path, name: &str, sources: &[(&str, &str)]) {
+    let dir = root.join(name).join("sources");
+    std::fs::create_dir_all(&dir).expect("sources dir");
+    for (i, (title, body)) in sources.iter().enumerate() {
+        let n = i + 1;
+        std::fs::write(
+            dir.join(format!("web-{n:02}.md")),
+            format!(
+                "# Web source\n\n- URL: https://site{n}.example/page\n- Title: {title}\n\n\
+                 ```text\n{body}\n```\n"
+            ),
+        )
+        .expect("source");
+    }
+}
+
+fn three_sources(root: &Path) {
+    fixture(
+        root,
+        "runtimes",
+        &[
+            (
+                "Overview",
+                "Async runtimes schedule tasks on worker threads.",
+            ),
+            (
+                "Benchmarks",
+                "Tokio throughput reached 1.2 million requests per second in the \
+                 benchmark, ahead of async-std.",
+            ),
+            ("History", "Futures were stabilised in Rust 1.36."),
+        ],
+    );
+}
+
+/// A model that records its prompt and replies with a fixed text.
+struct StubModel {
+    reply: String,
+    prompt: Mutex<String>,
+}
+
+impl StubModel {
+    fn new(reply: &str) -> Self {
+        Self {
+            reply: reply.to_string(),
+            prompt: Mutex::new(String::new()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl AskModel for StubModel {
+    async fn complete(&self, _system: &str, prompt: &str) -> anyhow::Result<String> {
+        *self.prompt.lock().expect("lock") = prompt.to_string();
+        Ok(self.reply.clone())
+    }
+}
+
+#[test]
+fn test_research_ask_chunks_stay_under_the_passage_size() {
+    let body = "word ".repeat(3_000);
+    let chunks = chunk_text(&body);
+    assert!(chunks.len() >= 4, "{}", chunks.len());
+    assert!(chunks.iter().all(|c| c.len() <= PASSAGE_CHARS + 1));
+    let lines = "a line of text\n".repeat(600);
+    assert!(
+        chunk_text(&lines)
+            .iter()
+            .all(|c| c.len() <= PASSAGE_CHARS + 1)
+    );
+}
+
+#[test]
+fn test_research_ask_ranks_the_source_that_holds_the_answer_first() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    three_sources(tmp.path());
+    let name = ResearchName::try_new("runtimes").expect("name");
+    let passages = load_passages(tmp.path(), &name).expect("passages");
+    assert_eq!(passages.len(), 3);
+    assert!(!passages[1].text.contains("```"), "the fence is stripped");
+    let ranked = rank_passages("What throughput did Tokio reach?", &passages, 2);
+    assert_eq!(ranked.first().map(|p| p.source), Some(2), "{ranked:?}");
+}
+
+#[test]
+fn test_research_ask_keeps_no_passage_without_a_query_term() {
+    let passages = vec![Passage {
+        source: 1,
+        title: "Overview".into(),
+        url: "https://a.example".into(),
+        text: "Async runtimes schedule tasks.".into(),
+    }];
+    assert_eq!(
+        rank_passages("Which databases exist?", &passages, 5),
+        Vec::<Passage>::new()
+    );
+}
+
+#[test]
+fn test_research_ask_flags_citations_outside_the_passages() {
+    let passages = vec![Passage {
+        source: 2,
+        title: "Benchmarks".into(),
+        url: "https://b.example".into(),
+        text: "Tokio throughput".into(),
+    }];
+    let turn = check_answer("q", "Tokio led [#2], see also [#7] and [#2].", &passages);
+    assert_eq!(turn.cited, vec![2, 7]);
+    assert_eq!(turn.unknown_citations, vec![7]);
+    assert!(turn.covered);
+}
+
+#[test]
+fn test_research_ask_reads_the_not_covered_marker() {
+    let turn = check_answer(
+        "q",
+        &format!("{NOT_COVERED_MARKER} the sources say nothing about pricing."),
+        &[],
+    );
+    assert!(!turn.covered);
+    assert_eq!(turn.answer, "the sources say nothing about pricing.");
+}
+
+#[tokio::test]
+async fn test_research_ask_answers_and_records_the_turn() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    three_sources(tmp.path());
+    let model = StubModel::new("Tokio reached 1.2 million requests per second [#2] [#9].");
+    let turn = ask(
+        tmp.path(),
+        "runtimes",
+        "What throughput did Tokio reach?",
+        &model,
+    )
+    .await
+    .expect("answered");
+    assert_eq!(turn.cited, vec![2, 9]);
+    assert_eq!(turn.unknown_citations, vec![9], "#9 was not given");
+    let prompt = model.prompt.lock().expect("lock").clone();
+    assert!(prompt.contains("[#2] Benchmarks"), "{prompt}");
+    assert!(prompt.contains("Question: What throughput did Tokio reach?"));
+
+    let thread = load_thread(tmp.path(), "runtimes").expect("thread");
+    assert_eq!(thread, vec![turn.clone()]);
+
+    // A follow-up carries the earlier turn into the prompt and appends.
+    let follow = StubModel::new("Async-std was second [#2].");
+    ask(tmp.path(), "runtimes", "And which came second?", &follow)
+        .await
+        .expect("answered");
+    assert!(
+        follow
+            .prompt
+            .lock()
+            .expect("lock")
+            .contains("Q: What throughput did Tokio reach?")
+    );
+    assert_eq!(
+        load_thread(tmp.path(), "runtimes").expect("thread").len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn test_research_ask_refuses_an_item_without_sources_and_an_empty_question() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    std::fs::create_dir_all(tmp.path().join("bare")).expect("dir");
+    let model = StubModel::new("unused");
+    assert!(matches!(
+        ask(tmp.path(), "bare", "anything?", &model).await,
+        Err(AskError::NoSources(_) | AskError::Io(_))
+    ));
+    three_sources(tmp.path());
+    assert!(matches!(
+        ask(tmp.path(), "runtimes", "   ", &model).await,
+        Err(AskError::EmptyQuestion)
+    ));
+    assert_eq!(load_thread(tmp.path(), "runtimes").expect("thread"), vec![]);
+}

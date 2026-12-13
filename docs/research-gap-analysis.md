@@ -245,6 +245,26 @@ ChatGPT, Perplexity and Elicit have follow-up chat over results. This is
 codemason's biggest functional gap: `continue` re-runs the whole pipeline,
 which is slow and costly for a simple question.
 
+**Status: implemented** (`research/src/ask.rs`, `app-core/src/app/research_ask.rs`,
+`gui/src/dialogs/research_view_tabs.rs`). As built:
+- The corpus is the item's `sources/web-NN.md` bodies only (NN is the `[#N]`
+  the report cites); local sources, `CORPA` and `CONCEPTS.md` are not read.
+- Passages are chunked on every question; there is no `ask_index.json` cache,
+  because chunking the captured sources is fast. Ranking is a self-contained
+  term-overlap score weighted by rarity, not `relevance.rs`.
+- There is no `research.ask.max_passages` config key; the limit is the
+  constant `DEFAULT_MAX_PASSAGES` (12).
+- The model is the session's selected model (the app) or the default agent's
+  model (HTTP), not `research.models.research`.
+- No streaming: `POST /research/{name}/ask` returns the recorded turn as
+  JSON, and the app shows a progress bar until the whole answer arrives.
+- `cdmn research ask` is refused: the CLI has no selected model.
+- GUI as designed (Report | Sources | Ask tabs, chat bubbles via the new
+  `material::card::chat_bubble`, citation chips, Research this further). The
+  Sources tab is a list with the selected source's text under it rather than a
+  sortable table, and "not covered" uses the error banner (there is no warning
+  tone).
+
 **What we reuse:**
 - The item's own corpus: the report, `sources/*.md` bodies
   (`Source::body_path`), `CORPA-<date>.md`, and `CONCEPTS.md`.

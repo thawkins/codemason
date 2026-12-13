@@ -240,6 +240,11 @@ export class CodemasonClient {
     return this.request<unknown>('GET', `/research/${encodeURIComponent(name)}/export${CodemasonClient.query(query)}`, undefined, true);
   }
 
+  /** POST /research/{name}/ask - Answer a question from a research item's own sources */
+  async postResearchNameAsk(name: string, body: unknown): Promise<unknown> {
+    return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/ask`, body, true);
+  }
+
   /** POST /research/{name}/continue - Continue a stopped research run */
   async postResearchNameContinue(name: string, body?: unknown): Promise<unknown> {
     return this.request<unknown>('POST', `/research/${encodeURIComponent(name)}/continue`, body, true);

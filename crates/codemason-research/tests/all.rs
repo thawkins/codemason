@@ -136,6 +136,8 @@ mod test_property;
 mod test_provider_stats;
 #[path = "test_reconcile.rs"]
 mod test_reconcile;
+#[path = "test_research_ask.rs"]
+mod test_research_ask;
 #[path = "test_research_baseline.rs"]
 mod test_research_baseline;
 #[path = "test_research_citations_resolve.rs"]

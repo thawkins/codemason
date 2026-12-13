@@ -544,6 +544,17 @@ pub const ROUTES: &[Operation] = &[
         sse: false,
     },
     Operation {
+        path: "/research/{name}/ask",
+        method: "POST",
+        summary: "Answer a question from a research item's own sources",
+        tag: "research",
+        auth: true,
+        body_schema: Some("ResearchAskRequest"),
+        body_optional: false,
+        response_schema: Some("ResearchAskTurn"),
+        sse: false,
+    },
+    Operation {
         path: "/research/{name}/continue",
         method: "POST",
         summary: "Continue a stopped research run",
@@ -1016,6 +1027,26 @@ fn schemas() -> Value {
             "description": "Optional follow-up for a continued research run.",
             "properties": {
                 "message": { "type": "string" }
+            }
+        },
+        "ResearchAskRequest": {
+            "type": "object",
+            "description": "A question about a research item.",
+            "required": ["question"],
+            "properties": {
+                "question": { "type": "string" }
+            }
+        },
+        "ResearchAskTurn": {
+            "type": "object",
+            "description": "One answered question, as ASK.jsonl records it.",
+            "properties": {
+                "question": { "type": "string" },
+                "answer": { "type": "string" },
+                "cited": { "type": "array", "items": { "type": "integer" } },
+                "unknown_citations": { "type": "array", "items": { "type": "integer" } },
+                "covered": { "type": "boolean" },
+                "asked_at": { "type": "string" }
             }
         },
         "ResearchCreateRequest": {

@@ -44,6 +44,7 @@
 
 pub mod adaptive;
 pub mod analysis;
+pub mod ask;
 pub mod brief;
 pub mod cancel;
 pub mod checkpoint;
@@ -109,6 +110,7 @@ pub use analysis::{
     build_source_bodies, cap_findings_to_limit, chunk_source_bodies, merge_chunk_results,
     summarize_source_bodies, total_body_chars,
 };
+pub use ask::{AskError, AskModel, AskTurn};
 pub use brief::generate_research_brief;
 pub use cancel::RunCancel;
 pub use cite_checker::{CitationCheckResult, check_citations};

@@ -1205,3 +1205,35 @@ async fn test_research_export_route() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     delete_test_item(&root, &name).await;
 }
+
+/// Gap G4: `POST /research/{name}/ask` refuses an unknown item and an empty
+/// question before any model is called.
+#[tokio::test]
+async fn test_research_ask_route_refuses_bad_requests() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "ask topic").await;
+    let state = research_state("tok", &root);
+
+    let resp = router(state.clone())
+        .oneshot(auth_post(
+            "tok",
+            "/research/no-such-item-xyz/ask",
+            r#"{"question":"why?"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let resp = router(state)
+        .oneshot(auth_post(
+            "tok",
+            &format!("/research/{name}/ask"),
+            r#"{"question":"   "}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    delete_test_item(&root, &name).await;
+}

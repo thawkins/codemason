@@ -3853,6 +3853,10 @@ pub struct App {
     /// The last change alert a scheduled research update raised, until the
     /// user dismisses it or opens its change summary.
     pub research_alert: Option<crate::app::research_schedule::ResearchAlert>,
+    /// The Ask thread of the research item open in the viewer. Boxed so the
+    /// thread does not grow every `App` future past clippy's large-future
+    /// limit.
+    pub research_ask: Box<crate::app::research_ask::ResearchAskState>,
     /// Snapshot of the status value recorded in [`App::status_set_at`].
     ///
     /// The expiry only fires when the current status still matches this

@@ -665,3 +665,19 @@ fn test_cli_parser_schedule_refuses_missing_parts_and_unknown_flags() {
     };
     assert!(flag.contains("--force"), "{flag}");
 }
+
+#[test]
+fn test_cli_parser_ask_takes_the_rest_as_the_question() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse("ask runtimes how fast was tokio?"),
+        ResearchCliCommand::Ask {
+            name: "runtimes".to_string(),
+            question: "how fast was tokio?".to_string(),
+        }
+    );
+    let ResearchCliCommand::Invalid(missing) = ResearchCliCommand::parse("ask runtimes") else {
+        panic!("a question is required");
+    };
+    assert!(missing.contains("a question"), "{missing}");
+}

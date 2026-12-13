@@ -397,6 +397,12 @@ impl App {
             {
                 self.on_research_alert(message);
             }
+            // An Ask answer belongs to a research item, not a session.
+            Event::AgentNotice { ref message, .. }
+                if message.starts_with(crate::app::research_ask::RESEARCH_ASK_PREFIX) =>
+            {
+                self.on_research_ask_notice(message);
+            }
             Event::AgentNotice {
                 ref session_id,
                 ref message,

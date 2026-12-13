@@ -2113,6 +2113,15 @@ change (runs while the app is open):
 
 In the GUI, use the List row menu's **Schedule updates...** entry.
 
+Ask a question answered only from an item's captured sources (no new
+searching):
+
+```text
+/research ask tokio-io which runtime had the highest throughput?
+```
+
+In the GUI, open the report and use its **Ask** tab.
+
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (extended with depth investigations and
 source tensions). The `--mode` flag selects the execution strategy:

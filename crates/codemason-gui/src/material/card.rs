@@ -54,6 +54,47 @@ pub fn card_frame(kind: CardKind, palette: &Palette) -> Frame {
     }
 }
 
+/// Who wrote a chat bubble's message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BubbleRole {
+    /// The person: `secondary_container`, set in from the left.
+    User,
+    /// The model: `surface_container_high`.
+    Assistant,
+}
+
+/// How far a user bubble is set in from the left, in points.
+pub const BUBBLE_INSET: i8 = 48;
+
+/// The frame of a chat bubble: a filled card whose fill says who wrote it,
+/// with small padding, so a question and its answer read apart.
+///
+/// # Arguments
+///
+/// * `role` - who wrote the message.
+/// * `palette` - the colours.
+///
+/// # Returns
+///
+/// The bubble's frame; a [`BubbleRole::User`] bubble also carries a left
+/// outer margin so it sits to the right of the answers.
+#[must_use]
+pub fn chat_bubble(role: BubbleRole, palette: &Palette) -> Frame {
+    let m3 = &palette.m3;
+    let frame = Frame::new()
+        .corner_radius(CornerRadius::same(radius::MD))
+        .inner_margin(Margin::symmetric(PADDING, PADDING / 2));
+    match role {
+        BubbleRole::User => frame
+            .fill(rgb(m3.secondary_container))
+            .outer_margin(Margin {
+                left: BUBBLE_INSET,
+                ..Margin::ZERO
+            }),
+        BubbleRole::Assistant => frame.fill(rgb(m3.surface_container_high)),
+    }
+}
+
 /// Paint `kind`'s card surface into `rect`, for a component that lays its own
 /// content out and so cannot nest a [`Frame`].
 ///
