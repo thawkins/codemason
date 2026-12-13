@@ -350,17 +350,7 @@ impl IndexStore {
                 "SELECT path, content_hash, byte_size, language, last_indexed, mtime_ns, line_count
                  FROM indexed_files WHERE path = ?1",
                 [path],
-                |row| {
-                    Ok(RawFileRow {
-                        path: row.get(0)?,
-                        content_hash: row.get(1)?,
-                        byte_size: row.get::<_, i64>(2)?,
-                        language: row.get(3)?,
-                        last_indexed: row.get::<_, String>(4)?,
-                        mtime_ns: row.get(5)?,
-                        line_count: row.get::<_, i64>(6)?,
-                    })
-                },
+                |row| RawFileRow::read(row, 0),
             )
             .optional()?;
 
@@ -399,24 +389,7 @@ impl IndexStore {
                         parent_id, signature, doc_comment, body_hash
                  FROM symbols WHERE name = ?1",
                 [name],
-                |row| {
-                    Ok(RawSymbolRow {
-                        id: row.get(0)?,
-                        file_id: row.get(1)?,
-                        name: row.get(2)?,
-                        qualified_name: row.get(3)?,
-                        kind: row.get(4)?,
-                        visibility: row.get(5)?,
-                        start_line: row.get(6)?,
-                        end_line: row.get(7)?,
-                        start_col: row.get(8)?,
-                        end_col: row.get(9)?,
-                        parent_id: row.get(10)?,
-                        signature: row.get(11)?,
-                        doc_comment: row.get(12)?,
-                        body_hash: row.get(13)?,
-                    })
-                },
+                RawSymbolRow::read,
             )
             .optional()?;
         raw.map(raw_to_symbol).transpose()
@@ -428,17 +401,7 @@ impl IndexStore {
             "SELECT path, content_hash, byte_size, language, last_indexed, mtime_ns, line_count
              FROM indexed_files WHERE id = ?1",
             [file_id],
-            |row| {
-                Ok(RawFileRow {
-                    path: row.get(0)?,
-                    content_hash: row.get(1)?,
-                    byte_size: row.get::<_, i64>(2)?,
-                    language: row.get(3)?,
-                    last_indexed: row.get::<_, String>(4)?,
-                    mtime_ns: row.get(5)?,
-                    line_count: row.get::<_, i64>(6)?,
-                })
-            },
+            |row| RawFileRow::read(row, 0),
         );
         match row {
             Ok(r) => Ok(Some(raw_to_file_entry(r)?)),
@@ -454,17 +417,7 @@ impl IndexStore {
              FROM indexed_files ORDER BY path",
         )?;
 
-        let rows = stmt.query_map([], |row| {
-            Ok(RawFileRow {
-                path: row.get(0)?,
-                content_hash: row.get(1)?,
-                byte_size: row.get::<_, i64>(2)?,
-                language: row.get(3)?,
-                last_indexed: row.get::<_, String>(4)?,
-                mtime_ns: row.get(5)?,
-                line_count: row.get::<_, i64>(6)?,
-            })
-        })?;
+        let rows = stmt.query_map([], |row| RawFileRow::read(row, 0))?;
 
         let mut files = Vec::new();
         for r in rows {
@@ -482,11 +435,7 @@ impl IndexStore {
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// List all indexed files together with their row IDs in a single scan.
@@ -502,18 +451,7 @@ impl IndexStore {
              FROM indexed_files ORDER BY path",
         )?;
         let rows = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                RawFileRow {
-                    path: row.get(1)?,
-                    content_hash: row.get(2)?,
-                    byte_size: row.get::<_, i64>(3)?,
-                    language: row.get(4)?,
-                    last_indexed: row.get::<_, String>(5)?,
-                    mtime_ns: row.get(6)?,
-                    line_count: row.get::<_, i64>(7)?,
-                },
-            ))
+            Ok((row.get::<_, i64>(0)?, RawFileRow::read(row, 1)?))
         })?;
         let mut out = Vec::new();
         for r in rows {
@@ -535,11 +473,7 @@ impl IndexStore {
              ORDER BY f.path",
         )?;
         let rows = stmt.query_map([target_path], |row| row.get::<_, String>(0))?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Delete a file entry by path.
@@ -580,11 +514,7 @@ impl IndexStore {
         let rows = stmt.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
         })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     // -- Stale detection -----------------------------------------------------
@@ -913,24 +843,7 @@ impl IndexStore {
             .collect();
 
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map(bind_refs.as_slice(), |row| {
-            Ok(RawSymbolRow {
-                id: row.get(0)?,
-                file_id: row.get(1)?,
-                name: row.get(2)?,
-                qualified_name: row.get(3)?,
-                kind: row.get(4)?,
-                visibility: row.get(5)?,
-                start_line: row.get(6)?,
-                end_line: row.get(7)?,
-                start_col: row.get(8)?,
-                end_col: row.get(9)?,
-                parent_id: row.get(10)?,
-                signature: row.get(11)?,
-                doc_comment: row.get(12)?,
-                body_hash: row.get(13)?,
-            })
-        })?;
+        let rows = stmt.query_map(bind_refs.as_slice(), RawSymbolRow::read)?;
 
         let mut symbols = Vec::new();
         for r in rows {
@@ -961,24 +874,7 @@ impl IndexStore {
              ORDER BY s.start_line",
         )?;
 
-        let rows = stmt.query_map([file_id], |row| {
-            Ok(RawSymbolRow {
-                id: row.get(0)?,
-                file_id: row.get(1)?,
-                name: row.get(2)?,
-                qualified_name: row.get(3)?,
-                kind: row.get(4)?,
-                visibility: row.get(5)?,
-                start_line: row.get(6)?,
-                end_line: row.get(7)?,
-                start_col: row.get(8)?,
-                end_col: row.get(9)?,
-                parent_id: row.get(10)?,
-                signature: row.get(11)?,
-                doc_comment: row.get(12)?,
-                body_hash: row.get(13)?,
-            })
-        })?;
+        let rows = stmt.query_map([file_id], RawSymbolRow::read)?;
 
         let mut symbols = Vec::new();
         for r in rows {
@@ -1067,11 +963,7 @@ impl IndexStore {
             })
         })?;
 
-        let mut imports = Vec::new();
-        for r in rows {
-            imports.push(r?);
-        }
-        Ok(imports)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Load every import row in the database, grouped by file.
@@ -1125,11 +1017,7 @@ impl IndexStore {
             })
         })?;
 
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     // -- Symbol Ref CRUD -----------------------------------------------------
@@ -1183,22 +1071,9 @@ impl IndexStore {
              ORDER BY f.path, r.line",
         )?;
 
-        let rows = stmt.query_map([symbol_name], |row| {
-            Ok(SymbolRef {
-                symbol_name: row.get(0)?,
-                file_id: row.get(1)?,
-                file_path: row.get(5)?,
-                line: row.get::<_, i64>(2)? as u32,
-                col: row.get::<_, i64>(3)? as u32,
-                kind: row.get(4)?,
-            })
-        })?;
+        let rows = stmt.query_map([symbol_name], symbol_ref_row)?;
 
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// PERF-074: find up to `limit` references to a symbol by name, with the
@@ -1226,21 +1101,10 @@ impl IndexStore {
         )?;
 
         let rows = stmt.query_map(params![symbol_name, limit as i64], |row| {
-            Ok(SymbolRef {
-                symbol_name: row.get(0)?,
-                file_id: row.get(1)?,
-                file_path: row.get(5)?,
-                line: row.get::<_, i64>(2)? as u32,
-                col: row.get::<_, i64>(3)? as u32,
-                kind: row.get(4)?,
-            })
+            symbol_ref_row(row)
         })?;
 
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Return all references across all files.
@@ -1258,14 +1122,7 @@ impl IndexStore {
         )?;
 
         let rows = stmt.query_map([(MAX_GRAPH_LOAD_ROWS + 1) as i64], |row| {
-            Ok(SymbolRef {
-                symbol_name: row.get(0)?,
-                file_id: row.get(1)?,
-                file_path: row.get(5)?,
-                line: row.get::<_, i64>(2)? as u32,
-                col: row.get::<_, i64>(3)? as u32,
-                kind: row.get(4)?,
-            })
+            symbol_ref_row(row)
         })?;
 
         collect_bounded_rows(rows, "symbol_refs")
@@ -1285,22 +1142,9 @@ impl IndexStore {
              ORDER BY r.line",
         )?;
 
-        let rows = stmt.query_map([file_id], |row| {
-            Ok(SymbolRef {
-                symbol_name: row.get(0)?,
-                file_id: row.get(1)?,
-                file_path: row.get(5)?,
-                line: row.get::<_, i64>(2)? as u32,
-                col: row.get::<_, i64>(3)? as u32,
-                kind: row.get(4)?,
-            })
-        })?;
+        let rows = stmt.query_map([file_id], symbol_ref_row)?;
 
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     // -- File Dependencies ---------------------------------------------------
@@ -1334,11 +1178,7 @@ impl IndexStore {
             .conn
             .prepare("SELECT DISTINCT source_file_id FROM file_deps WHERE target_path = ?1")?;
         let rows = stmt.query_map([target_path], |row| row.get(0))?;
-        let mut ids = Vec::new();
-        for r in rows {
-            ids.push(r?);
-        }
-        Ok(ids)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Get the dependencies of a source file as `(target_path, kind)` pairs.
@@ -1353,11 +1193,7 @@ impl IndexStore {
         let rows = stmt.query_map([source_file_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Return the current stored schema version.
@@ -1594,11 +1430,7 @@ impl IndexStore {
                 row.get::<_, Option<i64>>(5)?,
             ))
         })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Query all edges in the graph.  Returns tuples of `(source_sym,
@@ -1686,11 +1518,7 @@ impl IndexStore {
         let rows = stmt.query_map([community], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
         })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     // -- Aggregate stats -----------------------------------------------------
@@ -1745,6 +1573,23 @@ struct RawFileRow {
     line_count: i64,
 }
 
+impl RawFileRow {
+    /// Read a file row whose seven columns start at `first`, in the order
+    /// path, content_hash, byte_size, language, last_indexed, mtime_ns,
+    /// line_count.
+    fn read(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            path: row.get(first)?,
+            content_hash: row.get(first + 1)?,
+            byte_size: row.get::<_, i64>(first + 2)?,
+            language: row.get(first + 3)?,
+            last_indexed: row.get::<_, String>(first + 4)?,
+            mtime_ns: row.get(first + 5)?,
+            line_count: row.get::<_, i64>(first + 6)?,
+        })
+    }
+}
+
 /// Convert a raw database row to a [`FileEntry`].
 fn raw_to_file_entry(r: RawFileRow) -> Result<FileEntry> {
     let last_indexed: DateTime<Utc> = DateTime::parse_from_rfc3339(&r.last_indexed)
@@ -1789,6 +1634,40 @@ struct RawSymbolRow {
     signature: Option<String>,
     doc_comment: Option<String>,
     body_hash: Option<String>,
+}
+
+impl RawSymbolRow {
+    /// Read a symbol row whose fourteen columns are in field order.
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            file_id: row.get(1)?,
+            name: row.get(2)?,
+            qualified_name: row.get(3)?,
+            kind: row.get(4)?,
+            visibility: row.get(5)?,
+            start_line: row.get(6)?,
+            end_line: row.get(7)?,
+            start_col: row.get(8)?,
+            end_col: row.get(9)?,
+            parent_id: row.get(10)?,
+            signature: row.get(11)?,
+            doc_comment: row.get(12)?,
+            body_hash: row.get(13)?,
+        })
+    }
+}
+
+/// Read a reference row: symbol_name, file_id, line, col, kind, file_path.
+fn symbol_ref_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SymbolRef> {
+    Ok(SymbolRef {
+        symbol_name: row.get(0)?,
+        file_id: row.get(1)?,
+        file_path: row.get(5)?,
+        line: row.get::<_, i64>(2)? as u32,
+        col: row.get::<_, i64>(3)? as u32,
+        kind: row.get(4)?,
+    })
 }
 
 /// Convert a raw symbol row into a [`Symbol`].
