@@ -3733,6 +3733,10 @@ impl Config {
         let autofix = vcs.autofix;
         override_some(&mut base.vcs.autofix.poll_secs, autofix.poll_secs);
         override_some(&mut base.vcs.autofix.max_attempts, autofix.max_attempts);
+        override_some(
+            &mut base.vcs.autofix.max_total_attempts,
+            autofix.max_total_attempts,
+        );
         override_some(&mut base.vcs.autofix.default_on, autofix.default_on);
         // `wake_on_green` defaults to on, so a merge that dropped it would leave
         // the accessor's `unwrap_or(true)` in force and silently discard the
@@ -4330,6 +4334,11 @@ pub struct VcsAutofixConfig {
     /// default 3, at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_attempts: Option<u32>,
+    /// Wake-ups per request, across all its commits and trigger kinds, before
+    /// Auto-fix pauses; default 10, at least 1. `max_attempts` alone resets on
+    /// every push, so an agent that pushes on each wake-up would never reach it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_total_attempts: Option<u32>,
     /// Whether a new binding starts with Auto-fix on; default `true`, so a
     /// pull/merge request the agent creates is watched without the user
     /// asking. Set it to `false` to bind without watching.
@@ -4364,6 +4373,13 @@ impl VcsAutofixConfig {
     #[must_use]
     pub fn max_attempts(&self) -> u32 {
         self.max_attempts.unwrap_or(3).max(1)
+    }
+
+    /// Wake-ups per request across all its commits and kinds since Auto-fix
+    /// was last turned on: default 10, at least 1.
+    #[must_use]
+    pub fn max_total_attempts(&self) -> u32 {
+        self.max_total_attempts.unwrap_or(10).max(1)
     }
 
     /// Whether new bindings start with Auto-fix on.

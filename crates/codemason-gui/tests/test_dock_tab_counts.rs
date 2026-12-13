@@ -253,6 +253,33 @@ fn test_autofix_tab_title_counts_the_watched_requests() {
 }
 
 #[test]
+fn test_autofix_tab_title_counts_the_paused_requests() {
+    // A paused request waits on the user, so it is the one the count most
+    // needs to show; it used to be left out and a pane holding only paused
+    // requests was titled `(0)`.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let id = start_session(&runtime, &mut app);
+    app.storage
+        .set_session_request(&watched_request(&id, 7))
+        .expect("bind");
+    app.storage
+        .set_session_autofix(&id, true)
+        .expect("turn Auto-fix on");
+    app.storage
+        .set_autofix_paused(&id, true)
+        .expect("pause Auto-fix");
+    app.sidebar.dirty = true;
+    assert_eq!(
+        codemason_gui::panels::autofix::tab_title(&mut app),
+        format!("{AUTOFIX_LABEL} (1)")
+    );
+}
+
+#[test]
 fn test_tasks_tab_title_counts_the_tasks() {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let mut app = {

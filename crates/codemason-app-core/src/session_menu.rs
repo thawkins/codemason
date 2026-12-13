@@ -364,10 +364,15 @@ fn build_items(app: &App, session_id: &str) -> Vec<MenuItem> {
             format!("Auto-fix: {}", mode.word())
         };
         items.push(item(&label, Some('x'), MenuAction::ToggleAutofix, 0));
-        let automerge = if state.is_some_and(|state| state.automerge) {
-            "Auto-merge: on"
-        } else {
-            "Auto-merge: off"
+        // Auto-merge merges on the watcher's ready verdict, so with Auto-fix
+        // off or paused it is on in name only; the row says so rather than
+        // promising a merge that cannot happen.
+        let automerge = match (state.is_some_and(|state| state.automerge), mode) {
+            (false, _) => "Auto-merge: off",
+            (true, AutofixMode::On) => "Auto-merge: on",
+            (true, AutofixMode::Paused | AutofixMode::Off) => {
+                "Auto-merge: on (held until Auto-fix runs)"
+            }
         };
         items.push(item(automerge, Some('e'), MenuAction::ToggleAutomerge, 0));
     }

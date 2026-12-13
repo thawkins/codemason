@@ -231,6 +231,25 @@ async fn test_autofix_status_does_not_read_the_checked_out_branch_itself() {
 }
 
 #[tokio::test]
+async fn test_autofix_on_and_off_mark_the_panel_stale() {
+    // The panel re-reads its rows every couple of seconds; `/autofix on|off`
+    // changes them, so it must ask for a re-read now, as the Auto-merge toggle
+    // does, rather than show the old state until the next periodic read.
+    let (mut app, id) = app_with_session().await;
+    app.storage
+        .set_session_request(&binding(&id))
+        .expect("bind");
+    for command in ["/autofix on", "/autofix off"] {
+        app.autofix_panel_read_at = Some(std::time::Instant::now());
+        app.execute_slash_command(command).await;
+        assert!(
+            app.autofix_panel_read_at.is_none(),
+            "{command} leaves the panel's last read current"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_autofix_trigger_after_autofix_off_is_dropped() {
     let (mut app, id) = app_with_session().await;
     watch(&app, &id);
