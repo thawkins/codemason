@@ -18,8 +18,9 @@ Derived cache of every research item on disk. This file is regenerated on every 
 | localllm | The 59 sources (spanning October 2025 to September 2026) collectively show that… | complete | 2026-09-18T05:48:19.420460385+00:00 | 2026-09-18T05:48:19.420596690+00:00 |
 | loops | Across the captured sources, a clear consensus has formed that the "agentic… | complete | 2026-09-13T14:57:49.147996492+00:00 | 2026-09-13T14:57:49.148125165+00:00 |
 | testdeepseek | determine the best option, pricing and provider for using deepseek-4.1-flash | in-progress | 2026-12-11T03:59:00.648972114+00:00 | 2026-12-11T03:59:00.732813256+00:00 |
+| testresearch | DeepSeek V4.1 Flash: Best Providers, Prices and Reliability | complete | 2026-12-11T07:12:01.331852939+00:00 | 2026-12-11T07:12:02.532692620+00:00 |
 | vendormarketplace | Across the captured sources, the two vendors converge on the same abstract... | complete | 2026-10-02T14:40:20.676628012+00:00 | 2026-10-02T14:40:20.677159638+00:00 |
 | windowsrunners | Across the captured sources, support for Windows on GitLab's latest shared… | complete | 2026-09-24T14:16:13.765051764+00:00 | 2026-09-24T14:16:13.765137418+00:00 |
 | zz-engine-diag | Rust stabilized async/.await in version 1.39 but ships no async runtime in its… | complete | 2026-09-07T01:11:11.193006498+00:00 | 2026-09-07T01:11:11.193045022+00:00 |
 
-_Generated 2026-12-11T03:59:00.734149973+00:00 * 17 items._
+_Generated 2026-12-11T07:12:08.809393510+00:00 * 18 items._

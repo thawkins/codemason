@@ -129,6 +129,28 @@
   sections for other output formats.
 - Fixed: QUICKSTART and SPEC no longer claim `research.exclude_academic_engines`
   changes a run.
+- Fixed (PR 250 review): a saved dock layout that still named a removed pane
+  (now including `Profile`) as a *hidden* pane's `anchor` or as the `before` of
+  its tab placement failed to decode, so `load_dock` replaced the whole saved
+  arrangement with the default one. Both fields are `Option<PaneId>` and
+  `dock::drop_removed_panes` only filtered arrays and map keys, so the leftover
+  string survived; such a reference is now set to null.
+- Fixed (tests): `isolate_global` returned `(lock, guard)`, and tuple fields drop
+  in order, so the env lock was released *before* `XDG_CONFIG_HOME` was
+  restored. In an in-process run another test could then take the lock, set its
+  own override, and have it overwritten by the late restoration. The guard now
+  comes first.
+- Fixed (tests): the `/plugins add` slash-menu test ran with only the cwd
+  isolated, and `add` mirrors the enabled flag into the user-global ledger, so
+  it could write into the developer's real `plugins/_state.json`. It now
+  redirects the global config under its own temp directory.
+- Fixed (tests):
+  `test_project_base_model_seeds_each_new_session_and_model_stays_per_session`
+  failed in a full `cargo test` run because the three app-building cases read
+  the process cwd (through `App::new`'s `current_dir()`) while 31 test files in
+  the crate call `set_current_dir`. They now take `crate::global_env_lock()`,
+  which the file's fourth case already did for the same reason. The assertion
+  was correct and is unchanged.
 
 ### Added
 
@@ -290,6 +312,18 @@
   transcript's markdown renderer, scrolling sideways when it is wider than the
   card, and `ResearchProgress::render` keeps table rows at the margin so they
   parse as a table rather than a code block.
+- Changed (docs): re-measured the build, test and coverage costs on cargo
+  1.100.1 / rustc 1.100.1 and recorded them in
+  [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md): clean 5 s, release build
+  11 m 22 s, debug build 2 m 26 s, full test suite 8 m 30 s, coverage
+  14 m 56 s. Line coverage is 87.32% (181,353 of 207,677 lines) over 19
+  crates, up from 86.7% on the previous measurement. The report also records
+  why `cargo test --workspace` exits non-zero while CI is green: the three
+  failing cases are process-global races that exist only when every child
+  module of a crate's `tests/all.rs` shares one process, and all three pass
+  under `cargo nextest`, which gives each test its own. `STATS.md` takes the
+  new figures, and its crate table drops `codemason-telemetry` - the workspace
+  is 18 crates plus the root `codemason` binary package.
 
 ## [1.0.190] - 2026-12-11
 

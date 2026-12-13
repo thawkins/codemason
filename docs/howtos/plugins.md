@@ -153,7 +153,7 @@ Each plugin is its own subdirectory named after its plugin id:
 
 ```
 .codemason/plugins/
-|-- _state.json            <- per-store enable/disable state + telemetry ledger
+|-- _state.json            <- per-store enable/disable state + usage counters
 |-- codex-weather/
 |   |-- codex-plugin.json
 |   `-- main.js
@@ -165,7 +165,7 @@ Each plugin is its own subdirectory named after its plugin id:
 
 ### The state ledger (`_state.json`)
 
-Enable/disable state and telemetry counters persist in a per-store
+Enable/disable state and usage counters persist in a per-store
 `_state.json` file keyed by plugin id, so state survives restarts:
 
 ```json
@@ -529,7 +529,7 @@ one set of handlers:
 
 | Form | Description |
 | --- | --- |
-| `list [--verbose]` | Open the interactive plugin panel. The table is pinned at the top - a fixed column heading and separator above a scrollable block-cursor list - and the capability blocks (contributions, unsupported capabilities, errors, and a totals summary) are listed at the end of the same scrollable body. Each row shows id, name, version, dialect, state (`disabled`/`enabled`/`loaded`/`errored`), the contributed tool/command/skill/agent/hook counts, and the `MCP` server / `MCP Tools` tool counts; an enabled plugin's row is tinted yellow. `Up`/`Down` (or `k`/`j`) move the cursor, `Home`/`End` jump to the ends, `Space` toggles the highlighted plugin's enabled state (enable/disable, reporting the outcome on a feedback line), and `Esc` closes. `--verbose` (alias `-v`) appends the per-plugin telemetry block. The panel and the `codemason plugins list` CLI text share one discovery path, so the two cannot disagree. |
+| `list [--verbose]` | Open the interactive plugin panel. The table is pinned at the top - a fixed column heading and separator above a scrollable block-cursor list - and the capability blocks (contributions, unsupported capabilities, errors, and a totals summary) are listed at the end of the same scrollable body. Each row shows id, name, version, dialect, state (`disabled`/`enabled`/`loaded`/`errored`), the contributed tool/command/skill/agent/hook counts, and the `MCP` server / `MCP Tools` tool counts; an enabled plugin's row is tinted yellow. `Up`/`Down` (or `k`/`j`) move the cursor, `Home`/`End` jump to the ends, `Space` toggles the highlighted plugin's enabled state (enable/disable, reporting the outcome on a feedback line), and `Esc` closes. `--verbose` (alias `-v`) appends the per-plugin usage-counter block. The panel and the `codemason plugins list` CLI text share one discovery path, so the two cannot disagree. |
 | `add <source> [--force]` | Install and validate a plugin; reports id and dialect. Recorded **enabled**, so it loads at the next session start. Refuses a duplicate id unless `--force`. |
 | `remove <pluginid>` | Uninstall from the store. **Refused while the plugin is enabled.** |
 | `enable <pluginid>` | Mark enabled, load into the current session, register tools and commands. States the declared permissions and the outcome. |
@@ -602,7 +602,7 @@ commands, skills, agents, hooks):
 ```
 
 followed by optional `Contributions:`, `Unsupported capabilities:`, and
-`Errors:` sections, telemetry lines in verbose mode, and a summary:
+`Errors:` sections, usage-counter lines in verbose mode, and a summary:
 
 ```
 Contributions:
@@ -767,6 +767,15 @@ Each panel reads the store index (normalised by that store's `StoreProvider`),
 lists the plugins it declares, narrows by the typed `query`, and installs the
 selected plugin on `Enter`. `--refresh` bypasses the on-disk store cache and
 `--category <name>` pre-selects a category row once the index has landed.
+
+A plugin installed from a store panel is written to the **user-global** store
+(`~/.config/codemason/plugins`), so it is available in every project and
+survives opening a session in another folder. `/plugins add <source>` still
+installs into the project store (`.codemason/plugins`), which is where a plugin
+that belongs to the repository goes. Either way the new plugin's commands,
+skills and tools appear in the `/` and `@` menus at once - installing,
+removing, enabling or disabling a plugin rebuilds them - so no restart is
+needed.
 
 A vendor marketplace is a *listing*: the Codex catalogue carries neither a version
 nor a description, and the Claude catalogue carries a description but only sometimes
@@ -1135,7 +1144,7 @@ a plugin without registering anything in the live session.
 | --- | --- |
 | Manifest parse failure | Plugin marked `errored` with cause `manifest-parse` and the JSON error position; never loads. |
 | Entry-point execution failure | Plugin marked `errored` with cause `entry` and the JS exception message; partial tool registration is deregistered. |
-| Tool-invocation failure (exception, timeout, memory ceiling, bad return) | Fails the individual call and is recorded in telemetry; the plugin state is unchanged **unless** consecutive failures reach the auto-unload threshold (default 3), when the plugin is auto-unloaded and marked `errored`. |
+| Tool-invocation failure (exception, timeout, memory ceiling, bad return) | Fails the individual call and is recorded in the usage counters; the plugin state is unchanged **unless** consecutive failures reach the auto-unload threshold (default 3), when the plugin is auto-unloaded and marked `errored`. |
 | Name collision | Registration is all-or-nothing per plugin; the plugin is marked `errored` with cause `name-collision` and contributes nothing. |
 | Version mismatch (`api_version` newer than host) | Refused at enable/test time with a version-mismatch report. |
 | `/plugins` argument errors, unknown ids, duplicate add without `--force` | Reported as `[err]` rows in the message window; no state changes. |

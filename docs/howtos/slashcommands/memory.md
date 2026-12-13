@@ -97,7 +97,7 @@ Alt+M
 Panel behaviour:
 
 - Opens or closes the memory side panel.
-- Opening the panel closes the log, profile, tasks, and telemetry panels
+- Opening the panel closes the log, tasks, context, and Auto-fix panels
   (side panels are mutually exclusive).
 - The status line is left untouched, so it keeps whatever message it showed.
 

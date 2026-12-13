@@ -29,7 +29,7 @@ injects stop conditions, a verification gate, workspace capture/rollback, and a
 11. [Configuration options](#11-configuration-options)
 12. [Commands and keyboard surface](#12-commands-and-keyboard-surface)
 13. [Worked examples](#13-worked-examples)
-14. [Events and telemetry](#14-events-and-telemetry)
+14. [Events](#14-events)
 15. [Related documentation](#15-related-documentation)
 
 ---
@@ -587,7 +587,7 @@ codemason run --agent coder --maxsteps 50 "audit specs/agentloop against its FRs
 
 ---
 
-## 14. Events and telemetry
+## 14. Events
 
 Two workspace events carry the loop lifecycle to every subscriber (GUI, SSE):
 
@@ -613,10 +613,10 @@ workspace terminates. Fields:
 | `diffstat` | e.g. `"+12 -3 lines across 4 files"` |
 | `files` | Sorted paths, relative to the workspace root |
 
-Telemetry is recorded exactly once per loop run (`loop_telemetry_recorded`
-flag): the loop duration and iteration count plus the per-run tool-call tally
-are written through the telemetry recorder when the run terminates with a known
-start time. Starting a new loop resets the flag.
+The loop's own telemetry counters went with the OpenTelemetry export, which was
+removed together with the `/telemetry` commands and the telemetry crate. What
+remains is the pair of events above plus the activity log: no loop run writes a
+metric, and a `telemetry` block in an older config is ignored.
 
 ---
 

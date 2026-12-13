@@ -464,8 +464,6 @@ exhausted, or `/autopilot off` is issued.
   user/assistant message and termination reason is recorded.
 - **LLM request stats** — `llmstats` slash command shows request statistics
   (counts, durations, token tallies).
-- **OpenTelemetry** — `telemetry` section (or legacy `experimental.openTelemetry`)
-  enables OTLP export of session spans.
 
 ---
 

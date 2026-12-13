@@ -5,8 +5,8 @@
 ## Overview
 
 `/log` controls the log side panel and the on-disk log files. Invoked with no
-arguments it toggles the log panel: other side panels (profile, tasks, memory,
-telemetry) are dismissed and the buffered log-window history is spooled into
+arguments it toggles the log panel: other side panels (tasks, memory, context,
+Auto-fix) are dismissed and the buffered log-window history is spooled into
 the panel. With the `clear` subcommand it empties one of the five log
 directories that the agent writes to under `log/`.
 
@@ -71,7 +71,7 @@ Prints the subcommand table shown above.
 ## Output
 
 Bare invocation shows or hides the log side panel; when opening, any other
-side panel (profile, tasks, memory, telemetry) is dismissed and the buffered
+side panel (tasks, memory, context, Auto-fix) is dismissed and the buffered
 log-window history is spooled into the panel. `clear` reports which directory
 was emptied. `help` prints the table of valid clear targets.
 

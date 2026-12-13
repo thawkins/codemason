@@ -5,7 +5,7 @@
 ## Overview
 
 `/task` has two roles. With no arguments it toggles the TASKS side panel on or
-off; showing the panel hides the log, profile, memory, and telemetry panels so
+off; showing the panel hides the log, memory, context, and Auto-fix panels so
 only one side panel is visible at a time. With arguments it operates on session
 tasks: `list` renders the task table, `add`/`create`/`update`/`get` route to
 the `TaskCreate`, `TaskUpdate`, and `TaskGet` tools.

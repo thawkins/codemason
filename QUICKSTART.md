@@ -9,7 +9,7 @@ configuration, and common workflows.
 
 ## Prerequisites
 
-- **Rust 1.91+** (edition 2024) — install via [rustup](https://rustup.rs)
+- **Rust 1.95+** (edition 2024) — install via [rustup](https://rustup.rs)
 - **cargo-nextest** to run the tests — `cargo install cargo-nextest --locked`
 - An LLM provider: **Anthropic**, **OpenAI**, **Hugging Face**, **Amazon Bedrock**, or a local **Ollama** server
 
@@ -206,7 +206,7 @@ Example human output:
 config    ready   codemason.json parsed
 provider  ready   anthropic/claude-sonnet-4-20250514 (ANTHROPIC_API_KEY set)
 skills    ready   7 skills loaded (4 bundled + 3 discovered)
-tools     ready   111 tools visible across 15 families
+tools     ready   156 tools visible across 21 families
 mcp       ready   1 server reachable
 Verdict: READY
 ```
@@ -1119,7 +1119,7 @@ Manage plugins from the GUI or the CLI:
 
 | Command | Description |
 |---|---|
-| `/plugins list [--verbose]` | Open the interactive plugin panel: the table is pinned at the top (a fixed column heading and separator) above a scrollable list, and the capability blocks (contributions, unsupported capabilities, errors, summary) are listed at the end of the same body. `Up`/`Down`/`Home`/`End` navigate, `Space` toggles the highlighted plugin's enabled state (enable/disable), `Esc` closes; `--verbose` appends per-plugin telemetry counters |
+| `/plugins list [--verbose]` | Open the interactive plugin panel: the table is pinned at the top (a fixed column heading and separator) above a scrollable list, and the capability blocks (contributions, unsupported capabilities, errors, summary) are listed at the end of the same body. `Up`/`Down`/`Home`/`End` navigate, `Space` toggles the highlighted plugin's enabled state (enable/disable), `Esc` closes; `--verbose` appends per-plugin usage counters |
 | `/plugins add <source> [--force]` | Install from a local directory, `.zip`/`.tar.gz`, an `https://` archive URL, or a `git+<https-url>#<ref>[:<subpath>]` git source (enabled and loads at the next session start) |
 | `/plugins remove <pluginid>` | Uninstall a plugin (refused while enabled) |
 | `/plugins enable <pluginid>` | Enable, load, and register its tools/commands |

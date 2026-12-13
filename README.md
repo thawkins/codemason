@@ -951,7 +951,7 @@ cargo build --release
 # Binary is at target/release/cdmn
 ```
 
-Requires Rust 1.91+ (edition 2024; the pinned toolchain is `stable`). The
+Requires Rust 1.95+ (edition 2024; the pinned toolchain is `stable`). The
 floor is declared once as `rust-version` in the workspace manifest and
 inherited by every crate.
 
@@ -959,13 +959,17 @@ Incremental compilation is disabled workspace-wide (`.cargo/config.toml` sets
 `[build] incremental = false`, and `[profile.dev]` / `[profile.test]` repeat it)
 because the configured `sccache` wrapper cannot cache incremental artifacts, so
 the cache only consumed disk. Expect full rebuilds; [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) records the
-measured cost of each step on the reference machine - release build 8m 1s /
-1.78 GiB, debug build 2m 22s / 2.37 GiB, the first full test run 7m 9s /
-14.95 GiB (that run compiles every test binary from scratch; the green re-run
-that reused them took 8m 49s and 0.30 GiB), and a coverage run 9m 0s that
-reused the instrumented tree. The same report carries the line-coverage figures:
-**86.7% of 168,392 instrumented lines**, with every crate in that measurement above 85%
-except the CLI presentation binary (per-crate table in [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md)).
+measured cost of each step on the reference machine - clean 5 s, release build
+11 m 22 s / 2.26 GiB, debug build 2 m 26 s / 2.86 GiB, the full test suite
+8 m 30 s / 15.54 GiB (that run compiles every test binary from scratch; the
+re-run that reused them took 6 m 55 s and 0.02 GiB), and a coverage run
+14 m 56 s / 17.16 GiB. The same report carries the line-coverage figures:
+**87.32% of 207,677 instrumented lines**, with 16 of the 18 crates above 85%
+(the two below are `codemason-connectors` at 84.53% and the CLI presentation
+binary; per-crate table in [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md)).
+`df` understates the artifacts on btrfs - `du` put the target tree at 52 GiB
+against the 38.6 GiB the `df` deltas account for - so treat the per-step
+deltas as trend and `du` as size.
 
 Every crate builds **one** integration-test binary from its `tests/` tree
 (`autotests = false` plus a single `[[test]] name = "all"` that `#[path]`-includes
@@ -1329,11 +1333,14 @@ Key optimisations include:
 
 ## Project Status
 
-**v1.0.181** — The core architecture, tool system, GUI, HTTP server, memory system,
+**v1.0.190** — The core architecture, tool system, GUI, HTTP server, memory system,
 teams/swarm coordination, spec
 management, skills system, research system, plugin and connector systems, pluggable
 execution backends, ACP integration, the automation service, and multi-layered
-security are functional and under active development.
+security are functional and under active development. Telemetry export and the
+agent-loop profiler were removed in this cycle, with the crates only they used;
+plugin and connector usage counters stay, because they drive the auto-unload
+circuit breaker.
 
 **See [CHANGELOG.md](CHANGELOG.md) for the release-by-release history of every
 feature, fix, and change.**
