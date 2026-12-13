@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Internal simplification, no behavior change (about 3,500 fewer lines):
+  shared test fixtures for the agent `SessionProcessor` and scripted LLM
+  mock, file-level research test mocks, a `symbol_at` base for codeindex
+  parser symbols, one row mapper per codeindex store type,
+  `ModelInfo::catalog` for the built-in provider model lists, static
+  `/command` suggestion lists, and shared `/spec` invalid-ID and not-found
+  reports.
+
 ### Removed
 
 - Removed OpenTelemetry export: the `codemason-telemetry` crate, the
