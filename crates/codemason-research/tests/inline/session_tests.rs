@@ -681,13 +681,6 @@ async fn from_url_derives_topic_from_body_not_title_when_body_has_boilerplate() 
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
     struct PageFetch;
     #[async_trait]
     impl WebFetchTool for PageFetch {
@@ -793,13 +786,6 @@ async fn from_url_falls_back_to_title_when_body_is_pure_boilerplate() {
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
     struct PageFetch;
     #[async_trait]
     impl WebFetchTool for PageFetch {
@@ -864,13 +850,6 @@ async fn from_url_keeps_explicit_topic_when_both_are_supplied() {
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
     struct PageFetch;
     #[async_trait]
     impl WebFetchTool for PageFetch {
@@ -945,13 +924,6 @@ async fn from_url_records_web_fetch_failed_when_fetch_errors() {
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
     struct FailFetch;
     #[async_trait]
     impl WebFetchTool for FailFetch {
@@ -2027,13 +1999,6 @@ async fn multiple_from_urls_all_captured_as_sources() {
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
 
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
     struct MultiFetch;
     #[async_trait]
     impl WebFetchTool for MultiFetch {
@@ -2147,34 +2112,6 @@ async fn from_file_extracts_text_and_captures_as_other_source() {
     .await
     .unwrap();
 
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
-    struct NoFetch;
-    #[async_trait]
-    impl WebFetchTool for NoFetch {
-        async fn fetch(&self, _: &str) -> anyhow::Result<WebFetchedPage> {
-            anyhow::bail!("not used")
-        }
-
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
-        }
-    }
-
     let manager = ResearchManager::new(&research_root);
     let web = WebGatherer::new(Arc::new(NoSearch), Arc::new(NoFetch));
     let session = ResearchSession::new(
@@ -2239,34 +2176,6 @@ async fn multiple_from_files_all_captured_as_sources() {
         .await
         .unwrap();
 
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
-    struct NoFetch;
-    #[async_trait]
-    impl WebFetchTool for NoFetch {
-        async fn fetch(&self, _: &str) -> anyhow::Result<WebFetchedPage> {
-            anyhow::bail!("not used")
-        }
-
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
-        }
-    }
-
     let manager = ResearchManager::new(&research_root);
     let web = WebGatherer::new(Arc::new(NoSearch), Arc::new(NoFetch));
     let session = ResearchSession::new(
@@ -2323,34 +2232,6 @@ async fn from_file_pdf_auto_enables_pdf_web_sources() {
     )
     .await
     .unwrap();
-
-    struct NoSearch;
-    #[async_trait]
-    impl WebSearchTool for NoSearch {
-        async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
-        }
-    }
-    struct NoFetch;
-    #[async_trait]
-    impl WebFetchTool for NoFetch {
-        async fn fetch(&self, _: &str) -> anyhow::Result<WebFetchedPage> {
-            anyhow::bail!("not used")
-        }
-
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
-        }
-    }
 
     let manager = ResearchManager::new(&research_root);
     let web = WebGatherer::new(Arc::new(NoSearch), Arc::new(NoFetch));
@@ -2830,35 +2711,6 @@ async fn competitive_mode_delegates_one_researcher_per_entity() {
             }])
         }
     }
-    struct OkFetch;
-    #[async_trait]
-    impl WebFetchTool for OkFetch {
-        async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
-            Ok(WebFetchedPage {
-                published_at: None,
-                url: url.to_string(),
-                title: format!("Title for {url}"),
-                body: Arc::from(body256("competitive analysis body")),
-                content_type: None,
-                page_type: None,
-                language: None,
-                author: None,
-            })
-        }
-
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
-        }
-    }
 
     let manager = ResearchManager::new(&research_root);
     let web = WebGatherer::new(Arc::new(RecordingSearch), Arc::new(OkFetch));
@@ -3010,35 +2862,6 @@ async fn competitive_mode_caps_researchers_at_max_concurrent_units() {
                 search_engine: "fake".to_string(),
                 author: None,
             }])
-        }
-    }
-    struct OkFetch;
-    #[async_trait]
-    impl WebFetchTool for OkFetch {
-        async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
-            Ok(WebFetchedPage {
-                published_at: None,
-                url: url.to_string(),
-                title: format!("Title for {url}"),
-                body: Arc::from(body256("competitive analysis body")),
-                content_type: None,
-                page_type: None,
-                language: None,
-                author: None,
-            })
-        }
-
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
         }
     }
 
@@ -3339,17 +3162,6 @@ fn new_gap_sources_dedups_and_stops_at_budget() {
 /// with an LLM call (or, heuristically, searched the joined string).
 #[tokio::test]
 async fn gap_fill_gatherer_searches_each_gap_query_directly() {
-    #[derive(Default)]
-    struct QueryLog {
-        queries: std::sync::Mutex<Vec<String>>,
-    }
-    #[async_trait]
-    impl WebSearchTool for QueryLog {
-        async fn search(&self, query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            self.queries.lock().unwrap().push(query.to_string());
-            Ok(Vec::new())
-        }
-    }
     let log = Arc::new(QueryLog::default());
     let fetch = Arc::new(FakeFetch {
         pages: HashMap::new(),
@@ -3376,17 +3188,6 @@ async fn gap_fill_gatherer_searches_each_gap_query_directly() {
 /// matches before it skips searching; one weak match is not enough.
 #[tokio::test]
 async fn researcher_web_settings_requires_the_tier_threshold_from_the_vault() {
-    #[derive(Default)]
-    struct QueryLog {
-        queries: std::sync::Mutex<Vec<String>>,
-    }
-    #[async_trait]
-    impl WebSearchTool for QueryLog {
-        async fn search(&self, query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            self.queries.lock().unwrap().push(query.to_string());
-            Ok(Vec::new())
-        }
-    }
     let tmp = target_temp::test_temp_dir().unwrap();
     let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "t").unwrap();
     vault
@@ -3442,4 +3243,77 @@ fn fill_fallback_analysis_labels_a_truncated_llm_answer_as_a_warning() {
     );
     assert!(!analysis.summary.contains("failed"), "{}", analysis.summary);
     assert!(analysis.summary.contains("LLM summary."));
+}
+
+// Mocks shared by several tests in this file. A test that needs a
+// different version declares its own, which shadows these.
+struct OkFetch;
+#[async_trait]
+impl WebFetchTool for OkFetch {
+    async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
+        Ok(WebFetchedPage {
+            published_at: None,
+            url: url.to_string(),
+            title: format!("Title for {url}"),
+            body: Arc::from(body256("competitive analysis body")),
+            content_type: None,
+            page_type: None,
+            language: None,
+            author: None,
+        })
+    }
+
+    async fn fetch_with_limit(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> anyhow::Result<WebFetchedPage> {
+        let mut page = self.fetch(url).await?;
+        if page.body.len() > max_bytes {
+            let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
+            page.body = std::sync::Arc::from(truncated);
+        }
+        Ok(page)
+    }
+}
+
+struct NoSearch;
+#[async_trait]
+impl WebSearchTool for NoSearch {
+    async fn search(&self, _: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        Ok(Vec::new())
+    }
+}
+
+struct NoFetch;
+#[async_trait]
+impl WebFetchTool for NoFetch {
+    async fn fetch(&self, _: &str) -> anyhow::Result<WebFetchedPage> {
+        anyhow::bail!("not used")
+    }
+
+    async fn fetch_with_limit(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> anyhow::Result<WebFetchedPage> {
+        let mut page = self.fetch(url).await?;
+        if page.body.len() > max_bytes {
+            let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
+            page.body = std::sync::Arc::from(truncated);
+        }
+        Ok(page)
+    }
+}
+
+#[derive(Default)]
+struct QueryLog {
+    queries: std::sync::Mutex<Vec<String>>,
+}
+#[async_trait]
+impl WebSearchTool for QueryLog {
+    async fn search(&self, query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        self.queries.lock().unwrap().push(query.to_string());
+        Ok(Vec::new())
+    }
 }

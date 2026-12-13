@@ -1,5 +1,8 @@
 //! Integration test for thinking propagation through the session pipeline.
 
+#[path = "support/processor_fixture.rs"]
+mod processor_fixture;
+
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -12,7 +15,7 @@ use codemason_agent::event::EventBus;
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
-use codemason_agent::session::{SessionManager, processor::SessionProcessor};
+use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool;
 use codemason_config::{Capabilities, Cost};
@@ -111,54 +114,14 @@ async fn test_process_message_forwards_agent_thinking_to_chat_request() {
     let session_manager = Arc::new(SessionManager::new(storage.clone(), event_bus.clone()));
     let tool_registry = Arc::new(tool::create_default_registry());
     let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![])));
-    let processor = SessionProcessor {
-        session_manager: session_manager.clone(),
-        provider_registry: Arc::new(provider_registry),
+    let processor = processor_fixture::processor(
+        session_manager.clone(),
+        Arc::new(provider_registry),
         tool_registry,
         permission_checker,
         event_bus,
-        agent_manager: std::sync::OnceLock::new(),
-        team_managers: Default::default(),
-        mcp_client: std::sync::OnceLock::new(),
-        connector_session: tokio::sync::RwLock::new(None),
-        connector_statuses: tokio::sync::RwLock::new(None),
-        code_index: std::sync::OnceLock::new(),
-        project_code_indexes: Default::default(),
-        project_tool_registries: Default::default(),
-        active_spec: tokio::sync::RwLock::new(None),
-        spec_manager: std::sync::OnceLock::new(),
-        cached_tool_definitions: parking_lot::RwLock::new(None),
-        cached_tool_names: parking_lot::RwLock::new(None),
-        cached_tool_definition_bytes: parking_lot::RwLock::new(None),
-        llm_client_cache: parking_lot::RwLock::new(std::collections::HashMap::new()),
-        cached_config: parking_lot::Mutex::new(None),
-        team_context_cache: std::sync::Arc::new(parking_lot::RwLock::new(
-            std::collections::HashMap::new(),
-        )),
-        tool_repeat_guard: std::sync::Arc::new(parking_lot::Mutex::new(
-            std::collections::HashMap::new(),
-        )),
-        extraction_engine: std::sync::OnceLock::new(),
-        stream_config: codemason_agent::StreamConfig::default(),
-        auto_approve: false,
-        system_prompt_cache: parking_lot::RwLock::new(None),
-        skill_body_cache: std::sync::Arc::new(std::sync::RwLock::new(
-            std::collections::HashMap::new(),
-        )),
-        read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
-            std::collections::HashMap::new(),
-        )),
-        bg_service: std::sync::OnceLock::new(),
-        activity_log: std::sync::OnceLock::new(),
-        activity_log_tx: tokio::sync::Mutex::new(None),
-        skill_registry_cache: parking_lot::Mutex::new(None),
-        active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
-        active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
-        pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
-    };
+        None,
+    );
     let working_dir = crate::test_temp_dir().expect("tempdir");
     let session = session_manager
         .create_session(working_dir.path().to_path_buf())

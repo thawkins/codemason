@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Internal simplification, no behavior change (about 3,500 fewer lines):
+  shared test fixtures for the agent `SessionProcessor` and scripted LLM
+  mock, file-level research test mocks, a `symbol_at` base for codeindex
+  parser symbols, one row mapper per codeindex store type,
+  `ModelInfo::catalog` for the built-in provider model lists, static
+  `/command` suggestion lists, and shared `/spec` invalid-ID and not-found
+  reports.
+
 ### Removed
 
 - Removed OpenTelemetry export: the `codemason-telemetry` crate, the
@@ -46,6 +56,12 @@
   end of the watch list were deferred on every tick and never polled, because
   each tick restarted at the head of a list always read in the same order. The
   next tick now starts at the first binding the last one deferred.
+- Fixed: the `codemason-gui` `test_startup` tests intermittently aborted on
+  Windows with `0xc0000409` after passing. Their scratch project lies inside
+  the repository, so each launch indexed the whole checkout into its
+  `.codemason/codeindex` on a detached reindex thread still running at
+  process exit. The scratch project now turns the code index off, and the
+  tests assert no index was opened.
 - Fixed: 38 defects found by a bug hunt of the agent session loop,
   permissions, execution backends, Auto-fix and the LLM providers. Each fix
   has a test that fails without it.

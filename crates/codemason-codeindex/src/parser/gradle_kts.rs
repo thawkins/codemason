@@ -8,6 +8,7 @@
 //! These appear as `call_expression` nodes in the tree-sitter Kotlin AST.
 
 use super::{LanguageParser, ParsedFile};
+use crate::parser::ctx::symbol_at;
 use crate::types::{ImportEntry, Symbol, SymbolKind, SymbolRef, Visibility};
 use anyhow::{Context, Result};
 use tree_sitter::Node;
@@ -105,20 +106,11 @@ fn extract_class(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[Str
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind: SymbolKind::Class,
-        visibility: vis,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name.clone(), SymbolKind::Class, vis)
     });
 
     let inner_scope = ext_scope(scope, &name);
@@ -145,20 +137,11 @@ fn extract_object(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[St
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind: SymbolKind::Class,
-        visibility: vis,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name.clone(), SymbolKind::Class, vis)
     });
 
     let inner_scope = ext_scope(scope, &name);
@@ -179,20 +162,11 @@ fn extract_companion(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::Class,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Class, Visibility::Public)
     });
 
     let inner_scope = ext_scope(scope, "Companion");
@@ -231,20 +205,11 @@ fn extract_function(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::Function,
-        visibility: vis,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Function, vis)
     });
 }
 
@@ -288,20 +253,11 @@ fn extract_single_property(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, sc
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, kind, Visibility::Public)
     });
 }
 
@@ -320,20 +276,11 @@ fn extract_type_alias(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: 
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::TypeAlias,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::TypeAlias, Visibility::Public)
     });
 }
 

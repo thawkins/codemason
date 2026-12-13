@@ -3,6 +3,7 @@
 //! Implements the [`Provider`] trait for the Google Gemini API, supporting
 //! streaming responses, tool calls, and vision capabilities.
 
+use super::streaming_caps;
 use anyhow::{Context, Result, bail};
 // The inline tests reach `StreamExt` through `use super::*`; production code
 // polls the stream via `http_client::next_chunk_or_stall`.
@@ -40,126 +41,90 @@ const DEFAULT_CONTEXT_WINDOW: usize = 1_048_576;
 #[must_use]
 pub fn gemini_default_models(provider_id: &str) -> Vec<ModelInfo> {
     vec![
-        ModelInfo {
-            id: "gemini-2.5-flash-preview-05-20".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Gemini 2.5 Flash Preview".to_string(),
-            cost: Cost {
-                input: 0.15,
-                output: 0.60,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: gemini_thinking_levels_for_model("gemini-2.5-flash-preview-05-20"),
-            },
-            context_window: 1_048_576,
-            max_output: Some(65_536),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "gemini-2.5-pro-preview-05-06".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Gemini 2.5 Pro Preview".to_string(),
-            cost: Cost {
-                input: 1.25,
-                output: 10.0,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: gemini_thinking_levels_for_model("gemini-2.5-pro-preview-05-06"),
-            },
-            context_window: 1_048_576,
-            max_output: Some(65_536),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "gemini-2.0-flash".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Gemini 2.0 Flash".to_string(),
-            cost: Cost {
-                input: 0.10,
-                output: 0.40,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: gemini_thinking_levels_for_model("gemini-2.0-flash"),
-            },
-            context_window: 1_048_576,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "gemini-2.0-flash-lite".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Gemini 2.0 Flash Lite".to_string(),
-            cost: Cost {
-                input: 0.075,
-                output: 0.30,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: gemini_thinking_levels_for_model("gemini-2.0-flash-lite"),
-            },
-            context_window: 1_048_576,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "gemini-1.5-flash".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Gemini 1.5 Flash".to_string(),
-            cost: Cost {
-                input: 0.075,
-                output: 0.30,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: gemini_thinking_levels_for_model("gemini-1.5-flash"),
-            },
-            context_window: 1_048_576,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "gemini-1.5-pro".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Gemini 1.5 Pro".to_string(),
-            cost: Cost {
-                input: 1.25,
-                output: 5.0,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: gemini_thinking_levels_for_model("gemini-1.5-pro"),
-            },
-            context_window: 2_097_152,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        },
+        ModelInfo::catalog(
+            provider_id,
+            "gemini-2.5-flash-preview-05-20",
+            "Gemini 2.5 Flash Preview",
+            (0.15, 0.60),
+            1_048_576,
+            Some(65_536),
+            streaming_caps(
+                true,
+                true,
+                true,
+                gemini_thinking_levels_for_model("gemini-2.5-flash-preview-05-20"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "gemini-2.5-pro-preview-05-06",
+            "Gemini 2.5 Pro Preview",
+            (1.25, 10.0),
+            1_048_576,
+            Some(65_536),
+            streaming_caps(
+                true,
+                true,
+                true,
+                gemini_thinking_levels_for_model("gemini-2.5-pro-preview-05-06"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "gemini-2.0-flash",
+            "Gemini 2.0 Flash",
+            (0.10, 0.40),
+            1_048_576,
+            Some(8_192),
+            streaming_caps(
+                false,
+                true,
+                true,
+                gemini_thinking_levels_for_model("gemini-2.0-flash"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "gemini-2.0-flash-lite",
+            "Gemini 2.0 Flash Lite",
+            (0.075, 0.30),
+            1_048_576,
+            Some(8_192),
+            streaming_caps(
+                false,
+                true,
+                true,
+                gemini_thinking_levels_for_model("gemini-2.0-flash-lite"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "gemini-1.5-flash",
+            "Gemini 1.5 Flash",
+            (0.075, 0.30),
+            1_048_576,
+            Some(8_192),
+            streaming_caps(
+                false,
+                true,
+                true,
+                gemini_thinking_levels_for_model("gemini-1.5-flash"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "gemini-1.5-pro",
+            "Gemini 1.5 Pro",
+            (1.25, 5.0),
+            2_097_152,
+            Some(8_192),
+            streaming_caps(
+                true,
+                true,
+                true,
+                gemini_thinking_levels_for_model("gemini-1.5-pro"),
+            ),
+        ),
     ]
 }
 
