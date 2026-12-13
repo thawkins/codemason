@@ -2530,9 +2530,10 @@ impl AutofixWatcher {
         }
         let mut events = Vec::new();
         for (trigger, items) in &snap.items {
+            let woke = !events.is_empty();
             let woken = self
                 .wake_for(
-                    binding, &source, &remote, &request, &snap, *trigger, items, scope,
+                    binding, &source, &remote, &request, &snap, *trigger, items, woke, scope,
                 )
                 .await;
             match woken {
@@ -2916,6 +2917,7 @@ impl AutofixWatcher {
         snap: &Snapshot,
         kind: TriggerKind,
         items: &[TriggerItem],
+        woke_this_poll: bool,
         scope: &mut PollScope,
     ) -> anyhow::Result<Option<Event>> {
         let session_id = binding.session_id.as_str();
@@ -2938,6 +2940,13 @@ impl AutofixWatcher {
         // across commits is what bounds that loop.
         let total = self.storage.autofix_total_attempts(session_id)?;
         let over_total = total >= self.max_total_attempts;
+        if (attempts >= self.max_attempts || over_total) && woke_this_poll {
+            // This poll has already woken the session. Pausing now would make
+            // the app drop that wake-up (it refuses a paused binding's prompt)
+            // after its items were recorded as handled. These items stay
+            // unrecorded, so the next poll finds them and pauses then.
+            return Ok(None);
+        }
         if attempts >= self.max_attempts || over_total {
             // Record what tripped the cap *before* pausing. A cap that left the
             // items "fresh" made `/autofix on` resume straight back onto the
@@ -3041,17 +3050,21 @@ impl AutofixWatcher {
         // transaction: the `new_autofix_items` read above only shapes the
         // prompt, and two polls landing either side of a push could both have
         // seen the same comment as fresh.
-        let recorded = self.storage.record_autofix_wakeup(
+        // The total cap is checked again inside this write, so two processes
+        // that both read the last free attempt cannot both spend it.
+        let recorded = self.storage.record_autofix_wakeup_within_budget(
             binding,
             &snap.head_sha,
             kind.as_str(),
             &fresh,
             &summary,
             kind.dedup_scope(),
+            self.max_total_attempts,
         )?;
         if recorded.is_empty() {
-            // Another process recorded these first, or the binding changed
-            // or Auto-fix was turned off meanwhile.
+            // Another process recorded these first, the request reached its
+            // total cap meanwhile (the next poll pauses it), or the binding
+            // changed or Auto-fix was turned off meanwhile.
             return Ok(None);
         }
         Ok(Some(Event::AutofixTrigger {

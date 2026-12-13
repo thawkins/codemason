@@ -112,3 +112,51 @@ fn test_autofix_pause_guard_recounts_after_autofix_is_turned_back_on() {
     assert_eq!(pause(&storage, 7), None);
     assert!(!paused(&storage), "a resumed session was paused at once");
 }
+
+#[test]
+fn test_autofix_pause_guard_budgeted_record_refuses_a_request_at_its_total_cap() {
+    // The total cap is read by the watcher before it records; two watchers
+    // that both read "one left" would both record without the check repeated
+    // inside the recording transaction, and the request would overshoot.
+    let storage = capped(1);
+    assert_eq!(storage.autofix_total_attempts("s").expect("total"), CAP);
+    let recorded = storage
+        .record_autofix_wakeup_within_budget(
+            &request(1),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "ci",
+            &["check:new".to_string()],
+            "CI failed",
+            DedupScope::HeadCommit,
+            CAP,
+        )
+        .expect("record");
+    assert!(recorded.is_empty(), "a request at its cap records nothing");
+    assert_eq!(storage.autofix_total_attempts("s").expect("total"), CAP);
+
+    let recorded = storage
+        .record_autofix_wakeup_within_budget(
+            &request(1),
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "ci",
+            &["check:new".to_string()],
+            "CI failed",
+            DedupScope::HeadCommit,
+            CAP + 1,
+        )
+        .expect("record");
+    assert_eq!(recorded.len(), 1, "a request under its cap records");
+}
+
+#[test]
+fn test_autofix_pause_guard_history_prune_keeps_the_wake_ups_the_total_cap_counts() {
+    // The startup prune deletes old per-commit events. The ones recorded since
+    // Auto-fix was last turned on are what the total cap counts, so pruning
+    // them would hand a looping request a fresh budget on the next restart.
+    let storage = capped(1);
+    assert_eq!(storage.autofix_total_attempts("s").expect("total"), CAP);
+    storage
+        .prune_autofix_history(chrono::Duration::zero(), 0)
+        .expect("prune");
+    assert_eq!(storage.autofix_total_attempts("s").expect("total"), CAP);
+}

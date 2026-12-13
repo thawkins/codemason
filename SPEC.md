@@ -3207,7 +3207,12 @@ that pushes on each wake-up ("CI red, push, CI red" for ever). A second cap,
 every kind across all its commits since Auto-fix was last turned on (ready
 notices are not wake-ups and do not count); reaching it pauses the binding the
 same way (`PR #12 auto-fix paused: 10 wake-ups since it was turned on; needs you`
-when only this cap tripped), and `/autofix on` restarts it too.
+when only this cap tripped), and `/autofix on` restarts it too. It is a counter on
+the binding (`autofix_wakeups`), not a count of `autofix_events`, so the history
+prune cannot lower it; it is checked again inside the recording transaction, so
+two watchers cannot both spend the last attempt. A poll that has already woken
+the session does not pause it for a later kind in the same poll: the pause
+waits for the next poll, so the wake-up just sent is not dropped.
 A tick that runs out of its budget defers the bindings it has not reached, and
 the next tick starts at the first one it deferred, so a slow forge cannot keep
 the same requests at the end of the watch list unpolled tick after tick.

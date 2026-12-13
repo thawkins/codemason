@@ -452,6 +452,42 @@ async fn test_autofix_watcher_pauses_after_max_total_attempts_across_commits() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_cap_reached_mid_poll_defers_the_pause() {
+    // One poll can find several kinds of work. When the first consumes the
+    // last allowed wake-up, pausing on the next kind in the same poll made the
+    // app drop the wake-up just sent (it refuses a paused binding's prompt),
+    // and left its items recorded as handled. The pause waits for a later poll.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let config = VcsAutofixConfig {
+        max_total_attempts: Some(2),
+        ..VcsAutofixConfig::default()
+    };
+    let watcher = github_watcher_with(&storage, &server, &config);
+
+    github_pull(&server, SHA_A, &[21], false, json!([])).await;
+    assert_eq!(triggers(&watcher.tick().await).len(), 1);
+
+    // CI failed and the branch conflicts: one wake-up is left.
+    github_pull(&server, SHA_B, &[22], true, json!([])).await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_ne!(fired[0].0, "paused", "{fired:?}");
+    assert!(
+        !storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("bound")
+            .paused,
+        "the wake-up just sent is still delivered"
+    );
+
+    let paused = triggers(&watcher.tick().await);
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    assert_eq!(paused[0].0, "paused", "the next poll pauses: {paused:?}");
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_tick_resumes_from_the_first_deferred_binding() {
     // A tick that runs out of budget defers the tail of the watch list. The
     // list is always read in the same order, so starting every tick from its
