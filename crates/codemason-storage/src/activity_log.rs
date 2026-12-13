@@ -68,10 +68,6 @@ const INSERT_EVENT_SQL: &str = "INSERT INTO activity_events \
 const SQL_SELECT_RUN_SEQ: &str = "SELECT run_id, seq, id, schema_version, timestamp, kind \
      FROM activity_events WHERE run_id = ?1 AND seq = ?2";
 
-/// Select a single event by immutable event id.
-const SQL_SELECT_BY_ID: &str = "SELECT run_id, seq, id, schema_version, timestamp, kind \
-     FROM activity_events WHERE id = ?1";
-
 /// Select every event for a run up to (and including) a sequence.
 const SQL_SELECT_RUN_UPTO: &str = "SELECT run_id, seq, id, schema_version, timestamp, kind \
      FROM activity_events WHERE run_id = ?1 AND seq <= ?2 ORDER BY seq ASC";
@@ -254,17 +250,6 @@ impl ActivityLog {
                 ON activity_events(id);",
         )?;
         Ok(())
-    }
-
-    /// Returns the next sequence number to assign for `run_id` (i.e. one more
-    /// than the highest committed sequence, or `0` for a new run).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable (FR-017).
-    pub fn next_seq(&self, run_id: &RunId) -> Result<u64> {
-        let conn = self.lock()?;
-        Self::next_seq_locked(&conn, run_id)
     }
 
     fn next_seq_locked(conn: &Connection, run_id: &RunId) -> Result<u64> {
@@ -727,52 +712,6 @@ impl ActivityLog {
         )
     }
 
-    /// Retrieves the linked `(tool-call, tool-result)` pair for the given
-    /// `tool_call_id` within `run_id` (FR-004).
-    ///
-    /// Returns `(Some(call), Some(result))` when both events exist, `(Some,
-    /// None)` when only the invocation has been recorded, and `(None, None)`
-    /// when no event with that `tool_call_id` exists in the run. Because
-    /// events are appended in order, the invocation's sequence number is
-    /// always less than the result's when both are present.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised (FR-017).
-    pub fn find_tool_call_pair(
-        &self,
-        run_id: &RunId,
-        tool_call_id: &str,
-    ) -> Result<(Option<ActivityEvent>, Option<ActivityEvent>)> {
-        // M-003: query the specific events directly instead of replaying the
-        // whole run log (which loaded + JSON-parsed every event just to find
-        // two rows). The `kind` column stores the serialised `EventKind` JSON
-        // as `{"kind":"tool_call",...}` / `{"kind":"tool_result",...}`; we
-        // match on the full discriminator to avoid cross-matching the two
-        // variants (both carry `tool_call_id`).
-        let conn = self.lock()?;
-        let call = find_event_locked(
-            &conn,
-            run_id,
-            &format!(
-                "\"kind\":\"{}\"",
-                codemason_types::activity::EventKind::tool_call_discriminator()
-            ),
-            tool_call_id,
-        )?;
-        let result = find_event_locked(
-            &conn,
-            run_id,
-            &format!(
-                "\"kind\":\"{}\"",
-                codemason_types::activity::EventKind::tool_result_discriminator()
-            ),
-            tool_call_id,
-        )?;
-        Ok((call, result))
-    }
-
     /// Records a permission-decision event (FR-005) - a grant or deny decision
     /// made for a tool that crosses a sandbox boundary - appending it to the
     /// run's event log before the tool is allowed (or refused) to proceed.
@@ -1040,25 +979,6 @@ impl ActivityLog {
                 params![run_id.as_str(), seq as i64],
                 row_to_event,
             )
-            .optional()?;
-        Ok(event)
-    }
-
-    /// Retrieves the committed event with the given immutable [`EventId`], or
-    /// `None` if no such event exists.
-    ///
-    /// Because event ids are globally unique and immutable (FR-002), a hit
-    /// returns exactly one event whose id matches the supplied id; a miss
-    /// means no event with that id has ever been committed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised (FR-017).
-    pub fn find_by_id(&self, id: &EventId) -> Result<Option<ActivityEvent>> {
-        let conn = self.lock()?;
-        let event: Option<ActivityEvent> = conn
-            .query_row(SQL_SELECT_BY_ID, params![id.as_str()], row_to_event)
             .optional()?;
         Ok(event)
     }

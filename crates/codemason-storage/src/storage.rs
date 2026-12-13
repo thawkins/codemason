@@ -8075,47 +8075,6 @@ impl Storage {
         Ok(())
     }
 
-    /// Appends captured stdout/stderr to a task and updates `progress_json`.
-    pub fn append_background_task_output(
-        &self,
-        id: &str,
-        stdout: &str,
-        stderr: &str,
-        progress_json: &str,
-    ) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE background_tasks
-             SET stdout = stdout || ?1,
-                 stderr = stderr || ?2,
-                 progress_json = ?3,
-                 updated_at = ?4
-             WHERE id = ?5",
-            params![stdout, stderr, progress_json, now, id],
-        )?;
-        Ok(())
-    }
-
-    /// Overwrites the full stdout/stderr/progress for a task.
-    pub fn set_background_task_output(
-        &self,
-        id: &str,
-        stdout: &str,
-        stderr: &str,
-        progress_json: &str,
-    ) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE background_tasks
-             SET stdout = ?1, stderr = ?2, progress_json = ?3, updated_at = ?4
-             WHERE id = ?5",
-            params![stdout, stderr, progress_json, now, id],
-        )?;
-        Ok(())
-    }
-
     /// Overwrites stdout/stderr/progress and updates status/exit-code/completed_at
     /// in a single SQL statement.
     ///
@@ -8157,13 +8116,6 @@ impl Storage {
                 id
             ],
         )?;
-        Ok(())
-    }
-
-    /// Deletes a single background task row.
-    pub fn delete_background_task(&self, id: &str) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        conn.execute("DELETE FROM background_tasks WHERE id = ?1", params![id])?;
         Ok(())
     }
 

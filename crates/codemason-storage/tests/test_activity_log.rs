@@ -19,7 +19,7 @@ fn append_new_assigns_monotonic_sequence_numbers() {
     // FR-002: the store assigns a monotonically increasing per-run seq.
     let log = ActivityLog::open_in_memory().expect("open");
     let run = RunId::from("run-1");
-    assert_eq!(log.next_seq(&run).unwrap(), 0);
+    assert_eq!(log.last_seq(&run).unwrap(), None);
 
     let e0 = log
         .append_new(
@@ -257,8 +257,8 @@ fn append_failure_does_not_advance_state() {
         },
     );
     assert!(log.append(&bad).is_err());
-    // the store has not advanced: next seq is still 1
-    assert_eq!(log.next_seq(&run).unwrap(), 1);
+    // the store has not advanced: the last seq is still 0
+    assert_eq!(log.last_seq(&run).unwrap(), Some(0));
     let good = log
         .append_new(
             &run,
