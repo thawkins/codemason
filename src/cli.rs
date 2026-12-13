@@ -335,6 +335,16 @@ pub enum ResearchCommands {
         /// age is not filtered. `--max-age` is an alias.
         #[arg(long = "age", value_name = "SPAN", visible_alias = "max-age")]
         max_age: Option<String>,
+        /// Keep web sources from these sites only (`example.com`; a site also
+        /// covers its subdomains). Repeat the flag or separate with commas.
+        #[arg(long = "site", value_name = "SITE", hide_short_help = true)]
+        sites: Vec<String>,
+        /// Drop web sources from these sites. Repeat or separate with commas.
+        #[arg(long = "exclude-site", value_name = "SITE", hide_short_help = true)]
+        exclude_sites: Vec<String>,
+        /// Favour the `--site` sites instead of keeping only them.
+        #[arg(long, hide_short_help = true)]
+        prefer_sites: bool,
     },
     /// List research items
     List {
@@ -733,6 +743,9 @@ fn research_cli_command(
             evaluate,
             url_cloak,
             max_age,
+            sites,
+            exclude_sites,
+            prefer_sites,
             json: _,
         } => {
             let topic = topic.join(" ");
@@ -793,6 +806,15 @@ fn research_cli_command(
                 evaluate,
                 url_cloak,
                 max_age: parse_age_span(max_age)?,
+                domain_filter: codemason_research::DomainFilter::new(
+                    sites
+                        .iter()
+                        .flat_map(|s| codemason_research::domain_filter::split_site_list(s)),
+                    exclude_sites
+                        .iter()
+                        .flat_map(|s| codemason_research::domain_filter::split_site_list(s)),
+                    prefer_sites,
+                ),
             }
         }
         ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
@@ -1008,6 +1030,7 @@ fn create_run_request(
         max_queries,
         max_concepts,
         max_findings,
+        domain_filter,
     } = command
     else {
         return None;
@@ -1068,6 +1091,7 @@ fn create_run_request(
         evaluate: evaluate.then_some(true),
         url_cloak,
         max_age,
+        domain_filter,
         // The verbatim command line, for frontmatter replay.
         invocation,
     };

@@ -388,6 +388,27 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         kind: Kind::Age,
     },
     OptionSpec {
+        flag: "--site",
+        label: "Only these sites",
+        hint: "Keep web sources from these sites only (example.com, docs.rs); separate several with commas",
+        group: GROUP_SOURCES,
+        kind: Kind::Lines,
+    },
+    OptionSpec {
+        flag: "--exclude-site",
+        label: "Never these sites",
+        hint: "Drop web sources from these sites; separate several with commas",
+        group: GROUP_SOURCES,
+        kind: Kind::Lines,
+    },
+    OptionSpec {
+        flag: "--prefer-sites",
+        label: "Prefer instead of restrict",
+        hint: "Favour the sites above instead of keeping only them",
+        group: GROUP_SOURCES,
+        kind: Kind::Switch,
+    },
+    OptionSpec {
         flag: "--use-local",
         label: "Use local sources",
         hint: "Include local file sources",
@@ -956,6 +977,11 @@ impl ResearchCreate {
             evaluate: self.is_on("--evaluate"),
             url_cloak: self.is_on("--url-cloak"),
             max_age: self.age()?,
+            domain_filter: codemason_research::DomainFilter::new(
+                self.lines("--site"),
+                self.lines("--exclude-site"),
+                self.is_on("--prefer-sites"),
+            ),
         })
     }
 

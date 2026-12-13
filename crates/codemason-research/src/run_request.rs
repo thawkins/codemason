@@ -157,6 +157,9 @@ pub struct ResearchRunRequest {
     /// /research`, frontmatter replay) rejects a malformed span before building
     /// the request, so a request that exists always carries a usable cut-off.
     pub max_age: Option<AgeSpan>,
+    /// `--site` / `--exclude-site` / `--prefer-sites` - the site filter for
+    /// web search hits. The default (empty) filter admits every site.
+    pub domain_filter: crate::domain_filter::DomainFilter,
     /// Verbatim front-end invocation (e.g. `codemason research create --name x
     /// "topic" --tier full`) recorded in `RESEARCH.md` frontmatter so a future
     /// `/research update` command can replay the run.
@@ -301,6 +304,7 @@ impl ResearchRunRequest {
                 evaluate,
                 url_cloak,
                 max_age,
+                domain_filter,
             } => {
                 if name.is_empty() {
                     return Err(InvocationParseError::MissingName);
@@ -349,6 +353,7 @@ impl ResearchRunRequest {
                     evaluate: evaluate.then_some(true),
                     url_cloak,
                     max_age,
+                    domain_filter,
                     // Keep the recorded command verbatim so the replayed run
                     // re-stamps the original invocation in frontmatter.
                     invocation: Some(trimmed.to_string()),
@@ -567,6 +572,7 @@ pub fn build_session_config(
             max_search_calls: req.max_search_calls.or(limits.max_search_calls),
             max_queries,
             max_age: req.max_age,
+            domain_filter: req.domain_filter.clone(),
         },
         local: LocalConfig {
             // A configured 0 reads as unset: it would keep no local source

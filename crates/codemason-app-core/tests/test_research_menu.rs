@@ -54,6 +54,9 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         "--sources-dir",
         "--template",
         "--age",
+        "--site",
+        "--exclude-site",
+        "--prefer-sites",
         "--use-local",
         "--use-specs",
         "--use-low-relevance",
@@ -170,6 +173,7 @@ fn test_a_blank_option_is_the_option_left_out() {
         evaluate,
         url_cloak,
         max_age,
+        domain_filter,
     } = create_command(&create)
     else {
         unreachable!("filtered above");
@@ -214,6 +218,7 @@ fn test_a_blank_option_is_the_option_left_out() {
     );
     assert!(!use_local && !use_specs && !use_low_relevance && !papers && !use_pdf);
     assert!(!evaluate && !url_cloak);
+    assert!(domain_filter.is_empty() && !domain_filter.prefer);
 }
 
 #[test]
@@ -821,4 +826,24 @@ fn test_research_menu_defaults_show_configured_clarify() {
     research.clarify = Some(true);
     let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
     assert_eq!(defaults.get("--clarify").map(String::as_str), Some("on"));
+}
+
+#[test]
+fn test_site_filter_options_reach_the_command_and_replay() {
+    let mut create = bare();
+    set(&mut create, "--site", "a.com, https://www.b.org/x");
+    set(&mut create, "--exclude-site", "c.net");
+    create.set_on("--prefer-sites", true);
+    assert_eq!(create.problem(), None);
+    let ResearchCliCommand::Create { domain_filter, .. } = create_command(&create) else {
+        unreachable!("checked above")
+    };
+    assert_eq!(domain_filter.include, ["a.com", "b.org"]);
+    assert_eq!(domain_filter.exclude, ["c.net"]);
+    assert!(domain_filter.prefer);
+    // The recorded line replays to the same filter, so `/research update`
+    // keeps the sites.
+    let replayed = ResearchRunRequest::from_invocation(&create.invocation())
+        .expect("the dialog's command line replays");
+    assert_eq!(replayed.domain_filter, domain_filter);
 }

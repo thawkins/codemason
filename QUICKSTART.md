@@ -2080,6 +2080,17 @@ its own `age` column. A malformed span is a usage error (exit 2), and
 `POST /research` rejects one with 422 rather than silently running unfiltered.
 The flag is recorded in frontmatter, so `/research update` replays it.
 
+Pass `--site <SITES>` to keep web sources from those sites only (comma-separated;
+a site covers its subdomains), `--exclude-site <SITES>` to drop sites, and
+`--prefer-sites` to favour the `--site` list instead of restricting to it:
+
+```text
+/research create tokio-io "Tokio async I/O design" --site tokio.rs,docs.rs
+/research create llm-evals "LLM evaluation methods" --exclude-site medium.com
+```
+
+In the GUI the same options are on the Create dialog's Advanced > Sources tab.
+
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (extended with depth investigations and
 source tensions). The `--mode` flag selects the execution strategy:

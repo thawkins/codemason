@@ -177,6 +177,9 @@ pub enum ResearchCliCommand {
         /// publication date is rejected too. When absent, publication age is
         /// not filtered.
         max_age: Option<crate::source_age::AgeSpan>,
+        /// `--site <list>` / `--exclude-site <list>` / `--prefer-sites` - the
+        /// site filter for web search hits. Empty when no site flag is given.
+        domain_filter: crate::domain_filter::DomainFilter,
     },
     /// `codemason research open <name>`
     Open {
@@ -445,6 +448,9 @@ impl ResearchCliCommand {
         let mut evaluate = false;
         let mut url_cloak = false;
         let mut max_age: Option<crate::source_age::AgeSpan> = None;
+        let mut sites: Vec<String> = Vec::new();
+        let mut exclude_sites: Vec<String> = Vec::new();
+        let mut prefer_sites = false;
         // Set when `--max-concepts` / `--max-findings` receives a value that is
         // not a non-negative integer, so the run is rejected instead of the
         // invalid argument being silently ignored (FR-019).
@@ -620,6 +626,12 @@ impl ResearchCliCommand {
                                 }
                             },
                             "--brief" => brief = Some((*v).to_string()),
+                            "--site" => {
+                                sites.extend(crate::domain_filter::split_site_list(v));
+                            }
+                            "--exclude-site" => {
+                                exclude_sites.extend(crate::domain_filter::split_site_list(v));
+                            }
                             "--age" | "--max-age" => match crate::source_age::AgeSpan::parse(v) {
                                 Ok(span) => max_age = Some(span),
                                 Err(e) => invalid = Some(format!("{arg} {v}: {e}")),
@@ -643,6 +655,7 @@ impl ResearchCliCommand {
                 "--no-clarify" => clarify = Some(false),
                 "--evaluate" => evaluate = true,
                 "--url-cloak" => url_cloak = true,
+                "--prefer-sites" => prefer_sites = true,
                 _ if strict && arg.starts_with("--") => {
                     if rejected.is_none() {
                         rejected = Some(format!("unknown flag `{arg}` for `create`"));
@@ -717,6 +730,11 @@ impl ResearchCliCommand {
             evaluate,
             url_cloak,
             max_age,
+            domain_filter: crate::domain_filter::DomainFilter::new(
+                sites,
+                exclude_sites,
+                prefer_sites,
+            ),
         }
     }
 
@@ -1031,6 +1049,10 @@ Common create flags:
   --age <SPAN>                                       Reject web sources older than SPAN (30d, 6m, 2y);
                                                      implies rejecting undated web sources; the window
                                                      start date is appended to every search query
+  --site <SITES>                                     Keep web sources from these sites only (comma-
+                                                     separated; a site covers its subdomains)
+  --exclude-site <SITES>                             Drop web sources from these sites
+  --prefer-sites                                     Favour the --site sites instead of keeping only them
   --evaluate                                         Append the self-evaluation scorecard
 
 Deck flags (`deck <name>`, spec diffdeck):
@@ -1120,6 +1142,8 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--max-findings",
     "--age",
     "--brief",
+    "--site",
+    "--exclude-site",
     // `create` switches.
     "--use-local",
     "--use-specs",
@@ -1132,6 +1156,7 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--no-clarify",
     "--evaluate",
     "--url-cloak",
+    "--prefer-sites",
     // The other verbs' flags.
     "--all",
     "--json",
@@ -1245,6 +1270,8 @@ pub const CREATE_VALUE_FLAGS: &[&str] = &[
     "--age",
     "--max-age",
     "--brief",
+    "--site",
+    "--exclude-site",
 ];
 
 /// The verb and item name a `/research` run command names, read even when the

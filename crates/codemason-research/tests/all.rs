@@ -103,6 +103,8 @@ mod test_deck_refusals;
 mod test_deck_render;
 #[path = "test_deck_select.rs"]
 mod test_deck_select;
+#[path = "test_domain_filter.rs"]
+mod test_domain_filter;
 #[path = "test_findings_diagram_section.rs"]
 mod test_findings_diagram_section;
 #[path = "test_findings_diagram_section_skeleton.rs"]

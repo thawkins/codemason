@@ -100,6 +100,9 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
         evaluate: None,
         url_cloak: false,
         max_age: None,
+        sites: Vec::new(),
+        exclude_sites: Vec::new(),
+        prefer_sites: false,
     }
 }
 

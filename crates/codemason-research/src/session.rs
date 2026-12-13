@@ -88,7 +88,15 @@ fn format_width_sweep_detail(
     }
     // Column order for the exclusion-reason breakdown, then the fetch-failure
     // breakdown of the `fetch` column.
-    let reasons = ExclusionReason::ALL;
+    // The `site` column only appears when a site filter dropped something, so
+    // a run without `--site` / `--exclude-site` keeps its familiar table.
+    let reasons: Vec<ExclusionReason> = ExclusionReason::ALL
+        .into_iter()
+        .filter(|reason| {
+            *reason != ExclusionReason::SiteFiltered
+                || excluded_by_reason.get(reason).copied().unwrap_or(0) > 0
+        })
+        .collect();
     let kinds = FetchFailureKind::ALL;
     // A GitHub-flavoured markdown table, so the transcript draws it as a table
     // rather than as space-padded columns that only line up in a monospace font.
@@ -528,6 +536,9 @@ pub struct WebConfig {
     /// is rejected as well. When `None` (the default) publication age is not
     /// filtered and undated sources are kept.
     pub max_age: Option<crate::source_age::AgeSpan>,
+    /// `--site` / `--exclude-site` / `--prefer-sites`: the site filter applied
+    /// to every search hit. The default (empty) filter admits every site.
+    pub domain_filter: crate::domain_filter::DomainFilter,
 }
 
 /// Default wall-clock budget for the entire web-gathering phase
@@ -783,6 +794,7 @@ impl Default for WebConfig {
             max_search_calls: None,
             max_queries: crate::web_gatherer::DEFAULT_MAX_QUERIES,
             max_age: None,
+            domain_filter: crate::domain_filter::DomainFilter::default(),
         }
     }
 }
@@ -5134,6 +5146,7 @@ fn apply_run_web_settings(
         .with_keep_low_relevance(config.web.use_low_relevance)
         .with_disable_scholarly(config.web.disable_scholarly)
         .with_max_age(config.web.max_age)
+        .with_domain_filter(config.web.domain_filter.clone())
         .with_allow_pdf_web_sources(allow_pdf_web_sources)
         .with_search_max_retries(config.resilience.search_max_retries)
         .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)

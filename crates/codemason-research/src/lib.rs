@@ -61,6 +61,7 @@ pub mod deck_progress;
 pub mod diagram;
 pub mod digest;
 pub mod document;
+pub mod domain_filter;
 pub mod engine;
 pub mod entities;
 pub mod evaluation;
@@ -145,6 +146,7 @@ pub use document::{
     render_bibliography, render_corpa_skeleton, render_skeleton, render_supporting_file,
     truncate_body_to_bytes,
 };
+pub use domain_filter::{DomainDecision, DomainFilter};
 pub use engine::{
     Critic, CriticResult, EngineConfig, IterationResult, IterativeEngine, SimpleCritic,
 };

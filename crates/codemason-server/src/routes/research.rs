@@ -869,6 +869,16 @@ struct CreateResearchRequest {
     /// than silently disabling the filter.
     #[serde(default)]
     max_age: Option<codemason_research::AgeSpan>,
+    /// `--site` - keep web sources from these sites only (hosts or URLs; a
+    /// site also covers its subdomains).
+    #[serde(default)]
+    sites: Vec<String>,
+    /// `--exclude-site` - drop web sources from these sites.
+    #[serde(default)]
+    exclude_sites: Vec<String>,
+    /// `--prefer-sites` - favour `sites` instead of keeping only them.
+    #[serde(default)]
+    prefer_sites: bool,
 }
 
 impl CreateResearchRequest {
@@ -998,7 +1008,23 @@ impl CreateResearchRequest {
         if let Some(v) = &self.max_age {
             parts.push(format!("--age {v}"));
         }
+        let filter = self.domain_filter();
+        if !filter.include.is_empty() {
+            parts.push(format!("--site {}", filter.include.join(",")));
+        }
+        if !filter.exclude.is_empty() {
+            parts.push(format!("--exclude-site {}", filter.exclude.join(",")));
+        }
+        if filter.prefer {
+            parts.push("--prefer-sites".to_string());
+        }
         parts.join(" ")
+    }
+
+    /// The normalised site filter the body names (`sites`, `exclude_sites`,
+    /// `prefer_sites`).
+    fn domain_filter(&self) -> codemason_research::DomainFilter {
+        codemason_research::DomainFilter::new(&self.sites, &self.exclude_sites, self.prefer_sites)
     }
 
     /// Convert this HTTP request into the shared [`ResearchRunRequest`].
@@ -1048,6 +1074,7 @@ impl CreateResearchRequest {
             evaluate: self.evaluate,
             url_cloak: self.url_cloak,
             max_age: self.max_age.clone(),
+            domain_filter: self.domain_filter(),
             invocation: Some(self.invocation_summary()),
         }
     }

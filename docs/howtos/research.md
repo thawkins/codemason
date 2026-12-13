@@ -333,6 +333,19 @@ Keep low-relevance sources that would normally be filtered:
 /research create broad-scan "Emerging programming languages 2024" --use-low-relevance
 ```
 
+Restrict web sources to chosen sites (a site covers its subdomains), drop
+others, or only favour the listed sites with `--prefer-sites`:
+
+```text
+/research create tokio-io "Tokio async I/O design" --site tokio.rs,docs.rs
+/research create llm-evals "LLM evaluation methods" --exclude-site medium.com,quora.com
+/research create rust-gui "Rust GUI toolkits" --site github.com --prefer-sites
+```
+
+In restrict mode every search query is sent with a `site:` hint so the engines
+return material from those sites; with `--prefer-sites` nothing is narrowed,
+but hits from the listed sites skip the title/snippet relevance pre-filter.
+
 Customise fetch concurrency and timeouts for slow networks:
 
 ```text

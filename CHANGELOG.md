@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Research site filters: `--site`, `--exclude-site` and `--prefer-sites` on
+  `/research create` and `cdmn research create` (`sites`, `exclude_sites`,
+  `prefer_sites` on `POST /research`), also on the Create dialog's Sources tab.
+  Restrict mode adds a `site:` hint to every search query; excluded hits show in
+  a `site` column of the progress table. Replayed by `/research update`.
+
 ### Removed
 
 - Removed OpenTelemetry export: the `codemason-telemetry` crate, the

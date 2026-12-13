@@ -674,6 +674,7 @@ impl App {
                 evaluate,
                 url_cloak,
                 max_age,
+                domain_filter,
             } => {
                 // Reject an unusable name before announcing the run or seeding
                 // its progress tracker.
@@ -807,6 +808,7 @@ impl App {
                     evaluate: evaluate.then_some(true),
                     url_cloak,
                     max_age,
+                    domain_filter,
                     invocation: Some(invocation.clone()),
                 };
                 let ctx = self.research_run_context(&manager, &session_id, &name);
