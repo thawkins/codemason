@@ -1,0 +1,197 @@
+[
+  {
+    "title": "Static model catalogs repeat a 20-line ModelInfo literal per model",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-llm/src/providers/bedrock.rs",
+    "line": 246,
+    "end_line": 430,
+    "fingerprint": "duplication:bedrock.rs:bedrock_default_models",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/bedrock.rs",
+        "line": 250,
+        "quote": "request_multiplier: None,\n            thinking_config: None,",
+        "note": "Same two None fields and cost/capabilities scaffolding in every literal"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/xai.rs",
+        "line": 52,
+        "quote": "pub fn xai_default_models(provider_id: &str) -> Vec<ModelInfo> {",
+        "note": "6 more identical-shape literals"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/huggingface.rs",
+        "line": 147,
+        "quote": "pub fn huggingface_default_models() -> Vec<ModelInfo> {",
+        "note": "6 literals; also gemini.rs (7), openai_responses.rs (5), openai.rs (3)"
+      }
+    ],
+    "fix": "[~-400 lines] Add one const-friendly constructor/builder in providers/mod.rs (e.g. ModelInfo::catalog(id, provider, name).cost(i,o).window(ctx,max_out).caps(reasoning,vision,tool_use,levels)) that fills streaming:true, request_multiplier:None, thinking_config:None. Rewrite ~30 static literals in bedrock, gemini, xai, huggingface, openai_responses, openai to 4-5 lines each. Pure data move; existing default-model tests (tests/inline/xai.rs, huggingface.rs, bedrock_tests.rs, gemini_tests.rs) guard the values. Avoid a 10-positional-arg fn (clippy too_many_arguments). Keep each fn docblock. Not verified field-by-field: check that every literal has streaming:true before defaulting it.",
+    "fix_class": "manual",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "Interleaved blank lines inside stream! macro bodies (rustfmt does not touch macro bodies)",
+    "domain": "simplify",
+    "category": "dead-code",
+    "severity": "info",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-llm/src/providers/copilot.rs",
+    "line": 434,
+    "end_line": 540,
+    "fingerprint": "formatting:copilot.rs:chat_stream_blank_lines",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/copilot.rs",
+        "line": 436,
+        "quote": "// SEC-codemason-llm-004 (SECTASKS T-028): fail the stream when a\n\n                // peer dribbles bytes without ever emitting a newline instead",
+        "note": "Every second line is blank; the same block in ollama.rs/bedrock.rs is compact"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/huggingface.rs",
+        "line": 530,
+        "quote": "(same double-spaced append_chunk_guarded block, 15 lines + 7-line tool_call key block at 619)"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+        "line": 510,
+        "quote": "(15 blank lines in the append_chunk_guarded block)"
+      }
+    ],
+    "fix": "[~-90 lines] Delete the blank lines between consecutive statements in these runs: copilot.rs (22), huggingface.rs (22), anthropic.rs (15, ~453), ollama_cloud.rs (15, ~510), openai_responses.rs (15, ~425). Zero behavior change; the compact form already exists in ollama.rs:413 and bedrock.rs:593. Detected by a line/blank/line/blank scan; spot-checked copilot, anthropic, ollama_cloud with cat -A.",
+    "fix_class": "manual"
+  },
+  {
+    "title": "Research CLI create/continue/update repeat session construction and the clarification-retry block",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "src/cli.rs",
+    "line": 1330,
+    "end_line": 1580,
+    "fingerprint": "duplication:src/cli.rs:handle_research_command_with_model",
+    "evidence": [
+      {
+        "file": "src/cli.rs",
+        "line": 1371,
+        "quote": "Err(codemason_research::ResearchError::NeedsClarification { question }) => {",
+        "note": "Identical ~50-line retry (prompt, trim, empty check, rebuild config, rerun, report) in Create (1371), Continue (~1470) and Update (~1550)"
+      },
+      {
+        "file": "src/cli.rs",
+        "line": 1330,
+        "quote": "let session = codemason_agent::research_adapter::build_research_session(",
+        "note": "Same 18-line build_research_session call x3; only active_model.clone() vs move and resume=true differ"
+      }
+    ],
+    "fix": "[~-140 lines] Extract a local async helper run_with_clarification(session, req, name, title, config, verb, json_events, cancel) that runs, prints the success line, and on NeedsClarification re-prompts and reruns with build_session_config(&req). Extract build_cli_session(...) for the 3 session constructions. Create keeps its PDF/YouTube suffix via a closure or Option<fn>; Continue keeps config.resume=true on the first run only (retry rebuilds config from req without resume today - preserve that). Risk: this worktree is research-list-update-confirm, so Update flow may be mid-change; sequence after that lands. CliObserver is a fn-local struct so the helper must live in the same fn or the struct must be hoisted.",
+    "fix_class": "manual",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "OpenAI-style SSE loop hand-rolled in Copilot and HuggingFace instead of using sse::parse_openai_sse_stream",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-llm/src/providers/copilot.rs",
+    "line": 339,
+    "end_line": 600,
+    "fingerprint": "duplication:copilot.rs:chat",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/sse.rs",
+        "line": 96,
+        "quote": "pub(crate) fn parse_openai_sse_stream(",
+        "note": "Shared parser used by openai.rs and openrouter.rs only"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/copilot.rs",
+        "line": 406,
+        "quote": "let mut acc = ToolCallAccumulator::new(OPENAI_CHAT, \"copilot\");"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/huggingface.rs",
+        "line": 430,
+        "quote": "let mut acc = ToolCallAccumulator::new(OPENAI_CHAT, \"huggingface\");"
+      }
+    ],
+    "fix": "[~-200 lines, NOT behavior-neutral as-is] Copilot (~160 lines of loop) and HuggingFace (~170) differ from sse.rs: Copilot keys tool deltas with StreamKey::from_frame(index,id) (id fallback) where sse.rs skips index-less frames; Copilot/HF do not emit the 'stream ended without events' error nor the decode-error hint; HF renames tools via strip_tool_prefix. A merge needs 3 new OpenAiSseSpec switches (id-fallback keying, silent-empty-stream, tool-name map). Doing it would change nothing only if all three switches are faithfully added; otherwise Copilot/HF get new Error events. Treat as medium risk; diff confirmed the remaining loop body is line-identical.",
+    "fix_class": "manual",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "BedrockAnthropicClient copies the Anthropic Messages SSE loop that anthropic::messages_event_stream already exposes",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "info",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-llm/src/providers/bedrock.rs",
+    "line": 502,
+    "end_line": 793,
+    "fingerprint": "duplication:bedrock.rs:BedrockAnthropicClient",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/anthropic.rs",
+        "line": 410,
+        "quote": "pub(crate) fn messages_event_stream(",
+        "note": "Already shared with azure_resource.rs via MessagesStreamLabels"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/bedrock.rs",
+        "line": 545,
+        "quote": "let mut acc = ToolCallAccumulator::new(ANTHROPIC_MESSAGES, \"bedrock\");"
+      }
+    ],
+    "fix": "[~-130 lines, NOT behavior-neutral] Diff vs anthropic.rs shows real differences: Bedrock skips (continue) a frame with a missing block index while Anthropic uses unwrap_or(0); Bedrock keys starts with StreamKey::from_frame (id fallback); Bedrock handles a top-level 'error' key and does not emit the rate-limit event or the mid-stream 'error' arm that returns. Safe only if MessagesStreamLabels grows switches for those; otherwise skip. Listed so the owner knows the 51 shared 6-line windows are drift, not accidental copies.",
+    "fix_class": "manual",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "Ollama and Ollama Cloud duplicate the /api/tags response types and discovery fn",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "info",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+    "line": 58,
+    "end_line": 232,
+    "fingerprint": "duplication:ollama_cloud.rs:discover_models",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+        "line": 58,
+        "quote": "async fn discover_models(&self, _api_key: &str) -> Result<Vec<OllamaModelEntry>> {"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/ollama.rs",
+        "line": 106,
+        "quote": "async fn discover_models(&self) -> Result<Vec<OllamaModelEntry>> {",
+        "note": "Differ only in timeout (5s vs 10s) and message strings; OllamaTagsResponse/OllamaModelDetails structs are copies (cloud adds `model: Option<String>` to the entry)"
+      }
+    ],
+    "fix": "[~-35 lines] Move OllamaTagsResponse/OllamaModelDetails and a fetch_tags(base_url, timeout, label) fn into the existing ollama_shared.rs (T-307 already centralised estimate_context_window there). Keep OllamaModelEntry per provider (cloud has the extra field) or add the field with serde default to both. format_model_name differs between the two and must stay separate. Below the ~40-line bar once helper lines are counted; low value.",
+    "fix_class": "manual",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  }
+]
