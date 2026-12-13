@@ -37,6 +37,12 @@
   group and the kill ends its whole tree (`taskkill /T` on Windows), which also
   clears the nextest leak report for
   `add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run` on Windows.
+- Fixed: the `codemason-gui` `test_startup` tests intermittently aborted on
+  Windows with `0xc0000409` after passing. Their scratch project lies inside
+  the repository, so each launch indexed the whole checkout into its
+  `.codemason/codeindex` on a detached reindex thread still running at
+  process exit. The scratch project now turns the code index off, and the
+  tests assert no index was opened.
 - Fixed: 38 defects found by a bug hunt of the agent session loop,
   permissions, execution backends, Auto-fix and the LLM providers. Each fix
   has a test that fails without it.
