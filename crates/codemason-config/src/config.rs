@@ -3005,57 +3005,6 @@ impl Config {
         }
     }
 
-    /// Whether ACP agents are configured and enabled (spec `openhands` FR-015).
-    #[must_use]
-    pub fn acp_enabled(&self) -> bool {
-        self.acp
-            .as_ref()
-            .is_some_and(|acp| acp.agents.values().any(|agent| agent.enabled))
-    }
-
-    /// Iterate the enabled ACP agents, in id order (spec `openhands` FR-015,
-    /// FR-022).
-    ///
-    /// Each item is the registered id paired with its descriptor. Disabled
-    /// entries are skipped so a retired agent is not offered by the picker or
-    /// the ACP surface.
-    pub fn enabled_acp_agents(&self) -> Vec<(&str, &AcpAgentConfig)> {
-        let Some(acp) = self.acp.as_ref() else {
-            return Vec::new();
-        };
-        let mut agents: Vec<(&str, &AcpAgentConfig)> = acp
-            .agents
-            .iter()
-            .filter(|(_, agent)| agent.enabled)
-            .map(|(id, agent)| (id.as_str(), agent))
-            .collect();
-        agents.sort_by_key(|(id, _)| *id);
-        agents
-    }
-
-    /// Resolve the ACP agent to drive for a turn: the explicitly selected
-    /// `selected` id when it names an enabled agent, otherwise the configured
-    /// `default_agent`, otherwise the first enabled agent (spec `openhands`
-    /// FR-015, FR-022).
-    #[must_use]
-    pub fn resolve_acp_agent(&self, selected: Option<&str>) -> Option<&AcpAgentConfig> {
-        let enabled = self.enabled_acp_agents();
-        if let Some(id) = selected
-            && let Some((_, agent)) = enabled.iter().find(|(aid, _)| *aid == id)
-        {
-            return Some(*agent);
-        }
-        if let Some(default) = self
-            .acp
-            .as_ref()
-            .and_then(|acp| acp.default_agent.as_deref())
-            && let Some((_, agent)) = enabled.iter().find(|(aid, _)| *aid == default)
-        {
-            return Some(*agent);
-        }
-        enabled.first().map(|(_, agent)| *agent)
-    }
-
     /// Whether the ACP server endpoint is enabled (spec `openhands` FR-022,
     /// FR-028).
     ///

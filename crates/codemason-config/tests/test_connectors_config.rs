@@ -267,19 +267,3 @@ fn connectors_stores_marketplaces_parse_and_default_empty() {
     assert_eq!(stores.marketplaces[1].name, "local-set");
     assert!(stores.marketplaces[1].url.is_none());
 }
-
-#[test]
-fn connectors_stores_mut_creates_block_when_absent() {
-    let mut connectors = ConnectorsConfig::default();
-    connectors
-        .stores_mut()
-        .marketplaces
-        .push(codemason_config::ConnectorMarketplaceEntry {
-            store: "claude".to_string(),
-            name: "acme".to_string(),
-            url: Some("https://example.org/acme/marketplace.json".to_string()),
-            source: "acme/connectors".to_string(),
-        });
-    let stores = connectors.stores.expect("stores block should be created");
-    assert_eq!(stores.marketplaces.len(), 1);
-}

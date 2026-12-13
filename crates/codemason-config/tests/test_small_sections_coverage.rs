@@ -135,21 +135,16 @@ fn test_openai_config_is_default() {
 
 #[test]
 fn test_plugins_and_connectors_store_accessors() {
-    let mut plugins = codemason_config::PluginsConfig::default();
+    let plugins = codemason_config::PluginsConfig::default();
     assert!(plugins.is_enabled());
     // Absent stores block -> compiled default.
     assert!(plugins.stores.is_none());
     let _ = plugins.stores_or_default();
-    // `stores_mut` creates the block.
-    let _ = plugins.stores_mut();
-    assert!(plugins.stores.is_some());
 
-    let mut connectors = codemason_config::ConnectorsConfig::default();
+    let connectors = codemason_config::ConnectorsConfig::default();
     assert!(connectors.is_enabled());
     assert!(connectors.catalogue_url("anything").is_none());
     let _ = connectors.stores_or_default();
-    let _ = connectors.stores_mut();
-    assert!(connectors.stores.is_some());
 }
 
 #[test]

@@ -272,9 +272,6 @@ fn acp_absent_by_default_and_inert() {
     // offered.
     let config = Config::default();
     assert!(config.acp.is_none());
-    assert!(!config.acp_enabled());
-    assert!(config.enabled_acp_agents().is_empty());
-    assert!(config.resolve_acp_agent(None).is_none());
 }
 
 #[test]
@@ -297,9 +294,10 @@ fn acp_parses_agents_and_omits_the_key_when_default() {
     }
     "#;
     let config: Config = serde_json::from_str(json).expect("parse acp config");
-    assert!(config.acp_enabled());
-    let (id, agent) = config.enabled_acp_agents()[0];
-    assert_eq!(id, "claude");
+    let acp = config.acp.as_ref().expect("acp block");
+    assert_eq!(acp.default_agent.as_deref(), Some("claude"));
+    let agent = acp.agents.get("claude").expect("claude agent");
+    assert_eq!(agent.id, "claude");
     assert_eq!(agent.display_name(), "Claude Code");
     assert_eq!(agent.command, "claude-code-acp");
     assert_eq!(agent.args, vec!["--stdio".to_string()]);
@@ -314,9 +312,9 @@ fn acp_parses_agents_and_omits_the_key_when_default() {
 }
 
 #[test]
-fn disabled_acp_agents_are_skipped() {
-    // FR-015/FR-022: a disabled entry is not offered and does not make the
-    // subsystem "enabled".
+fn disabled_acp_agents_parse_as_disabled() {
+    // FR-015/FR-022: `enabled: false` is read, so `acp_agent_for` (agent
+    // crate) skips the entry.
     let json = r#"
     {
       "acp": {
@@ -327,45 +325,12 @@ fn disabled_acp_agents_are_skipped() {
     }
     "#;
     let config: Config = serde_json::from_str(json).expect("parse acp config");
-    assert!(!config.acp_enabled());
-    assert!(config.enabled_acp_agents().is_empty());
-    assert!(config.resolve_acp_agent(Some("retired")).is_none());
-}
-
-#[test]
-fn resolve_acp_agent_prefers_selection_then_default_then_first() {
-    // FR-022: selection order is explicit id -> default_agent -> first enabled.
-    let json = r#"
-    {
-      "acp": {
-        "default_agent": "beta",
-        "agents": {
-          "alpha": { "id": "alpha", "command": "a" },
-          "beta":  { "id": "beta",  "command": "b" }
-        }
-      }
-    }
-    "#;
-    let config: Config = serde_json::from_str(json).expect("parse acp config");
-
-    assert_eq!(
-        config
-            .resolve_acp_agent(Some("alpha"))
-            .map(|a| a.id.as_str()),
-        Some("alpha")
-    );
-    assert_eq!(
-        config.resolve_acp_agent(None).map(|a| a.id.as_str()),
-        Some("beta"),
-        "default_agent wins when nothing is selected"
-    );
-    assert_eq!(
-        config
-            .resolve_acp_agent(Some("missing"))
-            .map(|a| a.id.as_str()),
-        Some("beta"),
-        "an unknown selection falls back to the default"
-    );
+    let retired = config
+        .acp
+        .as_ref()
+        .and_then(|acp| acp.agents.get("retired"))
+        .expect("retired agent parsed");
+    assert!(!retired.enabled);
 }
 
 #[test]
@@ -404,7 +369,7 @@ fn acp_overlay_is_stripped_from_the_project_leg() {
     .expect("parse overlay");
 
     let merged = Config::merge_project(base, overlay);
-    let agents = merged.enabled_acp_agents();
+    let agents = &merged.acp.as_ref().expect("base acp survives").agents;
     assert_eq!(agents.len(), 1, "project acp overlay must be dropped");
     let alpha = merged
         .acp
