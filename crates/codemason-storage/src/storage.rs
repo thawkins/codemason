@@ -6007,6 +6007,84 @@ impl Storage {
         Ok(())
     }
 
+    /// Takes or renews the lease named `key` for `holder`, for `ttl` from now.
+    ///
+    /// A lease is a settings row holding `holder` and an expiry time. It is
+    /// taken when the row is missing, expired, or already `holder`'s; another
+    /// holder's live lease is left alone. The read and the write are one
+    /// IMMEDIATE transaction, so two processes cannot both take it.
+    ///
+    /// The expiry is stored rather than inferred from the caller's own
+    /// interval, so processes configured with different intervals agree on
+    /// when a lease has lapsed.
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - the settings key the lease lives under.
+    /// * `holder` - an id unique to the would-be holder.
+    /// * `ttl` - how long the lease lasts unless renewed.
+    ///
+    /// # Returns
+    ///
+    /// Whether `holder` holds the lease now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be read or written.
+    pub fn try_take_lease(
+        &self,
+        key: &str,
+        holder: &str,
+        ttl: std::time::Duration,
+    ) -> Result<bool> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = Utc::now();
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(value) = current {
+            let lease: serde_json::Value =
+                serde_json::from_str(&value).unwrap_or(serde_json::Value::Null);
+            let other = lease["holder"].as_str().is_some_and(|h| h != holder);
+            let live = lease["expires_at"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .is_some_and(|t| t > now);
+            if other && live {
+                return Ok(false);
+            }
+        }
+        let ttl = chrono::Duration::from_std(ttl).unwrap_or(chrono::Duration::MAX);
+        let expires_at = now.checked_add_signed(ttl).unwrap_or(now);
+        let value = serde_json::json!({ "holder": holder, "expires_at": expires_at.to_rfc3339() });
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
+            params![key, value.to_string(), now.to_rfc3339()],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Gives up the lease named `key` if `holder` holds it, so the next
+    /// would-be holder takes it at once instead of waiting for it to expire.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be written.
+    pub fn release_lease(&self, key: &str, holder: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1 AND json_extract(value, '$.holder') = ?2",
+            params![key, holder],
+        )?;
+        Ok(())
+    }
+
     /// Removes a setting value.
     ///
     /// # Errors

@@ -3766,6 +3766,43 @@ async fn test_autofix_watcher_closed_notice_is_published_once_across_workers() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_only_one_watcher_per_database_polls() {
+    // The GUI, `cdmn serve` and every `cdmn run` start a watcher. Each polled
+    // every binding, multiplying API use, and whichever recorded first
+    // published the wake-up on its own bus - so a headless run could take
+    // another session's corrective turn. A lease row in the database now
+    // lets one watcher poll; the others stand by until it lets go.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    GithubPoll::default().mount(&server).await;
+    let first = github_watcher(&storage, &server);
+    let second = github_watcher(&storage, &server);
+
+    let _ = first.tick().await;
+    assert_eq!(pull_requests_read(&server).await, 1);
+    let _ = second.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        1,
+        "a second watcher on the same database does not poll"
+    );
+    let _ = first.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        2,
+        "the holder keeps the lease"
+    );
+
+    drop(first);
+    let _ = second.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        3,
+        "a watcher that stops lets the next one take over at once"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_github_review_list_past_the_page_cap_is_not_ready() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");

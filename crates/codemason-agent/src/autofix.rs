@@ -2108,6 +2108,15 @@ fn default_tick_budget(poll_secs: u64) -> Duration {
 
 /// Settings key of the watcher heartbeat ([`WatcherHeartbeat`]).
 pub const HEARTBEAT_KEY: &str = "autofix.watcher";
+
+/// The settings key of the lease that lets one watcher per database poll (see
+/// [`Storage::try_take_lease`]).
+///
+/// The GUI, `cdmn serve` and every `cdmn run` start a watcher. Without the
+/// lease each polled every binding - multiplying API use - and whichever
+/// recorded a wake-up first published it on its own bus, so a headless run
+/// could take another session's corrective turn.
+pub const LEASE_KEY: &str = "autofix.watcher.lease";
 /// Most poll problems kept in the heartbeat.
 const MAX_PROBLEMS: usize = 10;
 
@@ -2224,6 +2233,18 @@ pub struct AutofixWatcher {
     wake: Arc<Notify>,
     polling: Arc<AtomicBool>,
     started_at: String,
+    /// This watcher's id in the poll lease ([`LEASE_KEY`]).
+    lease_holder: String,
+}
+
+impl Drop for AutofixWatcher {
+    /// Lets go of the poll lease, so another watcher on the database takes
+    /// over at its next tick rather than when the lease expires.
+    fn drop(&mut self) {
+        if let Err(e) = self.storage.release_lease(LEASE_KEY, &self.lease_holder) {
+            tracing::debug!(error = %e, "autofix: could not release the poll lease");
+        }
+    }
 }
 
 impl std::fmt::Debug for AutofixWatcher {
@@ -2268,6 +2289,7 @@ impl AutofixWatcher {
             wake: Arc::new(Notify::new()),
             polling: Arc::new(AtomicBool::new(false)),
             started_at: chrono::Utc::now().to_rfc3339(),
+            lease_holder: uuid::Uuid::new_v4().to_string(),
         }
     }
 
@@ -2353,6 +2375,9 @@ impl AutofixWatcher {
     ///
     /// The events published, in order (for tests and logging).
     pub async fn tick(&self) -> Vec<Event> {
+        if !self.hold_lease() {
+            return Vec::new();
+        }
         let _scanning = self.scanning();
         let polled = std::panic::AssertUnwindSafe(self.poll_all())
             .catch_unwind()
@@ -2364,6 +2389,32 @@ impl AutofixWatcher {
                 tracing::error!(reason = %reason, "autofix: a poll panicked; the watcher continues");
                 self.beat(0, 0, vec![format!("the last poll panicked: {reason}")]);
                 Vec::new()
+            }
+        }
+    }
+
+    /// Takes or renews the poll lease ([`LEASE_KEY`]); false when another
+    /// watcher on this database holds it.
+    ///
+    /// The lease outlives a tick that runs to its budget and the wait after
+    /// it, with a period to spare, so a live holder never loses it between
+    /// ticks. A database error does not stop polling: one watcher too many is
+    /// the state before the lease existed, and none at all is worse.
+    fn hold_lease(&self) -> bool {
+        let ttl = self.poll * 2 + self.tick_budget;
+        match self
+            .storage
+            .try_take_lease(LEASE_KEY, &self.lease_holder, ttl)
+        {
+            Ok(held) => {
+                if !held {
+                    tracing::trace!("autofix: another watcher holds the poll lease");
+                }
+                held
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "autofix: could not read the poll lease; polling anyway");
+                true
             }
         }
     }
