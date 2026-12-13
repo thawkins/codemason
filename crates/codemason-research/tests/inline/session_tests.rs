@@ -3082,7 +3082,7 @@ async fn iterative_pass_applies_run_web_settings() {
     cfg.analysis.iterations = Some(2);
 
     session
-        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver), None)
+        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver), None, None)
         .await
         .unwrap();
 

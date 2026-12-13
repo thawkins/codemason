@@ -37,6 +37,13 @@
   group and the kill ends its whole tree (`taskkill /T` on Windows), which also
   clears the nextest leak report for
   `add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run` on Windows.
+- Chapter partitioning clamps to 12 chapters, but its fallback had only 8
+  dimensions, so a short topic could get at most 8; it now has 12.
+- Research gap-fill now keeps to the run's limits. It ignored
+  `--max-search-calls`, and it fetched every hit of every gap query before
+  keeping at most its budget. It also left its excluded pages out of the
+  run's excluded count. The main, iterative, chapter and gap-fill passes now
+  draw from one run-wide search budget.
 - Fixed: the empty Auto-fix panel offered `/autofix on`, which fails in a
   session with no bound request - the usual case for an empty panel. It now
   offers `/autofix bind`, or `/autofix on` for a bound session whose Auto-fix
@@ -239,6 +246,12 @@
 
 ### Added
 
+- `--chapter-count N` for `--tier dissertation` research runs (FR-013), on
+  `/research create`, `cdmn research create`, the create dialog and
+  `POST /research`. The dissertation tier's `chapter_partition` step now runs
+  instead of being skipped as a stub: it splits the topic into N chapters
+  (default 5, max 12) and searches each chapter's queries after the main
+  gather. Before this the partitioner existed but was never compiled.
 - Added: the research plan's Phase 7 checks each success measure with a test
   or a recorded measurement. A standard run is 63% faster than before Phase 1
   but makes 10% more LLM calls; follow-ups R-58 and R-59 are in

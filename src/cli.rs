@@ -181,6 +181,10 @@ pub enum ResearchCommands {
         /// Research tier: light|full|dissertation
         #[arg(long, value_name = "TIER")]
         tier: Option<String>,
+        /// Chapters a dissertation-tier run partitions its topic into
+        /// (default 5, max 12)
+        #[arg(long, value_name = "N")]
+        chapter_count: Option<usize>,
         /// Output format: report|executive-summary|comparison-table|source-bibliography|imrad|newsletter
         /// (defaulted to comparison-table when --mode competitive is set)
         #[arg(long)]
@@ -699,6 +703,7 @@ fn research_cli_command(
             iterations,
             depth,
             tier,
+            chapter_count,
             format,
             sources_dir,
             template,
@@ -750,6 +755,7 @@ fn research_cli_command(
                 iterations,
                 depth,
                 tier,
+                chapter_count,
                 mode,
                 summarization_model,
                 research_model,
@@ -974,6 +980,7 @@ fn create_run_request(
         iterations,
         depth,
         tier,
+        chapter_count,
         mode,
         research_model,
         compression_model,
@@ -1033,6 +1040,7 @@ fn create_run_request(
         template,
         depth,
         tier,
+        chapter_count,
         mode,
         clarify,
         iterations,
