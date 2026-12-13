@@ -37,38 +37,3 @@ pub fn strip_tags(html: &str) -> String {
     }
     result
 }
-
-/// Decode the common HTML entities that appear in extracted text.
-///
-/// Handles `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`, and `&nbsp;`.
-#[must_use]
-pub fn decode_entities(text: &str) -> String {
-    text.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-}
-
-/// Strip HTML tags, collapse runs of whitespace to a single space, and decode
-/// the common entities - the plain-text extraction used by the browser module
-/// (see `ANTIPAT.md` M3.8).
-#[must_use]
-pub fn html_to_plain_text(html: &str) -> String {
-    let stripped = strip_tags(html);
-    let mut collapsed = String::with_capacity(stripped.len());
-    let mut prev_ws = false;
-    for ch in stripped.chars() {
-        if ch.is_whitespace() {
-            if !prev_ws {
-                collapsed.push(' ');
-                prev_ws = true;
-            }
-        } else {
-            collapsed.push(ch);
-            prev_ws = false;
-        }
-    }
-    decode_entities(&collapsed)
-}
