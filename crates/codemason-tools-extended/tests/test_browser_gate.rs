@@ -14,8 +14,12 @@
 //! - [`detect_headless_engine`] is a pure `PATH` probe that agrees with the host.
 
 use codemason_tools_extended::masterfetch::tools::screenshot::{
-    HEADLESS_ENGINE_BINARIES, detect_headless_engine, headless_engine_present,
+    HEADLESS_ENGINE_BINARIES, detect_headless_engine,
 };
+// Only the default-build test below reads it; a `headless-browser` build would
+// otherwise warn on an unused import.
+#[cfg(not(feature = "headless-browser"))]
+use codemason_tools_extended::masterfetch::tools::screenshot::headless_engine_present;
 
 /// The default build advertises no screenshot tool: no engine, no capability.
 #[cfg(not(feature = "headless-browser"))]
