@@ -1,0 +1,1266 @@
+{
+  "schema": "cnp.result/2",
+  "verdict": "pass",
+  "pass": true,
+  "policy": {
+    "failOn": "never",
+    "minConfidence": 50,
+    "scope": "any"
+  },
+  "blocking": [],
+  "gaps": [],
+  "findings": [
+    {
+      "title": "SLASH_COMMANDS table spends 4 lines per entry (357 lines for 89 commands)",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-app-core/src/app/state.rs",
+      "line": 952,
+      "end_line": 1309,
+      "fingerprint": "dup:state.rs:SLASH_COMMANDS",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/src/app/state.rs",
+          "line": 953,
+          "quote": "    SlashCommandDef {\n        trigger: \"about\",\n        description: \"Show application info, version, and authors\",\n    },",
+          "note": "89 entries repeat the same 4-line struct literal"
+        },
+        {
+          "file": "crates/codemason-app-core/src/app/state.rs",
+          "line": 946,
+          "quote": "pub struct SlashCommandDef {",
+          "note": "fields are pub, so a const fn constructor keeps the public API"
+        }
+      ],
+      "scenario": "Behavior identical: SLASH_COMMANDS keeps type, order and contents.",
+      "fix": "[~-160 lines] Add `const fn cmd(trigger: &'static str, description: &'static str) -> SlashCommandDef` next to the struct and write each entry as `cmd(\"about\", \"Show ...\"),`. 56 of 89 fit on one line under rustfmt width 100; the other 33 wrap to 4 lines. Same const, same order, same type.",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/src/app/state.rs",
+          "line": 952
+        }
+      ],
+      "id": "F001",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "get_command_suggestions is a 280-line match building Vec<String> from repeated .to_string() literals",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-app-core/src/app/slash.rs",
+      "line": 962,
+      "end_line": 1240,
+      "fingerprint": "dup:slash.rs:get_command_suggestions",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 985,
+          "quote": "            \"memory\" => {\n                // Mirrors the subcommands the `/memory` arm actually handles.\n                vec![\"show\".to_string(), \"clear\".to_string(), \"help\".to_string()]\n            }",
+          "note": "typical arm"
+        },
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 1281,
+          "quote": "let suggestions = self.get_command_suggestions(cmd.trigger);",
+          "note": "callers (tests/test_slash_advertised_forms.rs also) only need Vec<String>"
+        }
+      ],
+      "scenario": "Behavior identical; rustfmt keeps most arms to one line.",
+      "fix": "[~-170 lines] Make the match return `&'static [&'static str]` (`\"memory\" => &[\"show\", \"clear\", \"help\"],`) and convert once at the end (`.iter().map(|s| (*s).to_string()).collect()`). Keep the four computed arms (tools, research, connectors) as they are by returning an owned Vec from a small enum or handling them before the table. Order of each list must be preserved. Public signature unchanged.",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 962
+        }
+      ],
+      "id": "F002",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "spec.rs: update/plan/tasks/feedback/jtbd/impl repeat the invalid-id block and the 'spec not found + list available specs' block",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+      "line": 1635,
+      "end_line": 2240,
+      "fingerprint": "dup:spec.rs:spec_id_and_read_spec",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+          "line": 1676,
+          "quote": "                        let avail_str = if available.is_empty() {\n                            \"  (none found)\".to_string()\n                        } else {\n                            available.join(\"\\n\")\n                        };",
+          "note": "copy 1 of 5 (update); same in plan 1852, tasks 1998, feedback 2178, impl 1316"
+        },
+        {
+          "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+          "line": 1647,
+          "quote": "                    \"From: /spec update\\n\\n**Error:** Invalid spec ID \\",
+          "note": "same SpecId::new + invalid-id message in update 1642, plan 1811, tasks 1960, feedback 2136, jtbd 487; only the command name differs"
+        },
+        {
+          "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+          "line": 1733,
+          "quote": "        tokio::spawn(async move {\n            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {",
+          "note": "spawn-and-report tail repeated at 455, 607, 1734, 1789, 1932 with different log text"
+        }
+      ],
+      "scenario": "Lines saved mostly from removing ~25-line closures x5 and ~13-line invalid-id blocks x5.",
+      "fix": "[~-170 lines] Add (1) `fn spec_id_or_report(&mut self, cmd: &str, spec_id: &str) -> Option<SpecId>` (message text takes `cmd`, identical wording for update/plan/tasks/feedback/jtbd; tasks wraps differently but the string is the same after line-continuation), (2) `async fn read_spec_or_list(mgr, id, spec_id, reject_archived: bool) -> Result<Spec, String>` for the 'Spec `x` not found / Available specs' text (feedback must pass reject_archived=false; impl returns different wrapper text so keep its prefix by mapping the error), (3) optionally `fn spawn_spec_turn(&mut self, sid, prompt, agent, label)` for the 3 identical processor.spawn tails. Diffed the four copies: only the returned tuple and archived guard differ (feedback has no archived guard). Edge case: the archived error text says 'cannot be updated' in plan/tasks too; keep it verbatim.",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+          "line": 1635
+        }
+      ],
+      "id": "F003",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "execute_slash_command_inner: 30 arms of 'if self.slash_x(args).is_break() { return; }'",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-app-core/src/app/slash.rs",
+      "line": 3638,
+      "end_line": 4005,
+      "fingerprint": "dup:slash.rs:execute_slash_command_inner",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 3684,
+          "quote": "            \"agent\" => {\n                if self.slash_agent(args).is_break() {\n                    return;\n                }\n            }",
+          "note": "5 lines per arm; same shape for config, init, cancel, bench, cost, llmstats, history, model, thinking, reload, project, autofix, session, resume, system, skills, mcp, team, bash, dirs, undo, redo, name, swarm, autopilot, spec, github, doctor, websearch"
+        }
+      ],
+      "scenario": "Behavior identical; early return preserved because the macro expands inline.",
+      "fix": "[~-105 lines] Add a file-local `macro_rules! brk { ($e:expr) => { if $e.is_break() { return; } }; }` and write `\"agent\" => brk!(self.slash_agent(args)),`. `.await` inside the expr works unchanged. 29 arms go from 5 lines to 1.",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 3638
+        }
+      ],
+      "id": "F004",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "slash_codeindex: 4 graph-guard arms and 8 'index not active' messages repeated",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-app-core/src/app/slash.rs",
+      "line": 8337,
+      "end_line": 8620,
+      "fingerprint": "dup:slash.rs:slash_codeindex",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 8485,
+          "quote": "                    // FR-015: empty-graph guard.\n                    if idx.graph_edge_count().unwrap_or(0) == 0 {",
+          "note": "godnodes, explain, path, communities each repeat the 16-line none/empty/ok ladder"
+        },
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 8498,
+          "quote": "\"[warn] Code index is not active. Enable it first with `/codeindex on`.\",",
+          "note": "6 copies use the [warn] text; 2 at 8442/8463 and 8880 use \\u{26a0}\\u{fe0f}, so they differ and need a parameter or stay inline"
+        }
+      ],
+      "scenario": "Diffed the four arms: only the label and the called method differ.",
+      "fix": "[~-75 lines] Add `fn codeindex_graph_ready(&mut self, label: &str) -> Option<Arc<CodeIndex>>` that emits the 'not active' or 'empty graph' message plus status `codeindex: {label} (empty graph)` and returns the index only when edges exist. The four arms collapse to `if let Some(idx) = self.codeindex_graph_ready(\"godnodes\") { self.codeindex_godnodes(&idx, n); }`. Keep the emoji variant for the graph build/lang arms.",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/src/app/slash.rs",
+          "line": 8337
+        }
+      ],
+      "id": "F005",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "70 hand-written 14-field Symbol literals across all tree-sitter parsers",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+      "line": 102,
+      "fingerprint": "duplication:crates/codemason-codeindex/src/parser/ctx.rs:push_symbol",
+      "evidence": [
+        {
+          "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+          "line": 114,
+          "quote": "start_line: node.start_position().row as u32 + 1,",
+          "note": "Same 4 position lines in every push; 70 `ctx.symbols.push(Symbol {` sites across 12 parsers (rust 11, c_cpp 9, typescript 9, java 8, gradle 7, cmake 6, gradle_kts 6, go 5, ...)"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/parser/rust.rs",
+          "line": 327,
+          "quote": "ctx.symbols.push(Symbol {",
+          "note": "Only variance: the node the position is read from (node/child/field), doc_comment (None vs value), body_hash (Some(hash) x50 vs None x20), visibility, signature. file_id is always 0, id always ctx.alloc_id()."
+        }
+      ],
+      "scenario": "Each push is ~16-17 lines of which ~9 are constant (id, file_id: 0, the four position fields, name.clone()).",
+      "fix": "[~-650 lines] Add `Ctx::push_symbol(&mut self, node: Node, parent_id: Option<i64>, spec: SymbolSpec) -> i64` in parser/ctx.rs (SymbolSpec = name, qualified_name, kind, visibility, signature, doc_comment, body_hash; struct avoids clippy too_many_arguments). It allocs the id, fills file_id 0 and the four position fields from `node`, pushes and returns the id. Each call site drops to ~8 lines. Mechanical; tests in parser tests/ cover symbol output. Risk low-med (70 sites, but a typo changes a position field, so run codeindex tests).",
+      "label": "Consider",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+          "line": 102
+        }
+      ],
+      "id": "F006",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Near-identical class/interface/enum extractors per parser",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+      "line": 140,
+      "fingerprint": "duplication:crates/codemason-codeindex/src/parser/gradle.rs:extract_interface",
+      "evidence": [
+        {
+          "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+          "line": 140,
+          "quote": "fn extract_interface(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[String]) {",
+          "note": "diff of extract_class vs extract_interface (gradle.rs 102-138 vs 140-176): only the fn name, the sig (build_class_sig vs format!(\"interface {name}\")) and SymbolKind differ"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+          "line": 178,
+          "quote": "fn extract_enum(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[String]) {",
+          "note": "same body again, kind Enum, sig format!(\"enum {name}\")"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/parser/java.rs",
+          "line": 131,
+          "quote": "fn extract_interface(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[String]) {",
+          "note": "java.rs 85/131/171 and typescript.rs 202/246/288 have the same trio (typescript adds an `exported` flag); gradle_kts has class/object/companion"
+        }
+      ],
+      "scenario": "Three (or four) copies of: name-empty guard, qname, hash, push symbol, recurse children with extended scope.",
+      "fix": "[~-130 lines, additional to the push_symbol finding] Collapse each trio into one `extract_container(ctx, node, parent, scope, kind, sig)` and keep the per-kind arms in walk() as one-line calls. Confirm each copy against its siblings first (java/typescript differ on signature building and the typescript `exported` flag, which must be threaded through). Do it after push_symbol so the saving is not double counted. Risk low-med.",
+      "label": "Consider",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+          "line": 140
+        }
+      ],
+      "id": "F007",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Per-parser one-line wrappers over parser/util.rs helpers",
+      "domain": "simplify",
+      "category": "needless-layer",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-codeindex/src/parser/go.rs",
+      "line": 378,
+      "fingerprint": "needless-layer:crates/codemason-codeindex/src/parser:util-wrappers",
+      "evidence": [
+        {
+          "file": "crates/codemason-codeindex/src/parser/go.rs",
+          "line": 394,
+          "quote": "fn hash_node(ctx: &Ctx, node: Node) -> String {\n    super::util::node_hash(ctx.source, node)\n}",
+          "note": "hash_node wrapper in 12 files (c_cpp, cmake, go, gradle, gradle_kts, hcl, java, maven, openscad, python, rust, typescript)"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/parser/go.rs",
+          "line": 390,
+          "quote": "fn ext_scope(scope: &[String], name: &str) -> Vec<String> {\n    super::util::extend_scope(scope, name)\n}",
+          "note": "ext_scope/extend_scope wrapper in 10 files; byte-identical bodies"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/parser/go.rs",
+          "line": 378,
+          "quote": "fn field_text(ctx: &Ctx, node: Node, field: &str) -> Option<String> {\n    super::util::field_text(ctx.source, node, field)\n}",
+          "note": "field_text in 6 files; first_child_by_kind in gradle_kts/hcl; find_child in cmake. build_qname wrappers differ only by separator and can stay."
+        }
+      ],
+      "scenario": "util.rs was created to dedupe these helpers (ANTIPAT M3.4) but each parser re-wraps it, ~35 wrappers at 5-8 lines including docs/#[inline].",
+      "fix": "[~-150 lines] Add `Ctx::hash(node)` and `Ctx::field(node, name)` methods in ctx.rs (Ctx already has `text`), import `util::extend_scope` / `first_child_by_kind` / `find_child` directly, and sed the call sites. Keep the per-language build_qname (separator differs). Call-site line counts stay roughly constant. Risk low.",
+      "label": "Consider",
+      "fix_class": "auto",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-codeindex/src/parser/go.rs",
+          "line": 378
+        }
+      ],
+      "id": "F008",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "store.rs repeats the same row-to-struct closures and row-collect loops",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-codeindex/src/store.rs",
+      "line": 1215,
+      "fingerprint": "duplication:crates/codemason-codeindex/src/store.rs:row-mappers",
+      "evidence": [
+        {
+          "file": "crates/codemason-codeindex/src/store.rs",
+          "line": 1232,
+          "quote": "file_path: row.get(5)?,",
+          "note": "SymbolRef closure copied verbatim in find_references_limited, query_all_refs, get_file_refs (and find_references); identical SELECT column list too"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/store.rs",
+          "line": 1060,
+          "quote": "source_module: read_source_module(row, owning_file)?,",
+          "note": "ImportEntry closure copied in get_file_imports, list_all_imports, query_imports"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/store.rs",
+          "line": 917,
+          "quote": "Ok(RawSymbolRow {",
+          "note": "RawSymbolRow mapper at 403, 917, 965; RawFileRow mapper at 354, 432, 458, 507"
+        },
+        {
+          "file": "crates/codemason-codeindex/src/store.rs",
+          "line": 1598,
+          "quote": "for r in rows {",
+          "note": "17 `let mut out = Vec::new(); for r in rows { out.push(r?) }` loops, each 4 lines replaceable by `.collect::<rusqlite::Result<Vec<_>>>()?`"
+        }
+      ],
+      "scenario": "Edge tuples are also mapped twice (query_edges_for_symbol, query_all_edges) and the *_typed variants re-map the tuples into GraphEdge twice.",
+      "fix": "[~-170 lines] Extract `fn symbol_ref_from_row`, `import_from_row`, `raw_symbol_row`, `raw_file_row`, `edge_from_row` (+ `GraphEdge::try_from` for the typed pair) as private fns passed to query_map, and replace the manual push loops with collect(). Pure refactor, covered by store tests. Also dead-looking (only test callers): query_imports, query_community_members, get_dependents, get_file_deps (~60 more lines if their tests are deleted too; not proven unused, so left out). Risk low.",
+      "label": "Consider",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-codeindex/src/store.rs",
+          "line": 1215
+        }
+      ],
+      "id": "F009",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Column-existence probe copy-pasted 17 times in storage migrations",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-storage/src/storage.rs",
+      "line": 1028,
+      "fingerprint": "duplication:crates/codemason-storage/src/storage.rs:pragma-table-info-probe",
+      "evidence": [
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 1097,
+          "quote": ".prepare_cached(\"SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='pinned'\")?",
+          "note": "followed by .query_row([], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0; same 6-8 line shape at 1034, 1077, 1112, 1128, 1140, 1177, 1205, 1219, 1234, 1284, 1303, 1359, 1582, 1601, 1651, 1746"
+        },
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 1359,
+          "quote": "\"SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name='project_id'\",",
+          "note": "same probe, different table/column"
+        }
+      ],
+      "scenario": "Each probe is 6-9 lines for a boolean; the ALTER TABLE ... ADD COLUMN guard is likewise repeated.",
+      "fix": "[~-90 lines] Add `fn column_exists(conn: &Connection, table: &str, col: &str) -> bool` and `fn add_column_if_missing(conn, table, col, decl) -> Result<bool>`. Keep the existing `unwrap_or(0)` semantics (probe error == missing) so behavior is unchanged; the sessions.format_version site must still set the has_format_version atomic. Verify each of the 17 sites for variant error handling (1746 is a read-path cache, 1034/1177 loop over a table/col list) before replacing. Risk low (migrations run on every open and are covered by migration tests).",
+      "label": "Consider",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 1028
+        }
+      ],
+      "id": "F010",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "SessionRow mapped inline four times although session_row_v5 exists",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-storage/src/storage.rs",
+      "line": 2165,
+      "fingerprint": "duplication:crates/codemason-storage/src/storage.rs:session-row-mapper",
+      "evidence": [
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 2413,
+          "quote": "format_version: row.get(6)?,",
+          "note": "list_archived_sessions maps by hand but has the exact v5 column order, so session_row_v5 (line 8853) is a drop-in (-14 lines)"
+        },
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 2183,
+          "quote": "format_version: if has_format_version { row.get(6)? } else { 1 },",
+          "note": "get_session and list_sessions share a byte-identical 28-line closure handling the legacy column layout; the only difference is query_row vs query_map"
+        },
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 8022,
+          "quote": "progress_json: row.get(7)?,",
+          "note": "BackgroundTaskRow mapper duplicated in get_background_task and list_background_tasks (-14)"
+        }
+      ],
+      "scenario": "Edge case: the legacy branch (no format_version column) shifts indexes 6..9 by one; the shared helper must take the has_format_version flag so that branch is preserved.",
+      "fix": "[~-70 lines] Add `fn session_row_with(has_format_version: bool) -> impl Fn(&Row) -> rusqlite::Result<SessionRow>` used by get_session/list_sessions, use session_row_v5 in list_archived_sessions, and add `background_task_from_row`. Risk low.",
+      "label": "Consider",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 2165
+        }
+      ],
+      "id": "F011",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "delete_memories_by_filter and delete_memories_by_filter_in_scope duplicate the filter builder",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-storage/src/storage.rs",
+      "line": 7438,
+      "fingerprint": "duplication:crates/codemason-storage/src/storage.rs:delete_memories_by_filter",
+      "evidence": [
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 7288,
+          "quote": "pub fn delete_memories_by_filter(",
+          "note": "builds cutoff + conditions for updated_at/confidence/category/tags (about 60 lines)"
+        },
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 7438,
+          "quote": "pub fn delete_memories_by_filter_in_scope(",
+          "note": "identical empty-criteria bail, cutoff computation and condition list; only differs by prepending the scope clause and starting param_idx after it"
+        }
+      ],
+      "scenario": "Differences to preserve: unscoped version takes the connection lock before computing the cutoff, scoped computes the cutoff first (no observable effect); both bail with the same message when no criterion is given.",
+      "fix": "[~-50 lines] Have the unscoped fn call a shared `delete_memories_matching(scope: Option<&MemoryScope>, ...)`; scoped passes Some(scope). Same SQL and param order, so behavior is unchanged. Risk low.",
+      "label": "Consider",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-storage/src/storage.rs",
+          "line": 7438
+        }
+      ],
+      "id": "F012",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Interleaved blank lines inside stream! macro bodies (rustfmt does not touch macro bodies)",
+      "domain": "simplify",
+      "category": "dead-code",
+      "severity": "info",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-llm/src/providers/copilot.rs",
+      "line": 434,
+      "end_line": 540,
+      "fingerprint": "formatting:copilot.rs:chat_stream_blank_lines",
+      "evidence": [
+        {
+          "file": "crates/codemason-llm/src/providers/copilot.rs",
+          "line": 436,
+          "quote": "// SEC-codemason-llm-004 (SECTASKS T-028): fail the stream when a\n\n                // peer dribbles bytes without ever emitting a newline instead",
+          "note": "Every second line is blank; the same block in ollama.rs/bedrock.rs is compact"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/huggingface.rs",
+          "line": 530,
+          "quote": "(same double-spaced append_chunk_guarded block, 15 lines + 7-line tool_call key block at 619)"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+          "line": 510,
+          "quote": "(15 blank lines in the append_chunk_guarded block)"
+        }
+      ],
+      "fix": "[~-90 lines] Delete the blank lines between consecutive statements in these runs: copilot.rs (22), huggingface.rs (22), anthropic.rs (15, ~453), ollama_cloud.rs (15, ~510), openai_responses.rs (15, ~425). Zero behavior change; the compact form already exists in ollama.rs:413 and bedrock.rs:593. Detected by a line/blank/line/blank scan; spot-checked copilot, anthropic, ollama_cloud with cat -A.",
+      "fix_class": "manual",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-llm/src/providers/copilot.rs",
+          "line": 434
+        }
+      ],
+      "id": "F013",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "SessionProcessor struct literal copy-pasted in 58 test sites",
+      "domain": "simplify",
+      "category": "duplicate-fixture",
+      "severity": "info",
+      "confidence": 75,
+      "status": "confirmed",
+      "file": "crates/codemason-agent/tests/test_loop_error_stop.rs",
+      "line": 216,
+      "fingerprint": "duplicate-fixture:crates/codemason-agent/tests/test_loop_error_stop.rs:duplicate-fixture",
+      "evidence": [
+        {
+          "file": "crates/codemason-agent/tests/test_loop_error_stop.rs",
+          "line": 216,
+          "quote": "let processor = SessionProcessor {"
+        },
+        {
+          "file": "crates/codemason-agent/tests/test_tool_repeat_guard.rs",
+          "line": 204,
+          "quote": "let processor = SessionProcessor {"
+        },
+        {
+          "file": "crates/codemason-agent/tests/test_loop_checkpoints.rs",
+          "line": 216,
+          "quote": "let processor = Arc::new(SessionProcessor {"
+        }
+      ],
+      "scenario": "58 literal sites (2740 lines) across 49 agent test files, 20 more in other crates. Every field line except provider_registry/permission_checker/config/auto_approve is identical, so adding a SessionProcessor field means editing 78 places.",
+      "fix": "[~-2600 lines] Add crates/codemason-agent/tests/support/processor_fixture.rs with build_processor(storage, session_manager, provider_registry, tool_registry, permission_checker, event_bus, config, auto_approve) -> SessionProcessor holding the ~42 field literal once. Copies differ only in: provider registry, permission rules (vec![] vs Allow file:write), config JSON ({} / loop.max_steps 25 / +checkpoint_timeout_secs 100 / Config::default), auto_approve bool, Arc-wrapped result, and a few use stream_config override or a custom tool registry (test_tool_task_abort, test_system_prompt_cache). Pass those as args; keep the rare overrides by mutating the returned struct (fields are pub). Same 44-line literal also in 20 sites in app-core/gui/server tests and src/main.rs; a #[doc(hidden)] SessionProcessor::for_test in codemason-agent would serve them too (est. another -700) but touches src.",
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-agent/tests/test_loop_error_stop.rs",
+          "line": 216
+        }
+      ],
+      "id": "F014",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Three source files are compiled by no crate",
+      "domain": "simplify",
+      "category": "dead-code",
+      "severity": "info",
+      "confidence": 75,
+      "status": "unclear",
+      "file": "crates/codemason-research/src/chapter.rs",
+      "line": 1,
+      "fingerprint": "dead-code:crates/codemason-research/src/chapter.rs:orphan",
+      "evidence": [
+        {
+          "file": "crates/codemason-research/src/chapter.rs",
+          "quote": "//! Dissertation chapter partitioning (FR-013, T-016)."
+        },
+        {
+          "file": "crates/codemason-agent/src/yolo.rs",
+          "quote": "//! YOLO mode - bypass all command validation and tool restrictions."
+        },
+        {
+          "file": "specs/hyperresearch/PLAN.md",
+          "quote": "| T-016 | Implement dissertation chapter partitioning with `--chapter-count` | FR-013 | L | Medium | completed | T-005 |"
+        }
+      ],
+      "scenario": "No `mod chapter;` or `mod yolo;` exists in any crate root, so chapter.rs (173), tests/inline/chapter_tests.rs (50) and yolo.rs (31) never compile. The spec marks FR-013 completed.",
+      "fix": "[~-254 lines] Delete the three files, or wire chapter.rs in if FR-013 is meant to ship. Author decision.",
+      "fix_class": "manual",
+      "pre_existing": true,
+      "sources": [
+        "orphan-scan"
+      ],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-research/src/chapter.rs",
+          "line": 1
+        }
+      ],
+      "id": "F015",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "input.rs provider-setup handlers rebuild ProviderSetupStep::EnterKey/SetupRouter field-by-field 17 times",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-app-core/src/input.rs",
+      "line": 1947,
+      "end_line": 3330,
+      "fingerprint": "dup:input.rs:on_enter_key",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/src/input.rs",
+          "line": 1960,
+          "quote": "                app.provider_setup = Some(ProviderSetupStep::EnterKey {\n                    provider_id,\n                    provider_name,\n                    key_field,\n                    endpoint_field,\n                    active_field,\n                    error: Some(\"API key cannot be empty.\".to_string()),\n                });",
+          "note": "9 EnterKey sites in on_enter_key; 8 SetupRouter sites in handle_router_setup_key (3268, 3322, 3355 identical prefix)"
+        }
+      ],
+      "scenario": "Estimate is conservative; only the error text differs between the repeated blocks.",
+      "fix": "[~-60 lines] Hold the fields in one local struct (or add `fn with_error(self, msg) -> ProviderSetupStep` / `fn redisplay(...)` helpers) so each early-exit is one call. Needs a careful pass because fields are moved into the step; medium risk of borrow churn.",
+      "fix_class": "manual",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/src/input.rs",
+          "line": 1947
+        }
+      ],
+      "id": "F016",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Dead pub fns with no callers",
+      "domain": "simplify",
+      "category": "dead-code",
+      "severity": "low",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-app-core/src/app/session_ops.rs",
+      "line": 3457,
+      "end_line": 3461,
+      "fingerprint": "dead:app-core:unused-pub-fns",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/src/app/session_ops.rs",
+          "line": 3457,
+          "quote": "    pub fn connector_url_prompt_backspace(&mut self) {",
+          "note": "single occurrence of the identifier in the whole repo (git grep token count)"
+        },
+        {
+          "file": "crates/codemason-app-core/src/message_lines.rs",
+          "line": 64,
+          "quote": "pub fn tool_call_status_labels(msg: &Message) -> Vec<String> {",
+          "note": "single occurrence in repo"
+        }
+      ],
+      "scenario": "Below the 40-line threshold; listed for completeness.",
+      "fix": "[~-25 lines] Remove connector_url_prompt_backspace, tool_call_status_labels (and note_subagent_completed_for_tests if no test file uses it). Token-count verified only; confirm with a build.",
+      "fix_class": "manual",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/src/app/session_ops.rs",
+          "line": 3457
+        }
+      ],
+      "id": "F017",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Static model catalogs repeat a 20-line ModelInfo literal per model",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-llm/src/providers/bedrock.rs",
+      "line": 246,
+      "end_line": 430,
+      "fingerprint": "duplication:bedrock.rs:bedrock_default_models",
+      "evidence": [
+        {
+          "file": "crates/codemason-llm/src/providers/bedrock.rs",
+          "line": 250,
+          "quote": "request_multiplier: None,\n            thinking_config: None,",
+          "note": "Same two None fields and cost/capabilities scaffolding in every literal"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/xai.rs",
+          "line": 52,
+          "quote": "pub fn xai_default_models(provider_id: &str) -> Vec<ModelInfo> {",
+          "note": "6 more identical-shape literals"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/huggingface.rs",
+          "line": 147,
+          "quote": "pub fn huggingface_default_models() -> Vec<ModelInfo> {",
+          "note": "6 literals; also gemini.rs (7), openai_responses.rs (5), openai.rs (3)"
+        }
+      ],
+      "fix": "[~-400 lines] Add one const-friendly constructor/builder in providers/mod.rs (e.g. ModelInfo::catalog(id, provider, name).cost(i,o).window(ctx,max_out).caps(reasoning,vision,tool_use,levels)) that fills streaming:true, request_multiplier:None, thinking_config:None. Rewrite ~30 static literals in bedrock, gemini, xai, huggingface, openai_responses, openai to 4-5 lines each. Pure data move; existing default-model tests (tests/inline/xai.rs, huggingface.rs, bedrock_tests.rs, gemini_tests.rs) guard the values. Avoid a 10-positional-arg fn (clippy too_many_arguments). Keep each fn docblock. Not verified field-by-field: check that every literal has streaming:true before defaulting it.",
+      "fix_class": "manual",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-llm/src/providers/bedrock.rs",
+          "line": 246
+        }
+      ],
+      "id": "F018",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Research CLI create/continue/update repeat session construction and the clarification-retry block",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "src/cli.rs",
+      "line": 1330,
+      "end_line": 1580,
+      "fingerprint": "duplication:src/cli.rs:handle_research_command_with_model",
+      "evidence": [
+        {
+          "file": "src/cli.rs",
+          "line": 1371,
+          "quote": "Err(codemason_research::ResearchError::NeedsClarification { question }) => {",
+          "note": "Identical ~50-line retry (prompt, trim, empty check, rebuild config, rerun, report) in Create (1371), Continue (~1470) and Update (~1550)"
+        },
+        {
+          "file": "src/cli.rs",
+          "line": 1330,
+          "quote": "let session = codemason_agent::research_adapter::build_research_session(",
+          "note": "Same 18-line build_research_session call x3; only active_model.clone() vs move and resume=true differ"
+        }
+      ],
+      "fix": "[~-140 lines] Extract a local async helper run_with_clarification(session, req, name, title, config, verb, json_events, cancel) that runs, prints the success line, and on NeedsClarification re-prompts and reruns with build_session_config(&req). Extract build_cli_session(...) for the 3 session constructions. Create keeps its PDF/YouTube suffix via a closure or Option<fn>; Continue keeps config.resume=true on the first run only (retry rebuilds config from req without resume today - preserve that). Risk: this worktree is research-list-update-confirm, so Update flow may be mid-change; sequence after that lands. CliObserver is a fn-local struct so the helper must live in the same fn or the struct must be hoisted.",
+      "fix_class": "manual",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "src/cli.rs",
+          "line": 1330
+        }
+      ],
+      "id": "F019",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "OpenAI-style SSE loop hand-rolled in Copilot and HuggingFace instead of using sse::parse_openai_sse_stream",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "low",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-llm/src/providers/copilot.rs",
+      "line": 339,
+      "end_line": 600,
+      "fingerprint": "duplication:copilot.rs:chat",
+      "evidence": [
+        {
+          "file": "crates/codemason-llm/src/providers/sse.rs",
+          "line": 96,
+          "quote": "pub(crate) fn parse_openai_sse_stream(",
+          "note": "Shared parser used by openai.rs and openrouter.rs only"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/copilot.rs",
+          "line": 406,
+          "quote": "let mut acc = ToolCallAccumulator::new(OPENAI_CHAT, \"copilot\");"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/huggingface.rs",
+          "line": 430,
+          "quote": "let mut acc = ToolCallAccumulator::new(OPENAI_CHAT, \"huggingface\");"
+        }
+      ],
+      "fix": "[~-200 lines, NOT behavior-neutral as-is] Copilot (~160 lines of loop) and HuggingFace (~170) differ from sse.rs: Copilot keys tool deltas with StreamKey::from_frame(index,id) (id fallback) where sse.rs skips index-less frames; Copilot/HF do not emit the 'stream ended without events' error nor the decode-error hint; HF renames tools via strip_tool_prefix. A merge needs 3 new OpenAiSseSpec switches (id-fallback keying, silent-empty-stream, tool-name map). Doing it would change nothing only if all three switches are faithfully added; otherwise Copilot/HF get new Error events. Treat as medium risk; diff confirmed the remaining loop body is line-identical.",
+      "fix_class": "manual",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-llm/src/providers/copilot.rs",
+          "line": 339
+        }
+      ],
+      "id": "F020",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "BedrockAnthropicClient copies the Anthropic Messages SSE loop that anthropic::messages_event_stream already exposes",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "info",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-llm/src/providers/bedrock.rs",
+      "line": 502,
+      "end_line": 793,
+      "fingerprint": "duplication:bedrock.rs:BedrockAnthropicClient",
+      "evidence": [
+        {
+          "file": "crates/codemason-llm/src/providers/anthropic.rs",
+          "line": 410,
+          "quote": "pub(crate) fn messages_event_stream(",
+          "note": "Already shared with azure_resource.rs via MessagesStreamLabels"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/bedrock.rs",
+          "line": 545,
+          "quote": "let mut acc = ToolCallAccumulator::new(ANTHROPIC_MESSAGES, \"bedrock\");"
+        }
+      ],
+      "fix": "[~-130 lines, NOT behavior-neutral] Diff vs anthropic.rs shows real differences: Bedrock skips (continue) a frame with a missing block index while Anthropic uses unwrap_or(0); Bedrock keys starts with StreamKey::from_frame (id fallback); Bedrock handles a top-level 'error' key and does not emit the rate-limit event or the mid-stream 'error' arm that returns. Safe only if MessagesStreamLabels grows switches for those; otherwise skip. Listed so the owner knows the 51 shared 6-line windows are drift, not accidental copies.",
+      "fix_class": "manual",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-llm/src/providers/bedrock.rs",
+          "line": 502
+        }
+      ],
+      "id": "F021",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Ollama and Ollama Cloud duplicate the /api/tags response types and discovery fn",
+      "domain": "simplify",
+      "category": "duplication",
+      "severity": "info",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+      "line": 58,
+      "end_line": 232,
+      "fingerprint": "duplication:ollama_cloud.rs:discover_models",
+      "evidence": [
+        {
+          "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+          "line": 58,
+          "quote": "async fn discover_models(&self, _api_key: &str) -> Result<Vec<OllamaModelEntry>> {"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/ollama.rs",
+          "line": 106,
+          "quote": "async fn discover_models(&self) -> Result<Vec<OllamaModelEntry>> {",
+          "note": "Differ only in timeout (5s vs 10s) and message strings; OllamaTagsResponse/OllamaModelDetails structs are copies (cloud adds `model: Option<String>` to the entry)"
+        }
+      ],
+      "fix": "[~-35 lines] Move OllamaTagsResponse/OllamaModelDetails and a fetch_tags(base_url, timeout, label) fn into the existing ollama_shared.rs (T-307 already centralised estimate_context_window there). Keep OllamaModelEntry per provider (cloud has the extra field) or add the field with serde default to both. format_model_name differs between the two and must stay separate. Below the ~40-line bar once helper lines are counted; low value.",
+      "fix_class": "manual",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+          "line": 58
+        }
+      ],
+      "id": "F022",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Scripted mock LlmClient/Provider/ScriptedReply duplicated in 25 agent test files",
+      "domain": "simplify",
+      "category": "duplicate-mock",
+      "severity": "info",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-agent/tests/test_loop_checkpoints.rs",
+      "line": 46,
+      "fingerprint": "duplicate-mock:crates/codemason-agent/tests/test_loop_checkpoints.rs:duplicate-mock",
+      "evidence": [
+        {
+          "file": "crates/codemason-agent/tests/test_tool_repeat_guard.rs",
+          "line": 37,
+          "quote": "enum ScriptedReply {"
+        },
+        {
+          "file": "crates/codemason-agent/tests/test_tool_repeat_guard.rs",
+          "line": 46,
+          "quote": "struct ScriptedProvider {"
+        },
+        {
+          "file": "crates/codemason-agent/tests/test_loop_checkpoints.rs",
+          "line": 60,
+          "quote": "struct ScriptedClient {"
+        }
+      ],
+      "scenario": "Each file re-implements chat() replaying replies and Provider::default_models (a 25-line ModelInfo literal); support/ only has project_fixture.rs and tool_context.rs.",
+      "fix": "[~-1800 lines] Create tests/support/scripted_llm.rs with one ScriptedProvider/ScriptedClient (id 'ollama', model qwen3:latest, call_count, captured requests) and a union ScriptedReply { TextOnly, ToolCall{name,args}, Events(Vec<StreamEvent>), Error, SlowChat... }. ~14 files (verification_gate, tool_repeat_guard, loop_checkpoints, loop_capture, loop_interrupt, loop_restrictions, interim_tool_call_persist, approval_blocks_result, task_suspend_resume, loop_stop_guard, loop_steps_extra, tool_alias_resolution, parallel_gate, unified_dispatch) have the same ~110-155 line block and differ only by variant naming (ToolCall vs ToolCallNamed, Text vs TextOnly) - rename at call sites or add thin constructor fns. Files with extra variants (loop_steps_harness: 7, processor_more_paths: Stall, subagent_interactive_block: AskUserCall, loop_error_stop: ProviderError/SlowChat) keep an Events escape hatch or stay local. Total scripted block ~3500 lines in 25 files; realistic reduction ~1800 net.",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-agent/tests/test_loop_checkpoints.rs",
+          "line": 46
+        }
+      ],
+      "id": "F023",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Research session/web_gatherer tests re-declare tiny fetch/search mocks inside each test",
+      "domain": "simplify",
+      "category": "duplicate-fixture",
+      "severity": "info",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-research/tests/inline/session_tests.rs",
+      "line": 554,
+      "fingerprint": "duplicate-fixture:crates/codemason-research/tests/inline/session_tests.rs:duplicate-fixture",
+      "evidence": [
+        {
+          "file": "crates/codemason-research/tests/inline/session_tests.rs",
+          "line": 554,
+          "quote": "struct NoSearch;"
+        },
+        {
+          "file": "crates/codemason-research/tests/inline/session_tests.rs",
+          "line": 588,
+          "quote": "async fn fetch_with_limit("
+        },
+        {
+          "file": "crates/codemason-research/tests/inline/web_gatherer_tests.rs",
+          "line": 577,
+          "quote": "struct SlowFetch;"
+        }
+      ],
+      "scenario": "~32 duplicated 10-line fetch_with_limit bodies and ~20 near-identical NoSearch/OkFetch/PageFetch impls in two files (805 + 708 exact-dup 8-line windows).",
+      "fix": "[~-650 lines] 16 identical fetch_with_limit bodies in session_tests.rs (14 in web_gatherer_tests.rs, 'let mut page = self.fetch(url).await?; if page.body.len() > max_bytes {...truncate_body_to_bytes...}'), plus 26/15 local unit structs (NoSearch x7, OkFetch x9, NoFetch x3, PanicSearch/PanicFetch x3). Add file-level helpers: NoSearch, NoFetch, StaticFetch{title,body,url_echo} whose fetch_with_limit calls one shared truncate fn, and fn page(title, body) -> WebFetchedPage to drop the 6 None fields. Differences to parametrize: page title/body, whether url is echoed, error/slow/panic behavior (those stay local). No test body changes.",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-research/tests/inline/session_tests.rs",
+          "line": 554
+        }
+      ],
+      "id": "F024",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "make_ctx ToolContext builder repeated in 30 tool crate test files",
+      "domain": "simplify",
+      "category": "duplicate-helper",
+      "severity": "info",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-tools-core/tests/test_calculator.rs",
+      "line": 20,
+      "fingerprint": "duplicate-helper:crates/codemason-tools-core/tests/test_calculator.rs:duplicate-helper",
+      "evidence": [
+        {
+          "file": "crates/codemason-tools-core/tests/test_calculator.rs",
+          "line": 20,
+          "quote": "fn make_ctx() -> ToolContext {"
+        },
+        {
+          "file": "crates/codemason-tools-core/tests/test_bash_reset_tool.rs",
+          "line": 18,
+          "quote": "fn make_ctx(session_id: &str) -> ToolContext {"
+        },
+        {
+          "file": "crates/codemason-tools-core/tests/test_read_output_cap.rs",
+          "line": 16,
+          "quote": "fn make_ctx(dir: &std::path::Path) -> ToolContext {"
+        }
+      ],
+      "scenario": "ToolContext literal differs only by session_id/dir/event bus capacity.",
+      "fix": "[~-250 lines] Add crates/codemason-tools-core/tests/support/mod.rs (none exists) with make_ctx(session_id, dir) -> ToolContext (6-field literal; EventBus capacity 16 vs 1024 and dir 'target/temp' vs per-test path are the only differences). 12 files in tools-core, 5 extended, 4 vcs, 9 agent (agent already has support/tool_context.rs - reuse). Each copy 10-14 lines becomes a 1-3 line wrapper or direct call. Cross-crate needs a copy per crate or a shared dev-dep.",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-tools-core/tests/test_calculator.rs",
+          "line": 20
+        }
+      ],
+      "id": "F025",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "App builder copies in app-core tests duplicate support::make_app_with_storage",
+      "domain": "simplify",
+      "category": "duplicate-helper",
+      "severity": "info",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-app-core/tests/test_cron_add_positional.rs",
+      "line": 25,
+      "fingerprint": "duplicate-helper:crates/codemason-app-core/tests/test_cron_add_positional.rs:duplicate-helper",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/tests/test_cron_add_positional.rs",
+          "line": 25,
+          "quote": "fn make_app_with_storage(storage: Arc<Storage>) -> App {"
+        },
+        {
+          "file": "crates/codemason-app-core/tests/test_configured_provider_selection.rs",
+          "line": 31,
+          "quote": "fn make_app_with_storage(storage: Arc<Storage>) -> App {"
+        },
+        {
+          "file": "crates/codemason-app-core/tests/test_agent_switching.rs",
+          "line": 22,
+          "quote": "fn make_app(event_bus: Arc<EventBus>) -> App {"
+        }
+      ],
+      "scenario": "support/mod.rs exists but 8-10 files kept private full copies.",
+      "fix": "[~-300 lines, counted partly in the SessionProcessor group] test_cron_add_positional, test_configured_provider_selection, test_session_resume, test_agent_switching, test_active_tasks_reconcile, test_loop_dialog, test_research_clarification, test_rollback_flow, test_router_setup and inline cron_tests/tests_app_tests each rebuild the ~70-line App; support::make_app_with_storage already does the same. Only test_agent_switching (shared EventBus) and test_session_resume (returns SessionManager) need a make_app_with_bus / manager-returning variant added to support. Most of the 26 make_app copies are already 3-line wrappers over support::make_app (set show_log) and are not worth touching.",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-app-core/tests/test_cron_add_positional.rs",
+          "line": 25
+        }
+      ],
+      "id": "F026",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    },
+    {
+      "title": "Repeated spec fixture and joined-message extraction inside single test files",
+      "domain": "simplify",
+      "category": "repeated-setup",
+      "severity": "info",
+      "confidence": 50,
+      "status": "needs_validation",
+      "file": "crates/codemason-specs/tests/inline/validate.rs",
+      "line": 1,
+      "fingerprint": "repeated-setup:crates/codemason-specs/tests/inline/validate.rs:repeated-setup",
+      "evidence": [
+        {
+          "file": "crates/codemason-app-core/tests/test_slash_commands.rs",
+          "line": 1,
+          "quote": "let joined: String = app"
+        }
+      ],
+      "scenario": "Exact 8-line windows repeat 11x and 10x.",
+      "fix": "[~-130 lines] validate.rs: 11 copies of 'let id = SpecId::new(\"testspec\")...spec.spec_md = r\"---status: draft...' -> local fn spec_with(md). test_slash_commands.rs: 10+6 copies of the 7-line app.session.messages.iter().map(text_content).collect().join(\"\\n\") -> fn joined_text(&App). Pure local helpers, no assertion changes.",
+      "blockers": [
+        "Line-by-line comparison of every copy and a compiling build with the helper applied"
+      ],
+      "sources": [],
+      "domains": [
+        "simplify"
+      ],
+      "locations": [
+        {
+          "file": "crates/codemason-specs/tests/inline/validate.rs",
+          "line": 1
+        }
+      ],
+      "id": "F027",
+      "known": false,
+      "stale_location": false,
+      "out_of_scope": false,
+      "blocking": false
+    }
+  ]
+}

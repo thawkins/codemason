@@ -1,0 +1,187 @@
+[
+  {
+    "title": "SessionProcessor struct literal copy-pasted in 58 test sites",
+    "domain": "simplify",
+    "category": "duplicate-fixture",
+    "severity": "info",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/tests/test_loop_error_stop.rs",
+    "line": 216,
+    "fingerprint": "duplicate-fixture:crates/codemason-agent/tests/test_loop_error_stop.rs:duplicate-fixture",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/tests/test_loop_error_stop.rs",
+        "line": 216,
+        "quote": "let processor = SessionProcessor {"
+      },
+      {
+        "file": "crates/codemason-agent/tests/test_tool_repeat_guard.rs",
+        "line": 204,
+        "quote": "let processor = SessionProcessor {"
+      },
+      {
+        "file": "crates/codemason-agent/tests/test_loop_checkpoints.rs",
+        "line": 216,
+        "quote": "let processor = Arc::new(SessionProcessor {"
+      }
+    ],
+    "scenario": "58 literal sites (2740 lines) across 49 agent test files, 20 more in other crates. Every field line except provider_registry/permission_checker/config/auto_approve is identical, so adding a SessionProcessor field means editing 78 places.",
+    "fix": "[~-2600 lines] Add crates/codemason-agent/tests/support/processor_fixture.rs with build_processor(storage, session_manager, provider_registry, tool_registry, permission_checker, event_bus, config, auto_approve) -> SessionProcessor holding the ~42 field literal once. Copies differ only in: provider registry, permission rules (vec![] vs Allow file:write), config JSON ({} / loop.max_steps 25 / +checkpoint_timeout_secs 100 / Config::default), auto_approve bool, Arc-wrapped result, and a few use stream_config override or a custom tool registry (test_tool_task_abort, test_system_prompt_cache). Pass those as args; keep the rare overrides by mutating the returned struct (fields are pub). Same 44-line literal also in 20 sites in app-core/gui/server tests and src/main.rs; a #[doc(hidden)] SessionProcessor::for_test in codemason-agent would serve them too (est. another -700) but touches src."
+  },
+  {
+    "title": "Scripted mock LlmClient/Provider/ScriptedReply duplicated in 25 agent test files",
+    "domain": "simplify",
+    "category": "duplicate-mock",
+    "severity": "info",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-agent/tests/test_loop_checkpoints.rs",
+    "line": 46,
+    "fingerprint": "duplicate-mock:crates/codemason-agent/tests/test_loop_checkpoints.rs:duplicate-mock",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/tests/test_tool_repeat_guard.rs",
+        "line": 37,
+        "quote": "enum ScriptedReply {"
+      },
+      {
+        "file": "crates/codemason-agent/tests/test_tool_repeat_guard.rs",
+        "line": 46,
+        "quote": "struct ScriptedProvider {"
+      },
+      {
+        "file": "crates/codemason-agent/tests/test_loop_checkpoints.rs",
+        "line": 60,
+        "quote": "struct ScriptedClient {"
+      }
+    ],
+    "scenario": "Each file re-implements chat() replaying replies and Provider::default_models (a 25-line ModelInfo literal); support/ only has project_fixture.rs and tool_context.rs.",
+    "fix": "[~-1800 lines] Create tests/support/scripted_llm.rs with one ScriptedProvider/ScriptedClient (id 'ollama', model qwen3:latest, call_count, captured requests) and a union ScriptedReply { TextOnly, ToolCall{name,args}, Events(Vec<StreamEvent>), Error, SlowChat... }. ~14 files (verification_gate, tool_repeat_guard, loop_checkpoints, loop_capture, loop_interrupt, loop_restrictions, interim_tool_call_persist, approval_blocks_result, task_suspend_resume, loop_stop_guard, loop_steps_extra, tool_alias_resolution, parallel_gate, unified_dispatch) have the same ~110-155 line block and differ only by variant naming (ToolCall vs ToolCallNamed, Text vs TextOnly) - rename at call sites or add thin constructor fns. Files with extra variants (loop_steps_harness: 7, processor_more_paths: Stall, subagent_interactive_block: AskUserCall, loop_error_stop: ProviderError/SlowChat) keep an Events escape hatch or stay local. Total scripted block ~3500 lines in 25 files; realistic reduction ~1800 net.",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "Research session/web_gatherer tests re-declare tiny fetch/search mocks inside each test",
+    "domain": "simplify",
+    "category": "duplicate-fixture",
+    "severity": "info",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-research/tests/inline/session_tests.rs",
+    "line": 554,
+    "fingerprint": "duplicate-fixture:crates/codemason-research/tests/inline/session_tests.rs:duplicate-fixture",
+    "evidence": [
+      {
+        "file": "crates/codemason-research/tests/inline/session_tests.rs",
+        "line": 554,
+        "quote": "struct NoSearch;"
+      },
+      {
+        "file": "crates/codemason-research/tests/inline/session_tests.rs",
+        "line": 588,
+        "quote": "async fn fetch_with_limit("
+      },
+      {
+        "file": "crates/codemason-research/tests/inline/web_gatherer_tests.rs",
+        "line": 577,
+        "quote": "struct SlowFetch;"
+      }
+    ],
+    "scenario": "~32 duplicated 10-line fetch_with_limit bodies and ~20 near-identical NoSearch/OkFetch/PageFetch impls in two files (805 + 708 exact-dup 8-line windows).",
+    "fix": "[~-650 lines] 16 identical fetch_with_limit bodies in session_tests.rs (14 in web_gatherer_tests.rs, 'let mut page = self.fetch(url).await?; if page.body.len() > max_bytes {...truncate_body_to_bytes...}'), plus 26/15 local unit structs (NoSearch x7, OkFetch x9, NoFetch x3, PanicSearch/PanicFetch x3). Add file-level helpers: NoSearch, NoFetch, StaticFetch{title,body,url_echo} whose fetch_with_limit calls one shared truncate fn, and fn page(title, body) -> WebFetchedPage to drop the 6 None fields. Differences to parametrize: page title/body, whether url is echoed, error/slow/panic behavior (those stay local). No test body changes.",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "make_ctx ToolContext builder repeated in 30 tool crate test files",
+    "domain": "simplify",
+    "category": "duplicate-helper",
+    "severity": "info",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-tools-core/tests/test_calculator.rs",
+    "line": 20,
+    "fingerprint": "duplicate-helper:crates/codemason-tools-core/tests/test_calculator.rs:duplicate-helper",
+    "evidence": [
+      {
+        "file": "crates/codemason-tools-core/tests/test_calculator.rs",
+        "line": 20,
+        "quote": "fn make_ctx() -> ToolContext {"
+      },
+      {
+        "file": "crates/codemason-tools-core/tests/test_bash_reset_tool.rs",
+        "line": 18,
+        "quote": "fn make_ctx(session_id: &str) -> ToolContext {"
+      },
+      {
+        "file": "crates/codemason-tools-core/tests/test_read_output_cap.rs",
+        "line": 16,
+        "quote": "fn make_ctx(dir: &std::path::Path) -> ToolContext {"
+      }
+    ],
+    "scenario": "ToolContext literal differs only by session_id/dir/event bus capacity.",
+    "fix": "[~-250 lines] Add crates/codemason-tools-core/tests/support/mod.rs (none exists) with make_ctx(session_id, dir) -> ToolContext (6-field literal; EventBus capacity 16 vs 1024 and dir 'target/temp' vs per-test path are the only differences). 12 files in tools-core, 5 extended, 4 vcs, 9 agent (agent already has support/tool_context.rs - reuse). Each copy 10-14 lines becomes a 1-3 line wrapper or direct call. Cross-crate needs a copy per crate or a shared dev-dep.",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "App builder copies in app-core tests duplicate support::make_app_with_storage",
+    "domain": "simplify",
+    "category": "duplicate-helper",
+    "severity": "info",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-app-core/tests/test_cron_add_positional.rs",
+    "line": 25,
+    "fingerprint": "duplicate-helper:crates/codemason-app-core/tests/test_cron_add_positional.rs:duplicate-helper",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/tests/test_cron_add_positional.rs",
+        "line": 25,
+        "quote": "fn make_app_with_storage(storage: Arc<Storage>) -> App {"
+      },
+      {
+        "file": "crates/codemason-app-core/tests/test_configured_provider_selection.rs",
+        "line": 31,
+        "quote": "fn make_app_with_storage(storage: Arc<Storage>) -> App {"
+      },
+      {
+        "file": "crates/codemason-app-core/tests/test_agent_switching.rs",
+        "line": 22,
+        "quote": "fn make_app(event_bus: Arc<EventBus>) -> App {"
+      }
+    ],
+    "scenario": "support/mod.rs exists but 8-10 files kept private full copies.",
+    "fix": "[~-300 lines, counted partly in the SessionProcessor group] test_cron_add_positional, test_configured_provider_selection, test_session_resume, test_agent_switching, test_active_tasks_reconcile, test_loop_dialog, test_research_clarification, test_rollback_flow, test_router_setup and inline cron_tests/tests_app_tests each rebuild the ~70-line App; support::make_app_with_storage already does the same. Only test_agent_switching (shared EventBus) and test_session_resume (returns SessionManager) need a make_app_with_bus / manager-returning variant added to support. Most of the 26 make_app copies are already 3-line wrappers over support::make_app (set show_log) and are not worth touching.",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "Repeated spec fixture and joined-message extraction inside single test files",
+    "domain": "simplify",
+    "category": "repeated-setup",
+    "severity": "info",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-specs/tests/inline/validate.rs",
+    "line": 1,
+    "fingerprint": "repeated-setup:crates/codemason-specs/tests/inline/validate.rs:repeated-setup",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/tests/test_slash_commands.rs",
+        "line": 1,
+        "quote": "let joined: String = app"
+      }
+    ],
+    "scenario": "Exact 8-line windows repeat 11x and 10x.",
+    "fix": "[~-130 lines] validate.rs: 11 copies of 'let id = SpecId::new(\"testspec\")...spec.spec_md = r\"---status: draft...' -> local fn spec_with(md). test_slash_commands.rs: 10+6 copies of the 7-line app.session.messages.iter().map(text_content).collect().join(\"\\n\") -> fn joined_text(&App). Pure local helpers, no assertion changes.",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  }
+]
