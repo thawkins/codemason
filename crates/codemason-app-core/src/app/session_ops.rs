@@ -2770,6 +2770,18 @@ impl App {
     /// installed set is then re-derived immediately. No path panics (FR-025).
     fn spawn_plugin_store_install(&mut self, kind: StoreKind, id: String, source: String) {
         let (dirs, _config) = store_and_config(&self.cwd_path);
+        // A store install goes to the user-global store, not the session
+        // folder's project store: installed into one folder, a plugin showed
+        // in sessions of that folder only and read as "not installed" after a
+        // restart in another. The project leg is the fallback only when no
+        // global store resolves.
+        let dirs = match dirs.global {
+            Some(global) => StoreDirs {
+                project: None,
+                global: Some(global),
+            },
+            None => dirs,
+        };
         let workdir = self.cwd_path.clone();
         let slot = Arc::clone(&self.plugin_store_install_result);
 
