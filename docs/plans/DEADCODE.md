@@ -94,8 +94,8 @@ About 35 of the 63 suppressions hid nothing in the lib build (for example
 `#[path]` and the item is dead *in that test binary*.
 
 Status: done. With every suppression stripped, `cargo check --workspace
---all-targets` (with and without `--all-features`) still warned on 37 of the
-54 attributes, so those stay. The 17 that hid nothing were removed with their
+--all-targets` (with and without `--all-features`) still warned on 34 of the
+47 attributes, so those stay. The 13 that hid nothing were removed with their
 reason comments: `prompt_builders.rs` (1), `app/reverse.rs` (3),
 `multiedit.rs` (4), `bash.rs` (4: `get_safe_commands`, `get_builtin_lists`,
 `validate_shell_command`, `spawn_background_shell`), `cron_log.rs` (1).

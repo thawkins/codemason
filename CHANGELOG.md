@@ -22,7 +22,7 @@
   items with no caller in the workspace (and the then-empty
   `codemason-app-core::input_prompt` module), the superseded
   `refusal_outcome` module, `finalize_assistant_message` and the agent-loop
-  fields only it read, unused masterfetch constants, and 17
+  fields only it read, unused masterfetch constants, and 13
   `#[allow(dead_code)]` attributes that no longer suppressed anything. No
   behaviour change.
 
