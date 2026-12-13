@@ -687,6 +687,28 @@ impl Shell {
                                 Ok(line) | Err(line) => line,
                             };
                     }
+                    dialogs::research_list::ResearchActionKind::Move(collection) => {
+                        self.app
+                            .research_move_from_menu(&action.name, collection.as_deref());
+                    }
+                    dialogs::research_list::ResearchActionKind::SaveCollection(collection) => {
+                        match self.app.research_collection_save(&collection) {
+                            Ok(()) => {
+                                dialogs::research_list::close_collection_editor(ui.ctx());
+                                dialogs::research_list::refresh_collections(ui.ctx(), &self.app);
+                            }
+                            Err(e) => dialogs::research_list::collection_save_failed(ui.ctx(), &e),
+                        }
+                    }
+                    dialogs::research_list::ResearchActionKind::DeleteCollection => {
+                        match self.app.research_collection_delete(&action.name) {
+                            Ok(()) => {
+                                dialogs::research_list::close_collection_editor(ui.ctx());
+                                dialogs::research_list::refresh_collections(ui.ctx(), &self.app);
+                            }
+                            Err(e) => dialogs::research_list::collection_save_failed(ui.ctx(), &e),
+                        }
+                    }
                     dialogs::research_list::ResearchActionKind::Unschedule => {
                         self.app.status = match self.app.research_unschedule(&action.name) {
                             Ok(line) | Err(line) => line,

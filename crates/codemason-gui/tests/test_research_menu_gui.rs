@@ -2092,3 +2092,164 @@ fn test_research_plan_dialog_approves_the_queries() {
         PlanDecision::Approve(vec!["tokio".to_string(), "smol".to_string()])
     );
 }
+
+/// Write item `name` in collection `collection`, with a tag.
+fn item_in(scratch: &Scratch, name: &str, collection: &str) {
+    let dir = scratch.dir.dir().join("research").join(name);
+    std::fs::create_dir_all(&dir).expect("research item dir");
+    std::fs::write(
+        dir.join("RESEARCH-2025-02-14.md"),
+        format!(
+            "---\nname: {name}\ntitle: {name}\ntopic: {name}\nstatus: completed\n\
+             created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\n\
+             collection: {collection}\ntags: \"rust\"\n---\n\n# {name}\n"
+        ),
+    )
+    .expect("report");
+}
+
+/// Gap G6: the drawer lists the collections with their counts and filters
+/// the table; the editor saves an edited and a new collection.
+#[test]
+fn test_research_list_collection_drawer_and_editor() {
+    use codemason_gui::dialogs::research_collections::{
+        ALL_RESEARCH, EDIT_COLLECTION, EDITOR_BACK, INSTRUCTIONS_FIELD, NAME_FIELD, NEW_COLLECTION,
+        SAVE_COLLECTION,
+    };
+    use codemason_research::collection::{Collection, load, save};
+    let scratch = Scratch::new("list-collections");
+    let root = scratch.dir.dir().join("research");
+    scratch.item("topic-a", "Topic A");
+    item_in(&scratch, "topic-b", "science");
+    save(
+        &root,
+        &Collection {
+            name: "science".to_string(),
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.get_by_label(&format!("{ALL_RESEARCH} (2)"));
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(&format!("{MORE_LABEL} topic-a"))
+            .is_none(),
+        "the filter hides items outside the collection"
+    );
+    harness.get_by_label(&format!("{MORE_LABEL} topic-b"));
+    // The tag chip of the listed item.
+    harness.get_by_label("rust");
+
+    harness.get_by_label(EDIT_COLLECTION).click();
+    harness.run();
+    harness.get_by_label(INSTRUCTIONS_FIELD).click();
+    harness.run();
+    harness
+        .get_by_label(INSTRUCTIONS_FIELD)
+        .type_text("Prefer reviews.");
+    harness.run();
+    harness.get_by_label(SAVE_COLLECTION).click();
+    harness.run();
+    assert_eq!(
+        load(&root, "science").expect("saved").instructions,
+        "Prefer reviews."
+    );
+    assert!(
+        harness.query_by_label(EDITOR_BACK).is_none(),
+        "a save returns to the table"
+    );
+
+    harness.get_by_label(NEW_COLLECTION).click();
+    harness.run();
+    harness.get_by_label(NAME_FIELD).click();
+    harness.run();
+    harness.get_by_label(NAME_FIELD).type_text("art");
+    harness.run();
+    harness.get_by_label(SAVE_COLLECTION).click();
+    harness.run();
+    assert_eq!(load(&root, "art").expect("created").name, "art");
+    harness.get_by_label("art (0)");
+}
+
+/// Gap G6: Move to collection... files the item under the chosen collection.
+#[test]
+fn test_research_list_move_to_collection() {
+    use codemason_gui::dialogs::research_collections::MOVE_LABEL;
+    use codemason_research::collection::{Collection, save};
+    let scratch = Scratch::new("list-move");
+    let root = scratch.dir.dir().join("research");
+    scratch.item("topic-a", "Topic A");
+    save(
+        &root,
+        &Collection {
+            name: "science".to_string(),
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(MOVE_LABEL).click();
+    harness.run();
+    harness.get_by_label("science").click();
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let report = root.join("topic-a/RESEARCH-2025-02-14.md");
+    for _ in 0..600 {
+        harness.run_steps(1);
+        if std::fs::read_to_string(&report).is_ok_and(|text| text.contains("collection: science")) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!(
+        "the item was not moved: {}",
+        std::fs::read_to_string(&report).unwrap_or_default()
+    );
+}
+
+/// Gap G6: in the smallest window the collections are chips above the table,
+/// and they still filter it.
+#[test]
+fn test_research_list_collection_chips_in_a_small_window() {
+    use codemason_research::collection::{Collection, save};
+    let scratch = Scratch::new("list-collection-chips");
+    scratch.item("topic-a", "Topic A");
+    item_in(&scratch, "topic-b", "science");
+    save(
+        &scratch.dir.dir().join("research"),
+        &Collection {
+            name: "science".to_string(),
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(&format!("{MORE_LABEL} topic-a"))
+            .is_none(),
+        "the chip filters the table"
+    );
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    assert!(
+        dialog.left() >= 0.0 && dialog.right() <= 640.0,
+        "{dialog:?}"
+    );
+}

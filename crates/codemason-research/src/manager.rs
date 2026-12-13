@@ -162,10 +162,12 @@ pub struct SearchIndexEntry {
     pub topic: String,
     /// Lifecycle status as a kebab-case string (e.g. `"draft"`, `"in-progress"`).
     pub status: String,
-    /// Tags associated with the item (currently always empty - reserved for
-    /// future use).
+    /// The item's tags (gap G6).
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The collection the item belongs to (gap G6).
+    #[serde(default)]
+    pub collection: Option<String>,
     /// One-line summary extracted from the `## Executive Summary` section of
     /// the research report. Empty when no summary has been recorded yet.
     #[serde(default)]
@@ -500,6 +502,39 @@ impl ResearchManager {
             return Ok(());
         }
         self.transition_status(name, ResearchStatus::Complete).await
+    }
+
+    /// Move a research item into `collection`, or out of any collection
+    /// when it is `None` (gap G6). Writes the frontmatter back and refreshes
+    /// the index.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the item does not exist or its report cannot be
+    /// read or written.
+    pub async fn set_collection(&self, name: &str, collection: Option<&str>) -> Result<()> {
+        let name = ResearchName::try_new(name)?;
+        let path = match ResearchIo::find_research_md(&self.research_root, &name).await {
+            Ok(path) => path,
+            Err(ResearchIoError::NotFound(_)) => {
+                let suggestions = self.suggest_closest(name.as_str()).await;
+                return Err(ResearchError::NotFound(name.to_string(), suggestions));
+            }
+            Err(e) => return Err(ResearchError::Io(e)),
+        };
+        let content = ResearchIo::read_file(&path).await?;
+        let (frontmatter, body) = ResearchIo::split_frontmatter(&content);
+        let mut item =
+            ResearchItem::from_frontmatter(&frontmatter).map_err(|e| ResearchError::Parse {
+                name: name.to_string(),
+                message: e.to_string(),
+            })?;
+        item.collection = collection.map(str::to_string);
+        let new_content = format!("{}{body}", item.render_frontmatter());
+        ResearchIo::atomic_write(&path, &new_content).await?;
+        self.invalidate_cache(&path);
+        self.refresh_index_entry(&item.name).await?;
+        Ok(())
     }
 
     /// Transition a research item to a new status. Writes the updated
@@ -1422,7 +1457,8 @@ impl ResearchManager {
             title: i.title.clone(),
             topic: i.topic.clone(),
             status: i.status.as_str().to_string(),
-            tags: Vec::new(),
+            tags: i.tags.clone(),
+            collection: i.collection.clone(),
             summary,
             created_at: i.created_at,
             modified_at: i.modified_at,

@@ -144,6 +144,8 @@ mod test_research_ask;
 mod test_research_baseline;
 #[path = "test_research_citations_resolve.rs"]
 mod test_research_citations_resolve;
+#[path = "test_research_collection.rs"]
+mod test_research_collection;
 #[path = "test_research_config_event.rs"]
 mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]

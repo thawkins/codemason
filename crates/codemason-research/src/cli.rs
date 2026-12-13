@@ -16,6 +16,30 @@ use std::collections::HashMap;
 use crate::deck::DeckElement;
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 
+/// What `/research collection` does (gap G6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CollectionAction {
+    /// List the collections.
+    List,
+    /// Show one collection.
+    Show {
+        /// The collection's name.
+        name: String,
+    },
+    /// Create (or replace) a collection with these instructions.
+    Create {
+        /// The collection's name.
+        name: String,
+        /// Every word after the name.
+        instructions: String,
+    },
+    /// Delete a collection; its items keep their `collection:` field.
+    Delete {
+        /// The collection's name.
+        name: String,
+    },
+}
+
 /// Parsed `codemason research` sub-command.
 ///
 /// Each variant corresponds to one user-facing verb. Fields use plain
@@ -169,6 +193,10 @@ pub enum ResearchCliCommand {
         /// `--review-plan` - show the search plan for approval before any web
         /// search (gap G5).
         review_plan: bool,
+        /// `--collection <name>` - create the item in this collection (gap G6).
+        collection: Option<String>,
+        /// `--tag <tag>` (repeatable, or comma-separated) - item labels.
+        tags: Vec<String>,
         /// `--url-cloak` - defang web URLs emitted in the `Sources` bullets
         /// and the `References Index` table of `RESEARCH.md` (and the
         /// `Sources Reference` table of `CORPA.md`) so they are written as
@@ -275,6 +303,17 @@ pub enum ResearchCliCommand {
         name: String,
         /// `true` for `approve`, `false` for `cancel`.
         approve: bool,
+    },
+    /// `/research collection list|show|create|delete ...` - manage research
+    /// collections (gap G6).
+    Collection(CollectionAction),
+    /// `/research move <name> <collection|none>` - put an item in a
+    /// collection, or take it out with `none` (gap G6).
+    Move {
+        /// URL-safe research item name.
+        name: String,
+        /// The collection, or `None` to take the item out of its collection.
+        collection: Option<String>,
     },
     /// `/research unschedule <name>` - remove the item's schedule.
     Unschedule {
@@ -401,6 +440,16 @@ impl ResearchCliCommand {
             "unschedule" => Self::Unschedule {
                 name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
             },
+            "collection" => Self::parse_collection(&args[1..]),
+            "move" => match (args.get(1), args.get(2)) {
+                (Some(name), Some(target)) => Self::Move {
+                    name: (*name).to_string(),
+                    collection: (*target != "none").then(|| (*target).to_string()),
+                },
+                _ => Self::Invalid(
+                    "`move` requires a research item name and a collection (or `none`)".to_string(),
+                ),
+            },
             "plan" => match args.get(1).copied() {
                 Some(choice @ ("approve" | "cancel")) => Self::Plan {
                     name: Self::first_positional(&args[2..], &[]).unwrap_or_default(),
@@ -482,6 +531,8 @@ impl ResearchCliCommand {
             Self::Ask { .. } => "ask",
             Self::Unschedule { .. } => "unschedule",
             Self::Plan { .. } => "plan",
+            Self::Collection(_) => "collection",
+            Self::Move { .. } => "move",
             Self::Deck { .. } => "deck",
             Self::Config => "config",
             Self::Reindex => "reindex",
@@ -489,6 +540,29 @@ impl ResearchCliCommand {
             Self::Help => "help",
             Self::Invalid(_) | Self::Unknown(_) => "research",
         }
+    }
+
+    /// Parse `collection <action> ...` (gap G6).
+    fn parse_collection(rest: &[&str]) -> Self {
+        let name = rest.get(1).map(|n| (*n).to_string());
+        let action = match (rest.first().copied(), name) {
+            (Some("list") | None, _) => CollectionAction::List,
+            (Some("show"), Some(name)) => CollectionAction::Show { name },
+            (Some("delete"), Some(name)) => CollectionAction::Delete { name },
+            (Some("create"), Some(name)) => CollectionAction::Create {
+                name,
+                instructions: rest.get(2..).unwrap_or_default().join(" "),
+            },
+            (Some(verb @ ("show" | "delete" | "create")), None) => {
+                return Self::Invalid(format!("`collection {verb}` requires a collection name"));
+            }
+            (Some(other), _) => {
+                return Self::Invalid(format!(
+                    "`collection {other}`: expected list, show, create or delete"
+                ));
+            }
+        };
+        Self::Collection(action)
     }
 
     fn parse_create(rest: &[&str], quoted: &[bool], strict: bool) -> Self {
@@ -533,6 +607,8 @@ impl ResearchCliCommand {
         let mut brief: Option<String> = None;
         let mut evaluate = false;
         let mut review_plan = false;
+        let mut collection: Option<String> = None;
+        let mut tags: Vec<String> = Vec::new();
         let mut url_cloak = false;
         let mut max_age: Option<crate::source_age::AgeSpan> = None;
         let mut sites: Vec<String> = Vec::new();
@@ -713,6 +789,13 @@ impl ResearchCliCommand {
                                 }
                             },
                             "--brief" => brief = Some((*v).to_string()),
+                            "--collection" => collection = Some((*v).to_string()),
+                            "--tag" => tags.extend(
+                                v.split(',')
+                                    .map(str::trim)
+                                    .filter(|t| !t.is_empty())
+                                    .map(str::to_string),
+                            ),
                             "--site" => {
                                 sites.extend(crate::domain_filter::split_site_list(v));
                             }
@@ -817,6 +900,8 @@ impl ResearchCliCommand {
             brief,
             evaluate,
             review_plan,
+            collection,
+            tags,
             url_cloak,
             max_age,
             domain_filter: crate::domain_filter::DomainFilter::new(
@@ -1146,6 +1231,9 @@ impl ResearchCliCommand {
   unschedule <name>                Remove a run's schedule
   ask <name> <question>            Answer a question from a run's own sources
   plan approve|cancel <name>       Answer a --review-plan run's plan
+  collection list|show|create|delete [name] [instructions]
+                                   Manage research collections
+  move <name> <collection|none>    Put an item in a collection
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings
   reindex                          Rebuild the research index from disk
@@ -1181,6 +1269,8 @@ Common create flags:
   --max-concepts N                                   Concept cap (default 5; 0 = unbounded)
   --max-findings N                                   Finding cap (default 20; 0 = unbounded)
   --brief <TEXT>                                     Explicit research brief (skips clarification)
+  --collection <NAME>                                Create the item in this collection
+  --tag <TAG>                                        Label the item (repeatable or comma-separated)
   --clarify                                          Ask a clarifying question (off by default)
   --no-clarify                                       Do not clarify, overriding research.clarify
   --use-local                                        Include local file sources
@@ -1251,6 +1341,8 @@ pub const VERBS: &[&str] = &[
     "unschedule",
     "ask",
     "plan",
+    "collection",
+    "move",
     "deck",
     "config",
     "reindex",
@@ -1293,6 +1385,8 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--max-findings",
     "--age",
     "--brief",
+    "--collection",
+    "--tag",
     "--site",
     "--exclude-site",
     // `create` switches.
@@ -1423,6 +1517,8 @@ pub const CREATE_VALUE_FLAGS: &[&str] = &[
     "--age",
     "--max-age",
     "--brief",
+    "--collection",
+    "--tag",
     "--site",
     "--exclude-site",
 ];

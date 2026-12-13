@@ -33,6 +33,13 @@
   then searched with **Start research** or dropped with **Cancel run**
   (`/research plan approve|cancel <name>` does the same). An unanswered review
   approves the plan after 5 minutes.
+- Research collections: `research/_collections/<name>.json` holds shared
+  instructions, pinned sources and default run settings. `/research create
+  --collection <name> [--tag ...]` puts the new item in the collection and
+  starts it with those settings; `/research collection list|show|create|delete`
+  and `/research move <name> <collection|none>` manage them. In the GUI the
+  Research List has a collection drawer with counts, tag filter chips, a
+  Collection editor and **Move to collection...** in the row menu.
 
 ### Removed
 

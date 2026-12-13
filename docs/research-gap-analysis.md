@@ -452,6 +452,28 @@ CRUD.
 - Pinned local files appear as `local-NN` sources.
 - An item without a collection still parses.
 
+**Status: implemented** (`research/src/collection.rs`,
+`app-core/src/app/research_collection.rs`,
+`gui/src/dialogs/research_collections.rs`). As built:
+- A collection is `research/_collections/<name>.json` (JSON, not TOML: the
+  research crate already depends on `serde_json` and no TOML crate).
+- No shared `SourceVault` tag ("Share sources between runs" is not built).
+- Instructions, pinned sources and defaults are merged when the run starts
+  (`collection::apply_to_request`), not by the Create dialog: choosing a
+  collection does not fill the dialog's options, but explicit options still
+  win.
+- `.index.json` entries carry `collection` and `tags`; `INDEX.md` is not
+  grouped by collection.
+- Commands: `/research collection list|show|create|delete` (create takes
+  instructions only; pinned sources and defaults are edited in the GUI) and
+  `/research move <name> <collection|none>`. No HTTP routes, and the CLI
+  (`cdmn research`) has no `--collection`/`--tag`.
+- GUI as designed, except: the Collection editor is a page inside the List
+  dialog rather than its own dialog; pinned sources are a one-per-line text
+  area rather than a list with Add file.../Add URL; the four defaults are
+  text fields; the Create dialog's Collection and Tags are text fields in the
+  Run group rather than a select at the top.
+
 ---
 
 ## G7. Extraction tables

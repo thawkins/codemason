@@ -509,6 +509,8 @@ mod test_research_ask_app;
 mod test_research_clarification;
 #[path = "test_research_cluster.rs"]
 mod test_research_cluster;
+#[path = "test_research_collection_app.rs"]
+mod test_research_collection_app;
 #[path = "test_research_deck.rs"]
 mod test_research_deck;
 #[path = "test_research_deck_progress_message.rs"]

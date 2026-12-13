@@ -1173,6 +1173,8 @@ impl CreateResearchRequest {
             clarify: Some(false),
             // No plan gate is attached to a server run, so it never pauses.
             review_plan: false,
+            collection: None,
+            tags: Vec::new(),
             iterations: self.iterations,
             output_format: self.format.clone(),
             use_local: self.use_local,

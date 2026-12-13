@@ -49,6 +49,8 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         "--format",
         "--iterations",
         "--brief",
+        "--collection",
+        "--tag",
         "--from-url",
         "--from-file",
         "--sources-dir",
@@ -173,6 +175,8 @@ fn test_a_blank_option_is_the_option_left_out() {
         brief,
         evaluate,
         review_plan,
+        collection,
+        tags,
         url_cloak,
         max_age,
         domain_filter,
@@ -220,6 +224,7 @@ fn test_a_blank_option_is_the_option_left_out() {
     );
     assert!(!use_local && !use_specs && !use_low_relevance && !papers && !use_pdf);
     assert!(!evaluate && !review_plan && !url_cloak);
+    assert!(collection.is_none() && tags.is_empty());
     assert!(domain_filter.is_empty() && !domain_filter.prefer);
 }
 

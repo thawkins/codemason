@@ -76,6 +76,7 @@ pub use self::sessions::title_from_prompt;
 pub mod check_it;
 pub mod merge_it;
 pub mod research_ask;
+pub mod research_collection;
 pub mod research_menu;
 pub mod research_plan;
 pub mod research_schedule;

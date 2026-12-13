@@ -61,6 +61,7 @@ pub mod properties;
 pub mod provider;
 pub mod rename;
 pub mod research_alert;
+pub mod research_collections;
 pub mod research_create;
 pub mod research_list;
 pub mod research_plan;

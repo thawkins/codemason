@@ -52,6 +52,7 @@ pub mod cite_checker;
 pub mod clarify;
 pub mod cli;
 pub mod cluster;
+pub mod collection;
 pub mod comparison;
 pub mod contradiction;
 pub mod corpus_critic;

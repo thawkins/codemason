@@ -145,6 +145,10 @@ pub struct ResearchRunRequest {
     pub evaluate: Option<bool>,
     /// `--review-plan` (gap G5): approve the search plan before searching.
     pub review_plan: bool,
+    /// `--collection <name>` (gap G6): the collection the item belongs to.
+    pub collection: Option<String>,
+    /// `--tag <tag>` (gap G6): labels recorded on the item.
+    pub tags: Vec<String>,
     /// `--url-cloak` - defang web URLs in the `Sources` bullets and the
     /// `References Index` / `Sources Reference` tables of the generated
     /// `RESEARCH.md` and `CORPA.md` so automated URL scanners do not treat
@@ -305,6 +309,8 @@ impl ResearchRunRequest {
                 brief,
                 evaluate,
                 review_plan,
+                collection,
+                tags,
                 url_cloak,
                 max_age,
                 domain_filter,
@@ -355,6 +361,8 @@ impl ResearchRunRequest {
                     // Omitted -> None, so `research.evaluate.enabled` applies.
                     evaluate: evaluate.then_some(true),
                     review_plan,
+                    collection,
+                    tags,
                     url_cloak,
                     max_age,
                     domain_filter,
@@ -673,6 +681,8 @@ pub fn build_session_config(
         resume: false,
         review_plan: req.review_plan,
         review_plan_timeout_secs: 0,
+        collection: req.collection.clone(),
+        tags: req.tags.clone(),
     }
 }
 

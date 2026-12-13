@@ -556,6 +556,37 @@ single-pass runs are reviewed; `--depth deep`, `--iterations` and
 supervisor runs plan each round themselves and do not pause. CLI, HTTP and
 scheduled runs never pause.
 
+### 4.6E Collections (`/research collection`, `--collection`, `--tag`)
+
+A collection groups research items and gives every run created in it the
+same starting point. It is stored as `research/_collections/<name>.json`:
+
+- **Instructions** go in front of the brief of every run in the collection.
+- **Pinned sources**: each URL is fetched as a seed source and each file path
+  is read as a local source at the start of every run.
+- **Defaults**: depth, tier, mode and format for runs that set none.
+
+```text
+/research collection create science Prefer peer-reviewed sources
+/research collection show science
+/research create crispr-2025 "crispr off-target effects" --collection science --tag biology
+/research move older-item science
+/research move older-item none
+/research collection delete science
+```
+
+Deleting a collection leaves its items' `collection:` field in place, so
+recreating it gathers them again. `--tag` takes one tag or several separated
+by commas, and can be repeated.
+
+In the GUI, the Research List has a drawer on the left: **All research** and
+each collection with its item count. Choosing a collection filters the table
+and shows **Edit collection**; **+ New collection** opens the same editor
+(name, instructions, pinned sources one per line, the four defaults). Tags
+show as filter chips beside **Show archived**, and the row menu has **Move to
+collection...**. The Create dialog's Run group has **Collection** and
+**Tags**.
+
 ### 4.7 `/research cluster <name>`
 
 Extract up to 20 core concepts from the captured sources of an existing

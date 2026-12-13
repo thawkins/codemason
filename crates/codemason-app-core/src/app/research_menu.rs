@@ -355,6 +355,21 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         kind: Kind::Text,
     },
     OptionSpec {
+        flag: "--collection",
+        label: "Collection",
+        hint: "Create the item in this collection: its instructions, pinned sources and \
+               defaults apply",
+        group: GROUP_RUN,
+        kind: Kind::Text,
+    },
+    OptionSpec {
+        flag: "--tag",
+        label: "Tags",
+        hint: "Labels for the item; separate several with commas",
+        group: GROUP_RUN,
+        kind: Kind::Lines,
+    },
+    OptionSpec {
         flag: "--from-url",
         label: "From URLs",
         hint: "Seed the run from these pages; separate several with commas, and write \\, for a comma inside one",
@@ -985,6 +1000,8 @@ impl ResearchCreate {
             brief: optional(&flag("--brief")),
             evaluate: self.is_on("--evaluate"),
             review_plan: self.is_on("--review-plan"),
+            collection: Some(self.text("--collection").to_string()).filter(|c| !c.is_empty()),
+            tags: self.lines("--tag"),
             url_cloak: self.is_on("--url-cloak"),
             max_age: self.age()?,
             domain_filter: codemason_research::DomainFilter::new(
@@ -1209,6 +1226,10 @@ pub struct ResearchRow {
     /// The newest `DECK-*.md` in the item's folder, which the row's View deck
     /// opens (R-32).
     pub deck: Option<std::path::PathBuf>,
+    /// The collection the item belongs to (gap G6).
+    pub collection: Option<String>,
+    /// The item's tags (gap G6).
+    pub tags: Vec<String>,
 }
 
 /// What the List dialog's row menu asks of an item (R-32).
@@ -1305,6 +1326,8 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 modified_at: item.modified_at.to_rfc3339(),
                 invocation: item.invocation,
                 deck,
+                collection: item.collection,
+                tags: item.tags,
             },
             Err(reason) => ResearchRow {
                 name: name.to_string(),
@@ -1315,6 +1338,8 @@ pub fn research_index(research_root: &std::path::Path) -> Vec<ResearchRow> {
                 modified_at: String::new(),
                 invocation: None,
                 deck,
+                collection: None,
+                tags: Vec::new(),
             },
         };
         rows.push(row);
@@ -1486,6 +1511,8 @@ pub fn with_live_runs<'a>(
                 modified_at: now.clone(),
                 invocation: None,
                 deck: None,
+                collection: None,
+                tags: Vec::new(),
             }),
         }
     }

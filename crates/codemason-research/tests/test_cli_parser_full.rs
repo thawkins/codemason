@@ -715,3 +715,40 @@ fn test_cli_parser_plan_and_review_plan_flag() {
     .expect("replays");
     assert!(req.review_plan, "the recorded flag replays");
 }
+
+#[test]
+fn test_cli_parser_collection_move_and_create_flags() {
+    use codemason_research::cli::{CollectionAction, ResearchCliCommand};
+    assert_eq!(
+        ResearchCliCommand::parse("collection create science Prefer reviews"),
+        ResearchCliCommand::Collection(CollectionAction::Create {
+            name: "science".to_string(),
+            instructions: "Prefer reviews".to_string(),
+        })
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("collection"),
+        ResearchCliCommand::Collection(CollectionAction::List)
+    );
+    assert!(matches!(
+        ResearchCliCommand::parse("collection show"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    assert_eq!(
+        ResearchCliCommand::parse("move runtimes none"),
+        ResearchCliCommand::Move {
+            name: "runtimes".to_string(),
+            collection: None,
+        }
+    );
+    let ResearchCliCommand::Create {
+        collection, tags, ..
+    } = ResearchCliCommand::parse(
+        "create runtimes rust --collection science --tag rust,perf --tag io",
+    )
+    else {
+        panic!("create parses");
+    };
+    assert_eq!(collection.as_deref(), Some("science"));
+    assert_eq!(tags, ["rust", "perf", "io"]);
+}

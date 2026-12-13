@@ -99,6 +99,13 @@ pub struct ResearchItem {
     /// so automated URL scanners do not treat them as live links.
     #[serde(default)]
     pub url_cloak: bool,
+    /// The collection the item belongs to (gap G6), written as
+    /// `collection:` in frontmatter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection: Option<String>,
+    /// Labels on the item (gap G6), written as a comma list `tags:`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Verbatim front-end invocation (e.g. `codemason research create --name x
     /// "topic" --tier full`) recorded in frontmatter so a future
     /// `/research update` command can replay the run.
@@ -128,6 +135,8 @@ impl ResearchItem {
             model: None,
             open_access_recovery: false,
             url_cloak: false,
+            collection: None,
+            tags: Vec::new(),
             invocation: None,
         }
     }
@@ -257,6 +266,13 @@ impl ResearchItem {
         }
         if self.url_cloak {
             out.push_str("url_cloak: true\n");
+        }
+        if let Some(collection) = &self.collection {
+            out.push_str(&format!("collection: {}\n", frontmatter_word(collection)));
+        }
+        if !self.tags.is_empty() {
+            let tags: Vec<String> = self.tags.iter().map(|t| frontmatter_word(t)).collect();
+            out.push_str(&format!("tags: \"{}\"\n", tags.join(", ")));
         }
         if let Some(inv) = &self.invocation {
             out.push_str(&format!(
@@ -400,6 +416,21 @@ impl ResearchItem {
         let model = fields.remove("model").map(|v| unquote_yaml_scalar(&v));
         let open_access_recovery = frontmatter_bool(&mut fields, "open_access_recovery");
         let url_cloak = frontmatter_bool(&mut fields, "url_cloak");
+        let collection = fields
+            .remove("collection")
+            .map(|v| unquote_yaml_scalar(&v))
+            .filter(|v| !v.is_empty());
+        let tags = fields
+            .remove("tags")
+            .map(|v| {
+                unquote_yaml_scalar(&v)
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
         let invocation = fields.remove("invocation").map(|v| unquote_yaml_scalar(&v));
 
         Ok(Self {
@@ -415,9 +446,22 @@ impl ResearchItem {
             model,
             open_access_recovery,
             url_cloak,
+            collection,
+            tags,
             invocation,
         })
     }
+}
+
+/// A collection name or tag made safe for one frontmatter line: control
+/// characters, quotes and commas (the tag separator) are dropped.
+fn frontmatter_word(value: &str) -> String {
+    strip_control_chars(value)
+        .chars()
+        .filter(|c| !matches!(c, '"' | ',' | '\n' | '\r'))
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Errors that can occur while parsing a `ResearchItem` from a frontmatter block.

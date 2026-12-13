@@ -32,6 +32,8 @@ a background task while the status bar shows `[wait] research: <name>...`.
 /research unschedule <name>
 /research ask <name> <question>
 /research plan approve|cancel <name>
+/research collection list|show|create|delete [name] [instructions]
+/research move <name> <collection|none>
 /research deck <name> [--from <date>] [--to <date>] [--elements <list>] [--include-old] [--out <path>] [--force]
 /research config
 ```

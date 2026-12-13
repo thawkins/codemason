@@ -592,7 +592,7 @@ impl App {
     ///
     /// * `cmd` - the parsed command.
     /// * `invocation` - the `/research …` line the run records for replay.
-    fn dispatch_research_command(
+    pub(crate) fn dispatch_research_command(
         &mut self,
         cmd: codemason_research::cli::ResearchCliCommand,
         invocation: String,
@@ -679,6 +679,8 @@ impl App {
                 brief,
                 evaluate,
                 review_plan,
+                collection,
+                tags,
                 url_cloak,
                 max_age,
                 domain_filter,
@@ -721,6 +723,25 @@ impl App {
                     );
                     return;
                 }
+                // A run in a collection takes its instructions, pinned sources
+                // and defaults (gap G6); a collection that does not exist
+                // refuses the run rather than starting it without them.
+                let collection_spec = match &collection {
+                    Some(c) => match codemason_research::collection::load(manager.root(), c) {
+                        Ok(spec) => Some(spec),
+                        Err(e) => {
+                            self.status = "research: create unknown collection".to_string();
+                            self.refuse_research_run(
+                                &name,
+                                &topic,
+                                Some(&invocation),
+                                &e.to_string(),
+                            );
+                            return;
+                        }
+                    },
+                    None => None,
+                };
                 if topic.trim().is_empty() && from_urls.is_empty() && from_files.is_empty() {
                     self.status = "research: create needs a topic".to_string();
                     self.refuse_research_run(
@@ -771,7 +792,7 @@ impl App {
                     from_urls.first().map(String::as_str),
                     &from_files,
                 );
-                let req = codemason_research::ResearchRunRequest {
+                let mut req = codemason_research::ResearchRunRequest {
                     name: name.clone(),
                     topic: topic.clone(),
                     title: Some(title.clone()),
@@ -814,11 +835,16 @@ impl App {
                     // Omitted -> None, so `research.evaluate.enabled` applies.
                     evaluate: evaluate.then_some(true),
                     review_plan,
+                    collection,
+                    tags,
                     url_cloak,
                     max_age,
                     domain_filter,
                     invocation: Some(invocation.clone()),
                 };
+                if let Some(spec) = &collection_spec {
+                    codemason_research::collection::apply_to_request(spec, &mut req);
+                }
                 let ctx = self.research_run_context(&manager, &session_id, &name);
                 let config = codemason_research::build_session_config(&req, ctx.config.as_deref());
                 let session = ctx.build_session(&name, &config);
@@ -1024,6 +1050,32 @@ impl App {
             ResearchCliCommand::Ask { name, question } => {
                 self.research_ask_load(&name);
                 self.spawn_research_ask(&name, &question, Some(session_id.clone()));
+            }
+            ResearchCliCommand::Collection(action) => {
+                let body = self.run_collection_action(action);
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
+            }
+            ResearchCliCommand::Move { name, collection } => {
+                let target = collection.clone().unwrap_or_else(|| "none".to_string());
+                self.status = format!("research: moving '{name}' to {target}...");
+                // A collection that does not exist is refused, so a typo does
+                // not file the item under a name no collection has.
+                if let Some(c) = &collection
+                    && let Err(e) = codemason_research::collection::load(manager.root(), c)
+                {
+                    self.append_assistant_text(&format!("From: {invocation}\n\n**Error:** {e}"));
+                    return;
+                }
+                let mgr = manager.clone();
+                self.spawn_research_query(&session_id, "move", async move {
+                    mgr.set_collection(&name, collection.as_deref())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(match collection {
+                        Some(c) => format!("[ok] Moved research/{name} to collection '{c}'."),
+                        None => format!("[ok] Took research/{name} out of its collection."),
+                    }))
+                });
             }
             ResearchCliCommand::Plan { name, approve } => {
                 let decision = if approve {
