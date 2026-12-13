@@ -11,7 +11,7 @@ use codemason_storage::{DedupScope, SessionRequest, Storage};
 use codemason_tools_vcs::github::client::GitHubClient;
 use codemason_tools_vcs::gitlab::GitLabClient;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, method, path, query_param};
+use wiremock::matchers::{body_partial_json, body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -3439,13 +3439,15 @@ async fn test_autofix_watcher_automerge_refused_is_reported_once() {
                 "allow_rebase_merge": true }),
     )
     .await;
-    // A refused merge is asked again on the next poll (the claim is withdrawn,
-    // so the commit is not retired) but the user is told once: the failure
-    // notice is deduped per head commit.
+    // A refusal (405) is the forge's standing answer for this commit, so it is
+    // not asked again on the next poll - asking every period spent two calls a
+    // poll for ever. The user is told once: the failure notice is deduped per
+    // head commit. (Until this change the merge was retried every poll; see
+    // `test_autofix_watcher_automerge_refusal_is_not_retried_every_poll`.)
     Mock::given(method("PUT"))
         .and(path("/repos/acme/app/pulls/7/merge"))
         .respond_with(ResponseTemplate::new(405).set_body_json(json!({ "message": "nope" })))
-        .expect(2)
+        .expect(1)
         .mount(&server)
         .await;
 
@@ -3463,6 +3465,99 @@ async fn test_autofix_watcher_automerge_refused_is_reported_once() {
     assert!(
         watcher.tick().await.is_empty(),
         "a refused merge is not announced again on every poll of the same commit"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_refusal_is_not_retried_every_poll() {
+    // A refused merge withdrew its claim and was asked again every poll until
+    // a new commit arrived: a branch rule or a disallowed method refuses the
+    // same way each time. A refusal now waits out a cooldown before the same
+    // commit is tried again; a transient failure (5xx) is still retried at
+    // once (`test_autofix_watcher_automerge_retries_after_a_transient_failure`).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    get(
+        &server,
+        "/repos/acme/app",
+        json!({ "allow_squash_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(json!({ "message": "Required status check is failing" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let _ = watcher.tick().await;
+    let _ = watcher.tick().await;
+    let _ = watcher.tick().await;
+    // `expect(1)` is checked when the server drops.
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_enqueues_when_a_merge_queue_is_required() {
+    // A branch that must merge through a merge queue refuses a direct merge
+    // with 405. Auto-merge then adds the pull request to the queue (GraphQL
+    // `enqueuePullRequest`, pinned to the polled head commit) and says so once.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    get(
+        &server,
+        "/repos/acme/app",
+        json!({ "allow_squash_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(ResponseTemplate::new(405).set_body_json(json!({
+            "message": "Repository rule violations found\n\nChanges must be made through the merge queue"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixEnqueue"))
+        .and(body_string_contains(SHA_A))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "enqueuePullRequest": { "mergeQueueEntry": { "position": 2 } } }
+        })))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixPullId"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "repository": { "pullRequest": { "id": "PR_node7" } } }
+        })))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(
+        fired.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["ready", "merge_queued"],
+        "{fired:?}"
+    );
+    assert!(fired[1].1.contains("merge queue"), "{}", fired[1].1);
+    assert!(
+        triggers(&watcher.tick().await).is_empty(),
+        "a queued pull request is not merged or enqueued again"
     );
 }
 

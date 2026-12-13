@@ -1923,10 +1923,23 @@ pub async fn merge_request(
             if !still_armed() {
                 return Ok(MergeOutcome::Cancelled);
             }
-            let answer = client
+            let answer = match client
                 .put(&format!("/repos/{repo}/pulls/{number}/merge"), &body)
                 .await
-                .map_err(|e| FetchError::from_api(&e))?;
+            {
+                Ok(answer) => answer,
+                // A branch that must merge through a merge queue refuses a
+                // direct merge (405, "Changes must be made through the merge
+                // queue"); the queue is the way in.
+                Err(e)
+                    if format!("{e:#}")
+                        .to_ascii_lowercase()
+                        .contains("merge queue") =>
+                {
+                    return github_enqueue(client, repo, number, &snap.head_sha).await;
+                }
+                Err(e) => return Err(FetchError::from_api(&e)),
+            };
             // A 200 is not a merge. GitHub answers `{"merged": false,
             // "message": "Merge conflict"}` with that status, so the body is
             // the verdict and a non-true `merged` must never reach the branch
@@ -1986,17 +1999,82 @@ pub async fn merge_request(
     }
 }
 
+/// Adds pull request `number` of `repo` to its base branch's merge queue,
+/// pinned to `head_sha` so a commit nobody checked is never queued.
+///
+/// GraphQL is the only API for it, and it takes the pull request's node id,
+/// so that is read first. Branch clean-up is left to the queue's merge.
+///
+/// # Errors
+///
+/// Returns the forge's failure as a [`FetchError`].
+async fn github_enqueue(
+    client: &codemason_tools_vcs::github::client::GitHubClient,
+    repo: &str,
+    number: u64,
+    head_sha: &str,
+) -> Result<MergeOutcome, FetchError> {
+    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+    let found = client
+        .graphql(
+            "query AutofixPullId($owner: String!, $name: String!, $number: Int!) { \
+             repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }",
+            &serde_json::json!({ "owner": owner, "name": name, "number": number }),
+        )
+        .await
+        .map_err(|e| FetchError::from_api(&e))?;
+    let Some(id) = found["data"]["repository"]["pullRequest"]["id"].as_str() else {
+        return Err(FetchError::Malformed {
+            path: "graphql pullRequest.id".to_string(),
+        });
+    };
+    let queued = client
+        .graphql(
+            "mutation AutofixEnqueue($id: ID!, $sha: GitObjectID!) { \
+             enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha }) { \
+             mergeQueueEntry { position } } }",
+            &serde_json::json!({ "id": id, "sha": head_sha }),
+        )
+        .await
+        .map_err(|e| FetchError::from_api(&e))?;
+    Ok(MergeOutcome::Queued(
+        queued["data"]["enqueuePullRequest"]["mergeQueueEntry"]["position"].as_u64(),
+    ))
+}
+
 /// What [`merge_request`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeOutcome {
     /// Merged; the note says what clean-up failed, if any.
     Merged(Option<String>),
+    /// Not merged yet: the branch requires a merge queue and the request was
+    /// added to it, at the given position when the forge said. The queue
+    /// merges it once its own checks pass.
+    Queued(Option<u64>),
     /// Not merged: the binding stopped asking for it before the merge call.
     Cancelled,
     /// Not merged, and the forge said why: the request was refused, or it
     /// answered successfully without merging. The claim is withdrawn so a
     /// later poll can try again once the cause is fixed.
     Failed(String),
+}
+
+/// How long a refused merge of one commit waits before it is asked again.
+///
+/// A refusal (a branch rule, a disallowed method, a check GitHub still wants)
+/// is usually the forge's standing answer for that commit, so asking every
+/// poll only spent calls; a new commit is tried at once. The wait is finite
+/// because a refusal can also clear on its own - an approval arrives, a
+/// setting is changed - without a new commit.
+const MERGE_REFUSAL_COOLDOWN: Duration = Duration::from_mins(30);
+
+/// Whether a failed merge call's error `text` is the forge refusing the merge
+/// (405 not allowed, 406 not mergeable, 409 head moved, 422 unprocessable)
+/// rather than failing to answer.
+fn is_merge_refusal(text: &str) -> bool {
+    [" 405 ", " 406 ", " 409 ", " 422 "]
+        .iter()
+        .any(|status| text.contains(status))
 }
 
 /// The item id of the auto-merge claim, recorded under [`READY_KIND`] beside
@@ -2225,6 +2303,10 @@ pub struct AutofixWatcher {
     /// Consecutive failed polls per binding, so a forge that is down or
     /// refusing the poll is not asked again every period.
     backoff: Mutex<HashMap<String, PollBackoff>>,
+    /// When each `(session, head commit)` last had its merge refused, so a
+    /// refusal waits out [`MERGE_REFUSAL_COOLDOWN`] instead of being asked
+    /// again every poll.
+    merge_refused: Mutex<HashMap<(String, String), std::time::Instant>>,
     /// Session id of the first binding the last tick deferred for lack of
     /// budget; the next tick starts there. The watch list is always read in
     /// session-id order, so restarting every tick at its head would defer the
@@ -2285,6 +2367,7 @@ impl AutofixWatcher {
             wake_on_green: config.wake_on_green(),
             tick_budget: default_tick_budget(config.poll_secs()),
             backoff: Mutex::new(HashMap::new()),
+            merge_refused: Mutex::new(HashMap::new()),
             resume_from: Mutex::new(None),
             wake: Arc::new(Notify::new()),
             polling: Arc::new(AtomicBool::new(false)),
@@ -2823,6 +2906,16 @@ impl AutofixWatcher {
         if !armed() {
             return None;
         }
+        let refusal_key = (binding.session_id.clone(), snap.head_sha.clone());
+        let refused_recently = self
+            .merge_refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&refusal_key)
+            .is_some_and(|at| at.elapsed() < MERGE_REFUSAL_COOLDOWN);
+        if refused_recently {
+            return None;
+        }
         // A claim left behind by a process that died between the claim and its
         // withdrawal would retire this commit for ever. Withdraw it before
         // claiming, so the poll gets a fair attempt at the head commit.
@@ -2872,9 +2965,26 @@ impl AutofixWatcher {
         // a rebind clears the history, so by now another watcher can hold a
         // claim for the same commit under the same ids, and removing that one
         // would let a third poll merge while the second is still in flight.
-        let merged = matches!(outcome, Ok(MergeOutcome::Merged(_)));
-        if !merged {
+        // A queued request keeps its claim too: the queue now owns the merge,
+        // and asking again would only be refused as already queued.
+        let settled = matches!(
+            outcome,
+            Ok(MergeOutcome::Merged(_) | MergeOutcome::Queued(_))
+        );
+        if !settled {
             self.withdraw_claim(&claim, session_id);
+        }
+        let refused = match &outcome {
+            Ok(MergeOutcome::Failed(_)) => true,
+            Err(FetchError::Other(text)) => is_merge_refusal(text),
+            Ok(MergeOutcome::Merged(_) | MergeOutcome::Queued(_) | MergeOutcome::Cancelled)
+            | Err(FetchError::RateLimited { .. } | FetchError::Malformed { .. }) => false,
+        };
+        if refused {
+            self.merge_refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(refusal_key, std::time::Instant::now());
         }
         let (kind, summary) = match outcome {
             Ok(MergeOutcome::Cancelled) => {
@@ -2885,6 +2995,17 @@ impl AutofixWatcher {
             Ok(MergeOutcome::Merged(Some(note))) => {
                 ("merged", format!("{request} merged by auto-merge; {note}"))
             }
+            Ok(MergeOutcome::Queued(position)) => (
+                "merge_queued",
+                match position {
+                    Some(position) => {
+                        format!(
+                            "{request} added to the merge queue by auto-merge (position {position})"
+                        )
+                    }
+                    None => format!("{request} added to the merge queue by auto-merge"),
+                },
+            ),
             Ok(MergeOutcome::Failed(reason)) => {
                 // The claim is gone, so the next poll tries the forge again;
                 // the *notice* is recorded once per commit, through the same
