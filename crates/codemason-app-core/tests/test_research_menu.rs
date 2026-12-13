@@ -810,3 +810,15 @@ fn test_research_menu_clarify_off_overrides_the_configuration() {
         other => panic!("expected Create, got {other:?}"),
     }
 }
+
+/// PR 244 review: a configured `research.clarify` is the answer the Create
+/// dialog's unset Clarify gives, so the dialog shows it.
+#[test]
+fn test_research_menu_defaults_show_configured_clarify() {
+    let mut research = codemason_config::ResearchConfig::default();
+    let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
+    assert!(!defaults.contains_key("--clarify"), "unset stays blank");
+    research.clarify = Some(true);
+    let defaults = codemason_app_core::app::research_menu::create_defaults(&research);
+    assert_eq!(defaults.get("--clarify").map(String::as_str), Some("on"));
+}

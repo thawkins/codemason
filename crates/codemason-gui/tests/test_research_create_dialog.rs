@@ -147,3 +147,21 @@ fn test_research_create_dialog_starts_only_on_ctrl_enter() {
         "Ctrl+Enter starts the run"
     );
 }
+
+/// PR 244 review: a three-way option's Default segment names the value the
+/// configuration gives it, as the model dropdowns do.
+#[test]
+fn test_research_create_dialog_tri_switch_names_its_default() {
+    let mut context = CreateContext::default();
+    context.defaults.insert("--clarify", "on".to_string());
+    let (mut harness, _started) = dialog(context);
+    type_into(&mut harness, TOPIC_LABEL, "clarify");
+    harness.get_by_label(ADVANCED_LABEL).click();
+    harness.run();
+    harness.get_by_label("Options").click();
+    harness.run();
+    assert!(
+        harness.query_all_by_label("Default (on)").next().is_some(),
+        "the Clarify Default segment names the configured value"
+    );
+}

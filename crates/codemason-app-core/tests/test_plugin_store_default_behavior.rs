@@ -379,9 +379,14 @@ async fn the_block_cursor_moves_and_clamps_within_default_endpoint_entries_for_b
 // -- ENTER installs the default-sourced entry (FR-034, NFR-004) ---------------
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn enter_installs_the_default_sourced_entry_for_both_stores() {
+    let _lock = crate::global_env_lock();
     for kind in StoreKind::ALL {
         let temp = temp_dir(&format!("install-{}", kind.token()));
+        // A store install lands in the user-global store: point it under
+        // `temp` so the test never writes the developer's real config.
+        let _global = support::GlobalConfigGuard::install(&temp, "{}");
         let id = format!("{}-local", kind.token());
         let source = plugin_source(&temp, kind, &id);
 
@@ -447,8 +452,8 @@ async fn enter_installs_the_default_sourced_entry_for_both_stores() {
             kind.token()
         );
         assert!(
-            temp.join(".codemason/plugins").join(&id).is_dir(),
-            "{}: the entry was installed into the project store",
+            temp.join(".config/codemason/plugins").join(&id).is_dir(),
+            "{}: the entry was installed into the user-global store",
             kind.token()
         );
     }

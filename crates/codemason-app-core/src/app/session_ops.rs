@@ -2770,6 +2770,18 @@ impl App {
     /// installed set is then re-derived immediately. No path panics (FR-025).
     fn spawn_plugin_store_install(&mut self, kind: StoreKind, id: String, source: String) {
         let (dirs, _config) = store_and_config(&self.cwd_path);
+        // A store install goes to the user-global store, not the session
+        // folder's project store: installed into one folder, a plugin showed
+        // in sessions of that folder only and read as "not installed" after a
+        // restart in another. The project leg is the fallback only when no
+        // global store resolves.
+        let dirs = match dirs.global {
+            Some(global) => StoreDirs {
+                project: None,
+                global: Some(global),
+            },
+            None => dirs,
+        };
         let workdir = self.cwd_path.clone();
         let slot = Arc::clone(&self.plugin_store_install_result);
 
@@ -2801,6 +2813,7 @@ impl App {
                 let result = run_plugin_store_install(&dirs, &workdir, kind, &id, &source);
                 if result.succeeded {
                     self.refresh_plugin_store_installed();
+                    self.refresh_plugin_command_surface();
                 }
                 self.apply_plugin_store_install_result(result);
             }
@@ -2837,6 +2850,10 @@ impl App {
         };
         if result.succeeded {
             self.refresh_plugin_store_installed();
+            // The plugin is on disk and enabled now: adopt what it contributes
+            // (its `commands/*.md` and `skills/` directories) so the `/` menu
+            // offers them without a restart (spec `plugins` FR-031).
+            self.refresh_plugin_command_surface();
         }
         self.apply_plugin_store_install_result(result);
     }
@@ -4782,9 +4799,17 @@ impl App {
             "log" => Some("[clear subagents|panics|research|editlog|help]".to_string()),
             "loop" => Some("[help | <agent> <goal text...>]".to_string()),
             "blueprints" => Some("[help|list|<name>]".to_string()),
-            "research" => Some(
-                "[create [--mode tiered|supervisor|competitive] [--summarization-model <model>] [--evaluate] [--clarify|--no-clarify] [--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter] [--tier light|full|dissertation] [--depth shallow|standard|deep] [--iterations N] [--fetch-concurrency N] [--use-local] [--use-specs] [--use-low-relevance] [--use-pdf] [--papers] [--oa-enable|--no-oa] [--web-time N] [--max-concepts N] [--max-findings N] [--url-cloak] [--age 30d|6m|2y] <name> <topic...>] | [list|open|search|show|delete|archive|cluster]".to_string(),
-            ),
+            // The verbs come from the shared `VERBS` table, which slash
+            // completion also offers, so the hint cannot leave one out.
+            "research" => Some(format!(
+                "[create [--mode tiered|supervisor|competitive] [--summarization-model <model>] [--evaluate] [--clarify|--no-clarify] [--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter] [--tier light|full|dissertation] [--depth shallow|standard|deep] [--iterations N] [--fetch-concurrency N] [--use-local] [--use-specs] [--use-low-relevance] [--use-pdf] [--papers] [--oa-enable|--no-oa] [--web-time N] [--max-concepts N] [--max-findings N] [--url-cloak] [--age 30d|6m|2y] <name> <topic...>] | [{}]",
+                codemason_research::cli::VERBS
+                    .iter()
+                    .filter(|verb| **verb != "create")
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join("|")
+            )),
             "help" => Some("[<command>]".to_string()),
             "quit" | "exit" => None,
             "clear" => None,

@@ -54,6 +54,50 @@ pub struct Operation {
     pub sse: bool,
 }
 
+/// A query parameter of a documented operation.
+#[derive(Debug)]
+pub struct QueryParam {
+    /// Parameter name.
+    pub name: &'static str,
+    /// JSON Schema type (`boolean`, `string`).
+    pub schema_type: &'static str,
+    /// TypeScript type for the generated client.
+    pub ts_type: &'static str,
+    /// What the parameter does.
+    pub description: &'static str,
+}
+
+/// The query parameters of each operation that takes any, by method and
+/// path. Kept beside [`ROUTES`] rather than in [`Operation`] because only a
+/// few operations take one.
+const QUERY_PARAMS: &[(&str, &str, &[QueryParam])] = &[(
+    "GET",
+    "/research/",
+    &[
+        QueryParam {
+            name: "all",
+            schema_type: "boolean",
+            ts_type: "boolean",
+            description: "Include archived items, as `list --all` does.",
+        },
+        QueryParam {
+            name: "q",
+            schema_type: "string",
+            ts_type: "string",
+            description: "Keep the items whose name, title, topic or status contains this text.",
+        },
+    ],
+)];
+
+/// The query parameters `op` takes, in order; empty for most operations.
+#[must_use]
+pub fn query_params(op: &Operation) -> &'static [QueryParam] {
+    QUERY_PARAMS
+        .iter()
+        .find(|(method, path, _)| *method == op.method && *path == op.path)
+        .map_or(&[], |(_, _, params)| params)
+}
+
 /// Every REST operation the codemason server serves.
 ///
 /// `// KEEP IN SYNC WITH super::router` - the drift test asserts this both ways.
@@ -648,6 +692,15 @@ fn operation_object(op: &Operation) -> Value {
                 "schema": { "type": "string" }
             })
         })
+        .chain(query_params(op).iter().map(|param| {
+            json!({
+                "name": param.name,
+                "in": "query",
+                "required": false,
+                "description": param.description,
+                "schema": { "type": param.schema_type }
+            })
+        }))
         .collect();
     if !params.is_empty() {
         obj.insert("parameters".to_string(), Value::Array(params));
@@ -1127,6 +1180,17 @@ pub fn typescript_client() -> String {
     out.push_str("      throw new Error(`${method} ${path} failed with ${response.status}`);\n");
     out.push_str("    }\n");
     out.push_str("    return (await response.json()) as T;\n");
+    out.push_str("  }\n\n");
+    out.push_str(
+        "  private static query(params?: Record<string, string | boolean | undefined>): string {\n",
+    );
+    out.push_str("    if (!params) return '';\n");
+    out.push_str("    const search = new URLSearchParams();\n");
+    out.push_str("    for (const [key, value] of Object.entries(params)) {\n");
+    out.push_str("      if (value !== undefined) search.append(key, String(value));\n");
+    out.push_str("    }\n");
+    out.push_str("    const text = search.toString();\n");
+    out.push_str("    return text ? `?${text}` : '';\n");
     out.push_str("  }\n");
 
     for op in ROUTES {
@@ -1136,9 +1200,19 @@ pub fn typescript_client() -> String {
             op.method, op.path, op.summary
         ));
         let params = path_params(op.path);
+        let query = query_params(op);
+        let query_arg = (!query.is_empty()).then(|| {
+            let fields = query
+                .iter()
+                .map(|param| format!("{}?: {}", param.name, param.ts_type))
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!("query?: {{ {fields} }}")
+        });
         let args = params
             .iter()
             .map(|p| format!("{p}: string"))
+            .chain(query_arg)
             .chain(op.body_schema.map(|_| {
                 if op.body_optional {
                     "body?: unknown".to_string()
@@ -1154,6 +1228,9 @@ pub fn typescript_client() -> String {
                 &format!("{{{p}}}"),
                 &format!("${{encodeURIComponent({p})}}"),
             );
+        }
+        if !query.is_empty() {
+            template_path.push_str("${CodemasonClient.query(query)}");
         }
         // `request(method, path, body, auth)`: a bodiless call passes
         // `undefined` so `auth` lands in its own slot, not in `body`.

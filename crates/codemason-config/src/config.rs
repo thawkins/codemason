@@ -4778,10 +4778,11 @@ pub struct ResearchLimitsConfig {
     /// Web results kept per run (`--max-web-results`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_web_results: Option<usize>,
-    /// Local files kept as sources (`--max-local-sources`).
+    /// Local files kept as sources (`--max-local-sources`); 0 reads as unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_local_sources: Option<usize>,
-    /// Sources passed to synthesis (`--max-synthesis-sources`).
+    /// Sources passed to synthesis (`--max-synthesis-sources`); 0 reads as
+    /// unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_synthesis_sources: Option<usize>,
 }

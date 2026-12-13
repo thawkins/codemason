@@ -290,10 +290,11 @@ const ANY_APP_KEY: Focus = Focus::Prompt {
     question_opens_shortcuts: true,
 };
 
-/// The most rows of a completion list on screen at once: the popup is eight
-/// [`crate::material::list::ROOMY_HEIGHT`] rows tall, and a longer list
-/// scrolls (the wheel, or the highlight moving out of view) rather than
-/// covering the transcript.
+/// Rows of a completion list shown at once on a short window: the popup is
+/// eight [`crate::material::list::ROOMY_HEIGHT`] rows tall, or half the room
+/// above the prompt when that is taller ([`COMPLETION_MIN_ROOM_FRACTION`]),
+/// and a longer list scrolls (the wheel, or the highlight moving out of view)
+/// rather than covering the transcript.
 pub const COMPLETION_MAX_ROWS: usize = 8;
 
 /// How much of the prompt's width the `@` file browser may take at most: half
@@ -312,6 +313,14 @@ const SLASH_LEAD_FRACTION: f32 = 0.5;
 /// Gap between the completion popup's top edge and the top of the window, in
 /// points.
 const COMPLETION_TOP_GAP: f32 = 8.0;
+
+/// The least share of the room above the prompt (the transcript) a completion
+/// list fills when it has rows enough: half of it.
+///
+/// A popup sized only by [`COMPLETION_MAX_ROWS`] stayed small on a tall window
+/// and changed height as the matches changed, so a short glimpse of `/about`
+/// alone read as "the other commands are missing".
+pub const COMPLETION_MIN_ROOM_FRACTION: f32 = 0.5;
 
 /// Widget id of the prompt input.
 ///
@@ -1231,9 +1240,10 @@ impl CompletionList<'_> {
     /// highlighted row is the selected option.
     ///
     /// Every row is drawn inside one scrolling area, so the wheel and the
-    /// scrollbar scroll the whole list; the area is at most
-    /// [`COMPLETION_MAX_ROWS`] rows tall and at most the room between the
-    /// prompt's top and the top of the window, and it scrolls to keep the
+    /// scrollbar scroll the whole list; the area is at least half the room
+    /// between the prompt's top and the top of the window (or
+    /// [`COMPLETION_MAX_ROWS`] rows, if taller) unless its rows fit in less,
+    /// never more than that room, and it scrolls to keep the
     /// highlighted row in view when the highlight moves (Up/Down).
     ///
     /// The width follows the shape ([`CompletionShape`]): either is at most
@@ -1256,11 +1266,15 @@ impl CompletionList<'_> {
         let ctx = ui.ctx();
         let window = ctx.content_rect();
         let width = self.pref_width(anchor, window);
-        // The popup never covers the whole transcript: it stops at the room
-        // above the prompt, and at most [`COMPLETION_MAX_ROWS`] rows tall.
-        let max_height = (anchor.top() - window.top() - COMPLETION_TOP_GAP)
-            .min(ROOMY_HEIGHT * COMPLETION_MAX_ROWS as f32)
-            .max(ROOMY_HEIGHT);
+        // The popup stops at the room above the prompt. Within it the list is
+        // at least half that room ([`COMPLETION_MIN_ROOM_FRACTION`]) or
+        // [`COMPLETION_MAX_ROWS`] rows, whichever is taller, and shrinks only
+        // when its rows fit in less.
+        let room = (anchor.top() - window.top() - COMPLETION_TOP_GAP).max(ROOMY_HEIGHT);
+        let content = ROOMY_HEIGHT * self.rows.len().max(1) as f32;
+        let target =
+            (ROOMY_HEIGHT * COMPLETION_MAX_ROWS as f32).max(room * COMPLETION_MIN_ROOM_FRACTION);
+        let max_height = content.min(target).min(room);
         // Scroll for the highlight only when it moved, or when the rows it is
         // highlighted in changed: a fresh listing puts the highlight back at
         // the top, and the wheel position of the listing that is no longer
@@ -1349,6 +1363,7 @@ impl CompletionList<'_> {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             let mut area = egui::ScrollArea::vertical()
                                 .id_salt(self.label)
+                                .min_scrolled_height(max_height)
                                 .max_height(max_height)
                                 .auto_shrink([false, false]);
                             // The highlight moved, or the rows changed under it:

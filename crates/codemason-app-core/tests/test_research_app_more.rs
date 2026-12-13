@@ -427,6 +427,38 @@ async fn research_open_deck_that_cannot_be_read_reports_the_error() {
     );
 }
 
+/// PR 244 review: a second create of a name whose run is live (its directory
+/// already made) says the run is in progress, not that the name exists.
+#[tokio::test]
+async fn research_create_while_running_says_already_running() {
+    let dir = temp_dir("create-live");
+    std::fs::create_dir_all(dir.join("research/lima/sources")).expect("create item dir");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    app.research_live_runs
+        .lock()
+        .expect("live runs")
+        .insert("lima".to_string());
+    app.execute_slash_command("/research create lima rust async")
+        .await;
+    assert_eq!(app.status, "research: 'lima' is already running");
+}
+
+/// PR 244 review: the refusal of an existing name says how to re-run or
+/// remove the item.
+#[tokio::test]
+async fn research_create_existing_name_names_continue_and_delete() {
+    let dir = temp_dir("create-exists-hint");
+    std::fs::create_dir_all(dir.join("research/mike/sources")).expect("create item dir");
+    let mut app = app_with_session("s1");
+    app.cwd_path = dir;
+    app.execute_slash_command("/research create mike rust async")
+        .await;
+    let text = joined_text(&app);
+    assert!(text.contains("/research update mike"), "got: {text}");
+    assert!(text.contains("/research delete mike"), "got: {text}");
+}
+
 /// R-49: creating a name already on disk is refused before the run is
 /// claimed or logged, instead of failing inside the spawned run.
 #[tokio::test]

@@ -690,16 +690,26 @@ impl App {
                         return;
                     }
                 };
-                // A name already on disk is refused here (R-49), not after
-                // the run has been claimed, logged and spawned only to fail
-                // in the manager's create.
-                if ResearchIo::item_dir(manager.root(), &research_name).is_dir() {
+                // A name already on disk is refused here (R-49), before the
+                // run is claimed, logged and spawned. A name whose run is
+                // live also has its directory, so that case is left to
+                // `claim_research_run`, which says the run is in progress.
+                let live = crate::app::session_ops::recover_poisoned(
+                    self.research_live_runs.lock(),
+                    "research_live_runs",
+                )
+                .contains(&name);
+                if !live && ResearchIo::item_dir(manager.root(), &research_name).is_dir() {
                     self.status = "research: create name exists".to_string();
                     self.refuse_research_run(
                         &name,
                         &topic,
                         Some(&invocation),
-                        &codemason_research::ResearchError::AlreadyExists(name.clone()).to_string(),
+                        &format!(
+                            "{}. `/research update {name}` runs it again, `/research continue \
+                             {name}` resumes it and `/research delete {name}` removes it.",
+                            codemason_research::ResearchError::AlreadyExists(name.clone())
+                        ),
                     );
                     return;
                 }
@@ -1272,7 +1282,10 @@ impl App {
                 });
             }
             ResearchCliCommand::Config => {
-                let research = self.load_research_config(None).unwrap_or_default().research;
+                // A config that fails to load is reported by
+                // `load_research_config`; the built-in defaults are shown then.
+                let config = self.load_research_config(None).unwrap_or_default();
+                let research = codemason_research::effective_research_settings(&config);
                 let body = serde_json::to_string_pretty(&research)
                     .unwrap_or_else(|e| format!("failed to render the research settings: {e}"));
                 self.append_assistant_text(&format!(

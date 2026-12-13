@@ -320,7 +320,7 @@ impl ResearchCliCommand {
         let (tokens, quoted) = if strict {
             split_args(input)
         } else {
-            split_recorded(input)
+            expand_equals_flags(split_recorded(input))
         };
         let args: Vec<&str> = tokens.iter().map(String::as_str).collect();
         if args.is_empty() {
@@ -505,11 +505,7 @@ impl ResearchCliCommand {
                             "--template" => template = Some((*v).to_string()),
                             "--fetch-concurrency" | "--fetch-concurrently" => match v.parse() {
                                 Ok(n) => fetch_concurrency = Some(n),
-                                Err(_) => {
-                                    invalid = Some(format!(
-                                        "--fetch-concurrently {v}: expected an integer"
-                                    ))
-                                }
+                                Err(_) => invalid = Some(format!("{arg} {v}: expected an integer")),
                             },
                             "--local-concurrently" => match v.parse() {
                                 Ok(n) => local_concurrency = Some(n),
@@ -626,7 +622,7 @@ impl ResearchCliCommand {
                             "--brief" => brief = Some((*v).to_string()),
                             "--age" | "--max-age" => match crate::source_age::AgeSpan::parse(v) {
                                 Ok(span) => max_age = Some(span),
-                                Err(e) => invalid = Some(format!("--age {v}: {e}")),
+                                Err(e) => invalid = Some(format!("{arg} {v}: {e}")),
                             },
                             _ => {
                                 // Unreachable: the outer guard covers every flag
@@ -756,6 +752,10 @@ impl ResearchCliCommand {
     /// that `verb` does not take (R-49), so a typo such as `list --archived`
     /// is reported instead of silently ignored.
     fn unknown_flag(verb: &str, rest: &[&str], allowed: &[&str]) -> Option<Self> {
+        // `-h`/`--help` after the verb asks for help, as it does before it.
+        if rest.iter().any(|arg| matches!(*arg, "-h" | "--help")) {
+            return Some(Self::Help);
+        }
         rest.iter()
             .find(|arg| Self::is_flag(arg) && !allowed.contains(arg))
             .map(|arg| Self::Invalid(format!("unknown flag `{arg}` for `{verb}`")))
@@ -1385,6 +1385,41 @@ fn split_recorded(input: &str) -> (Vec<String>, Vec<bool>) {
     split_tokens(input, true)
 }
 
+/// Split each unquoted `--flag=value` token of a recorded invocation into
+/// `--flag` and `value`.
+///
+/// clap accepts the `=` form, so a CLI-recorded argv can hold it; the replay
+/// parser reads flags and values as separate tokens. `--clarify=true` and
+/// `--clarify=false` become the `--clarify` / `--no-clarify` switches, since
+/// the replay grammar has no boolean value for that flag.
+///
+/// # Arguments
+/// * `split` - the tokens and their quoted flags from [`split_recorded`].
+///
+/// # Returns
+/// The expanded tokens and quoted flags; a split-off value is not quoted.
+fn expand_equals_flags((tokens, quoted): (Vec<String>, Vec<bool>)) -> (Vec<String>, Vec<bool>) {
+    let mut out_tokens = Vec::with_capacity(tokens.len());
+    let mut out_quoted = Vec::with_capacity(quoted.len());
+    for (token, was_quoted) in tokens.into_iter().zip(quoted) {
+        let split = (!was_quoted && token.starts_with("--"))
+            .then(|| token.split_once('='))
+            .flatten();
+        match split {
+            Some(("--clarify", "true")) => out_tokens.push("--clarify".to_string()),
+            Some(("--clarify", "false")) => out_tokens.push("--no-clarify".to_string()),
+            Some((flag, value)) => {
+                out_tokens.push(flag.to_string());
+                out_quoted.push(false);
+                out_tokens.push(value.to_string());
+            }
+            None => out_tokens.push(token),
+        }
+        out_quoted.push(was_quoted);
+    }
+    (out_tokens, out_quoted)
+}
+
 /// Quote `value` as one token of a recorded invocation.
 ///
 /// The inverse of the replay tokenizer: the value is wrapped in double quotes
@@ -1435,7 +1470,9 @@ fn split_tokens(input: &str, escapes: bool) -> (Vec<String>, Vec<bool>) {
                 was_quoted = true;
             }
             ' ' | '\t' if !in_quotes => {
-                if !current.is_empty() {
+                // A recorded `""` is an empty value, not nothing: dropping it
+                // would hand the value slot to the next flag.
+                if !current.is_empty() || (escapes && was_quoted) {
                     tokens.push(std::mem::take(&mut current));
                     quoted.push(was_quoted);
                 }
@@ -1444,7 +1481,7 @@ fn split_tokens(input: &str, escapes: bool) -> (Vec<String>, Vec<bool>) {
             _ => current.push(ch),
         }
     }
-    if !current.is_empty() {
+    if !current.is_empty() || (escapes && was_quoted) {
         tokens.push(current);
         quoted.push(was_quoted);
     }

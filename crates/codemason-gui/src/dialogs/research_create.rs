@@ -584,11 +584,22 @@ fn draw_option(
         // A labelled field like the others (R-43), not a hint over segments.
         Kind::TriSwitch { .. } => {
             let mut index = tri_index(state.tri(spec.flag));
+            // The Default segment names what the configuration answers, as
+            // a model dropdown's Default entry does.
+            let default_label = context
+                .defaults
+                .get(spec.flag)
+                .map(|value| format!("{} ({value})", TRI_LABELS[0]));
+            let labels = [
+                default_label.as_deref().unwrap_or(TRI_LABELS[0]),
+                TRI_LABELS[1],
+                TRI_LABELS[2],
+            ];
             if segmented_field(
                 ui,
                 palette,
                 spec.label,
-                &TRI_LABELS,
+                &labels,
                 &mut index,
                 Some(spec.hint),
             )

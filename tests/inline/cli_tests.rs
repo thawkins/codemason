@@ -715,3 +715,168 @@ fn research_create_forwards_every_option_to_the_run_request() {
     assert_eq!(req.evaluate, Some(true));
     assert_eq!(req.invocation.as_deref(), Some("argv"));
 }
+
+/// PR 244 review: the recorded CLI invocation quotes values, so a multi-word
+/// `--brief` replays whole instead of as its first word.
+#[test]
+fn record_cli_invocation_keeps_multi_word_values() {
+    let argv = [
+        "cdmn",
+        "research",
+        "create",
+        "x",
+        "rust async",
+        "--brief",
+        "for senior engineers",
+        "--mode=supervisor",
+        "--sources-dir=my docs",
+    ]
+    .map(String::from);
+    let recorded = super::record_cli_invocation(argv);
+    let req = codemason_research::ResearchRunRequest::from_invocation(&recorded).expect("parses");
+    assert_eq!(req.name, "x");
+    assert_eq!(req.topic, "rust async");
+    assert_eq!(req.brief.as_deref(), Some("for senior engineers"));
+    assert_eq!(req.mode.as_deref(), Some("supervisor"));
+    assert_eq!(req.sources_dir.as_deref(), Some("my docs"));
+}
+
+/// PR 244 review: `--clarify=false` still parses and turns clarification off.
+#[test]
+fn research_create_clarify_accepts_equals_bool() {
+    use codemason_research::cli::ResearchCliCommand;
+    let cli = TestCli::parse_from(["research", "create", "--clarify=false", "x", "rust"]);
+    match super::research_cli_command(cli.command).expect("maps") {
+        ResearchCliCommand::Create {
+            name,
+            topic,
+            clarify,
+            ..
+        } => {
+            assert_eq!(name, "x");
+            assert_eq!(topic, "rust");
+            assert_eq!(clarify, Some(false));
+        }
+        other => panic!("expected Create, got {other:?}"),
+    }
+}
+
+/// PR 244 review: the old `--clarify false` spelling is refused wherever the
+/// flag sits, rather than read as a name or topic word with clarification on;
+/// `--clarify rust` (R-44) and a literal after `--` are not.
+#[test]
+fn spaced_clarify_value_is_detected_by_position() {
+    let argv = |args: &[&str]| args.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+    for refused in [
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "--clarify",
+            "false",
+            "x",
+            "rust",
+        ]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "--clarify",
+            "true",
+            "rust",
+        ]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "rust",
+            "--clarify",
+            "false",
+        ]),
+    ] {
+        assert!(
+            super::spaced_clarify_value(&refused),
+            "{refused:?} must be refused"
+        );
+    }
+    for allowed in [
+        argv(&["cdmn", "research", "create", "x", "--clarify", "rust"]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "false",
+            "memories",
+            "--clarify",
+        ]),
+        argv(&["cdmn", "research", "create", "x", "--clarify=false", "rust"]),
+        argv(&[
+            "cdmn",
+            "research",
+            "create",
+            "x",
+            "rust",
+            "--",
+            "--clarify",
+            "false",
+        ]),
+    ] {
+        assert!(
+            !super::spaced_clarify_value(&allowed),
+            "{allowed:?} must be allowed"
+        );
+    }
+}
+
+/// PR 246 review: an empty value (`--brief=`) replays as empty instead of
+/// handing its slot to the next flag.
+#[test]
+fn record_cli_invocation_keeps_empty_values() {
+    let argv = [
+        "cdmn",
+        "research",
+        "create",
+        "x",
+        "topic",
+        "--brief=",
+        "--evaluate",
+    ]
+    .map(String::from);
+    let recorded = super::record_cli_invocation(argv);
+    let req = codemason_research::ResearchRunRequest::from_invocation(&recorded).expect("parses");
+    assert_eq!(req.brief.as_deref(), Some(""));
+    assert_eq!(req.evaluate, Some(true));
+    assert_eq!(req.topic, "topic");
+}
+
+/// PR 246 review: after `--` every argument is a literal, so a topic that
+/// looks like a flag replays as topic text, not as an option.
+#[test]
+fn record_cli_invocation_keeps_literals_after_terminator() {
+    let argv = ["cdmn", "research", "create", "x", "--", "--mode=supervisor"].map(String::from);
+    let recorded = super::record_cli_invocation(argv);
+    let req = codemason_research::ResearchRunRequest::from_invocation(&recorded).expect("parses");
+    assert_eq!(req.topic, "--mode=supervisor");
+    assert_eq!(req.mode, None);
+}
+
+/// PR 244 review: `cdmn research create` refuses a name already on disk, as
+/// the app and `POST /research` do, and says how to re-run or remove it.
+#[test]
+fn existing_item_refusal_refuses_a_name_on_disk() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/temp/cli-existing-item-refusal")
+        .join(std::process::id().to_string());
+    std::fs::create_dir_all(root.join("kilo/sources")).expect("item dir");
+    let refusal = super::existing_item_refusal(&root, "kilo").expect("refused");
+    assert!(refusal.contains("already exists"), "got: {refusal}");
+    assert!(
+        refusal.contains("cdmn research update kilo"),
+        "got: {refusal}"
+    );
+    assert!(super::existing_item_refusal(&root, "free-name").is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

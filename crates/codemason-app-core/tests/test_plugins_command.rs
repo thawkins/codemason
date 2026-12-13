@@ -558,6 +558,61 @@ async fn add_from_a_local_directory_installs_and_reports_enabled() {
     );
 }
 
+/// Stage a skill-only Claude plugin (the cnp-review shape: a nested
+/// `.claude-plugin/plugin.json` and `skills/<name>/SKILL.md`, no commands).
+fn write_claude_skill_plugin(dir: &std::path::Path, id: &str, skill: &str) {
+    std::fs::create_dir_all(dir.join(".claude-plugin")).expect("create manifest dir");
+    std::fs::write(
+        dir.join(".claude-plugin").join("plugin.json"),
+        format!(r#"{{"name":"{id}","version":"0.0.1","description":"skills only"}}"#),
+    )
+    .expect("write manifest");
+    let skill_dir = dir.join("skills").join(skill);
+    std::fs::create_dir_all(&skill_dir).expect("create skill dir");
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        format!("---\nname: {skill}\ndescription: A plugin skill\n---\n\nDo the thing.\n"),
+    )
+    .expect("write skill");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn add_offers_the_new_plugins_skills_in_the_slash_menu_at_once() {
+    let _lock = crate::global_env_lock();
+    let (_guard, temp) = enter_temp_dir();
+    // `add` mirrors the enabled flag into the user-global plugin ledger, so the
+    // global config is redirected under `temp` to keep the real one untouched.
+    let _global = support::GlobalConfigGuard::install(temp.path(), "{}");
+    let src = temp.path().join("src-skill-plugin");
+    write_claude_skill_plugin(&src, "cnp-review", "cnp-code-review");
+
+    let mut app = support::make_app();
+    app.cwd_path = temp.path().to_path_buf();
+    app.session.session_id = Some("test-session".to_string());
+
+    // Open the menu once before the install, so the skill registry is cached.
+    app.session.input = "/cnp".to_string();
+    app.update_slash_menu();
+
+    app.execute_slash_command(&format!("/plugins add {}", src.display()))
+        .await;
+    assert!(last_text(&app).contains("[ok]"), "add must succeed");
+
+    // Typing `/cnp` must now offer the plugin's skill without a restart.
+    app.session.input = "/cnp".to_string();
+    app.update_slash_menu();
+    let triggers: Vec<String> = app
+        .slash_menu
+        .as_ref()
+        .map(|menu| menu.matches.iter().map(|m| m.trigger.clone()).collect())
+        .unwrap_or_default();
+    assert!(
+        triggers.iter().any(|t| t == "cnp-code-review"),
+        "the installed plugin's skill is offered: {triggers:?}"
+    );
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn test_harness_reports_per_step_results_without_touching_the_session() {

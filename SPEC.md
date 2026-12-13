@@ -2707,8 +2707,12 @@ closes it so a line range can be typed (see below). The GUI draws it as a
 Material menu surface of roomy list options, each row leading with a folder,
 file or search icon (`material::list::dense_icon_option`; the icon is
 decorative and the path stays the row's accessible name), at most half the
-prompt's width (`MENTION_WIDTH_FACTOR`) and at most eight rows tall
-(`COMPLETION_MAX_ROWS`). The rows are virtualised with `ScrollArea::show_rows`,
+prompt's width (`MENTION_WIDTH_FACTOR`). The `@` browser and the `/` command
+table share one height rule: at least half the room above the prompt
+(`COMPLETION_MIN_ROOM_FRACTION`) or eight rows (`COMPLETION_MAX_ROWS`),
+whichever is taller, shrinking only when the matches fit in less and never
+taller than that room, so a bare `/` fills half the transcript instead of a
+short list that reads as missing commands. The rows are virtualised with `ScrollArea::show_rows`,
 so a folder of thousands of entries lays out only the rows in view rather than
 a widget and an accessibility node for each; the highlighted row is scrolled
 into view by an exact `vertical_scroll_offset` whenever the highlight moves or
@@ -3440,6 +3444,16 @@ graph LR
 
 In the GUI, the Codex plugin, Claude plugin and Claude connector indexes are prefetched at startup into an in-memory store index cache in `codemason-app-core`; the browsers read it (warnings surface on first open), `--refresh` or the footer Refresh button re-fetches it, and a marketplace add/remove refetches the affected index. The GUI presents plugins as a wide three-pane Plugin Store dialog with a Codex | Claude switcher and connectors as a separate Connectors dialog (sign-in badges, requested scopes, credential name, MCP servers); see `docs/superpowers/specs/2026-11-22-marketplace-browser-gui-design.md`.
 
+An install from this panel (`ENTER`, or the GUI's Install button) goes to
+the **user-global** plugin store (`~/.config/codemason/plugins/`), so the
+plugin is available in every session whatever its folder; the session
+folder's project store is used only when no global store resolves.
+`/plugins add <source>` still installs into the project store. After any
+successful install, removal, enable or disable the `/` menu re-resolves the
+plugins' skills and commands (`App::refresh_plugin_command_surface`), so a new
+plugin's skills (for example a skill-only Claude plugin) are offered at once,
+without a restart.
+
 The plugin-store browse panel opened by `/plugins codex` and `/plugins claude`
 (spec `catnav`, `pluginstores` FR-052) splits its inner area into a left-hand
 navigator column and the existing result column, and the navigator column is split
@@ -3582,16 +3596,16 @@ cdmn serve --addr 127.0.0.1:3000   # --addr defaults to 127.0.0.1:3000
 | GET | `/automation` | List configured automations (bearer) |
 | GET | `/automation/runs/{id}` | List an automation's run history (bearer) |
 | POST | `/automation/{id}/run` | Enqueue a manual run now (bearer) |
-| GET | `/research` | List research items; `?all=true` includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
+| GET | `/research` | List research items; `?all` (also `?all=true` or `?all=1`) includes archived items, `?q=` keeps those whose name, title, topic or status contains the text |
 | POST | `/research` | Create + run a research gathering session (returns `202 Accepted` with `Location` header) |
 | GET | `/research/{name}` | Show one research item (supports `?full=true` for extended metadata) |
 | PUT | `/research/{name}` | Replay the item's recorded invocation in the background (`202` with `Location`; `400` with no recorded invocation; `409` while a run is live) |
 | DELETE | `/research/{name}` | Delete a research item (requires `?confirm=delete-{name}`) |
 | GET | `/research/{name}/events` | SSE stream of a research run's events, replayed from the start (or after `Last-Event-ID`) and ended by `done` or `failed` |
 | POST | `/research/{name}/cancel` | Stop a research run in progress (`202`; `404` when none is live) |
-| POST | `/research/{name}/archive` | Archive a research item (`200`; `404` when there is no such item) |
-| POST | `/research/{name}/unarchive` | Return an archived item to the list (`200`; `404` when there is no such item) |
-| POST | `/research/{name}/continue` | Continue a stopped run in the background, with an optional `{"message": ...}` follow-up; resumes from its checkpoint when it has one (`202` with `Location`; `404`; `409` while a run is live) |
+| POST | `/research/{name}/archive` | Archive a research item (`200`; `404` when there is no such item; `409` while a run of it is live) |
+| POST | `/research/{name}/unarchive` | Return an archived item to the list (`200`; `404` when there is no such item; `409` when it is not archived or a run of it is live) |
+| POST | `/research/{name}/continue` | Continue a stopped run in the background, with an optional `{"message": ...}` follow-up (a blank message adds none); resumes from its checkpoint when it has one, with the recorded options but without re-reading the recorded seeds, and with clarification off (`202` with `Location`; `400` when a recorded path is outside the project root; `404`; `409` while a run is live) |
 
 #### 7.2.1 OpenAPI Contract and Typed Client (spec `openhands` FR-007)
 
@@ -4329,6 +4343,9 @@ overrides `--research-model`, `--compression-model`, and `--final-report-model` 
 `--no-clarify` (default) and `--clarify` control whether the pipeline
 asks a single clarifying question when the topic looks ambiguous (FR-005,
 FR-017). Clarification is disabled by default; `--clarify` opts in.
+On `cdmn research create` it takes a value only with `=` (`--clarify=false`);
+`--clarify false` is refused. A continue, and every HTTP create, update or
+continue, runs with clarification off, since none of them can answer it.
 `--brief <TEXT>` supplies an explicit research brief used as
 the mission statement for synthesis (FR-004).
 
@@ -4529,6 +4546,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 
 | Command | Purpose |
 |---------|---------|
+| `/research create <name> ...` on an existing name | Refused on every surface (app, `cdmn research create`, `POST /research` with `409`); `/research update <name>` runs it again, `/research continue <name>` resumes it, `/research delete <name>` removes it |
 | `/research create ... --mode tiered|supervisor|competitive` | Select research execution strategy |
 | `/research create ... --summarization-model <provider:model>` | Use a lightweight model for per-page webpage summaries |
 | `/research create ... --research-model <provider:model>` | Model for the sub-topic research loop (see `research.models.*`) |
@@ -4562,7 +4580,7 @@ in-memory strings; the implementation contains no `unsafe` code and no
 | `/research delete <name> --yes` | Delete a research item (the GUI requires `--yes`; the CLI prompts) |
 | `/research archive <name>` | Archive a research item |
 | `/research unarchive <name>` | Return an archived item to the list |
-| `/research config` | Print the effective `research` settings as JSON |
+| `/research config` | Print the effective `research` settings as JSON: `codemason.json` with each unset knob and `clarify` filled in from the built-in defaults (a knob with no built-in value, such as `max_search_calls`, stays out) |
 | `/research deck <name>` | Write `DECK-<YYYY-MM-DD>.md` for the item: a deterministic, LLM-free slide deck diffing two of its dated reports (§11.4.1) |
 | `/research deck <name> --from <date> --to <date>` | Diff the named report pair instead of the two most recent; one alone pairs with its adjacent dated report |
 | `/research deck <name> --elements <list>` | Restrict the deck to named elements (case-insensitive; slide label or report heading); unknown names are refused |
@@ -4782,15 +4800,18 @@ The research system is exposed via REST endpoints (all auth-protected):
   `404` when no run of that name is in progress. The run returns its item to
   the status it had and ends its stream with `done` / `cancelled`.
 - `PUT /research/{name}` — replay the item's recorded invocation as a new run
-  in the background (`202` with `Location`).
+  in the background (`202` with `Location`; `400` when a recorded
+  `from_files` / `sources_dir` path is outside the project root).
 - `POST /research/{name}/archive` / `POST /research/{name}/unarchive` — hide
-  an item from the default list or return it (R-48). `200`, or `404`.
+  an item from the default list or return it (R-48). `200`, `404`, or `409`
+  while a run of it is live (and, for unarchive, when it is not archived).
 - `POST /research/{name}/continue` — continue a stopped run in the background
   (R-48), as `/research continue` does. An optional JSON body
   `{"message": "..."}` adds a follow-up to the plan; a run stopped after
   gathering resumes from its checkpoint. Returns `202` with a `Location`
-  header for its events, `404` for an unknown item, or `409` while a run of it
-  is live.
+  header for its events, `400` when a recorded `from_files` / `sources_dir`
+  path is outside the project root, `404` for an unknown item, or `409` while
+  a run of it is live.
 
 The `POST /research` request body mirrors `ResearchRunRequest`:
 `name`, `topic`, `title`, `from_urls`, `from_files`, `sources_dir`,
@@ -7369,6 +7390,9 @@ create -h` lists only the common flags, and `--help` lists these too.
 | `max_web_results` | `--max-web-results` | derived from `--depth` |
 | `max_local_sources` | `--max-local-sources` | 10 |
 | `max_synthesis_sources` | `--max-synthesis-sources` | none |
+
+A configured `0` for `max_local_sources` or `max_synthesis_sources` reads as
+unset, so the built-in default applies.
 
 ### Other `research.*` keys
 

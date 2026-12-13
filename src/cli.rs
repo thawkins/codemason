@@ -283,9 +283,17 @@ pub enum ResearchCommands {
         no_clarify: bool,
         /// Ask a single clarifying question before web searches when the
         /// topic is ambiguous. Defaults to disabled; --clarify enables it.
-        /// A plain switch: the word after it is topic text, not a value.
-        #[arg(long, overrides_with = "no_clarify")]
-        clarify: bool,
+        /// A switch: the word after it is topic text, not a value. Give a
+        /// value only with `=` (`--clarify=false`).
+        #[arg(
+            long,
+            value_name = "BOOL",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "true",
+            overrides_with = "no_clarify"
+        )]
+        clarify: Option<bool>,
         /// Model for summarising fetched pages (default: the active model).
         #[arg(long, value_name = "MODEL", hide_short_help = true)]
         summarization_model: Option<String>,
@@ -298,7 +306,8 @@ pub enum ResearchCommands {
         /// Model for writing the final report.
         #[arg(long, value_name = "MODEL", hide_short_help = true)]
         final_report_model: Option<String>,
-        /// Maximum web search results kept per query.
+        /// Maximum web sources kept for the whole run (0 = derived from
+        /// --depth).
         #[arg(long, value_name = "N", hide_short_help = true)]
         max_web_results: Option<usize>,
         /// Maximum local files kept as sources.
@@ -749,9 +758,9 @@ fn research_cli_command(
                 max_concurrent_research_units,
                 // Unset leaves the default (off) to the run.
                 clarify: match (clarify, no_clarify) {
-                    (true, _) => Some(true),
-                    (_, true) => Some(false),
-                    _ => None,
+                    (Some(value), _) => Some(value),
+                    (None, true) => Some(false),
+                    (None, false) => None,
                 },
                 format,
                 sources_dir,
@@ -826,6 +835,121 @@ fn research_cli_command(
             force,
         },
     })
+}
+
+/// Record a CLI argv as a research invocation that replays exactly.
+///
+/// `research update` and `continue` read the recording back with the replay
+/// tokenizer, which splits on spaces. A plain `join(" ")` would turn
+/// `--brief "for senior engineers"` into a one-word brief, so a value holding
+/// a space, quote or backslash is quoted (clap's `--flag=value` form is split
+/// first in that case, so the quoted value stays a value).
+///
+/// # Arguments
+/// * `args` - the process argv, binary first.
+///
+/// # Returns
+/// The invocation string stored in the item's frontmatter.
+fn record_cli_invocation(args: impl IntoIterator<Item = String>) -> String {
+    // After clap's `--` terminator every argument is a literal, so the
+    // terminator is left out and each later argument is quoted: the replay
+    // parser reads a quoted token as a literal, never as a flag.
+    let mut literal = false;
+    args.into_iter()
+        .filter_map(|arg| {
+            if literal {
+                return Some(codemason_research::cli::quote_recorded_value(&arg));
+            }
+            if arg == "--" {
+                literal = true;
+                return None;
+            }
+            Some(record_option(&arg))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whether a recorded value must be quoted to replay as one token.
+fn recorded_needs_quotes(arg: &str) -> bool {
+    arg.is_empty() || arg.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\')
+}
+
+/// Record one argument before any `--` terminator: quoted when it needs it,
+/// with a quoted `--flag=value` split into `--flag` and the quoted value.
+///
+/// # Arguments
+/// * `arg` - the argument.
+///
+/// # Returns
+/// The recorded token or tokens.
+fn record_option(arg: &str) -> String {
+    let quote = |value: &str| {
+        if recorded_needs_quotes(value) {
+            codemason_research::cli::quote_recorded_value(value)
+        } else {
+            value.to_string()
+        }
+    };
+    match arg.split_once('=') {
+        // Only a value that needs quoting is split off; a plain
+        // `--flag=value` stays whole, which the replay parser expands
+        // (and maps `--clarify=false` to `--no-clarify`).
+        Some((flag, value))
+            if flag.starts_with("--")
+                && !recorded_needs_quotes(flag)
+                && recorded_needs_quotes(value) =>
+        {
+            format!("{flag} {}", quote(value))
+        }
+        _ => quote(arg),
+    }
+}
+
+/// The refusal for `cdmn research create` on a name already on disk, or
+/// `None` when the name is free.
+///
+/// The app and `POST /research` refuse an existing name (R-49); the CLI used
+/// to re-run into it instead, so the three surfaces disagreed.
+///
+/// # Arguments
+/// * `root` - the research root.
+/// * `name` - the item name.
+///
+/// # Returns
+/// The message to print, naming the commands that re-run or remove the item.
+fn existing_item_refusal(root: &std::path::Path, name: &str) -> Option<String> {
+    let research_name = codemason_research::ResearchName::try_new(name).ok()?;
+    codemason_research::io::ResearchIo::item_dir(root, &research_name)
+        .is_dir()
+        .then(|| {
+            format!(
+                "{}. `cdmn research update {name}` runs it again, `cdmn research continue \
+                 {name}` resumes it and `cdmn research delete {name}` removes it.",
+                codemason_research::ResearchError::AlreadyExists(name.to_string())
+            )
+        })
+}
+
+/// Whether a CLI argv gives `--clarify` a spaced `true`/`false` value.
+///
+/// `--clarify` once took a spaced value. It is now a switch whose next word
+/// is topic text, so `--clarify false` would read `false` as the name or
+/// topic and turn clarification on; that spelling is refused instead. The
+/// check runs on the raw argv because only there is the word's position
+/// next to the flag still known. Arguments after `--` are literals.
+///
+/// # Arguments
+/// * `args` - the process argv.
+///
+/// # Returns
+/// `true` when `--clarify` is directly followed by `true` or `false`.
+fn spaced_clarify_value(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|arg| *arg != "--")
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|pair| pair[0] == "--clarify" && matches!(pair[1].as_str(), "true" | "false"))
 }
 
 /// Build the run request for a parsed `create`, or `None` for any other
@@ -1172,10 +1296,21 @@ pub async fn handle_research_command_with_model(
             cliprintln!("codemason-research: unarchived research/{name}");
         }
         command @ ResearchCliCommand::Create { .. } => {
-            let invocation = Some(std::env::args().collect::<Vec<String>>().join(" "));
+            let argv: Vec<String> = std::env::args().collect();
+            if spaced_clarify_value(&argv) {
+                cliprintln_err!(
+                    "codemason-research: `--clarify` takes no spaced value; write `--clarify=false`, `--no-clarify` or `--clarify`"
+                );
+                return Err(CliExit::usage().into());
+            }
+            let invocation = Some(record_cli_invocation(argv));
             let Some(req) = create_run_request(command, invocation) else {
                 return Err(CliExit::usage().into());
             };
+            if let Some(refusal) = existing_item_refusal(manager.root(), &req.name) {
+                cliprintln_err!("codemason-research: {refusal}");
+                return Err(CliExit::failure().into());
+            }
             let name = req.name.clone();
             let title = req.title.clone().unwrap_or_default();
             let config_arc = Some(Arc::clone(&startup_config));
@@ -1599,7 +1734,8 @@ pub async fn handle_research_command_with_model(
             );
         }
         ResearchCliCommand::Config => {
-            let research = &startup_config.research;
+            // Effective values: an unset knob shows its built-in default.
+            let research = codemason_research::effective_research_settings(&startup_config);
             cliprintln!("{}", serde_json::to_string_pretty(&research)?);
         }
         ResearchCliCommand::Reindex => {

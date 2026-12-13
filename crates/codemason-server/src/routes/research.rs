@@ -277,7 +277,16 @@ async fn archive_research(
     Path(name): Path<String>,
 ) -> axum::response::Response {
     let manager = ResearchManager::new(research_root(&state));
-    match manager.archive(&name).await {
+    // A live run's final write would reset the status, so the change is
+    // refused until the run finishes, as delete does. The registry lock is
+    // held through the change so no run can start in between.
+    let runs = state.research_runs.lock().await;
+    if runs.contains_key(&name) {
+        return live_run_conflict("archive", &name);
+    }
+    let archived = manager.archive(&name).await;
+    drop(runs);
+    match archived {
         Ok(()) => (
             StatusCode::OK,
             Json(serde_json::json!({ "name": name, "status": "archived" })),
@@ -287,14 +296,43 @@ async fn archive_research(
     }
 }
 
+/// The `409` for a status change refused because a run of `name` is live.
+fn live_run_conflict(verb: &str, name: &str) -> axum::response::Response {
+    error_response(
+        StatusCode::CONFLICT,
+        format!("refusing to {verb} research/{name}: a research run for it is in progress"),
+    )
+    .into_response()
+}
+
 /// Return archived item `name` to the list (R-48): `200` with its new status,
-/// `404` when there is no such item.
+/// `404` when there is no such item, `409` when it is not archived or a run
+/// of it is live.
 async fn unarchive_research(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> axum::response::Response {
     let manager = ResearchManager::new(research_root(&state));
-    match manager.unarchive(&name).await {
+    let runs = state.research_runs.lock().await;
+    if runs.contains_key(&name) {
+        return live_run_conflict("unarchive", &name);
+    }
+    // `unarchive` leaves an item that is not archived unchanged; say so
+    // rather than answer `unarchived` for it.
+    match manager.show(&name).await {
+        Ok(item) if item.status != codemason_research::ResearchStatus::Archived => {
+            return error_response(
+                StatusCode::CONFLICT,
+                format!("research/{name} is not archived"),
+            )
+            .into_response();
+        }
+        Ok(_) => {}
+        Err(e) => return research_error_response(e).into_response(),
+    }
+    let unarchived = manager.unarchive(&name).await;
+    drop(runs);
+    match unarchived {
         Ok(()) => (
             StatusCode::OK,
             Json(serde_json::json!({ "name": name, "status": "unarchived" })),
@@ -352,6 +390,29 @@ async fn continue_research(
         )
         .into_response();
     };
+    // The run keeps its recorded options (mode, depth, ...), so a supervisor
+    // run resumes as one and finds its own checkpoint.
+    let (title, recorded) = match manager.show(&name).await {
+        Ok(item) => (item.title, item.invocation),
+        Err(_) => (name.clone(), None),
+    };
+    let mut run_req = codemason_research::ResearchRunRequest::for_continue(
+        &name,
+        &title,
+        "",
+        recorded.as_deref(),
+    );
+    // The recorded options may have been written by the CLI or the TUI, so
+    // the paths they read get the boundary `POST /research` applies, checked
+    // before the item's plan is changed.
+    if let Some(refusal) = out_of_root_refusal(
+        &run_req.from_files,
+        run_req.sources_dir.as_ref(),
+        &project_root_for(&state),
+    ) {
+        state.research_runs.lock().await.remove(&name);
+        return error_response(StatusCode::BAD_REQUEST, refusal).into_response();
+    }
     let resumed = match manager.continue_item(&name, message.as_deref()).await {
         Ok(resumed) => resumed,
         Err(e) => {
@@ -359,18 +420,7 @@ async fn continue_research(
             return research_error_response(e).into_response();
         }
     };
-    // The run keeps its recorded options (mode, depth, ...), so a supervisor
-    // run resumes as one and finds its own checkpoint.
-    let (title, recorded) = match manager.show(&name).await {
-        Ok(item) => (item.title, item.invocation),
-        Err(_) => (name.clone(), None),
-    };
-    let run_req = codemason_research::ResearchRunRequest::for_continue(
-        &name,
-        &title,
-        &resumed.plan.topic,
-        recorded.as_deref(),
-    );
+    run_req.topic = resumed.plan.topic;
     let cfg = state.config.read().await.clone();
     let mut config = codemason_research::build_session_config(&run_req, Some(&cfg));
     config.resume = true;
@@ -480,6 +530,39 @@ fn longest_existing_prefix_within(resolved: &StdPath, canonical_root: &StdPath) 
     }
 }
 
+/// The refusal for a run whose `from_files` or `sources_dir` resolves
+/// outside the project root, or `None` when every path is inside it.
+///
+/// `POST /research` checks the request's paths; a continue or update replays
+/// paths recorded by another front end, which need the same boundary.
+///
+/// # Arguments
+/// * `from_files` - the seed files.
+/// * `sources_dir` - the extra local sources directory.
+/// * `project_root` - the boundary.
+///
+/// # Returns
+/// The error message naming the first path outside the root.
+fn out_of_root_refusal(
+    from_files: &[String],
+    sources_dir: Option<&String>,
+    project_root: &StdPath,
+) -> Option<String> {
+    if let Some(bad) = first_out_of_root_path(from_files, project_root) {
+        return Some(format!(
+            "from_files entry '{bad}' resolves outside the project root '{}'",
+            project_root.display()
+        ));
+    }
+    let dir = sources_dir?;
+    first_out_of_root_path(std::slice::from_ref(dir), project_root).map(|bad| {
+        format!(
+            "sources_dir '{bad}' resolves outside the project root '{}'",
+            project_root.display()
+        )
+    })
+}
+
 /// Return the first `paths` entry that resolves outside `root`, if any.
 ///
 /// SEC-codemason-server-002 (SECTASKS T-016): an entry may be absolute, contain
@@ -521,13 +604,30 @@ fn first_out_of_root_path(paths: &[String], root: &StdPath) -> Option<String> {
 /// Query parameters for `GET /research` (R-48).
 #[derive(Deserialize)]
 struct ListResearchQuery {
-    /// Include archived items, as `list --all` does.
-    #[serde(default)]
+    /// Include archived items, as `list --all` does. Read as a flag, so
+    /// `?all`, `?all=1` and `?all=true` all ask for them.
+    #[serde(default, deserialize_with = "deserialize_query_flag")]
     all: bool,
     /// Keep the items whose name, title, topic or status contains this text
     /// (case-insensitive), as the app's List search does.
     #[serde(default)]
     q: Option<String>,
+}
+
+/// Read a query flag: present with no value, `1`, `true` or `yes` is on;
+/// `0`, `false` or `no` is off; anything else is refused (400).
+fn deserialize_query_flag<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    match raw.to_ascii_lowercase().as_str() {
+        "" | "1" | "true" | "yes" => Ok(true),
+        "0" | "false" | "no" => Ok(false),
+        other => Err(serde::de::Error::custom(format!(
+            "expected a flag (true/false, 1/0), got `{other}`"
+        ))),
+    }
 }
 
 async fn list_research(
@@ -914,7 +1014,9 @@ impl CreateResearchRequest {
             depth: self.depth.clone(),
             tier: self.tier.clone(),
             mode: self.mode.clone(),
-            clarify: None,
+            // The server cannot ask a clarifying question, so a configured
+            // `research.clarify` must not stop the run (PR 244 review).
+            clarify: Some(false),
             iterations: self.iterations,
             output_format: self.format.clone(),
             use_local: self.use_local,
@@ -1241,7 +1343,7 @@ async fn update_research(
         )
         .into_response();
     };
-    let mut run_req = match codemason_research::ResearchRunRequest::from_invocation(&recorded) {
+    let run_req = match replay_request(&recorded, &name, &item.title) {
         Ok(req) => req,
         Err(e) => {
             return error_response(
@@ -1251,9 +1353,15 @@ async fn update_research(
             .into_response();
         }
     };
-    // The item name and title from the frontmatter are authoritative.
-    run_req.name = name.clone();
-    run_req.title = Some(item.title.clone());
+    // The recorded paths may come from the CLI or the TUI, so they get the
+    // project-root boundary `POST /research` applies.
+    if let Some(refusal) = out_of_root_refusal(
+        &run_req.from_files,
+        run_req.sources_dir.as_ref(),
+        &project_root_for(&state),
+    ) {
+        return error_response(StatusCode::BAD_REQUEST, refusal).into_response();
+    }
 
     // In-flight guard + SSE broadcast channel (shared with POST /research),
     // registered atomically to close the check-then-insert race (FUNC-016).
@@ -1583,6 +1691,32 @@ fn run_event_stream(
             }
         }
     }
+}
+
+/// Rebuild the run request `PUT /research/{name}` replays from an item's
+/// recorded invocation.
+///
+/// The item name and title from the frontmatter are authoritative, and
+/// clarification is off: the server cannot ask the question, so a recorded
+/// `--clarify` or `research.clarify` must not stop the run.
+///
+/// # Arguments
+/// * `recorded` - the item's recorded invocation.
+/// * `name` - the item name.
+/// * `title` - the item title.
+///
+/// # Errors
+/// Returns the parse error when `recorded` does not describe a create run.
+fn replay_request(
+    recorded: &str,
+    name: &str,
+    title: &str,
+) -> Result<codemason_research::ResearchRunRequest, codemason_research::InvocationParseError> {
+    let mut run_req = codemason_research::ResearchRunRequest::from_invocation(recorded)?;
+    run_req.name = name.to_string();
+    run_req.title = Some(title.to_string());
+    run_req.clarify = Some(false);
+    Ok(run_req)
 }
 
 #[cfg(test)]

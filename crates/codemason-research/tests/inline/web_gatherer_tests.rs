@@ -3931,22 +3931,26 @@ async fn gather_summarizes_pages_concurrently() {
 /// captured rather than reported as timed out.
 #[tokio::test]
 async fn gather_does_not_time_out_fetches_while_summarizing() {
-    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_millis(400)));
+    // The summary outlasts the fetch timeout, so h1 is captured only if it
+    // keeps being polled while h0 is summarized.
+    let summarizer = Arc::new(SleepySummarizer::new(std::time::Duration::from_millis(900)));
     let hits = topic_hits(2);
-    // h0 takes one 40 ms stage; h1 needs five, 200 ms in all, inside the
-    // 250 ms timeout as long as it keeps being polled.
+    // h0 takes one 20 ms stage; h1 needs five, 100 ms in all, inside the
+    // 400 ms timeout as long as it keeps being polled. The margin absorbs a
+    // coarse timer (Windows rounds each sleep up to its ~15.6 ms tick, which
+    // pushed five 40 ms stages past a 250 ms timeout in CI).
     let stages = std::collections::HashMap::from([(hits[1].url.clone(), 5_u32)]);
     let search: Arc<dyn WebSearchTool> = Arc::new(FakeSearch {
         hits,
         calls: Mutex::new(Vec::new()),
     });
     let fetch: Arc<dyn WebFetchTool> = Arc::new(StagedFetch {
-        step: std::time::Duration::from_millis(40),
+        step: std::time::Duration::from_millis(20),
         stages,
     });
     let g = WebGatherer::new(search, fetch)
         .with_fetch_concurrency(2)
-        .with_fetch_timeout(std::time::Duration::from_millis(250))
+        .with_fetch_timeout(std::time::Duration::from_millis(400))
         .with_summarizer(summarizer);
     let sources = g.gather("topic", 2).await.unwrap();
     assert_eq!(

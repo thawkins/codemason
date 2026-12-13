@@ -831,7 +831,8 @@ impl ResearchManager {
     /// Resume an in-progress research item (T-012, T-014).
     ///
     /// Loads the saved state, applies an optional follow-up message by adding
-    /// a new sub-question, and persists the updated state. The saved state is
+    /// a new sub-question, and persists the updated state. A blank follow-up
+    /// is ignored. The saved state is
     /// written back unchanged when there is no follow-up (the item's status
     /// lives in the report frontmatter, not the state file).
     pub async fn continue_item(
@@ -851,7 +852,10 @@ impl ResearchManager {
             Err(e) => return Err(e),
         };
 
-        if let Some(msg) = follow_up {
+        // A blank follow-up (an HTTP client's empty form field) is no
+        // follow-up: it would change the topic, and so lose the checkpoint,
+        // while asking nothing.
+        if let Some(msg) = follow_up.map(str::trim).filter(|msg| !msg.is_empty()) {
             state.plan.topic.push_str(&format!("\n\nFollow-up: {msg}"));
             let id = format!("follow-up-{}", state.plan.sub_questions.len() + 1);
             state.add_sub_question(&id, msg, 10);
