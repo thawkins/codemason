@@ -12,8 +12,12 @@
 //! ## Scope
 //!
 //! This module owns the `/plugins` family only (FR-006, FR-014). Registering
-//! plugin-*contributed* tools and commands into the live session registries is
-//! the session-start integration (T-016), deliberately not done here.
+//! plugin-*contributed* tools into the live session registries is the
+//! session-start integration (T-016), deliberately not done here. The *command*
+//! half is adopted here: every subcommand that changes the store re-resolves the
+//! contributed slash surface
+//! ([`App::refresh_plugin_command_surface`](crate::app::App)), so a plugin
+//! installed mid-session is reachable from the `/` menu without a restart.
 //!
 //! ## `!Send` sandbox contexts
 //!
@@ -63,6 +67,13 @@ pub(super) fn handle_plugins_command(app: &mut crate::app::App, args: &str) -> O
             .and_then(|rest| rest.split_whitespace().next())
     {
         app.plugin_store_removed(id);
+    }
+    // Every subcommand that changes what the store contributes - an install, a
+    // removal, an enable or a disable - changes the plugin-contributed slash
+    // surface, so it is re-resolved before the next `/` menu build. A refused
+    // command changes nothing on disk, so the re-read is harmless.
+    if matches!(sub, "add" | "remove" | "enable" | "disable") {
+        app.refresh_plugin_command_surface();
     }
     result
 }
@@ -344,11 +355,11 @@ pub(crate) fn toggle_plugin_enabled(
     .unwrap_or_else(|| render_help(sub));
     let ok = !report.contains("[err]");
 
-    // A live enable/disable changes the plugin-contributed slash commands; the
-    // session command surface must adopt the new set so the `/` menu and help
-    // stay in step with the store.
+    // A live enable/disable changes the plugin-contributed slash commands and
+    // skill directories; the session command surface must adopt the new set so
+    // the `/` menu and help stay in step with the store.
     if ok {
-        app.plugin_commands = crate::app::state::plugin_commands_for_surface(&app.cwd_path);
+        app.refresh_plugin_command_surface();
     }
 
     // Rebuild the panel from the persisted state, keeping the cursor where it
@@ -380,5 +391,34 @@ pub(crate) fn toggle_plugin_enabled(
                 "enable"
             }
         )
+    }
+}
+
+impl crate::app::App {
+    /// Re-resolve everything the enabled plugins contribute to the slash
+    /// surface (spec `plugins` FR-031).
+    ///
+    /// A plugin contributes on two surfaces: the `commands/*.md` prompt commands
+    /// ([`App::plugin_commands`](crate::app::App)) and the `skills/` directories
+    /// skill discovery scans. An install, a removal and an enable/disable can
+    /// change either, so both are re-read here, and the cached user-invocable
+    /// skill registry is dropped so the next `/` menu build reloads it: without
+    /// that, a plugin installed mid-session contributes nothing to the `/` menu
+    /// until the project is switched or the app restarted, which reads as
+    /// "installed but dead".
+    ///
+    /// The user commands (`commands/*.md`) are re-resolved with the others
+    /// because their set depends on the skills: a command whose name a skill
+    /// already holds is excluded when it loads
+    /// ([`user_commands_for_surface`](crate::app::state::user_commands_for_surface)).
+    /// Leaving that list stale would let dispatch run a user command for a name
+    /// the menu now offers as the plugin's skill - `try_user_command` resolves
+    /// before `try_plugin_command` - and would keep a command missing after the
+    /// plugin holding its name is disabled or removed. This is the same pair the
+    /// project-switch path refreshes.
+    pub fn refresh_plugin_command_surface(&mut self) {
+        self.plugin_commands = crate::app::state::plugin_commands_for_surface(&self.cwd_path);
+        self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
+        self.cached_skill_registry = None;
     }
 }
