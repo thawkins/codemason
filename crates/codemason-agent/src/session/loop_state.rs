@@ -530,14 +530,82 @@ struct BashSimpleCommand {
 
 /// Characters that end an unquoted shell word.
 fn is_shell_metachar(c: char) -> bool {
-    c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>')
+    c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')')
+}
+
+/// Reserved words that may precede a simple command (`then rm x`, `! rm x`,
+/// `{ rm x; }`). They are dropped from the front of a command so the command
+/// that actually runs is the one checked.
+const BASH_RESERVED_WORDS: &[&str] = &[
+    "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "time",
+];
+
+/// Read the body of a `(...)` group whose opening `(` ends just before `*i`,
+/// leaving `*i` after the matching `)`. Quotes and escapes are skipped so a
+/// quoted `)` does not close the group. An unclosed group runs to the end.
+fn read_balanced_parens(chars: &[char], i: &mut usize) -> String {
+    let start = *i;
+    let mut depth = 1usize;
+    while let Some(&c) = chars.get(*i) {
+        *i += 1;
+        match c {
+            '\\' => *i += 1,
+            '\'' => {
+                while chars.get(*i).is_some_and(|q| *q != '\'') {
+                    *i += 1;
+                }
+                *i += 1;
+            }
+            '"' => {
+                while let Some(&q) = chars.get(*i) {
+                    *i += if q == '\\' { 2 } else { 1 };
+                    if q == '"' {
+                        break;
+                    }
+                }
+            }
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return chars[start..*i - 1].iter().collect();
+                }
+            }
+            _ => {}
+        }
+    }
+    chars
+        .get(start..)
+        .map(|rest| rest.iter().collect())
+        .unwrap_or_default()
+}
+
+/// Read the body of a backtick substitution whose opening backtick ends just
+/// before `*i`, leaving `*i` after the closing backtick.
+fn read_backticks(chars: &[char], i: &mut usize) -> String {
+    let mut body = String::new();
+    while let Some(&c) = chars.get(*i) {
+        *i += 1;
+        match c {
+            '`' => break,
+            '\\' => {
+                body.extend(chars.get(*i));
+                *i += 1;
+            }
+            _ => body.push(c),
+        }
+    }
+    body
 }
 
 /// Read one shell word starting at `*i`, removing quotes and backslash
 /// escapes so a quoted or escaped `>`, `<`, `;` or space stays part of the
 /// filename. Returns the word and whether any part of it was quoted or
 /// escaped (a quoted `2` before `>` is an argument, not a file descriptor).
-fn read_shell_word(chars: &[char], i: &mut usize) -> (String, bool) {
+/// The body of each `$(...)` or backtick substitution (unquoted or inside
+/// double quotes) is pushed to `subs` and left out of the word: the shell runs
+/// it as a command of its own.
+fn read_shell_word(chars: &[char], i: &mut usize, subs: &mut Vec<String>) -> (String, bool) {
     let mut word = String::new();
     let mut quoted = false;
     while let Some(&c) = chars.get(*i) {
@@ -560,6 +628,11 @@ fn read_shell_word(chars: &[char], i: &mut usize) -> (String, bool) {
                     *i += 1;
                     match q {
                         '"' => break,
+                        '$' if chars.get(*i) == Some(&'(') => {
+                            *i += 1;
+                            subs.push(read_balanced_parens(chars, i));
+                        }
+                        '`' => subs.push(read_backticks(chars, i)),
                         // Inside double quotes a backslash escapes only these.
                         '\\' if matches!(chars.get(*i), Some('"' | '\\' | '$' | '`')) => {
                             word.extend(chars.get(*i));
@@ -573,6 +646,14 @@ fn read_shell_word(chars: &[char], i: &mut usize) -> (String, bool) {
                 quoted = true;
                 word.extend(chars.get(*i + 1));
                 *i += 2;
+            }
+            '$' if chars.get(*i + 1) == Some(&'(') => {
+                *i += 2;
+                subs.push(read_balanced_parens(chars, i));
+            }
+            '`' => {
+                *i += 1;
+                subs.push(read_backticks(chars, i));
             }
             _ if is_shell_metachar(c) => break,
             _ => {
@@ -594,11 +675,17 @@ fn read_shell_word(chars: &[char], i: &mut usize) -> (String, bool) {
 /// Redirections handled: `>`, `>>`, `>|`, `<`, `<>`, `&>`, `&>>`, an optional
 /// numeric fd prefix (`2>`), and duplications (`2>&1`, `<&0`, `>&-`), which
 /// name no file. Here-doc / here-string words (`<<`, `<<<`) are not files.
-/// Command substitution and expansions are not interpreted.
+///
+/// Nested commands are returned as simple commands of their own: command
+/// substitution (`$(...)`, backticks, also inside double quotes), process
+/// substitution (`<(...)`, `>(...)`) and subshell / group bodies (`(...)`,
+/// `{ ...; }`), with a leading reserved word (`then`, `do`, `!`) dropped.
+/// Variable and other expansions are not interpreted.
 fn parse_bash_command(command: &str) -> Vec<BashSimpleCommand> {
     let chars: Vec<char> = command.chars().collect();
     let mut commands = Vec::new();
     let mut current = BashSimpleCommand::default();
+    let mut subs = Vec::new();
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
         if c.is_whitespace() && c != '\n' {
@@ -607,6 +694,11 @@ fn parse_bash_command(command: &str) -> Vec<BashSimpleCommand> {
         }
         let at = |offset: usize| chars.get(i + offset).copied();
         let op_len = match (c, at(1), at(2)) {
+            ('<' | '>', Some('('), _) => {
+                i += 2;
+                subs.push(read_balanced_parens(&chars, &mut i));
+                continue;
+            }
             ('&', Some('>'), Some('>')) => 3,
             ('&', Some('>'), _) => 2,
             ('>' | '<', Some('&'), _) => 2,
@@ -615,7 +707,7 @@ fn parse_bash_command(command: &str) -> Vec<BashSimpleCommand> {
             ('<', Some('<'), Some('<')) => 3,
             ('<', Some('<' | '>'), _) => 2,
             ('<', _, _) => 1,
-            ('\n' | ';' | '|' | '&', _, _) => {
+            ('\n' | ';' | '|' | '&' | '(' | ')', _, _) => {
                 commands.push(std::mem::take(&mut current));
                 i += 1;
                 continue;
@@ -623,7 +715,10 @@ fn parse_bash_command(command: &str) -> Vec<BashSimpleCommand> {
             _ => 0,
         };
         if op_len == 0 {
-            let (word, quoted) = read_shell_word(&chars, &mut i);
+            let (word, quoted) = read_shell_word(&chars, &mut i, &mut subs);
+            if !quoted && current.words.is_empty() && BASH_RESERVED_WORDS.contains(&word.as_str()) {
+                continue;
+            }
             // An unquoted all-digit word glued to `>`/`<` is a file
             // descriptor (`2>`), not an argument.
             let is_fd = !quoted
@@ -646,13 +741,16 @@ fn parse_bash_command(command: &str) -> Vec<BashSimpleCommand> {
         {
             i += 1;
         }
-        let (target, _) = read_shell_word(&chars, &mut i);
+        let (target, _) = read_shell_word(&chars, &mut i, &mut subs);
         let is_fd_dup = dup && (target == "-" || target.chars().all(|d| d.is_ascii_digit()));
         if !target.is_empty() && !here_doc && !is_fd_dup {
             current.redirects.push((target, write));
         }
     }
     commands.push(current);
+    for sub in subs {
+        commands.extend(parse_bash_command(&sub));
+    }
     commands.retain(|cmd| !cmd.words.is_empty() || !cmd.redirects.is_empty());
     commands
 }

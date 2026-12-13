@@ -356,6 +356,66 @@ fn test_deny_reason_bash_read_only_keeps_operands_beside_redirections() {
     );
 }
 
+/// A write nested in a command substitution, a process substitution, a
+/// subshell or a compound-command keyword is still a write: the shell runs it
+/// before (or as part of) the visible command.
+#[test]
+fn test_deny_reason_bash_read_only_sees_nested_commands() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    for command in [
+        "echo $(rm tests/a.rs)",
+        "echo \"$(rm tests/a.rs)\"",
+        "echo `rm tests/a.rs`",
+        "echo \"`rm tests/a.rs`\"",
+        "echo $(cat x; rm tests/a.rs)",
+        "echo $(echo $(rm tests/a.rs))",
+        "diff <(rm tests/a.rs) b",
+        "(rm tests/a.rs)",
+        "{ rm tests/a.rs; }",
+        "if true; then rm tests/a.rs; fi",
+        "for f in x; do rm tests/a.rs; done",
+        "! rm tests/a.rs",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+    // Quoted text is not executed.
+    for command in ["echo '$(rm tests/a.rs)'", "echo \"\\$(rm tests/a.rs)\""] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "{command}"
+        );
+    }
+}
+
+/// The scope check sees paths read inside a command substitution.
+#[test]
+fn test_deny_reason_bash_scope_sees_nested_commands() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    for command in [
+        "cat \"src/$(cat secrets/key)\"",
+        "cat src/`cat secrets/key`",
+        "cat src/$(cat secrets/key)",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("scope"), "{command}: reason: {reason}");
+    }
+    assert_eq!(
+        spec.deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "echo $(cat src/a.rs)"})
+        ),
+        None
+    );
+}
+
 // --- Integration: the permission layer denies and observes ------------------
 
 /// The mock returns one of these per `chat` call, in order; the last entry
