@@ -1298,23 +1298,46 @@ fn kill_process_group(pgid: i32) -> std::io::Result<()> {
 #[allow(clippy::redundant_pub_crate)]
 pub(crate) fn start_kill_tree(child: &mut tokio::process::Child) {
     if let Some(pid) = child.id() {
-        #[cfg(unix)]
-        if let Ok(pgid) = i32::try_from(pid) {
-            // INTENTIONAL: the group may already have exited
-            let _ = kill_process_group(pgid);
-        }
-        #[cfg(windows)]
-        {
-            // INTENTIONAL: best effort; the direct kill below still runs
-            let _ = std::process::Command::new("taskkill")
-                .args(["/T", "/F", "/PID", &pid.to_string()])
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
-        }
+        kill_descendants(pid);
     }
     // INTENTIONAL: the child may already have exited
     let _ = child.start_kill();
+}
+
+/// Kill a blocking (`std`) child and every process it started.
+///
+/// The synchronous twin of [`start_kill_tree`], for callers that spawn with
+/// [`std::process::Command`]. On Unix the child must have been spawned as the
+/// leader of its own process group (`CommandExt::process_group(0)`); otherwise
+/// only the direct child is killed. Best effort: the caller still waits for
+/// the child.
+///
+/// # Arguments
+///
+/// * `child` - the running child to kill, with its descendants.
+pub fn kill_std_child_tree(child: &mut std::process::Child) {
+    kill_descendants(child.id());
+    // INTENTIONAL: the child may already have exited
+    let _ = child.kill();
+}
+
+/// Signal the process tree rooted at `pid`: its process group on Unix, its
+/// whole tree through `taskkill /T` on Windows. Best effort.
+fn kill_descendants(pid: u32) {
+    #[cfg(unix)]
+    if let Ok(pgid) = i32::try_from(pid) {
+        // INTENTIONAL: the group may already have exited
+        let _ = kill_process_group(pgid);
+    }
+    #[cfg(windows)]
+    {
+        // INTENTIONAL: best effort; the caller's direct kill still runs
+        let _ = std::process::Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }
 
 /// Describe a process exit status for the tool result.

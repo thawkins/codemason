@@ -529,9 +529,16 @@ fn add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run() {
     let hooks = root.join("hooks");
     std::fs::create_dir_all(&hooks).expect("hooks dir");
     let hook = hooks.join("post-checkout");
+    // The stalling hook records its pid and then becomes the `sleep`, so the
+    // test can check the kill reached git's descendants too.
+    let pid_file = root.join("hook.pid");
+    let pid_path = pid_file.to_string_lossy().replace('\\', "/");
     std::fs::write(
         &hook,
-        "#!/bin/sh\nif [ -f RS04_STALL ]; then sleep 10; fi\nexit 0\n",
+        format!(
+            "#!/bin/sh\nif [ -f RS04_STALL ]; then echo $$ > '{pid_path}'; exec sleep 10; fi\n\
+             exit 0\n"
+        ),
     )
     .expect("hook");
     #[cfg(unix)]
@@ -566,4 +573,25 @@ fn add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run() {
         elapsed < TEST_GIT_TIMEOUT,
         "the clone must be killed before the timeout, took {elapsed:?}"
     );
+    // Killing only `git` left the hook's `sleep` running with git's inherited
+    // handles (on Windows, the test process's own stdout and stderr too, which
+    // nextest reported as a leak). The whole tree must be gone.
+    #[cfg(target_os = "linux")]
+    {
+        let pid = std::fs::read_to_string(&pid_file).expect("the stalling hook ran");
+        let stat = PathBuf::from(format!("/proc/{}/stat", pid.trim()));
+        let alive = || {
+            std::fs::read_to_string(&stat).is_ok_and(|s| {
+                // The state follows the parenthesised command name; a zombie
+                // (`Z`) is dead and only waiting to be reaped.
+                s.rsplit_once(") ")
+                    .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+            })
+        };
+        let gone_by = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while alive() && std::time::Instant::now() < gone_by {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!alive(), "the clone's hook process outlived the killed git");
+    }
 }
