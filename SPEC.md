@@ -3443,7 +3443,7 @@ plugin is available in every session whatever its folder; the session
 folder's project store is used only when no global store resolves.
 `/plugins add <source>` still installs into the project store. After any
 successful install, removal, enable or disable the `/` menu re-resolves the
-plugins' skills and commands (`App::refresh_plugin_surface`), so a new
+plugins' skills and commands (`App::refresh_plugin_command_surface`), so a new
 plugin's skills (for example a skill-only Claude plugin) are offered at once,
 without a restart.
 

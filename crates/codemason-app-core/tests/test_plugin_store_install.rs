@@ -93,15 +93,50 @@ fn entry(id: &str, source: &str) -> StoreEntry {
 
 /// An app with the Codex panel open, a fake session, and the given entries.
 fn open_with_entries(cwd: std::path::PathBuf, entries: Vec<StoreEntry>) -> App {
+    open_with_kind(cwd, StoreKind::Codex, entries)
+}
+
+/// An app with the given store's panel open, a fake session, and the given
+/// entries.
+fn open_with_kind(cwd: std::path::PathBuf, kind: StoreKind, entries: Vec<StoreEntry>) -> App {
     let mut app = support::make_app();
     app.cwd_path = cwd;
     app.session.session_id = Some("s1".to_string());
-    app.open_plugin_store(StoreKind::Codex, "", false);
+    app.open_plugin_store(kind, "", false);
     app.plugin_store
         .as_mut()
         .expect("panel open")
         .set_entries(entries);
     app
+}
+
+/// A Claude plugin source directory under `root`: one prompt command in
+/// `commands/` and one user-invocable skill in `skills/`.
+///
+/// Only the Claude dialect scans `commands/`, so a fixture for the
+/// contributed-surface tests has to be a `.claude-plugin/plugin.json` tree.
+fn claude_source(root: &std::path::Path, id: &str) -> std::path::PathBuf {
+    let plugin = root.join(format!("{id}-src"));
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).expect("manifest dir");
+    std::fs::write(
+        plugin.join(".claude-plugin").join("plugin.json"),
+        format!(r#"{{ "name": "{id}", "version": "1.0.0" }}"#),
+    )
+    .expect("manifest");
+    std::fs::create_dir_all(plugin.join("commands")).expect("commands dir");
+    std::fs::write(
+        plugin.join("commands").join("kit-review.md"),
+        "---\ndescription: Review a change\n---\nReview $ARGUMENTS\n",
+    )
+    .expect("command file");
+    let skill = plugin.join("skills").join("kit-reviewer");
+    std::fs::create_dir_all(&skill).expect("skill dir");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: kit-reviewer\ndescription: Review things\n---\nReview body\n",
+    )
+    .expect("skill file");
+    plugin
 }
 
 fn last_message(app: &App) -> String {
@@ -474,4 +509,113 @@ fn the_poll_recovers_a_poisoned_slot_without_panicking() {
 
     // Must return without panicking.
     app.poll_plugin_store_install_result();
+}
+
+// -- The installed plugin's contributions reach the `/` menu (FR-031) ---------
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn installing_a_plugin_publishes_its_commands_and_skills() {
+    // The trusted enabled-ledger lives in the user-global store, so the global
+    // config root is redirected into the temp tree: the install must not touch
+    // the developer's real `~/.config/codemason/plugins/_state.json`.
+    let _lock = crate::global_env_lock();
+    let temp = temp_dir("install-surface");
+    let _global = support::GlobalConfigGuard::install(&temp, "{}");
+    let source = claude_source(&temp, "review-kit");
+    let mut app = open_with_kind(
+        temp.clone(),
+        StoreKind::Claude,
+        vec![entry("review-kit", source.to_str().unwrap())],
+    );
+    // The caches a session holds while it runs: the command list resolved at
+    // startup, and the skill registry cached at the first `/` menu open. An
+    // install that never re-reads them contributes nothing until a restart,
+    // which is the "installed but no commands appear" report.
+    app.plugin_commands.clear();
+    app.cached_skill_registry = Some(codemason_agent::skill::SkillRegistry::load(&temp, &[]));
+
+    handle_key(&mut app, key(KeyCode::Enter)).await;
+    drain_install(&mut app);
+
+    assert!(
+        app.plugin_commands
+            .iter()
+            .any(|c| c.trigger == "kit-review"),
+        "the installed plugin's `commands/*.md` joins the slash surface: {:?}",
+        app.plugin_commands
+            .iter()
+            .map(|c| c.trigger.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        app.cached_skill_registry.is_none(),
+        "the cached skill registry is dropped so the next `/` menu build scans \
+         the new plugin's skill directory"
+    );
+    let reloaded = codemason_agent::skill::SkillRegistry::load(&temp, &[]);
+    assert!(
+        reloaded
+            .list_user_invocable()
+            .iter()
+            .any(|s| s.name == "kit-reviewer"),
+        "the reload the dropped cache forces lists the plugin's user-invocable \
+         skill: {:?}",
+        reloaded
+            .list_user_invocable()
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn installing_a_plugin_re_resolves_user_command_collisions() {
+    let _lock = crate::global_env_lock();
+    let temp = temp_dir("install-user-command-collision");
+    let _global = support::GlobalConfigGuard::install(&temp, "{}");
+    let source = claude_source(&temp, "review-kit");
+    // A project command named after the skill the plugin ships. While no skill
+    // holds the name it loads; once the plugin is in, the skill owns it and the
+    // command must stop being offered - `try_user_command` resolves before
+    // `try_plugin_command`, so a stale entry would execute the command for a
+    // name the menu now shows as the skill.
+    let commands = temp.join(".codemason").join("commands");
+    std::fs::create_dir_all(&commands).expect("commands dir");
+    std::fs::write(
+        commands.join("kit-reviewer.md"),
+        "---\ndescription: Project review\n---\nReview $ARGUMENTS\n",
+    )
+    .expect("command file");
+
+    let mut app = open_with_kind(
+        temp.clone(),
+        StoreKind::Claude,
+        vec![entry("review-kit", source.to_str().unwrap())],
+    );
+    // The set a running session holds: loaded before the plugin was installed,
+    // when nothing else claimed the name.
+    app.user_commands = codemason_agent::user_command::load_user_commands(
+        &temp,
+        &std::collections::BTreeSet::new(),
+    )
+    .0;
+    assert!(
+        app.user_commands.iter().any(|c| c.name == "kit-reviewer"),
+        "the project command loads while no builtin or skill holds its name"
+    );
+
+    handle_key(&mut app, key(KeyCode::Enter)).await;
+    drain_install(&mut app);
+
+    assert!(
+        !app.user_commands.iter().any(|c| c.name == "kit-reviewer"),
+        "the plugin's same-named skill takes the name back, so dispatch reaches \
+         the skill instead of the stale user command: {:?}",
+        app.user_commands
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+    );
 }
