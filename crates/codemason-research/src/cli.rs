@@ -246,6 +246,22 @@ pub enum ResearchCliCommand {
         /// The export format; `pdf` when `--format` is omitted.
         format: crate::export::ExportFormat,
     },
+    /// `/research schedule <name> <daily|weekly|monthly|schedule>
+    /// [--notify-always]` - re-run the item on a schedule and alert when its
+    /// findings change.
+    Schedule {
+        /// URL-safe research item name.
+        name: String,
+        /// A cadence word or a cron schedule expression (`every 2d`).
+        schedule: String,
+        /// Alert after every run, not only when findings change.
+        notify_always: bool,
+    },
+    /// `/research unschedule <name>` - remove the item's schedule.
+    Unschedule {
+        /// URL-safe research item name.
+        name: String,
+    },
     /// `codemason research cluster <name> [--force]`
     Cluster {
         /// URL-safe research item name.
@@ -355,6 +371,10 @@ impl ResearchCliCommand {
             "update" => Self::parse_update(&args[1..]),
             "cluster" => Self::parse_cluster(&args[1..]),
             "export" => Self::parse_export(&args[1..]),
+            "schedule" => Self::parse_schedule(&args[1..]),
+            "unschedule" => Self::Unschedule {
+                name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
+            },
             "deck" => Self::parse_deck(&args[1..]),
             "config" => Self::Config,
             "reindex" => Self::Reindex,
@@ -382,7 +402,17 @@ impl ResearchCliCommand {
             | Self::Update { name }
             | Self::Cluster { name, .. }
             | Self::Export { name, .. }
+            | Self::Unschedule { name }
             | Self::Deck { name, .. } => name.is_empty().then_some("a research item name"),
+            Self::Schedule { name, schedule, .. } => {
+                if name.is_empty() {
+                    Some("a research item name")
+                } else {
+                    schedule
+                        .is_empty()
+                        .then_some("a schedule (daily, weekly, monthly or `every <duration>`)")
+                }
+            }
             Self::Search { query, .. } => query.is_empty().then_some("a search query"),
             _ => None,
         };
@@ -407,6 +437,8 @@ impl ResearchCliCommand {
             Self::Update { .. } => "update",
             Self::Cluster { .. } => "cluster",
             Self::Export { .. } => "export",
+            Self::Schedule { .. } => "schedule",
+            Self::Unschedule { .. } => "unschedule",
             Self::Deck { .. } => "deck",
             Self::Config => "config",
             Self::Reindex => "reindex",
@@ -918,6 +950,25 @@ impl ResearchCliCommand {
         Self::Export { name, format }
     }
 
+    /// Parse `schedule <name> <schedule words...> [--notify-always]`: every
+    /// word after the name that is not the flag is the schedule.
+    fn parse_schedule(rest: &[&str]) -> Self {
+        if let Some(flag) = rest
+            .iter()
+            .find(|a| a.starts_with("--") && **a != "--notify-always")
+        {
+            return Self::Invalid(format!("unknown flag `{flag}` for `schedule`"));
+        }
+        let mut words = rest.iter().filter(|a| !a.starts_with("--"));
+        let name = words.next().map(|w| (*w).to_string()).unwrap_or_default();
+        let schedule = words.copied().collect::<Vec<_>>().join(" ");
+        Self::Schedule {
+            name,
+            schedule,
+            notify_always: rest.contains(&"--notify-always"),
+        }
+    }
+
     fn parse_cluster(rest: &[&str]) -> Self {
         Self::Cluster {
             name: Self::first_positional(rest, &[]).unwrap_or_default(),
@@ -1043,6 +1094,10 @@ impl ResearchCliCommand {
   cancel <name>                    Stop a run in progress
   cluster <name> [--force]         Extract concept clusters for a run
   export <name> [--format <fmt>]   Export the newest report (pdf, docx, html, bib, ris)
+  schedule <name> <when> [--notify-always]
+                                   Re-run on a schedule (daily, weekly, monthly or
+                                   `every <duration>`); alert when findings change
+  unschedule <name>                Remove a run's schedule
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings
   reindex                          Rebuild the research index from disk
@@ -1143,6 +1198,8 @@ pub const VERBS: &[&str] = &[
     "cancel",
     "cluster",
     "export",
+    "schedule",
+    "unschedule",
     "deck",
     "config",
     "reindex",
@@ -1211,6 +1268,7 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--elements",
     "--include-old",
     "--out",
+    "--notify-always",
 ];
 
 /// The other spellings a flag still parses under (R-45), kept out of

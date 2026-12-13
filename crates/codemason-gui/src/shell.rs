@@ -675,6 +675,23 @@ impl Shell {
                     dialogs::research_list::ResearchActionKind::Export(format) => {
                         self.app.research_export_from_menu(&action.name, format);
                     }
+                    dialogs::research_list::ResearchActionKind::Schedule {
+                        cadence,
+                        notify_always,
+                    } => {
+                        self.app.status =
+                            match self
+                                .app
+                                .research_schedule(&action.name, &cadence, notify_always)
+                            {
+                                Ok(line) | Err(line) => line,
+                            };
+                    }
+                    dialogs::research_list::ResearchActionKind::Unschedule => {
+                        self.app.status = match self.app.research_unschedule(&action.name) {
+                            Ok(line) | Err(line) => line,
+                        };
+                    }
                     dialogs::research_list::ResearchActionKind::OpenFolder => {
                         let folder = self.app.cwd_path.join("research").join(&action.name);
                         ui.ctx().open_url(egui::OpenUrl::new_tab(format!(

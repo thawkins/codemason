@@ -14,6 +14,12 @@
   report to `research/<name>/export/`. BibTeX and RIS list the cited sources.
   In the GUI: the viewer's **Export** menu and the List row menu's
   **Export as ...** entries.
+- `/research schedule <name> <daily|weekly|monthly|every <duration>>
+  [--notify-always]` and `/research unschedule <name>`: re-run a research item
+  on the cron scheduler. Each run writes `research/<name>/CHANGES-<date>.md`
+  and raises an alert when findings changed. In the GUI: the List row menu's
+  **Schedule updates...** form, the next run under the row's status, a
+  **Research** badge on the Cron dialog card, and a **View changes** snackbar.
 
 ### Removed
 

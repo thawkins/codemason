@@ -229,6 +229,9 @@ const RUN_DETAIL: &str = "It starts once, now. Its schedule is unchanged.";
 /// The badge on a live run.
 const LIVE_LABEL: &str = "Live";
 
+/// The badge on a research schedule's card.
+pub const RESEARCH_BADGE: &str = "Research";
+
 /// The badge on a paused run.
 const PAUSED_LABEL: &str = "Paused";
 
@@ -741,6 +744,11 @@ fn card_ui(
                     (BadgeTone::Neutral, PAUSED_LABEL)
                 };
                 badge(ui, palette, tone, label);
+                // A research schedule re-runs `/research update`, not an agent.
+                if row.agent_type == codemason_app_core::app::research_schedule::RESEARCH_CRON_AGENT
+                {
+                    badge(ui, palette, BadgeTone::Secondary, RESEARCH_BADGE);
+                }
             });
         });
         let now = chrono::Utc::now();

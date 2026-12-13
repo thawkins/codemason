@@ -174,6 +174,25 @@ count equals the cited-source count, and that the HTML holds no credentials.
 **What the tools do:** Perplexity Tasks run daily, weekly or monthly. Elicit
 Alerts and Routines re-run research and report what changed.
 
+**Status: implemented** (`app-core/src/app/research_schedule.rs`). As built:
+- No `kind` column and no migration: a research schedule is a cron event whose
+  agent is the reserved name `research` and whose prompt is
+  `/research update <name> [--notify-always]`. The scheduler branches on that
+  name before its unknown-agent check and runs the update in its own task.
+- The diff compares the report text before and after the run (with
+  `parse_report` and `diff_reports`), not the two newest dated files, so a
+  same-day update that rewrites the day's report is still compared.
+- The alert is an `AgentNotice` with a sentinel prefix, shown whatever session
+  is focused: a status line and log entry, and in the GUI a snackbar with
+  **View changes**.
+- GUI: the List row menu's **Schedule updates...** opens the form in the
+  dialog's confirmation panel (Daily / Weekly / Monthly, no Custom; a typed
+  `every <duration>` covers that). The next run is shown under the row's status
+  badge rather than in a new column. Cron dialog cards get a **Research**
+  badge; the "Open report" card action was not built.
+- No HTTP route and no `cdmn research schedule`: schedules fire only while the
+  app's scheduler runs, so they are managed from the app.
+
 **What we reuse:**
 - The cron system: the `cron_events` store, the scheduler loop in
   `app-core/src/app/cron.rs`, and the GUI Cron dialog (`dialogs/cron.rs`).

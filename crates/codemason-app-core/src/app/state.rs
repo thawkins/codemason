@@ -3850,6 +3850,9 @@ pub struct App {
     /// changed, it auto-transitions to `"ready"` so the indicator reflects
     /// that the system has finished the command and is ready for input.
     pub status_set_at: Option<std::time::Instant>,
+    /// The last change alert a scheduled research update raised, until the
+    /// user dismisses it or opens its change summary.
+    pub research_alert: Option<crate::app::research_schedule::ResearchAlert>,
     /// Snapshot of the status value recorded in [`App::status_set_at`].
     ///
     /// The expiry only fires when the current status still matches this

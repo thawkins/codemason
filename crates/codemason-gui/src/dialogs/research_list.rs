@@ -66,16 +66,19 @@ use codemason_app_core::app::research_menu::{
     ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, search_and_sort,
     with_live_runs,
 };
+use codemason_app_core::app::research_schedule::CADENCES;
 use egui::Id;
 
 use crate::dialogs::{material_hint, material_modal_framed};
 use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
+use crate::material::checkbox::checkbox;
 use crate::material::chip::{ChipKind, chip};
 use crate::material::feedback::linear_progress;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::menu::{menu_frame, menu_item};
+use crate::material::segmented::segmented_buttons;
 use crate::material::table::{
     HEADER_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
 };
@@ -117,6 +120,15 @@ pub const UNARCHIVE_LABEL: &str = "Unarchive";
 
 /// The row menu entry that deletes the item, after a confirmation.
 pub const DELETE_LABEL: &str = "Delete";
+
+/// The row menu entry that opens the schedule form.
+pub const SCHEDULE_LABEL: &str = "Schedule updates...";
+
+/// The row menu entry that removes an item's schedule.
+pub const UNSCHEDULE_LABEL: &str = "Remove schedule";
+
+/// The schedule form's checkbox: alert only when findings change.
+pub const NOTIFY_CHANGES_LABEL: &str = "Only notify when findings change";
 
 /// The prefix of a row menu's export entries ("Export as PDF", ...).
 pub const EXPORT_AS_LABEL: &str = "Export as";
@@ -226,6 +238,17 @@ pub enum ResearchActionKind {
     Manage(ResearchManage),
     /// Export the newest report, as `/research export <name> --format` does.
     Export(codemason_app_core::app::research_menu::ExportFormat),
+    /// Re-run the item on a schedule, as `/research schedule` does (asked
+    /// for on the schedule form): the cadence word and whether to alert
+    /// after every run rather than only when findings change.
+    Schedule {
+        /// `daily`, `weekly` or `monthly`.
+        cadence: String,
+        /// Alert after every run.
+        notify_always: bool,
+    },
+    /// Remove the item's schedule, as `/research unschedule` does.
+    Unschedule,
 }
 
 /// An action the reader must confirm before it runs (R-33): the dialog shows
@@ -238,6 +261,11 @@ struct Pending {
     question: String,
     /// The follow-up typed into Continue's confirmation (R-55).
     follow_up: String,
+    /// The schedule form's cadence: an index into
+    /// [`CADENCES`](codemason_app_core::app::research_schedule::CADENCES).
+    cadence: usize,
+    /// The schedule form's "only notify when findings change" box.
+    changes_only: bool,
 }
 
 /// The egui memory slot of the confirmation the dialog is showing.
@@ -405,7 +433,7 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
             if rows.is_empty() {
                 material_hint(ui, &palette, NOTHING_TO_SHOW);
             } else {
-                chosen = table(ui, &palette, &rows);
+                chosen = table(ui, &palette, &rows, &app.research_schedules());
             }
         },
         |_, ()| {},
@@ -421,6 +449,8 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                     action,
                     question,
                     follow_up: String::new(),
+                    cadence: 0,
+                    changes_only: true,
                 },
             );
         });
@@ -444,6 +474,7 @@ fn needs_confirm(kind: &ResearchActionKind) -> bool {
         kind,
         ResearchActionKind::Update
             | ResearchActionKind::Continue(_)
+            | ResearchActionKind::Schedule { .. }
             | ResearchActionKind::Manage(ResearchManage::Delete)
     )
 }
@@ -454,6 +485,11 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
     match action.kind {
         ResearchActionKind::Manage(ResearchManage::Delete) => format!(
             "Delete research/{} and everything in it? This cannot be undone.",
+            action.name
+        ),
+        ResearchActionKind::Schedule { .. } => format!(
+            "Re-run {} on a schedule? Each run replays its recorded command while \
+             the app is open, and the changes are written to CHANGES-<date>.md.",
             action.name
         ),
         ResearchActionKind::Continue(_) => format!(
@@ -489,10 +525,13 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
 /// (which returns to the table).
 fn confirm(ui: &mut egui::Ui, palette: &Palette, mut pending: Pending) -> Option<ResearchAction> {
     let continuing = matches!(pending.action.kind, ResearchActionKind::Continue(_));
+    let scheduling = matches!(pending.action.kind, ResearchActionKind::Schedule { .. });
     // The question scrolls in the room above Back and Confirm: a long
     // recorded command must not push the buttons out of the window.
     let field_room = if continuing {
         crate::material::text_field::HEIGHT + space::MD
+    } else if scheduling {
+        2.0 * (crate::material::button::HEIGHT + space::MD)
     } else {
         0.0
     };
@@ -525,6 +564,20 @@ fn confirm(ui: &mut egui::Ui, palette: &Palette, mut pending: Pending) -> Option
         }
         ui.add_space(space::MD);
     }
+    if scheduling {
+        let before = (pending.cadence, pending.changes_only);
+        let labels: Vec<&str> = CADENCES.iter().map(|(label, _)| *label).collect();
+        segmented_buttons(ui, palette, &labels, &mut pending.cadence);
+        ui.add_space(space::MD);
+        if checkbox(ui, palette, pending.changes_only, NOTIFY_CHANGES_LABEL).clicked() {
+            pending.changes_only = !pending.changes_only;
+        }
+        if (pending.cadence, pending.changes_only) != before {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(pending_id(), pending.clone()));
+        }
+        ui.add_space(space::MD);
+    }
     let mut chosen = None;
     ui.horizontal(|ui| {
         if button(ui, palette, ButtonKind::Text, None, BACK_LABEL).clicked() {
@@ -536,6 +589,16 @@ fn confirm(ui: &mut egui::Ui, palette: &Palette, mut pending: Pending) -> Option
                 let follow_up = pending.follow_up.trim();
                 action.kind =
                     ResearchActionKind::Continue((!follow_up.is_empty()).then(|| follow_up.into()));
+            }
+            if scheduling {
+                let (label, _) = CADENCES
+                    .get(pending.cadence)
+                    .copied()
+                    .unwrap_or(CADENCES[0]);
+                action.kind = ResearchActionKind::Schedule {
+                    cadence: label.to_ascii_lowercase(),
+                    notify_always: !pending.changes_only,
+                };
             }
             chosen = Some(action);
         }
@@ -575,7 +638,12 @@ fn reading(ui: &mut egui::Ui, palette: &Palette) {
 /// # Returns
 ///
 /// The action a row's buttons asked for this frame, if any.
-fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<ResearchAction> {
+fn table(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rows: &[ResearchRow],
+    schedules: &[(String, String)],
+) -> Option<ResearchAction> {
     let mut chosen = None;
     let widths = column_widths(&TABLE_COLUMNS, ui.available_width());
     // The room under the heading row, less a sideways scroll bar's.
@@ -611,8 +679,14 @@ fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<R
                 rows_height,
                 rows.len(),
                 |ui, index| {
+                    let schedule = rows.get(index).and_then(|row| {
+                        schedules
+                            .iter()
+                            .find(|(name, _)| *name == row.name)
+                            .map(|(_, due)| due.as_str())
+                    });
                     if let Some(row) = rows.get(index)
-                        && let Some(action) = item_row(ui, palette, row, &widths)
+                        && let Some(action) = item_row(ui, palette, row, schedule, &widths)
                     {
                         chosen = Some(action);
                     }
@@ -629,6 +703,7 @@ fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<R
 /// * `ui` - the table's ui.
 /// * `palette` - the colours.
 /// * `row` - the item to draw.
+/// * `schedule` - when the item's scheduled update next runs, if it has one.
 /// * `widths` - the columns' widths.
 ///
 /// # Returns
@@ -638,6 +713,7 @@ fn item_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     row: &ResearchRow,
+    schedule: Option<&str>,
     widths: &[f32],
 ) -> Option<ResearchAction> {
     // One id per row, so two rows' buttons never share a widget id.
@@ -669,7 +745,21 @@ fn item_row(
                 });
             }
             2 => {
-                badge(ui, palette, status_tone(&row.status), &row.status);
+                // A scheduled item says when it next updates under its status.
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    badge(ui, palette, status_tone(&row.status), &row.status);
+                    if let Some(due) = schedule {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(due)
+                                    .size(text_size::SMALL)
+                                    .color(supporting),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
             }
             3 => {
                 ui.add(
@@ -691,7 +781,7 @@ fn item_row(
                         name: row.name.clone(),
                     });
                 }
-                if let Some(kind) = row_menu(ui, palette, row) {
+                if let Some(kind) = row_menu(ui, palette, row, schedule.is_some()) {
                     chosen = Some(ResearchAction {
                         kind,
                         name: row.name.clone(),
@@ -709,7 +799,12 @@ fn item_row(
 /// # Returns
 ///
 /// The entry chosen this frame, if any.
-fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<ResearchActionKind> {
+fn row_menu(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    row: &ResearchRow,
+    scheduled: bool,
+) -> Option<ResearchActionKind> {
     let label = format!("{MORE_LABEL} {}", row.name);
     let response = icon_button(
         ui,
@@ -746,6 +841,15 @@ fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<R
                 }),
         );
         entries.push((UPDATE_LABEL.to_string(), ResearchActionKind::Update));
+        if row.status != "archived" {
+            entries.push((
+                SCHEDULE_LABEL.to_string(),
+                ResearchActionKind::Schedule {
+                    cadence: String::new(),
+                    notify_always: false,
+                },
+            ));
+        }
         // An archived item is unarchived before it is worked on again.
         if row.status != "archived" {
             entries.push((
@@ -764,6 +868,9 @@ fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<R
                 ResearchActionKind::Manage(ResearchManage::Archive),
             ));
         }
+    }
+    if scheduled {
+        entries.push((UNSCHEDULE_LABEL.to_string(), ResearchActionKind::Unschedule));
     }
     if !running {
         entries.push((

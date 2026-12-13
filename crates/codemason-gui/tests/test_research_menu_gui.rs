@@ -1850,3 +1850,76 @@ fn test_research_view_export_menu_writes_the_file() {
         "viewer stays open"
     );
 }
+
+/// Gap G3: the List row menu's Schedule entry opens the schedule form, and
+/// its cadence and notify choice become a research cron event; the row then
+/// offers Remove schedule.
+#[test]
+fn test_research_list_schedule_form_creates_a_schedule() {
+    use codemason_gui::dialogs::research_list::{
+        NOTIFY_CHANGES_LABEL, SCHEDULE_LABEL, UNSCHEDULE_LABEL,
+    };
+    let scratch = Scratch::new("list-schedule");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run();
+    harness.get_by_label("Weekly").click();
+    harness.run();
+    harness.get_by_label(NOTIFY_CHANGES_LABEL).click();
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let row = harness
+        .state()
+        .app()
+        .storage
+        .get_cron_event("research-topic-a")
+        .expect("read")
+        .expect("the form stored a schedule");
+    assert_eq!(row.schedule_raw, "every 7d");
+    assert_eq!(row.prompt, "/research update topic-a --notify-always");
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(UNSCHEDULE_LABEL).click();
+    harness.run();
+    assert!(
+        harness.state().app().research_schedules().is_empty(),
+        "Remove schedule deletes the event"
+    );
+}
+
+/// Gap G3: a scheduled update's change alert is a snackbar whose View changes
+/// action opens the change summary and dismisses the alert.
+#[test]
+fn test_research_alert_snackbar_opens_the_changes() {
+    use codemason_app_core::app::research_schedule::ResearchAlert;
+    use codemason_gui::dialogs::research_alert::VIEW_CHANGES;
+    let scratch = Scratch::new("alert");
+    let changes = scratch.dir.dir().join("CHANGES-2026-12-14.md");
+    std::fs::write(&changes, "# Changes in topic-a\n").expect("changes");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.state_mut().app_mut().research_alert = Some(ResearchAlert {
+        name: "topic-a".to_string(),
+        changed: 2,
+        changes_path: Some(changes),
+    });
+    harness.run();
+    harness.get_by_label("Scheduled update of topic-a: 2 items changed");
+    harness.get_by_label(VIEW_CHANGES).click();
+    harness.run();
+    let app = harness.state().app();
+    assert!(
+        app.research_alert.is_none(),
+        "the action dismisses the alert"
+    );
+    assert!(app.status.contains("topic-a"), "{}", app.status);
+}

@@ -1002,6 +1002,24 @@ impl App {
                     )))
                 });
             }
+            ResearchCliCommand::Schedule {
+                name,
+                schedule,
+                notify_always,
+            } => {
+                let body = match self.research_schedule(&name, &schedule, notify_always) {
+                    Ok(line) => format!("[ok] {line}"),
+                    Err(e) => format!("**Error:** {e}"),
+                };
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
+            }
+            ResearchCliCommand::Unschedule { name } => {
+                let body = match self.research_unschedule(&name) {
+                    Ok(line) => format!("[ok] {line}"),
+                    Err(e) => format!("**Error:** {e}"),
+                };
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
+            }
             ResearchCliCommand::Unarchive { name } => {
                 self.status = format!("research: unarchiving '{name}'...");
                 let mgr = manager.clone();

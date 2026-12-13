@@ -1344,6 +1344,15 @@ pub async fn handle_research_command_with_model(
                 path.display()
             );
         }
+        // The CLI has no `schedule` sub-command (clap never builds these): a
+        // schedule lives in the app's cron table and fires only while the
+        // app's scheduler is running.
+        ResearchCliCommand::Schedule { .. } | ResearchCliCommand::Unschedule { .. } => {
+            anyhow::bail!(
+                "research schedules are managed in the app: use `/research schedule` \
+                 or the Research List dialog"
+            );
+        }
         command @ ResearchCliCommand::Create { .. } => {
             let argv: Vec<String> = std::env::args().collect();
             if spaced_clarify_value(&argv) {

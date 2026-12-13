@@ -2102,6 +2102,17 @@ Export a report as PDF, Word, HTML or citations (written to
 In the GUI, use the viewer's **Export** button or the List row menu's
 **Export as ...** entries.
 
+Re-run a research item on a schedule and get an alert when its findings
+change (runs while the app is open):
+
+```text
+/research schedule tokio-io weekly
+/research schedule tokio-io every 2d --notify-always
+/research unschedule tokio-io
+```
+
+In the GUI, use the List row menu's **Schedule updates...** entry.
+
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (extended with depth investigations and
 source tensions). The `--mode` flag selects the execution strategy:

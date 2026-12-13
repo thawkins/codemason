@@ -487,6 +487,30 @@ A new report gets its own dated export, so an earlier export is never
 overwritten. In the GUI, the viewer's **Export** button and the List row
 menu's **Export as ...** entries do the same.
 
+### 4.6B `/research schedule <name> <when> [--notify-always]`
+
+Re-runs the item's recorded command on a schedule, as `/research update`
+does. `<when>` is `daily`, `weekly`, `monthly` or any cron schedule such as
+`every 2d`. The schedule is a cron event named `research-<name>`, so the Cron
+dialog and `/cron` list, pause and run it like any other.
+
+After each run the new report is compared with the previous one. When
+findings changed, the summary is written to
+`research/<name>/CHANGES-<date>.md` and an alert is shown: a status line, and
+in the GUI a snackbar with **View changes**. With `--notify-always` the
+summary and alert come after every run.
+
+```text
+/research schedule rust-async weekly
+/research unschedule rust-async
+```
+
+Scheduling an item again replaces its schedule. Runs fire only while the app
+is open. In the GUI, the List row menu's **Schedule updates...** opens a form
+with Daily / Weekly / Monthly and an "Only notify when findings change" box;
+a scheduled row shows its next run under its status and offers
+**Remove schedule**.
+
 ### 4.7 `/research cluster <name>`
 
 Extract up to 20 core concepts from the captured sources of an existing

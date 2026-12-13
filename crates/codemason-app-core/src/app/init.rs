@@ -169,6 +169,7 @@ impl App {
             storage,
             status: "ready".to_string(),
             status_set_at: None,
+            research_alert: None,
             status_snapshot: String::new(),
             in_background_swap: false,
             quota_percent: None,

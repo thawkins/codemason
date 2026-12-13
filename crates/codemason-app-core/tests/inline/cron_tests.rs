@@ -188,6 +188,96 @@ async fn test_cron_tick_unknown_agent_type_error() {
     );
 }
 
+/// A due research schedule runs the `/research update` path, not an agent:
+/// the event's reserved agent name is not refused as unknown, and the update
+/// it starts reports its own outcome (here, that the item does not exist).
+#[tokio::test]
+async fn test_cron_tick_research_event_runs_update_not_agent() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let working_dir = unique_temp_dir();
+    let past = chrono::Utc::now() - chrono::Duration::hours(1);
+    let event = CronEvent::new(
+        "research-missing-item".to_string(),
+        crate::app::research_schedule::RESEARCH_CRON_AGENT.to_string(),
+        crate::app::research_schedule::research_cron_prompt("missing-item", false),
+        CronSchedule::repeat_from(past, 86_400),
+        "every 1d".to_string(),
+        past,
+    );
+    storage.insert_cron_event(&event).expect("insert");
+    let processor = create_test_processor();
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
+    cron_tick(&storage, &processor, &working_dir, &running_events).await;
+
+    // The update runs in its own task; wait for the entry it logs.
+    let mut logs = Vec::new();
+    for _ in 0..100 {
+        logs = codemason_tools_core::cron_log::read_cron_log(
+            &working_dir,
+            Some("research-missing-item"),
+        );
+        if !logs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let entry = logs
+        .first()
+        .expect("the research update logged its outcome");
+    assert_eq!(entry.outcome, "error");
+    let message = entry.error.clone().unwrap_or_default();
+    assert!(
+        !message.contains("Unknown agent type"),
+        "a research schedule must not be refused as an unknown agent: {message}"
+    );
+    assert!(message.contains("missing-item"), "{message}");
+    // The record of the running update is cleared when it ends.
+    assert!(running_events.lock().expect("lock").is_empty());
+    let row = storage
+        .get_cron_event("research-missing-item")
+        .expect("get")
+        .expect("found");
+    assert!(row.enabled, "a repeating research schedule stays enabled");
+}
+
+/// A research schedule whose previous update is still running skips the
+/// cycle instead of starting a second update.
+#[tokio::test]
+async fn test_cron_tick_research_event_skips_while_running() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let working_dir = unique_temp_dir();
+    let now = chrono::Utc::now();
+    let past = now - chrono::Duration::hours(1);
+    let event = CronEvent::new(
+        "research-busy".to_string(),
+        crate::app::research_schedule::RESEARCH_CRON_AGENT.to_string(),
+        crate::app::research_schedule::research_cron_prompt("busy", false),
+        CronSchedule::repeat_from(past, 86_400),
+        "every 1d".to_string(),
+        past,
+    );
+    storage.insert_cron_event(&event).expect("insert");
+    let running_events: RunningEvents = Arc::new(Mutex::new(HashMap::new()));
+    running_events
+        .lock()
+        .expect("lock")
+        .insert("research-busy".to_string(), RESEARCH_RUN_MARKER.to_string());
+    let processor = create_test_processor();
+    cron_tick(&storage, &processor, &working_dir, &running_events).await;
+    let logs = codemason_tools_core::cron_log::read_cron_log(&working_dir, Some("research-busy"));
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert_eq!(logs[0].outcome, "skipped");
+    let row = storage
+        .get_cron_event("research-busy")
+        .expect("get")
+        .expect("found");
+    let next = chrono::DateTime::parse_from_rfc3339(&row.next_due).expect("parse");
+    assert!(
+        next.with_timezone(&Utc) > now,
+        "the skipped cycle is advanced"
+    );
+}
+
 /// Verify that a repeating event whose previous execution is still
 /// running is skipped and logged as `"skipped"` (FR-012).
 ///

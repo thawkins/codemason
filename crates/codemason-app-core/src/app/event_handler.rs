@@ -390,6 +390,13 @@ impl App {
             } if self.is_current_or_descendant_session(session_id) => {
                 self.on_descendant_task_completed(session_id, summary);
             }
+            // A scheduled research update belongs to no session: its alert
+            // is shown whichever session is focused.
+            Event::AgentNotice { ref message, .. }
+                if message.starts_with(crate::app::research_schedule::RESEARCH_ALERT_PREFIX) =>
+            {
+                self.on_research_alert(message);
+            }
             Event::AgentNotice {
                 ref session_id,
                 ref message,
@@ -1742,6 +1749,18 @@ impl App {
             self.agent_log_tag(session_id),
             Some(session_id.to_string()),
         );
+    }
+
+    /// Record a scheduled research update's change alert and log it.
+    fn on_research_alert(&mut self, message: &str) {
+        let Some(alert) = crate::app::research_schedule::ResearchAlert::from_notice(message) else {
+            tracing::warn!("undecodable research alert notice");
+            return;
+        };
+        let line = alert.message();
+        self.push_log_no_agent(LogLevel::Info, line.clone());
+        self.status = line;
+        self.research_alert = Some(alert);
     }
 
     /// Handle [`Event::AgentNotice`] for the focused session.

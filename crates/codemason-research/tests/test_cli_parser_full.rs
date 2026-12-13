@@ -614,3 +614,54 @@ fn lifecycle_actions_parse_as_slash_commands() {
         );
     }
 }
+
+#[test]
+fn test_cli_parser_schedule_takes_a_cadence_or_a_schedule() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse("schedule ai-tools weekly"),
+        ResearchCliCommand::Schedule {
+            name: "ai-tools".to_string(),
+            schedule: "weekly".to_string(),
+            notify_always: false,
+        }
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("schedule ai-tools every 2d --notify-always"),
+        ResearchCliCommand::Schedule {
+            name: "ai-tools".to_string(),
+            schedule: "every 2d".to_string(),
+            notify_always: true,
+        }
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("unschedule ai-tools"),
+        ResearchCliCommand::Unschedule {
+            name: "ai-tools".to_string(),
+        }
+    );
+}
+
+#[test]
+fn test_cli_parser_schedule_refuses_missing_parts_and_unknown_flags() {
+    use codemason_research::cli::ResearchCliCommand;
+    let ResearchCliCommand::Invalid(no_when) = ResearchCliCommand::parse("schedule ai-tools")
+    else {
+        panic!("a schedule without a cadence must be refused");
+    };
+    assert!(no_when.contains("a schedule"), "{no_when}");
+    assert!(matches!(
+        ResearchCliCommand::parse("schedule"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    assert!(matches!(
+        ResearchCliCommand::parse("unschedule"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    let ResearchCliCommand::Invalid(flag) =
+        ResearchCliCommand::parse("schedule ai-tools daily --force")
+    else {
+        panic!("an unknown flag must be refused");
+    };
+    assert!(flag.contains("--force"), "{flag}");
+}
