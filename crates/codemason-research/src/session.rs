@@ -2330,6 +2330,10 @@ struct RunState {
     /// starts and shared by every later one; `None` until then, or when the
     /// deadline is disabled.
     web_deadline: Option<Instant>,
+    /// The run's one `--max-search-calls` pool, created by the first web
+    /// pass that asks for it and shared by every later one; `None` until
+    /// then, or when no limit is set.
+    search_budget: Option<Arc<crate::search_budget::SearchBudget>>,
 }
 
 impl RunState {
@@ -2348,6 +2352,28 @@ impl RunState {
             self.web_deadline = web_phase_deadline(config);
         }
         self.web_deadline
+    }
+
+    /// The run's `--max-search-calls` pool: created by the first call and
+    /// returned unchanged by every later one, so each web pass of the run
+    /// (the main gather, the chapter pass, gap-fill) draws from one count.
+    ///
+    /// # Arguments
+    /// * `config` - supplies `web.max_search_calls`.
+    ///
+    /// # Returns
+    /// The shared budget, or `None` when no limit is set.
+    fn search_budget(
+        &mut self,
+        config: &SessionConfig,
+    ) -> Option<Arc<crate::search_budget::SearchBudget>> {
+        if self.search_budget.is_none() {
+            self.search_budget = config
+                .web
+                .max_search_calls
+                .map(|limit| Arc::new(crate::search_budget::SearchBudget::new(Some(limit))));
+        }
+        self.search_budget.clone()
     }
 }
 
@@ -2763,6 +2789,7 @@ impl ResearchSession {
             pdf_count: 0,
             youtube_count: 0,
             web_deadline: None,
+            search_budget: None,
         }
     }
 
@@ -2982,12 +3009,9 @@ impl ResearchSession {
 
         // One deadline for the run's whole web phase, starting now.
         let web_deadline = state.web_deadline(config);
-        // One `--max-search-calls` pool for every gather pass of the run, so
-        // the chapter pass draws from what the main pass left.
-        let search_budget = config
-            .web
-            .max_search_calls
-            .map(|limit| Arc::new(crate::search_budget::SearchBudget::new(Some(limit))));
+        // One `--max-search-calls` pool for every web pass of the run, so
+        // the chapter pass and gap-fill draw from what the main pass left.
+        let search_budget = state.search_budget(config);
         if use_iterative && engine_cfg.max_iterations > 1 {
             self.gather_iterative(
                 config,
@@ -3517,11 +3541,17 @@ impl ResearchSession {
                     // Gap-fill is part of the run's web phase: it shares the
                     // run's one web deadline, so a run whose web time is
                     // spent searches and fetches nothing more here.
-                    let web = gap_fill_gatherer(
+                    let mut web = gap_fill_gatherer(
                         apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
                         &gap_queries,
                     )
+                    // As for the chapter pass: fetch no more pages than
+                    // gap-fill may keep, split across its queries.
+                    .with_volume_cap(Some(budget.div_ceil(gap_queries.len()).max(1)))
                     .with_phase_deadline(state.web_deadline(config));
+                    if let Some(search_budget) = state.search_budget(config) {
+                        web = web.with_search_budget(search_budget);
+                    }
                     match web
                         .gather_with_observer(&combined_query, budget, Some(&forwarder))
                         .await
@@ -3533,6 +3563,7 @@ impl ResearchSession {
                             // fetches by its volume cap, not by `budget`, and
                             // the synthesis cap has already been applied.
                             // Appending keeps earlier source indices valid.
+                            state.excluded_count += result.excluded_count;
                             let before = state.sources.len();
                             state.sources.extend(Self::new_gap_sources(
                                 &state.sources,

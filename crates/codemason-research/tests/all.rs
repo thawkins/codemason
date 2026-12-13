@@ -111,6 +111,8 @@ mod test_dissertation_chapters;
 mod test_findings_diagram_section;
 #[path = "test_findings_diagram_section_skeleton.rs"]
 mod test_findings_diagram_section_skeleton;
+#[path = "test_gap_fill_limits.rs"]
+mod test_gap_fill_limits;
 #[path = "test_hit_author_propagation.rs"]
 mod test_hit_author_propagation;
 #[path = "test_hyperresearch_manual.rs"]

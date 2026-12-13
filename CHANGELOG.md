@@ -23,6 +23,11 @@
 
 - Chapter partitioning clamps to 12 chapters, but its fallback had only 8
   dimensions, so a short topic could get at most 8; it now has 12.
+- Research gap-fill now keeps to the run's limits. It ignored
+  `--max-search-calls`, and it fetched every hit of every gap query before
+  keeping at most its budget. It also left its excluded pages out of the
+  run's excluded count. The main, iterative, chapter and gap-fill passes now
+  draw from one run-wide search budget.
 - Fixed: 38 defects found by a bug hunt of the agent session loop,
   permissions, execution backends, Auto-fix and the LLM providers. Each fix
   has a test that fails without it.
