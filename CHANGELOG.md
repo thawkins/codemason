@@ -40,6 +40,14 @@
   and `/research move <name> <collection|none>` manage them. In the GUI the
   Research List has a collection drawer with counts, tag filter chips, a
   Collection editor and **Move to collection...** in the row menu.
+- Research extraction tables: `/research extract <name> --column "Name:
+  instruction" [--column ...]` (or `--rerun`) asks the selected model for
+  each column of every captured source, with a supporting quote that is
+  checked against the source; a quote not found marks the cell unverified.
+  Writes `TABLE.json`, `TABLE-<date>.csv` and `TABLE-<date>.md`. The
+  research viewer has a fourth tab, **Table**, with column chips, suggested
+  columns from the report's headings, progress, a sortable grid, quote
+  tooltips and **unverified** badges.
 
 ### Removed
 

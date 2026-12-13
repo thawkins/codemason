@@ -1363,6 +1363,12 @@ pub async fn handle_research_command_with_model(
                  or the research viewer's Ask tab"
             );
         }
+        ResearchCliCommand::Extract { .. } => {
+            anyhow::bail!(
+                "research extract needs the app's selected model: use `/research extract` \
+                 or the research viewer's Table tab"
+            );
+        }
         ResearchCliCommand::Collection(_) | ResearchCliCommand::Move { .. } => {
             anyhow::bail!(
                 "research collections are managed in the app: use `/research collection` \

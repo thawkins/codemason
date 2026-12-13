@@ -65,6 +65,7 @@ pub mod research_collections;
 pub mod research_create;
 pub mod research_list;
 pub mod research_plan;
+pub mod research_table_tab;
 pub mod research_view;
 pub mod research_view_tabs;
 pub mod router;

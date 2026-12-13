@@ -159,6 +159,18 @@ fn source_body(file: &str) -> String {
         .join("\n")
 }
 
+/// A captured source file's text without its header block and code fence;
+/// the whole file when it has no fenced body.
+#[must_use]
+pub fn source_text(file: &str) -> String {
+    let body = source_body(file);
+    if body.trim().is_empty() {
+        file.to_string()
+    } else {
+        body
+    }
+}
+
 /// Every passage of the item's web sources, in source order.
 ///
 /// # Errors
@@ -171,8 +183,7 @@ pub fn load_passages(root: &Path, name: &ResearchName) -> Result<Vec<Passage>, A
     for meta in metas {
         let text = std::fs::read_to_string(dir.join(&meta.file))
             .map_err(|e| AskError::Io(format!("{}: {e}", meta.file)))?;
-        let body = source_body(&text);
-        let body = if body.trim().is_empty() { text } else { body };
+        let body = source_text(&text);
         passages.extend(chunk_text(&body).into_iter().map(|chunk| Passage {
             source: meta.index,
             title: meta.title.clone(),

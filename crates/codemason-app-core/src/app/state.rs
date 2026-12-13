@@ -3857,6 +3857,9 @@ pub struct App {
     /// thread does not grow every `App` future past clippy's large-future
     /// limit.
     pub research_ask: Box<crate::app::research_ask::ResearchAskState>,
+    /// The research viewer's Table tab state (gap G7), boxed for the same
+    /// reason as `research_ask`.
+    pub research_extract: Box<crate::app::research_extract::ResearchExtractState>,
     /// The plan a `--review-plan` run is waiting on, as the plan dialog
     /// edits it (gap G5). Boxed to keep `App` futures under clippy's
     /// large-future limit.

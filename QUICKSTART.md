@@ -2141,6 +2141,14 @@ Group runs in a collection with shared instructions:
 
 In the GUI, use **+ New collection** in the Research List's drawer.
 
+Turn a run's sources into a table, one row per source:
+
+```text
+/research extract tokio-io --column "Throughput: requests per second reported" --column "Runtime: which runtime"
+```
+
+In the GUI, open the report and use the **Table** tab.
+
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (extended with depth investigations and
 source tensions). The `--mode` flag selects the execution strategy:

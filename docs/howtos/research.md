@@ -587,6 +587,36 @@ show as filter chips beside **Show archived**, and the row menu has **Move to
 collection...**. The Create dialog's Run group has **Collection** and
 **Tags**.
 
+### 4.6F Extraction tables (`/research extract`)
+
+An extraction table has one row per captured web source and one column per
+question. For each source the selected model gives each column a short value
+and a quote copied from the source; the quote is looked for in the source
+(case and spacing ignored), and a value whose quote is not found is kept but
+marked unverified.
+
+```text
+/research extract trial-review --column "Sample size: How many people were studied?" --column "Dose"
+/research extract trial-review --rerun
+```
+
+A column is `Name: instruction`; with no colon the name is the instruction.
+`--rerun` extracts again with the saved columns, for example after
+`/research update` captured new sources. Each extract writes:
+
+- `TABLE.json` - the columns and the table, read by the GUI and `--rerun`;
+- `TABLE-<date>.csv` - the values, one line per source;
+- `TABLE-<date>.md` - a markdown table whose rows link `[#N]` to their
+  sources, with `(unverified)` after an unverified value.
+
+In the GUI, open the report and choose the **Table** tab. Each column is a
+chip: click it to edit its name and instruction, **+ Column** adds one, and
+**Suggest columns** offers the report's own section headings. **Extract
+table** shows a progress bar while it runs. In the grid, a click on a heading
+sorts by that column, a click on a source opens it in the Sources tab,
+hovering a cell shows its quote, and an **unverified** badge marks a quote
+not found in its source.
+
 ### 4.7 `/research cluster <name>`
 
 Extract up to 20 core concepts from the captured sources of an existing

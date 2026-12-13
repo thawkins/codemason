@@ -307,6 +307,16 @@ pub enum ResearchCliCommand {
     /// `/research collection list|show|create|delete ...` - manage research
     /// collections (gap G6).
     Collection(CollectionAction),
+    /// `/research extract <name> --column "Name: instruction" ... | --rerun`
+    /// - build an extraction table from the item's sources (gap G7).
+    Extract {
+        /// URL-safe research item name.
+        name: String,
+        /// Each `--column` as typed; empty with `--rerun`.
+        columns: Vec<String>,
+        /// Re-use the item's saved columns.
+        rerun: bool,
+    },
     /// `/research move <name> <collection|none>` - put an item in a
     /// collection, or take it out with `none` (gap G6).
     Move {
@@ -441,6 +451,7 @@ impl ResearchCliCommand {
                 name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
             },
             "collection" => Self::parse_collection(&args[1..]),
+            "extract" => Self::parse_extract(&args[1..]),
             "move" => match (args.get(1), args.get(2)) {
                 (Some(name), Some(target)) => Self::Move {
                     name: (*name).to_string(),
@@ -486,6 +497,7 @@ impl ResearchCliCommand {
             | Self::Export { name, .. }
             | Self::Unschedule { name }
             | Self::Plan { name, .. }
+            | Self::Extract { name, .. }
             | Self::Deck { name, .. } => name.is_empty().then_some("a research item name"),
             Self::Ask { name, question } => {
                 if name.is_empty() {
@@ -532,6 +544,7 @@ impl ResearchCliCommand {
             Self::Unschedule { .. } => "unschedule",
             Self::Plan { .. } => "plan",
             Self::Collection(_) => "collection",
+            Self::Extract { .. } => "extract",
             Self::Move { .. } => "move",
             Self::Deck { .. } => "deck",
             Self::Config => "config",
@@ -539,6 +552,43 @@ impl ResearchCliCommand {
             Self::Cancel { .. } => "cancel",
             Self::Help => "help",
             Self::Invalid(_) | Self::Unknown(_) => "research",
+        }
+    }
+
+    /// Parse `extract <name> (--column <spec>)... | --rerun` (gap G7).
+    fn parse_extract(rest: &[&str]) -> Self {
+        let mut name = String::new();
+        let mut columns = Vec::new();
+        let mut rerun = false;
+        let mut words = rest.iter();
+        while let Some(word) = words.next() {
+            match *word {
+                "--column" => match words.next() {
+                    Some(spec) => columns.push((*spec).to_string()),
+                    None => return Self::Invalid("`--column` requires a value".to_string()),
+                },
+                "--rerun" => rerun = true,
+                other if other.starts_with("--") => {
+                    return Self::Invalid(format!("unknown extract flag `{other}`"));
+                }
+                other if name.is_empty() => name = other.to_string(),
+                other => {
+                    return Self::Invalid(format!("unexpected extract argument `{other}`"));
+                }
+            }
+        }
+        if name.is_empty() {
+            return Self::Invalid("`extract` requires a research item name".to_string());
+        }
+        if columns.is_empty() && !rerun {
+            return Self::Invalid(
+                "`extract` requires --column \"Name: instruction\" or --rerun".to_string(),
+            );
+        }
+        Self::Extract {
+            name,
+            columns,
+            rerun,
         }
     }
 
@@ -1234,6 +1284,9 @@ impl ResearchCliCommand {
   collection list|show|create|delete [name] [instructions]
                                    Manage research collections
   move <name> <collection|none>    Put an item in a collection
+  extract <name> --column <col> [--column ...] | --rerun
+                                   Build a table from a run's sources, one row per
+                                   source; <col> is `Name: instruction`, quoted
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings
   reindex                          Rebuild the research index from disk
@@ -1342,6 +1395,7 @@ pub const VERBS: &[&str] = &[
     "ask",
     "plan",
     "collection",
+    "extract",
     "move",
     "deck",
     "config",

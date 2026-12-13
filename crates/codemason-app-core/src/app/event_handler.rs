@@ -397,6 +397,12 @@ impl App {
             {
                 self.on_research_alert(message);
             }
+            // An extraction's progress and table belong to a research item.
+            Event::AgentNotice { ref message, .. }
+                if message.starts_with(crate::app::research_extract::RESEARCH_EXTRACT_PREFIX) =>
+            {
+                self.on_research_extract_notice(message);
+            }
             // An Ask answer belongs to a research item, not a session.
             Event::AgentNotice { ref message, .. }
                 if message.starts_with(crate::app::research_ask::RESEARCH_ASK_PREFIX) =>

@@ -526,6 +526,27 @@ NotebookLM data tables.
   quote gives an unverified cell.
 - CSV row count equals the source count.
 
+**Status: implemented** (`research/src/extract.rs`,
+`app-core/src/app/research_extract.rs`,
+`gui/src/dialogs/research_table_tab.rs`). As built:
+- The spec and the latest result are one file, `TABLE.json` (JSON, not
+  TOML), beside `TABLE-<date>.csv` and `TABLE-<date>.md`.
+- Quotes are checked by a case- and whitespace-insensitive substring match,
+  not `KeywordVerifier`: a quote is meant to be copied verbatim, and keyword
+  overlap would pass a paraphrase.
+- Up to 4 sources are extracted at once (a fixed `EXTRACT_CONCURRENCY`, not
+  `research.limits.fetch_concurrency`). A source whose call fails is a row
+  with an error, not a failed table.
+- Suggested columns come from the latest report's `##` headings only;
+  `entities.rs` is not used.
+- No HTTP `POST /research/:name/extract` and no SSE; the CLI (`cdmn
+  research`) refuses `extract` because it needs the app's selected model. The
+  GUI's progress comes from app events.
+- GUI as designed, except: a column is edited in fields under the chip bar
+  rather than a small dialog, and there is no Export CSV button (the CSV and
+  markdown are written on every extract and the tab names the CSV's path;
+  the markdown table can be exported with G2).
+
 ---
 
 ## 5. New material components

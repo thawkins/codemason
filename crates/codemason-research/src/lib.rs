@@ -68,6 +68,7 @@ pub mod engine;
 pub mod entities;
 pub mod evaluation;
 pub mod export;
+pub mod extract;
 pub mod gather_log;
 pub mod io;
 pub mod item;

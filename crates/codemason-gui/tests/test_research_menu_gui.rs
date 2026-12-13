@@ -2253,3 +2253,61 @@ fn test_research_list_collection_chips_in_a_small_window() {
         "{dialog:?}"
     );
 }
+
+/// Gap G7: the Table tab shows a saved extraction table with its unverified
+/// cell flagged, edits its columns, and Extract reports a missing model.
+#[test]
+fn test_research_view_table_tab() {
+    use codemason_gui::dialogs::research_table_tab::{
+        ADD_COLUMN, COLUMN_INSTRUCTION, COLUMN_NAME, EXTRACT_BUTTON, SAVE_COLUMN, UNVERIFIED,
+    };
+    let scratch = Scratch::new("view-table");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "table-run");
+    std::fs::write(
+        scratch.dir.dir().join("research/table-run/TABLE.json"),
+        r#"{"columns":[{"name":"Speed","instruction":"How fast?"}],"rows":[
+            {"source":1,"title":"Overview","url":"https://site1.example/a",
+             "cells":[{"value":"fast","quote":"Runtimes schedule tasks.","verified":true}]},
+            {"source":2,"title":"Benchmarks","url":"https://site2.example/a",
+             "cells":[{"value":"2 million","quote":"made up","verified":false}]}]}"#,
+    )
+    .expect("table");
+    open_long_report(&scratch, &runtime, &mut harness, "table-run");
+    harness.state_mut().app_mut().session.selected_model = None;
+    harness.get_by_label("Table").click();
+    harness.run();
+    harness.get_by_label("fast");
+    harness.get_by_label(&format!("2 million, {UNVERIFIED}"));
+    assert!(
+        harness
+            .query_by_label(&format!("fast, {UNVERIFIED}"))
+            .is_none()
+    );
+
+    harness.get_by_label(ADD_COLUMN).click();
+    harness.run();
+    harness.get_by_label(COLUMN_NAME).click();
+    harness.run();
+    harness.get_by_label(COLUMN_NAME).type_text("Runtime");
+    harness.run();
+    harness.get_by_label(COLUMN_INSTRUCTION).click();
+    harness.run();
+    harness
+        .get_by_label(COLUMN_INSTRUCTION)
+        .type_text("Which runtime?");
+    harness.run();
+    harness.get_by_label(SAVE_COLUMN).click();
+    harness.run();
+    harness.get_by_label("Runtime");
+    harness.get_by_label(EXTRACT_BUTTON).click();
+    harness.run();
+    let state = &harness.state().app().research_extract;
+    assert!(
+        state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("no model selected")),
+        "{state:?}"
+    );
+}

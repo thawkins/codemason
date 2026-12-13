@@ -52,7 +52,7 @@ use egui_commonmark::CommonMarkCache;
 
 use crate::dialogs::output_view::lines;
 use crate::dialogs::research_view_tabs::{
-    SOURCES_TAB, TAB_LABELS, TabAction, ask_tab, sources_tab,
+    SOURCES_TAB, TAB_LABELS, TABLE_TAB, TabAction, ask_tab, sources_tab,
 };
 use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
 use crate::material::button::focusable_small_button;
@@ -153,6 +153,8 @@ struct Viewer {
     sources: Option<(String, Vec<(WebSourceMeta, String)>)>,
     /// The `[#N]` the Sources tab shows.
     source: Option<usize>,
+    /// The Table tab's columns and editor (gap G7).
+    table: crate::dialogs::research_table_tab::TableDraft,
 }
 
 /// An action the viewer's controls asked for, run once the dialog is drawn
@@ -356,6 +358,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     // The Ask thread and the sources belong to the open item.
     if let Some(name) = app.research_view.as_ref().map(|view| view.name.clone()) {
         app.research_ask_load(&name);
+        app.research_extract_load(&name);
         if state.sources.as_ref().is_none_or(|(n, _)| *n != name) {
             let sources = app.research_sources(&name);
             state.sources = Some((name, sources));
@@ -397,9 +400,19 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                         composer,
                         sources,
                         source,
+                        table,
                         ..
                     } = &mut *state;
-                    if *tab == SOURCES_TAB {
+                    if *tab == TABLE_TAB {
+                        if let Some(asked) = crate::dialogs::research_table_tab::table_tab(
+                            ui,
+                            &palette,
+                            &app.research_extract,
+                            table,
+                        ) {
+                            action = Some(ViewAction::Tab(asked));
+                        }
+                    } else if *tab == SOURCES_TAB {
                         let rows = sources.as_ref().map(|(_, rows)| rows.as_slice());
                         sources_tab(ui, &palette, rows.unwrap_or_default(), &report, source);
                     } else if let Some(asked) = ask_tab(ui, &palette, &app.research_ask, composer) {
@@ -517,6 +530,13 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if let Some(ViewAction::Tab(TabAction::ShowSource(n))) = action {
         state.tab = SOURCES_TAB;
         state.source = Some(n);
+        action = None;
+    }
+    // Suggestions fill the Table tab's own state.
+    if let Some(ViewAction::Tab(TabAction::SuggestColumns)) = action {
+        if let Some(name) = app.research_view.as_ref().map(|view| view.name.clone()) {
+            state.table.suggestions = Some(app.research_extract_suggestions(&name));
+        }
         action = None;
     }
     if let (Some((output, row)), Some(view)) = (settled, app.research_view.as_mut()) {
@@ -713,7 +733,10 @@ fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
             app.research_view = None;
             app.research_continue_from_menu(&name, Some(&question));
         }
+        ViewAction::Tab(TabAction::Extract(columns)) => {
+            app.research_extract_from_menu(&name, columns);
+        }
         // Settled in `show`, which owns the tab state.
-        ViewAction::Tab(TabAction::ShowSource(_)) => {}
+        ViewAction::Tab(TabAction::ShowSource(_) | TabAction::SuggestColumns) => {}
     }
 }

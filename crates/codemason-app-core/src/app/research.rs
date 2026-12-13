@@ -1051,6 +1051,14 @@ impl App {
                 self.research_ask_load(&name);
                 self.spawn_research_ask(&name, &question, Some(session_id.clone()));
             }
+            ResearchCliCommand::Extract { name, columns, .. } => {
+                let parsed: Vec<_> = columns
+                    .iter()
+                    .filter_map(|c| codemason_research::extract::ExtractColumn::parse(c))
+                    .collect();
+                self.research_extract_load(&name);
+                self.spawn_research_extract(&name, parsed, Some(session_id.clone()));
+            }
             ResearchCliCommand::Collection(action) => {
                 let body = self.run_collection_action(action);
                 self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));

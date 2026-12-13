@@ -752,3 +752,26 @@ fn test_cli_parser_collection_move_and_create_flags() {
     assert_eq!(collection.as_deref(), Some("science"));
     assert_eq!(tags, ["rust", "perf", "io"]);
 }
+
+#[test]
+fn test_cli_parser_extract() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse(
+            r#"extract trial --column "Sample size: how many" --column Dose"#
+        ),
+        ResearchCliCommand::Extract {
+            name: "trial".to_string(),
+            columns: vec!["Sample size: how many".to_string(), "Dose".to_string()],
+            rerun: false,
+        }
+    );
+    assert!(matches!(
+        ResearchCliCommand::parse("extract trial --rerun"),
+        ResearchCliCommand::Extract { rerun: true, .. }
+    ));
+    assert!(matches!(
+        ResearchCliCommand::parse("extract trial"),
+        ResearchCliCommand::Invalid(_)
+    ));
+}

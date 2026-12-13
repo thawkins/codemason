@@ -34,13 +34,16 @@ use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
 /// The tabs, left to right.
-pub const TAB_LABELS: [&str; 3] = ["Report", "Sources", "Ask"];
+pub const TAB_LABELS: [&str; 4] = ["Report", "Sources", "Ask", "Table"];
 
 /// The index of the Sources tab.
 pub const SOURCES_TAB: usize = 1;
 
 /// The index of the Ask tab.
 pub const ASK_TAB: usize = 2;
+
+/// The Table tab's index (gap G7).
+pub const TABLE_TAB: usize = 3;
 
 /// The composer's label.
 pub const ASK_FIELD_LABEL: &str = "Ask about this report";
@@ -73,6 +76,10 @@ pub enum TabAction {
     ResearchFurther(String),
     /// Show source `[#N]` in the Sources tab.
     ShowSource(usize),
+    /// Extract the item's table with these columns (gap G7).
+    Extract(Vec<codemason_app_core::app::research_extract::ExtractColumn>),
+    /// Offer the report's section headings as columns (gap G7).
+    SuggestColumns,
 }
 
 /// The host of `url`, or the URL itself when it has none.
