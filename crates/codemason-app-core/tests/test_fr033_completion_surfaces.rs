@@ -305,3 +305,25 @@ fn test_the_prompt_field_offers_no_tool_names() {
         );
     }
 }
+
+/// PR 244 review: the `/research` parameter hint names every verb of the
+/// shared `VERBS` table, so the hint and completion cannot disagree.
+#[test]
+fn test_research_parameter_hint_names_every_verb() {
+    let (_guard, _env, _temp, mut app) = isolated_app();
+    app.session.input = "/research".to_string();
+    app.session.input_cursor = app.session.input.chars().count();
+    app.update_slash_menu();
+    let hint = app
+        .slash_menu
+        .as_ref()
+        .expect("typing /research opens the slash menu")
+        .matches
+        .iter()
+        .find(|entry| entry.trigger == "research")
+        .and_then(|entry| entry.parameter_hint.clone())
+        .expect("the /research entry has a hint");
+    for verb in codemason_research::cli::VERBS {
+        assert!(hint.contains(verb), "`{verb}` missing from {hint}");
+    }
+}

@@ -199,7 +199,9 @@ pub use run_config::{Depth, OutputFormat, ResearchMode, Tier};
 pub use run_manifest::{
     ResumeOutcome, RunManifest, RunManifestError, RunStep, StepEntry, StepStatus,
 };
-pub use run_request::{InvocationParseError, ResearchRunRequest, build_session_config};
+pub use run_request::{
+    InvocationParseError, ResearchRunRequest, build_session_config, effective_research_settings,
+};
 pub use scoreboard::{GradeBand, METER_CELLS, render_meter_bar};
 pub use search_budget::{SearchBudget, SharedQueryCache};
 pub use session::{

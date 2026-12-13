@@ -168,6 +168,30 @@ async fn continue_item_adds_follow_up_sub_question() {
     );
 }
 
+/// PR 244 review: an empty or blank follow-up (an HTTP client's blank form
+/// field) adds no follow-up, so the topic and the checkpoint stay as they were.
+#[tokio::test]
+async fn continue_item_ignores_a_blank_follow_up() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let manager = ResearchManager::new(tmp.path().join("research"));
+    manager
+        .create("rust-async", "Rust Async", "async/await")
+        .await
+        .unwrap();
+    let mut state = ResearchState::new("async/await");
+    state.add_sub_question("q1", "What is tokio?", 10);
+    manager.save_state("rust-async", &state).await.unwrap();
+
+    for blank in ["", "   "] {
+        let continued = manager
+            .continue_item("rust-async", Some(blank))
+            .await
+            .unwrap();
+        assert_eq!(continued.plan.topic, "async/await");
+        assert_eq!(continued.plan.sub_questions.len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn refresh_index_writes_index_md_with_one_row() {
     let tmp = target_temp::test_temp_dir().unwrap();

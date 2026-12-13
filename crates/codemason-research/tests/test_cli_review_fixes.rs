@@ -171,3 +171,39 @@ fn test_recorded_invocation_with_odd_quotes_still_replays() {
             .expect("recorded invocation should replay");
     assert_eq!(req.name, "my-item");
 }
+
+/// PR 244 review: `-h`/`--help` after `list`, `show` or `delete` shows the
+/// help instead of being refused as an unknown flag.
+#[test]
+fn help_flag_after_a_verb_shows_help() {
+    for input in ["list --help", "show foo -h", "delete foo --help"] {
+        assert!(
+            matches!(ResearchCliCommand::parse(input), ResearchCliCommand::Help),
+            "{input}"
+        );
+    }
+}
+
+/// PR 244 review: a bad value names the flag as typed, not its old alias.
+#[test]
+fn invalid_value_names_the_flag_as_typed() {
+    for (input, flag) in [
+        (
+            "create foo topic --fetch-concurrency ten",
+            "--fetch-concurrency ten",
+        ),
+        (
+            "create foo topic --fetch-concurrently ten",
+            "--fetch-concurrently ten",
+        ),
+        ("create foo topic --max-age bad", "--max-age bad"),
+        ("create foo topic --age bad", "--age bad"),
+    ] {
+        match ResearchCliCommand::parse(input) {
+            ResearchCliCommand::Invalid(message) => {
+                assert!(message.contains(flag), "{input}: {message}")
+            }
+            other => panic!("{input}: expected Invalid, got {other:?}"),
+        }
+    }
+}

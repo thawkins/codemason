@@ -751,6 +751,10 @@ pub fn create_defaults(
             out.insert(flag, value);
         }
     }
+    // The answer Clarify's unset segment gives (PR 244 review).
+    if let Some(clarify) = research.clarify {
+        out.insert("--clarify", if clarify { "on" } else { "off" }.to_string());
+    }
     let models = [
         (
             "--summarization-model",

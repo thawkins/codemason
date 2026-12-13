@@ -730,3 +730,102 @@ fn for_continue_keeps_the_recorded_options() {
     assert_eq!(bare.mode, None);
     assert_eq!(bare.topic, "topic");
 }
+
+/// PR 244 review: a continue cannot answer a clarifying question (CLI and HTTP
+/// have no prompt for it), so it runs with clarification off even when the
+/// item was created with `--clarify` or `research.clarify` is on.
+#[test]
+fn for_continue_turns_clarification_off() {
+    let mut cfg = Config::default();
+    cfg.research.clarify = Some(true);
+    let recorded = ResearchRunRequest::for_continue(
+        "x",
+        "X",
+        "topic",
+        Some("/research create x topic --clarify"),
+    );
+    assert_eq!(recorded.clarify, Some(false));
+    assert!(!build_session_config(&recorded, Some(&cfg)).clarify);
+    let bare = ResearchRunRequest::for_continue("x", "X", "topic", None);
+    assert!(!build_session_config(&bare, Some(&cfg)).clarify);
+}
+
+/// PR 244 review: clap accepts `--flag=value`, so a CLI recording can hold it;
+/// continue must keep that option rather than drop it.
+#[test]
+fn for_continue_reads_equals_form_flags() {
+    let req = ResearchRunRequest::for_continue(
+        "x",
+        "X",
+        "topic",
+        Some("cdmn research create --mode=supervisor --depth=deep x topic"),
+    );
+    assert_eq!(req.mode.as_deref(), Some("supervisor"));
+    assert_eq!(req.depth.as_deref(), Some("deep"));
+}
+
+/// PR 244 review: `--clarify=false` / `--clarify=true` in a recording map to
+/// the switch pair instead of becoming the item name.
+#[test]
+fn from_invocation_reads_clarify_equals_bool() {
+    let off = ResearchRunRequest::from_invocation("cdmn research create --clarify=false x topic")
+        .expect("parses");
+    assert_eq!(off.name, "x");
+    assert_eq!(off.topic, "topic");
+    assert_eq!(off.clarify, Some(false));
+    let on = ResearchRunRequest::from_invocation("cdmn research create x topic --clarify=true")
+        .expect("parses");
+    assert_eq!(on.clarify, Some(true));
+    assert_eq!(on.topic, "topic");
+}
+
+/// PR 244 review: a continue does not replay the recorded seeds, which are
+/// read before the checkpoint and would be fetched or extracted again.
+#[test]
+fn for_continue_drops_recorded_seeds() {
+    let req = ResearchRunRequest::for_continue(
+        "x",
+        "X",
+        "topic",
+        Some(
+            "/research create x topic --from-url https://example.com/a --from-file docs/a.pdf --depth deep",
+        ),
+    );
+    assert_eq!(req.from_urls, Vec::<String>::new());
+    assert_eq!(req.from_files, Vec::<String>::new());
+    assert_eq!(req.depth.as_deref(), Some("deep"));
+}
+
+/// PR 244 review: a configured `max_local_sources` or `max_synthesis_sources`
+/// of 0 is read as unset, not as "keep nothing" (which failed every local
+/// gather with `ZeroLimit` and sent synthesis no sources).
+#[test]
+fn zero_source_caps_in_config_fall_back_to_the_defaults() {
+    let mut cfg = Config::default();
+    cfg.research.limits.max_local_sources = Some(0);
+    cfg.research.limits.max_synthesis_sources = Some(0);
+    let session = build_session_config(&ResearchRunRequest::default(), Some(&cfg));
+    assert!(session.local.max_local_sources > 0);
+    assert_eq!(session.analysis.max_synthesis_sources, None);
+}
+
+/// PR 244 review: `research config` shows each knob's effective value, so an
+/// unset knob shows its built-in default instead of being left out, and a
+/// configured one shows as configured.
+#[test]
+fn effective_research_settings_fill_in_the_built_in_defaults() {
+    let mut cfg = Config::default();
+    cfg.research.limits.fetch_concurrency = Some(3);
+    let research = codemason_research::effective_research_settings(&cfg);
+    assert_eq!(research.limits.fetch_concurrency, Some(3));
+    assert!(research.limits.local_concurrency.is_some_and(|n| n > 0));
+    assert!(research.limits.fetch_timeout_secs.is_some_and(|n| n > 0));
+    assert_eq!(
+        research.limits.web_phase_timeout_secs,
+        Some(DEFAULT_WEB_PHASE_TIMEOUT_SECS)
+    );
+    assert!(research.limits.search_max_retries.is_some());
+    assert!(research.limits.search_retry_base_delay_ms.is_some());
+    assert!(research.limits.max_local_sources.is_some_and(|n| n > 0));
+    assert_eq!(research.clarify, Some(false));
+}

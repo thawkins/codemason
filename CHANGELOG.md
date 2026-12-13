@@ -4,6 +4,41 @@
 
 ### Fixed
 
+- Fixed (PR 244 review): with `research.clarify: true`, HTTP create, update
+  and continue and CLI continue failed with `NeedsClarification`, because none
+  of them can answer the question. They now run with clarification off.
+- Fixed: a CLI create is recorded with its values quoted, so continue and
+  update replay a multi-word `--brief`, a path with spaces, or any other
+  spaced value whole instead of cutting it at the first word. An empty value
+  (`--brief=`) stays empty, and arguments after `--` replay as literal text.
+- Fixed: continue and update read a recorded `--flag=value` (clap's form)
+  instead of dropping the option; a recorded invocation that cannot be parsed
+  is now logged instead of silently replaced by defaults.
+- Fixed: continue no longer re-fetches the recorded `--from-url` /
+  `--from-file` seeds (read before the checkpoint), so a page now gone or a
+  relative path no longer aborts a run that can resume.
+- Fixed: `POST /research/{name}/continue` checks the recorded `from_files` and
+  `sources_dir` against the project root, as `POST /research` does; a blank
+  follow-up `message` adds no follow-up. `PUT /research/{name}` applies the
+  same path check (a gap that predates PR 244).
+- Fixed: `POST /research/{name}/archive` and `/unarchive` refuse an item whose
+  run is live (`409`), and unarchive of an item that is not archived says so.
+- Fixed: `GET /research` accepts `?all` and `?all=1`; the OpenAPI document and
+  the TypeScript client now carry its `all` and `q` parameters.
+- Fixed: a second `/research create` of a running name says the run is in
+  progress, and the "already exists" refusal names `update`, `continue` and
+  `delete`; `cdmn research create` now refuses an existing name too.
+- Fixed: `-h`/`--help` after `list`, `show` or `delete` shows help; a bad value
+  for `--fetch-concurrency` or `--max-age` names the flag as typed; the
+  `/research` hint lists every verb; `--max-web-results` help says per run.
+- Fixed: `research.limits.max_local_sources` or `max_synthesis_sources` set to
+  0 reads as unset instead of failing the local phase or emptying synthesis.
+- Fixed: `/research config` shows each unset knob's built-in default, and the
+  Create dialog's Clarify shows the configured `research.clarify`.
+- Changed: `cdmn research create --clarify` takes a value only as
+  `--clarify=true|false`. The old `--clarify false` spelling is refused with a
+  usage error, wherever the flag sits, instead of creating an item named
+  `false` (or adding `false` to the topic) with clarification on.
 - Fixed: the default `full` research tier skipped most of its pipeline since
   the first release: its step list put the corpus critic before the evidence
   digest the critic reads, so the digest, gap-fill, triple draft, critics,
