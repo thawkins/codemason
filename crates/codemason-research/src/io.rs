@@ -307,16 +307,6 @@ impl ResearchIo {
         Self::find_corpa_md(research_root, name).await
     }
 
-    /// Compute the path of a research item's companion file.
-    ///
-    /// Since the dated scheme this is the *legacy* undated name
-    /// ([`LEGACY_CORPA_FILE_NAME`]); use [`Self::resolve_corpa_md`] or
-    /// [`Self::find_corpa_md`] to locate the companion that actually exists.
-    #[must_use]
-    pub fn corpa_md_path(research_root: &Path, name: &ResearchName) -> PathBuf {
-        Self::item_dir(research_root, name).join(LEGACY_CORPA_FILE_NAME)
-    }
-
     /// Compute the path of the `CONCEPTS.md` file produced by the `cluster`
     /// sub-command for a research item (FR-007).
     #[must_use]

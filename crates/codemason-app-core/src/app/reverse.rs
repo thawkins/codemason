@@ -94,7 +94,6 @@ fn tokenize_reverse_args(args: &str) -> Vec<String> {
 ///
 /// Driven by [`App::handle_reverse_command`]; `/spec reverse` bypasses the text
 /// form entirely (see [`App::run_spec_reverse`]).
-#[allow(dead_code)]
 fn parse_reverse_args(args: &str) -> Option<ReverseArgs> {
     let args = args.trim();
     if args.is_empty() || args == "help" {
@@ -290,7 +289,6 @@ fn scaffold_constraint(request: &ScaffoldRequest) -> String {
 ///
 /// The handler re-tokenizes the rendered argument string, so a value that
 /// contains whitespace must be quoted or it would split into extra tokens.
-#[allow(dead_code)]
 fn quote_arg(value: &str) -> String {
     if value.chars().any(char::is_whitespace) {
         format!("\"{}\"", value.replace('"', "'"))
@@ -328,7 +326,6 @@ pub(crate) fn build_spec_reverse_args(
 /// Superseded by [`App::run_spec_reverse`], which hands the struct straight to
 /// the handler; retained because the test hook below still exercises the text
 /// form.
-#[allow(dead_code)]
 fn render_spec_reverse_args(args: &SpecReverseArgs) -> String {
     let mut rendered = vec![quote_arg(&args.repo)];
     if let Some(tech) = &args.tech {

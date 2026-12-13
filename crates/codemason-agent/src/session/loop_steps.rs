@@ -15,12 +15,10 @@
 //!    event handling.
 //! 5. (loop) [`Self::dispatch_tool_calls`] - execute tool calls and collect
 //!    results.
-//! 6. [`Self::finalize_assistant_message`] - final save + timing + hooks.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 use anyhow::{Result, bail};
 use futures::StreamExt;
@@ -43,7 +41,6 @@ const TRUNCATED_ARGS_SENTINEL: &str = "\" __args_truncated__";
 use crate::agent::AgentInfo;
 use crate::event::{Event, EventBus, FinishReason};
 use crate::llm::{ChatContent, ChatMessage, ChatRequest, StreamEvent, ToolDefinition};
-use crate::message::{Message, MessagePart, Role};
 use crate::session::history::{
     PendingToolCall, estimate_request_bytes_with_tool_bytes, history_to_chat_messages,
     history_version_of, is_permanent_llm_api_error, is_token_overflow_error_message,
@@ -100,10 +97,6 @@ pub(crate) struct LoopState {
     /// another `Arc` reference is still live - so an unchanged history is
     /// shared for free.
     pub chat_messages: Arc<Vec<ChatMessage>>,
-    /// Accumulated assistant message parts for the final save (COW via `Arc`).
-    pub assistant_parts: Arc<Vec<MessagePart>>,
-    /// Cumulative milliseconds spent waiting for the LLM.
-    pub cumulative_model_wait_ms: u64,
     /// Hysteresis flag: compression already ran this turn.
     pub compressed_this_turn: bool,
     /// Hysteresis flag: a compaction attempt (success or failure) already ran
@@ -136,14 +129,6 @@ pub(crate) struct LlmStepResult {
     pub tool_calls: Vec<PendingToolCall>,
     pub last_input_tokens: u64,
     pub last_output_tokens: u64,
-    /// Start time of the LLM request. Currently set but not consumed by
-    /// the caller (timing is tracked separately in `processor.rs`); retained
-    /// for future per-step profiling.
-    #[allow(dead_code)]
-    pub llm_request_start: Instant,
-    /// `true` if the step should break the main loop (fatal error).
-    #[allow(dead_code)]
-    pub should_break: bool,
 }
 
 impl SessionProcessor {
@@ -915,8 +900,7 @@ impl SessionProcessor {
     /// and collect the response buffers. This is the largest single step
     /// in the agent loop.
     ///
-    /// Returns the text/reasoning/tool-call buffers and token counts, or
-    /// `should_break` signal for the orchestrator.
+    /// Returns the text/reasoning/tool-call buffers and token counts.
     pub(crate) async fn call_llm_step(
         &self,
         session_id: &str,
@@ -926,7 +910,6 @@ impl SessionProcessor {
         tool_definitions: &Arc<Vec<ToolDefinition>>,
         system_prompt: &Arc<str>,
         context_window: usize,
-        llm_request_start: Instant,
     ) -> Result<LlmStepResult> {
         let max_retries = self.stream_config.max_retries;
         let backoff_secs = self.stream_config.retry_backoff_secs;
@@ -1374,8 +1357,6 @@ impl SessionProcessor {
             tool_calls,
             last_input_tokens,
             last_output_tokens,
-            llm_request_start,
-            should_break: false,
         })
     }
 
@@ -1873,59 +1854,6 @@ impl SessionProcessor {
         matches!(finish_reason, Some(FinishReason::ToolUse))
             && !saw_tool_call_start
             && tool_call_count == 0
-    }
-
-    /// Final save of the assistant message, timing breakdown, and
-    /// on_session_end hook.
-    #[allow(dead_code)]
-    pub(crate) async fn finalize_assistant_message(
-        &self,
-        session_id: &str,
-        loop_state: &mut LoopState,
-        assistant_msg_id: &str,
-        total_start: Instant,
-        parsed_hook_configs: &[crate::hooks::HookConfig],
-        working_dir: &std::path::Path,
-    ) -> Result<Message> {
-        // Final save (update the pre-created placeholder).
-        let parts_owned =
-            std::sync::Arc::try_unwrap(std::mem::take(&mut loop_state.assistant_parts))
-                .unwrap_or_else(|arc| (*arc).clone());
-        let mut assistant_msg = Message::new(session_id, Role::Assistant, parts_owned);
-        assistant_msg.id = assistant_msg_id.to_string();
-        {
-            let msg = assistant_msg.clone();
-            self.storage_op(move |s| s.update_message(&msg)).await?;
-        }
-
-        // Calculate and log timing breakdown
-        let total_elapsed_ms = total_start.elapsed().as_millis() as u64;
-        let other_ms = total_elapsed_ms.saturating_sub(loop_state.cumulative_model_wait_ms);
-        tracing::info!(
-            session_id = %session_id,
-            total_ms = total_elapsed_ms,
-            model_wait_ms = loop_state.cumulative_model_wait_ms,
-            other_ms = other_ms,
-            "Agent loop finished - timing breakdown: total={}ms, model_wait={}ms, other={}ms",
-            total_elapsed_ms,
-            loop_state.cumulative_model_wait_ms,
-            other_ms
-        );
-
-        self.event_bus.publish(Event::MessageEnd {
-            session_id: session_id.to_string(),
-            message_id: assistant_msg.id.clone(),
-            reason: FinishReason::Stop,
-        });
-
-        crate::hooks::fire_hooks(
-            parsed_hook_configs,
-            crate::hooks::HookTrigger::OnSessionEnd,
-            working_dir,
-            &[],
-        );
-
-        Ok(assistant_msg)
     }
 
     /// Resolve the API base URL for a provider, falling back through the

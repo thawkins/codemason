@@ -47,13 +47,6 @@ impl LlmPageSummarizer {
             max_tokens: DEFAULT_PAGE_SUMMARY_MAX_TOKENS,
         }
     }
-
-    /// Override the summary output budget in tokens.
-    #[must_use]
-    pub fn with_max_tokens(mut self, max_tokens: u32) -> Self {
-        self.max_tokens = max_tokens.max(1);
-        self
-    }
 }
 
 #[async_trait]

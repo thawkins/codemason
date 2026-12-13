@@ -41,9 +41,6 @@ use sha2::Digest;
 /// marketplace-manifest key in an install source string.
 pub const INLINE_MANIFEST_KEY_SEP: char = '@';
 
-/// The filename an inline manifest is materialised into.
-pub const MATERIALIZED_MANIFEST_REL: &str = ".claude-plugin/plugin.json";
-
 /// Lowercase hex length of a SHA-256 digest (ANTIPAT L12).
 const SHA256_HEX_LEN: usize = 64;
 

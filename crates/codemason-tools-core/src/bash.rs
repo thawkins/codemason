@@ -613,9 +613,6 @@ pub fn is_safe_command(cmd: &str) -> bool {
 ///
 /// These commands are auto-approved without user prompting (Layer 1).
 #[must_use]
-// reason: used by codemason-tui via the public crate; flagged dead only when
-// bash.rs is re-included into the test crate via #[path], where it is not called.
-#[allow(dead_code)]
 pub fn get_safe_commands() -> Vec<&'static str> {
     SAFE_COMMANDS.to_vec()
 }
@@ -625,9 +622,6 @@ pub fn get_safe_commands() -> Vec<&'static str> {
 /// Used by the TUI to display the complete security policy in `/bash show`.
 /// Returns: (`banned_commands`, `denied_commands`, `denied_command_patterns`, `denied_patterns`)
 #[must_use]
-// reason: used by codemason-tui via the public crate; flagged dead only when
-// bash.rs is re-included into the test crate via #[path], where it is not called.
-#[allow(dead_code)]
 pub fn get_builtin_lists() -> (
     Vec<&'static str>,
     Vec<&'static str>,
@@ -1119,10 +1113,6 @@ pub fn build_powershell_wrapper(state_file: &str, script_file: &str) -> String {
 /// [`BashTool::execute`] before executing and by [`spawn_background_shell`]
 /// before spawning a long-running process, so the two paths cannot drift
 /// (ANTIPAT F-13).
-// reason: used by `BashTool::execute` and `spawn_background_shell` in the lib;
-// flagged dead only when bash.rs is re-included into the test crate via
-// #[path], where neither call site is exercised.
-#[allow(dead_code)]
 pub async fn validate_shell_command(command: &str, working_dir: &std::path::Path) -> Result<()> {
     let shell = get_shell();
 
@@ -1612,10 +1602,6 @@ impl StreamCapture {
 /// piped, and `kill_on_drop(true)` so dropping the handle terminates the
 /// process. The command is validated through [`validate_shell_command`] before
 /// spawning.
-// reason: used by the `bg` tool in bg.rs within the lib; flagged dead only
-// when bash.rs is re-included into the test crate via #[path], where the bg
-// path is not exercised.
-#[allow(dead_code)]
 pub async fn spawn_background_shell(
     command: &str,
     working_dir: &std::path::Path,
