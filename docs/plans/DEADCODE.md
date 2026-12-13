@@ -156,9 +156,10 @@ Progress:
   Kept: `has_reader` (PERF-069 observation), `get_event`, `count_memories`
   and `list_all_memories` (cross-project read-backs the agent tests rely on),
   `get_project_by_worktree` and `set_session_checkout` (mirror used
-  siblings). Owner decisions open, each a spec'd feature never wired:
-  - `set_autofix_paused`: the sidebar shows a paused badge from
-    `autofix_paused`, but nothing can set it (FR-19).
+  siblings), and `set_autofix_paused` (test setup: production pauses
+  through `pause_autofix_if_current` from the watcher, FR-19, and
+  `set_session_autofix` clears the pause). Owner decisions open, each a
+  spec'd feature never wired:
   - `ActivityLog::record_permission_decision`: permission decisions are
     never written to the activity log.
   - `ActivityLog::expire_runs_older_than` and `run_last_activity`: activity
