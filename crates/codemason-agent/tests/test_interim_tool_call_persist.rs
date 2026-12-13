@@ -15,153 +15,22 @@
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
 
-use std::collections::HashMap;
-use std::pin::Pin;
+#[path = "support/scripted_llm.rs"]
+mod scripted_llm;
+
+use scripted_llm::{ScriptedProvider, ScriptedReply};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 
 use anyhow::Result;
 use codemason_agent::agent::{AgentInfo, ModelRef};
 use codemason_agent::event::Event;
 use codemason_agent::event::EventBus;
-use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
-use codemason_agent::provider::{ModelInfo, Provider};
 use codemason_agent::session::SessionManager;
 use codemason_agent::tool;
-use codemason_config::{Capabilities, Config as CodemasonConfig, Cost};
+use codemason_config::Config as CodemasonConfig;
 use codemason_types::message::{Message, MessagePart};
-use futures::stream;
-
-#[derive(Clone, Debug)]
-enum ScriptedReply {
-    /// A named tool call followed by `Finish { ToolUse }`.
-    ToolCallNamed { name: &'static str, args: String },
-    /// Text-only response ending with `Finish { Stop }`.
-    TextOnly(&'static str),
-}
-
-#[derive(Clone)]
-struct ScriptedProvider {
-    replies: Arc<std::sync::Mutex<Vec<ScriptedReply>>>,
-    call_count: Arc<AtomicU32>,
-}
-
-struct ScriptedClient {
-    replies: Arc<std::sync::Mutex<Vec<ScriptedReply>>>,
-    call_count: Arc<AtomicU32>,
-}
-
-#[async_trait::async_trait]
-impl LlmClient for ScriptedClient {
-    async fn chat(
-        &self,
-        _request: ChatRequest,
-    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        let call = self.call_count.fetch_add(1, Ordering::SeqCst);
-        let reply = {
-            let mut replies = self.replies.lock().expect("replies lock");
-            if replies.is_empty() {
-                ScriptedReply::TextOnly("done")
-            } else {
-                let index = usize::try_from(call).unwrap_or(usize::MAX);
-                if index < replies.len() - 1 {
-                    replies.remove(0)
-                } else {
-                    replies
-                        .last()
-                        .cloned()
-                        .unwrap_or(ScriptedReply::TextOnly("done"))
-                }
-            }
-        };
-        let events: Vec<StreamEvent> = match reply {
-            ScriptedReply::TextOnly(text) => vec![
-                StreamEvent::TextDelta {
-                    text: text.to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::Stop,
-                },
-            ],
-            ScriptedReply::ToolCallNamed { name, args } => vec![
-                StreamEvent::ToolCallStart {
-                    id: "call_1".to_string(),
-                    name: name.to_string(),
-                },
-                StreamEvent::ToolCallDelta {
-                    id: "call_1".to_string(),
-                    args_json: args,
-                },
-                StreamEvent::ToolCallEnd {
-                    id: "call_1".to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::ToolUse,
-                },
-            ],
-        };
-        Ok(Box::pin(stream::iter(events)))
-    }
-}
-
-#[async_trait::async_trait]
-impl Provider for ScriptedProvider {
-    fn id(&self) -> &'static str {
-        "ollama"
-    }
-
-    fn name(&self) -> &'static str {
-        "Scripted Mock Ollama"
-    }
-
-    fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
-            name: "Qwen3".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 128_000,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        }]
-    }
-
-    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
-        self
-    }
-
-    async fn create_client(
-        &self,
-        _api_key: &str,
-        _base_url: Option<&str>,
-        _options: &HashMap<String, serde_json::Value>,
-    ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(ScriptedClient {
-            replies: Arc::clone(&self.replies),
-            call_count: Arc::clone(&self.call_count),
-        }))
-    }
-}
 
 /// Build a processor whose provider replays `replies` (config injected
 /// through the serde representation, no disk config or env overrides).
@@ -176,6 +45,7 @@ fn make_processor(
     provider_registry.register(Box::new(ScriptedProvider {
         replies: Arc::new(std::sync::Mutex::new(replies)),
         call_count: Arc::new(AtomicU32::new(0)),
+        ..Default::default()
     }));
 
     let storage = Arc::new(codemason_agent::storage::Storage::open_in_memory()?);
