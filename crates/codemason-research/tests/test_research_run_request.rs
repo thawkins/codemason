@@ -98,6 +98,7 @@ fn build_session_config_maps_all_explicit_fields() {
         template: Some("imrad".to_string()),
         depth: Some("deep".to_string()),
         tier: Some("dissertation".to_string()),
+        chapter_count: Some(8),
         mode: Some("supervisor".to_string()),
         clarify: Some(true),
         iterations: Some(5),
@@ -186,6 +187,7 @@ fn build_session_config_maps_all_explicit_fields() {
 
     // Engine
     assert_eq!(cfg.engine.tier, Tier::Dissertation);
+    assert_eq!(cfg.engine.chapter_count, 8);
     assert_eq!(cfg.engine.mode, ResearchMode::Supervisor);
     assert_eq!(cfg.engine.max_concurrent_research_units, 7);
 

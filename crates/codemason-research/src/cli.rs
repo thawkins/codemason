@@ -40,6 +40,10 @@ pub enum ResearchCliCommand {
         depth: Option<String>,
         /// Optional FR-001 `--tier light|full|dissertation`.
         tier: Option<String>,
+        /// Optional FR-013 `--chapter-count N`: the number of chapters a
+        /// `--tier dissertation` run partitions its topic into. Ignored by the
+        /// other tiers.
+        chapter_count: Option<usize>,
         /// Optional FR-001 `--mode tiered|supervisor|competitive` (specs/opendeepresearch).
         mode: Option<String>,
         /// `--summarization-model <provider:model>` - lightweight model used
@@ -437,6 +441,7 @@ impl ResearchCliCommand {
         let mut max_web_results: Option<usize> = None;
         let mut max_search_calls: Option<usize> = None;
         let mut max_queries: Option<usize> = None;
+        let mut chapter_count: Option<usize> = None;
         let mut max_local_sources: Option<usize> = None;
         let mut max_synthesis_sources: Option<usize> = None;
         let mut max_concepts: Option<usize> = None;
@@ -574,6 +579,13 @@ impl ResearchCliCommand {
                                         Some(format!("--max-queries {v}: expected an integer"))
                                 }
                             },
+                            "--chapter-count" => match v.parse() {
+                                Ok(n) => chapter_count = Some(n),
+                                Err(_) => {
+                                    invalid =
+                                        Some(format!("--chapter-count {v}: expected an integer"))
+                                }
+                            },
                             "--max-local-sources" => match v.parse() {
                                 Ok(n) => max_local_sources = Some(n),
                                 Err(_) => {
@@ -709,6 +721,7 @@ impl ResearchCliCommand {
             max_web_results,
             max_search_calls,
             max_queries,
+            chapter_count,
             max_local_sources,
             max_synthesis_sources,
             max_concepts,
@@ -994,6 +1007,7 @@ Common create flags:
   --iterations N                                     Gather-loop iteration budget
   --depth shallow|standard|deep
   --tier light|full|dissertation
+  --chapter-count N                                  Dissertation chapters (default 5, max 12)
   --mode tiered|supervisor|competitive (competitive implies --format comparison-table)
   --format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter
   --sources-dir <dir>                                Extra local sources directory
@@ -1114,6 +1128,7 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--max-web-results",
     "--max-search-calls",
     "--max-queries",
+    "--chapter-count",
     "--max-local-sources",
     "--max-synthesis-sources",
     "--max-concepts",
@@ -1238,6 +1253,7 @@ pub const CREATE_VALUE_FLAGS: &[&str] = &[
     "--max-web-results",
     "--max-search-calls",
     "--max-queries",
+    "--chapter-count",
     "--max-local-sources",
     "--max-synthesis-sources",
     "--max-concepts",

@@ -708,12 +708,23 @@ const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
 /// so the command runs in its own session via `setsid` and a watchdog kills
 /// that whole process group. The script exits [`SANDBOX_TIMEOUT_EXIT`] when
 /// the watchdog fired, otherwise with the command's own status.
+///
+/// Whether the watchdog fired is read from its exit status, not from whether
+/// it can still be signalled. The command's death can wake `wait $c` before
+/// the watchdog shell that killed it has exited, and the old "can I still
+/// kill it" test then took a watchdog that had already fired for one still
+/// sleeping and returned the command's 137. Now the watchdog ignores `TERM`
+/// before it kills the command, and the script cancels it with `TERM`. A
+/// watchdog cancelled mid-sleep dies on the signal (nonzero). One that fired
+/// exits with its `kill`'s status: 0 when it killed the command, nonzero
+/// when the command had already exited.
 fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
     format!(
         "setsid sh -lc {inner} & c=$!; \
-         setsid sh -c \"sleep {timeout_secs}; kill -KILL -$c\" 2>/dev/null & w=$!; \
+         setsid sh -c \"sleep {timeout_secs}; trap '' TERM; kill -KILL -$c\" 2>/dev/null & w=$!; \
          wait $c; rc=$?; \
-         if kill -KILL -$w 2>/dev/null; then exit $rc; fi; exit {SANDBOX_TIMEOUT_EXIT}",
+         kill -TERM -$w 2>/dev/null; wait $w; \
+         if [ $? -eq 0 ]; then exit {SANDBOX_TIMEOUT_EXIT}; fi; exit $rc",
         inner = sq(inner)
     )
 }

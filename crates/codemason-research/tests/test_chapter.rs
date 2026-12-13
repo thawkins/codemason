@@ -1,8 +1,6 @@
-//! Inline tests for `chapter.rs` - compiled inside the module tree
-//! via the `#[path]` delegation left in the source file
-//! (ANTIPAT M2 inline-test migration; no behaviour change).
+//! Tests for dissertation chapter partitioning (`chapter.rs`, FR-013).
 
-use super::*;
+use codemason_research::chapter::partition_topic;
 
 #[test]
 fn partition_defaults_to_one_when_count_zero() {
@@ -21,7 +19,7 @@ fn partition_empty_topic_produces_numbered_chapters() {
     let plan = partition_topic("", 3);
     assert_eq!(plan.chapters.len(), 3);
     assert_eq!(plan.chapters[0].title, "Chapter 1");
-    assert!(plan.chapters[0].queries.is_empty());
+    assert_eq!(plan.chapters[0].queries, Vec::<String>::new());
 }
 
 #[test]
