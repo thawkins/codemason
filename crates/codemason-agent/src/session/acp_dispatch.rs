@@ -175,8 +175,8 @@ impl SessionProcessor {
             vec![MessagePart::Text { text }],
         );
         assistant_msg.id = assistant_msg_id.clone();
-        self.storage_op(move |s| s.update_message(&assistant_msg))
-            .await?;
+        let stored = assistant_msg.clone();
+        self.storage_op(move |s| s.update_message(&stored)).await?;
 
         // 5. Publish the terminal event and, on failure, the error.
         match failure {
@@ -186,7 +186,11 @@ impl SessionProcessor {
                     message_id: assistant_msg_id,
                     reason: FinishReason::Stop,
                 });
-                Ok(Message::new(session_id, Role::Assistant, Vec::new()))
+                // Return the persisted reply, as the local loop does: a
+                // sub-agent task or forked skill reads its result from this
+                // message's text, so an empty message would lose the relayed
+                // answer.
+                Ok(assistant_msg)
             }
             Some(error) => {
                 let detail = describe(&error, &agent_id);

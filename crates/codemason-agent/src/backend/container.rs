@@ -98,9 +98,12 @@ enum ProvisionState {
     Unprovisioned,
     /// The container is up and every `exec` targets it.
     Ready,
-    /// Provisioning failed; the stored message is replayed on every dispatch so
-    /// the failure is stable and the tool is never run on the host (FR-031).
-    Failed(String),
+    /// Provisioning failed for `session`; the message is replayed on every later
+    /// dispatch in that session so the failure is stable there and the tool is
+    /// never run on the host (FR-031). The backend is cached process-wide, so a
+    /// dispatch from any other session retries provisioning instead of
+    /// inheriting a possibly transient failure until restart.
+    Failed { session: String, message: String },
 }
 
 /// The `podman`/`docker` execution backend (FR-001).
@@ -257,11 +260,9 @@ impl ContainerBackend {
             .collect()
     }
 
-    /// Record a provisioning failure, returning the structured error.
+    /// Build a provisioning failure; [`Self::ensure_ready`] records it against
+    /// the dispatching session.
     fn fail(&self, message: String) -> BackendError {
-        if let Ok(mut guard) = self.state.lock() {
-            *guard = ProvisionState::Failed(message.clone());
-        }
         BackendError::new(self.runtime.kind(), BackendErrorKind::Provision, message)
     }
 
@@ -271,32 +272,46 @@ impl ContainerBackend {
     ///
     /// Returns a [`BackendErrorKind::Provision`] failure when the runtime is
     /// missing, no image is configured, or the container cannot be started. The
-    /// error is sticky: a later dispatch replays it rather than retrying or
-    /// falling back to host execution (FR-031).
-    async fn ensure_ready(&self) -> Result<(), BackendError> {
-        if let Some(settled) = self.settled_state() {
+    /// error is sticky for `session_id`: a later dispatch in that session
+    /// replays it rather than retrying or falling back to host execution
+    /// (FR-031); another session retries.
+    async fn ensure_ready(&self, session_id: &str) -> Result<(), BackendError> {
+        if let Some(settled) = self.settled_state(session_id) {
             return settled;
         }
         let _provisioning = self.provision_lock.lock().await;
         // A concurrent dispatch may have provisioned (or failed) the sandbox
         // while this one waited for the lock.
-        if let Some(settled) = self.settled_state() {
+        if let Some(settled) = self.settled_state(session_id) {
             return settled;
         }
-        self.provision().await
+        let result = self.provision().await;
+        if let Err(error) = &result
+            && let Ok(mut guard) = self.state.lock()
+        {
+            *guard = ProvisionState::Failed {
+                session: session_id.to_string(),
+                message: error.message().to_string(),
+            };
+        }
+        result
     }
 
-    /// The outcome of an earlier provisioning, or `None` while unprovisioned.
-    fn settled_state(&self) -> Option<Result<(), BackendError>> {
+    /// The outcome of an earlier provisioning as seen by `session_id`, or
+    /// `None` when it should (re)provision: unprovisioned, or a failure that
+    /// another session hit.
+    fn settled_state(&self, session_id: &str) -> Option<Result<(), BackendError>> {
         let guard = self.state.lock().ok()?;
         match &*guard {
             ProvisionState::Ready => Some(Ok(())),
-            ProvisionState::Failed(message) => Some(Err(BackendError::new(
-                self.runtime.kind(),
-                BackendErrorKind::Provision,
-                message.clone(),
-            ))),
-            ProvisionState::Unprovisioned => None,
+            ProvisionState::Failed { session, message } if session == session_id => {
+                Some(Err(BackendError::new(
+                    self.runtime.kind(),
+                    BackendErrorKind::Provision,
+                    message.clone(),
+                )))
+            }
+            ProvisionState::Failed { .. } | ProvisionState::Unprovisioned => None,
         }
     }
 
@@ -559,7 +574,7 @@ impl ExecutionBackend for ContainerBackend {
                 .map_err(|error| {
                     anyhow::anyhow!("bash command rejected by the 7-layer validator: {error}")
                 })?;
-            self.ensure_ready().await?;
+            self.ensure_ready(&call.ctx.session_id).await?;
 
             let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120);
             let script = format!("cd {} && {command}", sq(&self.workspace));
@@ -578,7 +593,7 @@ impl ExecutionBackend for ContainerBackend {
 
         // 2. The file/search subset the sandbox can serve through `exec`.
         if let Some(script) = container_script(&tool_name, &call.input, &self.workspace)? {
-            self.ensure_ready().await?;
+            self.ensure_ready(&call.ctx.session_id).await?;
             let output = self
                 .exec_in_container(&script, Duration::from_secs(FILE_EXEC_TIMEOUT_SECS))
                 .await
@@ -713,7 +728,7 @@ fn container_script(tool: &str, input: &Value, workspace: &str) -> anyhow::Resul
             let path = container_path(workspace, required_str(input, "path")?)?;
             let content = required_str(input, "content")?;
             format!(
-                "f={path}; mkdir -p \"$(dirname \"$f\")\"; printf '%s' {payload} | base64 -d >> \"$f\"; echo \"appended to $f\"",
+                "f={path}; mkdir -p \"$(dirname \"$f\")\"; printf '%s' {payload} | base64 -d >> \"$f\" && echo \"appended to $f\"",
                 path = sq(&path),
                 payload = sq(&base64_std(content.as_bytes())),
             )
@@ -725,7 +740,7 @@ fn container_script(tool: &str, input: &Value, workspace: &str) -> anyhow::Resul
             }
             let path = container_path(workspace, raw)?;
             format!(
-                "f={path}; if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then echo \"Error: $f is a directory\"; exit 1; fi; rm -f \"$f\"; echo \"removed $f\"",
+                "f={path}; if [ -d \"$f\" ] && [ ! -L \"$f\" ]; then echo \"Error: $f is a directory\"; exit 1; fi; rm -f \"$f\" && echo \"removed $f\"",
                 path = sq(&path),
             )
         }

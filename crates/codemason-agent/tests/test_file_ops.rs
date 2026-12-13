@@ -153,3 +153,62 @@ async fn apply_batch_edits_dry_run_keeps_disk_unchanged() {
     assert_eq!(result.applied.len(), 1);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "keep\n");
 }
+
+/// Two files that share a stem (`foo.rs`, `foo.toml`) must not share a backup
+/// path: when a later conflict forces a rollback, each file has to get its own
+/// original content back.
+#[tokio::test]
+async fn commit_all_rollback_restores_files_sharing_a_stem() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let rs = write(dir.path(), "foo.rs", "rs-original\n");
+    let toml = write(dir.path(), "foo.toml", "toml-original\n");
+    let race = write(dir.path(), "race.txt", "v1\n");
+
+    let mut staging = EditStaging::new(false);
+    for (p, body) in [(&rs, "rs-new\n"), (&toml, "toml-new\n"), (&race, "v2\n")] {
+        staging
+            .stage_edit(p, body.to_string())
+            .await
+            .expect("stage_edit");
+    }
+    // External write makes the third edit conflict, which triggers rollback.
+    std::fs::write(&race, "v1-external\n").expect("external write");
+
+    let result = staging.commit_all(1).await.expect("commit_all");
+    assert_eq!(result.conflicts.len(), 1, "conflict expected");
+    assert!(result.applied.is_empty(), "rollback clears applied");
+    assert_eq!(std::fs::read_to_string(&rs).unwrap(), "rs-original\n");
+    assert_eq!(std::fs::read_to_string(&toml).unwrap(), "toml-original\n");
+}
+
+/// A backup that cannot be written is a per-file error like any other: the
+/// batch reports it and rolls back the files already written, instead of
+/// returning `Err` and leaving those files half-applied.
+#[tokio::test]
+async fn commit_all_rolls_back_when_a_backup_write_fails() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let a = write(dir.path(), "a.txt", "a-original\n");
+    let b = write(dir.path(), "b.txt", "b-original\n");
+    // A directory at b's backup path makes the backup write fail.
+    std::fs::create_dir_all(dir.path().join("b.txt.codemason_backup")).expect("block backup");
+
+    let mut staging = EditStaging::new(false);
+    staging
+        .stage_edit(&a, "a-new\n".to_string())
+        .await
+        .expect("stage a");
+    staging
+        .stage_edit(&b, "b-new\n".to_string())
+        .await
+        .expect("stage b");
+
+    let result = staging
+        .commit_all(1)
+        .await
+        .expect("backup failure must be reported per file, not as Err");
+    assert_eq!(result.errors.len(), 1, "one error for b");
+    assert_eq!(result.errors[0].0, b);
+    assert!(result.applied.is_empty(), "rollback clears applied");
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "a-original\n");
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "b-original\n");
+}

@@ -140,3 +140,32 @@ fn test_resolve_aws_credentials_errors_when_no_source() {
 
     clear_aws_env();
 }
+
+/// With neither `AWS_PROFILE` nor the `profile` option set, the chain falls
+/// back to the `[default]` profile, as the standard AWS provider chain does.
+#[test]
+fn test_resolve_aws_credentials_falls_back_to_default_profile() {
+    let _guard = env_lock();
+    clear_aws_env();
+
+    let mut file = tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile");
+    file.write_all(
+        b"[default]\naws_access_key_id = AKIADEFAULT\naws_secret_access_key = defaultsecret\n",
+    )
+    .expect("write");
+    file.flush().expect("flush");
+
+    // SAFETY: exclusive access via ENV_LOCK.
+    unsafe {
+        std::env::set_var(
+            "AWS_SHARED_CREDENTIALS_FILE",
+            file.path().to_string_lossy().to_string(),
+        );
+    }
+
+    let creds = resolve_aws_credentials(&HashMap::new()).expect("default profile creds");
+    assert_eq!(creds.access_key, "AKIADEFAULT");
+    assert_eq!(creds.secret_key, "defaultsecret");
+
+    clear_aws_env();
+}

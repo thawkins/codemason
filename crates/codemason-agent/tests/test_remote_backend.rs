@@ -558,3 +558,68 @@ async fn relay_turn_honours_cancellation() {
     assert_eq!(error.kind(), RemoteErrorKind::Cancelled);
     handle.abort();
 }
+
+/// Mock stream that sends the SSE body in two network chunks, split in the
+/// middle of the two-byte UTF-8 encoding of `e-acute`.
+async fn mock_split_utf8_stream() -> Response {
+    let body = "event: text_delta\ndata: {\"text\":\"caf\u{e9}\"}\n\n\
+                event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n"
+        .as_bytes()
+        .to_vec();
+    let split = body
+        .windows(2)
+        .position(|w| w == [0xC3, 0xA9])
+        .expect("e-acute present")
+        + 1;
+    let (head, tail) = (body[..split].to_vec(), body[split..].to_vec());
+    let chunks = futures::stream::unfold(0u8, move |step| {
+        let (head, tail) = (head.clone(), tail.clone());
+        async move {
+            match step {
+                0 => Some((Ok::<_, std::io::Error>(head), 1)),
+                1 => {
+                    // Delay so the client reads the halves as separate chunks.
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    Some((Ok(tail), 2))
+                }
+                _ => None,
+            }
+        }
+    });
+    (
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        axum::body::Body::from_stream(chunks),
+    )
+        .into_response()
+}
+
+#[tokio::test]
+async fn relay_turn_decodes_a_character_split_across_chunks() {
+    let app = Router::new()
+        .route("/sessions", post(mock_create_session))
+        .route("/sessions/{id}/messages", post(mock_split_utf8_stream));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock server");
+    let addr = listener.local_addr().expect("local addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let backend = RemoteBackend::from_descriptor(&descriptor(Some(&format!("http://{addr}"))));
+    let cancel = AtomicBool::new(false);
+    let mut on_update = |_u: RemoteUpdate| {};
+    let outcome = relay_turn(
+        &backend,
+        "local-split-utf8",
+        std::path::Path::new("/work"),
+        "hi",
+        &cancel,
+        &mut on_update,
+    )
+    .await
+    .expect("relay succeeds");
+
+    assert_eq!(outcome.text, "caf\u{e9}", "split character must survive");
+    handle.abort();
+}

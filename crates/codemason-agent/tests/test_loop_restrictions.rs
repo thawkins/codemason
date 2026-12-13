@@ -214,6 +214,85 @@ fn test_deny_reason_bash_out_of_scope_path_token() {
     assert!(reason.contains("scope violation"), "reason: {reason}");
 }
 
+/// A reading command that only redirects its output is not a write to the
+/// paths it reads: only the redirection target is checked against read-only.
+#[test]
+fn test_deny_reason_bash_redirected_read_of_read_only_path_allowed() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    for command in [
+        "grep foo tests/test_a.rs > /dev/null",
+        "cat tests/x.rs 2>/dev/null",
+        "grep foo tests/test_a.rs > out.log 2>&1",
+    ] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "redirected read must be allowed: {command}"
+        );
+    }
+    // Redirecting INTO a read-only path is still a write, even when another
+    // redirection (`2>&1`) follows it.
+    for command in [
+        "echo x > tests/a.rs",
+        "echo x >tests/a.rs 2>&1",
+        "echo x > tests/a.rs 2>/dev/null",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+}
+
+/// Redirection tokens (`2>/dev/null`, `> /dev/null`) are not file operations
+/// subject to the scope boundary.
+#[test]
+fn test_deny_reason_bash_dev_null_redirection_not_scope_violation() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    for command in [
+        "cargo test 2>/dev/null",
+        "ls src/ > /dev/null",
+        "cargo build &>/dev/null",
+    ] {
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            None,
+            "discarding output must not be a scope violation: {command}"
+        );
+    }
+    // A redirection to a real out-of-scope file is still a scope violation.
+    let reason = spec
+        .deny_reason("Bash", &serde_json::json!({"command": "ls 2>/var/log/x"}))
+        .unwrap_or_default();
+    assert!(reason.contains("scope violation"), "reason: {reason}");
+}
+
+/// File-mutating bash commands on bare filenames (no `/`) are checked
+/// against read-only globs like the equivalent Write/Edit call.
+#[test]
+fn test_deny_reason_bash_write_to_bare_read_only_filename() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["Cargo.toml".to_string(), "*.lock".to_string()];
+    for command in [
+        "rm Cargo.lock",
+        "mv Cargo.toml x",
+        "sed -i s/a/b/ Cargo.toml",
+        "cargo fmt && rm -f 'Cargo.lock'",
+    ] {
+        let reason = spec
+            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .unwrap_or_default();
+        assert!(reason.contains("read-only"), "{command}: reason: {reason}");
+    }
+    // Reading a bare read-only filename stays allowed.
+    assert_eq!(
+        spec.deny_reason("Bash", &serde_json::json!({"command": "cat Cargo.toml"})),
+        None
+    );
+}
+
 // --- Integration: the permission layer denies and observes ------------------
 
 /// The mock returns one of these per `chat` call, in order; the last entry

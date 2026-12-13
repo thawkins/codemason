@@ -3624,6 +3624,11 @@ impl SessionProcessor {
             Some(&turn.working_dir),
         )
         .await;
+        // The loop is over. Drop the turn's working copy of the tracker so a
+        // Stop-hook continuation below runs as a plain step: otherwise the
+        // next `begin_loop_step` would persist the unstopped copy back into
+        // `active_loops` and resurrect the run without its spec.
+        state.loop_tracker = None;
 
         // FR-033: a Stop (`on_session_end`) hook may block the turn and
         // return findings (the Claude `asyncRewake` shape). Fold them
@@ -4839,16 +4844,28 @@ impl SessionProcessor {
         // fail-safe `ask` verdict (published like any other) instead of leaving
         // the action with no verdict at all. Providers that need no key (local
         // endpoints) already resolve to an empty key above.
-        let api_key = match self.resolve_api_key(&provider_id).await {
-            Ok(k) => k,
+        let (api_key, key_resolved) = match self.resolve_api_key(&provider_id).await {
+            Ok(k) => (k, true),
             Err(e) => {
                 tracing::warn!(provider = %provider_id, error = %e, "security analyzer API key resolution failed; proceeding without a key (the call will fail safe)");
-                String::new()
+                (String::new(), false)
             }
         };
 
-        let cache_key = format!("{provider_id}/{model_id}");
-        if let Some(cached) = self.llm_client_cache.read().get(&cache_key).map(Arc::clone) {
+        // Reuse the main turn's warm client when one exists for this model: it
+        // carries the resolved base_url and provider options. The analyzer's
+        // own client is built without those, so it is cached under a separate
+        // key; sharing the main key would let a later main turn on this model
+        // pick up the analyzer's misconfigured client.
+        let main_key = format!("{provider_id}/{model_id}");
+        let cache_key = format!("security_analyzer:{main_key}");
+        if let Some(cached) = {
+            let cache = self.llm_client_cache.read();
+            cache
+                .get(&main_key)
+                .or_else(|| cache.get(&cache_key))
+                .map(Arc::clone)
+        } {
             return Some((cached, model_id, timeout_secs));
         }
         let mut options: HashMap<String, serde_json::Value> = HashMap::new();
@@ -4859,6 +4876,11 @@ impl SessionProcessor {
         match provider.create_client(&api_key, None, &options).await {
             Ok(c) => {
                 let arc: Arc<dyn crate::llm::LlmClient> = Arc::from(c);
+                // A client built with the empty fallback key is not cached, so
+                // the analyzer recovers once the key becomes resolvable.
+                if !key_resolved {
+                    return Some((arc, model_id, timeout_secs));
+                }
                 let mut cache = self.llm_client_cache.write();
                 const MAX_LLM_CLIENTS: usize = 8;
                 if cache.len() >= MAX_LLM_CLIENTS

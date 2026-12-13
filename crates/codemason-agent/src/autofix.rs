@@ -973,14 +973,18 @@ async fn github_review_threads(
 }
 
 /// Every item of a paginated GitLab list, following `x-next-page`, up to
-/// [`MAX_PAGES`] pages. `path` is the endpoint, with a query string or without
-/// one: the separator is chosen by [`crate::project::requests::page_url`], so a
-/// caller that forgets a `?` gets the query it meant rather than a path
-/// segment (`.../discussions&per_page=100`).
+/// [`MAX_PAGES`] pages, with whether the list was read to its end. `path` is
+/// the endpoint, with a query string or without one: the separator is chosen by
+/// [`crate::project::requests::page_url`], so a caller that forgets a `?` gets
+/// the query it meant rather than a path segment (`.../discussions&per_page=100`).
+///
+/// The flag is `false` when the last page read still named a next one, so a
+/// caller deciding from the whole list ("no thread is unresolved") can fail
+/// closed, as [`github_list_complete`] lets the GitHub reads do.
 async fn gitlab_list(
     client: &codemason_tools_vcs::gitlab::GitLabClient,
     path: &str,
-) -> Result<Vec<Value>, FetchError> {
+) -> Result<(Vec<Value>, bool), FetchError> {
     let mut all = Vec::new();
     let mut page = 1;
     for _ in 0..MAX_PAGES {
@@ -992,10 +996,10 @@ async fn gitlab_list(
         all.extend(crate::project::requests::expect_array(&body, None, &url)?);
         match next {
             Some(next) => page = next,
-            None => break,
+            None => return Ok((all, true)),
         }
     }
-    Ok(all)
+    Ok((all, false))
 }
 
 /// The token user's name from a `/user` response, or `None` when it cannot
@@ -1055,6 +1059,38 @@ fn is_idle_app_suite(suite: &Value, now: chrono::DateTime<chrono::Utc>) -> bool 
     no_runs && created.is_some_and(|at| now.signed_duration_since(at) > IDLE_SUITE_GRACE)
 }
 
+/// How long a pull request must have gone without an update before a head
+/// commit no CI has reported on is taken for a repository with no CI, rather
+/// than a push whose check suites GitHub has not created yet. GitHub creates a
+/// push's suites seconds after it (the same time it recomputes `mergeable`), so
+/// five minutes is far past that window; the cost is that a repository with no
+/// CI at all hears "ready" five minutes after its last push instead of at once.
+const NO_CI_GRACE: chrono::Duration = chrono::Duration::minutes(5);
+
+/// What [`github_ci`] read about the head commit's CI.
+#[derive(Debug, Default)]
+struct GithubCi {
+    /// Failed checks, suites and statuses, as wake-up items.
+    failed: Vec<TriggerItem>,
+    /// Checks, suites and statuses that have no verdict yet.
+    in_flight: usize,
+    /// Whether any check run or commit status exists for the commit at all:
+    /// positive evidence that CI has registered it.
+    reported: bool,
+    /// Whether all three lists were read to their end.
+    complete: bool,
+}
+
+/// Whether `pull` has gone unchanged for longer than [`NO_CI_GRACE`]. A push
+/// updates the pull request's `updated_at`, so this bounds how long ago the head
+/// commit arrived. A missing or unreadable time is not quiet.
+fn github_pull_quiet(pull: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    pull["updated_at"]
+        .as_str()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .is_some_and(|at| now.signed_duration_since(at) > NO_CI_GRACE)
+}
+
 async fn github_snapshot(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     remote: &ProjectRemote,
@@ -1078,11 +1114,21 @@ async fn github_snapshot(
     // outstanding", so every part of the picture below also feeds it: a
     // check that is still running, a conflict, an open review thread or an
     // unreadable thread list all hold it back.
-    let (failed, ci_in_flight) = github_ci(client, repo, &head_sha).await?;
+    let ci = github_ci(client, repo, &head_sha).await?;
     // `push_kind` takes `failed`; its emptiness and the in-flight count still
     // matter for readiness, so read them first.
-    let ci_failed = !failed.is_empty();
-    push_kind(&mut items, TriggerKind::Ci, failed);
+    let ci_failed = !ci.failed.is_empty();
+    let ci_in_flight = ci.in_flight;
+    // "Nothing failed" is only a green verdict once CI has seen this commit.
+    // `mergeable_state` is `clean` for a repository without required checks
+    // the moment `mergeable` is computed, which can be before the push's check
+    // suites exist, so an empty CI picture on a just-pushed commit is CI that
+    // has not started rather than CI that passed. It counts as "no CI here"
+    // only once the request has been quiet past the grace period, so a
+    // repository with no CI is reported late rather than never.
+    let ci_reported = ci.reported || github_pull_quiet(&pull, chrono::Utc::now());
+    let ci_complete = ci.complete;
+    push_kind(&mut items, TriggerKind::Ci, ci.failed);
 
     // The forge's own verdict. A request it reports as behind, blocked or
     // unstable is not ready even with nothing in the item lists: GitHub's
@@ -1171,6 +1217,8 @@ async fn github_snapshot(
         && !conflicted
         && !ci_failed
         && ci_in_flight == 0
+        && ci_complete
+        && ci_reported
         && threads.known
         && threads.unresolved == 0
         && review_outstanding == 0
@@ -1182,15 +1230,21 @@ async fn github_snapshot(
     // says why, rather than sitting silent for ever: an unreadable
     // review-thread walk, a review list longer than one poll reads, or a thread
     // nobody has resolved.
+    //
+    // CI that has not registered yet is left out: it is incidental, like a
+    // check still running, and clears on its own within the grace period.
     if !ready
         && forge_mergeable
         && !conflicted
         && !ci_failed
         && ci_in_flight == 0
+        && ci_reported
         && review_outstanding == 0
         && changes_requested == 0
     {
-        snap.not_ready_reason = Some(if !threads.known {
+        snap.not_ready_reason = Some(if !ci_complete {
+            "the CI check list is longer than one poll reads".to_string()
+        } else if !threads.known {
             "the review-thread state could not be read in full".to_string()
         } else if !reviews_complete {
             "the review list is longer than one poll reads".to_string()
@@ -1204,10 +1258,13 @@ async fn github_snapshot(
 }
 
 /// The failed CI items for `head_sha` (check runs, check suites that failed
-/// to start, and commit statuses), with how many checks are still running.
+/// to start, and commit statuses), with how many checks are still running,
+/// whether CI has reported on the commit at all, and whether every list was
+/// read to its end.
 ///
 /// The three lists are read in this order: check runs, check suites, then
-/// statuses.
+/// statuses. A list cut off at the page cap is reported rather than read as
+/// whole: the failed or running check can be on the page nobody read.
 ///
 /// # Errors
 ///
@@ -1216,11 +1273,11 @@ async fn github_ci(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     repo: &str,
     head_sha: &str,
-) -> Result<(Vec<TriggerItem>, usize), FetchError> {
+) -> Result<GithubCi, FetchError> {
     // CI: failed check runs and failed commit statuses for the head commit.
     let mut failed = Vec::new();
     let mut in_flight = 0usize;
-    let runs = github_list(
+    let (runs, runs_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
         Some("check_runs"),
@@ -1253,7 +1310,7 @@ async fn github_ci(
     // it. `action_required` is left out because it waits on a human approving
     // the run, which no code change clears. A failed suite has no job, so
     // there is no log to fetch.
-    let suites = github_list(
+    let (suites, suites_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-suites"),
         Some("check_suites"),
@@ -1283,7 +1340,7 @@ async fn github_ci(
             format!("- {app} has a workflow that failed to start (no job ran)"),
         ));
     }
-    let statuses = github_list(
+    let (statuses, statuses_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/statuses"),
         None,
@@ -1311,7 +1368,15 @@ async fn github_ci(
             format!("- status `{context}`: {detail}"),
         ));
     }
-    Ok((failed, in_flight))
+    // A suite alone is not evidence: an installed app that never runs anything
+    // leaves one on every commit (see `is_idle_app_suite`).
+    let reported = !runs.is_empty() || !statuses.is_empty();
+    Ok(GithubCi {
+        failed,
+        in_flight,
+        reported,
+        complete: runs_complete && suites_complete && statuses_complete,
+    })
 }
 
 /// The inline review comments by anyone but `me` that are not in a
@@ -1472,7 +1537,11 @@ async fn gitlab_snapshot(
                 client,
                 &format!("/projects/{project}/pipelines/{pipeline_id}/jobs?scope[]=failed"),
             )
-            .await?;
+            .await?
+            // Only wake-ups read the failed jobs, and the pipeline's own
+            // `failed` status already keeps readiness false, so a truncated
+            // list costs nothing but the jobs past the cap.
+            .0;
             for job in &jobs {
                 let Some(id) = job["id"].as_u64() else {
                     continue;
@@ -1534,7 +1603,7 @@ async fn gitlab_snapshot(
     let Some(me) = token_user(user, client.get("/user"), "username").await? else {
         return Ok(snapshot(info, head_sha, items, false));
     };
-    let discussions = gitlab_list(
+    let (discussions, discussions_complete) = gitlab_list(
         client,
         &format!("/projects/{project}/merge_requests/{number}/discussions"),
     )
@@ -1584,7 +1653,13 @@ async fn gitlab_snapshot(
         }
     }
     push_kind(&mut items, TriggerKind::Review, comments);
-    let ready = forge_mergeable && !conflicted && ci_succeeded && unresolved_resolvable == 0;
+    // A discussion list cut off at the page cap is not "nothing is unresolved":
+    // the open thread can sit on the page the walk never reached.
+    let ready = forge_mergeable
+        && !conflicted
+        && ci_succeeded
+        && unresolved_resolvable == 0
+        && discussions_complete;
     let mut snap = snapshot(info, head_sha, items, ready);
     snap.same_repo = mr["source_project_id"].as_u64().is_some()
         && mr["source_project_id"] == mr["target_project_id"];
@@ -1596,7 +1671,9 @@ async fn gitlab_snapshot(
     // rather than leaving the user with a request that is silently never
     // reported.
     if !ready && forge_mergeable && !conflicted && unresolved_resolvable == 0 {
-        snap.not_ready_reason = Some(if pipeline_for_head {
+        snap.not_ready_reason = Some(if !discussions_complete {
+            "the discussion list is longer than one poll reads".to_string()
+        } else if pipeline_for_head {
             format!("the head pipeline is {pipeline_status}, not success")
         } else if pipeline["id"].is_null() || pipeline_status.is_empty() {
             "no pipeline exists for the head commit (is CI optional for this project?)".to_string()

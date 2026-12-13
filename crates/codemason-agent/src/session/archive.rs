@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::message;
 use crate::trigger::dynamic::DynamicTriggerEngine;
 use codemason_storage::storage::{CronEventRow, Storage};
-use codemason_types::cron::{CronEvent, CronSchedule};
+use codemason_types::cron::{CronEvent, parse_schedule};
 use codemason_types::trigger::TriggerRule;
 
 /// Resolve the codemason global-state directory, failing loudly when the
@@ -584,6 +584,9 @@ pub async fn import_session_archive(
 
     // Import cron jobs if present and enabled
     let mut cron_jobs_imported = 0;
+    // Exported event id -> id the job was imported under, so restored loop
+    // state is written where the imported job will read it.
+    let mut imported_cron_ids: HashMap<String, String> = HashMap::new();
     if config.activate_cron {
         let cron_path = temp_dir.path().join("cron_jobs.json");
         if cron_path.exists() {
@@ -593,17 +596,30 @@ pub async fn import_session_archive(
                 serde_json::from_str(&cron_content).context("Failed to parse cron_jobs.json")?;
 
             for cron_export in cron_exports {
-                let schedule = CronSchedule::repeat_now(cron_export.duration_secs.unwrap_or(300));
+                // Re-parse the original expression, as every creation path
+                // does, so a one-shot stays one-shot and a `from <ts>` job
+                // keeps its start, with next_due computed from it.
+                let parsed =
+                    parse_schedule(&cron_export.schedule_raw, Utc::now()).with_context(|| {
+                        format!(
+                            "Invalid schedule {:?} for cron job {}",
+                            cron_export.schedule_raw, cron_export.id
+                        )
+                    })?;
+                let new_id = uuid::Uuid::new_v4().to_string();
                 let mut cron_event = CronEvent::new(
-                    uuid::Uuid::new_v4().to_string(),
+                    new_id.clone(),
                     cron_export.agent_type,
                     cron_export.prompt,
-                    schedule,
+                    parsed.schedule,
                     cron_export.schedule_raw,
-                    chrono::Utc::now(),
+                    parsed.next_due,
                 );
+                cron_event.enabled = cron_export.enabled;
+                cron_event.stateful = cron_export.stateful;
                 cron_event.reset_session = cron_export.reset_session;
                 storage.insert_cron_event(&cron_event)?;
+                imported_cron_ids.insert(cron_export.id, new_id);
                 cron_jobs_imported += 1;
             }
         }
@@ -623,10 +639,18 @@ pub async fn import_session_archive(
                 let entry = entry?;
                 let path = entry.path();
                 if path.is_file() {
-                    let Some(file_name) = path.file_name() else {
+                    // State is keyed by event id. Only state whose job was
+                    // imported is restored, under the new id: the exported id
+                    // may name a live job on this machine whose state must
+                    // not be overwritten.
+                    let Some(new_id) = path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .and_then(|old_id| imported_cron_ids.get(old_id))
+                    else {
                         continue;
                     };
-                    let target_path = loop_state_target.join(file_name);
+                    let target_path = loop_state_target.join(format!("{new_id}.txt"));
                     fs::copy(&path, &target_path).with_context(|| {
                         format!("Failed to restore loop state file: {}", path.display())
                     })?;
@@ -776,8 +800,7 @@ fn verify_archive_checksums(extract_dir: &Path, manifest: &ArchiveManifest) -> R
 /// Cron job export structure for import.
 #[derive(Debug, Clone, Deserialize)]
 struct CronEventExport {
-    // reason: id is deserialised for import validation but not consumed by the archive step.
-    #[allow(dead_code)]
+    /// Exported event id; maps the job's loop-state file to its new id.
     id: String,
     agent_type: String,
     prompt: String,
@@ -787,10 +810,11 @@ struct CronEventExport {
     // reason: start_at is read from export payloads but not needed for re-import.
     #[allow(dead_code)]
     start_at: Option<String>,
+    // reason: the interval is re-derived from schedule_raw on import.
+    #[allow(dead_code)]
     duration_secs: Option<i64>,
     schedule_raw: String,
-    // reason: enabled is captured for completeness but not applied during import.
-    #[allow(dead_code)]
+    /// Whether the job was enabled; a disabled job stays disabled.
     enabled: bool,
     // reason: next_due is informational from the export and not used on import.
     #[allow(dead_code)]
@@ -801,8 +825,7 @@ struct CronEventExport {
     // reason: last_fired is historical metadata that is not re-imported.
     #[allow(dead_code)]
     last_fired: Option<String>,
-    // reason: stateful flag is read to preserve semantics but not used in archive.
-    #[allow(dead_code)]
+    /// Whether the job runs in stateful loop mode.
     stateful: bool,
     /// Whether each run restarts the event's session from an empty history.
     ///

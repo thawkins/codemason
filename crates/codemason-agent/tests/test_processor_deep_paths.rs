@@ -606,6 +606,72 @@ async fn test_blocking_stop_hook_feeds_guidance_back() -> Result<()> {
     Ok(())
 }
 
+/// A goal-driven loop that ends a step without a tool call terminates as
+/// `GoalAchieved` exactly once, even when a blocking Stop hook then continues
+/// the turn. Before the fix the turn's own copy of the tracker was persisted
+/// back into `active_loops` by the next step, so every continuation
+/// re-terminated the loop and published another `LoopTerminated`.
+#[tokio::test]
+async fn test_stop_hook_continuation_does_not_resurrect_terminated_loop() -> Result<()> {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let mut rx = event_bus.subscribe();
+    let config: CodemasonConfig = serde_json::from_value(serde_json::json!({
+        "hooks": [{
+            "trigger": "on_session_end",
+            "command": r#"printf '{"hookSpecificOutput":{"additionalContext":"please fix the issue"}}'"#
+        }]
+    }))
+    .expect("config with a Stop hook");
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![ScriptedReply::Text("done".into())],
+        false,
+        no_retry(),
+        128_000,
+        config,
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    processor
+        .start_loop(&session.id, LoopSpec::new("coder", "finish the task"))
+        .await;
+
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("the turn ends normally");
+    assert_eq!(
+        captured_count(&captured),
+        4,
+        "the Stop hook still feeds its findings back"
+    );
+    assert!(
+        !processor.loop_active(&session.id).await,
+        "the terminated loop stays inactive"
+    );
+
+    let mut terminations = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let Event::LoopTerminated { status, .. } = event {
+            terminations.push(status);
+        }
+    }
+    assert_eq!(
+        terminations,
+        vec!["completed".to_string()],
+        "the loop terminates exactly once"
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Automatic spec-task completion after a spec-dir write
 // ---------------------------------------------------------------------------

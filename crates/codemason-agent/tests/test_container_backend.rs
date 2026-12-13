@@ -701,3 +701,172 @@ async fn concurrent_first_dispatches_provision_the_sandbox_once() {
         "the sandbox must be started once, calls: {calls:?}"
     );
 }
+
+/// A fresh `target/temp/<name>-<pid>` scratch directory.
+#[cfg(unix)]
+fn scratch_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp")
+        .join(format!("{name}-{}", std::process::id()));
+    // INTENTIONAL: a fresh scratch tree per run; absence is fine.
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+/// Write a scripted `podman` into `dir` and return its path. `arms` holds the
+/// `case "$1"` arms.
+#[cfg(unix)]
+fn scripted_runtime(dir: &std::path::Path, arms: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let runtime = dir.join("podman");
+    std::fs::write(
+        &runtime,
+        format!("#!/bin/sh\ncase \"$1\" in\n{arms}\nesac\nexit 0\n"),
+    )
+    .expect("write scripted runtime");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
+        .expect("make scripted runtime executable");
+    runtime
+}
+
+/// Dispatch `Bash` with `echo hi` through `backend` for `ctx`.
+#[cfg(unix)]
+async fn dispatch_bash(
+    backend: &ContainerBackend,
+    tool: &NamedTool,
+    ctx: &ToolContext,
+) -> anyhow::Result<ToolOutput> {
+    ExecutionBackend::execute_tool(
+        backend,
+        BackendToolCall {
+            tool,
+            input: json!({ "command": "echo hi" }),
+            ctx,
+        },
+    )
+    .await
+}
+
+/// A failed `append_to_file` / `rm` inside the sandbox must fail the call. The
+/// scripts used to end in `; echo ...`, so the shell exited 0 and the model was
+/// told the write or delete had happened.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_append_and_rm_report_a_failed_shell_step() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    // The runtime reports the container as running and runs `exec` scripts on
+    // the host inside the scratch workspace, so the real shell exit status is
+    // what `file_output` sees.
+    let dir = scratch_dir("container-exit-status");
+    let runtime = scripted_runtime(
+        &dir,
+        "  container) echo true; exit 0 ;;\n  exec) shift 2; exec \"$@\" ;;",
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(workspace.join("adir")).expect("dir target for append");
+    std::fs::create_dir_all(workspace.join("locked")).expect("locked dir");
+    std::fs::write(workspace.join("locked/keep.txt"), "x").expect("file to rm");
+    std::fs::set_permissions(
+        workspace.join("locked"),
+        std::fs::Permissions::from_mode(0o555),
+    )
+    .expect("make dir read-only");
+
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+
+    let (append, _) = NamedTool::new("append_to_file");
+    let appended = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &append,
+            input: json!({ "path": "adir", "content": "more" }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+    let (rm, _) = NamedTool::new("rm");
+    let removed = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &rm,
+            input: json!({ "path": "locked/keep.txt" }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+    // Restore write permission so the scratch tree can be cleaned up next run.
+    std::fs::set_permissions(
+        workspace.join("locked"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("restore dir permissions");
+
+    assert!(
+        appended.is_err(),
+        "append to a directory must fail: {appended:?}"
+    );
+    assert!(
+        workspace.join("locked/keep.txt").exists() && removed.is_err(),
+        "an rm that could not delete must fail: {removed:?}"
+    );
+}
+
+/// A provisioning failure is replayed for the session that hit it (FR-031: the
+/// turn fails, nothing runs on the host), but the backend is cached for the
+/// whole process, so a new session must get a fresh provisioning attempt rather
+/// than inherit the failure until restart.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_provision_failure_is_sticky_per_session_only() {
+    let dir = scratch_dir("container-sticky");
+    let marker = dir.join("fail-run");
+    let log = dir.join("calls.log");
+    std::fs::write(&marker, "").expect("failure marker");
+    // `run` fails while the marker exists; no container is running.
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) exit 1 ;;\n  rm) exit 0 ;;\n  run) echo run >> '{log}'; \
+             if [ -e '{marker}' ]; then echo 'pull timed out' >&2; exit 1; fi; echo cid; exit 0 ;;\n  \
+             exec) echo hi; exit 0 ;;",
+            log = log.display(),
+            marker = marker.display()
+        ),
+    );
+
+    let first = ctx();
+    let mut second = ctx();
+    second.session_id = "container-test-2".to_string();
+    let backend = ContainerBackend::from_descriptor(
+        &descriptor("podman", Some("example/image:latest")),
+        &first.working_dir,
+    )
+    .with_runtime_path(runtime);
+    let (bash, runs) = NamedTool::new("Bash");
+
+    assert!(
+        dispatch_bash(&backend, &bash, &first).await.is_err(),
+        "first provision fails"
+    );
+    // The cause is fixed (e.g. the registry is reachable again).
+    std::fs::remove_file(&marker).expect("clear failure marker");
+    assert!(
+        dispatch_bash(&backend, &bash, &first).await.is_err(),
+        "the failing session replays its error"
+    );
+    let retried = dispatch_bash(&backend, &bash, &second).await;
+    assert!(
+        retried.is_ok(),
+        "a new session must retry provisioning: {retried:?}"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "no host execution");
+    let calls = std::fs::read_to_string(&log).expect("runtime call log");
+    assert_eq!(calls.lines().count(), 2, "one failed and one fresh `run`");
+}

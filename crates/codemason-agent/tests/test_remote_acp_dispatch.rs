@@ -846,3 +846,55 @@ async fn automation_override_wins_over_the_session_stored_backend() {
     assert_eq!(assistant_text(&processor, &session_id), "Hello world");
     handle.abort();
 }
+
+#[tokio::test]
+async fn test_remote_turn_returns_the_persisted_assistant_reply() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    // A sub-agent task or forked skill reads its result from the message
+    // `process_message` returns, so a remote turn must hand back the mirrored
+    // reply rather than a fresh empty message.
+    let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
+    let processor = make_processor(remote_config(&uid(), &url));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("general", "General");
+
+    let reply = processor
+        .process_message(
+            &session_id,
+            "say hello",
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("a healthy relay must succeed");
+
+    assert_eq!(
+        reply.text_content(),
+        "Hello world",
+        "the returned message carries the mirrored reply"
+    );
+    handle.abort();
+}
+
+#[tokio::test]
+async fn test_acp_turn_returns_the_persisted_assistant_reply() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    // Same contract as the remote turn: the caller gets the relayed text.
+    let script = write_script("rad_reply_agent.py", ACP_MULTI_UPDATE_AGENT);
+    let processor = make_processor(acp_config("rad-acp-reply", &script));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("rad-acp-reply", "Rad ACP");
+
+    let reply = processor
+        .process_message(&session_id, "hi", &agent, Arc::new(AtomicBool::new(false)))
+        .await
+        .expect("the ACP relay must succeed");
+
+    assert_eq!(
+        reply.text_content(),
+        "Hello from ACP",
+        "the returned message carries the relayed reply"
+    );
+}

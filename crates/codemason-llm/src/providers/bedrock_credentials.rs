@@ -2,7 +2,8 @@
 //!
 //! Resolves AWS credentials from the standard provider chain:
 //! 1. Environment variables (`AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`)
-//! 2. Named profile in `~/.aws/credentials` (via `AWS_PROFILE` or config option)
+//! 2. Named profile in `~/.aws/credentials` (via `AWS_PROFILE` or config option,
+//!    else `default`)
 //! 3. IAM instance metadata (EC2/ECS) - optional, best-effort
 //!
 //! Implements FR-001, FR-002, FR-003 of the BedrockAWS specification.
@@ -54,7 +55,8 @@ impl std::fmt::Debug for AwsCredentials {
 ///
 /// Precedence:
 /// 1. `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` environment variables
-/// 2. Named profile from `AWS_PROFILE` environment variable or `profile` option
+/// 2. Named profile from the `profile` option or `AWS_PROFILE` environment
+///    variable, falling back to the `default` profile
 /// 3. IAM instance metadata (best-effort, logged on failure)
 ///
 /// Region resolution precedence:
@@ -86,12 +88,13 @@ pub fn resolve_aws_credentials(
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty())
         .map(String::from)
-        .or_else(|| codemason_config::credential_env::read_config_env("AWS_PROFILE"));
+        .or_else(|| codemason_config::credential_env::read_config_env("AWS_PROFILE"))
+        // The standard AWS chain reads the `[default]` profile when no profile
+        // is named; most setups (`aws configure`) only write that section.
+        .unwrap_or_else(|| "default".to_string());
 
-    if let Some(profile) = profile_name
-        && let Some(creds) = creds_from_profile(&profile, &region)?
-    {
-        tracing::debug!(region = %region, profile = %profile, source = "aws_profile", "Resolved AWS credentials");
+    if let Some(creds) = creds_from_profile(&profile_name, &region)? {
+        tracing::debug!(region = %region, profile = %profile_name, source = "aws_profile", "Resolved AWS credentials");
         return Ok(creds);
     }
 
@@ -104,13 +107,11 @@ pub fn resolve_aws_credentials(
     );
 
     // Build an actionable error message (FR-002)
-    let mut sources_tried = vec!["AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY env vars"];
-    if codemason_config::credential_env::read_config_env("AWS_PROFILE").is_some()
-        || options.get("profile").is_some()
-    {
-        sources_tried.push("AWS profile in ~/.aws/credentials");
-    }
-    sources_tried.push("IAM instance metadata (not available)");
+    let sources_tried = [
+        "AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY env vars",
+        "AWS profile in ~/.aws/credentials",
+        "IAM instance metadata (not available)",
+    ];
 
     bail!(
         "No AWS credentials found for Bedrock provider. \

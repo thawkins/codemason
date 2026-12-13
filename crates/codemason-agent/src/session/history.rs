@@ -397,7 +397,7 @@ pub fn tool_result_content_for_llm(
     // Exempt-path: `wait_agents` / `list_agents` outputs hold sub-agent
     // findings that the caller explicitly asked us never to cut. When the
     // combined report grows past the inline budget we divert the full text
-    // to `log/subagents/wait-batch-<ts>.md` and hand the model a summary
+    // to `log/subagents/wait-batch-<hash>.md` and hand the model a summary
     // that names every task and the file to re-read, so nothing is lost.
     if TOOL_RESULT_EXEMPT_TOOLS.contains(&tool) {
         return exempt_tool_result_for_llm(tool, content, metadata);
@@ -506,7 +506,7 @@ fn gcf_encode_tool_result(content: &str) -> Option<String> {
 /// `wait_agents` / `list_agents`. Up to [`EXEMPT_TOOL_INLINE_LIMIT`] the
 /// content passes through unchanged (these results are how the parent model
 /// actually reads sub-agent reports). Past that limit the full payload is
-/// persisted to `log/subagents/wait-batch-<unix millis>.md` and replaced by
+/// persisted to `log/subagents/wait-batch-<content hash>.md` and replaced by
 /// a per-task index: one line per task with id, agent, status and the
 /// `log/subagents/<task-id>.md` path for the full report, so every finding
 /// remains one `read` call away without a silent middle-cut.
@@ -614,7 +614,7 @@ fn subagent_log_root() -> std::path::PathBuf {
 }
 
 /// Persist a diverted `wait_agents`/`list_agents` payload to
-/// `<log root>/subagents/wait-batch-<millis>.md`. Returns the path on success;
+/// `<log root>/subagents/wait-batch-<content hash>.md`. Returns the path on success;
 /// on any I/O failure the caller falls back to the head+tail summary.
 /// Temp-file + rename so a crash mid-write never leaves a half-written batch
 /// file.
@@ -623,12 +623,25 @@ fn persist_exempt_batch(content: &str) -> Option<std::path::PathBuf> {
     if std::fs::create_dir_all(&dir).is_err() {
         return None;
     }
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or_default();
-    let file = dir.join(format!("wait-batch-{ts}.md"));
-    let tmp = dir.join(format!(".wait-batch-{ts}.md.tmp"));
+    // Name by content hash, not by timestamp: a full history rebuild converts
+    // several oversized batches inside one millisecond, and a millis name let
+    // the second write replace the first. The hash also makes a rebuild
+    // rewrite the same file instead of piling up a fresh copy each time.
+    use sha2::Digest;
+    let digest = hex::encode(sha2::Sha256::digest(content.as_bytes()));
+    let name = &digest[..16];
+    let file = dir.join(format!("wait-batch-{name}.md"));
+    if file.is_file() {
+        return Some(file);
+    }
+    // The temp name is unique per writer so two writers of the same batch
+    // never rename each other's half-written file out from under them.
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(
+        ".wait-batch-{name}.{pid}.{seq}.md.tmp",
+        pid = std::process::id()
+    ));
     std::fs::write(&tmp, content)
         .and_then(|()| std::fs::rename(&tmp, &file))
         .ok()

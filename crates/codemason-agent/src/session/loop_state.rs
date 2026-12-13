@@ -524,6 +524,9 @@ fn candidate_paths(input: &Value) -> Vec<String> {
 fn bash_path_tokens(command: &str) -> Vec<String> {
     command
         .split_whitespace()
+        // A redirection glued to its target (`2>/dev/null`, `>out/x`) names
+        // only the target as a path; the operator is not part of it.
+        .map(strip_redirection_operator)
         // URLs (`https://...`) are not filesystem paths, and `key=value`
         // tokens whose value side is not path-like (e.g. `--format=json`)
         // are options, not write targets. Treating either as a path produced
@@ -534,13 +537,27 @@ fn bash_path_tokens(command: &str) -> Vec<String> {
             None => true,
         })
         .filter(|token| token.contains('/') || token.starts_with('~'))
-        .map(|token| {
-            token
-                .trim_matches(|c: char| c == '"' || c == '\'' || c == ';')
-                .to_string()
-        })
-        .filter(|token| !token.is_empty())
+        .map(|token| trim_bash_token(token).to_string())
+        // Discarding output is not a file operation: `/dev/null` is outside
+        // any scope glob, so keeping it denied every `2>/dev/null` command.
+        .filter(|token| !token.is_empty() && token != DEV_NULL)
         .collect()
+}
+
+/// The null device, exempt from scope checks (see [`bash_path_tokens`]).
+const DEV_NULL: &str = "/dev/null";
+
+/// The part of a token after its last redirection operator (`>` or `<`), or
+/// the token unchanged when it has none (`2>/dev/null` yields `/dev/null`).
+fn strip_redirection_operator(token: &str) -> &str {
+    token
+        .rfind(['>', '<'])
+        .map_or(token, |index| &token[index + 1..])
+}
+
+/// Strip shell quoting and a trailing `;` from one bash token.
+fn trim_bash_token(token: &str) -> &str {
+    token.trim_matches(|c: char| c == '"' || c == '\'' || c == ';')
 }
 
 /// Sub-commands of a bash command string (best-effort split on
@@ -554,14 +571,17 @@ fn bash_sub_commands(command: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether one bash sub-command mutates the filesystem.
+/// Whether one bash sub-command mutates the files named by its arguments.
 ///
 /// Best-effort heuristic: file-mutating command names count unconditionally;
-/// `sed` counts when an in-place flag (`-i`) is present; output redirection
-/// (`>`, `>>`) counts. Package managers / build tools and `git` are NOT
-/// treated as path writes here - destructive commands are the concern of the
-/// checkpoint layer (spec T-010), not the read-only path constraint.
-fn bash_sub_command_is_write(sub_command: &str) -> bool {
+/// `sed` counts when an in-place flag (`-i`) is present. Output redirection
+/// is not counted here: it writes only its target, which
+/// [`bash_redirection_targets`] reports, never the command's arguments (so
+/// `grep pat tests/a.rs > /dev/null` does not write `tests/a.rs`). Package
+/// managers / build tools and `git` are NOT treated as path writes here -
+/// destructive commands are the concern of the checkpoint layer (spec
+/// T-010), not the read-only path constraint.
+fn bash_command_writes_args(sub_command: &str) -> bool {
     let tokens: Vec<&str> = sub_command.split_whitespace().collect();
     let Some(name) = tokens.first() else {
         return false;
@@ -569,38 +589,52 @@ fn bash_sub_command_is_write(sub_command: &str) -> bool {
     if BASH_WRITE_COMMANDS.contains(name) {
         return true;
     }
-    if *name == "sed" {
-        // In-place edit detection: the short bundled form (`-i`, `-ibak`),
-        // any bundled short-flag cluster containing `i` after the dash, and
-        // the long `--in-place` form.
-        let in_place = tokens.iter().any(|t| {
+    // In-place edit detection: the short bundled form (`-i`, `-ibak`), any
+    // bundled short-flag cluster containing `i` after the dash, and the long
+    // `--in-place` form.
+    *name == "sed"
+        && tokens.iter().any(|t| {
             (*t == "--in-place")
                 || (t.starts_with('-') && !t.starts_with("--") && t.len() > 1 && t.contains('i'))
-        });
-        if in_place {
-            return true;
-        }
-    }
-    // Output redirection writes the target path; detect both `>` and `>>`.
-    sub_command.contains('>')
+        })
 }
 
-/// The output-redirection target of a bash sub-command, if any: the token
-/// immediately after the last `>` (e.g. `echo x > out.log` yields
-/// `out.log`). Only the redirection target is considered, so path arguments
-/// of reading commands (`grep pat tests/ > /dev/null`) are not mistaken for
-/// the write target.
-fn bash_redirection_target(sub_command: &str) -> Option<String> {
-    let index = sub_command.rfind('>')?;
-    sub_command[index + 1..]
+/// The argument tokens of a file-mutating sub-command that may name a
+/// written file: every non-flag argument after the command name, bare
+/// filenames included (`rm Cargo.lock` has no `/` but writes a file).
+/// Redirection tokens are skipped; [`bash_redirection_targets`] covers them.
+fn bash_write_arguments(sub_command: &str) -> Vec<String> {
+    sub_command
         .split_whitespace()
-        .next()
-        .map(|token| {
-            token
-                .trim_matches(|c: char| c == '"' || c == '\'')
-                .to_string()
-        })
+        .skip(1)
+        .filter(|token| !token.starts_with('-') && !token.contains(['>', '<']))
+        .map(trim_bash_token)
         .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every output-redirection target of a bash sub-command: the text after
+/// each `>` (`>out`, `2>out`, `&>out`) or, when the operator stands alone,
+/// the next token (`> out.log`). File-descriptor duplications (`2>&1`) are
+/// not files. All targets are reported, not only the last, so
+/// `echo x > tests/a.rs 2>/dev/null` still yields `tests/a.rs`.
+fn bash_redirection_targets(sub_command: &str) -> Vec<String> {
+    let tokens: Vec<&str> = sub_command.split_whitespace().collect();
+    tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, token)| {
+            let rest = &token[token.rfind('>')? + 1..];
+            let target = if rest.is_empty() {
+                tokens.get(index + 1).copied()?
+            } else {
+                rest
+            };
+            let target = trim_bash_token(target);
+            (!target.is_empty() && !target.starts_with('&')).then(|| target.to_string())
+        })
+        .collect()
 }
 
 impl LoopSpec {
@@ -664,15 +698,12 @@ impl LoopSpec {
             if let Some(matchers) = &read_only_matchers {
                 let command = input.get("command").and_then(Value::as_str).unwrap_or("");
                 for sub_command in bash_sub_commands(command) {
-                    let targets: Vec<String> = if bash_sub_command_is_write(&sub_command) {
-                        bash_path_tokens(&sub_command)
+                    let mut candidates = if bash_command_writes_args(&sub_command) {
+                        bash_write_arguments(&sub_command)
                     } else {
                         Vec::new()
                     };
-                    let mut candidates = targets;
-                    if let Some(target) = bash_redirection_target(&sub_command) {
-                        candidates.push(target);
-                    }
+                    candidates.extend(bash_redirection_targets(&sub_command));
                     for path in &candidates {
                         if matchers.iter().any(|m| m.is_match(path)) {
                             return Some(self.read_only_violation(path));

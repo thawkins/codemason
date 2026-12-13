@@ -15,6 +15,17 @@ use uuid::Uuid;
 mod api;
 pub use api::apply_batch_edits;
 
+/// Backup path for `path` used by [`EditStaging::commit_all`] rollback.
+///
+/// Appends to the full file name rather than replacing the extension, so
+/// `foo.rs` and `foo.toml` in one batch get distinct backups instead of both
+/// writing (and later restoring from) `foo.codemason_backup`.
+fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".codemason_backup");
+    path.with_file_name(name)
+}
+
 /// Result of reading a single file.
 pub struct FileReadResult {
     /// Path to the file that was read.
@@ -220,7 +231,7 @@ impl EditStaging {
                 // simple atomic write: write to temp then rename
                 let tmp = path.with_extension(format!("codemason_tmp_{}", Uuid::new_v4()));
                 // write backup in case we need rollback
-                let backup = path.with_extension("codemason_backup");
+                let backup = backup_path(&path);
 
                 // Conflict detection: re-read current file and compare checksum
                 if path.exists() {
@@ -238,8 +249,15 @@ impl EditStaging {
                                     None,
                                 ));
                             }
-                            // write backup
-                            tokio::fs::write(&backup, cur.as_bytes()).await?;
+                            // write backup; a failure is a per-file error like the
+                            // others so the batch still rolls back sibling writes
+                            if let Err(e) = tokio::fs::write(&backup, cur.as_bytes()).await {
+                                return Ok((
+                                    path.clone(),
+                                    None,
+                                    Some((path, anyhow::Error::new(e))),
+                                ));
+                            }
                         }
                         Err(e) => {
                             return Ok((
@@ -290,7 +308,7 @@ impl EditStaging {
             tracing::warn!("conflicts_or_errors_detected: attempting rollback for applied files");
             let mut rollback_errors: Vec<(PathBuf, anyhow::Error)> = Vec::new();
             for p in &applied {
-                let backup = p.with_extension("codemason_backup");
+                let backup = backup_path(p);
                 if tokio::fs::metadata(&backup).await.is_ok() {
                     if let Err(e) = tokio::fs::rename(&backup, &p).await {
                         rollback_errors.push((p.clone(), anyhow::Error::new(e)));
