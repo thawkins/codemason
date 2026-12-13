@@ -6221,23 +6221,6 @@ impl Storage {
         Ok(row)
     }
 
-    /// Lists all Tasks for a session, optionally filtered by status,
-    /// ordered by `created_at`.
-    ///
-    /// This is the Task-layer alias for [`list_tasks`](Self::list_tasks),
-    /// reading all 11 columns.  Satisfies FR-015 (TaskList output) at
-    /// the storage layer.
-    ///
-    /// Pass `Some("pending")` etc. to filter, or `None` / `Some("all")`
-    /// for all statuses.
-    pub fn list_task_rows(
-        &self,
-        session_id: &str,
-        status_filter: Option<&str>,
-    ) -> Result<Vec<TaskRow>> {
-        self.list_tasks(session_id, status_filter)
-    }
-
     /// Updates a Task row, setting any combination of the Task-model
     /// fields.
     ///
