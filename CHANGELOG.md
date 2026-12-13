@@ -27,6 +27,12 @@
   is flagged. In the GUI the research viewer has **Report | Sources | Ask**
   tabs: the Ask tab is a chat thread whose citation chips open the source, with
   **Research this further** to continue the item with the question.
+- `--review-plan` on `/research create` (the Create dialog's **Review the plan
+  before searching** switch): before any web search the run shows its search
+  queries in a **Review the research plan** dialog, where they can be edited,
+  then searched with **Start research** or dropped with **Cancel run**
+  (`/research plan approve|cancel <name>` does the same). An unanswered review
+  approves the plan after 5 minutes.
 
 ### Removed
 

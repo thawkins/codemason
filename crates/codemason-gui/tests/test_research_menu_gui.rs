@@ -2052,3 +2052,43 @@ fn test_research_view_ask_without_a_model_says_so() {
         "the Ask tab shows the error"
     );
 }
+
+/// Gap G5: a run waiting for plan review shows the plan dialog; Start
+/// research sends the listed queries to the run and closes it.
+#[test]
+fn test_research_plan_dialog_approves_the_queries() {
+    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_gui::dialogs::research_plan::{PLAN_TITLE, START_RESEARCH};
+    use codemason_research::PlanDecision;
+    let scratch = Scratch::new("plan-review");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    {
+        let app = harness.state_mut().app_mut();
+        app.research_plan_gates
+            .lock()
+            .expect("gates")
+            .insert("runtimes".to_string(), tx);
+        app.research_plan = Some(Box::new(PendingPlan {
+            name: "runtimes".to_string(),
+            topic: "rust async runtimes".to_string(),
+            queries: "tokio\nsmol".to_string(),
+        }));
+    }
+    harness.run();
+    assert!(
+        harness.query_all_by_label(PLAN_TITLE).next().is_some(),
+        "the plan dialog is shown"
+    );
+    harness.get_by_label(START_RESEARCH).click();
+    harness.run();
+    assert_eq!(harness.state().app().research_plan, None);
+    assert!(
+        harness.query_all_by_label(PLAN_TITLE).next().is_none(),
+        "the dialog closed"
+    );
+    assert_eq!(
+        rx.try_recv().expect("the run got its decision"),
+        PlanDecision::Approve(vec!["tokio".to_string(), "smol".to_string()])
+    );
+}

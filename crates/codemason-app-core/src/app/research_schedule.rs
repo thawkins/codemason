@@ -302,6 +302,8 @@ pub async fn run_scheduled_update(
     request.name = name.to_string();
     request.title = Some(item.title.clone());
     request.clarify = Some(false);
+    // Nobody is there to approve a plan on a schedule.
+    request.review_plan = false;
 
     let before = newest_report(&root, name).await.unwrap_or_default();
     let cfg = deps.config.clone();

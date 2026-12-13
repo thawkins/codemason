@@ -403,6 +403,12 @@ impl App {
             {
                 self.on_research_ask_notice(message);
             }
+            // A plan review belongs to a research run, not a session.
+            Event::AgentNotice { ref message, .. }
+                if message.starts_with(crate::app::research_plan::RESEARCH_PLAN_PREFIX) =>
+            {
+                self.on_research_plan_notice(message);
+            }
             Event::AgentNotice {
                 ref session_id,
                 ref message,

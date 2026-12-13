@@ -130,6 +130,8 @@ mod test_output_limits_ordering;
 mod test_parse_model_ref;
 #[path = "test_patcher_extra.rs"]
 mod test_patcher_extra;
+#[path = "test_plan_review.rs"]
+mod test_plan_review;
 #[path = "test_property.rs"]
 mod test_property;
 #[path = "test_provider_stats.rs"]

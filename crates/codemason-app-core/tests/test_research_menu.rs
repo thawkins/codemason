@@ -83,6 +83,7 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
         "--max-concepts",
         "--max-findings",
         "--clarify",
+        "--review-plan",
         "--evaluate",
         "--url-cloak",
     ];
@@ -171,6 +172,7 @@ fn test_a_blank_option_is_the_option_left_out() {
         max_findings,
         brief,
         evaluate,
+        review_plan,
         url_cloak,
         max_age,
         domain_filter,
@@ -217,7 +219,7 @@ fn test_a_blank_option_is_the_option_left_out() {
         "a blank field set no option"
     );
     assert!(!use_local && !use_specs && !use_low_relevance && !papers && !use_pdf);
-    assert!(!evaluate && !url_cloak);
+    assert!(!evaluate && !review_plan && !url_cloak);
     assert!(domain_filter.is_empty() && !domain_filter.prefer);
 }
 

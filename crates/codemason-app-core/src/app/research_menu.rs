@@ -602,6 +602,13 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         },
     },
     OptionSpec {
+        flag: "--review-plan",
+        label: "Review the plan before searching",
+        hint: "Show the search queries for editing and approval before any web search",
+        group: GROUP_OPTIONS,
+        kind: Kind::Switch,
+    },
+    OptionSpec {
         flag: "--evaluate",
         label: "Evaluate",
         hint: "Append the self-evaluation scorecard",
@@ -977,6 +984,7 @@ impl ResearchCreate {
             max_findings: self.number("--max-findings")?,
             brief: optional(&flag("--brief")),
             evaluate: self.is_on("--evaluate"),
+            review_plan: self.is_on("--review-plan"),
             url_cloak: self.is_on("--url-cloak"),
             max_age: self.age()?,
             domain_filter: codemason_research::DomainFilter::new(

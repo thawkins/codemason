@@ -166,6 +166,9 @@ pub enum ResearchCliCommand {
         /// `--evaluate` - run the deterministic self-evaluation scorecard and
         /// append it to the assembled report (FR-008 / T-015).
         evaluate: bool,
+        /// `--review-plan` - show the search plan for approval before any web
+        /// search (gap G5).
+        review_plan: bool,
         /// `--url-cloak` - defang web URLs emitted in the `Sources` bullets
         /// and the `References Index` table of `RESEARCH.md` (and the
         /// `Sources Reference` table of `CORPA.md`) so they are written as
@@ -264,6 +267,14 @@ pub enum ResearchCliCommand {
         name: String,
         /// The question: every word after the name.
         question: String,
+    },
+    /// `/research plan approve|cancel <name>` - answer a run's plan review
+    /// (gap G5).
+    Plan {
+        /// URL-safe research item name.
+        name: String,
+        /// `true` for `approve`, `false` for `cancel`.
+        approve: bool,
     },
     /// `/research unschedule <name>` - remove the item's schedule.
     Unschedule {
@@ -390,6 +401,13 @@ impl ResearchCliCommand {
             "unschedule" => Self::Unschedule {
                 name: Self::first_positional(&args[1..], &[]).unwrap_or_default(),
             },
+            "plan" => match args.get(1).copied() {
+                Some(choice @ ("approve" | "cancel")) => Self::Plan {
+                    name: Self::first_positional(&args[2..], &[]).unwrap_or_default(),
+                    approve: choice == "approve",
+                },
+                _ => Self::Invalid("`plan` requires `approve` or `cancel`".to_string()),
+            },
             "deck" => Self::parse_deck(&args[1..]),
             "config" => Self::Config,
             "reindex" => Self::Reindex,
@@ -418,6 +436,7 @@ impl ResearchCliCommand {
             | Self::Cluster { name, .. }
             | Self::Export { name, .. }
             | Self::Unschedule { name }
+            | Self::Plan { name, .. }
             | Self::Deck { name, .. } => name.is_empty().then_some("a research item name"),
             Self::Ask { name, question } => {
                 if name.is_empty() {
@@ -462,6 +481,7 @@ impl ResearchCliCommand {
             Self::Schedule { .. } => "schedule",
             Self::Ask { .. } => "ask",
             Self::Unschedule { .. } => "unschedule",
+            Self::Plan { .. } => "plan",
             Self::Deck { .. } => "deck",
             Self::Config => "config",
             Self::Reindex => "reindex",
@@ -512,6 +532,7 @@ impl ResearchCliCommand {
         let mut max_findings: Option<usize> = None;
         let mut brief: Option<String> = None;
         let mut evaluate = false;
+        let mut review_plan = false;
         let mut url_cloak = false;
         let mut max_age: Option<crate::source_age::AgeSpan> = None;
         let mut sites: Vec<String> = Vec::new();
@@ -720,6 +741,7 @@ impl ResearchCliCommand {
                 "--clarify" => clarify = Some(true),
                 "--no-clarify" => clarify = Some(false),
                 "--evaluate" => evaluate = true,
+                "--review-plan" => review_plan = true,
                 "--url-cloak" => url_cloak = true,
                 "--prefer-sites" => prefer_sites = true,
                 _ if strict && arg.starts_with("--") => {
@@ -794,6 +816,7 @@ impl ResearchCliCommand {
             max_findings,
             brief,
             evaluate,
+            review_plan,
             url_cloak,
             max_age,
             domain_filter: crate::domain_filter::DomainFilter::new(
@@ -1122,6 +1145,7 @@ impl ResearchCliCommand {
                                    `every <duration>`); alert when findings change
   unschedule <name>                Remove a run's schedule
   ask <name> <question>            Answer a question from a run's own sources
+  plan approve|cancel <name>       Answer a --review-plan run's plan
   deck <name> [flags]              Write a diff deck from two dated reports
   config                           Show the effective `research` settings
   reindex                          Rebuild the research index from disk
@@ -1175,6 +1199,7 @@ Common create flags:
   --exclude-site <SITES>                             Drop web sources from these sites
   --prefer-sites                                     Favour the --site sites instead of keeping only them
   --evaluate                                         Append the self-evaluation scorecard
+  --review-plan                                      Approve the search plan before searching
 
 Deck flags (`deck <name>`, spec diffdeck):
   --from <YYYY-MM-DD>                                Older (baseline) report; pairs with the
@@ -1225,6 +1250,7 @@ pub const VERBS: &[&str] = &[
     "schedule",
     "unschedule",
     "ask",
+    "plan",
     "deck",
     "config",
     "reindex",
@@ -1280,6 +1306,7 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--clarify",
     "--no-clarify",
     "--evaluate",
+    "--review-plan",
     "--url-cloak",
     "--prefer-sites",
     // The other verbs' flags.

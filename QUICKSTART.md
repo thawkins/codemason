@@ -2122,6 +2122,16 @@ searching):
 
 In the GUI, open the report and use its **Ask** tab.
 
+Check and edit the search queries before a run searches:
+
+```text
+/research create tokio-io "tokio io performance" --review-plan
+/research plan approve tokio-io
+```
+
+In the GUI, turn on **Review the plan before searching** in the Create
+dialog; the queries open in a dialog for editing before the search starts.
+
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (extended with depth investigations and
 source tensions). The `--mode` flag selects the execution strategy:

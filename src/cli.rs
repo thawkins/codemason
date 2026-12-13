@@ -813,6 +813,8 @@ fn research_cli_command(
                 max_findings,
                 brief,
                 evaluate,
+                // The CLI has no plan gate, so it never pauses for review.
+                review_plan: false,
                 url_cloak,
                 max_age: parse_age_span(max_age)?,
                 domain_filter: codemason_research::DomainFilter::new(
@@ -1041,6 +1043,7 @@ fn create_run_request(
         max_synthesis_sources,
         brief,
         evaluate,
+        review_plan: _,
         url_cloak,
         max_age,
         summarization_model,
@@ -1107,6 +1110,7 @@ fn create_run_request(
         // `--evaluate` given -> Some(true); omitted -> None, so the
         // configured `research.evaluate.enabled` applies.
         evaluate: evaluate.then_some(true),
+        review_plan: false,
         url_cloak,
         max_age,
         domain_filter,
@@ -1351,6 +1355,12 @@ pub async fn handle_research_command_with_model(
             anyhow::bail!(
                 "research ask needs the app's selected model: use `/research ask` \
                  or the research viewer's Ask tab"
+            );
+        }
+        ResearchCliCommand::Plan { .. } => {
+            anyhow::bail!(
+                "plan review happens in the app: a CLI run has no plan gate and \
+                 searches without pausing"
             );
         }
         ResearchCliCommand::Schedule { .. } | ResearchCliCommand::Unschedule { .. } => {

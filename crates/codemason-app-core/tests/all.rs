@@ -517,6 +517,8 @@ mod test_research_deck_progress_message;
 mod test_research_index;
 #[path = "test_research_menu.rs"]
 mod test_research_menu;
+#[path = "test_research_plan_app.rs"]
+mod test_research_plan_app;
 #[path = "test_research_progress_config.rs"]
 mod test_research_progress_config;
 #[path = "test_research_progress_extra.rs"]

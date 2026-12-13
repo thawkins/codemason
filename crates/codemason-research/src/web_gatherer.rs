@@ -1499,6 +1499,12 @@ impl WebGatherer {
         }
     }
 
+    /// The query decomposer, if one is attached.
+    #[must_use]
+    pub fn decomposer(&self) -> Option<Arc<dyn QueryDecomposer>> {
+        self.decomposer.clone()
+    }
+
     /// Attach a query decomposer. When present, `gather_with_observer`
     /// decomposes the topic into parallel sub-queries and deduplicates the
     /// combined results.

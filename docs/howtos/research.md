@@ -538,6 +538,24 @@ In the GUI, the research viewer has three tabs:
   Sources tab, and **Research this further** continues the item with the
   question as its follow-up.
 
+### 4.6D Reviewing the plan (`--review-plan`)
+
+With `--review-plan` (the Create dialog's **Review the plan before
+searching**), a run builds its search queries and stops before searching. The
+**Review the research plan** dialog shows them one per line: edit, add or
+remove lines, then press **Start research** to search exactly those queries,
+or **Cancel run** to stop the run. From the prompt:
+
+```text
+/research plan approve rust-async
+/research plan cancel rust-async
+```
+
+A plan nobody answers within 5 minutes is searched as proposed. Only
+single-pass runs are reviewed; `--depth deep`, `--iterations` and
+supervisor runs plan each round themselves and do not pause. CLI, HTTP and
+scheduled runs never pause.
+
 ### 4.7 `/research cluster <name>`
 
 Extract up to 20 core concepts from the captured sources of an existing

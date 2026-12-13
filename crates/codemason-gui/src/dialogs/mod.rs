@@ -63,6 +63,7 @@ pub mod rename;
 pub mod research_alert;
 pub mod research_create;
 pub mod research_list;
+pub mod research_plan;
 pub mod research_view;
 pub mod research_view_tabs;
 pub mod router;
@@ -433,6 +434,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     // The run-cost banner is not a modal; it sits above everything.
     banner::show(ctx, app);
     research_alert::show(ctx, app);
+    research_plan::show(ctx, app);
     match dialog {
         Some(ActiveDialog::ConfigSavePicker) => pickers::show_config_saves(ctx, app),
         Some(ActiveDialog::Palette) => palette::show(ctx, app),

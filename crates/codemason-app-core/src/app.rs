@@ -77,6 +77,7 @@ pub mod check_it;
 pub mod merge_it;
 pub mod research_ask;
 pub mod research_menu;
+pub mod research_plan;
 pub mod research_schedule;
 pub mod skillgen;
 pub(crate) mod slash;

@@ -1171,6 +1171,8 @@ impl CreateResearchRequest {
             // The server cannot ask a clarifying question, so a configured
             // `research.clarify` must not stop the run (PR 244 review).
             clarify: Some(false),
+            // No plan gate is attached to a server run, so it never pauses.
+            review_plan: false,
             iterations: self.iterations,
             output_format: self.format.clone(),
             use_local: self.use_local,

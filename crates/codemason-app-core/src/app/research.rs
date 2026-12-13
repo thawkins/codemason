@@ -282,6 +282,8 @@ struct ResearchRunContext {
     active_model: Option<ModelRef>,
     /// Stops the run's session (R-20); `None` when the run was not claimed.
     cancel: Option<codemason_research::RunCancel>,
+    /// Where a `--review-plan` run waits for its decision (gap G5).
+    plan_gates: crate::app::research_plan::PlanGates,
 }
 
 impl ResearchRunContext {
@@ -304,6 +306,10 @@ impl ResearchRunContext {
             Some(name),
             config.web.max_queries,
         );
+        let session = session.with_plan_gate(Arc::new(crate::app::research_plan::AppPlanGate {
+            gates: self.plan_gates.clone(),
+            event_bus: self.event_bus.clone(),
+        }));
         match &self.cancel {
             Some(cancel) => session.with_cancel(cancel.clone()),
             None => session,
@@ -672,6 +678,7 @@ impl App {
                 max_findings,
                 brief,
                 evaluate,
+                review_plan,
                 url_cloak,
                 max_age,
                 domain_filter,
@@ -806,6 +813,7 @@ impl App {
                     max_concurrent_research_units,
                     // Omitted -> None, so `research.evaluate.enabled` applies.
                     evaluate: evaluate.then_some(true),
+                    review_plan,
                     url_cloak,
                     max_age,
                     domain_filter,
@@ -1016,6 +1024,18 @@ impl App {
             ResearchCliCommand::Ask { name, question } => {
                 self.research_ask_load(&name);
                 self.spawn_research_ask(&name, &question, Some(session_id.clone()));
+            }
+            ResearchCliCommand::Plan { name, approve } => {
+                let decision = if approve {
+                    codemason_research::PlanDecision::Approve(Vec::new())
+                } else {
+                    codemason_research::PlanDecision::Cancel
+                };
+                let body = match self.research_plan_decide(&name, decision) {
+                    Ok(line) => format!("[ok] {line}"),
+                    Err(e) => format!("**Error:** {e}"),
+                };
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
             }
             ResearchCliCommand::Unschedule { name } => {
                 let body = match self.research_unschedule(&name) {
@@ -2122,6 +2142,7 @@ impl App {
             )
             .get(name)
             .cloned(),
+            plan_gates: self.research_plan_gates.clone(),
         }
     }
 

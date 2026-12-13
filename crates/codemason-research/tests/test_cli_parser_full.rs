@@ -681,3 +681,37 @@ fn test_cli_parser_ask_takes_the_rest_as_the_question() {
     };
     assert!(missing.contains("a question"), "{missing}");
 }
+
+#[test]
+fn test_cli_parser_plan_and_review_plan_flag() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse("plan approve runtimes"),
+        ResearchCliCommand::Plan {
+            name: "runtimes".to_string(),
+            approve: true,
+        }
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("plan cancel runtimes"),
+        ResearchCliCommand::Plan {
+            name: "runtimes".to_string(),
+            approve: false,
+        }
+    );
+    assert!(matches!(
+        ResearchCliCommand::parse("plan maybe runtimes"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    let ResearchCliCommand::Create { review_plan, .. } =
+        ResearchCliCommand::parse("create runtimes rust async --review-plan")
+    else {
+        panic!("create parses");
+    };
+    assert!(review_plan);
+    let req = codemason_research::ResearchRunRequest::from_invocation(
+        "/research create runtimes rust async --review-plan",
+    )
+    .expect("replays");
+    assert!(req.review_plan, "the recorded flag replays");
+}

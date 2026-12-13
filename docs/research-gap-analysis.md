@@ -372,6 +372,29 @@ edit it before the run starts; Elicit approves criteria stage by stage.
 - An edited query list is the one searched.
 - The timeout approves automatically.
 
+**Status: implemented** (`research/src/plan_review.rs`,
+`app-core/src/app/research_plan.rs`, `gui/src/dialogs/research_plan.rs`). As
+built:
+- The plan is the search queries only (the query decomposer's output); the
+  brief, sub-questions and clarifying question are not shown or edited.
+- The gate is a `PlanGate` trait on the session (`with_plan_gate`) rather than
+  a `PlanReady` event plus a oneshot in the event stream; the app's gate keeps
+  the oneshot in a registry by item name. Nothing is saved in `manifest.json`.
+- Only single-pass runs are reviewed: iterative (`--depth deep`,
+  `--iterations`) and supervisor/competitive runs plan per round and skip the
+  review. The later gap-fill pass searches the corpus critic's queries as
+  before.
+- There is no `research.review_plan` config key and no
+  `research.review_plan_timeout_secs`; the flag is per run (`--review-plan`)
+  and the timeout is 5 minutes (`SessionConfig::review_plan_timeout_secs`, 0 =
+  default).
+- A session with no gate never pauses: the CLI (no flag), HTTP runs and
+  scheduled updates. There is no `POST /research/:name/plan`.
+- GUI: a modal **Review the research plan** dialog (editable queries, one per
+  line; **Start research**, **Cancel run**) instead of a Plan state inside the
+  run card, and the status line instead of a status-bar chip. The Create
+  dialog's **Review the plan before searching** switch is in Options.
+
 ---
 
 ## G6. Collections (research projects)

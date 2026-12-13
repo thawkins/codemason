@@ -132,6 +132,7 @@ fn build_session_config_maps_all_explicit_fields() {
         url_cloak: true,
         max_age: AgeSpan::parse("6m").ok(),
         domain_filter: Default::default(),
+        review_plan: false,
         invocation: Some("codemason research create --name full-test \"deep topic\"".to_string()),
     };
     let cfg = build_session_config(&req, None);

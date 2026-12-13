@@ -171,6 +171,8 @@ impl App {
             status_set_at: None,
             research_alert: None,
             research_ask: Default::default(),
+            research_plan: None,
+            research_plan_gates: Default::default(),
             status_snapshot: String::new(),
             in_background_swap: false,
             quota_percent: None,

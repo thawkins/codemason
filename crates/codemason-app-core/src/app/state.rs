@@ -3857,6 +3857,12 @@ pub struct App {
     /// thread does not grow every `App` future past clippy's large-future
     /// limit.
     pub research_ask: Box<crate::app::research_ask::ResearchAskState>,
+    /// The plan a `--review-plan` run is waiting on, as the plan dialog
+    /// edits it (gap G5). Boxed to keep `App` futures under clippy's
+    /// large-future limit.
+    pub research_plan: Option<Box<crate::app::research_plan::PendingPlan>>,
+    /// The decision channels of the runs waiting for plan review.
+    pub research_plan_gates: crate::app::research_plan::PlanGates,
     /// Snapshot of the status value recorded in [`App::status_set_at`].
     ///
     /// The expiry only fires when the current status still matches this

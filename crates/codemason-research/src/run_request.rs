@@ -143,6 +143,8 @@ pub struct ResearchRunRequest {
     pub final_report_model: Option<String>,
     /// `--evaluate` enables deterministic self-evaluation scorecard.
     pub evaluate: Option<bool>,
+    /// `--review-plan` (gap G5): approve the search plan before searching.
+    pub review_plan: bool,
     /// `--url-cloak` - defang web URLs in the `Sources` bullets and the
     /// `References Index` / `Sources Reference` tables of the generated
     /// `RESEARCH.md` and `CORPA.md` so automated URL scanners do not treat
@@ -302,6 +304,7 @@ impl ResearchRunRequest {
                 max_findings,
                 brief,
                 evaluate,
+                review_plan,
                 url_cloak,
                 max_age,
                 domain_filter,
@@ -351,6 +354,7 @@ impl ResearchRunRequest {
                     final_report_model,
                     // Omitted -> None, so `research.evaluate.enabled` applies.
                     evaluate: evaluate.then_some(true),
+                    review_plan,
                     url_cloak,
                     max_age,
                     domain_filter,
@@ -667,6 +671,8 @@ pub fn build_session_config(
             .unwrap_or_else(|| cfg_research.is_some_and(|r| r.evaluate.enabled)),
         // A fresh run gathers; `continue` opts in to the checkpoint (R-21).
         resume: false,
+        review_plan: req.review_plan,
+        review_plan_timeout_secs: 0,
     }
 }
 

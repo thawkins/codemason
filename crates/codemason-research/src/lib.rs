@@ -78,6 +78,7 @@ pub mod open_access;
 pub mod page_summarizer;
 pub mod patcher;
 pub mod plan_dep;
+pub mod plan_review;
 pub mod planner;
 mod polarity;
 pub mod provider_stats;
@@ -191,6 +192,7 @@ pub use plan_dep::{
     ResearchDependency, ResearchDependencyError, parse_research_dependencies,
     research_dependency_names,
 };
+pub use plan_review::{PlanDecision, PlanGate, PlanProposal};
 pub use planner::{HeuristicPlanner, LlmPlanner, Planner};
 pub use provider_stats::ProviderCallStats;
 pub use readability::{
