@@ -2,6 +2,15 @@
 
 **Version:** 1.0.190
 
+> **Telemetry and profiling removed (unreleased).** The `codemason-telemetry`
+> crate is deleted, so the workspace has one crate fewer, and `Cargo.lock` drops
+> 13 packages (the crate plus opentelemetry, opentelemetry_sdk,
+> opentelemetry-otlp, opentelemetry-http, opentelemetry-proto, tonic,
+> tonic-prost, tonic-types, prost, prost-derive, prost-types and
+> hyper-timeout). The agent-loop profiler, `/telemetry`, `/telemetry_panel`,
+> `/profile`, `/perf`, `/actionloop` and the Profile pane go with it. 222 files
+> changed, +279/-24,069 lines, in one commit; 17,599 workspace tests ran.
+
 > **Research Phase 4: run card next steps, List management, a reorganised
 > Create dialog, a status-bar chip, a richer report viewer and readable CLI
 > progress (unreleased).** No crate is added or removed. R-30 to R-40b touch
