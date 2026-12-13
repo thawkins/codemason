@@ -3578,11 +3578,17 @@ impl Storage {
     /// both announced it, and an `/autofix on` from another process (which
     /// restarts the count) was paused straight away with a stale count.
     ///
+    /// It also pauses once the request's wake-ups of every kind and on every
+    /// commit since Auto-fix was last turned on reach `total_cap`: the
+    /// per-commit count restarts on each push, so it alone cannot stop an
+    /// agent that pushes on every wake-up.
+    ///
     /// # Returns
     ///
-    /// The attempt count this call paused at, or `None` when it did not pause
-    /// (the binding changed, Auto-fix is off or already paused, or the count is
-    /// below `cap` again).
+    /// The count this call paused at (the `kind` count when `cap` tripped,
+    /// otherwise the request's total), or `None` when it did not pause (the
+    /// binding changed, Auto-fix is off or already paused, or both counts are
+    /// below their caps again).
     ///
     /// # Errors
     ///
@@ -3593,6 +3599,7 @@ impl Storage {
         head_sha: &str,
         kind: &str,
         cap: u32,
+        total_cap: u32,
     ) -> Result<Option<u32>> {
         let mut conn = lock_conn!(self)?;
         // IMMEDIATE for the reason `record_autofix_wakeup` uses it: the check
@@ -3603,7 +3610,8 @@ impl Storage {
             return Ok(None);
         }
         let attempts = attempts_since_resume(&tx, &binding.session_id, head_sha, kind)?;
-        if attempts < cap {
+        let total = total_attempts_since_resume(&tx, &binding.session_id)?;
+        if attempts < cap && total < total_cap {
             return Ok(None);
         }
         tx.execute(
@@ -3611,7 +3619,7 @@ impl Storage {
             params![binding.session_id],
         )?;
         tx.commit()?;
-        Ok(Some(attempts))
+        Ok(Some(if attempts >= cap { attempts } else { total }))
     }
 
     /// Pauses (or resumes) Auto-fix for session `session_id` without
@@ -3865,6 +3873,19 @@ impl Storage {
     pub fn autofix_attempts(&self, session_id: &str, head_sha: &str, kind: &str) -> Result<u32> {
         let conn = lock_conn_read!(self)?;
         attempts_since_resume(&conn, session_id, head_sha, kind)
+    }
+
+    /// How many wake-ups session `session_id` has had since Auto-fix was last
+    /// turned on, across every commit and trigger kind; items recorded
+    /// together count once. Notices ([`NOTICE_KIND`]) are not wake-ups for work
+    /// and are not counted.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn autofix_total_attempts(&self, session_id: &str) -> Result<u32> {
+        let conn = lock_conn_read!(self)?;
+        total_attempts_since_resume(&conn, session_id)
     }
 
     /// The wake-ups Auto-fix recorded for `request`'s session, newest first,
@@ -10168,6 +10189,22 @@ fn woken_at_commit(
                AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
         )?
         .exists(params![session_id, head_sha, kind])?)
+}
+
+/// How many wake-ups session `session_id` has had since Auto-fix was last
+/// turned on, across every commit and kind except [`NOTICE_KIND`]; items
+/// recorded together count once. Shared by [`Storage::autofix_total_attempts`]
+/// and the attempt-cap pause, which must recount inside its own transaction.
+fn total_attempts_since_resume(conn: &rusqlite::Connection, session_id: &str) -> Result<u32> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(DISTINCT e.fired_at) FROM autofix_events e \
+         LEFT JOIN session_requests r ON r.session_id = e.session_id \
+         WHERE e.session_id = ?1 AND e.kind <> ?2 \
+           AND e.fired_at > COALESCE(r.autofix_resumed_at, '')",
+        params![session_id, NOTICE_KIND],
+        |r| r.get(0),
+    )?;
+    Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
 /// How many wake-ups of `kind` session `session_id` has had at `head_sha`

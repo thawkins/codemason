@@ -21,6 +21,16 @@
 
 ### Fixed
 
+- Fixed: Auto-fix could wake a session without end when the agent pushed a
+  new commit on every wake-up. The attempt cap counts wake-ups per head commit,
+  so each push restarted it and "CI red, push, CI red" never paused. A new
+  per-request cap, `vcs.autofix.max_total_attempts` (default 10), counts
+  wake-ups across all commits since Auto-fix was last turned on and pauses the
+  binding when reached.
+- Fixed: when an Auto-fix tick ran out of its time budget, the bindings at the
+  end of the watch list were deferred on every tick and never polled, because
+  each tick restarted at the head of a list always read in the same order. The
+  next tick now starts at the first binding the last one deferred.
 - Fixed: 38 defects found by a bug hunt of the agent session loop,
   permissions, execution backends, Auto-fix and the LLM providers. Each fix
   has a test that fails without it.

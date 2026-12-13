@@ -58,7 +58,7 @@ fn capped(number: u64) -> Storage {
 
 fn pause(storage: &Storage, number: u64) -> Option<u32> {
     storage
-        .pause_autofix_if_current(&request(number), SHA, "ci", CAP)
+        .pause_autofix_if_current(&request(number), SHA, "ci", CAP, u32::MAX)
         .expect("pause")
 }
 

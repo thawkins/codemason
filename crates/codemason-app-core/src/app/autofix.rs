@@ -66,7 +66,8 @@ Auto-fix never force-pushes, and merges only when Auto-merge is on; its wake-up 
 the review threads it has addressed, and to end the turn once the work is done (or \
 there was nothing to act on) rather than wait for CI itself: the watcher wakes the \
 session again. After \
-`vcs.autofix.max_attempts` wake-ups for one kind on one commit it pauses until `/autofix on`.";
+`vcs.autofix.max_attempts` wake-ups for one kind on one commit, or \
+`vcs.autofix.max_total_attempts` across all commits, it pauses until `/autofix on`.";
 
 /// Reads a request reference: `12`, `#12`, `!12`, or a web URL ending in
 /// `/pull/12` (GitHub) or `/-/merge_requests/12` (GitLab).
