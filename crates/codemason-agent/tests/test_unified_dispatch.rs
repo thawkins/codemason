@@ -468,7 +468,9 @@ async fn test_schema_violation_stops_before_hooks_and_permissions() -> Result<()
     let config = serde_json::json!({
         "hooks": [{
             "trigger": "pre_tool_use",
-            "command": format!("touch {}", marker.display()),
+            // Forward slashes: hooks run in a POSIX shell, which reads a
+            // Windows `\` as an escape and would touch a different path.
+            "command": format!("touch '{}'", marker.display().to_string().replace('\\', "/")),
             "timeout_secs": 5,
         }]
     })
@@ -1472,7 +1474,9 @@ async fn test_permission_denial_fires_on_permission_denied_hook() -> Result<()> 
     let config = serde_json::json!({
         "hooks": [{
             "trigger": "on_permission_denied",
-            "command": format!("touch {}", marker.display()),
+            // Forward slashes: hooks run in a POSIX shell, which reads a
+            // Windows `\` as an escape and would touch a different path.
+            "command": format!("touch '{}'", marker.display().to_string().replace('\\', "/")),
             "timeout_secs": 5,
         }]
     })
