@@ -31,6 +31,12 @@
 
 ### Fixed
 
+- Fixed: a `git` clone that `plugin add` killed (over the size cap or past
+  the timeout) left the processes git had started, such as a hook or a remote
+  helper, running with git's inherited handles. git now runs in its own process
+  group and the kill ends its whole tree (`taskkill /T` on Windows), which also
+  clears the nextest leak report for
+  `add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run` on Windows.
 - Chapter partitioning clamps to 12 chapters, but its fallback had only 8
   dimensions, so a short topic could get at most 8; it now has 12.
 - Research gap-fill now keeps to the run's limits. It ignored
