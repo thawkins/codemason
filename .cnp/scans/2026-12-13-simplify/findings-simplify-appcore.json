@@ -1,0 +1,205 @@
+[
+  {
+    "title": "SLASH_COMMANDS table spends 4 lines per entry (357 lines for 89 commands)",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-app-core/src/app/state.rs",
+    "line": 952,
+    "end_line": 1309,
+    "fingerprint": "dup:state.rs:SLASH_COMMANDS",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/src/app/state.rs",
+        "line": 953,
+        "quote": "    SlashCommandDef {\n        trigger: \"about\",\n        description: \"Show application info, version, and authors\",\n    },",
+        "note": "89 entries repeat the same 4-line struct literal"
+      },
+      {
+        "file": "crates/codemason-app-core/src/app/state.rs",
+        "line": 946,
+        "quote": "pub struct SlashCommandDef {",
+        "note": "fields are pub, so a const fn constructor keeps the public API"
+      }
+    ],
+    "scenario": "Behavior identical: SLASH_COMMANDS keeps type, order and contents.",
+    "fix": "[~-160 lines] Add `const fn cmd(trigger: &'static str, description: &'static str) -> SlashCommandDef` next to the struct and write each entry as `cmd(\"about\", \"Show ...\"),`. 56 of 89 fit on one line under rustfmt width 100; the other 33 wrap to 4 lines. Same const, same order, same type.",
+    "fix_class": "manual"
+  },
+  {
+    "title": "get_command_suggestions is a 280-line match building Vec<String> from repeated .to_string() literals",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-app-core/src/app/slash.rs",
+    "line": 962,
+    "end_line": 1240,
+    "fingerprint": "dup:slash.rs:get_command_suggestions",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/src/app/slash.rs",
+        "line": 985,
+        "quote": "            \"memory\" => {\n                // Mirrors the subcommands the `/memory` arm actually handles.\n                vec![\"show\".to_string(), \"clear\".to_string(), \"help\".to_string()]\n            }",
+        "note": "typical arm"
+      },
+      {
+        "file": "crates/codemason-app-core/src/app/slash.rs",
+        "line": 1281,
+        "quote": "let suggestions = self.get_command_suggestions(cmd.trigger);",
+        "note": "callers (tests/test_slash_advertised_forms.rs also) only need Vec<String>"
+      }
+    ],
+    "scenario": "Behavior identical; rustfmt keeps most arms to one line.",
+    "fix": "[~-170 lines] Make the match return `&'static [&'static str]` (`\"memory\" => &[\"show\", \"clear\", \"help\"],`) and convert once at the end (`.iter().map(|s| (*s).to_string()).collect()`). Keep the four computed arms (tools, research, connectors) as they are by returning an owned Vec from a small enum or handling them before the table. Order of each list must be preserved. Public signature unchanged.",
+    "fix_class": "manual"
+  },
+  {
+    "title": "spec.rs: update/plan/tasks/feedback/jtbd/impl repeat the invalid-id block and the 'spec not found + list available specs' block",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+    "line": 1635,
+    "end_line": 2240,
+    "fingerprint": "dup:spec.rs:spec_id_and_read_spec",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+        "line": 1676,
+        "quote": "                        let avail_str = if available.is_empty() {\n                            \"  (none found)\".to_string()\n                        } else {\n                            available.join(\"\\n\")\n                        };",
+        "note": "copy 1 of 5 (update); same in plan 1852, tasks 1998, feedback 2178, impl 1316"
+      },
+      {
+        "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+        "line": 1647,
+        "quote": "                    \"From: /spec update\\n\\n**Error:** Invalid spec ID \\",
+        "note": "same SpecId::new + invalid-id message in update 1642, plan 1811, tasks 1960, feedback 2136, jtbd 487; only the command name differs"
+      },
+      {
+        "file": "crates/codemason-app-core/src/app/slash/spec.rs",
+        "line": 1733,
+        "quote": "        tokio::spawn(async move {\n            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {",
+        "note": "spawn-and-report tail repeated at 455, 607, 1734, 1789, 1932 with different log text"
+      }
+    ],
+    "scenario": "Lines saved mostly from removing ~25-line closures x5 and ~13-line invalid-id blocks x5.",
+    "fix": "[~-170 lines] Add (1) `fn spec_id_or_report(&mut self, cmd: &str, spec_id: &str) -> Option<SpecId>` (message text takes `cmd`, identical wording for update/plan/tasks/feedback/jtbd; tasks wraps differently but the string is the same after line-continuation), (2) `async fn read_spec_or_list(mgr, id, spec_id, reject_archived: bool) -> Result<Spec, String>` for the 'Spec `x` not found / Available specs' text (feedback must pass reject_archived=false; impl returns different wrapper text so keep its prefix by mapping the error), (3) optionally `fn spawn_spec_turn(&mut self, sid, prompt, agent, label)` for the 3 identical processor.spawn tails. Diffed the four copies: only the returned tuple and archived guard differ (feedback has no archived guard). Edge case: the archived error text says 'cannot be updated' in plan/tasks too; keep it verbatim.",
+    "fix_class": "manual"
+  },
+  {
+    "title": "execute_slash_command_inner: 30 arms of 'if self.slash_x(args).is_break() { return; }'",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-app-core/src/app/slash.rs",
+    "line": 3638,
+    "end_line": 4005,
+    "fingerprint": "dup:slash.rs:execute_slash_command_inner",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/src/app/slash.rs",
+        "line": 3684,
+        "quote": "            \"agent\" => {\n                if self.slash_agent(args).is_break() {\n                    return;\n                }\n            }",
+        "note": "5 lines per arm; same shape for config, init, cancel, bench, cost, llmstats, history, model, thinking, reload, project, autofix, session, resume, system, skills, mcp, team, bash, dirs, undo, redo, name, swarm, autopilot, spec, github, doctor, websearch"
+      }
+    ],
+    "scenario": "Behavior identical; early return preserved because the macro expands inline.",
+    "fix": "[~-105 lines] Add a file-local `macro_rules! brk { ($e:expr) => { if $e.is_break() { return; } }; }` and write `\"agent\" => brk!(self.slash_agent(args)),`. `.await` inside the expr works unchanged. 29 arms go from 5 lines to 1.",
+    "fix_class": "manual"
+  },
+  {
+    "title": "slash_codeindex: 4 graph-guard arms and 8 'index not active' messages repeated",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-app-core/src/app/slash.rs",
+    "line": 8337,
+    "end_line": 8620,
+    "fingerprint": "dup:slash.rs:slash_codeindex",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/src/app/slash.rs",
+        "line": 8485,
+        "quote": "                    // FR-015: empty-graph guard.\n                    if idx.graph_edge_count().unwrap_or(0) == 0 {",
+        "note": "godnodes, explain, path, communities each repeat the 16-line none/empty/ok ladder"
+      },
+      {
+        "file": "crates/codemason-app-core/src/app/slash.rs",
+        "line": 8498,
+        "quote": "\"[warn] Code index is not active. Enable it first with `/codeindex on`.\",",
+        "note": "6 copies use the [warn] text; 2 at 8442/8463 and 8880 use \\u{26a0}\\u{fe0f}, so they differ and need a parameter or stay inline"
+      }
+    ],
+    "scenario": "Diffed the four arms: only the label and the called method differ.",
+    "fix": "[~-75 lines] Add `fn codeindex_graph_ready(&mut self, label: &str) -> Option<Arc<CodeIndex>>` that emits the 'not active' or 'empty graph' message plus status `codeindex: {label} (empty graph)` and returns the index only when edges exist. The four arms collapse to `if let Some(idx) = self.codeindex_graph_ready(\"godnodes\") { self.codeindex_godnodes(&idx, n); }`. Keep the emoji variant for the graph build/lang arms.",
+    "fix_class": "manual"
+  },
+  {
+    "title": "input.rs provider-setup handlers rebuild ProviderSetupStep::EnterKey/SetupRouter field-by-field 17 times",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-app-core/src/input.rs",
+    "line": 1947,
+    "end_line": 3330,
+    "fingerprint": "dup:input.rs:on_enter_key",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/src/input.rs",
+        "line": 1960,
+        "quote": "                app.provider_setup = Some(ProviderSetupStep::EnterKey {\n                    provider_id,\n                    provider_name,\n                    key_field,\n                    endpoint_field,\n                    active_field,\n                    error: Some(\"API key cannot be empty.\".to_string()),\n                });",
+        "note": "9 EnterKey sites in on_enter_key; 8 SetupRouter sites in handle_router_setup_key (3268, 3322, 3355 identical prefix)"
+      }
+    ],
+    "scenario": "Estimate is conservative; only the error text differs between the repeated blocks.",
+    "fix": "[~-60 lines] Hold the fields in one local struct (or add `fn with_error(self, msg) -> ProviderSetupStep` / `fn redisplay(...)` helpers) so each early-exit is one call. Needs a careful pass because fields are moved into the step; medium risk of borrow churn.",
+    "fix_class": "manual",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  },
+  {
+    "title": "Dead pub fns with no callers",
+    "domain": "simplify",
+    "category": "dead-code",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-app-core/src/app/session_ops.rs",
+    "line": 3457,
+    "end_line": 3461,
+    "fingerprint": "dead:app-core:unused-pub-fns",
+    "evidence": [
+      {
+        "file": "crates/codemason-app-core/src/app/session_ops.rs",
+        "line": 3457,
+        "quote": "    pub fn connector_url_prompt_backspace(&mut self) {",
+        "note": "single occurrence of the identifier in the whole repo (git grep token count)"
+      },
+      {
+        "file": "crates/codemason-app-core/src/message_lines.rs",
+        "line": 64,
+        "quote": "pub fn tool_call_status_labels(msg: &Message) -> Vec<String> {",
+        "note": "single occurrence in repo"
+      }
+    ],
+    "scenario": "Below the 40-line threshold; listed for completeness.",
+    "fix": "[~-25 lines] Remove connector_url_prompt_backspace, tool_call_status_labels (and note_subagent_completed_for_tests if no test file uses it). Token-count verified only; confirm with a build.",
+    "fix_class": "manual",
+    "blockers": [
+      "Line-by-line comparison of every copy and a compiling build with the helper applied"
+    ]
+  }
+]

@@ -1,0 +1,140 @@
+[
+  {
+    "title": "70 hand-written 14-field Symbol literals across all tree-sitter parsers",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+    "line": 102,
+    "fingerprint": "duplication:crates/codemason-codeindex/src/parser/ctx.rs:push_symbol",
+    "evidence": [
+      {"file": "crates/codemason-codeindex/src/parser/gradle.rs", "line": 114, "quote": "start_line: node.start_position().row as u32 + 1,", "note": "Same 4 position lines in every push; 70 `ctx.symbols.push(Symbol {` sites across 12 parsers (rust 11, c_cpp 9, typescript 9, java 8, gradle 7, cmake 6, gradle_kts 6, go 5, ...)"},
+      {"file": "crates/codemason-codeindex/src/parser/rust.rs", "line": 327, "quote": "ctx.symbols.push(Symbol {", "note": "Only variance: the node the position is read from (node/child/field), doc_comment (None vs value), body_hash (Some(hash) x50 vs None x20), visibility, signature. file_id is always 0, id always ctx.alloc_id()."}
+    ],
+    "scenario": "Each push is ~16-17 lines of which ~9 are constant (id, file_id: 0, the four position fields, name.clone()).",
+    "fix": "[~-650 lines] Add `Ctx::push_symbol(&mut self, node: Node, parent_id: Option<i64>, spec: SymbolSpec) -> i64` in parser/ctx.rs (SymbolSpec = name, qualified_name, kind, visibility, signature, doc_comment, body_hash; struct avoids clippy too_many_arguments). It allocs the id, fills file_id 0 and the four position fields from `node`, pushes and returns the id. Each call site drops to ~8 lines. Mechanical; tests in parser tests/ cover symbol output. Risk low-med (70 sites, but a typo changes a position field, so run codeindex tests).",
+    "label": "Consider",
+    "fix_class": "manual"
+  },
+  {
+    "title": "Near-identical class/interface/enum extractors per parser",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-codeindex/src/parser/gradle.rs",
+    "line": 140,
+    "fingerprint": "duplication:crates/codemason-codeindex/src/parser/gradle.rs:extract_interface",
+    "evidence": [
+      {"file": "crates/codemason-codeindex/src/parser/gradle.rs", "line": 140, "quote": "fn extract_interface(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[String]) {", "note": "diff of extract_class vs extract_interface (gradle.rs 102-138 vs 140-176): only the fn name, the sig (build_class_sig vs format!(\"interface {name}\")) and SymbolKind differ"},
+      {"file": "crates/codemason-codeindex/src/parser/gradle.rs", "line": 178, "quote": "fn extract_enum(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[String]) {", "note": "same body again, kind Enum, sig format!(\"enum {name}\")"},
+      {"file": "crates/codemason-codeindex/src/parser/java.rs", "line": 131, "quote": "fn extract_interface(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[String]) {", "note": "java.rs 85/131/171 and typescript.rs 202/246/288 have the same trio (typescript adds an `exported` flag); gradle_kts has class/object/companion"}
+    ],
+    "scenario": "Three (or four) copies of: name-empty guard, qname, hash, push symbol, recurse children with extended scope.",
+    "fix": "[~-130 lines, additional to the push_symbol finding] Collapse each trio into one `extract_container(ctx, node, parent, scope, kind, sig)` and keep the per-kind arms in walk() as one-line calls. Confirm each copy against its siblings first (java/typescript differ on signature building and the typescript `exported` flag, which must be threaded through). Do it after push_symbol so the saving is not double counted. Risk low-med.",
+    "label": "Consider",
+    "fix_class": "manual"
+  },
+  {
+    "title": "Per-parser one-line wrappers over parser/util.rs helpers",
+    "domain": "simplify",
+    "category": "needless-layer",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-codeindex/src/parser/go.rs",
+    "line": 378,
+    "fingerprint": "needless-layer:crates/codemason-codeindex/src/parser:util-wrappers",
+    "evidence": [
+      {"file": "crates/codemason-codeindex/src/parser/go.rs", "line": 394, "quote": "fn hash_node(ctx: &Ctx, node: Node) -> String {\n    super::util::node_hash(ctx.source, node)\n}", "note": "hash_node wrapper in 12 files (c_cpp, cmake, go, gradle, gradle_kts, hcl, java, maven, openscad, python, rust, typescript)"},
+      {"file": "crates/codemason-codeindex/src/parser/go.rs", "line": 390, "quote": "fn ext_scope(scope: &[String], name: &str) -> Vec<String> {\n    super::util::extend_scope(scope, name)\n}", "note": "ext_scope/extend_scope wrapper in 10 files; byte-identical bodies"},
+      {"file": "crates/codemason-codeindex/src/parser/go.rs", "line": 378, "quote": "fn field_text(ctx: &Ctx, node: Node, field: &str) -> Option<String> {\n    super::util::field_text(ctx.source, node, field)\n}", "note": "field_text in 6 files; first_child_by_kind in gradle_kts/hcl; find_child in cmake. build_qname wrappers differ only by separator and can stay."}
+    ],
+    "scenario": "util.rs was created to dedupe these helpers (ANTIPAT M3.4) but each parser re-wraps it, ~35 wrappers at 5-8 lines including docs/#[inline].",
+    "fix": "[~-150 lines] Add `Ctx::hash(node)` and `Ctx::field(node, name)` methods in ctx.rs (Ctx already has `text`), import `util::extend_scope` / `first_child_by_kind` / `find_child` directly, and sed the call sites. Keep the per-language build_qname (separator differs). Call-site line counts stay roughly constant. Risk low.",
+    "label": "Consider",
+    "fix_class": "auto"
+  },
+  {
+    "title": "store.rs repeats the same row-to-struct closures and row-collect loops",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-codeindex/src/store.rs",
+    "line": 1215,
+    "fingerprint": "duplication:crates/codemason-codeindex/src/store.rs:row-mappers",
+    "evidence": [
+      {"file": "crates/codemason-codeindex/src/store.rs", "line": 1232, "quote": "file_path: row.get(5)?,", "note": "SymbolRef closure copied verbatim in find_references_limited, query_all_refs, get_file_refs (and find_references); identical SELECT column list too"},
+      {"file": "crates/codemason-codeindex/src/store.rs", "line": 1060, "quote": "source_module: read_source_module(row, owning_file)?,", "note": "ImportEntry closure copied in get_file_imports, list_all_imports, query_imports"},
+      {"file": "crates/codemason-codeindex/src/store.rs", "line": 917, "quote": "Ok(RawSymbolRow {", "note": "RawSymbolRow mapper at 403, 917, 965; RawFileRow mapper at 354, 432, 458, 507"},
+      {"file": "crates/codemason-codeindex/src/store.rs", "line": 1598, "quote": "for r in rows {", "note": "17 `let mut out = Vec::new(); for r in rows { out.push(r?) }` loops, each 4 lines replaceable by `.collect::<rusqlite::Result<Vec<_>>>()?`"}
+    ],
+    "scenario": "Edge tuples are also mapped twice (query_edges_for_symbol, query_all_edges) and the *_typed variants re-map the tuples into GraphEdge twice.",
+    "fix": "[~-170 lines] Extract `fn symbol_ref_from_row`, `import_from_row`, `raw_symbol_row`, `raw_file_row`, `edge_from_row` (+ `GraphEdge::try_from` for the typed pair) as private fns passed to query_map, and replace the manual push loops with collect(). Pure refactor, covered by store tests. Also dead-looking (only test callers): query_imports, query_community_members, get_dependents, get_file_deps (~60 more lines if their tests are deleted too; not proven unused, so left out). Risk low.",
+    "label": "Consider",
+    "fix_class": "manual"
+  },
+  {
+    "title": "Column-existence probe copy-pasted 17 times in storage migrations",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-storage/src/storage.rs",
+    "line": 1028,
+    "fingerprint": "duplication:crates/codemason-storage/src/storage.rs:pragma-table-info-probe",
+    "evidence": [
+      {"file": "crates/codemason-storage/src/storage.rs", "line": 1097, "quote": ".prepare_cached(\"SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='pinned'\")?", "note": "followed by .query_row([], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0; same 6-8 line shape at 1034, 1077, 1112, 1128, 1140, 1177, 1205, 1219, 1234, 1284, 1303, 1359, 1582, 1601, 1651, 1746"},
+      {"file": "crates/codemason-storage/src/storage.rs", "line": 1359, "quote": "\"SELECT COUNT(*) FROM pragma_table_info('memories') WHERE name='project_id'\",", "note": "same probe, different table/column"}
+    ],
+    "scenario": "Each probe is 6-9 lines for a boolean; the ALTER TABLE ... ADD COLUMN guard is likewise repeated.",
+    "fix": "[~-90 lines] Add `fn column_exists(conn: &Connection, table: &str, col: &str) -> bool` and `fn add_column_if_missing(conn, table, col, decl) -> Result<bool>`. Keep the existing `unwrap_or(0)` semantics (probe error == missing) so behavior is unchanged; the sessions.format_version site must still set the has_format_version atomic. Verify each of the 17 sites for variant error handling (1746 is a read-path cache, 1034/1177 loop over a table/col list) before replacing. Risk low (migrations run on every open and are covered by migration tests).",
+    "label": "Consider",
+    "fix_class": "manual"
+  },
+  {
+    "title": "SessionRow mapped inline four times although session_row_v5 exists",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-storage/src/storage.rs",
+    "line": 2165,
+    "fingerprint": "duplication:crates/codemason-storage/src/storage.rs:session-row-mapper",
+    "evidence": [
+      {"file": "crates/codemason-storage/src/storage.rs", "line": 2413, "quote": "format_version: row.get(6)?,", "note": "list_archived_sessions maps by hand but has the exact v5 column order, so session_row_v5 (line 8853) is a drop-in (-14 lines)"},
+      {"file": "crates/codemason-storage/src/storage.rs", "line": 2183, "quote": "format_version: if has_format_version { row.get(6)? } else { 1 },", "note": "get_session and list_sessions share a byte-identical 28-line closure handling the legacy column layout; the only difference is query_row vs query_map"},
+      {"file": "crates/codemason-storage/src/storage.rs", "line": 8022, "quote": "progress_json: row.get(7)?,", "note": "BackgroundTaskRow mapper duplicated in get_background_task and list_background_tasks (-14)"}
+    ],
+    "scenario": "Edge case: the legacy branch (no format_version column) shifts indexes 6..9 by one; the shared helper must take the has_format_version flag so that branch is preserved.",
+    "fix": "[~-70 lines] Add `fn session_row_with(has_format_version: bool) -> impl Fn(&Row) -> rusqlite::Result<SessionRow>` used by get_session/list_sessions, use session_row_v5 in list_archived_sessions, and add `background_task_from_row`. Risk low.",
+    "label": "Consider",
+    "fix_class": "manual"
+  },
+  {
+    "title": "delete_memories_by_filter and delete_memories_by_filter_in_scope duplicate the filter builder",
+    "domain": "simplify",
+    "category": "duplication",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-storage/src/storage.rs",
+    "line": 7438,
+    "fingerprint": "duplication:crates/codemason-storage/src/storage.rs:delete_memories_by_filter",
+    "evidence": [
+      {"file": "crates/codemason-storage/src/storage.rs", "line": 7288, "quote": "pub fn delete_memories_by_filter(", "note": "builds cutoff + conditions for updated_at/confidence/category/tags (about 60 lines)"},
+      {"file": "crates/codemason-storage/src/storage.rs", "line": 7438, "quote": "pub fn delete_memories_by_filter_in_scope(", "note": "identical empty-criteria bail, cutoff computation and condition list; only differs by prepending the scope clause and starting param_idx after it"}
+    ],
+    "scenario": "Differences to preserve: unscoped version takes the connection lock before computing the cutoff, scoped computes the cutoff first (no observable effect); both bail with the same message when no criterion is given.",
+    "fix": "[~-50 lines] Have the unscoped fn call a shared `delete_memories_matching(scope: Option<&MemoryScope>, ...)`; scoped passes Some(scope). Same SQL and param order, so behavior is unchanged. Risk low.",
+    "label": "Consider",
+    "fix_class": "manual"
+  }
+]
