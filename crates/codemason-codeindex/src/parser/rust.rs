@@ -5,6 +5,7 @@
 //! and test functions from Rust source code.
 
 use super::{LanguageParser, ParsedFile};
+use crate::parser::ctx::symbol_at;
 use crate::types::{ImportEntry, Symbol, SymbolKind, SymbolRef, Visibility};
 use anyhow::{Context, Result};
 use tree_sitter::Node;
@@ -252,20 +253,13 @@ fn extract_function(
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0, // set by caller
-        name,
         qualified_name: Some(qualified_name),
-        kind,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(signature),
         doc_comment,
         body_hash: Some(body_hash),
+        // set by caller
+        ..symbol_at(node, id, name, kind, visibility)
     });
 }
 
@@ -284,20 +278,12 @@ fn extract_struct(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[St
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qualified_name),
-        kind: SymbolKind::Struct,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(format!("struct {name}")),
         doc_comment,
         body_hash: Some(body_hash),
+        ..symbol_at(node, id, name.clone(), SymbolKind::Struct, visibility)
     });
 
     // Extract fields from field_declaration_list.
@@ -325,20 +311,11 @@ fn extract_fields(ctx: &mut Ctx, list_node: Node, parent_id: i64, scope: &[Strin
 
             let id = ctx.alloc_id();
             ctx.symbols.push(Symbol {
-                id,
-                file_id: 0,
-                name: name.clone(),
                 qualified_name: Some(qualified_name),
-                kind: SymbolKind::Field,
-                visibility,
-                start_line: child.start_position().row as u32 + 1,
-                end_line: child.end_position().row as u32 + 1,
-                start_col: child.start_position().column as u32,
-                end_col: child.end_position().column as u32,
                 parent_id: Some(parent_id),
                 signature: Some(format!("{name}: {type_text}")),
                 doc_comment,
-                body_hash: None,
+                ..symbol_at(child, id, name.clone(), SymbolKind::Field, visibility)
             });
         }
     }
@@ -359,20 +336,12 @@ fn extract_enum(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[Stri
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qualified_name),
-        kind: SymbolKind::Enum,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(format!("enum {name}")),
         doc_comment,
         body_hash: Some(body_hash),
+        ..symbol_at(node, id, name.clone(), SymbolKind::Enum, visibility)
     });
 
     // Extract variants.
@@ -398,20 +367,11 @@ fn extract_enum_variants(ctx: &mut Ctx, list_node: Node, parent_id: i64, scope: 
 
             let id = ctx.alloc_id();
             ctx.symbols.push(Symbol {
-                id,
-                file_id: 0,
-                name,
                 qualified_name: Some(qualified_name),
-                kind: SymbolKind::EnumVariant,
-                visibility: Visibility::Public, // enum variants inherit enum visibility
-                start_line: child.start_position().row as u32 + 1,
-                end_line: child.end_position().row as u32 + 1,
-                start_col: child.start_position().column as u32,
-                end_col: child.end_position().column as u32,
                 parent_id: Some(parent_id),
-                signature: None,
                 doc_comment,
-                body_hash: None,
+                // Enum variants inherit enum visibility.
+                ..symbol_at(child, id, name, SymbolKind::EnumVariant, Visibility::Public)
             });
         }
     }
@@ -432,20 +392,12 @@ fn extract_trait(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[Str
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qualified_name),
-        kind: SymbolKind::Trait,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(format!("trait {name}")),
         doc_comment,
         body_hash: Some(body_hash),
+        ..symbol_at(node, id, name.clone(), SymbolKind::Trait, visibility)
     });
 
     // Extract trait methods.
@@ -478,20 +430,17 @@ fn extract_impl(ctx: &mut Ctx, node: Node, _parent_id: Option<i64>, scope: &[Str
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: impl_name.clone(),
         qualified_name: Some(build_qname(scope, &format!("impl {impl_name}"))),
-        kind: SymbolKind::Impl,
-        visibility: Visibility::Private, // impl blocks don't have visibility
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
-        parent_id: None,
         signature: Some(format!("impl {impl_name}")),
-        doc_comment: None,
         body_hash: Some(body_hash),
+        // Impl blocks don't have visibility.
+        ..symbol_at(
+            node,
+            id,
+            impl_name.clone(),
+            SymbolKind::Impl,
+            Visibility::Private,
+        )
     });
 
     // Extract methods inside the impl body.
@@ -531,20 +480,11 @@ fn extract_const_or_static(
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qualified_name),
-        kind,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(format!("{label}: {type_text}")),
         doc_comment,
-        body_hash: None,
+        ..symbol_at(node, id, name, kind, visibility)
     });
 }
 
@@ -562,20 +502,11 @@ fn extract_module(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[St
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qualified_name),
-        kind: SymbolKind::Module,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(format!("mod {name}")),
         doc_comment,
-        body_hash: None,
+        ..symbol_at(node, id, name.clone(), SymbolKind::Module, visibility)
     });
 
     // Recurse into module body.
@@ -603,20 +534,11 @@ fn extract_type_alias(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: 
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qualified_name),
-        kind: SymbolKind::TypeAlias,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(full_text.trim().to_string()),
         doc_comment,
-        body_hash: None,
+        ..symbol_at(node, id, name, SymbolKind::TypeAlias, visibility)
     });
 }
 
@@ -634,20 +556,19 @@ fn extract_macro(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: &[Str
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qualified_name),
-        kind: SymbolKind::Macro,
-        visibility: Visibility::Public, // macros are implicitly pub at crate level
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(format!("macro_rules! {name}")),
         doc_comment,
         body_hash: Some(body_hash),
+        // Macros are implicitly pub at crate level.
+        ..symbol_at(
+            node,
+            id,
+            name.clone(),
+            SymbolKind::Macro,
+            Visibility::Public,
+        )
     });
 }
 

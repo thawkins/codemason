@@ -5,6 +5,7 @@
 //! Visibility: capitalised names = exported (Public).
 
 use super::{LanguageParser, ParsedFile};
+use crate::parser::ctx::symbol_at;
 use crate::types::{ImportEntry, Symbol, SymbolKind, Visibility};
 use anyhow::{Context, Result};
 use tree_sitter::Node;
@@ -91,20 +92,12 @@ fn extract_function(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[Str
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::Function,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(sig),
         doc_comment: doc,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Function, visibility)
     });
 }
 
@@ -131,20 +124,12 @@ fn extract_method(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[Strin
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::Method,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(sig),
         doc_comment: doc,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Method, visibility)
     });
 }
 
@@ -181,20 +166,12 @@ fn extract_type_spec(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[St
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind,
-        visibility,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(sig),
         doc_comment: doc,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name.clone(), kind, visibility)
     });
 
     // Extract struct fields.
@@ -223,20 +200,10 @@ fn extract_struct_fields(ctx: &mut Ctx, struct_node: Node, parent_id: i64, scope
 
                     let id = ctx.alloc_id();
                     ctx.symbols.push(Symbol {
-                        id,
-                        file_id: 0,
-                        name: name.clone(),
                         qualified_name: Some(qname),
-                        kind: SymbolKind::Field,
-                        visibility: vis,
-                        start_line: field.start_position().row as u32 + 1,
-                        end_line: field.end_position().row as u32 + 1,
-                        start_col: field.start_position().column as u32,
-                        end_col: field.end_position().column as u32,
                         parent_id: Some(parent_id),
                         signature: Some(format!("{name} {type_text}")),
-                        doc_comment: None,
-                        body_hash: None,
+                        ..symbol_at(field, id, name.clone(), SymbolKind::Field, vis)
                     });
                 }
             }
@@ -267,20 +234,10 @@ fn extract_const_var(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[St
 
             let id = ctx.alloc_id();
             ctx.symbols.push(Symbol {
-                id,
-                file_id: 0,
-                name,
                 qualified_name: Some(qname),
-                kind,
-                visibility: vis,
-                start_line: child.start_position().row as u32 + 1,
-                end_line: child.end_position().row as u32 + 1,
-                start_col: child.start_position().column as u32,
-                end_col: child.end_position().column as u32,
                 parent_id: parent,
                 signature: Some(format!("{label} {type_text}")),
-                doc_comment: None,
-                body_hash: None,
+                ..symbol_at(child, id, name, kind, vis)
             });
         }
     }

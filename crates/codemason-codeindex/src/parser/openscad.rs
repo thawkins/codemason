@@ -9,6 +9,7 @@
 //! declared with `=`, and files are pulled in via `include <...>` or `use <...>`.
 
 use super::{LanguageParser, ParsedFile};
+use crate::parser::ctx::symbol_at;
 use crate::types::{ImportEntry, Symbol, SymbolKind, SymbolRef, Visibility};
 use anyhow::{Context, Result};
 use tree_sitter::Node;
@@ -103,20 +104,17 @@ fn extract_module_item(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope:
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind: SymbolKind::Module,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(
+            node,
+            id,
+            name.clone(),
+            SymbolKind::Module,
+            Visibility::Public,
+        )
     });
 
     // Recurse into the module body for nested definitions.
@@ -145,20 +143,11 @@ fn extract_function_item(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scop
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::Function,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Function, Visibility::Public)
     });
 }
 
@@ -202,20 +191,11 @@ fn extract_assignment(ctx: &mut Ctx, node: Node, parent_id: Option<i64>, scope: 
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::Constant,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Constant, Visibility::Public)
     });
 }
 

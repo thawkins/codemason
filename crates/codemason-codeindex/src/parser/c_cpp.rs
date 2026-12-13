@@ -5,6 +5,7 @@
 //! Visibility: header-based heuristic (public if in `.h`).
 
 use super::{LanguageParser, ParsedFile};
+use crate::parser::ctx::symbol_at;
 use crate::types::{ImportEntry, Symbol, SymbolKind, Visibility};
 use anyhow::{Context, Result};
 use tree_sitter::{Node, Parser};
@@ -158,20 +159,12 @@ fn extract_function(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[Str
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::Function,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(sig),
         doc_comment: doc,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Function, Visibility::Public)
     });
 }
 
@@ -193,20 +186,11 @@ fn extract_declaration(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[
 
             let id = ctx.alloc_id();
             ctx.symbols.push(Symbol {
-                id,
-                file_id: 0,
-                name,
                 qualified_name: Some(qname),
-                kind: SymbolKind::Function,
-                visibility: Visibility::Public,
-                start_line: node.start_position().row as u32 + 1,
-                end_line: node.end_position().row as u32 + 1,
-                start_col: node.start_position().column as u32,
-                end_col: node.end_position().column as u32,
                 parent_id: parent,
                 signature: Some(text),
                 doc_comment: doc,
-                body_hash: None,
+                ..symbol_at(node, id, name, SymbolKind::Function, Visibility::Public)
             });
             return;
         }
@@ -233,20 +217,18 @@ fn extract_struct(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[Strin
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind: SymbolKind::Struct,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(format!("struct {name}")),
         doc_comment: doc,
         body_hash: Some(hash),
+        ..symbol_at(
+            node,
+            id,
+            name.clone(),
+            SymbolKind::Struct,
+            Visibility::Public,
+        )
     });
 
     // Extract fields from body
@@ -270,20 +252,16 @@ fn extract_c_fields(ctx: &mut Ctx, body: Node, parent_id: i64, scope: &[String])
 
                 let id = ctx.alloc_id();
                 ctx.symbols.push(Symbol {
-                    id,
-                    file_id: 0,
-                    name: name.clone(),
                     qualified_name: Some(qname),
-                    kind: SymbolKind::Field,
-                    visibility: Visibility::Public,
-                    start_line: child.start_position().row as u32 + 1,
-                    end_line: child.end_position().row as u32 + 1,
-                    start_col: child.start_position().column as u32,
-                    end_col: child.end_position().column as u32,
                     parent_id: Some(parent_id),
                     signature: Some(format!("{type_text} {name}")),
-                    doc_comment: None,
-                    body_hash: None,
+                    ..symbol_at(
+                        child,
+                        id,
+                        name.clone(),
+                        SymbolKind::Field,
+                        Visibility::Public,
+                    )
                 });
             }
         }
@@ -304,20 +282,12 @@ fn extract_enum(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[String]
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind: SymbolKind::Enum,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(format!("enum {name}")),
         doc_comment: doc,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name.clone(), SymbolKind::Enum, Visibility::Public)
     });
 
     // Extract enumerators
@@ -330,20 +300,15 @@ fn extract_enum(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[String]
                 if !ename.is_empty() {
                     let eid = ctx.alloc_id();
                     ctx.symbols.push(Symbol {
-                        id: eid,
-                        file_id: 0,
-                        name: ename.clone(),
                         qualified_name: Some(build_qname(&new_scope, &ename)),
-                        kind: SymbolKind::EnumVariant,
-                        visibility: Visibility::Public,
-                        start_line: child.start_position().row as u32 + 1,
-                        end_line: child.end_position().row as u32 + 1,
-                        start_col: child.start_position().column as u32,
-                        end_col: child.end_position().column as u32,
                         parent_id: Some(id),
-                        signature: None,
-                        doc_comment: None,
-                        body_hash: None,
+                        ..symbol_at(
+                            child,
+                            eid,
+                            ename.clone(),
+                            SymbolKind::EnumVariant,
+                            Visibility::Public,
+                        )
                     });
                 }
             }
@@ -368,20 +333,11 @@ fn extract_typedef(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[Stri
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
         qualified_name: Some(qname),
-        kind: SymbolKind::TypeAlias,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(full_text),
         doc_comment: doc,
-        body_hash: None,
+        ..symbol_at(node, id, name, SymbolKind::TypeAlias, Visibility::Public)
     });
 }
 
@@ -424,20 +380,18 @@ fn extract_class(ctx: &mut Ctx, node: Node, parent: Option<i64>, scope: &[String
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind: SymbolKind::Class,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id: parent,
         signature: Some(format!("class {name}")),
         doc_comment: doc,
         body_hash: Some(hash),
+        ..symbol_at(
+            node,
+            id,
+            name.clone(),
+            SymbolKind::Class,
+            Visibility::Public,
+        )
     });
 
     // Recurse into class body for methods and fields
@@ -468,20 +422,15 @@ fn extract_namespace(ctx: &mut Ctx, node: Node, _parent: Option<i64>, scope: &[S
     let qname = build_qname(scope, &name);
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: name.clone(),
         qualified_name: Some(qname),
-        kind: SymbolKind::Module,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
-        parent_id: None,
         signature: Some(format!("namespace {name}")),
-        doc_comment: None,
-        body_hash: None,
+        ..symbol_at(
+            node,
+            id,
+            name.clone(),
+            SymbolKind::Module,
+            Visibility::Public,
+        )
     });
 
     let new_scope = ext_scope(scope, &name);

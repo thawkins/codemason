@@ -4,7 +4,7 @@
 //! accessors that were copy-pasted into every language parser
 //! (see `ANTIPAT.md` M3.4/M3.5).
 
-use crate::types::{ImportEntry, Symbol, SymbolRef};
+use crate::types::{ImportEntry, Symbol, SymbolKind, SymbolRef, Visibility};
 use tree_sitter::Node;
 
 /// Accumulator threaded through a parser's tree walk.
@@ -51,5 +51,52 @@ impl Ctx<'_> {
     #[must_use]
     pub fn text(&self, node: Node) -> &str {
         node.utf8_text(self.source).unwrap_or("")
+    }
+}
+
+/// A symbol spanning `node`, with every optional field empty.
+///
+/// The parsers build each symbol as a struct literal over this base
+/// (`Symbol { signature: Some(sig), ..symbol_at(node, id, name, kind, vis) }`),
+/// so the span and the caller-assigned `file_id` are written in one place.
+///
+/// # Arguments
+///
+/// * `node` - the syntax node whose start and end position the symbol spans
+///   (lines 1-based, columns 0-based).
+/// * `id` - the synthetic id from [`Ctx::alloc_id`].
+/// * `name` - the symbol's short name.
+/// * `kind` - what the symbol is.
+/// * `visibility` - who can see it.
+///
+/// # Returns
+///
+/// The symbol, with `file_id` 0 (set by the caller when the file is stored)
+/// and no qualified name, parent, signature, doc comment or body hash.
+#[must_use]
+pub fn symbol_at(
+    node: Node,
+    id: i64,
+    name: String,
+    kind: SymbolKind,
+    visibility: Visibility,
+) -> Symbol {
+    let start = node.start_position();
+    let end = node.end_position();
+    Symbol {
+        id,
+        file_id: 0,
+        name,
+        qualified_name: None,
+        kind,
+        visibility,
+        start_line: start.row as u32 + 1,
+        end_line: end.row as u32 + 1,
+        start_col: start.column as u32,
+        end_col: end.column as u32,
+        parent_id: None,
+        signature: None,
+        doc_comment: None,
+        body_hash: None,
     }
 }
