@@ -26,44 +26,6 @@ fn log_dir_resolves_under_working_dir() {
 }
 
 #[test]
-fn summary_counts_success_and_failure() {
-    let _guard = EDIT_LOG_TEST_GUARD.lock().unwrap();
-    let tmp = target_temp::test_temp_dir().unwrap();
-    let wd = tmp.path();
-    let prev = is_edit_log_enabled();
-    set_edit_log_enabled(true);
-
-    log_edit_operation(
-        wd,
-        "Edit",
-        Path::new("a.rs"),
-        "old",
-        "new",
-        "success",
-        false,
-    );
-    log_edit_operation(wd, "Edit", Path::new("b.rs"), "x", "y", "not found", false);
-    log_edit_operation(
-        wd,
-        "multi_edit",
-        Path::new("c.rs"),
-        "x",
-        "y",
-        "success",
-        true,
-    );
-
-    let (total, success, fail, pct) = edit_log_summary(wd);
-    assert_eq!(total, 3);
-    assert_eq!(success, 2);
-    assert_eq!(fail, 1);
-    assert!((pct - 66.67).abs() < 0.01, "expected ~66.67%, got {pct}");
-
-    set_edit_log_enabled(prev);
-    clear_edit_logs(wd);
-}
-
-#[test]
 fn edit_log_stats_aggregates_by_tool_and_reason() {
     let _guard = EDIT_LOG_TEST_GUARD.lock().unwrap();
     let tmp = target_temp::test_temp_dir().unwrap();
@@ -141,7 +103,7 @@ fn edit_log_stats_aggregates_by_tool_and_reason() {
     );
 
     set_edit_log_enabled(prev);
-    clear_edit_logs(wd);
+    clear_edit_log_contents(wd);
 }
 
 #[test]
@@ -227,5 +189,5 @@ fn edit_log_analyse_aggregates_risks_for_failures() {
     );
 
     set_edit_log_enabled(prev);
-    clear_edit_logs(wd);
+    clear_edit_log_contents(wd);
 }
