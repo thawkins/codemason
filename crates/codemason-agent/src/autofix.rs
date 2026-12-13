@@ -23,7 +23,9 @@
 //!   session: binding a different request clears it, so a rebind between two
 //!   hosts cannot have one host's note suppress the other's.
 //! - Attempt cap: at most `max_attempts` wake-ups per trigger kind per head
-//!   commit; one more pauses Auto-fix and tells the user instead.
+//!   commit, and at most `max_total_attempts` per request across all its
+//!   commits (the per-commit count restarts on every push); one more pauses
+//!   Auto-fix and tells the user instead.
 //! - Lifecycle: a merged or closed request is reported once and is no
 //!   longer polled; the binding stays so `Open PR/MR` still works.
 //!
@@ -2061,6 +2063,9 @@ pub struct AutofixWatcher {
     event_bus: Arc<EventBus>,
     sources: SourceResolver,
     max_attempts: u32,
+    /// Wake-ups per request across all its commits before pausing
+    /// (`vcs.autofix.max_total_attempts`).
+    max_total_attempts: u32,
     poll: Duration,
     /// Whether a ready request wakes its session instead of only being
     /// announced (`vcs.autofix.wake_on_green`).
@@ -2070,6 +2075,11 @@ pub struct AutofixWatcher {
     /// Consecutive failed polls per binding, so a forge that is down or
     /// refusing the poll is not asked again every period.
     backoff: Mutex<HashMap<String, PollBackoff>>,
+    /// Session id of the first binding the last tick deferred for lack of
+    /// budget; the next tick starts there. The watch list is always read in
+    /// session-id order, so restarting every tick at its head would defer the
+    /// same tail every time and never poll it.
+    resume_from: Mutex<Option<String>>,
     wake: Arc<Notify>,
     polling: Arc<AtomicBool>,
     started_at: String,
@@ -2079,6 +2089,7 @@ impl std::fmt::Debug for AutofixWatcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AutofixWatcher")
             .field("max_attempts", &self.max_attempts)
+            .field("max_total_attempts", &self.max_total_attempts)
             .field("poll", &self.poll)
             .field("wake_on_green", &self.wake_on_green)
             .finish_non_exhaustive()
@@ -2107,10 +2118,12 @@ impl AutofixWatcher {
             event_bus,
             sources,
             max_attempts: config.max_attempts(),
+            max_total_attempts: config.max_total_attempts(),
             poll: Duration::from_secs(config.poll_secs()),
             wake_on_green: config.wake_on_green(),
             tick_budget: default_tick_budget(config.poll_secs()),
             backoff: Mutex::new(HashMap::new()),
+            resume_from: Mutex::new(None),
             wake: Arc::new(Notify::new()),
             polling: Arc::new(AtomicBool::new(false)),
             started_at: chrono::Utc::now().to_rfc3339(),
@@ -2245,9 +2258,23 @@ impl AutofixWatcher {
         let mut scope = PollScope::default();
         let mut skipped = 0usize;
         let mut backed_off = 0usize;
-        for binding in &bindings {
+        // Start where the last tick ran out of budget. `bindings` is sorted by
+        // session id, so the first one at or after the deferred id is the
+        // place to resume even when bindings came or went in between.
+        let start = self
+            .resume_from
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .and_then(|id| bindings.iter().position(|b| b.session_id >= id))
+            .unwrap_or(0);
+        let mut first_deferred: Option<String> = None;
+        for binding in bindings[start..].iter().chain(&bindings[..start]) {
             if tokio::time::Instant::now() >= deadline {
                 skipped += 1;
+                if first_deferred.is_none() {
+                    first_deferred = Some(binding.session_id.clone());
+                }
                 continue;
             }
             // A binding that recently failed is left alone until its backoff
@@ -2270,6 +2297,10 @@ impl AutofixWatcher {
                 published.push(event);
             }
         }
+        *self
+            .resume_from
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = first_deferred;
         if skipped > 0 {
             problems.push(format!(
                 "{skipped} binding(s) not polled: the tick's budget of {}s ran out",
@@ -2499,9 +2530,10 @@ impl AutofixWatcher {
         }
         let mut events = Vec::new();
         for (trigger, items) in &snap.items {
+            let woke = !events.is_empty();
             let woken = self
                 .wake_for(
-                    binding, &source, &remote, &request, &snap, *trigger, items, scope,
+                    binding, &source, &remote, &request, &snap, *trigger, items, woke, scope,
                 )
                 .await;
             match woken {
@@ -2885,6 +2917,7 @@ impl AutofixWatcher {
         snap: &Snapshot,
         kind: TriggerKind,
         items: &[TriggerItem],
+        woke_this_poll: bool,
         scope: &mut PollScope,
     ) -> anyhow::Result<Option<Event>> {
         let session_id = binding.session_id.as_str();
@@ -2902,7 +2935,19 @@ impl AutofixWatcher {
         let attempts = self
             .storage
             .autofix_attempts(session_id, &snap.head_sha, kind.as_str())?;
-        if attempts >= self.max_attempts {
+        // The per-commit count restarts on every push, so an agent that
+        // pushes on each wake-up would never reach it; the request's total
+        // across commits is what bounds that loop.
+        let total = self.storage.autofix_total_attempts(session_id)?;
+        let over_total = total >= self.max_total_attempts;
+        if (attempts >= self.max_attempts || over_total) && woke_this_poll {
+            // This poll has already woken the session. Pausing now would make
+            // the app drop that wake-up (it refuses a paused binding's prompt)
+            // after its items were recorded as handled. These items stay
+            // unrecorded, so the next poll finds them and pauses then.
+            return Ok(None);
+        }
+        if attempts >= self.max_attempts || over_total {
             // Record what tripped the cap *before* pausing. A cap that left the
             // items "fresh" made `/autofix on` resume straight back onto the
             // identical unchanged commit: `set_session_autofix` clears
@@ -2915,10 +2960,16 @@ impl AutofixWatcher {
             // The order matters: `record_autofix_wakeup` re-checks the binding
             // in its own transaction and a *paused* binding is not current, so
             // a record written after the pause below writes nothing at all.
-            let summary = format!(
-                "{request} auto-fix paused: {} after {attempts} attempts; needs you",
-                kind.label()
-            );
+            let summary = if over_total && attempts < self.max_attempts {
+                format!(
+                    "{request} auto-fix paused: {total} wake-ups since it was turned on; needs you"
+                )
+            } else {
+                format!(
+                    "{request} auto-fix paused: {} after {attempts} attempts; needs you",
+                    kind.label()
+                )
+            };
             match self.storage.record_autofix_wakeup(
                 binding,
                 &snap.head_sha,
@@ -2948,6 +2999,7 @@ impl AutofixWatcher {
                     &snap.head_sha,
                     kind.as_str(),
                     self.max_attempts,
+                    self.max_total_attempts,
                 )?
                 .is_none()
             {
@@ -2998,17 +3050,21 @@ impl AutofixWatcher {
         // transaction: the `new_autofix_items` read above only shapes the
         // prompt, and two polls landing either side of a push could both have
         // seen the same comment as fresh.
-        let recorded = self.storage.record_autofix_wakeup(
+        // The total cap is checked again inside this write, so two processes
+        // that both read the last free attempt cannot both spend it.
+        let recorded = self.storage.record_autofix_wakeup_within_budget(
             binding,
             &snap.head_sha,
             kind.as_str(),
             &fresh,
             &summary,
             kind.dedup_scope(),
+            self.max_total_attempts,
         )?;
         if recorded.is_empty() {
-            // Another process recorded these first, or the binding changed
-            // or Auto-fix was turned off meanwhile.
+            // Another process recorded these first, the request reached its
+            // total cap meanwhile (the next poll pauses it), or the binding
+            // changed or Auto-fix was turned off meanwhile.
             return Ok(None);
         }
         Ok(Some(Event::AutofixTrigger {

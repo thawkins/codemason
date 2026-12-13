@@ -411,6 +411,164 @@ async fn test_autofix_watcher_pauses_after_max_attempts() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_pauses_after_max_total_attempts_across_commits() {
+    // The per-commit cap resets on every push, so an agent that pushes a new
+    // commit on each wake-up never reaches it: "CI red, push, CI red" would run
+    // for ever. The per-request budget counts across commits and stops it.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let config = VcsAutofixConfig {
+        max_total_attempts: Some(2),
+        ..VcsAutofixConfig::default()
+    };
+    let watcher = github_watcher_with(&storage, &server, &config);
+
+    for (sha, id) in [(SHA_A, 21_u64), (SHA_B, 22)] {
+        github_pull(&server, sha, &[id], false, json!([])).await;
+        let fired = triggers(&watcher.tick().await);
+        assert_eq!(fired.len(), 1, "{sha}: {fired:?}");
+        assert_eq!(fired[0].0, "ci", "{sha}: each push is new work");
+        assert!(fired[0].1.contains("attempt 1/3"), "{:?}", fired[0]);
+    }
+    github_pull(&server, SHA_C, &[23], false, json!([])).await;
+    let paused = triggers(&watcher.tick().await);
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    assert_eq!(paused[0].0, "paused", "{paused:?}");
+    assert!(paused[0].1.contains("needs you"), "{:?}", paused[0]);
+    assert!(
+        storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("bound")
+            .paused
+    );
+
+    // `/autofix on` restarts the budget.
+    storage.set_session_autofix("s", true).expect("on");
+    github_pull(&server, SHA_C, &[24], false, json!([])).await;
+    let resumed = triggers(&watcher.tick().await);
+    assert_eq!(resumed.len(), 1, "{resumed:?}");
+    assert_eq!(resumed[0].0, "ci");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_cap_reached_mid_poll_defers_the_pause() {
+    // One poll can find several kinds of work. When the first consumes the
+    // last allowed wake-up, pausing on the next kind in the same poll made the
+    // app drop the wake-up just sent (it refuses a paused binding's prompt),
+    // and left its items recorded as handled. The pause waits for a later poll.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let config = VcsAutofixConfig {
+        max_total_attempts: Some(2),
+        ..VcsAutofixConfig::default()
+    };
+    let watcher = github_watcher_with(&storage, &server, &config);
+
+    github_pull(&server, SHA_A, &[21], false, json!([])).await;
+    assert_eq!(triggers(&watcher.tick().await).len(), 1);
+
+    // CI failed and the branch conflicts: one wake-up is left.
+    github_pull(&server, SHA_B, &[22], true, json!([])).await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_ne!(fired[0].0, "paused", "{fired:?}");
+    assert!(
+        !storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("bound")
+            .paused,
+        "the wake-up just sent is still delivered"
+    );
+
+    let paused = triggers(&watcher.tick().await);
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    assert_eq!(paused[0].0, "paused", "the next poll pauses: {paused:?}");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_tick_resumes_from_the_first_deferred_binding() {
+    // A tick that runs out of budget defers the tail of the watch list. The
+    // list is always read in the same order, so starting every tick from its
+    // head would defer the same tail every time and never poll it. The next
+    // tick starts where the last one stopped.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    storage
+        .create_session("s2", "/nonexistent/autofix")
+        .expect("s2");
+    storage
+        .set_session_request(&SessionRequest {
+            session_id: "s2".to_string(),
+            forge: "github".to_string(),
+            host: "example.invalid".to_string(),
+            repo: "acme/app".to_string(),
+            number: 7,
+            title: "Fix".to_string(),
+            web_url: "https://example.invalid/7".to_string(),
+            head_branch: "fix".to_string(),
+            state: "open".to_string(),
+        })
+        .expect("bind s2");
+    assert!(storage.set_session_autofix("s2", true).expect("on"));
+    GithubPoll::default().mount(&server).await;
+    // Every poll of the pull request outlasts the tick's budget, so one tick
+    // reaches exactly one binding.
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({
+                    "number": 7, "state": "open", "title": "Fix", "merged_at": null,
+                    "draft": false,
+                    "html_url": "https://github.com/acme/app/pull/7",
+                    "head": { "ref": "fix", "sha": SHA_A,
+                              "repo": { "full_name": "acme/app" } },
+                    "base": { "ref": "main", "repo": { "full_name": "acme/app" } },
+                    "mergeable": true, "mergeable_state": "clean",
+                    "updated_at": "2020-01-01T00:00:00Z"
+                }))
+                .set_delay(std::time::Duration::from_millis(120)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let uri = server.uri();
+    let sources: SourceResolver = Arc::new(move |_| {
+        Some(RequestSource::GitHub(GitHubClient::with_base_url(
+            uri.clone(),
+            "t".to_string(),
+        )))
+    });
+    let watcher = AutofixWatcher::new(
+        Arc::clone(&storage),
+        Arc::new(EventBus::default()),
+        sources,
+        &VcsAutofixConfig::default(),
+    )
+    .with_tick_budget(std::time::Duration::from_millis(50));
+    let polled = |id: &str| {
+        storage
+            .session_autofix(id)
+            .expect("read")
+            .expect("bound")
+            .last_polled_at
+            .is_some()
+    };
+
+    let _ = watcher.tick().await;
+    assert!(polled("s"), "the first tick starts at the head of the list");
+    assert!(!polled("s2"), "the first tick runs out of budget before s2");
+
+    let _ = watcher.tick().await;
+    assert!(
+        polled("s2"),
+        "the second tick starts at the deferred binding"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_github_conflict_and_review() {
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");

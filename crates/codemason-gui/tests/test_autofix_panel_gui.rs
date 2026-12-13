@@ -11,8 +11,8 @@ use codemason_app_core::autofix_panel::{AutofixPanelView, AutofixWatcherView, RE
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_TEXT, NO_WAKEUPS,
-    REMOVE, WAKEUPS_LABEL, card_max_height,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_RESUME_ACTION,
+    EMPTY_TEXT, NO_WAKEUPS, REMOVE, WAKEUPS_LABEL, card_max_height,
 };
 use codemason_storage::{DedupScope, SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -661,6 +661,35 @@ fn test_autofix_panel_check_now_sits_under_the_last_poll_and_scans_on_click() {
         "the status names the scan, got {:?}",
         app.status
     );
+}
+
+#[test]
+fn test_autofix_panel_paused_card_says_auto_merge_is_held() {
+    // A paused binding never merges - Auto-merge acts on the watcher's ready
+    // verdict - so its card must not promise "auto-merge on".
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let dir = checkout("automerge-held");
+    bind_all(
+        &app.storage,
+        &[("s-h".to_string(), dir, request("s-h", "acme/app", 1))],
+    );
+    assert!(app.storage.set_session_automerge("s-h", true).expect("on"));
+    app.storage.set_autofix_paused("s-h", true).expect("pause");
+    let mut app = app;
+    app.sidebar.launch_log = Some(Vec::new());
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1");
+    let description = card.accesskit_node().description().unwrap_or_default();
+    assert!(description.contains("auto-merge held"), "{description}");
+    assert!(!description.contains(AUTOMERGE_FACT), "{description}");
 }
 
 #[test]
@@ -1564,6 +1593,52 @@ fn test_autofix_panel_empty_state_offers_its_one_action() {
         app.session.messages.is_empty(),
         "the action stages the command rather than running it"
     );
+}
+
+#[test]
+fn test_autofix_panel_empty_state_offers_bind_to_an_unbound_session() {
+    // `/autofix on` refuses a session with no bound request, and an empty pane
+    // is usually exactly that session: the chip offered a command that failed.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    runtime.block_on(app.execute_slash_command("/session list"));
+    assert!(app.session.session_id.is_some(), "a session is open");
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label("/autofix bind");
+    assert!(
+        rig.harness.query_by_label(EMPTY_RESUME_ACTION).is_none(),
+        "an unbound session is not offered `/autofix on`"
+    );
+}
+
+#[test]
+fn test_autofix_panel_empty_state_offers_on_to_a_bound_session_with_autofix_off() {
+    // A bound session with Auto-fix off is not listed either; binding it again
+    // would not turn Auto-fix on, so the chip offers `/autofix on` instead.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    runtime.block_on(app.execute_slash_command("/session list"));
+    let id = app.session.session_id.clone().expect("session");
+    app.storage
+        .set_session_request(&request(&id, "acme/app", 7))
+        .expect("bind");
+    app.sidebar.dirty = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label_contains(EMPTY_TEXT);
+    let action = rig.harness.get_by_label(EMPTY_RESUME_ACTION);
+    action.click();
+    rig.harness.run();
+    assert_eq!(rig.harness.state().app().session.input, "/autofix on");
 }
 
 #[test]
