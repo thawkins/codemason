@@ -708,12 +708,24 @@ const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
 /// so the command runs in its own session via `setsid` and a watchdog kills
 /// that whole process group. The script exits [`SANDBOX_TIMEOUT_EXIT`] when
 /// the watchdog fired, otherwise with the command's own status.
+///
+/// Whether the watchdog fired is read from a marker file it writes *before*
+/// it kills the command. Inferring it from whether the watchdog can still be
+/// killed raced: a watchdog that has just killed the command is alive for a
+/// moment longer, so on a busy machine a timeout read as a plain exit 137.
+/// An image without `mktemp` falls back to that inference.
 fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
     format!(
-        "setsid sh -lc {inner} & c=$!; \
-         setsid sh -c \"sleep {timeout_secs}; kill -KILL -$c\" 2>/dev/null & w=$!; \
+        "t=$(mktemp 2>/dev/null); \
+         setsid sh -lc {inner} & c=$!; \
+         setsid sh -c \"sleep {timeout_secs}; [ -z '$t' ] || echo 1 > '$t'; kill -KILL -$c\" \
+         2>/dev/null & w=$!; \
          wait $c; rc=$?; \
-         if kill -KILL -$w 2>/dev/null; then exit $rc; fi; exit {SANDBOX_TIMEOUT_EXIT}",
+         kill -KILL -$w 2>/dev/null; live=$?; \
+         if [ -n \"$t\" ]; then \
+         if [ -s \"$t\" ]; then rm -f \"$t\"; exit {SANDBOX_TIMEOUT_EXIT}; fi; \
+         rm -f \"$t\"; exit $rc; fi; \
+         if [ $live -eq 0 ]; then exit $rc; fi; exit {SANDBOX_TIMEOUT_EXIT}",
         inner = sq(inner)
     )
 }

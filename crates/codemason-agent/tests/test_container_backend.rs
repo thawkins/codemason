@@ -988,3 +988,58 @@ async fn container_bash_timeout_kills_the_in_sandbox_command() {
         "timeout error must name the timeout and keep partial output: {error}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn container_bash_timeout_is_reported_as_a_timeout_under_load() {
+    // The sandbox script used to infer "the watchdog fired" from whether it
+    // could still kill the watchdog. A watchdog that has just killed the
+    // command is itself still alive for a moment, so on a busy machine the
+    // command's exit and that kill raced and a timeout came back as a plain
+    // exit 137. Many timeouts at once make that window likely.
+    const RUNS: usize = 24;
+    let dir = scratch_dir("container-bash-timeout-load");
+    let runtime = scripted_runtime(
+        &dir,
+        "  container) echo true; exit 0 ;;\n  exec) shift 2; exec \"$@\" ;;",
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let ctx = Arc::new(ctx());
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend = Arc::new(
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime),
+    );
+
+    let runs = (0..RUNS).map(|_| {
+        let backend = Arc::clone(&backend);
+        let ctx = Arc::clone(&ctx);
+        tokio::spawn(async move {
+            let (bash, _) = NamedTool::new("Bash");
+            ExecutionBackend::execute_tool(
+                backend.as_ref(),
+                BackendToolCall {
+                    tool: &bash,
+                    input: json!({ "command": "exec sleep 300", "timeout": 1 }),
+                    ctx: &ctx,
+                },
+            )
+            .await
+            .map(|output| output.content)
+            .map_err(|e| format!("{e:#}"))
+        })
+    });
+    let mut plain_exits = Vec::new();
+    for run in runs {
+        match run.await.expect("join") {
+            Err(error) if error.contains("timed out after 1 seconds") => {}
+            other => plain_exits.push(other),
+        }
+    }
+    assert!(
+        plain_exits.is_empty(),
+        "{} of {RUNS} timeouts were not reported as timeouts: {:?}",
+        plain_exits.len(),
+        plain_exits.first()
+    );
+}
