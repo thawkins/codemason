@@ -11,6 +11,7 @@
 //! character data and nested elements.
 
 use super::{LanguageParser, ParsedFile};
+use crate::parser::ctx::symbol_at;
 use crate::types::{ImportEntry, Symbol, SymbolKind, Visibility};
 use anyhow::{Context, Result};
 use tree_sitter::Node;
@@ -157,20 +158,10 @@ fn extract_element(ctx: &mut Ctx, node: Node, parent_id: Option<i64>) {
 
         let id = ctx.alloc_id();
         ctx.symbols.push(Symbol {
-            id,
-            file_id: 0,
-            name,
-            qualified_name: None,
-            kind,
-            visibility: Visibility::Public,
-            start_line: node.start_position().row as u32 + 1,
-            end_line: node.end_position().row as u32 + 1,
-            start_col: node.start_position().column as u32,
-            end_col: node.end_position().column as u32,
             parent_id,
             signature: Some(sig),
-            doc_comment: None,
             body_hash: Some(hash),
+            ..symbol_at(node, id, name, kind, Visibility::Public)
         });
 
         // Dependencies and modules are import-like.

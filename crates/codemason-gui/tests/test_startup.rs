@@ -54,13 +54,25 @@ impl Drop for EnvRestore {
 /// where it builds the code index and `Config::load()` writes its first-run
 /// default `.codemason/codemason.json`; the scratch project keeps both out of
 /// the repository (AGENTS.md "Test Layout").
+///
+/// The scratch project's config turns the code index off. The scratch tree
+/// sits inside the repository, so the launch's project root is the repository
+/// itself: with the index on, startup indexed the whole checkout into its
+/// `.codemason/codeindex` on a detached `codeindex-init-reindex` thread that
+/// was still writing SQLite and tantivy files when the test process exited,
+/// which on Windows ended the passed test with `0xc0000409`.
 fn scratch_env(tag: &str) -> EnvRestore {
     let lock = crate::global_env_lock();
     let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/temp")
         .join(format!("gui-startup-{tag}-{}", std::process::id()));
     let project = scratch.join("project");
-    std::fs::create_dir_all(&project).expect("scratch project");
+    std::fs::create_dir_all(project.join(".codemason")).expect("scratch project");
+    std::fs::write(
+        project.join(".codemason/codemason.json"),
+        r#"{ "code_index": { "enabled": false } }"#,
+    )
+    .expect("scratch project config");
     let names = ["DISPLAY", "XDG_CONFIG_HOME", "HOME"];
     let restore = EnvRestore {
         vars: names.iter().map(|n| (*n, std::env::var_os(n))).collect(),
@@ -107,12 +119,19 @@ async fn launched_with<T: Send + 'static>(
     let host_thread = std::thread::spawn(move || {
         let mut focused = None;
         let mut inspected = None;
+        let mut indexed = false;
         host.serve_with(|mut launch| {
             focused = Some(launch.app.session.session_id.clone());
             inspected = inspect(&mut launch);
+            // An opened code index starts a detached full reindex that no
+            // drop stops or joins; it must not be running when the test
+            // process exits (see `scratch_env`).
+            let runtime = launch.runtime.clone();
+            runtime.block_on(launch.app.await_code_index_startup());
+            indexed = launch.app.code_index.is_some();
             Ok(())
         });
-        (focused.flatten(), inspected)
+        ((focused.flatten(), inspected), indexed)
     });
 
     let (_log_tx, log_rx) = codemason_app_core::log_channel::tui_log_channel(4);
@@ -132,7 +151,9 @@ async fn launched_with<T: Send + 'static>(
     }))
     .await;
     assert!(result.is_ok(), "run_gui: {result:?}");
-    (host_thread.join().expect("host thread"), stored)
+    let (launched, indexed) = host_thread.join().expect("host thread");
+    assert!(!indexed, "the scratch launch opened a code index");
+    (launched, stored)
 }
 
 #[tokio::test(flavor = "multi_thread")]

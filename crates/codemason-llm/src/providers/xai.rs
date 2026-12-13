@@ -16,6 +16,8 @@
 //!
 //! `https://api.x.ai` with path `/v1/chat/completions`.
 
+#[cfg(test)]
+use super::streaming_caps;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -23,8 +25,6 @@ use std::collections::HashMap;
 use crate::llm::LlmClient;
 use crate::provider::openai::{OpenAiClient, discover_openai_models};
 use crate::{ModelInfo, Provider};
-#[cfg(test)]
-use codemason_config::{Capabilities, Cost};
 
 /// Default API base URL for the xAI Grok endpoint.
 const XAI_API_BASE: &str = "https://api.x.ai";
@@ -51,126 +51,60 @@ const XAI_MODEL_ALIASES: &[(&str, &str)] = &[
 #[cfg(test)]
 pub fn xai_default_models(provider_id: &str) -> Vec<ModelInfo> {
     vec![
-        ModelInfo {
-            id: "grok-3".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Grok 3".to_string(),
-            cost: Cost {
-                input: 3.00,
-                output: 15.00,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 131_072,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "grok-3-mini".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Grok 3 Mini".to_string(),
-            cost: Cost {
-                input: 0.35,
-                output: 0.50,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 131_072,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "grok-3-mini-fast".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Grok 3 Mini Fast".to_string(),
-            cost: Cost {
-                input: 0.35,
-                output: 0.50,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 131_072,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "grok-2".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Grok 2".to_string(),
-            cost: Cost {
-                input: 2.00,
-                output: 10.00,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 131_072,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "grok-2-mini".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Grok 2 Mini".to_string(),
-            cost: Cost {
-                input: 0.35,
-                output: 0.50,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 131_072,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "grok-2-vision-1212".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "Grok 2 Vision".to_string(),
-            cost: Cost {
-                input: 2.00,
-                output: 10.00,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 131_072,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
+        ModelInfo::catalog(
+            provider_id,
+            "grok-3",
+            "Grok 3",
+            (3.00, 15.00),
+            131_072,
+            Some(16_384),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "grok-3-mini",
+            "Grok 3 Mini",
+            (0.35, 0.50),
+            131_072,
+            Some(16_384),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "grok-3-mini-fast",
+            "Grok 3 Mini Fast",
+            (0.35, 0.50),
+            131_072,
+            Some(16_384),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "grok-2",
+            "Grok 2",
+            (2.00, 10.00),
+            131_072,
+            Some(16_384),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "grok-2-mini",
+            "Grok 2 Mini",
+            (0.35, 0.50),
+            131_072,
+            Some(16_384),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "grok-2-vision-1212",
+            "Grok 2 Vision",
+            (2.00, 10.00),
+            131_072,
+            Some(16_384),
+            streaming_caps(false, true, true, Vec::new()),
+        ),
     ]
 }
 

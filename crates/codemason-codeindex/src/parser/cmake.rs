@@ -12,6 +12,7 @@
 //! contain a `body` child with nested statements.
 
 use super::{LanguageParser, ParsedFile};
+use crate::parser::ctx::symbol_at;
 use crate::types::{ImportEntry, Symbol, SymbolKind, SymbolRef, Visibility};
 use anyhow::{Context, Result};
 use tree_sitter::Node;
@@ -112,20 +113,10 @@ fn extract_function_def(ctx: &mut Ctx, node: Node, parent_id: Option<i64>) {
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
-        qualified_name: None,
-        kind: SymbolKind::Function,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Function, Visibility::Public)
     });
 
     // Recurse into the body.
@@ -158,20 +149,10 @@ fn extract_macro_def(ctx: &mut Ctx, node: Node, parent_id: Option<i64>) {
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name,
-        qualified_name: None,
-        kind: SymbolKind::Macro,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(node, id, name, SymbolKind::Macro, Visibility::Public)
     });
 
     if let Some(body) = find_child(node, "body") {
@@ -195,20 +176,16 @@ fn extract_block_def(ctx: &mut Ctx, node: Node, parent_id: Option<i64>) {
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: "block".to_string(),
-        qualified_name: None,
-        kind: SymbolKind::Module,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(
+            node,
+            id,
+            "block".to_string(),
+            SymbolKind::Module,
+            Visibility::Public,
+        )
     });
 
     if let Some(body) = find_child(node, "body") {
@@ -232,20 +209,16 @@ fn extract_foreach_loop(ctx: &mut Ctx, node: Node, parent_id: Option<i64>) {
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: "foreach".to_string(),
-        qualified_name: None,
-        kind: SymbolKind::Module,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(
+            node,
+            id,
+            "foreach".to_string(),
+            SymbolKind::Module,
+            Visibility::Public,
+        )
     });
 
     if let Some(body) = find_child(node, "body") {
@@ -269,20 +242,16 @@ fn extract_while_loop(ctx: &mut Ctx, node: Node, parent_id: Option<i64>) {
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: "while".to_string(),
-        qualified_name: None,
-        kind: SymbolKind::Module,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(
+            node,
+            id,
+            "while".to_string(),
+            SymbolKind::Module,
+            Visibility::Public,
+        )
     });
 
     if let Some(body) = find_child(node, "body") {
@@ -306,20 +275,16 @@ fn extract_if_condition(ctx: &mut Ctx, node: Node, parent_id: Option<i64>) {
 
     let id = ctx.alloc_id();
     ctx.symbols.push(Symbol {
-        id,
-        file_id: 0,
-        name: "if".to_string(),
-        qualified_name: None,
-        kind: SymbolKind::Module,
-        visibility: Visibility::Public,
-        start_line: node.start_position().row as u32 + 1,
-        end_line: node.end_position().row as u32 + 1,
-        start_col: node.start_position().column as u32,
-        end_col: node.end_position().column as u32,
         parent_id,
         signature: Some(sig),
-        doc_comment: None,
         body_hash: Some(hash),
+        ..symbol_at(
+            node,
+            id,
+            "if".to_string(),
+            SymbolKind::Module,
+            Visibility::Public,
+        )
     });
 
     if let Some(body) = find_child(node, "body") {

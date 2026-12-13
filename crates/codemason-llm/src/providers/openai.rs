@@ -3,6 +3,8 @@
 //! Implements the [`Provider`] trait for the `OpenAI` Chat Completions API, supporting
 //! streaming responses, tool calls, and usage tracking.
 
+#[cfg(test)]
+use super::streaming_caps;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -35,46 +37,34 @@ const DEFAULT_DISCOVERED_MAX_OUTPUT: usize = 16_384;
 #[cfg(test)]
 pub fn openai_default_models(provider_id: &str) -> Vec<ModelInfo> {
     vec![
-        ModelInfo {
-            id: "gpt-4o".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "GPT-4o".to_string(),
-            cost: Cost {
-                input: 2.50,
-                output: 10.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: openai_thinking_levels_for_model("gpt-4o"),
-            },
-            context_window: 128_000,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "gpt-4o-mini".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "GPT-4o Mini".to_string(),
-            cost: Cost {
-                input: 0.15,
-                output: 0.60,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: openai_thinking_levels_for_model("gpt-4o-mini"),
-            },
-            context_window: 128_000,
-            max_output: Some(16_384),
-            request_multiplier: None,
-            thinking_config: None,
-        },
+        ModelInfo::catalog(
+            provider_id,
+            "gpt-4o",
+            "GPT-4o",
+            (2.50, 10.0),
+            128_000,
+            Some(16_384),
+            streaming_caps(
+                false,
+                true,
+                true,
+                openai_thinking_levels_for_model("gpt-4o"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "gpt-4o-mini",
+            "GPT-4o Mini",
+            (0.15, 0.60),
+            128_000,
+            Some(16_384),
+            streaming_caps(
+                false,
+                true,
+                true,
+                openai_thinking_levels_for_model("gpt-4o-mini"),
+            ),
+        ),
     ]
 }
 
