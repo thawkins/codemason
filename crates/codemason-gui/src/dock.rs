@@ -703,8 +703,10 @@ const REMOVED_PANES: [&str; 3] = ["ActiveAgents", "Teams", "Profile"];
 
 /// `value`, a stored layout file, without the [`REMOVED_PANES`]: they are
 /// taken out of every tab group (its `active` index kept in range) and out
-/// of the hidden places, so a layout saved before they were removed still
-/// loads instead of falling back to the default.
+/// of the hidden places, and a hidden place's optional reference to one (its
+/// `anchor`, or the `before` of a tab placement) becomes `null`, so a layout
+/// saved before they were removed still loads instead of falling back to the
+/// default.
 ///
 /// # Arguments
 ///
@@ -729,7 +731,16 @@ pub fn drop_removed_panes(value: serde_json::Value) -> serde_json::Value {
             let mut map: serde_json::Map<String, Value> = map
                 .into_iter()
                 .filter(|(key, _)| !REMOVED_PANES.contains(&key.as_str()))
-                .map(|(key, item)| (key, drop_removed_panes(item)))
+                .map(|(key, item)| {
+                    // `anchor` and `Tab.before` are `Option<PaneId>`: a
+                    // removed pane there would fail the whole decode.
+                    let item = if matches!(key.as_str(), "anchor" | "before") && removed(&item) {
+                        Value::Null
+                    } else {
+                        drop_removed_panes(item)
+                    };
+                    (key, item)
+                })
                 .collect();
             let len = map.get("panels").and_then(Value::as_array).map(Vec::len);
             if let (Some(len), Some(active)) = (len, map.get_mut("active"))
