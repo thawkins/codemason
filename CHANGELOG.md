@@ -25,6 +25,13 @@
   fields only it read, unused masterfetch constants, and 13
   `#[allow(dead_code)]` attributes that no longer suppressed anything. No
   behaviour change.
+- Removed the activity log's resume/rollback API, which nothing outside the
+  tests used: run replay into a `Projection`, `resume_run`, rollback to a
+  sequence or checkpoint, `branch_from_checkpoint`, and the checkpoint and
+  interruption recorders that fed them. Recording events, `/alog` and the
+  JSON Lines export are unchanged, and existing logs still load. Also
+  removed the unused `html_to_plain_text`, `decode_entities` and
+  `instance_scheme` helpers from `codemason-types`.
 
 ### Fixed
 

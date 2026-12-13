@@ -116,6 +116,24 @@ test and delete the item; if the item is a test seam (`*_for_tests`,
 the list with the scan script (below) before starting; do this one crate per
 PR.
 
+Rescan on 2026-12-14: 330 items, 92 of them test seams (kept), 238
+candidates. Rules applied, in addition to the above: keep accessors that
+mirror a used sibling (e.g. `is_one_shot` beside `is_repeating`) and
+guard-test helpers; ask the owner before deleting a spec'd feature that was
+never wired.
+
+Progress:
+
+- `codemason-types`: done. Removed `html_to_plain_text`/`decode_entities`
+  (served the removed browser module) and `instance_scheme`/`InstanceScheme`.
+  Kept `clear_secret_registry` (seam), `is_rename_spelling` (guard helper),
+  `is_one_shot`, `initial_next_due`.
+- Activity-log resume/rollback API (types + storage): removed on the owner's
+  decision (2026-12-14): `Projection` and its row types, `RollbackResult`,
+  `ResumeResult`, the consistency validator, and `ActivityLog`'s replay,
+  rollback, resume, branch and checkpoint/interruption helpers. The
+  `EventKind` schema and `run_status` are unchanged.
+
 ## Execution order and verification
 
 1. Phase 1 - in a separate pull request.
