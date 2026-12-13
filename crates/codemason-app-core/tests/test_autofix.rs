@@ -600,6 +600,47 @@ async fn test_autofix_on_off_and_status() {
 }
 
 #[tokio::test]
+async fn test_autofix_merge_on_and_off() {
+    // Auto-merge had a menu entry and no command, and the help said merging
+    // needs Auto-merge on without saying how to turn it on.
+    let (mut app, id) = app_with_session().await;
+    app.storage
+        .set_session_request(&github_binding(&id))
+        .expect("bind");
+    let automerge = |app: &App| {
+        app.storage
+            .session_autofix(&id)
+            .expect("read")
+            .expect("bound")
+            .automerge
+    };
+
+    app.execute_slash_command("/autofix merge on").await;
+    assert!(
+        last_message(&app).contains("Auto-merge on for PR #12"),
+        "{}",
+        last_message(&app)
+    );
+    assert!(automerge(&app));
+    // `on` twice is still on: the command sets, the menu entry toggles.
+    app.execute_slash_command("/autofix merge on").await;
+    assert!(automerge(&app));
+
+    app.execute_slash_command("/autofix merge off").await;
+    assert!(last_message(&app).contains("Auto-merge off for PR #12"));
+    assert!(!automerge(&app));
+
+    app.execute_slash_command("/autofix merge sideways").await;
+    assert!(
+        last_message(&app).contains("[err]") && last_message(&app).contains("merge on"),
+        "{}",
+        last_message(&app)
+    );
+    app.execute_slash_command("/autofix help").await;
+    assert!(last_message(&app).contains("/autofix merge on"));
+}
+
+#[tokio::test]
 async fn test_autofix_trigger_queues_for_busy_background_session() {
     let (mut app, a, b) = app_with_two_sessions().await;
     watch(&app, &a);

@@ -59,6 +59,7 @@ pub(crate) const AUTOFIX_HELP: &str = "## /autofix - Pull/merge request binding\
 | `/autofix bind <number or URL>` | Bind that PR/MR (`12`, `#12`, `!12` or its web URL) |\n\
 | `/autofix unbind` | Remove the binding |\n\
 | `/autofix on` / `/autofix off` | Turn Auto-fix on or off: wake this session when CI fails, the PR/MR conflicts, or a reviewer comments |\n\
+| `/autofix merge on` / `/autofix merge off` | Turn Auto-merge on or off: merge the PR/MR once checks are green, it has no conflicts and every review thread is resolved (turning it on also turns Auto-fix on) |\n\
 | `/autofix help` | Show this help |\n\n\
 A PR or MR the agent opens with `github_create_pr` / `gitlab_create_mr`, or with \
 `gh pr create` / `glab mr create` in a shell, is bound automatically. \
@@ -656,6 +657,14 @@ impl App {
                 self.autofix_session_id()
                     .and_then(|id| self.set_session_autofix(&id, sub == "on"))
             }),
+            "merge" => match rest {
+                "on" | "off" => self
+                    .autofix_session_id()
+                    .and_then(|id| self.set_session_automerge(&id, rest == "on")),
+                _ => Err(format!(
+                    "`/autofix merge` takes `on` or `off` (got `{rest}`): /autofix merge on"
+                )),
+            },
             // Its own argument is not part of the command: `/autofix help me`
             // asks for help with `me`, and gets the help text.
             "help" => Ok(AUTOFIX_HELP.to_string()),
@@ -1214,6 +1223,17 @@ impl App {
         Ok(format!("Auto-fix on for {}.{note}", label_of(&request)))
     }
 
+    /// Turns Auto-fix back on for the request session `id` is bound to (the
+    /// Auto-fix panel card's *Resume Auto-fix*), as `/autofix on` does, and
+    /// puts the outcome on the status line.
+    pub fn resume_autofix(&mut self, id: &str) {
+        self.status = match self.set_session_autofix(id, true) {
+            Ok(message) => message,
+            Err(message) => format!("autofix: {message}"),
+        };
+        self.sidebar.dirty = true;
+    }
+
     /// Flips Auto-fix for the request session `id` is bound to (menu
     /// `Auto-fix: on/off`). A paused binding is turned back on, as
     /// `/autofix on` does: it is waiting on the user, and the menu row offers
@@ -1250,6 +1270,17 @@ impl App {
             .session_autofix(&request.session_id)
             .map_err(|e| e.to_string())?
             .is_some_and(|state| state.automerge);
+        self.set_session_automerge(id, on)
+    }
+
+    /// Turns Auto-merge on or off for the request session `id` is bound to
+    /// (`/autofix merge on|off`); see [`App::toggle_session_automerge`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the session is not bound or a write fails.
+    pub(crate) fn set_session_automerge(&mut self, id: &str, on: bool) -> Result<String, String> {
+        let request = self.session_request_of(id)?.ok_or(NOT_BOUND)?;
         let storage = Arc::clone(&self.storage);
         self.write_bound_setting(&request, |sid| storage.set_session_automerge(sid, on))?;
         self.autofix_panel_read_at = None;
