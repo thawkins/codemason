@@ -18,6 +18,13 @@
 - Config: a `telemetry` block, `experimental.open_telemetry` and
   `agent_perf.profiling` are no longer read; an older config that still has
   them loads unchanged.
+- Removed dead code found by the scan in `docs/plans/DEADCODE.md`: 26 `pub`
+  items with no caller in the workspace (and the then-empty
+  `codemason-app-core::input_prompt` module), the superseded
+  `refusal_outcome` module, `finalize_assistant_message` and the agent-loop
+  fields only it read, unused masterfetch constants, and 17
+  `#[allow(dead_code)]` attributes that no longer suppressed anything. No
+  behaviour change.
 
 ### Fixed
 
