@@ -36,6 +36,10 @@
   `enabled_acp_agents`, `resolve_acp_agent`, the `stores_mut` accessors,
   `invalidate_compiled_caches` and `global_instructions_dir`. ACP routing is
   unchanged: it never used them.
+- Removed unused `codemason-storage` helpers: the activity-log queries
+  `next_seq`, `find_tool_call_pair` and `find_by_id`, and the background-task
+  writers `append_background_task_output`, `set_background_task_output` and
+  `delete_background_task`.
 
 ### Fixed
 

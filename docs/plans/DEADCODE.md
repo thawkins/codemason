@@ -147,6 +147,24 @@ Progress:
     defaults the switch to on (`automation.rs`). Harmless today (no block
     means no automations), but spec and code disagree; decide which is right
     before deleting the function.
+- `codemason-storage`: done. Removed `ActivityLog::next_seq`,
+  `find_tool_call_pair` and `find_by_id` (query helpers nothing reads; tests
+  use `read_run`/`last_seq`), and the background-task writers
+  `append_background_task_output`, `set_background_task_output` and
+  `delete_background_task` (superseded by
+  `set_background_task_output_and_status` and `cleanup_background_tasks`).
+  Kept: `has_reader` (PERF-069 observation), `get_event`, `count_memories`
+  and `list_all_memories` (cross-project read-backs the agent tests rely on),
+  `get_project_by_worktree` and `set_session_checkout` (mirror used
+  siblings). Owner decisions open, each a spec'd feature never wired:
+  - `set_autofix_paused`: the sidebar shows a paused badge from
+    `autofix_paused`, but nothing can set it (FR-19).
+  - `ActivityLog::record_permission_decision`: permission decisions are
+    never written to the activity log.
+  - `ActivityLog::expire_runs_older_than` and `run_last_activity`: activity
+    runs are never expired (FR-016 retention).
+  - `delete_initiative`: initiatives can be created and updated but never
+    deleted.
 
 ## Execution order and verification
 
