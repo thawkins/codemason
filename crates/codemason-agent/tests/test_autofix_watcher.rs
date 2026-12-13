@@ -569,6 +569,133 @@ async fn test_autofix_watcher_does_not_wait_for_ci_to_settle_for_ever() {
     assert_eq!(fired[0].0, "ci");
 }
 
+/// Answers the pull request with `mergeable_state` (and `mergeable: true`, as
+/// GitHub does for every state but `dirty`), ahead of [`GithubPoll`]'s answer.
+async fn mount_pull_state(server: &MockServer, state: &str, updated_at: &str) {
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "number": 7, "state": "open", "title": "Fix", "merged_at": null,
+            "draft": false,
+            "html_url": "https://github.com/acme/app/pull/7",
+            "head": { "ref": "fix", "sha": SHA_A, "repo": { "full_name": "acme/app" } },
+            "base": { "ref": "main", "repo": { "full_name": "acme/app" } },
+            "mergeable": true, "mergeable_state": state, "updated_at": updated_at
+        })))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+/// The watcher's last-tick problems.
+fn problems(storage: &Storage) -> Vec<String> {
+    watcher_heartbeat(storage).expect("heartbeat").problems
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_explains_a_pull_request_github_will_not_merge() {
+    // A request GitHub reports as behind or blocked, with nothing for the agent
+    // to fix, used to sit unmerged with no word of why.
+    for (state, expected) in [
+        ("behind", "behind its base"),
+        ("blocked", "blocks the merge"),
+        ("unstable", "not passing"),
+    ] {
+        let server = MockServer::start().await;
+        let storage = storage_with_binding("github", "acme/app");
+        let watcher = github_watcher(&storage, &server);
+        GithubPoll::default().mount(&server).await;
+        mount_pull_state(&server, state, "2020-01-01T00:00:00Z").await;
+        let _ = watcher.tick().await;
+        let problems = problems(&storage);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("cannot report ready") && p.contains(expected)),
+            "{state}: {problems:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_treats_has_hooks_as_mergeable() {
+    // GitHub Enterprise reports `has_hooks` for a request that is mergeable
+    // and has pre-receive hooks; it is not a blocked request.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher_with(&storage, &server, &notice_only());
+    GithubPoll {
+        checks: &[(21, "completed", "success")],
+        ..GithubPoll::default()
+    }
+    .mount(&server)
+    .await;
+    mount_pull_state(&server, "has_hooks", "2020-01-01T00:00:00Z").await;
+    let fired = triggers(&watcher.tick().await);
+    assert!(
+        fired.iter().any(|(kind, _, _)| kind == "ready"),
+        "{fired:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_explains_a_check_pending_for_over_an_hour() {
+    // A check that stays queued (a runner that is offline) holds readiness for
+    // good; past an hour since the last push the watcher says so.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll {
+        checks: &[(21, "queued", "")],
+        ..GithubPoll::default()
+    }
+    .mount(&server)
+    .await;
+    let _ = watcher.tick().await;
+    let problems = problems(&storage);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("cannot report ready") && p.contains("pending")),
+        "{problems:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_explains_a_merge_request_gitlab_will_not_merge() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    gitlab_mr(
+        &server,
+        SHA_A,
+        json!({ "id": 90, "status": "success", "sha": SHA_A }),
+        json!([]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{project}/merge_requests/7")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "need_rebase", "draft": false,
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _ = watcher.tick().await;
+    let problems = problems(&storage);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("cannot report ready") && p.contains("rebase")),
+        "{problems:?}"
+    );
+}
+
 #[tokio::test]
 async fn test_autofix_watcher_tick_resumes_from_the_first_deferred_binding() {
     // A tick that runs out of budget defers the tail of the watch list. The

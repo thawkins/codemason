@@ -1126,6 +1126,71 @@ fn github_pull_quiet(pull: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
         .is_some_and(|at| now.signed_duration_since(at) > NO_CI_GRACE)
 }
 
+/// How long a check may stay pending after the last push before the watcher
+/// says it looks stuck (a queued run whose runner is offline never finishes,
+/// and holds readiness for good).
+const CI_STUCK: chrono::Duration = chrono::Duration::hours(1);
+
+/// Whether `pull`'s last update - which a push bounds - is older than
+/// [`CI_STUCK`]. A missing or unreadable time is not.
+fn github_pull_idle_past_stuck(pull: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    forge_time(&pull["updated_at"]).is_some_and(|at| now.signed_duration_since(at) > CI_STUCK)
+}
+
+/// Why GitHub will not merge `pull` although this poll found nothing for the
+/// agent to fix, from its `draft` flag and `mergeable_state`; `None` for a
+/// state that is mergeable, a conflict (woken for separately) or not yet
+/// computed.
+fn github_blocked_reason(pull: &Value) -> Option<&'static str> {
+    if pull["draft"] == Value::Bool(true) {
+        return Some("it is a draft");
+    }
+    match pull["mergeable_state"].as_str() {
+        Some("behind") => Some(
+            "the branch is behind its base, which must be up to date to merge: \
+             merge the base branch in",
+        ),
+        Some("blocked") => Some(
+            "GitHub blocks the merge: a required review, required check or \
+             branch rule is not met",
+        ),
+        Some("unstable") => Some("GitHub reports a check that is not passing"),
+        _ => None,
+    }
+}
+
+/// Why GitLab will not merge `mr` although this poll found nothing for the
+/// agent to fix, from its `detailed_merge_status`; `None` for a status that is
+/// mergeable, transient (still being checked, CI still running), or covered
+/// by another trigger (a conflict, an unresolved discussion).
+fn gitlab_blocked_reason(mr: &Value) -> Option<String> {
+    if mr["draft"] == Value::Bool(true) || mr["work_in_progress"] == Value::Bool(true) {
+        return Some("it is a draft".to_string());
+    }
+    let status = mr["detailed_merge_status"].as_str()?;
+    let reason = match status {
+        "mergeable"
+        | "checking"
+        | "unchecked"
+        | "preparing"
+        | "approvals_syncing"
+        | "ci_still_running"
+        | "ci_must_pass"
+        | "conflict"
+        | "discussions_not_resolved" => {
+            return None;
+        }
+        "need_rebase" => "the branch must be rebased onto its target",
+        "not_approved" => "it needs approval",
+        "requested_changes" => "a reviewer requested changes",
+        "draft_status" => "it is a draft",
+        "blocked_status" => "it is blocked by another merge request",
+        "external_status_checks" => "an external status check has not passed",
+        other => return Some(format!("GitLab reports `{other}`")),
+    };
+    Some(reason.to_string())
+}
+
 async fn github_snapshot(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     remote: &ProjectRemote,
@@ -1173,8 +1238,13 @@ async fn github_snapshot(
     // unstable is not ready even with nothing in the item lists: GitHub's
     // `mergeable_state` is the authoritative answer and `mergeable` is null
     // while it is still being computed.
+    // `has_hooks` is GitHub Enterprise's `clean` for a repository with
+    // pre-receive hooks: mergeable, per GitHub's documentation.
     let forge_mergeable = pull["mergeable"] == Value::Bool(true)
-        && pull["mergeable_state"] == "clean"
+        && matches!(
+            pull["mergeable_state"].as_str(),
+            Some("clean" | "has_hooks")
+        )
         && pull["draft"] != Value::Bool(true);
     // The conflict trigger reads the same predicate the sidebar's red badge
     // does, so a request that cannot land is both drawn red and woken for.
@@ -1292,6 +1362,21 @@ async fn github_snapshot(
         } else {
             "an open review thread is unresolved".to_string()
         });
+    }
+    // The forge's own refusal, when there is nothing else outstanding for the
+    // agent: behind a base that must be up to date, blocked by a rule, a
+    // draft. Without this the request sat unmerged with no word of why.
+    let nothing_to_fix =
+        !conflicted && !ci_failed && review_outstanding == 0 && changes_requested == 0;
+    if !ready && snap.not_ready_reason.is_none() && nothing_to_fix {
+        if !forge_mergeable && ci_in_flight == 0 {
+            snap.not_ready_reason = github_blocked_reason(&pull).map(str::to_string);
+        } else if ci_in_flight > 0 && github_pull_idle_past_stuck(&pull, chrono::Utc::now()) {
+            snap.not_ready_reason = Some(format!(
+                "{ci_in_flight} check(s) still pending over an hour after the last push \
+                 (is a CI runner offline?)"
+            ));
+        }
     }
     Ok(snap)
 }
@@ -1729,6 +1814,15 @@ async fn gitlab_snapshot(
         } else {
             "the head pipeline is for a different commit".to_string()
         });
+    }
+    // GitLab's own refusal, with nothing for the agent to fix.
+    if !ready
+        && snap.not_ready_reason.is_none()
+        && !forge_mergeable
+        && !conflicted
+        && unresolved_resolvable == 0
+    {
+        snap.not_ready_reason = gitlab_blocked_reason(&mr);
     }
     Ok(snap)
 }
