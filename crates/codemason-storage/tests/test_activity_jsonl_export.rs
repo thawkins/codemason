@@ -201,21 +201,6 @@ fn export_jsonl_to_file_is_valid_jsonl() {
 }
 
 #[test]
-fn export_includes_checkpoint_events() {
-    // NFR-004: checkpoint events are included in the export.
-    let log = ActivityLog::open_in_memory().expect("open");
-    let run = RunId::from("run-1");
-    log.record_checkpoint(&run, "cp1").expect("cp");
-    let jsonl = log.export_jsonl(&run).expect("export");
-    let events: Vec<ActivityEvent> = jsonl
-        .lines()
-        .map(|l| serde_json::from_str(l).expect("parse"))
-        .collect();
-    assert_eq!(events.len(), 1);
-    assert!(matches!(events[0].kind, EventKind::Checkpoint { .. }));
-}
-
-#[test]
 fn export_includes_mutation_rejected_audit_events() {
     // NFR-004: MutationRejected audit events (FR-010) are included.
     let log = ActivityLog::open_in_memory().expect("open");

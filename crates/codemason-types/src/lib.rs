@@ -63,10 +63,8 @@ pub mod url_validation;
 
 // Re-export commonly used types
 pub use activity::{
-    ACTIVITY_EVENT_SCHEMA_VERSION, ActivityEvent, BoundaryTarget, ConsistencyError, EventKind,
-    Principal, ProjectedCheckpoint, ProjectedMessage, ProjectedPermission, ProjectedToolCall,
-    ProjectedToolResult, Projection, ResumeResult, RollbackResult, RunStatus, TerminationReason,
-    validate_event_log_consistency,
+    ACTIVITY_EVENT_SCHEMA_VERSION, ActivityEvent, BoundaryTarget, EventKind, Principal, RunStatus,
+    TerminationReason,
 };
 pub use automation::{AutomationRun, AutomationTrigger, RunOutcome};
 pub use cron::{

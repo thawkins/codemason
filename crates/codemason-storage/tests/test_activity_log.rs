@@ -133,26 +133,6 @@ fn read_run_returns_events_in_sequence_order() {
 }
 
 #[test]
-fn read_run_upto_replays_only_up_to_target() {
-    // FR-012 (preview): replay up to a chosen seq returns only those events.
-    let log = ActivityLog::open_in_memory().unwrap();
-    let run = RunId::from("run-1");
-    for i in 0..5 {
-        log.append_new(
-            &run,
-            EventKind::Lifecycle {
-                event: format!("e{i}"),
-            },
-        )
-        .unwrap();
-    }
-    let upto = log.read_run_upto(&run, 2).unwrap();
-    assert_eq!(upto.len(), 3);
-    assert_eq!(upto[0].seq, 0);
-    assert_eq!(upto[2].seq, 2);
-}
-
-#[test]
 fn events_round_trip_with_full_payload() {
     // Events must survive a write/read cycle with all fields intact.
     let log = ActivityLog::open_in_memory().unwrap();
