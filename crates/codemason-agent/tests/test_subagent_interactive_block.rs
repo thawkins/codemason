@@ -274,14 +274,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -317,7 +315,6 @@ fn tool_result_texts(reply: &codemason_agent::message::Message) -> Vec<String> {
 /// not attached to the session.
 #[tokio::test]
 async fn test_ask_user_denied_in_subagent_run() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) = make_processor(
         event_bus,
@@ -363,7 +360,6 @@ async fn test_ask_user_denied_in_subagent_run() -> Result<()> {
 /// way the TUI would.
 #[tokio::test]
 async fn test_ask_user_still_works_in_primary_run() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, _captured) = make_processor(
         event_bus,
@@ -449,7 +445,6 @@ async fn test_ask_user_still_works_in_primary_run() -> Result<()> {
 /// Interactive tools are not offered on the wire to a subagent run.
 #[tokio::test]
 async fn test_interactive_tools_absent_from_subagent_tool_surface() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) =
         make_processor(event_bus, vec![ScriptedReply::TextOnly("ack")])?;

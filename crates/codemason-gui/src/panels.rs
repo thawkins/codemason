@@ -7,7 +7,6 @@
 //! - [`sessions`] is the sessions sidebar ([`crate::dock::PaneId::Sessions`]).
 //! - [`log`] is the log panel ([`crate::dock::PaneId::Log`]).
 //! - [`status_bar`] is the status bar along the bottom of the window.
-//! - [`profile`] is the agent-loop profiler table ([`crate::dock::PaneId::Profile`]).
 //! - [`tasks`] is the session's task list ([`crate::dock::PaneId::Tasks`]).
 //! - [`memory`] is the project's memories ([`crate::dock::PaneId::Memory`]).
 //! - [`context`] is the context-window breakdown ([`crate::dock::PaneId::Context`]).
@@ -36,7 +35,6 @@ pub mod memory;
 pub mod mermaid;
 pub mod messages;
 pub mod plan_widget;
-pub mod profile;
 pub mod prompt;
 pub mod question_widget;
 pub mod queue;

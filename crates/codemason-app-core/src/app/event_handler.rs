@@ -11,7 +11,6 @@ use codemason_agent::{
     permission::PermissionRequest,
     provider::ModelInfo,
 };
-use codemason_telemetry::counters as telemetry_counters;
 
 // State types from app/state.rs
 use crate::app::state::{
@@ -898,7 +897,6 @@ impl App {
         // start_goal_loop), not per LLM request - each tool-call
         // round-trip within a turn also fires RequestStarted.
         self.session.stream_out_bytes += outbound_bytes;
-        telemetry_counters::increment_llm_requests(1);
     }
 
     /// Handle [`Event::AgentSwitchRequested`]: log it and queue the plan task.
@@ -1082,8 +1080,6 @@ impl App {
             LogLevel::Info,
             format!("session created: {}", short_id(session_id)),
         );
-        telemetry_counters::increment_sessions_total(1);
-        telemetry_counters::add_sessions_active(1);
     }
 
     /// Handle [`Event::CompressionFinished`] for the focused session.
@@ -1096,7 +1092,6 @@ impl App {
     ) {
         self.session.compress_in_progress = false;
         self.session.last_input_tokens = compressed_tokens as u64;
-        telemetry_counters::increment_context_compressions(1);
         if did_compress {
             let saved = original_tokens.saturating_sub(compressed_tokens);
             self.status = format!(
@@ -1162,7 +1157,6 @@ impl App {
         let is_primary = self.is_current_session(session_id);
         if is_primary {
             self.session.stream_in_bytes += (call_id.len() + tool.len()) as u64;
-            telemetry_counters::increment_tool_invocations(1);
         }
         let (step, current_substep) = self.next_tool_step(session_id, call_id);
         if is_primary {
@@ -1198,7 +1192,6 @@ impl App {
     ) {
         let is_primary = self.is_current_session(session_id);
         if is_primary {
-            telemetry_counters::set_tool_duration_last(duration_ms as f64);
             self.update_tool_call_status(call_id, error.is_none(), error.as_deref(), duration_ms);
             self.set_status_working("processing");
         }
@@ -1303,7 +1296,6 @@ impl App {
         }
         self.session.agent_halted = false;
         self.set_status_working("processing");
-        telemetry_counters::increment_messages_user(1);
         self.push_log_no_agent(
             LogLevel::Info,
             format!("response started ({})", short_id(message_id)),
@@ -1321,7 +1313,6 @@ impl App {
             self.session.force_new_message = true;
             return;
         }
-        telemetry_counters::add_sessions_active(-1);
         self.session.is_processing = false;
         self.session.cancel_flag = None;
         if *reason == FinishReason::Cancelled {
@@ -1908,8 +1899,6 @@ impl App {
         }
         self.session.token_usage.0 += input_tokens;
         self.session.token_usage.1 += output_tokens;
-        telemetry_counters::increment_tokens_input(input_tokens);
-        telemetry_counters::increment_tokens_output(output_tokens);
         self.push_log_no_agent(
             LogLevel::Info,
             format!(
@@ -2021,7 +2010,6 @@ impl App {
         total_cost_usd: f64,
         duration_ms: u64,
     ) {
-        telemetry_counters::set_cost_session_last(total_cost_usd);
         let duration_secs = (duration_ms as f64) / 1000.0;
         // Compact one-line banner shown transiently (dismissed on keypress).
         let banner = format!(
@@ -2100,7 +2088,6 @@ impl App {
         input_tokens: u64,
         output_tokens: u64,
     ) {
-        telemetry_counters::set_llm_duration_last(elapsed_ms as f64);
         if let Some(model_ref) = self.active_model_ref_string() {
             self.session.llm_request_stats.push(LlmRequestStat {
                 model_ref,
@@ -2247,8 +2234,6 @@ impl App {
             detached,
         );
         if appended {
-            telemetry_counters::increment_subagent_spawns(1);
-            telemetry_counters::add_agents_active(1);
             // FR-020: the log line names the same three contracts the
             // painted type column derives from the registry entry.
             let (icon, kind) = if detached {
@@ -2296,10 +2281,6 @@ impl App {
         let report_status = recorded.unwrap_or_else(|| {
             codemason_agent::task::ReportStatus::from_finish_reason_label(finish_reason)
         });
-        if recorded.is_some() {
-            telemetry_counters::add_agents_active(-1);
-        }
-        telemetry_counters::increment_agents_completed(1);
         let (icon, verb) = if success {
             ("[ok]", "completed")
         } else {
@@ -2336,7 +2317,6 @@ impl App {
         // tracked; a cancel for an untracked task is log-only.
         match self.note_subagent_cancelled(task_id) {
             Some(child_session_id) => {
-                telemetry_counters::add_agents_active(-1);
                 self.push_log_for(
                     LogLevel::Info,
                     format!("[cancel] Task cancelled ({})", short_id(task_id)),
@@ -2355,9 +2335,7 @@ impl App {
 
     /// Handle [`Event::SubagentKilled`] for the focused session.
     fn on_subagent_killed(&mut self, task_id: &str, child_session_id: &str, force: bool) {
-        if self.note_subagent_killed(task_id, force) {
-            telemetry_counters::add_agents_active(-1);
-        }
+        self.note_subagent_killed(task_id, force);
         let label = if force { "Force-killed" } else { "Terminating" };
         self.push_log_for(
             LogLevel::Info,
@@ -2436,7 +2414,6 @@ impl App {
 
     /// Handle [`Event::TeammateSpawned`] for the focused session.
     fn on_teammate_spawned(&mut self, team_name: &str, teammate_name: &str, agent_id: &str) {
-        telemetry_counters::set_team_members(self.session.team_members.len() as i64 + 1);
         // The session's member list mirrors one team (the active one); a
         // spawn in another team is read from that team's store when painted.
         let for_active = self.is_active_or_unset_team(team_name);
@@ -3677,67 +3654,6 @@ impl App {
     /// Report whether `session_id` is the session this app is currently driving.
     pub fn is_current_session(&self, session_id: &str) -> bool {
         self.session.session_id.as_deref() == Some(session_id)
-    }
-
-    /// Surface OTLP metric-export failures as "Agent Notice" bubbles and act on
-    /// the auto-disable threshold.
-    ///
-    /// The periodic OTLP reader runs on the tokio runtime, so an unreachable
-    /// collector or a non-2xx response never becomes an [`Event`]: the SDK
-    /// only logs it. The exporter wrapper in `codemason_telemetry::export_health`
-    /// records every outcome in a process-wide monitor instead, and this poll
-    /// (driven from the TUI event loop) drains it:
-    ///
-    /// - each failed export appends one "Agent Notice" bubble naming the
-    ///   consecutive-failure count, the reason, and the endpoint, and a
-    ///   matching `Warn` log line;
-    /// - the fifth consecutive failure turns telemetry off through the same
-    ///   path as `/telemetry off` (persist `enabled: false` and reconfigure the
-    ///   live subsystem), so a dead collector stops costing a request per
-    ///   export interval.
-    ///
-    /// This is a no-op when no notice is pending, which is the steady state
-    /// for every healthy (or disabled) session.
-    pub fn poll_telemetry_export_health(&mut self) {
-        let health = codemason_telemetry::export_health::export_health();
-        if health.pending_notice_count() == 0 {
-            return;
-        }
-        let notices = health.take_notices();
-        if notices.is_empty() {
-            return;
-        }
-        let mut auto_disabled = false;
-        for notice in &notices {
-            self.push_log_no_agent(LogLevel::Warn, format!("telemetry: {}", notice.detail));
-            // Same presentation contract as `Event::AgentNotice`: one notice
-            // per bubble, with a forced break on both sides so a streamed
-            // message can never merge into the notice.
-            self.session.force_new_message = true;
-            self.append_assistant_text(&format!("{}\n{}", "Agent Notice", notice.render()));
-            self.session.force_new_message = true;
-            auto_disabled |= notice.auto_disabled;
-        }
-        if auto_disabled {
-            // The exporter already tripped the latched flag; persist the
-            // disable through the normal `/telemetry off` path so the change
-            // survives a restart, and reset the monitor so a later
-            // `/telemetry on` starts with a clean failure streak.
-            if let Err(e) = self.set_telemetry_enabled(false) {
-                self.push_log_no_agent(LogLevel::Error, format!("telemetry: auto-disable: {e}"));
-            }
-            health.clear();
-            self.status = "telemetry: disabled after repeated export failures".to_string();
-            self.arm_status_expiry();
-        } else {
-            self.status = format!(
-                "telemetry: export failing ({} consecutive)",
-                notices
-                    .last()
-                    .map_or(0, |notice| notice.consecutive_failures)
-            );
-            self.arm_status_expiry();
-        }
     }
 
     /// Returns `true` when the session belongs to a tracked sub-agent task or

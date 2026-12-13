@@ -250,14 +250,12 @@ fn make_processor(event_bus: Arc<EventBus>, replies: Vec<ScriptedReply>) -> Resu
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -317,7 +315,6 @@ fn collect_events(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> SeenEvent
 /// `echo` is on the safe-command whitelist so it runs without a prompt.
 #[tokio::test]
 async fn test_bash_tool_step_then_text() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -364,7 +361,6 @@ async fn test_bash_tool_step_then_text() -> Result<()> {
 /// across the same turn.
 #[tokio::test]
 async fn test_multiple_sequential_tool_calls_in_one_turn() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -413,7 +409,6 @@ async fn test_multiple_sequential_tool_calls_in_one_turn() -> Result<()> {
 /// (they resolve to `file:read`, auto-granted for paths under the cwd).
 #[tokio::test]
 async fn test_read_only_tools_grep_list_glob() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -470,7 +465,6 @@ async fn test_read_only_tools_grep_list_glob() -> Result<()> {
 /// `AgentError` through the `StreamEvent::Error` arm of `call_llm_step`.
 #[tokio::test]
 async fn test_mid_stream_error_event_fails_turn() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -521,7 +515,6 @@ async fn test_mid_stream_error_event_fails_turn() -> Result<()> {
 /// error observation and the loop continues with the next scripted reply.
 #[tokio::test]
 async fn test_unknown_tool_name_yields_error_observation() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -574,7 +567,6 @@ async fn test_unknown_tool_name_yields_error_observation() -> Result<()> {
 /// branch runs, then drive a normal text turn. The turn must still succeed.
 #[tokio::test]
 async fn test_long_history_triggers_compaction_branch() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) = make_processor(
         event_bus.clone(),
@@ -737,7 +729,6 @@ async fn test_cache_accessors_and_end_reason() -> Result<()> {
 /// reason for the session - a plain text turn records `Stop`.
 #[tokio::test]
 async fn test_completed_turn_records_end_reason() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) =
         make_processor(event_bus, vec![ScriptedReply::TextOnly("done")])?;
@@ -770,7 +761,6 @@ async fn test_completed_turn_records_end_reason() -> Result<()> {
 /// that the next compaction check and the TUI context gauge rely on.
 #[tokio::test]
 async fn test_output_only_usage_event_keeps_reported_input_tokens() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(256));
     let (processor, working_dir, _captured, _dir) = make_processor(
         event_bus,
@@ -840,7 +830,6 @@ fn tool_call_with_usage(id: &str, input_tokens: u64) -> ScriptedReply {
 
 /// Run one turn against `replies` and count the `"auto"` compactions started.
 async fn count_auto_compactions(replies: Vec<ScriptedReply>) -> Result<usize> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) = make_processor(event_bus.clone(), replies)?;

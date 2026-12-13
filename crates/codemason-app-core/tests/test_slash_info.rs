@@ -193,32 +193,8 @@ async fn cost_without_samples_is_unavailable() {
 }
 
 // ---------------------------------------------------------------------------
-// profile / perf / startup / actionloop / history
+// startup / history
 // ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn profile_on_and_off_toggle_panel() {
-    let mut app = app();
-    let before = app.status.clone();
-    app.execute_slash_command("/profile on").await;
-    assert!(app.show_profile, "profile panel should be on");
-    // A panel toggle leaves the status line alone (FR-014).
-    assert_eq!(app.status, before);
-
-    app.execute_slash_command("/profile off").await;
-    assert!(!app.show_profile, "profile panel should be off");
-    assert_eq!(app.status, before);
-}
-
-#[tokio::test]
-async fn perf_help_and_usage() {
-    let mut app = app();
-    app.execute_slash_command("/perf help").await;
-    assert_eq!(app.status, "perf: help");
-
-    app.execute_slash_command("/perf nonsense").await;
-    assert_eq!(app.status, "perf usage");
-}
 
 #[tokio::test]
 async fn startup_reports_timings_when_present() {
@@ -227,16 +203,6 @@ async fn startup_reports_timings_when_present() {
     app.execute_slash_command("/startup").await;
     assert_eq!(app.status, "startup: unavailable");
     assert!(last_message(&app).contains("No startup timings"));
-}
-
-#[tokio::test]
-async fn actionloop_help_and_no_samples() {
-    let mut app = app();
-    app.execute_slash_command("/actionloop help").await;
-    assert_eq!(app.status, "actionloop: help");
-
-    app.execute_slash_command("/actionloop").await;
-    assert_eq!(app.status, "actionloop: no samples");
 }
 
 #[tokio::test]
@@ -251,7 +217,7 @@ async fn history_help_and_picker() {
 }
 
 // ---------------------------------------------------------------------------
-// mouse / telemetry / websearch
+// mouse / websearch
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -269,19 +235,6 @@ async fn mouse_help_on_off_and_status() {
 
     app.execute_slash_command("/mouse").await;
     assert!(app.status.starts_with("mouse: "));
-}
-
-#[tokio::test]
-async fn telemetry_help_usage_and_counters() {
-    let mut app = app();
-    app.execute_slash_command("/telemetry help").await;
-    assert_eq!(app.status, "telemetry: help");
-
-    app.execute_slash_command("/telemetry counters").await;
-    assert_eq!(app.status, "telemetry: counters");
-
-    app.execute_slash_command("/telemetry frobnicate").await;
-    assert_eq!(app.status, "telemetry: usage");
 }
 
 #[tokio::test]

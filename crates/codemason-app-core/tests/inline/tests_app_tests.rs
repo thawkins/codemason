@@ -6,7 +6,7 @@ use crate::app::helpers::try_extract_research_code_block;
 use crate::app::{App, ModelPickerEntry};
 use codemason_agent::{
     agent, event::EventBus, permission::PermissionChecker, provider, session::SessionManager,
-    session::processor::SessionProcessor, storage::Storage, telemetry::TelemetrySubsystem, tool,
+    session::processor::SessionProcessor, storage::Storage, tool,
 };
 use codemason_types::{ThinkingConfig, ThinkingLevel};
 use std::sync::Arc;
@@ -58,13 +58,11 @@ pub(crate) fn test_app() -> App {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(TelemetrySubsystem::disabled()),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),

@@ -108,19 +108,6 @@ fn gitlab_setup(active: u8) -> ProviderSetupStep {
     }
 }
 
-fn telemetry_setup(active: u8) -> ProviderSetupStep {
-    ProviderSetupStep::TelemetrySetup {
-        endpoint_field: InputField::new(),
-        protocol: codemason_config::OtelProtocol::Http,
-        interval_field: InputField::new(),
-        timeout_field: InputField::new(),
-        port_field: InputField::new(),
-        logs_field: InputField::new(),
-        active_field: active,
-        error: None,
-    }
-}
-
 // ===========================================================================
 // handle_key: router-save / forcecleanup / rollback confirmation modals
 // ===========================================================================
@@ -929,103 +916,6 @@ async fn gitlab_validating_esc_returns_to_form() {
 // Provider setup: TelemetrySetup
 // ===========================================================================
 
-#[tokio::test]
-async fn telemetry_setup_tab_cycles_fields_and_protocol_toggle() {
-    let mut app = support::make_app();
-    app.provider_setup = Some(telemetry_setup(0));
-    // Tab advances through the six fields.
-    for _ in 0..6 {
-        assert!(handle_key(&mut app, key(KeyCode::Tab)).await.is_none());
-    }
-    // BackTab from field 0 wraps to the last field (5).
-    app.provider_setup = Some(telemetry_setup(0));
-    assert!(handle_key(&mut app, key(KeyCode::BackTab)).await.is_none());
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { active_field, .. } => assert_eq!(*active_field, 5),
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
-    // On the protocol field, Up toggles the protocol.
-    app.provider_setup = Some(telemetry_setup(1));
-    assert!(handle_key(&mut app, key(KeyCode::Up)).await.is_none());
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { protocol, .. } => {
-            assert_eq!(*protocol, codemason_config::OtelProtocol::Grpc);
-        }
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn telemetry_setup_text_field_editing() {
-    let mut app = support::make_app();
-    app.provider_setup = Some(telemetry_setup(0));
-    assert!(
-        handle_key(&mut app, key(KeyCode::Char('h')))
-            .await
-            .is_none()
-    );
-    assert!(
-        handle_key(&mut app, key(KeyCode::Char('i')))
-            .await
-            .is_none()
-    );
-    assert!(handle_key(&mut app, key(KeyCode::Left)).await.is_none());
-    assert!(handle_key(&mut app, key(KeyCode::Right)).await.is_none());
-    assert!(handle_key(&mut app, key(KeyCode::Home)).await.is_none());
-    assert!(handle_key(&mut app, key(KeyCode::End)).await.is_none());
-    assert!(
-        handle_key(&mut app, key(KeyCode::Backspace))
-            .await
-            .is_none()
-    );
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { endpoint_field, .. } => {
-            assert_eq!(endpoint_field.text(), "h");
-        }
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn telemetry_setup_non_text_field_char_is_ignored() {
-    let mut app = support::make_app();
-    // Field 1 is the protocol (non-text): typing a char must not panic.
-    app.provider_setup = Some(telemetry_setup(1));
-    assert!(
-        handle_key(&mut app, key(KeyCode::Char('x')))
-            .await
-            .is_none()
-    );
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { endpoint_field, .. } => {
-            assert_eq!(endpoint_field.text(), "");
-        }
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn telemetry_setup_bad_port_sets_error() {
-    let mut app = support::make_app();
-    app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-        endpoint_field: InputField::with_text("http://localhost:4317"),
-        protocol: codemason_config::OtelProtocol::Http,
-        interval_field: InputField::with_text("30"),
-        timeout_field: InputField::with_text("10"),
-        port_field: InputField::with_text("not-a-port"),
-        logs_field: InputField::new(),
-        active_field: 0,
-        error: None,
-    });
-    assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { error, .. } => {
-            assert!(error.as_deref().unwrap_or("").contains("port"));
-        }
-        other => panic!("expected TelemetrySetup port error, got {other:?}"),
-    }
-}
-
 // ===========================================================================
 // Provider setup: LoadingModels
 // ===========================================================================
@@ -1048,43 +938,4 @@ async fn loading_models_esc_closes_other_keeps() {
     ));
     assert!(handle_key(&mut app, key(KeyCode::Esc)).await.is_none());
     assert!(app.provider_setup.is_none());
-}
-
-/// Toggling the protocol follows a default OTLP port (4318 HTTP / 4317 gRPC)
-/// in the endpoint, and leaves a custom port alone.
-#[tokio::test]
-async fn telemetry_setup_protocol_toggle_swaps_default_port() {
-    let cases = [
-        ("http://localhost:4318", "http://localhost:4317"),
-        ("https://c.example:4318/otel", "https://c.example:4317/otel"),
-        // A custom port must not change.
-        ("http://localhost:9000", "http://localhost:9000"),
-        // Digits in the path are not a port.
-        ("http://h/x:4318", "http://h/x:4318"),
-        // The authority ends at a query or fragment, which are preserved.
-        (
-            "http://localhost:4318?tenant=a",
-            "http://localhost:4317?tenant=a",
-        ),
-        ("http://localhost:4318#f", "http://localhost:4317#f"),
-        (
-            "https://collector.example?route=:4318",
-            "https://collector.example?route=:4318",
-        ),
-    ];
-    for (start, expected) in cases {
-        let mut app = support::make_app();
-        let mut step = telemetry_setup(1);
-        if let ProviderSetupStep::TelemetrySetup { endpoint_field, .. } = &mut step {
-            *endpoint_field = InputField::with_text(start);
-        }
-        app.provider_setup = Some(step);
-        assert!(handle_key(&mut app, key(KeyCode::Up)).await.is_none());
-        match app.provider_setup.as_ref().expect("setup") {
-            ProviderSetupStep::TelemetrySetup { endpoint_field, .. } => {
-                assert_eq!(endpoint_field.text(), expected, "toggling from {start}");
-            }
-            other => panic!("expected TelemetrySetup, got {other:?}"),
-        }
-    }
 }

@@ -351,14 +351,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -539,7 +537,6 @@ async fn run_probe_inner(
     provider_id: &'static str,
     parallel: bool,
 ) -> Result<(Message, Vec<String>, Vec<StepEvent>)> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // A directory of this case's own: the probe step names a path inside it,
     // which the harness turns into the session's working directory, so nothing
     // here reads or writes the repository.
@@ -605,8 +602,6 @@ async fn run_probe_inner(
 /// no demotion is logged.
 #[tokio::test]
 async fn test_a_parallelising_provider_keeps_the_concurrent_arm() -> Result<()> {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let (reply, logs, events) = run_probe(PARALLEL_PROVIDER, true).await?;
 
     assert_eq!(
@@ -643,8 +638,6 @@ async fn test_a_parallelising_provider_keeps_the_concurrent_arm() -> Result<()> 
 /// demotion exactly once.
 #[tokio::test]
 async fn test_a_non_parallelising_provider_is_demoted_once_and_keeps_the_history() -> Result<()> {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // The reference run: the same step with the user's opt-in off.
     let (sequential_reply, sequential_logs, sequential_events) =
         run_probe(SEQUENTIAL_PROVIDER, false).await?;

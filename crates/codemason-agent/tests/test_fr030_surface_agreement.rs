@@ -941,14 +941,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -969,7 +967,6 @@ fn make_agent() -> AgentInfo {
 
 #[tokio::test]
 async fn test_the_outbound_provider_tool_list_is_the_registry_surface() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // T-041 §4: the list codemason sends a provider is `get_cached_tool_definitions`,
     // which returns `tool_registry.definitions()` - not a parallel copy that could
     // drift. This case proves it end to end: one real turn through a scripted

@@ -20,7 +20,6 @@ use codemason_gui::dialogs::confirm::{
 use codemason_gui::dialogs::output_view::CLOSE as VIEW_CLOSE;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::memory::MEMORY_LABEL;
-use codemason_gui::panels::profile::PROFILE_LABEL;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::tasks::TASKS_LABEL;
 use craft_keymap::Platform;
@@ -144,26 +143,6 @@ fn memory_count(rig: &Rig) -> u64 {
     app.storage
         .count_memories_in_scope(&app.storage.memory_scope(&app.cwd_path))
         .expect("count memories")
-}
-
-#[test]
-fn test_profile_panel_shows_profiler_table() {
-    let mut rig = rig(|_, _| {});
-    focus_prompt(&mut rig);
-    assert!(!shown(&rig, Role::Table, PROFILE_LABEL));
-
-    // Alt+P runs app-core's ToggleProfile, which turns the profiler on and
-    // leaves the status line alone.
-    let before = rig.harness.state().app().status.clone();
-    alt(&mut rig, egui::Key::P, "p");
-    assert_eq!(rig.harness.state().app().status, before);
-    assert!(shown(&rig, Role::Table, PROFILE_LABEL));
-    rig.harness.get_by_label_contains("sorted by self time");
-    rig.harness.get_by_label_contains("operation");
-
-    alt(&mut rig, egui::Key::P, "p");
-    assert!(!rig.harness.state().app().show_profile);
-    assert!(!shown(&rig, Role::Table, PROFILE_LABEL));
 }
 
 #[test]

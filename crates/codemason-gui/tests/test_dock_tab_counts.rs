@@ -4,8 +4,8 @@
 //!
 //! The titles are asserted twice: as the strings the pane modules build from
 //! an `App`, which pins the arithmetic, and as the labels the drawn dock's tab
-//! strip exposes, which pins that the shell actually uses them. Log and
-//! Profile stay bare names.
+//! strip exposes, which pins that the shell actually uses them. Log stays a
+//! bare name.
 //!
 //! Every test drives the whole [`Shell`] frame or a bare `App`; nothing sleeps
 //! and nothing is written outside the in-memory store.
@@ -21,7 +21,6 @@ use codemason_gui::panels::autofix::AUTOFIX_LABEL;
 use codemason_gui::panels::context::CONTEXT_LABEL;
 use codemason_gui::panels::log::LOG_LABEL;
 use codemason_gui::panels::memory::MEMORY_LABEL;
-use codemason_gui::panels::profile::PROFILE_LABEL;
 use codemason_gui::panels::sessions::SESSIONS_LABEL;
 use codemason_gui::panels::tasks::TASKS_LABEL;
 use codemason_storage::SessionRequest;
@@ -391,15 +390,15 @@ fn test_dock_draws_the_counted_tab_titles() {
         "no `{sessions_prefix}N)` tab drawn: {labels:?}"
     );
 
-    // Log and Profile are named only: they carry no count.
-    for bare in [LOG_LABEL, PROFILE_LABEL] {
-        assert!(
-            labels.iter().any(|l| l == bare),
-            "no `{bare}` tab drawn: {labels:?}"
-        );
-        assert!(
-            !labels.iter().any(|l| l.starts_with(&format!("{bare} ("))),
-            "the `{bare}` tab has a count: {labels:?}"
-        );
-    }
+    // Log is named only: it carries no count.
+    assert!(
+        labels.iter().any(|l| l == LOG_LABEL),
+        "no `{LOG_LABEL}` tab drawn: {labels:?}"
+    );
+    assert!(
+        !labels
+            .iter()
+            .any(|l| l.starts_with(&format!("{LOG_LABEL} ("))),
+        "the `{LOG_LABEL}` tab has a count: {labels:?}"
+    );
 }

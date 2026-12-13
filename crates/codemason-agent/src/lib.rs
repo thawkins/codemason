@@ -57,7 +57,6 @@ pub mod skill;
 pub mod storage;
 pub mod task;
 pub mod team;
-pub mod telemetry;
 pub mod template;
 pub mod tool;
 pub mod trigger;

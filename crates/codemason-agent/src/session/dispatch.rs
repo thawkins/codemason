@@ -133,8 +133,6 @@ pub(crate) struct ToolDispatchContext {
     /// Per-session repeat trackers (FR-044).
     pub tool_repeat_guard:
         Arc<parking_lot::Mutex<std::collections::HashMap<String, RepeatTracker>>>,
-    /// Telemetry sink for the per-call recorder.
-    pub telemetry: Arc<crate::telemetry::TelemetrySubsystem>,
     /// The memory-extraction engine, when enabled.
     pub extraction_engine: std::sync::OnceLock<Arc<crate::memory::ExtractionEngine>>,
     /// Storage handle the extraction engine records through.
@@ -201,11 +199,9 @@ impl ToolDispatchPipeline {
         ctx: &ToolDispatchContext,
         tc: &PendingToolCall,
         resolved: ResolvedToolCall,
-        profiler: &Arc<crate::session::profiler::AgentLoopProfiler>,
     ) -> ToolOutcome {
         let event_bus = &ctx.event_bus;
         let session_id = ctx.session_id.as_str();
-        let _tool_total_scope = profiler.scope_with(|| format!("tool.total:{}", tc.name));
         event_bus.publish(Event::ToolCallStart {
             session_id: session_id.to_string(),
             call_id: tc.id.clone(),
@@ -512,9 +508,6 @@ impl ToolDispatchPipeline {
         let duration_ms = start.elapsed().as_millis() as u64;
 
         // Stage 13: result normalisation.
-        let tool_recorder = crate::telemetry::ToolRecorder::from_subsystem(&ctx.telemetry);
-        tool_recorder.record_invocation(&tc.name);
-        tool_recorder.record_duration(&tc.name, duration_ms as f64);
         if tc.name.starts_with("team_") {
             ctx.team_context_cache.write().clear();
         }

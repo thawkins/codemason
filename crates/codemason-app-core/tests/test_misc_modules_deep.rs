@@ -2331,13 +2331,12 @@ async fn slash_from_cmd_builder_reaches_help_surfaces() {
     let _lock = crate::global_env_lock();
     let (_env, temp) = enter_project_pair();
 
-    // `/undo help`, `/resume help` and `/actionloop help` all route through
+    // `/undo help` and `/resume help` both route through
     // `helpers::from_cmd`, which builds the canonical `From: /<cmd>\n\n<body>`
     // reply shape.
     for (cmd, header) in [
         ("/undo help", "From: /undo help"),
         ("/resume help", "From: /resume help"),
-        ("/actionloop help", "From: /actionloop help"),
     ] {
         let (_app, text) = run_slash(cmd).await;
         assert!(

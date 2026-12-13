@@ -1,5 +1,5 @@
-//! The provider setup dialog (`/provider`, `/model`, `/agent`, `/gitlab`,
-//! `/telemetry`), over `App::provider_setup`.
+//! The provider setup dialog (`/provider`, `/model`, `/agent`, `/gitlab`),
+//! over `App::provider_setup`.
 //!
 //! app-core runs the whole flow as a key-driven state machine
 //! (`handle_provider_setup_key` in `input.rs`): Up and Down move a list's
@@ -25,13 +25,12 @@
 //! The model lists of the flow are drawn by [`super::model_picker`] and the
 //! Model Router setup by [`super::router`].
 //!
-//! Dependencies: `codemason-app-core`, `codemason-config` (telemetry
-//! protocol), `codemason-types` (thinking levels) and `egui`.
+//! Dependencies: `codemason-app-core`, `codemason-types` (thinking levels)
+//! and `egui`.
 
 use codemason_app_core::app::{App, DeviceFlowKind, PROVIDER_LIST, ProviderSetupStep};
 use codemason_app_core::input_event::{Key, KeyInput};
 use codemason_app_core::text_utils::mask_secret;
-use codemason_config::OtelProtocol;
 use codemason_types::ThinkingLevel;
 
 use egui::Id;
@@ -249,7 +248,7 @@ struct Field {
     secret: bool,
     active: bool,
     /// Where the step's caret and selection sit in this field, for a field the
-    /// step edits; `None` for one it does not (the telemetry transport toggle).
+    /// step edits; `None` for one it does not.
     cursor: Option<ValueCursor>,
 }
 
@@ -515,66 +514,6 @@ fn view(step: &ProviderSetupStep) -> StepView {
             view.buttons = vec![(CANCEL, plain(Key::Esc))];
             view
         }
-        ProviderSetupStep::TelemetrySetup {
-            endpoint_field,
-            protocol,
-            interval_field,
-            timeout_field,
-            port_field,
-            logs_field,
-            active_field,
-            error,
-        } => {
-            let mut view = StepView::new(
-                "Telemetry setup",
-                "Tab switch fields  Up/Down toggle protocol  Enter save  Esc cancel",
-            );
-            let protocol = match protocol {
-                OtelProtocol::Http => "HTTP",
-                OtelProtocol::Grpc => "gRPC",
-            };
-            let rows = [
-                (
-                    "OTLP endpoint",
-                    endpoint_field.text().to_string(),
-                    Some(endpoint_field),
-                ),
-                ("Transport protocol", protocol.to_string(), None),
-                (
-                    "Export interval (s)",
-                    interval_field.text().to_string(),
-                    Some(interval_field),
-                ),
-                (
-                    "Export timeout (s)",
-                    timeout_field.text().to_string(),
-                    Some(timeout_field),
-                ),
-                (
-                    "Prometheus port",
-                    port_field.text().to_string(),
-                    Some(port_field),
-                ),
-                (
-                    "Logs level",
-                    logs_field.text().to_string(),
-                    Some(logs_field),
-                ),
-            ];
-            view.fields = rows
-                .into_iter()
-                .zip(0u8..)
-                .map(|((label, value, field), i)| Field {
-                    label,
-                    value,
-                    secret: false,
-                    active: *active_field == i,
-                    cursor: field.map(ValueCursor::of),
-                })
-                .collect();
-            view.error = error.clone();
-            view
-        }
         // Drawn by the model picker; listed so a new step is not missed.
         ProviderSetupStep::SelectModel { .. } | ProviderSetupStep::SelectRouterModel { .. } => {
             StepView::new(super::model_picker::MODEL_PICKER_TITLE, LIST_HINT)
@@ -607,8 +546,7 @@ fn set_selected(app: &mut App, index: usize) {
             | ProviderSetupStep::GitLabSetup { .. }
             | ProviderSetupStep::GitLabValidating { .. }
             | ProviderSetupStep::SetupRouter { .. }
-            | ProviderSetupStep::SelectRouterModel { .. }
-            | ProviderSetupStep::TelemetrySetup { .. },
+            | ProviderSetupStep::SelectRouterModel { .. },
         )
         | None => {}
     }
@@ -618,7 +556,7 @@ fn set_selected(app: &mut App, index: usize) {
 ///
 /// egui turns Ctrl+V into an `Event::Paste` alone, so app-core never sees
 /// the key the TUI pastes with. While a step with text fields is open
-/// (EnterKey, GitLabSetup, TelemetrySetup), each paste is taken out of the
+/// (EnterKey, GitLabSetup), each paste is taken out of the
 /// input and handed to `App::paste_text_into_provider_setup`, the app-core
 /// action that strips carriage returns and fills the active field.
 ///
@@ -629,11 +567,7 @@ fn set_selected(app: &mut App, index: usize) {
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
     let takes_text = matches!(
         app.provider_setup,
-        Some(
-            ProviderSetupStep::EnterKey { .. }
-                | ProviderSetupStep::GitLabSetup { .. }
-                | ProviderSetupStep::TelemetrySetup { .. }
-        )
+        Some(ProviderSetupStep::EnterKey { .. } | ProviderSetupStep::GitLabSetup { .. })
     );
     if !takes_text {
         return;
@@ -726,8 +660,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                 // The caret is the step's, not the field's: `field.cursor` is
                 // where the step says it sits, so a click that moved the
                 // insertion position draws the caret there rather than at the
-                // end of the value. The telemetry step's transport row is a
-                // toggle with no caret of its own. A click on one of these
+                // end of the value. A click on one of these
                 // fields moves that caret before this frame's keys are routed
                 // (`dialogs::prepare`), which is what makes typing and a paste
                 // in the click's own frame land where the pointer chose.
@@ -805,8 +738,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 ///
 /// A press reports the accessible name of the field it hit, so this maps that
 /// name back to the number [`App::provider_setup_set_caret`] takes. A label the
-/// step does not draw, and the telemetry step's transport row (a toggle, not a
-/// text field), name no index and move no caret.
+/// step does not draw names no index and moves no caret.
 ///
 /// # Arguments
 ///
@@ -819,8 +751,8 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 #[must_use]
 pub fn caret_field_for_label(app: &App, label: &str) -> Option<u8> {
     let step = app.provider_setup.as_ref()?;
-    // The rows carry the caret their step keeps, so a value with no caret (the
-    // protocol toggle) also names no field to move.
+    // The rows carry the caret their step keeps, so a value with no caret
+    // names no field to move.
     view(step)
         .fields
         .iter()

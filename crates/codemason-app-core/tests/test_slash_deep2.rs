@@ -4,7 +4,7 @@
 //! The focused per-command suites (`test_slash_commands.rs`,
 //! `test_slash_config_write.rs`, `test_slash_session.rs`, ...) exercise the
 //! empty / no-data paths of `/cron`, `/alog`, `/editlog`, `/triggers`,
-//! `/bug-report`, `/doctor`, `/github`, `/gitlab`, `/telemetry` and `/i18n`.
+//! `/bug-report`, `/doctor`, `/github`, `/gitlab` and `/i18n`.
 //! This target seeds real state (cron rows, an activity-log run, edit-log
 //! JSONL, trigger rules) into an isolated tempdir project and drives the
 //! populated render branches through the public
@@ -529,16 +529,8 @@ async fn gitlab_logout_clears_config_and_token() {
 }
 
 // ---------------------------------------------------------------------------
-// /telemetry off  +  /i18n on  +  /alog on|off
+// /i18n on  +  /alog on|off
 // ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn telemetry_off_disables_and_persists() {
-    let (_g, _e, _t, mut app) = isolated_app();
-    app.execute_slash_command("/telemetry off").await;
-    assert_eq!(app.status, "telemetry: disabled");
-    assert!(last_message(&app).contains("Telemetry disabled"));
-}
 
 #[tokio::test]
 async fn i18n_on_enables_translation() {

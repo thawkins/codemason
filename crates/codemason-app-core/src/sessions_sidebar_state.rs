@@ -2154,10 +2154,10 @@ pub fn handle_key(app: &mut App, key: KeyInput) -> bool {
     if !app.sidebar.focused || !app.sidebar.visible {
         return false;
     }
-    // An Alt+letter chord the arms above do not bind (Alt+L, Alt+P, Alt+M,
-    // ...) is a global shortcut, not a sidebar letter: it falls through to
-    // the input handler, so Alt+P toggles the profile panel instead of
-    // pinning the cursor session. Ctrl+Alt is left alone (AltGr).
+    // An Alt+letter chord the arms above do not bind (Alt+L, Alt+M, ...) is
+    // a global shortcut, not a sidebar letter: it falls through to the input
+    // handler, so Alt+M toggles the memory panel instead of opening the
+    // session menu. Ctrl+Alt is left alone (AltGr).
     if alt && !ctrl && matches!(key.key, Key::Char(_)) {
         return false;
     }

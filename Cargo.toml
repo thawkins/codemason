@@ -126,8 +126,6 @@ unused_async = "allow"
 # impls and inherent methods (`unused_async_trait_impl`). The sites it flags in
 # this workspace are deliberate, for the same reason `unused_async` above is
 # allowed:
-#   * `opentelemetry_sdk` async trait impls (`LogExporter::export`,
-#     `PushMetricExporter::export`) whose signatures are fixed by the SDK;
 #   * an all-async file-I/O surface (`SpecIo`, `ResearchIo`) and an all-async
 #     manager API (`AgentManager`, `TeamManager`, `Coordinator`) where dropping
 #     `async` from the few methods that happen not to await would force call
@@ -409,10 +407,6 @@ path = "tests/all.rs"
 
 [features]
 default = []
-# The `telemetry` feature is no longer required; telemetry is hardwired into the
-# binary by default via `codemason-telemetry`'s own default feature. Kept as an
-# alias for compatibility with any scripts still passing --features telemetry.
-telemetry = []
 # ACP server endpoint on stdio for ACP-capable editors (spec `openhands`
 # FR-022, FR-028). Off by default; also gated at runtime by the
 # `acp.server_enabled` config key. Enable with `--features acp-server`.

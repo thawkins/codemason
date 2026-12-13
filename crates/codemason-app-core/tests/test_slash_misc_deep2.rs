@@ -2,9 +2,9 @@
 //!
 //! Complements `test_slash_misc.rs` / `test_slash_misc_deep.rs` with the arms
 //! that those files leave unvisited: `/alog config`, `/editlog` on/off paths,
-//! `/osinfo`, `/telemetry`, `/gcf`, `/security`, `/i18n`, `/prompt`,
+//! `/osinfo`, `/gcf`, `/security`, `/i18n`, `/prompt`,
 //! `/toolchain` unknown, `/skill`, `/skills`, `/blueprints`, `/template`,
-//! `/goal`, `/actionloop`, `/mcp` connect/disconnect usage, `/tools`,
+//! `/goal`, `/mcp` connect/disconnect usage, `/tools`,
 //! `/system`, `/cost`, `/clip`, `/name`, `/undo`, `/yolo`, `/compact`,
 //! `/compress`, `/startup`, `/llmstats`, `/resume`, `/reload`
 //! and `/help`.
@@ -113,24 +113,6 @@ async fn osinfo_command_family() {
 
     app.execute_slash_command("/osinfo frobnicate").await;
     assert_eq!(app.status, "osinfo: usage");
-}
-
-// ---------------------------------------------------------------------------
-// /telemetry
-// ---------------------------------------------------------------------------
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn telemetry_family_without_configuration() {
-    let (_g, _e, _t, mut app) = isolated_app();
-
-    app.execute_slash_command("/telemetry help").await;
-    assert_eq!(app.status, "telemetry: help");
-
-    app.execute_slash_command("/telemetry counters").await;
-    assert_eq!(app.status, "telemetry: counters");
-
-    app.execute_slash_command("/telemetry frobnicate").await;
-    assert_eq!(app.status, "telemetry: usage");
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +233,7 @@ async fn blueprints_lists_with_no_installed_blueprints() {
 }
 
 // ---------------------------------------------------------------------------
-// /template, /goal, /actionloop
+// /template, /goal
 // ---------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -276,19 +258,6 @@ async fn goal_family() {
 
     app.execute_slash_command("/goal show").await;
     assert_eq!(app.status, "goal: none");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn actionloop_report_without_samples() {
-    let (_g, _e, _t, mut app) = isolated_app();
-    app.execute_slash_command("/actionloop").await;
-    // No samples recorded, so the report is optional and may be empty; the
-    // command must still answer with a status.
-    assert!(
-        app.status.starts_with("actionloop") || app.status == "ready",
-        "got {}",
-        app.status
-    );
 }
 
 // ---------------------------------------------------------------------------

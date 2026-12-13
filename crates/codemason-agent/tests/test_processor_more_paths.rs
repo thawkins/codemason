@@ -280,14 +280,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -442,7 +440,6 @@ fn refusal_results(captured: &Arc<Mutex<Vec<ChatRequest>>>, index: usize) -> Vec
 /// part; the final reply carries no text.
 #[tokio::test]
 async fn test_reasoning_only_step_records_reasoning_part() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -495,7 +492,6 @@ async fn test_reasoning_only_step_records_reasoning_part() -> Result<()> {
 /// A `RateLimit` event surfaces a `QuotaUpdate` carrying the request percentage.
 #[tokio::test]
 async fn test_rate_limit_event_publishes_quota_update() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) = make_plain(
@@ -543,7 +539,6 @@ async fn test_rate_limit_event_publishes_quota_update() -> Result<()> {
 /// `ToolCallBatch` summarising the step.
 #[tokio::test]
 async fn test_tool_step_publishes_tools_sent_args_and_batch() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -587,7 +582,6 @@ async fn test_tool_step_publishes_tools_sent_args_and_batch() -> Result<()> {
 /// and records `Length` as the terminal reason.
 #[tokio::test]
 async fn test_finish_length_records_reason_and_publishes_notice() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) = make_plain(
@@ -637,7 +631,6 @@ async fn test_finish_length_records_reason_and_publishes_notice() -> Result<()> 
 /// does NOT emit the truncation notice.
 #[tokio::test]
 async fn test_finish_content_filter_records_reason() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir) = make_plain(
@@ -681,7 +674,6 @@ async fn test_finish_content_filter_records_reason() -> Result<()> {
 /// tool-use turn, so the reply is not presented as a completed answer.
 #[tokio::test]
 async fn test_finish_tool_use_without_calls_records_truncation() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -725,7 +717,6 @@ async fn test_finish_tool_use_without_calls_records_truncation() -> Result<()> {
 /// no separate acknowledgement exchange resends the system prompt (#38).
 #[tokio::test]
 async fn test_first_turn_with_agents_md_makes_one_request() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -789,7 +780,6 @@ async fn test_announce_instruction_files_makes_no_model_call() -> Result<()> {
 /// A sub-agent's advertised tool surface excludes interactive tools.
 #[tokio::test]
 async fn test_subagent_tool_surface_excludes_interactive_tools() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -834,7 +824,6 @@ async fn test_subagent_tool_surface_excludes_interactive_tools() -> Result<()> {
 /// that set plus the mandatory safety tools.
 #[tokio::test]
 async fn test_loop_tool_set_restricts_wire_surface() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -887,7 +876,6 @@ async fn test_loop_tool_set_restricts_wire_surface() -> Result<()> {
 /// and the main turn still completes.
 #[tokio::test]
 async fn test_pre_send_compaction_with_model_override() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let config: CodemasonConfig = serde_json::from_str(
@@ -981,7 +969,6 @@ async fn test_pre_send_compaction_with_model_override() -> Result<()> {
 /// every turn.
 #[tokio::test]
 async fn test_pre_send_compaction_skipped_when_reported_usage_is_low() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1058,7 +1045,6 @@ async fn test_pre_send_compaction_skipped_when_reported_usage_is_low() -> Result
 /// event arrives.
 #[tokio::test]
 async fn test_streamed_usage_survives_a_failing_exchange() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1111,7 +1097,6 @@ async fn test_streamed_usage_survives_a_failing_exchange() -> Result<()> {
 /// past the threshold and compaction never fires again.
 #[tokio::test]
 async fn test_pre_send_compaction_clears_the_reported_count() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let config: CodemasonConfig = serde_json::from_str(
         r#"{"compaction":{"auto":true,"model":{"provider_id":"ollama","model_id":"qwen3:latest"}}}"#,
@@ -1211,7 +1196,6 @@ async fn test_pre_send_compaction_clears_the_reported_count() -> Result<()> {
 /// includes once `auto` is turned back on - compacting prematurely.
 #[tokio::test]
 async fn test_auto_compaction_off_clears_a_stale_anchor() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let config: CodemasonConfig =
         serde_json::from_str(r#"{"compaction":{"auto":false}}"#).expect("config");
@@ -1282,7 +1266,6 @@ async fn test_auto_compaction_off_clears_a_stale_anchor() -> Result<()> {
 /// again through the tracker.
 #[tokio::test]
 async fn test_usage_anchor_uses_the_memoised_estimate() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) = make_processor(
         event_bus.clone(),
@@ -1345,7 +1328,6 @@ async fn test_usage_anchor_uses_the_memoised_estimate() -> Result<()> {
 /// The XML function-calls dialect is recovered into a real tool call.
 #[tokio::test]
 async fn test_xml_toolcall_recovery() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -1386,7 +1368,6 @@ async fn test_xml_toolcall_recovery() -> Result<()> {
 /// A bare JSON array of tool-call objects is recovered into two calls.
 #[tokio::test]
 async fn test_bare_json_array_toolcall_recovery() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1421,7 +1402,6 @@ async fn test_bare_json_array_toolcall_recovery() -> Result<()> {
 /// partial invocation, so the turn ends with the text.
 #[tokio::test]
 async fn test_mixed_json_array_not_recovered() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1459,7 +1439,6 @@ async fn test_mixed_json_array_not_recovered() -> Result<()> {
 /// and the loop continues.
 #[tokio::test]
 async fn test_schema_violation_recovered() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -1496,7 +1475,6 @@ async fn test_schema_violation_recovered() -> Result<()> {
 /// suggestion and the loop continues.
 #[tokio::test]
 async fn test_unknown_tool_suggestion_recovered() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -1537,7 +1515,6 @@ async fn test_unknown_tool_suggestion_recovered() -> Result<()> {
 /// single `ToolCallBatch` is published.
 #[tokio::test]
 async fn test_parallel_tool_calls_batch() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let config: CodemasonConfig =
@@ -1594,7 +1571,6 @@ async fn test_parallel_tool_calls_batch() -> Result<()> {
 /// parse fails, and the model receives a corrective error before recovering.
 #[tokio::test]
 async fn test_tool_call_args_cap_truncates_and_recovers() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1649,7 +1625,6 @@ async fn test_tool_call_args_cap_truncates_and_recovers() -> Result<()> {
 /// Two sequential turns reuse the per-session chat-message cache; both succeed.
 #[tokio::test]
 async fn test_second_turn_reuses_history_cache() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1702,7 +1677,6 @@ async fn test_second_turn_reuses_history_cache() -> Result<()> {
 /// part before the final save.
 #[tokio::test]
 async fn test_tool_step_records_completed_toolcall_part() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1751,7 +1725,6 @@ async fn test_tool_step_records_completed_toolcall_part() -> Result<()> {
 /// object does, not the corrective-error branch.
 #[tokio::test]
 async fn test_whitespace_arguments_run_the_tool_with_an_empty_object() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_plain(
@@ -1812,7 +1785,6 @@ async fn test_whitespace_arguments_run_the_tool_with_an_empty_object() -> Result
 /// to that object, so the tool receives the arguments the server meant.
 #[tokio::test]
 async fn test_encoded_string_arguments_run_the_tool_decoded() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1867,7 +1839,6 @@ async fn test_encoded_string_arguments_run_the_tool_decoded() -> Result<()> {
 /// number executable.
 #[tokio::test]
 async fn test_non_object_arguments_are_still_refused() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),
@@ -1937,7 +1908,6 @@ async fn test_non_object_arguments_are_still_refused() -> Result<()> {
 /// record cannot disagree.
 #[tokio::test]
 async fn test_schema_violation_names_the_parameter_and_is_marked_on_the_wire() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_plain(
         event_bus.clone(),

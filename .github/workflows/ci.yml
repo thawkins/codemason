@@ -260,8 +260,6 @@ jobs:
       # own process, so the rejection assertions still run against the default.
       - name: SSRF + capped body-reader tests (ANTIPAT M0.5)
         run: 'cargo nextest run -p codemason-tools-extended --features test-ssrf-bypass -E "test(test_mf_security::) + test(test_legacy_web_ssrf::) + test(test_mf_supplement::)"'
-      - name: Telemetry toggle tests (ANTIPAT M0.15)
-        run: 'cargo nextest run -p codemason-telemetry --features telemetry -E "test(test_metric_toggles::)"'
 
   clippy:
     name: Clippy

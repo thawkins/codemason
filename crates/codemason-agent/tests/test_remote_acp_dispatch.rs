@@ -95,14 +95,12 @@ fn make_processor(config: CodemasonConfig) -> SessionProcessor {
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -293,7 +291,6 @@ const REMOTE_ALL_UPDATES: &str = "event: session_created\ndata: {\"session_id\":
 
 #[tokio::test]
 async fn remote_turn_mirrors_every_update_kind() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-021: the remote turn is relayed over REST+SSE and every streamed event
     // is mirrored onto the local bus under the local session id.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
@@ -356,7 +353,6 @@ async fn remote_turn_mirrors_every_update_kind() {
 
 #[tokio::test]
 async fn remote_turn_maps_a_non_default_finish_reason_label() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // `finish_reason_for` maps the terminal label; "cancelled" is not the default.
     let body = "event: text_delta\ndata: {\"text\":\"done\"}\n\n\
                 event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"cancelled\"}\n\n";
@@ -386,7 +382,6 @@ async fn remote_turn_maps_a_non_default_finish_reason_label() {
 
 #[tokio::test]
 async fn remote_turn_failure_runs_fail_turn_and_describe() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-034: a non-2xx provisioning answer fails the turn. `fail_turn` publishes
     // the `AgentError` (through `describe`) and the terminal `MessageEnd`.
     let (url, handle) = start_error_server().await;
@@ -427,7 +422,6 @@ async fn remote_turn_failure_runs_fail_turn_and_describe() {
 
 #[tokio::test]
 async fn remote_turn_unreachable_server_is_a_provision_failure() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-031: an unreachable server fails at provisioning, never on the host.
     let processor = make_processor(remote_config(&uid(), &dead_url()));
     let dir = crate::test_temp_dir().expect("tempdir");
@@ -447,7 +441,6 @@ async fn remote_turn_unreachable_server_is_a_provision_failure() {
 
 #[tokio::test]
 async fn remote_turn_reports_a_stream_that_drops_mid_turn() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-034: a stream that closes before `message_end` fails the turn, but the
     // partial update that arrived is still mirrored.
     let body = "event: text_delta\ndata: {\"text\":\"partial\"}\n\n".to_string();
@@ -475,7 +468,6 @@ async fn remote_turn_reports_a_stream_that_drops_mid_turn() {
 
 #[tokio::test]
 async fn remote_turn_cancellation_reports_the_cancelled_reason() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-034: a cancelled relay is reported as a cancellation, not a hard error.
     let body = "event: text_delta\ndata: {\"text\":\"x\"}\n\n\
                 event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n";
@@ -506,7 +498,6 @@ async fn remote_turn_cancellation_reports_the_cancelled_reason() {
 
 #[tokio::test]
 async fn remote_turn_uses_a_session_backend_override() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-033: an automation run confined to the `remote` backend relays its turn
     // even when the global config selects the host backend.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
@@ -540,7 +531,6 @@ async fn remote_turn_uses_a_session_backend_override() {
 
 #[tokio::test]
 async fn no_dispatch_when_local_and_unbound() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // `remote_backend_for_active` and `acp_agent_for_active` both resolve to
     // `None` for a default config with an unbound agent, so the turn falls
     // through to local preparation (which fails here for want of a model).
@@ -610,7 +600,6 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn acp_turn_renders_every_update_kind() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-022: the turn is relayed to the bound ACP subprocess and each streamed
     // `session/update` is bridged onto the local bus.
     let script = write_script("rad_multi_update_agent.py", ACP_MULTI_UPDATE_AGENT);
@@ -672,7 +661,6 @@ async fn acp_turn_renders_every_update_kind() {
 
 #[tokio::test]
 async fn acp_turn_failure_on_subprocess_exit_publishes_describe() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-036: a subprocess that exits before replying fails the turn; the failure
     // is published through `describe` and the turn returns `Err`.
     let script = write_script(
@@ -711,7 +699,6 @@ async fn acp_turn_failure_on_subprocess_exit_publishes_describe() {
 
 #[tokio::test]
 async fn acp_turn_failure_on_missing_command_is_a_spawn_error() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-036: a command that cannot be spawned fails the turn with `describe`.
     let script = write_script("rad_unused_agent.py", "pass\n");
     // Build the config with a bogus command directly.
@@ -759,7 +746,6 @@ fn local_config_with_remote(url: &str) -> CodemasonConfig {
 
 #[tokio::test]
 async fn remote_turn_uses_the_session_stored_backend() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // A session created in a project set to `remote` relays even though the
     // global backend is `local`.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
@@ -784,7 +770,6 @@ async fn remote_turn_uses_the_session_stored_backend() {
 
 #[tokio::test]
 async fn no_relay_when_the_session_stored_backend_is_local() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // A session pinned to `local` runs locally even though the global
     // backend is `remote`: local preparation fails for want of a model.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
@@ -812,7 +797,6 @@ async fn no_relay_when_the_session_stored_backend_is_local() {
 
 #[tokio::test]
 async fn automation_override_wins_over_the_session_stored_backend() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-033: an automation's backend is kept even when the session's
     // project pins another kind.
     let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;

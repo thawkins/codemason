@@ -2530,30 +2530,24 @@ fn test_provider_dialog_click_puts_the_caret_on_the_clicked_character() {
 /// endpoint or GitLab field moved the insertion position but left the visible
 /// caret at the end on every frame after it, so the field looked ready to
 /// append while typing would insert elsewhere. `Field` now carries each value's
-/// own `ValueCursor`, and the telemetry transport row carries none because it
-/// is a toggle, not a text field.
+/// own `ValueCursor`.
 #[test]
 fn test_provider_dialog_draws_each_field_caret_where_the_step_holds_it() {
     let caret_left = |cursor: usize| {
         let (_rt, _events, mut harness) = rig(|app| {
-            let mut endpoint =
-                codemason_app_core::input_field::InputField::with_text("https://otlp");
-            endpoint.set_cursor(cursor);
-            app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-                endpoint_field: endpoint,
-                protocol: codemason_config::OtelProtocol::Http,
-                interval_field: codemason_app_core::input_field::InputField::with_text("30"),
-                timeout_field: codemason_app_core::input_field::InputField::with_text("10"),
-                port_field: codemason_app_core::input_field::InputField::with_text(""),
-                logs_field: codemason_app_core::input_field::InputField::with_text("info"),
+            let mut url = codemason_app_core::input_field::InputField::with_text("https://gitlab");
+            url.set_cursor(cursor);
+            app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
+                url,
+                token: codemason_app_core::input_field::InputField::with_text("glpat-x"),
                 active_field: 0,
                 error: None,
             });
         });
         harness.run();
-        let field = harness.get_by_label("OTLP endpoint").rect();
+        let field = harness.get_by_label("Instance URL").rect();
         // The caret is a `primary`-filled bar one field's text height tall; the
-        // one inside this field's own box is the endpoint's.
+        // one inside this field's own box is the URL's.
         let caret = harness
             .output()
             .shapes
@@ -2566,12 +2560,12 @@ fn test_provider_dialog_draws_each_field_caret_where_the_step_holds_it() {
                 r.width() == codemason_gui::material::text_field::CARET_WIDTH
                     && field.contains(r.center())
             })
-            .expect("the active endpoint field draws its caret");
+            .expect("the active URL field draws its caret");
         caret.left()
     };
 
     let at_start = caret_left(0);
-    let at_end = caret_left("https://otlp".chars().count());
+    let at_end = caret_left("https://gitlab".chars().count());
     assert!(
         at_start < at_end,
         "the caret follows the step's position rather than sitting at the end: \

@@ -25,7 +25,7 @@ with a large, permission-gated tool set, and compiles to a single binary
 What you get out of the box:
 
 - **A desktop workspace** — a word-processor style window with a ribbon,
-  a transcript page, dockable side panels (sessions, log, profile, tasks,
+  a transcript page, dockable side panels (sessions, log, tasks,
   memory, context, agents, teams) and Material light/dark themes
 - **Any model** — Anthropic, OpenAI, Gemini, Copilot, Bedrock, Azure,
   OpenRouter, Ollama and more; local providers are preferred when nothing is
@@ -265,7 +265,7 @@ per-project state lives in `.codemason/`. Start with
   at full size in the same viewer the transcript uses), and a
   message input queue (`Alt+Q`
   menu / `/queue`) that keeps the prompt editable while the agent executes; side
-  panes for memory (`Alt+M` | `Cmd+Shift+M`), the log, the profiler, tasks
+  panes for memory (`Alt+M` | `Cmd+Shift+M`), the log, tasks
   (`Alt+I` | `Cmd+Shift+I`), the context panel (a pinned tab beside the
   sessions sidebar, `Alt+C`: what the next request sends to the model, as a
   stacked usage bar and one row per partition that opens to list its tools,
@@ -294,7 +294,7 @@ per-project state lives in `.codemason/`. Start with
   title carries what its pane holds, in parentheses: `Context (42%)` (the share
   of the context window the last request used), `Auto-fix (2)` (the requests
   Auto-fix watches), `Tasks (4)` and `Memory (12)` (the items in each pane),
-  and `Sessions (7)` as before; the Log and Profile tabs are named only. The
+  and `Sessions (7)` as before; the Log tab is named only. The
   window opens maximized the first time, then remembers its size, position
   and layout. It follows the system's dark or light setting; `/theme` opens a
   picker over seven built-in themes (dark, light, high contrast, Catppuccin
@@ -481,80 +481,6 @@ per-project state lives in `.codemason/`. Start with
   prints.
   Without a display
   (an SSH session) `cdmn` exits with a pointer to `cdmn run`
-- **Telemetry export health** — every OTLP metric export outcome is classified
-  (success, non-2xx collector response, transport error, export timeout) and a
-  failure is reported in the message window as an `Agent Notice` naming the
-  consecutive-failure count, the reason (e.g. `HTTP export failed with status
-  code: 503`), and the masked endpoint; a success resets the streak. `/telemetry
-  on|off` report an invalid stored block, a failed save or a live subsystem that
-  refused the change as `[err]` with the cause instead of an unconditional
-  `[ok]`, and saving creates the user-global config directory when it is
-  missing, so a fresh install can configure telemetry at all. After
-  **5 consecutive failures** codemason switches telemetry off through the same path
-  as `/telemetry off` (persisting `telemetry.otel.enabled: false`), so a dead
-  collector stops costing a request per export interval, and the notice says so
-  and names `/telemetry on` as the retry. The switch survives a restart: saving
-  removes the deprecated `experimental.open_telemetry` alias that would
-  otherwise re-enable export on the next load. `/telemetry setup` merges the
-  dialog onto the stored block, so `service_name`, `resource_attributes`, the
-  per-metric toggles and `cardinality_limit` - none of which have a dialog row -
-  survive a save, and its protocol toggle follows the transport with the
-  endpoint's OTLP default port (4318/4317), leaving a custom port alone.
-  `/telemetry counters` and the telemetry
-  panel open with an `Export health` line once any failure has been recorded.
-  The export result is still forwarded unchanged, so the SDK's own logging is
-  unaffected. Each failure streak belongs to one export pipeline: a
-  reconfigure (any `/telemetry on|off|logs|setup`) starts a new generation, and
-  a retired pipeline's final background export - its own shutdown can take up
-  to the export timeout - is forwarded without resetting or extending the live
-  streak. `telemetry.otel.endpoint` is a *base* URL: codemason appends the
-  OTLP/HTTP signal path (`/v1/metrics`, `/v1/logs`) itself, keeps a base path
-  (`https://gw.example.com/otel`), and uses a value that already names a signal
-  path verbatim, so both documented forms reach a stock collector
-- **OTLP log export** — codemason's `tracing` events are also shipped to the
-  metrics collector over the OTLP **logs** signal whenever telemetry is on:
-  `/telemetry on` starts both signals and `/telemetry off` stops both, so there
-  is no separate logs switch. `/telemetry logs [all|trace|debug|info|warn|error]`
-  tunes the level (`telemetry.otel.logs.level`, default `info`), which is written
-  to `telemetry.otel.logs.enabled` beside `telemetry.otel.enabled`. A
-  `tracing_subscriber::Layer` composes
-  with the existing sinks instead of replacing them, so the GUI log panel (or
-  stderr in a headless run) keeps showing everything the local `--log-level`
-  selects, and the level is only a floor for the remote export. Records post to
-  the `/v1/logs` sibling of the configured endpoint on the same protocol,
-  timeout, batch interval and gRPC TLS rules as the metrics, are redacted
-  through the shared credential redactor (bodies over 16 KiB truncated) with
-  every attribute through the metric sensitive-data guard, and are flushed and
-  shut down with the meter provider so the last records of a run are not lost.
-  `/telemetry on|off`, `/telemetry logs` and `/telemetry setup` re-point the
-  layer live without a restart, a log exporter that fails to build leaves the
-  metrics untouched, and `/telemetry counters` plus the telemetry panel report
-  the log-export state. A reconfigure detaches the old pipeline and shuts it
-  down on a background thread, so `/telemetry off` against a dead collector
-  never freezes the GUI; `flush()` and `shutdown()` attempt both signals
-  independently, so an unhealthy log endpoint cannot drop the final metric
-  batch.
-  The log window itself is an in-memory sink fed by the GUI, so every entry it
-  records - tool call start, tool arguments, tool result, tool failure, warnings
-  and information lines - is also re-emitted as a
-  `tracing` event **at the entry's own severity** (carrying `log_window = true`
-  and `log_window_level` naming that severity) **whether or not the panel is
-  open**. A session normally runs with the panel closed, so the export is not
-  gated on a view: gating it there left a collector with only the tools that log
-  natively (`Bash` emits `Executing bash command` on every call, `Edit` and its
-  siblings emit nothing), which read as "only Bash tool calls are exported".
-  **A tool call reaches the collector by this route and by no other**, and it
-  travels at `INFO`, so tool-call activity arrives with no extra configuration -
-  neither `--log-level` (now defaulting to `info`) nor `logs.level` (default
-  `info`) has to be raised. Lines that are *copies* of something codemason already
-  logged through `tracing` - the `TuiTracingLayer` drain carrying startup,
-  provider, code-index, MCP and export-health messages, and the mirrored
-  child-process stderr drain - use a deferred push that records them in the panel
-  and the spool without re-emitting, so each such line still reaches the
-  collector exactly once. The export is bounded at 60 records per second, and a
-  burst's withheld count is reported in a `warn` record.
-  `--log-level all` is accepted as a spelling of
-  `trace`, so it records every severity for both the local sink and the export
 - **HTTP server** — axum-based REST + SSE API so any frontend can drive the agent
 - **Projects** — every session belongs to a project: a local checkout with a
   name, an optional base model and, when it came from GitHub or GitLab, its
@@ -1135,7 +1061,7 @@ over `~/.config/codemason/codemason.json`. When `XDG_CONFIG_HOME` is set, the gl
 
 A repository's `.codemason/codemason.json` is untrusted input, so `Config::merge_project`
 strips the privileged keys a project may not set: `yolo`, permission allow-rules,
-`bash` allow/deny lists, `dirs` allow/deny lists and allowed roots, `telemetry`,
+`bash` allow/deny lists, `dirs` allow/deny lists and allowed roots,
 `hooks`, `openai`, `mcp` (stdio servers spawn subprocesses with no prompt), `acp`
 (agents spawn verbatim and it controls the editor-facing server), and every
 provider's `api` block (which redirects the credential and prompt stream). These must
@@ -1351,7 +1277,6 @@ binary package:
 | `codemason-specs`          | Spec lifecycle: discovery, validation, review, archival, JTBD            |
 | `codemason-storage`        | SQLite storage, snapshots, encrypted credentials                         |
 | `codemason-surface`        | Shared helpers for the plugin/connector command surfaces                 |
-| `codemason-telemetry`      | OpenTelemetry instrumentation and OTLP export                            |
 | `codemason-tools-core`     | Core shell, file and search tools                                        |
 | `codemason-tools-extended` | Extended document, web, memory and codeindex tools                       |
 | `codemason-tools-vcs`      | Git, GitHub and GitLab tool surface                                      |

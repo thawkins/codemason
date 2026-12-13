@@ -170,26 +170,6 @@ fn test_tracker_new_applies_spec_budgets() {
     assert!(tracker.is_stopped());
 }
 
-// --- Tool-call tally (FR-025, T-017) ----------------------------------------
-
-#[test]
-fn test_tracker_tool_call_tally_accumulates_per_iteration() {
-    let mut tracker = LoopTracker::with_budgets(Some(5), None);
-    assert_eq!(tracker.tool_calls(), 0);
-    // Two iterations of tool work: two calls in the first, one in the second.
-    assert!(tracker.begin_step());
-    tracker.record_tool_calls(2);
-    assert!(tracker.begin_step());
-    tracker.record_tool_calls(1);
-    assert_eq!(tracker.tool_calls(), 3, "per-iteration counts accumulate");
-    // The tally does not consume the step budget.
-    assert!(tracker.budget_breach().is_none());
-    assert_eq!(tracker.steps(), 2);
-    // The tally is unaffected by stopping the loop.
-    tracker.stop(StopCondition::GoalAchieved);
-    assert_eq!(tracker.tool_calls(), 3);
-}
-
 // --- LoopSpec restriction predicates (used by T-009) ------------------------
 
 #[test]
@@ -284,7 +264,6 @@ fn test_loop_tracker_is_copy() {
 
     let mut tracker = LoopTracker::new(&LoopSpec::new("coder", "goal"));
     tracker.record_tokens(10, 20);
-    tracker.record_tool_calls(3);
     // A `Copy` value can be duplicated without a clone call; both copies are
     // independent afterwards.
     let snapshot = tracker;

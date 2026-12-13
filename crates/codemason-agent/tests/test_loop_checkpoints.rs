@@ -247,14 +247,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -336,7 +334,6 @@ fn tool_ends(events: &[Event]) -> Vec<Event> {
 /// observation carries the checkpoint explanation. The file survives.
 #[tokio::test]
 async fn test_checkpoint_denies_destructive_call_under_allow_rule() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     // Subscribe BEFORE the turn so the checkpoint prompt is captured.
     let mut rx = event_bus.subscribe();
@@ -413,7 +410,6 @@ async fn test_checkpoint_denies_destructive_call_under_allow_rule() -> Result<()
 /// apply while the loop has them enabled.
 #[tokio::test]
 async fn test_checkpoints_disabled_restores_allow_rule_behaviour() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -461,7 +457,6 @@ async fn test_checkpoints_disabled_restores_allow_rule_behaviour() -> Result<()>
 /// checkpointed and denied, while a non-destructive call auto-approves.
 #[tokio::test]
 async fn test_auto_approve_still_enforces_checkpoint() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -513,7 +508,6 @@ async fn test_auto_approve_still_enforces_checkpoint() -> Result<()> {
 /// executes the destructive call without prompting.
 #[tokio::test]
 async fn test_auto_approve_without_checkpoints_executes() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -557,7 +551,6 @@ async fn test_auto_approve_without_checkpoints_executes() -> Result<()> {
 /// - an approval lets the destructive call execute.
 #[tokio::test]
 async fn test_checkpoint_answered_with_permission_replied() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
         event_bus.clone(),
@@ -622,7 +615,6 @@ async fn test_checkpoint_answered_with_permission_replied() -> Result<()> {
 /// rule auto-approves it.
 #[tokio::test]
 async fn test_non_destructive_call_not_checkpointed() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(
@@ -706,7 +698,6 @@ async fn test_checkpoint_reason_and_classifier() -> Result<()> {
 /// is an observation, not an unrecoverable stop condition.
 #[tokio::test]
 async fn test_checkpoint_prompt_denied_by_user_keeps_file_and_continues() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -818,7 +809,6 @@ async fn test_checkpoint_prompt_denied_by_user_keeps_file_and_continues() -> Res
 /// denial is surfaced as an observation while the loop completes afterwards.
 #[tokio::test]
 async fn test_hard_deny_rule_enforced_under_auto_approve() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(

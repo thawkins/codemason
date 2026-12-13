@@ -71,14 +71,12 @@ fn bare_processor() -> Arc<SessionProcessor> {
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -212,14 +210,12 @@ fn scripted_processor() -> Arc<SessionProcessor> {
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -299,8 +295,6 @@ fn config_and_definition_accessors() {
 
 #[tokio::test]
 async fn run_now_returns_a_run_and_rejects_unknown() {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let service = Arc::new(AutomationService::new(
         bare_processor(),
         config_with(vec![definition(
@@ -321,8 +315,6 @@ async fn run_now_returns_a_run_and_rejects_unknown() {
 
 #[tokio::test]
 async fn list_runs_and_get_run_hit_and_miss() {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let service = Arc::new(AutomationService::new(
         bare_processor(),
         config_with(vec![definition(
@@ -361,8 +353,6 @@ async fn list_runs_and_get_run_hit_and_miss() {
 
 #[tokio::test]
 async fn successful_run_writes_output_file() {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let tmp = crate::test_temp_dir().expect("tempdir");
     let service = Arc::new(AutomationService::new(
         scripted_processor(),
@@ -401,8 +391,6 @@ async fn successful_run_writes_output_file() {
 
 #[tokio::test]
 async fn failing_run_records_error_outcome() {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let tmp = crate::test_temp_dir().expect("tempdir");
     let service = Arc::new(AutomationService::new(
         bare_processor(),
@@ -425,8 +413,6 @@ async fn failing_run_records_error_outcome() {
 
 #[tokio::test]
 async fn write_output_failure_leaves_no_output_ref() {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // An `output_dir` that points at an existing file makes `create_dir_all`
     // fail, so `write_output` returns `None` while the turn still succeeds.
     let tmp = crate::test_temp_dir().expect("tempdir");
@@ -461,8 +447,6 @@ async fn write_output_failure_leaves_no_output_ref() {
 
 #[tokio::test]
 async fn scheduler_fires_a_due_schedule_and_stops() {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let tmp = crate::test_temp_dir().expect("tempdir");
     // A one-shot schedule whose due time is already in the past: the scheduler
     // enqueues on its first tick, then drops the schedule (advance == None).
@@ -500,8 +484,6 @@ async fn scheduler_fires_a_due_schedule_and_stops() {
 
 #[tokio::test]
 async fn scheduler_loop_returns_immediately_when_disabled() {
-    // This run ends by writing the process-global loop telemetry.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let tmp = crate::test_temp_dir().expect("tempdir");
     let mut config = config_with(vec![definition(
         "sched",

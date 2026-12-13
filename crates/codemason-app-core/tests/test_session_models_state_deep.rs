@@ -1572,43 +1572,6 @@ fn paste_text_into_provider_setup_covers_every_field_shape() {
         }
         other => panic!("expected GitLabSetup, got {other:?}"),
     }
-
-    // TelemetrySetup: endpoint (0), interval (2), timeout (3), port (4), and
-    // the unmapped field 1 which is ignored.
-    app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-        endpoint_field: InputField::new(),
-        protocol: codemason_config::OtelProtocol::Http,
-        interval_field: InputField::new(),
-        timeout_field: InputField::new(),
-        port_field: InputField::new(),
-        logs_field: InputField::new(),
-        active_field: 0,
-        error: None,
-    });
-    app.paste_text_into_provider_setup("http://collector");
-    for (field, text) in [(1u8, "ignored"), (2, "30"), (3, "5"), (4, "9090")] {
-        if let Some(ProviderSetupStep::TelemetrySetup { active_field, .. }) =
-            app.provider_setup.as_mut()
-        {
-            *active_field = field;
-        }
-        app.paste_text_into_provider_setup(text);
-    }
-    match app.provider_setup.as_ref().expect("dialog") {
-        ProviderSetupStep::TelemetrySetup {
-            endpoint_field,
-            interval_field,
-            timeout_field,
-            port_field,
-            ..
-        } => {
-            assert_eq!(endpoint_field.text(), "http://collector");
-            assert_eq!(interval_field.text(), "30");
-            assert_eq!(timeout_field.text(), "5");
-            assert_eq!(port_field.text(), "9090");
-        }
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
 }
 
 #[tokio::test]

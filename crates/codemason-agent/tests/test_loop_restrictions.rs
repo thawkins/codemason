@@ -406,14 +406,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -460,7 +458,6 @@ fn tool_result_texts(reply: &codemason_agent::message::Message) -> Vec<String> {
 /// the text-only reply which completes the run normally.
 #[tokio::test]
 async fn test_out_of_tool_set_call_returns_denial_observation() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -529,7 +526,6 @@ async fn test_out_of_tool_set_call_returns_denial_observation() -> Result<()> {
 /// file. The loop continues and completes on the following text-only reply.
 #[tokio::test]
 async fn test_write_to_read_only_path_denied_with_observation() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -597,7 +593,6 @@ async fn test_write_to_read_only_path_denied_with_observation() -> Result<()> {
 /// returns a scope-violation observation. The loop continues and completes.
 #[tokio::test]
 async fn test_out_of_scope_file_operation_denied_with_observation() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -658,7 +653,6 @@ async fn test_out_of_scope_file_operation_denied_with_observation() -> Result<()
 /// `Bash` is not among them while `think` (always allowed) is.
 #[tokio::test]
 async fn test_tool_set_restricts_loop_tool_surface() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) =
         make_processor(event_bus.clone(), vec![ScriptedReply::TextOnly("ack")])?;
@@ -701,7 +695,6 @@ async fn test_tool_set_restricts_loop_tool_surface() -> Result<()> {
 /// following text-only response (no extra LoopTerminated, no budget loss).
 #[tokio::test]
 async fn test_denial_observation_does_not_terminate_loop() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
@@ -762,7 +755,6 @@ async fn test_denial_observation_does_not_terminate_loop() -> Result<()> {
 /// requests offer the full registry (loop restrictions stay out of the way).
 #[tokio::test]
 async fn test_no_tool_set_offers_full_tool_surface() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, captured) =
         make_processor(event_bus.clone(), vec![ScriptedReply::TextOnly("ack")])?;
@@ -796,7 +788,6 @@ async fn test_no_tool_set_offers_full_tool_surface() -> Result<()> {
 /// is structural, not a prompt decision.
 #[tokio::test]
 async fn test_denial_applies_under_auto_approve() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (mut processor, working_dir, _captured) = make_processor(
         event_bus.clone(),

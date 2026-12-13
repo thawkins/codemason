@@ -161,3 +161,18 @@ fn test_valid_json_loads_successfully() {
     assert_eq!(config.username.as_deref(), Some("alice"));
     assert_eq!(config.default_agent, "general");
 }
+
+/// A config written while OpenTelemetry export existed carries a `telemetry`
+/// block and `experimental.open_telemetry`; both keys are retired and must be
+/// ignored rather than make the whole file fail to load.
+#[test]
+fn test_retired_telemetry_keys_are_ignored() {
+    let json = r#"{
+    "username": "alice",
+    "telemetry": { "otel": { "enabled": true, "endpoint": "http://localhost:4318" } },
+    "experimental": { "open_telemetry": true, "parallel_tool_calls": true }
+}"#;
+    let config: Config = serde_json::from_str(json).expect("retired keys must not fail the load");
+    assert_eq!(config.username.as_deref(), Some("alice"));
+    assert!(config.experimental.parallel_tool_calls);
+}

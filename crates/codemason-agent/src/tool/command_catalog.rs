@@ -182,12 +182,6 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         flags: EMPTY,
     },
     CommandCatalogEntry {
-        trigger: "actionloop",
-        description: "Agent action-loop timing: /actionloop [help|clip]",
-        subcommands: EMPTY,
-        flags: EMPTY,
-    },
-    CommandCatalogEntry {
         trigger: "agent",
         description: "Switch the active agent: /agent [<name>] | /agent help",
         subcommands: AGENT_SUBS,
@@ -458,12 +452,6 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         flags: DB_FLAGS,
     },
     CommandCatalogEntry {
-        trigger: "perf",
-        description: "Alias for /profile - toggle the agent-loop perf panel (/perf on|off|help)",
-        subcommands: EMPTY,
-        flags: EMPTY,
-    },
-    CommandCatalogEntry {
         trigger: "plan",
         description: "Delegate planning to the plan agent: /plan <task description> | /plan help",
         subcommands: EMPTY,
@@ -480,12 +468,6 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         description: "Connector management: /connectors list [--verbose] [--category <name>] | claude [query] [--category <name>] [--refresh] | add <id|source> [--force] [--url <address>] | remove <id> | enable <id> | disable <id> | connect <id> | disconnect <id> | auth <id> | test <id> | stores [--check] | marketplace show | help",
         subcommands: CONNECTORS_SUBS,
         flags: CONNECTORS_FLAGS,
-    },
-    CommandCatalogEntry {
-        trigger: "profile",
-        description: "Toggle the agent-loop profiler panel (/profile on|off|help)",
-        subcommands: EMPTY,
-        flags: EMPTY,
     },
     CommandCatalogEntry {
         trigger: "prompt",
@@ -623,18 +605,6 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         trigger: "teams",
         description: "Alias of /team (supports /teams show <name>)",
         subcommands: TEAM_SUBS,
-        flags: EMPTY,
-    },
-    CommandCatalogEntry {
-        trigger: "telemetry",
-        description: "Telemetry management: /telemetry help|on|off|setup|counters|logs",
-        subcommands: EMPTY,
-        flags: EMPTY,
-    },
-    CommandCatalogEntry {
-        trigger: "telemetry_panel",
-        description: "Toggle the telemetry side panel; use `/telemetry counters` to list values",
-        subcommands: EMPTY,
         flags: EMPTY,
     },
     CommandCatalogEntry {

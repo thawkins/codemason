@@ -572,7 +572,7 @@ impl LlmClient for OllamaCloudClient {
                     if line_count <= 3 || has_tool_calls || is_done {
                         // Diagnostic chatter, not session activity: `DEBUG` keeps it
                         // in the local log for a `--log-level debug` run while the
-                        // default `info` floor keeps it out of the OTLP log export.
+                        // default `info` floor keeps it out of the normal log.
                         // The frame content is not lost when it matters - a done
                         // frame that carries tool calls is still recorded at
                         // `INFO` by the "tool_calls found in done frame" event below.

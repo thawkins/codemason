@@ -108,12 +108,7 @@ Fix the code, not the guard: each script prints the file and line it rejects.
 
 Run every `run:` line of the `ms0-regression` job in
 `.github/workflows/ci.yml` (and the two `cargo nextest run -p codemason-types`
-lines at the end of `security-guards`). Most overlap step 3, but the telemetry
-suite needs its own feature flag and is only exercised here:
-
-```
-cargo nextest run -p codemason-telemetry --features telemetry -E "test(test_metric_toggles::)"
-```
+lines at the end of `security-guards`). Most overlap step 3.
 
 ### 8. Clippy
 

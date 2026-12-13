@@ -60,7 +60,7 @@ crate, no `tokio-rusqlite`, no ORM.
 | `codemason-tools-extended` | `masterfetch/cache.rs` |
 | `codemason-types` | `error.rs` only (`#[from] rusqlite::Error`) |
 
-`codemason-telemetry`, `codemason-server`, `codemason-config`, `codemason-connectors`,
+`codemason-server`, `codemason-config`, `codemason-connectors`,
 `codemason-plugins`, `codemason-surface`, `codemason-tools-core` contain **no SQLite**.
 
 ### 1.2 The five stores

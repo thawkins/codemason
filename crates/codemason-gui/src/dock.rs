@@ -18,12 +18,12 @@
 //!
 //! # Fixed tabs
 //!
-//! The Context, log, profile, tasks, memory and Auto-fix panes are fixed tabs
+//! The Context, log, tasks, memory and Auto-fix panes are fixed tabs
 //! beside the sessions sidebar ([`PaneId::LEFT_TABS`], pinned by
 //! [`pin_left_tabs`]): the dock's chrome neither closes, moves nor floats
 //! them, and [`pane_wanted`] keeps them present whenever the sidebar is.
 //! Their flags pick the group's front tab rather than its membership, so
-//! `Alt+C`, `Alt+L`, `Alt+P`, `Alt+I`, `Alt+M` and `Alt+X` bring one to the
+//! `Alt+C`, `Alt+L`, `Alt+I`, `Alt+M` and `Alt+X` bring one to the
 //! front instead of displacing the others, and the shell turns the panel they
 //! cover off when the user picks another tab.
 //!
@@ -65,8 +65,6 @@ pub enum PaneId {
     Sessions,
     /// The tracing log.
     Log,
-    /// The active agent profile.
-    Profile,
     /// The task list.
     Tasks,
     /// The memory browser.
@@ -85,12 +83,11 @@ pub enum PaneId {
 
 impl PaneId {
     /// Every pane, in declaration order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 10] = [
         Self::Messages,
         Self::Prompt,
         Self::Sessions,
         Self::Log,
-        Self::Profile,
         Self::Tasks,
         Self::Memory,
         Self::Context,
@@ -116,7 +113,6 @@ impl PaneId {
             Self::Prompt => "Prompt",
             Self::Sessions => "Sessions",
             Self::Log => "Log",
-            Self::Profile => "Profile",
             Self::Tasks => "Tasks",
             Self::Memory => "Memory",
             Self::Context => "Context",
@@ -130,7 +126,7 @@ impl PaneId {
     ///
     /// The transcript and the prompt are the window's canvas: they can
     /// neither move, close nor take tabs, so craft-ui draws them without a
-    /// tab strip. The Context, log, profile, tasks, memory and Auto-fix panes
+    /// tab strip. The Context, log, tasks, memory and Auto-fix panes
     /// are fixed tabs beside the sessions sidebar ([`Self::LEFT_TABS`]): they
     /// stay in
     /// their group and cannot be closed, moved or floated, but they take tabs
@@ -146,12 +142,7 @@ impl PaneId {
                 accepts_splits: true,
                 ..Permissions::PROTECTED
             },
-            Self::Context
-            | Self::Autofix
-            | Self::Log
-            | Self::Profile
-            | Self::Tasks
-            | Self::Memory => Permissions {
+            Self::Context | Self::Autofix | Self::Log | Self::Tasks | Self::Memory => Permissions {
                 movable: false,
                 floatable: false,
                 closable: false,
@@ -175,17 +166,16 @@ impl PaneId {
     pub const fn is_left_tab(self) -> bool {
         matches!(
             self,
-            Self::Context | Self::Autofix | Self::Log | Self::Profile | Self::Tasks | Self::Memory
+            Self::Context | Self::Autofix | Self::Log | Self::Tasks | Self::Memory
         )
     }
 
     /// The fixed tabs of the left column, after the sessions sidebar, in tab
     /// order.
-    pub const LEFT_TABS: [Self; 6] = [
+    pub const LEFT_TABS: [Self; 5] = [
         Self::Context,
         Self::Autofix,
         Self::Log,
-        Self::Profile,
         Self::Tasks,
         Self::Memory,
     ];
@@ -197,7 +187,7 @@ impl PaneId {
 /// sessions sidebar ([`PaneId::LEFT_TABS`]) go with the sidebar, so hiding the
 /// sidebar still collapses the left column: they are shown while
 /// `App::sidebar.visible` is, and one of them is shown on its own while its
-/// flag says it is in front (`Alt+C`, `Alt+L`, `Alt+P`, `Alt+I`, `Alt+M`,
+/// flag says it is in front (`Alt+C`, `Alt+L`, `Alt+I`, `Alt+M`,
 /// `Alt+X`), so
 /// a panel turned on with the sidebar hidden still appears. Their flags pick
 /// the group's front tab rather than its membership, so the six coexist as
@@ -219,7 +209,6 @@ pub fn pane_wanted(app: &App, pane: PaneId) -> bool {
         PaneId::Context => app.sidebar.visible || app.show_context_panel,
         PaneId::Autofix => app.sidebar.visible || app.show_autofix_panel,
         PaneId::Log => app.sidebar.visible || app.show_log,
-        PaneId::Profile => app.sidebar.visible || app.show_profile,
         PaneId::Tasks => app.sidebar.visible || app.show_tasks_panel,
         PaneId::Memory => app.sidebar.visible || app.show_memory,
         PaneId::Sessions => app.sidebar.visible,
@@ -263,7 +252,6 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
         PaneId::Context => app.show_context_panel,
         PaneId::Autofix => app.show_autofix_panel,
         PaneId::Log => app.show_log,
-        PaneId::Profile => app.show_profile,
         PaneId::Tasks => app.show_tasks_panel,
         PaneId::Memory => app.show_memory,
         PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue | PaneId::Diff => {
@@ -279,7 +267,7 @@ pub fn pane_is_flag_set(app: &App, pane: PaneId) -> bool {
 /// [`sync_visibility`] then hides the pane, keeping its place.
 ///
 /// The sessions sidebar is hidden by app-core's own action here
-/// (`sessions_sidebar_state::hide`). The log, profile,
+/// (`sessions_sidebar_state::hide`). The log,
 /// tasks and memory panels are hidden by their toggle chord, which the
 /// caller sends through `App::handle_key` exactly as the keyboard shortcut
 /// does: this function returns it. The Diff pane has no toggle chord (the
@@ -311,15 +299,13 @@ pub fn close_in_app(app: &mut App, pane: PaneId) -> Option<KeyInput> {
             app.diff_pane.shown = false;
             return None;
         }
-        PaneId::Log | PaneId::Profile | PaneId::Tasks | PaneId::Memory | PaneId::Autofix => {
-            panel_command(pane)?
-        }
+        PaneId::Log | PaneId::Tasks | PaneId::Memory | PaneId::Autofix => panel_command(pane)?,
     };
     crate::keys::command_key_input(&craft_keymap::CommandRef::new(command))
 }
 
 /// The keymap command that toggles `pane`, for the panels app-core shows and
-/// hides by a chord: the log, profile, tasks and memory panels.
+/// hides by a chord: the log, tasks and memory panels.
 ///
 /// # Arguments
 ///
@@ -335,7 +321,6 @@ pub const fn panel_command(pane: PaneId) -> Option<&'static str> {
         PaneId::Context => Some("panel.context"),
         PaneId::Autofix => Some("panel.autofix"),
         PaneId::Log => Some("panel.log"),
-        PaneId::Profile => Some("panel.profile"),
         PaneId::Tasks => Some("panel.tasks"),
         PaneId::Memory => Some("panel.memory"),
         PaneId::Messages | PaneId::Prompt | PaneId::Sessions | PaneId::Queue | PaneId::Diff => None,
@@ -361,7 +346,6 @@ pub fn pane_takes_keys(app: &App, pane: PaneId) -> bool {
         PaneId::Messages
         | PaneId::Prompt
         | PaneId::Log
-        | PaneId::Profile
         | PaneId::Tasks
         | PaneId::Context
         | PaneId::Autofix
@@ -486,8 +470,8 @@ pub fn default_layout() -> Layout<PaneId> {
 /// group, in [`PaneId::LEFT_TABS`] order after the sidebar's tab.
 ///
 /// A layout saved before these panes became fixed tabs may have them
-/// elsewhere (the log and tasks panes were in the right column, the profile
-/// and memory panes after another pane) or hidden; this moves each into the
+/// elsewhere (the log and tasks panes were in the right column, the memory
+/// pane after another pane) or hidden; this moves each into the
 /// group that holds the sessions sidebar, in order, and forgets where it was
 /// hidden. A layout without the sessions sidebar (hidden) is left alone, so
 /// the panes keep their hidden places; the shell calls this again each frame,
@@ -713,13 +697,16 @@ enum StoredDock {
 }
 
 /// Panes earlier versions had and this one does not: the Active agents and
-/// Teams panes, whose rows and actions moved into the Sessions pane.
-const REMOVED_PANES: [&str; 2] = ["ActiveAgents", "Teams"];
+/// Teams panes, whose rows and actions moved into the Sessions pane, and the
+/// Profile pane, removed with the agent-loop profiler.
+const REMOVED_PANES: [&str; 3] = ["ActiveAgents", "Teams", "Profile"];
 
 /// `value`, a stored layout file, without the [`REMOVED_PANES`]: they are
 /// taken out of every tab group (its `active` index kept in range) and out
-/// of the hidden places, so a layout saved before they were removed still
-/// loads instead of falling back to the default.
+/// of the hidden places, and a hidden place's optional reference to one (its
+/// `anchor`, or the `before` of a tab placement) becomes `null`, so a layout
+/// saved before they were removed still loads instead of falling back to the
+/// default.
 ///
 /// # Arguments
 ///
@@ -744,7 +731,16 @@ pub fn drop_removed_panes(value: serde_json::Value) -> serde_json::Value {
             let mut map: serde_json::Map<String, Value> = map
                 .into_iter()
                 .filter(|(key, _)| !REMOVED_PANES.contains(&key.as_str()))
-                .map(|(key, item)| (key, drop_removed_panes(item)))
+                .map(|(key, item)| {
+                    // `anchor` and `Tab.before` are `Option<PaneId>`: a
+                    // removed pane there would fail the whole decode.
+                    let item = if matches!(key.as_str(), "anchor" | "before") && removed(&item) {
+                        Value::Null
+                    } else {
+                        drop_removed_panes(item)
+                    };
+                    (key, item)
+                })
                 .collect();
             let len = map.get("panels").and_then(Value::as_array).map(Vec::len);
             if let (Some(len), Some(active)) = (len, map.get_mut("active"))

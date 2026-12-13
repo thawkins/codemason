@@ -264,14 +264,12 @@ fn make_processor_with_notify(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -351,7 +349,6 @@ fn think_call() -> ScriptedReply {
 /// inactive afterwards.
 #[tokio::test]
 async fn test_esc_between_iterations_stops_loop_with_interrupted() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (chat_tx, mut chat_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -466,7 +463,6 @@ async fn test_esc_between_iterations_stops_loop_with_interrupted() -> Result<()>
 /// the scripted tool call never executes.
 #[tokio::test]
 async fn test_esc_mid_llm_response_stops_before_tool_phase() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (chat_tx, mut chat_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -574,7 +570,6 @@ async fn test_esc_mid_llm_response_stops_before_tool_phase() -> Result<()> {
 /// `budget_exhausted`, and no LLM request is sent at all.
 #[tokio::test]
 async fn test_interrupt_wins_over_budget_gate() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -620,7 +615,6 @@ async fn test_interrupt_wins_over_budget_gate() -> Result<()> {
 /// plain chat turn is unaffected - no `LoopTerminated` publication.
 #[tokio::test]
 async fn test_interrupt_without_loop_is_noop() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) =
@@ -662,7 +656,6 @@ async fn test_interrupt_without_loop_is_noop() -> Result<()> {
 /// well-formed (user message + assistant message) for the resume path.
 #[tokio::test]
 async fn test_interrupted_turn_is_persisted_for_resume() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) = make_processor(

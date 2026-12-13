@@ -43,7 +43,7 @@ the project root `README.md` and the **Tutorial** in
    - 7.19 [`yolo`](#719-yolo)
    - 7.20 [`edit_log`](#720-edit_log)
    - 7.21 [`prices`](#721-prices)
-   - 7.22 [`telemetry`](#722-telemetry)
+   - 7.22 [`telemetry` (removed)](#722-telemetry-removed)
    - 7.23 [`agent_perf`](#723-agent_perf)
    - 7.24 [Search API keys](#724-search-api-keys)
    - 7.25 [`sdd`](#725-sdd)
@@ -80,7 +80,6 @@ All codemason runtime behaviour is driven by a single layered JSON configuration
 - **Agent defaults and overrides** (system prompts, max steps, skills)
 - **Permissions** (allow / deny / ask rules, bash and directory allow/deny lists)
 - **Memory, compaction, and retrieval** settings
-- **Telemetry / OpenTelemetry export**
 - **External integrations** (GitLab)
 - **Feature flags** (experimental, SDD, pie-gap, triggers, research)
 
@@ -180,7 +179,7 @@ different merge strategies:
 (`./.codemason/codemason.json`) is repository content, so `Config::merge_project`
 strips the privileged keys before the merge and logs each rejected key at
 `warn!`. A project file may **not** set: `yolo`, permission allow-rules, the
-`bash`/`dirs` lists, `telemetry`, `hooks`, `openai`, `mcp` (a stdio server
+`bash`/`dirs` lists, `hooks`, `openai`, `mcp` (a stdio server
 spawns a subprocess with no permission prompt), `acp` (an ACP agent spawns
 verbatim, and the section controls the editor-facing server), or any provider's
 `api` block (which redirects the provider credential and prompt stream). Nor
@@ -216,8 +215,7 @@ global value is never copied into a project file.
 | `yolo`, `edit_log` | OR semantics: if the overlay sets `true`, it wins. |
 | `sdd`, `piegap` | OR semantics: a flag enabled in either layer stays enabled. |
 | `research.open_access_recovery`, `research.exclude_academic_engines` | OR semantics. `contact_email`, `oa_min_full_text_chars`, `max_concepts`, and `max_findings`: overlay overrides when present (and different from the default). |
-| `telemetry` | If overlay enables telemetry, the whole overlay `otel` block replaces the base. Otherwise maps (`resource_attributes`, `metrics`) are unioned. |
-| `experimental` | `open_telemetry` and `parallel_tool_calls`: OR semantics. Other fields: overlay defaults. |
+| `experimental` | `parallel_tool_calls`: OR semantics. Other fields: overlay defaults. |
 | `plugins` | Overlay wins wholesale when the `plugins` section is present, so a project-level block is not discarded by an absent user-global block. |
 | `connectors` | Overlay wins wholesale when the `connectors` section is present, so a project-level block is not discarded by an absent user-global block. |
 | `input_queue_capacity` | Overlay wins when explicitly set, so a project-level override is not discarded by an absent user-global value. |
@@ -739,7 +737,6 @@ Feature flags for experimental functionality.
 ```json
 {
   "experimental": {
-    "open_telemetry": false,
     "parallel_tool_calls": false,
     "max_background_agents": 8,
     "background_agent_timeout": 3600
@@ -751,19 +748,11 @@ Feature flags for experimental functionality.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `open_telemetry` | `bool` | `false` | Enable OpenTelemetry trace export (legacy; prefer `telemetry.otel`). |
 | `parallel_tool_calls` | `bool` | `false` | Allow multiple tool calls from a single model turn to execute in parallel. |
 | `max_background_agents` | `usize` | `8` | Maximum concurrent background sub-agent tasks. |
 | `background_agent_timeout` | `u64` | `3600` | Timeout in seconds for background sub-agent tasks. |
 
-`open_telemetry` is mapped as a deprecated alias: if `telemetry.otel` is not
-explicitly enabled but `experimental.open_telemetry` is `true`, telemetry is
-enabled with default settings and a deprecation warning is emitted.
-
-Because the alias is applied **after** the `telemetry` block on every load, a
-`true` here re-enables export no matter what `/telemetry off` wrote. `/telemetry
-on|off` (and the auto-disable after repeated export failures) therefore removes
-the key from the file when it saves, so the switch survives a restart.
+The retired `open_telemetry` key is ignored when an older config still has it.
 
 ---
 
@@ -1144,104 +1133,11 @@ When merged, overlay entries replace base entries with the same model id
 
 ---
 
-### 7.22 `telemetry`
+### 7.22 `telemetry` (removed)
 
-OpenTelemetry metrics export configuration.
-
-```json
-{
-  "telemetry": {
-    "otel": {
-      "enabled": false,
-      "endpoint": "http://localhost:4318",
-      "protocol": "http",
-      "export_interval_seconds": 30,
-      "export_timeout_seconds": 10,
-      "service_name": "codemason",
-      "resource_attributes": { "deployment.environment": "production" },
-      "metrics": { "codemason.tool.call_count": false },
-      "internal_port": null,
-      "cardinality_limit": 1000,
-      "logs": { "enabled": false, "level": "info" }
-    }
-  }
-}
-```
-
-#### `TelemetryConfig` schema
-
-Wraps `OtelConfig` as `telemetry.otel`.
-
-#### `OtelConfig` schema
-
-| Field | Type | Default | Description |
-| ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `false` | Master on/off switch. |
-| `endpoint` | `String` | `"http://localhost:4318"` | OTLP endpoint base URL. Must be `http://` or `https://`. codemason appends the OTLP/HTTP signal path (`/v1/metrics`) to a base URL, so `http://localhost:4318` exports to `http://localhost:4318/v1/metrics`; a base path (`https://gw.example.com/otel`) is kept. An endpoint that already names a signal path (`.../v1/metrics`) is used exactly as written. |
-| `protocol` | `OtelProtocol` | `http` | Transport: `http` or `grpc`. |
-| `export_interval_seconds` | `u64` | `30` | Batch export interval. Must be > 0 when enabled. |
-| `export_timeout_seconds` | `u64` | `10` | Per-export request timeout. Must be > 0 when enabled. |
-| `service_name` | `String` | `"codemason"` | `service.name` resource attribute. Must not be empty. |
-| `resource_attributes` | `HashMap<String, String>` | `{}` | Custom resource attributes appended to every metric. |
-| `metrics` | `HashMap<String, bool>` | `{}` | Per-metric enable/disable toggles. Absent = enabled by default. |
-| `internal_port` | `Option<u16>` | `None` | Optional in-process Prometheus text endpoint port. |
-| `cardinality_limit` | `usize` | `1000` | Max distinct attribute combinations per metric before overflow into `unknown` bucket. |
-| `logs` | `OtelLogsConfig` | `{ enabled: false, level: "info" }` | OTLP log-signal export of codemason's `tracing` events (see below). |
-
-#### `OtelLogsConfig` schema (`telemetry.otel.logs`)
-
-Codemason logs through `tracing` to a local sink: the GUI log panel in a terminal
-session, or stderr in a headless/server run. When telemetry is on, a **second**
-destination - the same OTLP collector that receives the metrics - is fed from
-this block, without redirecting the local sink. There is no separate logs
-switch: `/telemetry on` writes `enabled: true` here alongside
-`telemetry.otel.enabled`, `/telemetry off` clears it, and `/telemetry logs
-[<level>]` only changes how much is exported.
-
-| Field | Type | Default | Description |
-| ----- | ---- | ------- | ----------- |
-| `enabled` | `bool` | `false` | Ship `tracing` events over the OTLP logs signal. Maintained by `/telemetry on\|off` (which sets it together with `telemetry.otel.enabled`); a hand-edited `true` still requires `telemetry.otel.enabled: true` to export anything. The setup dialog prefills `Logs level` with the current level (or `info`); a blank field keeps the default rather than clearing this flag - `/telemetry on\|off` is the only switch. |
-| `level` | `String` | `"info"` | Minimum severity exported: `trace`, `debug`, `info`, `warn` or `error`. A value outside that list is a validation problem; an unknown value falls back to `info`. Events below the level still reach the local sink. |
-
-The logs signal travels on the same `endpoint`, `protocol` and
-`export_timeout_seconds` as the metrics, posting to the `/v1/logs` sibling of the
-metrics path (so `http://localhost:4318` sends logs to
-`http://localhost:4318/v1/logs`), batches on the same
-`export_interval_seconds`, and obeys the same TLS rule for gRPC (a cleartext
-non-loopback endpoint is refused). Every exported body is passed through the
-shared credential redactor and every exported attribute through the
-metric-attribute sensitive-data guard; a body longer than 16 KiB is truncated
-with a `... [truncated]` marker. If the log exporter cannot be built, the
-failure is logged at `warn` level and the metric signal keeps running.
-
-```json
-{
-  "telemetry": {
-    "otel": {
-      "enabled": true,
-      "endpoint": "http://localhost:4318",
-      "logs": { "enabled": true, "level": "warn" }
-    }
-  }
-}
-```
-
-The legacy `experimental.open_telemetry` flag is mapped as a deprecated alias
-via `apply_legacy_flag()`. A `/telemetry on|off` save deletes that key so the
-explicit block wins on the next start.
-
-`enabled` is validated together with the rest of the block by
-`OtelConfig::validate`, which reports an empty `endpoint` once (the URL shape is
-checked only when the field is non-empty). `/telemetry on` refuses to persist a
-block that fails validation, rather than writing a configuration the next start
-would reject.
-
-Settings are written to the **user-global** `codemason.json`
-(`$XDG_CONFIG_HOME/codemason/codemason.json`); a project `.codemason/codemason.json` cannot
-hold them, because the repo-content guard discards a project overlay's whole
-`telemetry` block so a repository can neither redirect nor enable the export.
-A save creates the user-global config directory when it does not exist yet -
-without it the lock file cannot be created and the save fails.
+OpenTelemetry export has been removed. A `telemetry` block left in an older
+config file is ignored, as are `experimental.open_telemetry` and
+`agent_perf.profiling`.
 
 ---
 
@@ -1253,7 +1149,6 @@ Agent-loop performance configuration.
 {
   "agent_perf": {
     "enabled": true,
-    "profiling": false,
     "step_budget_secs": 300,
     "stall_timeout_secs": 60,
     "max_concurrent_tools": 4,
@@ -1267,7 +1162,6 @@ Agent-loop performance configuration.
 | Field | Type | Default | Validation | Description |
 | ----- | ---- | ------- | ---------- | ----------- |
 | `enabled` | `bool` | `true` | — | Master switch. When `false`, all performance optimisations short-circuit. |
-| `profiling` | `bool` | `false` | — | Emit detailed per-scope timing logs at `info` level. |
 | `step_budget_secs` | `u64` | `300` | >= 5 | Maximum wall-clock seconds per agent step. |
 | `stall_timeout_secs` | `u64` | `60` | >= 5 | Maximum seconds without a stream delta before stall recovery fires. |
 | `max_concurrent_tools` | `u32` | `min(available_parallelism, 4)` | >= 1 | Maximum parallel tool calls per turn. |
@@ -2249,19 +2143,6 @@ need all of these — every section has defaults, so an empty `{}` is valid.
       "output_per_1m": 10.00
     }
   ],
-  "telemetry": {
-    "otel": {
-      "enabled": false,
-      "endpoint": "http://localhost:4318",
-      "protocol": "http",
-      "export_interval_seconds": 30,
-      "export_timeout_seconds": 10,
-      "service_name": "codemason",
-      "cardinality_limit": 1000,
-      "logs": { "enabled": false, "level": "info" }
-    }
-  },
-
   "agent_perf": {
     "enabled": true,
     "step_budget_secs": 300,
@@ -2421,26 +2302,6 @@ The base URL can also be set via `GENERIC_OPENAI_API_BASE` env var.
 ```json
 {
   "code_index": { "enabled": false }
-}
-```
-
-### OpenTelemetry export to a collector
-
-```json
-{
-  "telemetry": {
-    "otel": {
-      "enabled": true,
-      "endpoint": "http://otel-collector:4318",
-      "protocol": "http",
-      "export_interval_seconds": 15,
-      "service_name": "codemason-prod",
-      "resource_attributes": {
-        "deployment.environment": "production",
-        "host.name": "build-server-01"
-      }
-    }
-  }
 }
 ```
 

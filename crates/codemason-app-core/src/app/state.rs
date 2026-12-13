@@ -17,7 +17,6 @@ use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::trigger::TriggerRuntime;
-use codemason_config::OtelProtocol;
 use codemason_connectors::{ALL_CATEGORY, CatalogueBrowser, CategoryFilter, CategoryFilterState};
 use codemason_types::caret::{CaretEdit, TextCaret};
 use codemason_types::question::{clamp_option_index, resolve_default_option_index};
@@ -836,30 +835,6 @@ pub enum ProviderSetupStep {
         /// Which tier bucket the model will be assigned to.
         target_tier: codemason_llm::providers::router_config::Tier,
     },
-    // -- Telemetry setup step -----------------------------------------
-    /// Multi-field telemetry (OpenTelemetry) configuration: endpoint, protocol,
-    /// export interval, timeout, and internal Prometheus port.
-    ///
-    /// Tab cycles between fields; Enter validates and saves.
-    TelemetrySetup {
-        /// OTLP endpoint URL.
-        endpoint_field: crate::input_field::InputField,
-        /// Transport protocol (HTTP or gRPC).
-        protocol: OtelProtocol,
-        /// Metric export interval in seconds.
-        interval_field: crate::input_field::InputField,
-        /// Per-export request timeout in seconds.
-        timeout_field: crate::input_field::InputField,
-        /// Optional internal Prometheus port (`""` means disabled).
-        port_field: crate::input_field::InputField,
-        /// OTLP logs-signal level (`trace`..`error`); `""` disables log
-        /// export (spec `otel` FR-036).
-        logs_field: crate::input_field::InputField,
-        /// Currently focused field index (0..=5).
-        active_field: u8,
-        /// Optional validation or save error message.
-        error: Option<String>,
-    },
 }
 
 impl ProviderSetupStep {
@@ -1058,14 +1033,6 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     SlashCommandDef {
         trigger: "loop",
         description: "Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop help shows usage",
-    },
-    SlashCommandDef {
-        trigger: "profile",
-        description: "Toggle the agent-loop profiler panel (/profile on|off|help)",
-    },
-    SlashCommandDef {
-        trigger: "perf",
-        description: "Alias for /profile - toggle the agent-loop perf panel (/perf on|off|help)",
     },
     SlashCommandDef {
         trigger: "stats",
@@ -1272,14 +1239,6 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "Toggle mouse support: /mouse on | off | help",
     },
     SlashCommandDef {
-        trigger: "telemetry",
-        description: "Telemetry management: /telemetry help|on|off|setup|counters|logs",
-    },
-    SlashCommandDef {
-        trigger: "telemetry_panel",
-        description: "Toggle the telemetry side panel; use `/telemetry counters` to list values",
-    },
-    SlashCommandDef {
         trigger: "tools",
         description: "List every registered tool: /tools (help) | /tools list|show | /tools help",
     },
@@ -1294,10 +1253,6 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     SlashCommandDef {
         trigger: "editlog",
         description: "Edit-operation logging: /editlog on|off|status|show|analyse|clear",
-    },
-    SlashCommandDef {
-        trigger: "actionloop",
-        description: "Agent action-loop timing: /actionloop [help|clip]",
     },
     SlashCommandDef {
         trigger: "bug-report",
@@ -1771,14 +1726,10 @@ pub enum ScrollbarDragPane {
     Messages,
     /// Dragging the log pane scrollbar.
     Log,
-    /// Dragging the profile pane scrollbar.
-    Profile,
     /// Dragging the Tasks pane scrollbar.
     Tasks,
     /// Dragging the Memory pane scrollbar.
     Memory,
-    /// Dragging the Telemetry pane scrollbar.
-    Telemetry,
     /// Dragging the Context pane scrollbar.
     ContextPanel,
 }
@@ -1790,14 +1741,10 @@ pub enum SelectionPane {
     Messages,
     /// Selection in the log pane.
     Log,
-    /// Selection in the profile pane.
-    Profile,
     /// Selection in the Tasks pane.
     Tasks,
     /// Selection in the Memory pane.
     Memory,
-    /// Selection in the Telemetry pane.
-    Telemetry,
     /// Selection in the Context panel.
     ContextPanel,
     /// Selection in the chat-screen input widget.
@@ -4144,14 +4091,10 @@ pub struct App {
     pub backend_panel: Option<BackendPanelState>,
     /// Whether the log panel is visible.
     pub show_log: bool,
-    /// Whether the realtime profiling panel is visible.
-    pub show_profile: bool,
     /// Whether the TASKS side panel is visible.
     pub show_tasks_panel: bool,
     /// Whether the Memory panel is visible (toggled via Alt+M).
     pub show_memory: bool,
-    /// Whether the Telemetry panel is visible (toggled via `/telemetry_panel`).
-    pub show_telemetry: bool,
     /// Whether the Context panel is visible (toggled via Alt+C).
     pub show_context_panel: bool,
     /// Whether the Auto-fix panel is visible (toggled via Alt+X).
@@ -4183,23 +4126,15 @@ pub struct App {
     /// when it was last rendered, so a new entry only invalidates the newly
     /// added group rather than the entire cache (C-008).
     pub log_seq: u64,
-    /// How many log-window entries the burst limit withheld from OTLP export
-    /// since the last gap notice (spec `otel` FR-036). Reported on the next
-    /// entry that fits again, so a collector sees the gap rather than silence.
-    pub withheld_log_exports: u64,
     /// Optional file path used to spool log-panel contents when it is visible.
     pub log_window_path: Option<std::path::PathBuf>,
     /// Scroll offset for the log panel (lines from bottom).
     pub log_scroll_offset: u16,
-    /// Scroll offset for the profile panel (lines from bottom).
-    pub profile_scroll_offset: u16,
     /// Scroll offset for the TODO Tasks panel (lines from bottom; render
-    /// maps it via `max_scroll - scroll`, matching the Profile panel).
+    /// maps it via `max_scroll - scroll`).
     pub tasks_scroll_offset: u16,
     /// Scroll offset for the Memory panel (lines from top).
     pub memory_scroll_offset: u16,
-    /// Scroll offset for the Telemetry panel (lines from top).
-    pub telemetry_scroll_offset: u16,
     /// Scroll offset for the Context panel (lines from top).
     pub context_scroll_offset: u16,
     /// Scroll offset for the Auto-fix panel (lines from top).
@@ -6189,11 +6124,9 @@ impl App {
 
         // Retire each ghost through history (FR-028) so a run whose
         // completion event was dropped still shows up in the finished list
-        // with its real status, and keep the active-agents gauge in step.
+        // with its real status.
         for ghost in &removed_ghosts {
-            if self.retire_reconciled_task(ghost) {
-                codemason_telemetry::counters::add_agents_active(-1);
-            }
+            self.retire_reconciled_task(ghost);
         }
 
         // Add missing running entries; refresh status for tracked ones.
@@ -6209,9 +6142,6 @@ impl App {
             } else if entry.status == TaskStatus::Running {
                 self.active_tasks.push(entry.clone());
                 added.push(entry);
-                // Balance the decrement a later retirement of this row makes:
-                // the dropped `SubagentStart` never incremented the gauge.
-                codemason_telemetry::counters::add_agents_active(1);
             }
         }
 

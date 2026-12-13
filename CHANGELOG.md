@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Removed
+
+- Removed OpenTelemetry export: the `codemason-telemetry` crate, the
+  `/telemetry` and `/telemetry_panel` commands, the telemetry setup dialog, the
+  `TELE` status-bar chip and the log window's re-emit of panel entries to
+  `tracing` (it existed only to feed the OTLP logs signal).
+- Removed the agent-loop profiler: `/profile`, `/perf`, `/actionloop`, the
+  Profile pane and its `Alt+P` | `Cmd+Shift+P` shortcut (`panel.profile`). A
+  saved dock layout that still names the Profile pane loads without it.
+- Dropped the third-party crates only telemetry used: `opentelemetry`,
+  `opentelemetry_sdk`, `opentelemetry-otlp`, `opentelemetry-http`,
+  `opentelemetry-proto`, `tonic`, `tonic-prost`, `tonic-types`, `prost`,
+  `prost-derive`, `prost-types` and `hyper-timeout`.
+- Config: a `telemetry` block, `experimental.open_telemetry` and
+  `agent_perf.profiling` are no longer read; an older config that still has
+  them loads unchanged.
+
 ### Fixed
 
 - Fixed: a plugin installed from the plugin store went into the session
