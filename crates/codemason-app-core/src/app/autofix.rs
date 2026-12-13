@@ -34,6 +34,12 @@ use crate::autofix_panel::AutofixMode;
 /// (tens of seconds), so a slower read than the housekeeping pass is plenty.
 pub const AUTOFIX_PANEL_REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How often the same read runs while the panel is hidden, when only the
+/// status bar's Auto-fix line uses it. The watcher records at most once a poll
+/// (30 s at the shortest), and every key that changes a binding here asks for
+/// a read at once, so a slower cadence loses nothing the bar shows.
+pub const AUTOFIX_STATUS_REFRESH: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// What `/autofix bind` should look the request up by, decided on the thread
 /// that took the key.
 ///
@@ -1555,8 +1561,9 @@ impl App {
     /// thread reads them ([`crate::autofix_panel::read_panel`]) and leaves the
     /// result in [`App::autofix_panel_read`]; this pass moves a finished read
     /// into [`App::autofix_panel`] and starts the next one once every
-    /// [`AUTOFIX_PANEL_REFRESH`]. Called from the housekeeping pass, one read at
-    /// a time.
+    /// [`AUTOFIX_PANEL_REFRESH`] while the panel is shown, and every
+    /// [`AUTOFIX_STATUS_REFRESH`] while it is hidden. Called from the
+    /// housekeeping pass, one read at a time.
     ///
     /// It runs whether or not the panel is shown: the status bar reads the
     /// same view for the focused session ([`App::autofix_status_line`]), and a
@@ -1564,9 +1571,14 @@ impl App {
     /// has no wake-up to report.
     pub fn refresh_autofix_panel(&mut self) {
         self.apply_autofix_panel_read();
+        let interval = if self.show_autofix_panel {
+            AUTOFIX_PANEL_REFRESH
+        } else {
+            AUTOFIX_STATUS_REFRESH
+        };
         let due = self
             .autofix_panel_read_at
-            .is_none_or(|at| at.elapsed() >= AUTOFIX_PANEL_REFRESH);
+            .is_none_or(|at| at.elapsed() >= interval);
         // One read at a time: a second would only race the first into the slot,
         // and the state it describes is already on its way.
         if !due || self.autofix_panel_reading() {

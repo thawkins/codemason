@@ -3886,6 +3886,39 @@ impl Storage {
         attempts_since_resume(&conn, session_id, head_sha, kind)
     }
 
+    /// [`Storage::autofix_attempts`] for every kind at once: one query per
+    /// request instead of one per kind, for the Auto-fix panel.
+    ///
+    /// # Returns
+    ///
+    /// The attempt count per kind; a kind with no wake-up is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn autofix_attempts_by_kind(
+        &self,
+        session_id: &str,
+        head_sha: &str,
+    ) -> Result<HashMap<String, u32>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT e.kind, COUNT(DISTINCT e.fired_at) FROM autofix_events e \
+             LEFT JOIN session_requests r ON r.session_id = e.session_id \
+             WHERE e.session_id = ?1 AND e.head_sha = ?2 \
+               AND e.fired_at > COALESCE(r.autofix_resumed_at, '') \
+             GROUP BY e.kind",
+        )?;
+        let rows = stmt.query_map(params![session_id, head_sha], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        rows.map(|row| {
+            row.map(|(kind, count)| (kind, u32::try_from(count).unwrap_or(u32::MAX)))
+                .map_err(Into::into)
+        })
+        .collect()
+    }
+
     /// How many wake-ups session `session_id` has had since Auto-fix was last
     /// turned on, across every commit and trigger kind; items recorded
     /// together count once. Notices are not wake-ups for work and are not
