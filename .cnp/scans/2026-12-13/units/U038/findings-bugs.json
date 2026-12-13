@@ -1,0 +1,132 @@
+[
+  {
+    "title": "Backup path built with with_extension collides for files sharing a stem, so rollback restores the wrong file's content",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/file_ops/mod.rs",
+    "line": 257,
+    "fingerprint": "logic:crates/codemason-agent/src/file_ops/mod.rs:commit_all",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 257,
+        "quote": "let backup = path.with_extension(\"codemason_backup\");"
+      },
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 276,
+        "quote": "tokio::fs::write(&backup, cur.as_bytes()).await?;"
+      },
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 327,
+        "quote": "let backup = p.with_extension(\"codemason_backup\");"
+      },
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 329,
+        "quote": "if let Err(e) = tokio::fs::rename(&backup, &p).await {"
+      }
+    ],
+    "scenario": "A batch edits src/foo.rs and src/foo.toml (or src/foo and src/foo.rs). with_extension replaces the extension, so both tasks write their backup to src/foo.codemason_backup concurrently; the last writer wins. If any other edit in the batch conflicts or errors, rollback renames that single backup over each applied file: one file gets the other file's original content (silent data loss), and the second rename then fails because the backup is gone, leaving that file with the new content while applied is cleared and reported as not applied.",
+    "fix": "Derive the backup name by appending to the full file name (e.g. path.with_file_name(format!(\"{}.codemason_backup\", file_name))) or keep a per-edit unique backup path (Uuid) in memory and use it in rollback.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U038"
+    ]
+  },
+  {
+    "title": "Backup write failure aborts commit_all with Err before rollback, leaving other files already written",
+    "domain": "bugs",
+    "category": "error-handling",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/file_ops/mod.rs",
+    "line": 276,
+    "fingerprint": "error-handling:crates/codemason-agent/src/file_ops/mod.rs:commit_all",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 276,
+        "quote": "tokio::fs::write(&backup, cur.as_bytes()).await?;"
+      },
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 317,
+        "quote": "Ok(Err(e)) => return Err(e).context(\"commit task failed\"),"
+      }
+    ],
+    "scenario": "In a multi-file batch, one task cannot write its backup (read-only directory, disk full). The `?` turns that into Ok(Err) for the task; the join loop returns Err immediately. Files committed by earlier/sibling tasks keep their new content (remaining JoinHandles are dropped, not cancelled, so they keep writing), the rollback block at line 323 never runs, and the caller only sees an error, so the batch is partially applied with no record of which files changed. Every other failure in the task is reported as Ok((path, None, Some(err))) and rolled back; this one path is not.",
+    "fix": "Map the backup write error to the same per-file error tuple as the other branches: `if let Err(e) = tokio::fs::write(&backup, cur.as_bytes()).await { return Ok((path.clone(), None, Some((path, anyhow::Error::new(e))))); }`.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U038"
+    ]
+  },
+  {
+    "title": "Successful commit leaves .codemason_backup files behind; a stale backup is later used for rollback",
+    "domain": "bugs",
+    "category": "resource-leak",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/file_ops/mod.rs",
+    "line": 328,
+    "fingerprint": "resource-leak:crates/codemason-agent/src/file_ops/mod.rs:commit_all",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 297,
+        "quote": "// successful write"
+      },
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 328,
+        "quote": "if tokio::fs::metadata(&backup).await.is_ok() {"
+      }
+    ],
+    "scenario": "Every non-dry-run commit writes <stem>.codemason_backup next to each edited file and never deletes it, littering the user's tree. In a later batch where the file was removed between staging and commit (path.exists() false, so no fresh backup is written), a failure elsewhere triggers rollback, which finds the stale backup from the earlier run and renames old content into place instead of removing the newly written file.",
+    "fix": "Remove the backups after a fully successful commit, and track in memory which tasks actually wrote a backup this run instead of probing the filesystem in rollback.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U038"
+    ]
+  },
+  {
+    "title": "commit_all / apply_batch_edits hang forever when concurrency is 0",
+    "domain": "bugs",
+    "category": "hang",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/file_ops/mod.rs",
+    "line": 238,
+    "fingerprint": "hang:crates/codemason-agent/src/file_ops/mod.rs:commit_all",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 238,
+        "quote": "let sem = Arc::new(Semaphore::new(concurrency_limit));"
+      },
+      {
+        "file": "crates/codemason-agent/src/file_ops/mod.rs",
+        "line": 81,
+        "quote": "self.concurrency = n.max(1);"
+      }
+    ],
+    "scenario": "apply_batch_edits(pairs, 0, false) with at least one pair: a zero-permit semaphore that is never closed makes acquire_owned() await forever, so the call never returns. ConcurrentFileReader clamps its limit with .max(1); commit_all does not.",
+    "fix": "Use Semaphore::new(concurrency_limit.max(1)).",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U038"
+    ]
+  }
+]

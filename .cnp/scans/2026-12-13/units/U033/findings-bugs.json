@@ -1,0 +1,203 @@
+[
+  {
+    "title": "Concurrent first dispatches race in ensure_ready: one call's `rm -f` removes the other's new container, or its `run` hits a name conflict and records a sticky Failed state",
+    "domain": "bugs",
+    "category": "race",
+    "severity": "high",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/backend/container.rs",
+    "line": 298,
+    "fingerprint": "race:crates/codemason-agent/src/backend/container.rs:ensure_ready",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 260,
+        "quote": "if let Ok(guard) = self.state.lock() {"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 270,
+        "quote": "ProvisionState::Unprovisioned => {}"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 298,
+        "quote": "if self.container_running(&bin).await && self.container_has_credentials(&bin).await {"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 311,
+        "quote": "&[\"rm\", \"-f\", &self.container],"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 246,
+        "quote": "*guard = ProvisionState::Failed(message.clone());"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 6013,
+        "quote": "futures::future::join_all(futures.into_iter().map(|slot| async move {"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/mod.rs",
+        "line": 384,
+        "quote": "guard.entry(key.to_string()).or_insert_with(build).clone()"
+      }
+    ],
+    "scenario": "The state lock is released after seeing Unprovisioned, and nothing serialises provisioning. The backend is one process-wide cached Arc, and tool calls in one step can run in parallel (join_all). Two calls in the first step (e.g. two parallel `read`s, or two sub-agents in the same project) both see Unprovisioned and both see no running container. Call A runs `rm -f` and then `run`, and sets Ready. Call B's `rm -f` then deletes A's freshly started container, killing A's in-flight exec. Or B's `run` fails with 'name already in use' and calls fail(), which overwrites Ready with Failed. Because Failed is sticky and the backend is cached for the life of the process, every later tool call in every session fails with a provisioning error, even though a container is running.",
+    "fix": "Serialise provisioning with a tokio::sync::Mutex (or OnceCell/get_or_try_init) held across the whole check-rm-run sequence, and re-check the state after acquiring it.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U033"
+    ]
+  },
+  {
+    "title": "Remote SSE relay decodes each network chunk with from_utf8_lossy, so a multi-byte character split across chunks becomes U+FFFD",
+    "domain": "bugs",
+    "category": "boundary",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/backend/remote.rs",
+    "line": 772,
+    "fingerprint": "boundary:crates/codemason-agent/src/backend/remote.rs:relay_turn",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/backend/remote.rs",
+        "line": 733,
+        "quote": "let mut stream = Box::pin(response.bytes_stream());"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/remote.rs",
+        "line": 772,
+        "quote": "buffer.push_str(&String::from_utf8_lossy(&bytes));"
+      }
+    ],
+    "scenario": "bytes_stream yields arbitrary byte chunks (TCP/HTTP chunk boundaries). When a non-ASCII character in a text_delta, tool_result or question (accents, CJK, emoji, box-drawing) straddles two chunks, each half is decoded on its own. Both halves become replacement characters. The relayed assistant text (outcome.text), tool output and SSE JSON are corrupted. If the split falls inside a JSON string escape boundary, it can also turn the frame into `malformed:<name>`, which drops that update's content.",
+    "fix": "Accumulate raw bytes in a Vec<u8> and find frame boundaries on bytes; decode each complete frame with from_utf8 (or keep the incomplete trailing UTF-8 sequence for the next chunk).",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U033"
+    ]
+  },
+  {
+    "title": "Container `append_to_file` and `rm` scripts end with an unconditional echo, so a failed append/remove is reported as success",
+    "domain": "bugs",
+    "category": "error-handling",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/backend/container.rs",
+    "line": 684,
+    "fingerprint": "error-handling:crates/codemason-agent/src/backend/container.rs:container_script",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 684,
+        "quote": "\"f={path}; mkdir -p \\\"$(dirname \\\"$f\\\")\\\"; printf '%s' {payload} | base64 -d >> \\\"$f\\\"; echo \\\"appended to $f\\\"\","
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 696,
+        "quote": "\"f={path}; if [ -d \\\"$f\\\" ] && [ ! -L \\\"$f\\\" ]; then echo \\\"Error: $f is a directory\\\"; exit 1; fi; rm -f \\\"$f\\\"; echo \\\"removed $f\\\"\","
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 856,
+        "quote": "let body = if stdout.trim().is_empty() {"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 865,
+        "quote": "if !output.status.success() {"
+      }
+    ],
+    "scenario": "Append to a path whose parent cannot be created, or that is a directory, or that is read-only. The same happens for an `rm` that fails (e.g. permission denied). The redirect or rm fails, but the trailing `; echo` exits 0 and prints to stdout. file_output sees success and a non-empty stdout, so it returns 'appended to ...'/'removed ...' and drops the stderr error. The model is told the write or delete happened when it did not (unlike `Write`, which uses `&&`).",
+    "fix": "Chain with `&&` (e.g. `... >> \"$f\" && echo \"appended to $f\"`, `rm -f \"$f\" && echo \"removed $f\"`) so the shell's exit status reflects the failure.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U033"
+    ]
+  },
+  {
+    "title": "Provisioning failure is sticky in a process-wide cached backend, so a transient or since-fixed failure blocks the container backend until restart",
+    "domain": "bugs",
+    "category": "state-machine",
+    "severity": "medium",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-agent/src/backend/container.rs",
+    "line": 263,
+    "fingerprint": "state-machine:crates/codemason-agent/src/backend/container.rs:ensure_ready",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 263,
+        "quote": "ProvisionState::Failed(message) => {"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 171,
+        "quote": "let runtime_path = which(runtime.binary());"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/mod.rs",
+        "line": 384,
+        "quote": "guard.entry(key.to_string()).or_insert_with(build).clone()"
+      }
+    ],
+    "scenario": "Failed has no exit transition, and the ContainerBackend lives in a process-wide cache that is never evicted. Any one failure leaves the container backend unusable until the process restarts: an image pull that timed out after 300s, a podman service not yet started, a missing credential the user then adds through /auth, or the 'name in use' error from the race above. This holds across every session in the process. The runtime path is also resolved once at construction, so installing podman later does not help.",
+    "fix": "Store a retry-after timestamp or allow Failed -> Unprovisioned on the next dispatch for transient causes, or evict the cache entry on failure.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U033"
+    ],
+    "blockers": [
+      "The comment on ProvisionState::Failed says the replay is deliberate ('so the failure is stable'). Needs an owner decision on whether a permanent, process-lifetime failure is the intended behaviour."
+    ]
+  },
+  {
+    "title": "Bash timeout in the container backend kills only the local `podman exec` client; the command keeps running inside the sandbox and the call returns an error instead of a timed-out Bash result",
+    "domain": "bugs",
+    "category": "resource-leak",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-agent/src/backend/container.rs",
+    "line": 490,
+    "fingerprint": "resource-leak:crates/codemason-agent/src/backend/container.rs:run",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 486,
+        "quote": ".kill_on_drop(true);"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 490,
+        "quote": "match tokio::time::timeout(timeout, child.wait_with_output()).await {"
+      },
+      {
+        "file": "crates/codemason-agent/src/backend/container.rs",
+        "line": 609,
+        "quote": "if !output.status.success() && output.status.code().is_none() {"
+      }
+    ],
+    "scenario": "Run Bash with a runaway command (e.g. an infinite loop or `tail -f`) and timeout N. After N seconds the timeout drops the future, and kill_on_drop SIGKILLs the host-side `podman/docker exec` process. The process tree inside the container is not signalled and keeps running for the rest of the long-lived sandbox's life, accumulating CPU and memory with each timeout. The caller gets an anyhow error ('timed out after Ns'), so the 'Command timed out ... and was killed' branch in bash_output never runs for a timeout and partial output is lost.",
+    "fix": "Wrap the in-container command with `timeout <secs>` (coreutils/busybox) inside the script, or exec with a known PID file and `kill` it via a second exec on timeout.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U033"
+    ],
+    "blockers": [
+      "Confirm with podman/docker that SIGKILL of the exec client leaves the in-container process running (expected for docker exec without -t; podman behaviour varies by conmon version)."
+    ]
+  }
+]

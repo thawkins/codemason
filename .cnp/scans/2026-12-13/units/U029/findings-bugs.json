@@ -1,0 +1,85 @@
+[
+  {
+    "title": "Readiness (and so auto-merge) trusts list reads that silently stop at MAX_PAGES: GitLab discussions and GitHub CI lists",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/autofix.rs",
+    "line": 986,
+    "fingerprint": "logic:crates/codemason-agent/src/autofix.rs:gitlab_list",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/autofix.rs",
+        "line": 986,
+        "quote": "    for _ in 0..MAX_PAGES {"
+      },
+      {
+        "file": "crates/codemason-agent/src/autofix.rs",
+        "line": 998,
+        "quote": "    Ok(all)"
+      },
+      {
+        "file": "crates/codemason-agent/src/autofix.rs",
+        "line": 1587,
+        "quote": "    let ready = forge_mergeable && !conflicted && ci_succeeded && unresolved_resolvable == 0;"
+      },
+      {
+        "file": "crates/codemason-agent/src/autofix.rs",
+        "line": 1223,
+        "quote": "    let runs = github_list("
+      },
+      {
+        "file": "crates/codemason-agent/src/project/requests.rs",
+        "line": 520,
+        "quote": "    Ok(github_list_complete(client, path, key).await?.0)"
+      }
+    ],
+    "scenario": "gitlab_list returns the first MAX_PAGES (10 x 100) pages as if complete when x-next-page is still set. A merge request with more than 1000 discussions whose unresolved resolvable thread sits past page 10 yields unresolved_resolvable == 0, so ready is true, the ready notice says 'no unresolved review threads' and auto_merge merges it. The GitHub path uses github_list_complete for reviews/inline comments to fail closed, but github_ci reads check-runs, check-suites and statuses with github_list, which drops the completeness flag: a failed or in-flight check on an unread page leaves ci_failed false and ci_in_flight 0, so the request is reported ready. The module docs promise readiness is never claimed from an unread page.",
+    "fix": "Make gitlab_list return (items, complete) like github_list_complete and use github_list_complete in github_ci; AND the completeness flags into `ready` (fail closed) and set not_ready_reason when a list was truncated.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U029"
+    ]
+  },
+  {
+    "title": "GitHub readiness is the absence of CI failure, so a just-pushed commit with no check suite yet can be reported ready and auto-merged",
+    "domain": "bugs",
+    "category": "race",
+    "severity": "medium",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-agent/src/autofix.rs",
+    "line": 1170,
+    "fingerprint": "race:crates/codemason-agent/src/autofix.rs:github_snapshot",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/autofix.rs",
+        "line": 1173,
+        "quote": "        && ci_in_flight == 0"
+      },
+      {
+        "file": "crates/codemason-agent/src/autofix.rs",
+        "line": 1091,
+        "quote": "    let forge_mergeable = pull[\"mergeable\"] == Value::Bool(true)"
+      },
+      {
+        "file": "crates/codemason-agent/src/autofix.rs",
+        "line": 1500,
+        "quote": "    let ci_succeeded = pipeline_for_head && pipeline_status == \"success\";"
+      }
+    ],
+    "scenario": "In a repository without required status checks (mergeable_state 'clean' does not wait for CI), a poll that lands after GitHub has computed mergeable for a new head commit but before Actions has created its check suite sees zero runs, zero suites and zero statuses: ci_in_flight == 0 and ci_failed false, so ready is true and auto_merge merges a commit no CI has run on. The GitLab path deliberately requires positive evidence (a successful pipeline for the head commit); the GitHub path does not, despite the module doc stating 'CI has to be a positive result for that commit rather than the absence of a failure'.",
+    "fix": "Require at least one completed check run, suite or status for the head commit (or that the repository has no workflows/required checks) before reporting ready on GitHub; otherwise set not_ready_reason.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U029"
+    ],
+    "blockers": [
+      "Confirm the timing on GitHub: whether mergeable/mergeable_state 'clean' can be reported for a new head SHA before the push-triggered check suites exist (repos without branch protection), and whether repos with no CI at all are intended to be reported ready."
+    ]
+  }
+]

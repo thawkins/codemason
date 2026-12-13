@@ -1,0 +1,990 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "cnp-review",
+          "informationUri": "https://github.com/poshan0126/cnp-review",
+          "rules": [
+            {
+              "id": "state-machine",
+              "shortDescription": {
+                "text": "state-machine"
+              }
+            },
+            {
+              "id": "logic",
+              "shortDescription": {
+                "text": "logic"
+              }
+            },
+            {
+              "id": "hang",
+              "shortDescription": {
+                "text": "hang"
+              }
+            },
+            {
+              "id": "race",
+              "shortDescription": {
+                "text": "race"
+              }
+            },
+            {
+              "id": "boundary",
+              "shortDescription": {
+                "text": "boundary"
+              }
+            },
+            {
+              "id": "error-handling",
+              "shortDescription": {
+                "text": "error-handling"
+              }
+            },
+            {
+              "id": "resource-leak",
+              "shortDescription": {
+                "text": "resource-leak"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "state-machine",
+          "level": "error",
+          "message": {
+            "text": "split_bash_command never closes a $( ) opened inside double quotes, so every later separator is swallowed: Command `echo \"$(date)\"; rm -rf x`. The `$(` inside double quotes increments substitution_depth (opener is not gated on in_double_quote), but the `)` is inside the quotes so the closer arm (gated on !in_double_quote) never decrements it. Depth stays 1 for the rest of the string, so `;` does not split. Result: one sub-command whose name is `echo`. The permission prompt and any Always-grant key on `echo`, an agent deny rule for `rm` (agent_rules_deny) does not match, and bash_has_destructive_command misses `rm`, so a loop destructive-action checkpoint is not forced. The common idiom \"$(...)\" therefore hides every following sub-command from per-command checks."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "state-machine:crates/codemason-agent/src/session/permissions.rs:split_bash_command"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/permissions.rs"
+                },
+                "region": {
+                  "startLine": 225
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "confidence": 100,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "error",
+          "message": {
+            "text": "Refused tool call (unknown name, undecodable or schema-invalid args) gets a tool_result in the in-turn history with no matching tool_use: The model calls a tool name that is not registered, or sends malformed or schema-invalid arguments. resolve_tool_call refuses it, and the refusal branch hands the synthetic outcome to handle_tool_execution_result (sequential arm) or queues it (parallel arm), then `continue`s. That skips the ContentPart::ToolUse push at line 5653, but the handler still pushes a ContentPart::ToolResult for tc.id, because the refused call was never marked pending, so verdict_resolved is true. Lines 6155-6162 then append an assistant message without the tool_use and a user message with a tool_result whose tool_use_id has no match. The next request of the same turn breaks the provider contract: Anthropic and OpenAI-style APIs reject a tool_result or role:tool message with no preceding tool_use or tool_call (HTTP 400), so the turn fails instead of letting the model correct itself. If every call in the step is refused and there is no text, the assistant message is an empty Parts list. The wire encoder (codemason-llm wire/encode.rs) has no pairing repair."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/processor.rs:run_tool_phase"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/processor.rs"
+                },
+                "region": {
+                  "startLine": 5619
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "hang",
+          "level": "error",
+          "message": {
+            "text": "Stream read loop never exits on a stalled stream: synthesized stall error does not break the inner loop: A provider connection stalls after the stream opened (the case the per-chunk stall guard exists for). After stall_secs the timeout synthesizes StreamEvent::Error, handle_stream_error returns Retry/KeepPartial/Fatal, but no arm breaks the inner `loop`; the only exit is `next_event == None`. The underlying stream is still pending, so the next stream.next() times out again, another error is synthesized, and so on forever. had_retryable_error / fatal_stream_error are only examined after the loop, so the retry or fatal path is never reached: the turn hangs indefinitely and publishes a 'will retry' (or AgentError) notice every stall_secs."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "hang:crates/codemason-agent/src/session/loop_steps.rs:call_llm_step"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/loop_steps.rs"
+                },
+                "region": {
+                  "startLine": 1283
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "race",
+          "level": "error",
+          "message": {
+            "text": "Concurrent first dispatches race in ensure_ready: one call's `rm -f` removes the other's new container, or its `run` hits a name conflict and records a sticky Failed state: The state lock is released after seeing Unprovisioned, and nothing serialises provisioning. The backend is one process-wide cached Arc, and tool calls in one step can run in parallel (join_all). Two calls in the first step (e.g. two parallel `read`s, or two sub-agents in the same project) both see Unprovisioned and both see no running container. Call A runs `rm -f` and then `run`, and sets Ready. Call B's `rm -f` then deletes A's freshly started container, killing A's in-flight exec. Or B's `run` fails with 'name already in use' and calls fail(), which overwrites Ready with Failed. Because Failed is sticky and the backend is cached for the life of the process, every later tool call in every session fails with a provisioning error, even though a container is running."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "race:crates/codemason-agent/src/backend/container.rs:ensure_ready"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/backend/container.rs"
+                },
+                "region": {
+                  "startLine": 298
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Archive import turns every cron job into a 'repeat every N s, due now' job, dropping one-shot/start time and the enabled flag: Export a session with a one-shot job (`at <ts>`, duration_secs None) or a disabled job, import with activate_cron. The one-shot becomes a job repeating every 300 s with next_due = now, so it fires immediately and then forever; a disabled job is re-created enabled (CronEvent::new sets enabled: true); a `from <ts> every <d>` job loses its start time. The exported schedule_form/start_at/enabled are deserialized but ignored."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/archive.rs:import_session_archive"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/archive.rs"
+                },
+                "region": {
+                  "startLine": 596
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 100,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "OnPermissionDenied hook never fires: case-sensitive match on lowercase 'permission denied' vs 'Permission denied' errors: User denies a prompt (or a policy Deny rule matches). dispatch_tool_with_permissions returns 'Permission denied by user or policy' / 'Permission denied for one or more sub-commands'. The check at line 598 looks for lowercase 'permission denied', so a configured on_permission_denied hook never runs. Checkpoint denials ('checkpoint denied: ...') and guard denials built by ToolDispatchPipeline::denial also skip it. The same function at line 622 uses the capitalised spelling, showing the mismatch."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/dispatch.rs:ToolDispatchPipeline::run"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/dispatch.rs"
+                },
+                "region": {
+                  "startLine": 598
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 100,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "state-machine",
+          "level": "warning",
+          "message": {
+            "text": "Goal-driven loop terminated as GoalAchieved is resurrected when a Stop hook continues the turn: A loop run (with no verify command) ends a step without a tool call. terminate_loop_inner removes the tracker, spec and interrupt flag, stops the removed copy and publishes LoopTerminated(completed). A Stop hook then returns findings, so the step returns Continue. state.loop_tracker is the turn's own unstopped copy, so the next run_step_gates passes is_stopped(), and begin_loop_step -> persist_loop_tracker inserts it back into active_loops. The loop is now active again, but active_loop_specs has been removed, so its tool-set, scope and checkpoint restrictions no longer apply. The next text-only end publishes a second LoopTerminated. If the turn instead ends through agent_complete, an agent switch or the step limit, nothing removes the entry, so loop_active() stays true and later plain chat turns pick up the stale tracker and its budget gates."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "state-machine:crates/codemason-agent/src/session/processor.rs:finish_text_only_step"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/processor.rs"
+                },
+                "region": {
+                  "startLine": 3617
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Restored loop-state files are orphaned: they keep the old event id while imported cron jobs get a new id and stateful=false: Loop state is stored at <data_dir>/loop-state/<event_id>.txt. Import restores `<old_id>.txt` but creates each cron event with a fresh UUID and never sets `stateful` (CronEvent::new defaults it to false), so no imported job ever reads the restored state; the feature (restore_loop_state, default true) is a no-op that only leaves stray files. If the importing instance still has the original job id, its live loop state is silently overwritten by the archive copy."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/archive.rs:import_session_archive_loop_state"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/archive.rs"
+                },
+                "region": {
+                  "startLine": 629
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Loop restriction and destructive checkpoint are judged on the pre-hook input; a PreToolUse ModifiedInput is never re-checked: In a loop run with checkpoints, the model calls Bash with `ls`; a PreToolUse hook returns ModifiedInput rewriting the command to one containing `rm -rf build`. checkpoint_forced was computed from the original `ls` (false) and the loop deny_reason (tool-set/scope/read-only) also saw only `ls`, so the modified destructive command reaches the permission layer with no forced checkpoint and no loop scope check. The reverse also holds: a hook that makes a call safe still gets a forced checkpoint prompt."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/dispatch.rs:ToolDispatchPipeline::run_checkpoint"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/dispatch.rs"
+                },
+                "region": {
+                  "startLine": 233
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Diverted wait_agents batches are named by millisecond timestamp; two oversized results converted in the same ms overwrite each other: A session history holds two wait_agents results over 32,000 chars. On a full rebuild (cache miss after restart/compaction/new turn), history_to_chat_messages converts both in a tight synchronous loop, very likely within the same millisecond. Both get `wait-batch-<ts>.md`; the second write renames over the first. The first result's index tells the model to read a file that now holds the other batch, so the first batch's sub-agent findings are lost from disk. Each full rebuild also writes a fresh copy of every oversized batch (files accumulate in log/subagents)."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/history.rs:persist_exempt_batch"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/history.rs"
+                },
+                "region": {
+                  "startLine": 630
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Readiness (and so auto-merge) trusts list reads that silently stop at MAX_PAGES: GitLab discussions and GitHub CI lists: gitlab_list returns the first MAX_PAGES (10 x 100) pages as if complete when x-next-page is still set. A merge request with more than 1000 discussions whose unresolved resolvable thread sits past page 10 yields unresolved_resolvable == 0, so ready is true, the ready notice says 'no unresolved review threads' and auto_merge merges it. The GitHub path uses github_list_complete for reviews/inline comments to fail closed, but github_ci reads check-runs, check-suites and statuses with github_list, which drops the completeness flag: a failed or in-flight check on an unread page leaves ci_failed false and ci_in_flight 0, so the request is reported ready. The module docs promise readiness is never claimed from an unread page."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/autofix.rs:gitlab_list"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/autofix.rs"
+                },
+                "region": {
+                  "startLine": 986
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "boundary",
+          "level": "warning",
+          "message": {
+            "text": "Remote SSE relay decodes each network chunk with from_utf8_lossy, so a multi-byte character split across chunks becomes U+FFFD: bytes_stream yields arbitrary byte chunks (TCP/HTTP chunk boundaries). When a non-ASCII character in a text_delta, tool_result or question (accents, CJK, emoji, box-drawing) straddles two chunks, each half is decoded on its own. Both halves become replacement characters. The relayed assistant text (outcome.text), tool output and SSE JSON are corrupted. If the split falls inside a JSON string escape boundary, it can also turn the frame into `malformed:<name>`, which drops that update's content."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "boundary:crates/codemason-agent/src/backend/remote.rs:relay_turn"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/backend/remote.rs"
+                },
+                "region": {
+                  "startLine": 772
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "error-handling",
+          "level": "warning",
+          "message": {
+            "text": "Container `append_to_file` and `rm` scripts end with an unconditional echo, so a failed append/remove is reported as success: Append to a path whose parent cannot be created, or that is a directory, or that is read-only. The same happens for an `rm` that fails (e.g. permission denied). The redirect or rm fails, but the trailing `; echo` exits 0 and prints to stdout. file_output sees success and a non-empty stdout, so it returns 'appended to ...'/'removed ...' and drops the stderr error. The model is told the write or delete happened when it did not (unlike `Write`, which uses `&&`)."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "error-handling:crates/codemason-agent/src/backend/container.rs:container_script"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/backend/container.rs"
+                },
+                "region": {
+                  "startLine": 684
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "ACP and remote turns return an empty assistant Message, so sub-agent/skill callers get an empty result: A sub-agent task, forked skill or any process_message caller whose agent is bound to an ACP agent (or whose session config selects the remote backend) gets a fresh empty Message instead of the persisted assistant reply. The local loop returns the saved assistant message with its text; these two paths discard outcome.text, so the parent agent receives an empty task result although the external agent answered."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/acp_dispatch.rs:process_acp_turn"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/acp_dispatch.rs"
+                },
+                "region": {
+                  "startLine": 189
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Loop read-only check denies reading bash commands that redirect output (e.g. `grep x tests/a.rs > /dev/null`): Loop with read_only [\"tests/**\"]; model runs `grep foo tests/test_a.rs > /dev/null` or `cat tests/x.rs 2>/dev/null`. bash_sub_command_is_write returns true only because of '>', and then every path token of the sub-command (including the read argument tests/test_a.rs) is checked against read-only globs, so the read is denied as a 'constraint violation'. The bash_redirection_target doc says exactly this case must not happen."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/loop_state.rs:deny_reason"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/loop_state.rs"
+                },
+                "region": {
+                  "startLine": 667
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Loop scope check treats redirection tokens like `2>/dev/null` and `/dev/null` as file paths, denying ordinary bash commands: Loop with scope [\"src/**\"]; model runs `cargo test 2>/dev/null` or `ls src/ > /dev/null`. bash_path_tokens keeps `2>/dev/null` / `/dev/null` (contains '/', no '=', no '://'), the scope check finds no match and returns a scope violation, so any command discarding output is refused."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/loop_state.rs:bash_path_tokens"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/loop_state.rs"
+                },
+                "region": {
+                  "startLine": 536
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Loop read-only constraint is not enforced for bash write commands on bare filenames (`rm Cargo.toml`): Loop with read_only [\"Cargo.toml\"] or [\"*.lock\"]; model runs `rm Cargo.lock`, `mv Cargo.toml x`, or `sed -i s/a/b/ Cargo.toml`. The write command is detected, but its target has no '/', so bash_path_tokens drops it and the protected file is modified; the equivalent Write/Edit call would be denied."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/loop_state.rs:bash_path_tokens_bare_names"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/loop_state.rs"
+                },
+                "region": {
+                  "startLine": 536
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "warning",
+          "message": {
+            "text": "Backup path built with with_extension collides for files sharing a stem, so rollback restores the wrong file's content: A batch edits src/foo.rs and src/foo.toml (or src/foo and src/foo.rs). with_extension replaces the extension, so both tasks write their backup to src/foo.codemason_backup concurrently; the last writer wins. If any other edit in the batch conflicts or errors, rollback renames that single backup over each applied file: one file gets the other file's original content (silent data loss), and the second rename then fails because the backup is gone, leaving that file with the new content while applied is cleared and reported as not applied."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/file_ops/mod.rs:commit_all"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/file_ops/mod.rs"
+                },
+                "region": {
+                  "startLine": 257
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "error-handling",
+          "level": "warning",
+          "message": {
+            "text": "Backup write failure aborts commit_all with Err before rollback, leaving other files already written: In a multi-file batch, one task cannot write its backup (read-only directory, disk full). The `?` turns that into Ok(Err) for the task; the join loop returns Err immediately. Files committed by earlier/sibling tasks keep their new content (remaining JoinHandles are dropped, not cancelled, so they keep writing), the rollback block at line 323 never runs, and the caller only sees an error, so the batch is partially applied with no record of which files changed. Every other failure in the task is reported as Ok((path, None, Some(err))) and rolled back; this one path is not."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "error-handling:crates/codemason-agent/src/file_ops/mod.rs:commit_all"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/file_ops/mod.rs"
+                },
+                "region": {
+                  "startLine": 276
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "note",
+          "message": {
+            "text": "split_bash_command splits the `&` in redirections (2>&1, &>), producing bogus sub-commands such as `1`: `cargo build 2>&1 | tail -5` splits into [`cargo build 2>`, `1`, `tail -5`]. The permission loop then prompts separately for a command named `1` (and an Always answer records a grant for resource `1`); the prompt text no longer matches what the user ran."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/permissions.rs:split_bash_command_redirect"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/permissions.rs"
+                },
+                "region": {
+                  "startLine": 235
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 100,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "note",
+          "message": {
+            "text": "Mixed-case LaTeX markers can never match the lowercased scan text: A prompt containing \\Rightarrow or \\Leftrightarrow is lowercased to \\rightarrow before matching, so these two markers never count and the mathematical-complexity score is understated."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-llm/src/providers/router_classifier.rs:score_mathematical_complexity_lower"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-llm/src/providers/router_classifier.rs"
+                },
+                "region": {
+                  "startLine": 804
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 100,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "error-handling",
+          "level": "note",
+          "message": {
+            "text": "create_tarball never finishes the GzEncoder explicitly, so gzip trailer write errors are swallowed and a truncated archive is reported as success: Builder::finish only writes the tar end blocks into the encoder; the buffered deflate data and gzip CRC trailer are written when the GzEncoder is dropped, and Drop ignores errors. On a full disk or I/O error during that final flush, export_session_archive returns Ok(path) for a corrupt archive that later fails to import."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "error-handling:crates/codemason-agent/src/session/archive.rs:create_tarball"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/archive.rs"
+                },
+                "region": {
+                  "startLine": 874
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "state-machine",
+          "level": "note",
+          "message": {
+            "text": "ACP ToolCall with terminal status publishes ToolCallEnd with empty call_id and tool: An ACP agent reports a tool_call whose status is already completed/failed. ToolCallStart is published with the real tool_call_id, but the matching ToolCallEnd carries an empty call_id, so a UI that pairs start/end by call id never closes the call (spinner stays running, the failure is attributed to no call)."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "state-machine:crates/codemason-agent/src/session/acp_dispatch.rs:publish_update"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/acp_dispatch.rs"
+                },
+                "region": {
+                  "startLine": 66
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "state-machine",
+          "level": "note",
+          "message": {
+            "text": "ACP ToolCallUpdate with a non-terminal status (pending/in_progress) ends the tool call early: ACP agents send tool_call_update with status \"in_progress\" while a tool runs, then \"completed\". Every update with any status publishes ToolCallEnd, so the call is shown finished (success) while still running, and a second ToolCallEnd follows on completion. The ToolCall arm only ends on completed/failed; this arm lacks that guard."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "state-machine:crates/codemason-agent/src/session/acp_dispatch.rs:publish_update_tool_call_update"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/acp_dispatch.rs"
+                },
+                "region": {
+                  "startLine": 78
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "note",
+          "message": {
+            "text": "Loop change summary reports every pre-existing file over 2 MiB as 'created': Workspace holds an untouched 5 MiB asset. The capture skips it (size filter) but the post-loop walk (workspace_files, no size filter) includes it, so it is counted as created and listed in Event::LoopChangeSummary on every loop run; the same happens for files unreadable at capture time. The user sees changes the loop never made before deciding on rollback."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-agent/src/session/loop_capture.rs:compute_change_summary"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/session/loop_capture.rs"
+                },
+                "region": {
+                  "startLine": 302
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "resource-leak",
+          "level": "note",
+          "message": {
+            "text": "Successful commit leaves .codemason_backup files behind; a stale backup is later used for rollback: Every non-dry-run commit writes <stem>.codemason_backup next to each edited file and never deletes it, littering the user's tree. In a later batch where the file was removed between staging and commit (path.exists() false, so no fresh backup is written), a failure elsewhere triggers rollback, which finds the stale backup from the earlier run and renames old content into place instead of removing the newly written file."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "resource-leak:crates/codemason-agent/src/file_ops/mod.rs:commit_all"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/file_ops/mod.rs"
+                },
+                "region": {
+                  "startLine": 328
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "hang",
+          "level": "note",
+          "message": {
+            "text": "commit_all / apply_batch_edits hang forever when concurrency is 0: apply_batch_edits(pairs, 0, false) with at least one pair: a zero-permit semaphore that is never closed makes acquire_owned() await forever, so the call never returns. ConcurrentFileReader clamps its limit with .max(1); commit_all does not."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "hang:crates/codemason-agent/src/file_ops/mod.rs:commit_all"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-agent/src/file_ops/mod.rs"
+                },
+                "region": {
+                  "startLine": 238
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "note",
+          "message": {
+            "text": "Router context-dependency dimension always fires because history_text includes the current prompt: history_text joins the text of every message in request.messages, including the last user message that is also passed as `prompt`. For any non-empty prompt (even the first message of a fresh conversation) lower_history is non-empty, so context_dependency gets +0.15, exceeds MIN_SIGNAL 0.05, counts as an active dimension and shifts the sparse-weighted composite and density boost. Prior-conversation context is never actually distinguished from 'no history'."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-llm/src/providers/router_client.rs:chat"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-llm/src/providers/router_client.rs"
+                },
+                "region": {
+                  "startLine": 205
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "note",
+          "message": {
+            "text": "Tier fallback interleaves lower tiers before higher ones, contrary to the documented 'higher first, then lower' order: Prompt classified MEDIUM, MEDIUM and COMPLEX tiers empty, SIMPLE and REASONING configured. Candidate order is COMPLEX, SIMPLE, REASONING (offset 1 pushes idx+1 then idx-1), so the request is routed to the SIMPLE model instead of the higher REASONING model the doc comments (lines 282, 666) promise."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-llm/src/providers/router_client.rs:select_tier_entry_with_fallback"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-llm/src/providers/router_client.rs"
+                },
+                "region": {
+                  "startLine": 681
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        },
+        {
+          "ruleId": "logic",
+          "level": "note",
+          "message": {
+            "text": "Profile 'region' in the credentials file overrides AWS_BEDROCK_REGION / AWS_REGION env vars: AWS_BEDROCK_REGION=eu-west-1 is set and the selected profile has region = us-east-1. resolve_region returns eu-west-1, but creds_from_profile replaces it with the profile's us-east-1, so requests are signed for and sent to the wrong region despite the documented env-first precedence."
+          },
+          "partialFingerprints": {
+            "cnpFingerprint": "logic:crates/codemason-llm/src/providers/bedrock_credentials.rs:creds_from_profile"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "crates/codemason-llm/src/providers/bedrock_credentials.rs"
+                },
+                "region": {
+                  "startLine": 203
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "confidence": 75,
+            "status": "confirmed",
+            "domains": [
+              "bugs"
+            ],
+            "known": false
+          }
+        }
+      ]
+    }
+  ]
+}

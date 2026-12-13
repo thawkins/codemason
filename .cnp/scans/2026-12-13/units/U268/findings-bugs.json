@@ -1,0 +1,208 @@
+[
+  {
+    "title": "Router context-dependency dimension always fires because history_text includes the current prompt",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-llm/src/providers/router_client.rs",
+    "line": 205,
+    "fingerprint": "logic:crates/codemason-llm/src/providers/router_client.rs:chat",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 205,
+        "quote": "let history_text = request"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 219,
+        "quote": ".join(\" \");"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 239,
+        "quote": "let result = self.classify_prompt(&prompt, Some(&history_text), &attachments);"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_classifier.rs",
+        "line": 537,
+        "quote": "let history_factor = if lower_history.is_empty() { 0.0 } else { 0.15 };"
+      }
+    ],
+    "scenario": "history_text joins the text of every message in request.messages, including the last user message that is also passed as `prompt`. For any non-empty prompt (even the first message of a fresh conversation) lower_history is non-empty, so context_dependency gets +0.15, exceeds MIN_SIGNAL 0.05, counts as an active dimension and shifts the sparse-weighted composite and density boost. Prior-conversation context is never actually distinguished from 'no history'.",
+    "fix": "Build history_text from the messages before the last user message only (e.g. take messages up to the index of the last user message), and pass None when that slice has no text.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U268"
+    ]
+  },
+  {
+    "title": "Tier fallback interleaves lower tiers before higher ones, contrary to the documented 'higher first, then lower' order",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-llm/src/providers/router_client.rs",
+    "line": 681,
+    "fingerprint": "logic:crates/codemason-llm/src/providers/router_client.rs:select_tier_entry_with_fallback",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 678,
+        "quote": "// Build candidate tier order: higher tiers first, then lower tiers,"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 681,
+        "quote": "for offset in 1..tiers.len() {"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 685,
+        "quote": "if requested_idx >= offset {"
+      }
+    ],
+    "scenario": "Prompt classified MEDIUM, MEDIUM and COMPLEX tiers empty, SIMPLE and REASONING configured. Candidate order is COMPLEX, SIMPLE, REASONING (offset 1 pushes idx+1 then idx-1), so the request is routed to the SIMPLE model instead of the higher REASONING model the doc comments (lines 282, 666) promise.",
+    "fix": "Push all higher tiers (requested_idx+1..len) first, then lower tiers in descending order (0..requested_idx reversed); or update the doc if nearest-tier interleaving is intended.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U268"
+    ]
+  },
+  {
+    "title": "Bedrock credential chain skips the 'default' profile when AWS_PROFILE and the profile option are unset",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-llm/src/providers/bedrock_credentials.rs",
+    "line": 84,
+    "fingerprint": "logic:crates/codemason-llm/src/providers/bedrock_credentials.rs:resolve_aws_credentials",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/bedrock_credentials.rs",
+        "line": 89,
+        "quote": ".or_else(|| codemason_config::credential_env::read_config_env(\"AWS_PROFILE\"));"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/bedrock_credentials.rs",
+        "line": 91,
+        "quote": "if let Some(profile) = profile_name"
+      }
+    ],
+    "scenario": "User has only a [default] section in ~/.aws/credentials (the standard AWS setup) and no AWS_PROFILE/env keys. profile_name is None, the profile branch is skipped, and resolve_aws_credentials bails with 'No AWS credentials found', although the module doc claims the 'standard provider chain', which falls back to the 'default' profile.",
+    "fix": "Default profile_name to \"default\" when neither the option nor AWS_PROFILE is set.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U268"
+    ],
+    "blockers": [
+      "Confirm whether omitting the implicit 'default' profile is an intentional product decision (spec FR-001/FR-002 of BedrockAWS)."
+    ]
+  },
+  {
+    "title": "Profile 'region' in the credentials file overrides AWS_BEDROCK_REGION / AWS_REGION env vars",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-llm/src/providers/bedrock_credentials.rs",
+    "line": 203,
+    "fingerprint": "logic:crates/codemason-llm/src/providers/bedrock_credentials.rs:creds_from_profile",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/bedrock_credentials.rs",
+        "line": 61,
+        "quote": "/// 1. `AWS_BEDROCK_REGION` environment variable (Bedrock-specific override, FR-006)"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/bedrock_credentials.rs",
+        "line": 207,
+        "quote": ".unwrap_or(default_region)"
+      }
+    ],
+    "scenario": "AWS_BEDROCK_REGION=eu-west-1 is set and the selected profile has region = us-east-1. resolve_region returns eu-west-1, but creds_from_profile replaces it with the profile's us-east-1, so requests are signed for and sent to the wrong region despite the documented env-first precedence.",
+    "fix": "Only use the profile region when no env region (AWS_BEDROCK_REGION/AWS_REGION) is set, e.g. pass a flag or resolve env region first and let profile override only options/default.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U268"
+    ]
+  },
+  {
+    "title": "Mixed-case LaTeX markers can never match the lowercased scan text",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "low",
+    "confidence": 100,
+    "status": "confirmed",
+    "file": "crates/codemason-llm/src/providers/router_classifier.rs",
+    "line": 804,
+    "fingerprint": "logic:crates/codemason-llm/src/providers/router_classifier.rs:score_mathematical_complexity_lower",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/router_classifier.rs",
+        "line": 804,
+        "quote": "\"\\\\Rightarrow\","
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_classifier.rs",
+        "line": 805,
+        "quote": "\"\\\\Leftrightarrow\","
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_classifier.rs",
+        "line": 185,
+        "quote": "let lower_prompt_scan = scan_prefix(prompt).to_lowercase();"
+      }
+    ],
+    "scenario": "A prompt containing \\Rightarrow or \\Leftrightarrow is lowercased to \\rightarrow before matching, so these two markers never count and the mathematical-complexity score is understated.",
+    "fix": "Lowercase the markers (\"\\\\rightarrow\", \"\\\\leftrightarrow\").",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U268"
+    ]
+  },
+  {
+    "title": "Downstream client cache keeps the API key/base URL captured at first creation",
+    "domain": "bugs",
+    "category": "state-machine",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-llm/src/providers/router_client.rs",
+    "line": 406,
+    "fingerprint": "state-machine:crates/codemason-llm/src/providers/router_client.rs:delegate_downstream",
+    "evidence": [
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 406,
+        "quote": "let cache_key = format!(\"{}:{}\", entry.provider_id, entry.model);"
+      },
+      {
+        "file": "crates/codemason-llm/src/providers/router_client.rs",
+        "line": 413,
+        "quote": "Some(client) => client,"
+      }
+    ],
+    "scenario": "api_key and base_url are re-resolved on every call (lines 395-396) but ignored once a client is cached, so after the user rotates a key via `codemason auth` or changes the base-URL env var, the RouterClient keeps using the old credential until it is recreated; requests keep failing with 401.",
+    "fix": "Include a fingerprint of api_key and base_url in the cache key, or skip resolution and document that the client is pinned.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U268"
+    ],
+    "blockers": [
+      "Depends on RouterClient lifetime (created per RouterProvider::create_client); confirm whether a session keeps one RouterClient across a key change."
+    ]
+  }
+]

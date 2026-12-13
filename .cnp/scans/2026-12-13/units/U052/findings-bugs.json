@@ -1,0 +1,142 @@
+[
+  {
+    "title": "Stream read loop never exits on a stalled stream: synthesized stall error does not break the inner loop",
+    "domain": "bugs",
+    "category": "hang",
+    "severity": "high",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/loop_steps.rs",
+    "line": 1283,
+    "fingerprint": "hang:crates/codemason-agent/src/session/loop_steps.rs:call_llm_step",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/loop_steps.rs",
+        "line": 1130,
+        "quote": "Some(StreamEvent::Error {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_steps.rs",
+        "line": 1147,
+        "quote": "let Some(event) = next_event else {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_steps.rs",
+        "line": 1283,
+        "quote": "StreamErrorAction::Retry => had_retryable_error = true,"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_steps.rs",
+        "line": 1286,
+        "quote": "fatal_stream_error = Some(message);"
+      }
+    ],
+    "scenario": "A provider connection stalls after the stream opened (the case the per-chunk stall guard exists for). After stall_secs the timeout synthesizes StreamEvent::Error, handle_stream_error returns Retry/KeepPartial/Fatal, but no arm breaks the inner `loop`; the only exit is `next_event == None`. The underlying stream is still pending, so the next stream.next() times out again, another error is synthesized, and so on forever. had_retryable_error / fatal_stream_error are only examined after the loop, so the retry or fatal path is never reached: the turn hangs indefinitely and publishes a 'will retry' (or AgentError) notice every stall_secs.",
+    "fix": "Break out of the inner stream loop when handle_stream_error returns Retry or Fatal (and at least for the synthesized stall error on KeepPartial), e.g. `StreamErrorAction::Retry => { had_retryable_error = true; self.flush_stream_buffer(..); break; }` and the same for Fatal.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U052"
+    ]
+  },
+  {
+    "title": "Archive import turns every cron job into a 'repeat every N s, due now' job, dropping one-shot/start time and the enabled flag",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 100,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/archive.rs",
+    "line": 596,
+    "fingerprint": "logic:crates/codemason-agent/src/session/archive.rs:import_session_archive",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 596,
+        "quote": "let schedule = CronSchedule::repeat_now(cron_export.duration_secs.unwrap_or(300));"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 603,
+        "quote": "chrono::Utc::now(),"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 794,
+        "quote": "enabled: bool,"
+      }
+    ],
+    "scenario": "Export a session with a one-shot job (`at <ts>`, duration_secs None) or a disabled job, import with activate_cron. The one-shot becomes a job repeating every 300 s with next_due = now, so it fires immediately and then forever; a disabled job is re-created enabled (CronEvent::new sets enabled: true); a `from <ts> every <d>` job loses its start time. The exported schedule_form/start_at/enabled are deserialized but ignored.",
+    "fix": "Rebuild the schedule from schedule_form/start_at/duration_secs (or re-parse schedule_raw with parse_schedule), compute next_due from it, and copy enabled (and stateful) onto the CronEvent.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U052"
+    ]
+  },
+  {
+    "title": "Restored loop-state files are orphaned: they keep the old event id while imported cron jobs get a new id and stateful=false",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/archive.rs",
+    "line": 629,
+    "fingerprint": "logic:crates/codemason-agent/src/session/archive.rs:import_session_archive_loop_state",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 275,
+        "quote": "let source_file = loop_state_source.join(format!(\"{}.txt\", cron_job.id));"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 598,
+        "quote": "uuid::Uuid::new_v4().to_string(),"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 629,
+        "quote": "let target_path = loop_state_target.join(file_name);"
+      }
+    ],
+    "scenario": "Loop state is stored at <data_dir>/loop-state/<event_id>.txt. Import restores `<old_id>.txt` but creates each cron event with a fresh UUID and never sets `stateful` (CronEvent::new defaults it to false), so no imported job ever reads the restored state; the feature (restore_loop_state, default true) is a no-op that only leaves stray files. If the importing instance still has the original job id, its live loop state is silently overwritten by the archive copy.",
+    "fix": "Keep an old-id -> new-id map while importing cron jobs, set cron_event.stateful from the export, and write restored loop-state files under the new id (skip files with no matching imported job).",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U052"
+    ]
+  },
+  {
+    "title": "create_tarball never finishes the GzEncoder explicitly, so gzip trailer write errors are swallowed and a truncated archive is reported as success",
+    "domain": "bugs",
+    "category": "error-handling",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/archive.rs",
+    "line": 874,
+    "fingerprint": "error-handling:crates/codemason-agent/src/session/archive.rs:create_tarball",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 851,
+        "quote": "let encoder = GzEncoder::new(file, Compression::default());"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/archive.rs",
+        "line": 874,
+        "quote": "tar.finish()?;"
+      }
+    ],
+    "scenario": "Builder::finish only writes the tar end blocks into the encoder; the buffered deflate data and gzip CRC trailer are written when the GzEncoder is dropped, and Drop ignores errors. On a full disk or I/O error during that final flush, export_session_archive returns Ok(path) for a corrupt archive that later fails to import.",
+    "fix": "`let encoder = tar.into_inner()?; let file = encoder.finish()?; file.sync_all()?;`",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U052"
+    ]
+  }
+]

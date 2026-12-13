@@ -1,0 +1,270 @@
+[
+  {
+    "title": "ACP and remote turns return an empty assistant Message, so sub-agent/skill callers get an empty result",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+    "line": 189,
+    "fingerprint": "logic:crates/codemason-agent/src/session/acp_dispatch.rs:process_acp_turn",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+        "line": 189,
+        "quote": "                Ok(Message::new(session_id, Role::Assistant, Vec::new()))"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/remote_dispatch.rs",
+        "line": 275,
+        "quote": "                Ok(Message::new(session_id, Role::Assistant, Vec::new()))"
+      },
+      {
+        "file": "crates/codemason-agent/src/task/mod.rs",
+        "line": 2300,
+        "quote": "        Ok(response_msg.text_content())"
+      },
+      {
+        "file": "crates/codemason-agent/src/skill/invoke.rs",
+        "line": 271,
+        "quote": "    let response_text = response_msg.text_content();"
+      }
+    ],
+    "scenario": "A sub-agent task, forked skill or any process_message caller whose agent is bound to an ACP agent (or whose session config selects the remote backend) gets a fresh empty Message instead of the persisted assistant reply. The local loop returns the saved assistant message with its text; these two paths discard outcome.text, so the parent agent receives an empty task result although the external agent answered.",
+    "fix": "Return the persisted assistant message (assistant_msg with the relayed text and the placeholder id) instead of a new empty Message, in both process_acp_turn and process_remote_turn.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ]
+  },
+  {
+    "title": "ACP ToolCall with terminal status publishes ToolCallEnd with empty call_id and tool",
+    "domain": "bugs",
+    "category": "state-machine",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+    "line": 66,
+    "fingerprint": "state-machine:crates/codemason-agent/src/session/acp_dispatch.rs:publish_update",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+        "line": 63,
+        "quote": "            if status == \"completed\" || status == \"failed\" {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+        "line": 66,
+        "quote": "                    call_id: String::new(),"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+        "line": 67,
+        "quote": "                    tool: String::new(),"
+      }
+    ],
+    "scenario": "An ACP agent reports a tool_call whose status is already completed/failed. ToolCallStart is published with the real tool_call_id, but the matching ToolCallEnd carries an empty call_id, so a UI that pairs start/end by call id never closes the call (spinner stays running, the failure is attributed to no call).",
+    "fix": "Use tool_call_id.clone() and title.clone() for the ToolCallEnd (clone before moving them into ToolCallStart).",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ]
+  },
+  {
+    "title": "ACP ToolCallUpdate with a non-terminal status (pending/in_progress) ends the tool call early",
+    "domain": "bugs",
+    "category": "state-machine",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+    "line": 78,
+    "fingerprint": "state-machine:crates/codemason-agent/src/session/acp_dispatch.rs:publish_update_tool_call_update",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+        "line": 78,
+        "quote": "            if let Some(status) = status {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/acp_dispatch.rs",
+        "line": 79,
+        "quote": "                bus.publish(Event::ToolCallEnd {"
+      }
+    ],
+    "scenario": "ACP agents send tool_call_update with status \"in_progress\" while a tool runs, then \"completed\". Every update with any status publishes ToolCallEnd, so the call is shown finished (success) while still running, and a second ToolCallEnd follows on completion. The ToolCall arm only ends on completed/failed; this arm lacks that guard.",
+    "fix": "Publish ToolCallEnd only when status is \"completed\" or \"failed\", matching the ToolCall arm.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ]
+  },
+  {
+    "title": "Loop read-only check denies reading bash commands that redirect output (e.g. `grep x tests/a.rs > /dev/null`)",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/loop_state.rs",
+    "line": 667,
+    "fingerprint": "logic:crates/codemason-agent/src/session/loop_state.rs:deny_reason",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/loop_state.rs",
+        "line": 585,
+        "quote": "    sub_command.contains('>')"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_state.rs",
+        "line": 667,
+        "quote": "                    let targets: Vec<String> = if bash_sub_command_is_write(&sub_command) {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_state.rs",
+        "line": 668,
+        "quote": "                        bash_path_tokens(&sub_command)"
+      }
+    ],
+    "scenario": "Loop with read_only [\"tests/**\"]; model runs `grep foo tests/test_a.rs > /dev/null` or `cat tests/x.rs 2>/dev/null`. bash_sub_command_is_write returns true only because of '>', and then every path token of the sub-command (including the read argument tests/test_a.rs) is checked against read-only globs, so the read is denied as a 'constraint violation'. The bash_redirection_target doc says exactly this case must not happen.",
+    "fix": "When the sub-command is a write only by redirection (name not in BASH_WRITE_COMMANDS and not sed -i), check only bash_redirection_target, not all path tokens.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ]
+  },
+  {
+    "title": "Loop scope check treats redirection tokens like `2>/dev/null` and `/dev/null` as file paths, denying ordinary bash commands",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/loop_state.rs",
+    "line": 536,
+    "fingerprint": "logic:crates/codemason-agent/src/session/loop_state.rs:bash_path_tokens",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/loop_state.rs",
+        "line": 536,
+        "quote": "        .filter(|token| token.contains('/') || token.starts_with('~'))"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_state.rs",
+        "line": 697,
+        "quote": "                if !matchers.iter().any(|m| m.is_match(path)) {"
+      }
+    ],
+    "scenario": "Loop with scope [\"src/**\"]; model runs `cargo test 2>/dev/null` or `ls src/ > /dev/null`. bash_path_tokens keeps `2>/dev/null` / `/dev/null` (contains '/', no '=', no '://'), the scope check finds no match and returns a scope violation, so any command discarding output is refused.",
+    "fix": "Strip redirection operators (`>`, `>>`, `2>`, `&>`) from tokens and exempt /dev/null (or redirection targets) from the scope check.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ]
+  },
+  {
+    "title": "Loop read-only constraint is not enforced for bash write commands on bare filenames (`rm Cargo.toml`)",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/loop_state.rs",
+    "line": 536,
+    "fingerprint": "logic:crates/codemason-agent/src/session/loop_state.rs:bash_path_tokens_bare_names",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/loop_state.rs",
+        "line": 522,
+        "quote": "/// read-only checks. Only tokens containing a `/` (or `~`) are considered"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_state.rs",
+        "line": 536,
+        "quote": "        .filter(|token| token.contains('/') || token.starts_with('~'))"
+      }
+    ],
+    "scenario": "Loop with read_only [\"Cargo.toml\"] or [\"*.lock\"]; model runs `rm Cargo.lock`, `mv Cargo.toml x`, or `sed -i s/a/b/ Cargo.toml`. The write command is detected, but its target has no '/', so bash_path_tokens drops it and the protected file is modified; the equivalent Write/Edit call would be denied.",
+    "fix": "For sub-commands that bash_sub_command_is_write via a BASH_WRITE_COMMANDS name or sed -i, treat all non-flag argument tokens as candidate paths for the read-only check.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ]
+  },
+  {
+    "title": "Loop change summary reports every pre-existing file over 2 MiB as 'created'",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "low",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/loop_capture.rs",
+    "line": 302,
+    "fingerprint": "logic:crates/codemason-agent/src/session/loop_capture.rs:compute_change_summary",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/loop_capture.rs",
+        "line": 195,
+        "quote": "                    .is_ok_and(|m| m.is_file() && m.len() <= MAX_CAPTURED_FILE_BYTES)"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_capture.rs",
+        "line": 266,
+        "quote": "    let current: HashSet<PathBuf> = workspace_files(dir).into_iter().collect();"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_capture.rs",
+        "line": 302,
+        "quote": "        if !snapshot.files.contains_key(&path) {"
+      }
+    ],
+    "scenario": "Workspace holds an untouched 5 MiB asset. The capture skips it (size filter) but the post-loop walk (workspace_files, no size filter) includes it, so it is counted as created and listed in Event::LoopChangeSummary on every loop run; the same happens for files unreadable at capture time. The user sees changes the loop never made before deciding on rollback.",
+    "fix": "Record the skipped (oversized/unreadable) paths in the capture, or apply the same size filter to `current` before computing created files.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ]
+  },
+  {
+    "title": "cached_chat_messages_for_version records the new version before the rebuilt transcript is stored, so an interrupted rebuild leaves a stale transcript marked current",
+    "domain": "bugs",
+    "category": "race",
+    "severity": "low",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-agent/src/session/cache.rs",
+    "line": 680,
+    "fingerprint": "race:crates/codemason-agent/src/session/cache.rs:cached_chat_messages_for_version",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/cache.rs",
+        "line": 677,
+        "quote": "        if self.last_history_version == history_version && !self.cached_chat_messages.is_empty() {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/cache.rs",
+        "line": 680,
+        "quote": "            self.last_history_version = history_version;"
+      }
+    ],
+    "scenario": "Step sees history version V2 (cache holds V1 transcript): miss sets last_history_version=V2 but keeps the V1 messages. If the full rebuild in build_turn_chat_messages (history_to_chat_messages(...).await) is dropped (turn task aborted) before store_chat_messages, the next call with the same V2 history returns the V1 transcript, so the LLM request misses the newest messages. The append path is safe because it mem::takes the cache.",
+    "fix": "Do not update last_history_version on a miss; set it in store_chat_messages (pass the version in) so the version and transcript change together.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U054"
+    ],
+    "blockers": [
+      "Confirm a path where build_turn_chat_messages can be cancelled mid-rebuild and the same history version is then rebuilt (e.g. a Continue/resume that adds no new message)."
+    ]
+  }
+]

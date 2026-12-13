@@ -1,0 +1,192 @@
+[
+  {
+    "title": "split_bash_command never closes a $( ) opened inside double quotes, so every later separator is swallowed",
+    "domain": "bugs",
+    "category": "state-machine",
+    "severity": "high",
+    "confidence": 100,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/permissions.rs",
+    "line": 225,
+    "fingerprint": "state-machine:crates/codemason-agent/src/session/permissions.rs:split_bash_command",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/permissions.rs",
+        "line": 219,
+        "quote": "'$' if !in_single_quote && chars.peek() == Some(&'(') => {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/permissions.rs",
+        "line": 225,
+        "quote": "')' if !in_single_quote && !in_double_quote && substitution_depth > 0 => {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/permissions.rs",
+        "line": 229,
+        "quote": "'&' | '|' | ';' if !in_single_quote && !in_double_quote && substitution_depth == 0 => {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 394,
+        "quote": "let cmd_name = extract_command_name(sub_cmd);"
+      }
+    ],
+    "scenario": "Command `echo \"$(date)\"; rm -rf x`. The `$(` inside double quotes increments substitution_depth (opener is not gated on in_double_quote), but the `)` is inside the quotes so the closer arm (gated on !in_double_quote) never decrements it. Depth stays 1 for the rest of the string, so `;` does not split. Result: one sub-command whose name is `echo`. The permission prompt and any Always-grant key on `echo`, an agent deny rule for `rm` (agent_rules_deny) does not match, and bash_has_destructive_command misses `rm`, so a loop destructive-action checkpoint is not forced. The common idiom \"$(...)\" therefore hides every following sub-command from per-command checks.",
+    "fix": "Track substitution depth independently of the double-quote state: gate the `)` arm the same way as the `$(` arm (only !in_single_quote), or push/pop quote state per substitution level so quotes inside $( ) are tracked separately.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U053"
+    ]
+  },
+  {
+    "title": "OnPermissionDenied hook never fires: case-sensitive match on lowercase 'permission denied' vs 'Permission denied' errors",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 100,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/dispatch.rs",
+    "line": 598,
+    "fingerprint": "logic:crates/codemason-agent/src/session/dispatch.rs:ToolDispatchPipeline::run",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/dispatch.rs",
+        "line": 598,
+        "quote": "&& err_msg.contains(\"permission denied\")"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 518,
+        "quote": "Err(anyhow::anyhow!(\"Permission denied by user or policy\"))"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 430,
+        "quote": "\"Permission denied for one or more sub-commands\""
+      },
+      {
+        "file": "crates/codemason-agent/src/session/dispatch.rs",
+        "line": 622,
+        "quote": ".is_some_and(|e| e.contains(\"Permission denied\") || e.contains(\"Blocked by hook\"))"
+      }
+    ],
+    "scenario": "User denies a prompt (or a policy Deny rule matches). dispatch_tool_with_permissions returns 'Permission denied by user or policy' / 'Permission denied for one or more sub-commands'. The check at line 598 looks for lowercase 'permission denied', so a configured on_permission_denied hook never runs. Checkpoint denials ('checkpoint denied: ...') and guard denials built by ToolDispatchPipeline::denial also skip it. The same function at line 622 uses the capitalised spelling, showing the mismatch.",
+    "fix": "Match case-insensitively (e.g. err_msg.to_lowercase().contains(\"permission denied\")) or, better, carry a typed denial flag from the permission layer instead of matching text.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U053"
+    ]
+  },
+  {
+    "title": "Loop restriction and destructive checkpoint are judged on the pre-hook input; a PreToolUse ModifiedInput is never re-checked",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/dispatch.rs",
+    "line": 233,
+    "fingerprint": "logic:crates/codemason-agent/src/session/dispatch.rs:ToolDispatchPipeline::run_checkpoint",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/dispatch.rs",
+        "line": 234,
+        "quote": "&& crate::session::permissions::is_destructive_tool(&tc.name, &input);"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/dispatch.rs",
+        "line": 240,
+        "quote": "if let Some(reason) = spec.deny_reason(&tc.name, &input) {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/dispatch.rs",
+        "line": 356,
+        "quote": "crate::hooks::PreToolUseResult::ModifiedInput { input } => input,"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/dispatch.rs",
+        "line": 486,
+        "quote": "checkpoint_forced,"
+      }
+    ],
+    "scenario": "In a loop run with checkpoints, the model calls Bash with `ls`; a PreToolUse hook returns ModifiedInput rewriting the command to one containing `rm -rf build`. checkpoint_forced was computed from the original `ls` (false) and the loop deny_reason (tool-set/scope/read-only) also saw only `ls`, so the modified destructive command reaches the permission layer with no forced checkpoint and no loop scope check. The reverse also holds: a hook that makes a call safe still gets a forced checkpoint prompt.",
+    "fix": "Compute checkpoint_forced and run spec.deny_reason on tool_input after the hook stage (or re-run both when the hook returned ModifiedInput).",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U053"
+    ]
+  },
+  {
+    "title": "Diverted wait_agents batches are named by millisecond timestamp; two oversized results converted in the same ms overwrite each other",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/history.rs",
+    "line": 630,
+    "fingerprint": "logic:crates/codemason-agent/src/session/history.rs:persist_exempt_batch",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/history.rs",
+        "line": 628,
+        "quote": ".map(|d| d.as_millis())"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/history.rs",
+        "line": 630,
+        "quote": "let file = dir.join(format!(\"wait-batch-{ts}.md\"));"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/history.rs",
+        "line": 524,
+        "quote": "let batch_path = persist_exempt_batch(content);"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/loop_steps.rs",
+        "line": 880,
+        "quote": "None => Arc::new(history_to_chat_messages(&history).await),"
+      }
+    ],
+    "scenario": "A session history holds two wait_agents results over 32,000 chars. On a full rebuild (cache miss after restart/compaction/new turn), history_to_chat_messages converts both in a tight synchronous loop, very likely within the same millisecond. Both get `wait-batch-<ts>.md`; the second write renames over the first. The first result's index tells the model to read a file that now holds the other batch, so the first batch's sub-agent findings are lost from disk. Each full rebuild also writes a fresh copy of every oversized batch (files accumulate in log/subagents).",
+    "fix": "Make the name unique (append a counter/UUID or a content hash; a content hash also makes repeated rebuilds idempotent and stops the file accumulation).",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U053"
+    ]
+  },
+  {
+    "title": "split_bash_command splits the `&` in redirections (2>&1, &>), producing bogus sub-commands such as `1`",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "low",
+    "confidence": 100,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/permissions.rs",
+    "line": 235,
+    "fingerprint": "logic:crates/codemason-agent/src/session/permissions.rs:split_bash_command_redirect",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/permissions.rs",
+        "line": 229,
+        "quote": "'&' | '|' | ';' if !in_single_quote && !in_double_quote && substitution_depth == 0 => {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/permissions.rs",
+        "line": 235,
+        "quote": "if (c == '&' || c == '|') && chars.peek() == Some(&c) {"
+      }
+    ],
+    "scenario": "`cargo build 2>&1 | tail -5` splits into [`cargo build 2>`, `1`, `tail -5`]. The permission loop then prompts separately for a command named `1` (and an Always answer records a grant for resource `1`); the prompt text no longer matches what the user ran.",
+    "fix": "Do not treat `&` as a separator when the previous char is `>` or `<` or the next char is `>` (redirection forms `>&`, `<&`, `&>`).",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U053"
+    ]
+  }
+]

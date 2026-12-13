@@ -1,0 +1,135 @@
+[
+  {
+    "title": "Refused tool call (unknown name, undecodable or schema-invalid args) gets a tool_result in the in-turn history with no matching tool_use",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "high",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/processor.rs",
+    "line": 5619,
+    "fingerprint": "logic:crates/codemason-agent/src/session/processor.rs:run_tool_phase",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 5619,
+        "quote": "if let Err(refusal) = &resolved.tool {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 5648,
+        "quote": "if handle_tool_execution_result(Ok(synthetic)) {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 5651,
+        "quote": "continue;"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 5653,
+        "quote": "assistant_content_parts.push(ContentPart::ToolUse {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 5517,
+        "quote": "tool_result_parts.push(ContentPart::ToolResult {"
+      }
+    ],
+    "scenario": "The model calls a tool name that is not registered, or sends malformed or schema-invalid arguments. resolve_tool_call refuses it, and the refusal branch hands the synthetic outcome to handle_tool_execution_result (sequential arm) or queues it (parallel arm), then `continue`s. That skips the ContentPart::ToolUse push at line 5653, but the handler still pushes a ContentPart::ToolResult for tc.id, because the refused call was never marked pending, so verdict_resolved is true. Lines 6155-6162 then append an assistant message without the tool_use and a user message with a tool_result whose tool_use_id has no match. The next request of the same turn breaks the provider contract: Anthropic and OpenAI-style APIs reject a tool_result or role:tool message with no preceding tool_use or tool_call (HTTP 400), so the turn fails instead of letting the model correct itself. If every call in the step is refused and there is no text, the assistant message is an empty Parts list. The wire encoder (codemason-llm wire/encode.rs) has no pairing repair.",
+    "fix": "Push the ContentPart::ToolUse (id, name, the decoded input or Value::Null) before the refusal branch, so refused calls are paired like dispatched ones.",
+    "fix_class": "auto",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U051"
+    ]
+  },
+  {
+    "title": "Goal-driven loop terminated as GoalAchieved is resurrected when a Stop hook continues the turn",
+    "domain": "bugs",
+    "category": "state-machine",
+    "severity": "medium",
+    "confidence": 75,
+    "status": "confirmed",
+    "file": "crates/codemason-agent/src/session/processor.rs",
+    "line": 3617,
+    "fingerprint": "state-machine:crates/codemason-agent/src/session/processor.rs:finish_text_only_step",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 3617,
+        "quote": "self.terminate_loop_inner("
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 3640,
+        "quote": "if !stop_guidance.is_empty() && state.stop_continuations < MAX_STOP_CONTINUATIONS {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 3652,
+        "quote": "return StepExit::Continue;"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 1396,
+        "quote": "let mut tracker = self.active_loops.write().await.remove(session_id)?;"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 3884,
+        "quote": "self.persist_loop_tracker(session_id, &tracker).await;"
+      }
+    ],
+    "scenario": "A loop run (with no verify command) ends a step without a tool call. terminate_loop_inner removes the tracker, spec and interrupt flag, stops the removed copy and publishes LoopTerminated(completed). A Stop hook then returns findings, so the step returns Continue. state.loop_tracker is the turn's own unstopped copy, so the next run_step_gates passes is_stopped(), and begin_loop_step -> persist_loop_tracker inserts it back into active_loops. The loop is now active again, but active_loop_specs has been removed, so its tool-set, scope and checkpoint restrictions no longer apply. The next text-only end publishes a second LoopTerminated. If the turn instead ends through agent_complete, an agent switch or the step limit, nothing removes the entry, so loop_active() stays true and later plain chat turns pick up the stale tracker and its budget gates.",
+    "fix": "After terminate_loop_inner in finish_text_only_step, set state.loop_tracker = None (or mark it stopped), so later steps of the same turn do not persist it back.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U051"
+    ]
+  },
+  {
+    "title": "Security-analyzer client is cached under the main LLM client cache key but built without base_url or provider options, and possibly with an empty key",
+    "domain": "bugs",
+    "category": "logic",
+    "severity": "medium",
+    "confidence": 50,
+    "status": "needs_validation",
+    "file": "crates/codemason-agent/src/session/processor.rs",
+    "line": 4850,
+    "fingerprint": "logic:crates/codemason-agent/src/session/processor.rs:security_analyzer_client",
+    "evidence": [
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 4846,
+        "quote": "String::new()"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 4850,
+        "quote": "let cache_key = format!(\"{provider_id}/{model_id}\");"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 4859,
+        "quote": "match provider.create_client(&api_key, None, &options).await {"
+      },
+      {
+        "file": "crates/codemason-agent/src/session/processor.rs",
+        "line": 4869,
+        "quote": "cache.insert(cache_key, arc.clone());"
+      }
+    ],
+    "scenario": "prepare_client (loop_steps.rs:288) caches the main turn client under the same \"provider/model\" key, built with the resolved base_url (for example the Azure endpoint) and cfg.provider_client_options. When the analyzer creates the client first, it uses base_url None, a minimal option map and, on a key-resolution failure, an empty API key. That happens when its security_analyzer.model override names a model the session later switches to, or after the 8-entry cache evicted the main entry. The analyzer's client is then cached, and later main turns for that provider/model reuse it: requests go to the default endpoint or carry no key, and keep failing until restart.",
+    "fix": "Use a distinct cache key for analyzer clients (for example prefix \"analyzer:\"), or do not cache a client built with an empty key or without the resolved base_url and options.",
+    "fix_class": "manual",
+    "pre_existing": true,
+    "sources": [
+      "bugs-hunter-U051"
+    ],
+    "blockers": [
+      "Confirm whether any provider's create_client output depends on base_url or options for the analyzer's provider/model, and whether the analyzer can run before prepare_client caches that key (override model, or eviction)."
+    ]
+  }
+]
