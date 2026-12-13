@@ -337,8 +337,6 @@ mod test_input_transition_spool;
 mod test_input_unicode;
 #[path = "test_layout_extra.rs"]
 mod test_layout_extra;
-#[path = "test_log_window_otel_export.rs"]
-mod test_log_window_otel_export;
 #[path = "test_loop_dialog.rs"]
 mod test_loop_dialog;
 #[path = "test_markdown.rs"]
@@ -673,10 +671,6 @@ mod test_teams_multi;
 mod test_teams_tui;
 #[path = "test_teams_window_table.rs"]
 mod test_teams_window_table;
-#[path = "test_telemetry_export_notice.rs"]
-mod test_telemetry_export_notice;
-#[path = "test_telemetry_slash.rs"]
-mod test_telemetry_slash;
 #[path = "test_text_selection.rs"]
 mod test_text_selection;
 #[path = "test_theme_command.rs"]

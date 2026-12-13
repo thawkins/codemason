@@ -191,7 +191,6 @@ async fn test_memory_cursor_down_and_up_moves_selection() {
     seed_project_memory(&app.storage, dir.path(), "Second memory: beta");
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
 
     crate::frame::publish(&mut app);
@@ -235,7 +234,6 @@ async fn test_memory_enter_with_non_empty_input_sends_message() {
     );
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
     app.session.input = "send this message".to_string();
 
@@ -268,7 +266,6 @@ async fn test_memory_enter_opens_full_memory_view() {
     );
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
 
     crate::frame::publish(&mut app);
@@ -298,7 +295,6 @@ async fn test_memory_delete_shows_confirmation_and_cancel_clears_it() {
     seed_project_memory(&app.storage, dir.path(), "Delete candidate: zeta");
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
 
     crate::frame::publish(&mut app);
@@ -336,7 +332,6 @@ async fn test_memory_delete_confirmation_deletes_memory() {
     seed_project_memory(&app.storage, dir.path(), "Delete me: eta");
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
 
     crate::frame::publish(&mut app);
@@ -371,7 +366,6 @@ async fn test_memory_card_menu_delete_asks_about_and_deletes_its_row() {
     seed_project_memory(&app.storage, dir.path(), "Second: beta");
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
 
     crate::frame::publish(&mut app);

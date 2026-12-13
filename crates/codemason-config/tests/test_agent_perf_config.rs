@@ -7,7 +7,6 @@ use codemason_config::{AgentPerfConfig, Config};
 fn default_agent_perf_config_matches_spec() {
     let cfg = AgentPerfConfig::default();
     assert!(cfg.enabled);
-    assert!(!cfg.profiling);
     assert_eq!(cfg.step_budget_secs, 300);
     assert_eq!(cfg.stall_timeout_secs, 60);
     assert!(cfg.parallel_independent_tools);
@@ -45,6 +44,8 @@ fn validate_accepts_default_config() {
 
 #[test]
 fn top_level_config_parses_agent_perf_block() {
+    // `profiling` is the retired profiler switch: a config written before it
+    // was removed must still load, with the key ignored.
     let json = r#"{
         "agent_perf": {
             "enabled": true,
@@ -57,7 +58,6 @@ fn top_level_config_parses_agent_perf_block() {
     }"#;
     let cfg: Config = serde_json::from_str(json).expect("parse");
     assert!(cfg.agent_perf.enabled);
-    assert!(cfg.agent_perf.profiling);
     assert_eq!(cfg.agent_perf.step_budget_secs, 600);
     assert_eq!(cfg.agent_perf.stall_timeout_secs, 120);
     assert_eq!(cfg.agent_perf.max_concurrent_tools, 8);

@@ -19,7 +19,7 @@ use codemason_agent::{
     event::EventBus,
     permission::PermissionChecker,
     provider,
-    session::{SessionManager, processor::SessionProcessor, profiler::agent_loop_profiler},
+    session::{SessionManager, processor::SessionProcessor},
     storage::Storage,
     tool,
 };
@@ -80,13 +80,11 @@ fn make_app_with_storage(storage: Arc<Storage>) -> App {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -817,63 +815,6 @@ async fn test_slash_log_unknown_sub_shows_usage() {
 }
 
 // -- /profile --------------------------------------------------------
-
-#[tokio::test]
-async fn test_slash_profile_on_enables_profiler_panel() {
-    agent_loop_profiler().set_enabled(false);
-
-    let mut app = make_app();
-    assert!(!app.show_profile, "profile should be hidden initially");
-    let before = app.status.clone();
-
-    app.execute_slash_command("/profile on").await;
-
-    assert!(app.show_profile, "profile should be visible after enabling");
-    assert_eq!(app.status, before);
-
-    agent_loop_profiler().set_enabled(false);
-}
-
-#[tokio::test]
-async fn test_slash_profile_off_disables_profiler_panel() {
-    agent_loop_profiler().set_enabled(true);
-
-    let mut app = make_app();
-    app.show_profile = true;
-    let before = app.status.clone();
-
-    app.execute_slash_command("/profile off").await;
-
-    assert!(
-        !app.show_profile,
-        "profile should be hidden after disabling"
-    );
-    assert_eq!(app.status, before);
-}
-
-#[tokio::test]
-async fn test_alt_p_toggles_profiler_panel() {
-    agent_loop_profiler().set_enabled(false);
-
-    let mut app = make_app();
-    assert!(!app.show_profile, "profile should be hidden initially");
-    let before = app.status.clone();
-
-    app.handle_key_event(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT))
-        .await;
-    assert!(app.show_profile, "profile should be visible after Alt+P");
-    assert_eq!(app.status, before);
-
-    app.handle_key_event(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT))
-        .await;
-    assert!(
-        !app.show_profile,
-        "profile should be hidden after second Alt+P"
-    );
-    assert_eq!(app.status, before);
-
-    agent_loop_profiler().set_enabled(false);
-}
 
 // -- /llmstats -------------------------------------------------------
 
@@ -1860,57 +1801,6 @@ fn test_provider_setup_paste_text_into_key_field() {
         }
         _ => panic!("expected EnterKey"),
     }
-}
-
-#[test]
-fn test_telemetry_setup_context_menu_paste_writes_active_field() {
-    use codemason_app_core::app::{ContextAction, ContextMenuState, SelectionPane};
-    use codemason_app_core::clipboard::ClipboardTestOverrideGuard;
-
-    let mut app = make_app();
-    let endpoint_field = codemason_app_core::input_field::InputField::new();
-    let interval_field = codemason_app_core::input_field::InputField::new();
-    let timeout_field = codemason_app_core::input_field::InputField::new();
-    let port_field = codemason_app_core::input_field::InputField::new();
-    let logs_field = codemason_app_core::input_field::InputField::new();
-    app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-        endpoint_field,
-        protocol: codemason_config::telemetry::OtelProtocol::Http,
-        interval_field,
-        timeout_field,
-        port_field,
-        logs_field,
-        active_field: 0,
-        error: None,
-    });
-    app.context_menu = Some(ContextMenuState {
-        x: 0,
-        y: 0,
-        pane: SelectionPane::Input,
-        selected: 2,
-        items: vec![
-            (ContextAction::Cut, false),
-            (ContextAction::Copy, false),
-            (ContextAction::Paste, true),
-        ],
-    });
-
-    // Avoid requiring a real display server in headless CI; drive the paste
-    // path with a thread-local test-only clipboard override.
-    let _guard = ClipboardTestOverrideGuard::new("http://otel:4318");
-    app.execute_context_action(ContextAction::Paste);
-
-    match app.provider_setup.as_ref().expect("provider setup present") {
-        ProviderSetupStep::TelemetrySetup { endpoint_field, .. } => {
-            assert_eq!(endpoint_field.text(), "http://otel:4318");
-            assert_eq!(endpoint_field.cursor(), 16);
-        }
-        _ => panic!("expected TelemetrySetup"),
-    }
-    assert!(
-        app.context_menu.is_none(),
-        "context menu should be dismissed"
-    );
 }
 
 #[test]
@@ -3286,8 +3176,8 @@ async fn test_slash_config_show_displays_paths() {
         "config show should contain Resolved Values section"
     );
     assert!(
-        text.contains("key") && text.contains("source"),
-        "config show should render a resolved-values table with key/source columns"
+        text.contains("Key") && text.contains("Source") && text.contains("Value"),
+        "config show should render a resolved-values table with Key/Source/Value columns"
     );
 }
 
@@ -3780,111 +3670,6 @@ async fn test_slash_memory_no_args_shows_usage() {
         text.contains("/memory help"),
         "usage should mention /memory help: {text}"
     );
-}
-
-#[tokio::test]
-async fn test_slash_actionloop_help_shows_subcommands() {
-    let mut app = make_app();
-    app.session.session_id = Some("test-session".to_string());
-
-    app.execute_slash_command("/actionloop help").await;
-
-    assert_eq!(app.status, "actionloop: help");
-    let text = app.session.messages.last().unwrap().text_content();
-    assert!(
-        text.contains("/actionloop help"),
-        "help should mention itself: {text}"
-    );
-    assert!(
-        text.contains("/actionloop clip"),
-        "help should mention clip: {text}"
-    );
-}
-
-#[tokio::test]
-async fn test_slash_actionloop_no_samples_reports_hint() {
-    // With no profiling samples, the plain form reports the "no samples" hint.
-    // The profiler is shared process-wide, so reset it first for determinism.
-    agent_loop_profiler().reset();
-    let mut app = make_app();
-    app.session.session_id = Some("test-session".to_string());
-
-    app.execute_slash_command("/actionloop").await;
-
-    let text = app.session.messages.last().unwrap().text_content();
-    if app.status == "actionloop: no samples" {
-        assert!(
-            text.contains("No action-loop timing samples recorded yet"),
-            "should report no samples: {text}"
-        );
-    } else {
-        // Another test recorded samples concurrently into the shared profiler;
-        // just confirm the report rendered rather than asserting on the hint.
-        assert_eq!(app.status, "actionloop: timings shown");
-        assert!(
-            text.contains("avg ms"),
-            "should show a timing table: {text}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn test_slash_actionloop_clip_no_samples_reports_hint() {
-    // The clip variant degrades gracefully when there is nothing to copy.
-    // The profiler is shared process-wide and other tests may have recorded
-    // samples concurrently, so reset before running to make the "no samples"
-    // path deterministic where possible.
-    agent_loop_profiler().reset();
-    let mut app = make_app();
-    app.session.session_id = Some("test-session".to_string());
-
-    app.execute_slash_command("/actionloop clip").await;
-
-    // When another test polluted the shared profiler, the clip path reports
-    // success instead; either outcome is acceptable, so assert on the message.
-    let text = app
-        .session
-        .messages
-        .last()
-        .unwrap()
-        .text_content()
-        .to_lowercase();
-    assert!(
-        text.contains("action-loop timing")
-            && (text.contains("clipboard") || text.contains("no action-loop timing samples")),
-        "clip should report either a copy or the no-samples hint: {text}"
-    );
-}
-
-#[tokio::test]
-async fn test_slash_actionloop_with_samples_shows_timings() {
-    // Record a sample through the shared profiler so the report path is exercised.
-    let profiler = agent_loop_profiler();
-    profiler.reset();
-    profiler.set_enabled(true);
-    {
-        let _s = profiler.scope("test-op");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-    profiler.set_enabled(false);
-
-    let mut app = make_app();
-    app.session.session_id = Some("test-session".to_string());
-
-    app.execute_slash_command("/actionloop").await;
-
-    assert_eq!(app.status, "actionloop: timings shown");
-    let text = app.session.messages.last().unwrap().text_content();
-    assert!(
-        text.contains("test-op"),
-        "report should include the recorded operation: {text}"
-    );
-    assert!(
-        text.contains("avg ms"),
-        "report should include the table header: {text}"
-    );
-    // Leave the shared profiler clean for other tests.
-    profiler.reset();
 }
 // -- /triggers slash command tests -------------------------------------
 

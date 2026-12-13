@@ -28,7 +28,6 @@ allowlists, and feature toggles for codemason. Loaded with layered precedence
 - **dir_lists** — Runtime directory/file glob allowlist/denylist management for permissions.
 - **edit_log** — Edit-operation logging toggle with config persistence.
 - **permission** — Permission checking and access-control primitives.
-- **telemetry** — OpenTelemetry metrics export configuration.
 - **trigger** — Dynamic trigger rule system and MCP notification injection configuration.
 - **yolo** — YOLO mode toggle (bypass all command validation) with config persistence.
 
@@ -60,7 +59,6 @@ allowlists, and feature toggles for codemason. Loaded with layered precedence
 - **PermissionDecision** (enum) — Result of a permission check.
 - **PermissionRequest** (struct) — A request for permission on a specific operation.
 - **PermissionRule** (struct) — A single glob-based permission rule.
-- **OtelConfig** (struct) / **OtelProtocol** (enum) / **TelemetryConfig** (struct) — OTLP telemetry configuration.
 - **McpNotificationMode** (enum) — MCP notification injection mode (None, InjectSummary, InjectAndRun).
 - **TriggerConfig** (struct) — Dynamic trigger rule system configuration (poll interval, max rules).
 
@@ -103,12 +101,6 @@ allowlists, and feature toggles for codemason. Loaded with layered precedence
 - **PermissionRequest** (struct) — Request for a specific operation.
 - **PermissionChecker** (struct) — Methods: `new`, `check`, `record_always`.
 - **PermissionDecision** (type) — Result of a permission check.
-
-### Module: telemetry
-
-- **OtelProtocol** (enum) — Http or Grpc.
-- **OtelConfig** (struct) — OTLP export config; method: `validate`.
-- **TelemetryConfig** (struct) — Top-level telemetry config; methods: `merge`, `is_enabled`.
 
 ### Module: tools
 

@@ -165,14 +165,12 @@ fn make_processor() -> anyhow::Result<(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -207,7 +205,6 @@ fn first_system(captured: &Arc<Mutex<Vec<ChatRequest>>>) -> String {
 /// structured component.
 #[tokio::test]
 async fn test_goal_loop_composes_structured_goal_into_system_prompt() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let (processor, working_dir, captured, _dir_guard) = make_processor()?;
     let session = processor
         .session_manager
@@ -266,7 +263,6 @@ async fn test_goal_loop_composes_structured_goal_into_system_prompt() -> Result<
 /// config-default budget.
 #[tokio::test]
 async fn test_minimal_spec_renders_success_state_and_default_budget() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let (processor, working_dir, captured, _dir_guard) = make_processor()?;
     let session = processor
         .session_manager
@@ -302,7 +298,6 @@ async fn test_minimal_spec_renders_success_state_and_default_budget() -> Result<
 /// section.
 #[tokio::test]
 async fn test_plain_chat_turn_has_no_goal_section() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let (processor, working_dir, captured, _dir_guard) = make_processor()?;
     let session = processor
         .session_manager

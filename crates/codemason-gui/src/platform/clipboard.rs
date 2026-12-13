@@ -11,7 +11,7 @@
 //!   same way. `Alt+V` itself still reaches app-core as a TUI chord and
 //!   reads the clipboard with `arboard` there.
 //! - Copy: app-core writes copied text (history entries, `/clip`,
-//!   `/actionloop clip`, device codes, field selections) through
+//!   device codes, field selections) through
 //!   `codemason_app_core::clipboard::set_clipboard_text`. On the UI thread
 //!   that write is kept for the window ([`route_copies_to_window`]) and
 //!   [`forward_copies`] sends it to `Context::copy_text`, so it lands on the

@@ -14,7 +14,6 @@ use codemason_app_core::geometry::Area;
 use codemason_app_core::input_field::InputField;
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::session_menu::{MenuAction, MenuItem, MenuTarget, SessionMenu};
-use codemason_config::OtelProtocol;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::session_menu::SESSION_MENU_TITLE;
 use codemason_gui::keys::default_keymap;
@@ -25,8 +24,7 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-/// A window this size is shorter than the telemetry dialog and the long
-/// menu below.
+/// A window this size is shorter than the long menu below.
 const WINDOW: egui::Vec2 = egui::vec2(900.0, 360.0);
 
 /// A shell in a small window over an App set up by `configure`.
@@ -68,25 +66,37 @@ fn inside_window(rect: egui::Rect) -> bool {
 
 #[test]
 fn test_dialog_bounds_tall_material_dialog_stays_in_a_small_window() {
-    let (_rt, mut harness) = rig(|app| {
-        app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-            endpoint_field: InputField::with_text("http://localhost:4318"),
-            protocol: OtelProtocol::Http,
-            interval_field: InputField::with_text("60"),
-            timeout_field: InputField::with_text("10"),
-            port_field: InputField::new(),
-            logs_field: InputField::new(),
+    let gitlab = |app: &mut codemason_app_core::app::App| {
+        app.provider_setup = Some(ProviderSetupStep::GitLabSetup {
+            url: InputField::with_text("https://gitlab.example.com"),
+            token: InputField::new(),
             active_field: 0,
-            error: None,
+            error: Some("The instance did not answer; check the URL and try again.".to_string()),
         });
-    });
+    };
+    // Measure the dialog where it has room, then show it in a window shorter
+    // than that, so the check below is about a dialog that does not fit.
+    let (_rt, mut roomy) = rig_sized(egui::vec2(900.0, 1200.0), gitlab);
+    roomy.run();
+    let natural = roomy
+        .get_by_role_and_label(Role::Dialog, "GitLab setup")
+        .rect()
+        .height();
+    let small = egui::vec2(900.0, (natural - 40.0).max(120.0));
+    assert!(
+        small.y < natural,
+        "the window must be shorter than the dialog"
+    );
+    let (_rt, mut harness) = rig_sized(small, gitlab);
     harness.run();
     let dialog = harness
-        .get_by_role_and_label(Role::Dialog, "Telemetry setup")
+        .get_by_role_and_label(Role::Dialog, "GitLab setup")
         .rect();
     assert!(
-        inside_window(dialog),
-        "dialog {dialog:?} in window {WINDOW:?}"
+        egui::Rect::from_min_size(egui::Pos2::ZERO, small)
+            .expand(0.5)
+            .contains_rect(dialog),
+        "dialog {dialog:?} in window {small:?}"
     );
 }
 

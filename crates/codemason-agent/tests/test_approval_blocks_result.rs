@@ -238,14 +238,12 @@ fn make_processor_deny(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -332,7 +330,6 @@ fn history_append_runs_only_after_the_permission_verdict_resolved() {
 /// request sees the denied tool-result as its prior context (FR-013, FR-014).
 #[tokio::test]
 async fn test_denied_write_writes_nothing_and_surfaces_a_denied_error() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir_guard) = make_processor_deny(
         event_bus.clone(),
@@ -419,7 +416,6 @@ async fn test_denied_write_writes_nothing_and_surfaces_a_denied_error() -> Resul
 /// the next request carries an is_error:false tool result (FR-013 converse).
 #[tokio::test]
 async fn test_approved_write_executes_and_returns_success() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir_guard) = {
         let captured: Arc<Mutex<Vec<ChatRequest>>> = Arc::new(Mutex::new(Vec::new()));
@@ -477,14 +473,12 @@ async fn test_approved_write_executes_and_returns_success() -> Result<()> {
             system_prompt_cache: parking_lot::RwLock::new(None),
             skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
             read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-            telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
             bg_service: std::sync::OnceLock::new(),
             activity_log: std::sync::OnceLock::new(),
             activity_log_tx: tokio::sync::Mutex::new(None),
             skill_registry_cache: parking_lot::Mutex::new(None),
             active_loops: tokio::sync::RwLock::new(HashMap::new()),
             active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-            loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
             active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
             active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
             last_message_end_reason: std::sync::RwLock::new(HashMap::new()),

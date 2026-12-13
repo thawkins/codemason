@@ -86,13 +86,6 @@ const ACTIONS: &[ActionSpec] = &[
         chord('l', Modifiers::ALT),
     ),
     keyed(
-        "panel.profile",
-        "Toggle Profile Panel",
-        "Alt+P",
-        "Cmd+Shift+P",
-        chord('p', Modifiers::ALT),
-    ),
-    keyed(
         "panel.tasks",
         "Toggle Tasks Panel",
         "Alt+I",
@@ -272,7 +265,6 @@ pub const KEYBINDINGS: &[(&str, &str)] = &[
     ("Ctrl+K", "Delete to end of line"),
     ("Alt+V", "Paste image from clipboard as attachment"),
     ("Alt+L", "Toggle log panel visibility"),
-    ("Alt+P", "Toggle profiler panel visibility"),
     ("Alt+I", "Toggle Tasks panel visibility"),
     ("Alt+O", "Toggle autopilot mode (autonomous operation)"),
     ("Alt+C", "Toggle context panel visibility"),

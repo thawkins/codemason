@@ -78,7 +78,7 @@ was emptied. `help` prints the table of valid clear targets.
 ## Related
 
 - `/editlog` -- edit-operation statistics (the `editlog` clear target).
-- `/profile`, `/memory`, `/telemetry` -- side panels dismissed when
+- `/memory` -- side panel dismissed when
   the log panel opens.
 - `log/` directory layout: `log/subagents/`, `log/panics/`, `log/editlog/`,
   `log/logwindow/`, and `log/research/`.

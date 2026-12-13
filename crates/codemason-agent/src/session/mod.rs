@@ -26,7 +26,6 @@ pub mod loop_steps;
 pub mod pending;
 pub mod permissions;
 pub mod processor;
-pub mod profiler;
 pub mod prompt_builders;
 /// The one shape a tool call's terminal outcome takes (spec `uniformtools`
 /// FR-012, FR-014, FR-021).

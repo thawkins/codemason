@@ -172,7 +172,6 @@ fn test_dock_context_tab_is_pinned_beside_sessions_by_default() {
             PaneId::Context,
             PaneId::Autofix,
             PaneId::Log,
-            PaneId::Profile,
             PaneId::Tasks,
             PaneId::Memory,
         ])
@@ -271,7 +270,6 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
             PaneId::Context,
             PaneId::Autofix,
             PaneId::Log,
-            PaneId::Profile,
             PaneId::Tasks,
             PaneId::Memory,
         ]),

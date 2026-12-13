@@ -98,8 +98,6 @@ pub enum UiCommand {
     Autopilot(bool),
     /// Turn per-edit logging on (`true`) or off.
     EditLog(bool),
-    /// Turn OTLP telemetry export on (`true`) or off.
-    Telemetry(bool),
     /// Turn YOLO mode on (`true`) or off.
     Yolo(bool),
     /// Bring the Auto-fix pane to the front.
@@ -208,7 +206,6 @@ impl App {
                 let _ = self.slash_autopilot(on_off(on));
             }
             UiCommand::EditLog(on) => self.handle_editlog_command(on_off(on)),
-            UiCommand::Telemetry(on) => self.handle_telemetry_command(on_off(on)),
             UiCommand::Yolo(on) => self.slash_yolo(on_off(on)),
             UiCommand::AutofixPanel => self.set_autofix_panel_shown(true),
         }

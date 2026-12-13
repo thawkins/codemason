@@ -414,13 +414,7 @@ Press `Alt+L` to open the Log panel. Colour-coded events:
 | `ERR` | Error |
 | `CMP` | Compaction event |
 
-### 6.4 Using the Profile panel for slow operations
-
-Press `Alt+P` to open the Profile panel. It shows uptime, samples, and
-operations sorted by self time. Use it to spot slow tool calls or
-repeated work.
-
-### 6.5 Using the code index to trace dependencies
+### 6.4 Using the code index to trace dependencies
 
 ```text
 Find all call sites of the parse_config function and update them to
@@ -430,7 +424,7 @@ pass the new Config struct by reference instead of by value.
 The agent uses `codeindex_references` to find every call site, then
 `multi_edit` to update them atomically.
 
-### 6.6 Inspecting git history
+### 6.5 Inspecting git history
 
 ```text
 Show me the last 5 commits and the diff for src/cli.rs since HEAD~3.
@@ -440,7 +434,7 @@ Identify which commit introduced the failing test.
 codemason calls `git_log` and `git_diff` to gather the history and analyse
 it.
 
-### 6.7 Creating a task list for the fix
+### 6.6 Creating a task list for the fix
 
 ```text
 Create a task list for fixing the config loader:
@@ -589,7 +583,6 @@ The keys are the Linux/Windows chords; `GUI-QUICKSTART.md` gives the macOS forms
 | `Ctrl+D` | Quit codemason |
 | `Ctrl+C` | Copy selection / arm quit |
 | `Alt+L` | Toggle Log panel |
-| `Alt+P` | Toggle Profile panel |
 | `Alt+I` | Toggle TASKS panel |
 | `Alt+M` | Toggle Memory panel |
 | `Alt+C` | Toggle Context pane (what the next request sends to the model) |

@@ -149,7 +149,6 @@ impl SessionProcessor {
             // one-step bound. `prepare_client` publishes `AgentError` +
             // `MessageEnd` itself on failure, so TUI/server error surfacing
             // keeps working.
-            let profiler = crate::session::profiler::agent_loop_profiler();
             let mut compaction_agent = AgentInfo::new(
                 "compaction",
                 "One-shot context compaction summariser (not user-selectable)",
@@ -158,7 +157,7 @@ impl SessionProcessor {
             compaction_agent.max_steps = Some(1);
             compaction_agent.temperature = Some(0.2);
             compaction_agent.model = Some(model_ref.clone());
-            self.prepare_client(session_id, "compaction", &compaction_agent, &profiler)
+            self.prepare_client(session_id, "compaction", &compaction_agent)
                 .await?
                 .client
         };

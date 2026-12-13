@@ -93,20 +93,6 @@ async fn test_slash_mcp_config_lists_locations() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_slash_profile_help() {
-    let mut app = make_app();
-    app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "profile", "profile: help").await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_slash_perf_help() {
-    let mut app = make_app();
-    app.session.session_id = Some("s".to_string());
-    assert_help(&mut app, "perf", "perf: help").await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_slash_model_help() {
     let mut app = make_app();
     app.session.session_id = Some("s".to_string());
@@ -288,7 +274,6 @@ async fn test_slash_central_help_lists_new_commands() {
         "loop",
         "editlog",
         "alog",
-        "telemetry",
         "router",
         "mouse",
         "toolchain",

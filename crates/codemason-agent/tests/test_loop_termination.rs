@@ -51,14 +51,12 @@ fn make_processor(event_bus: Arc<EventBus>) -> SessionProcessor {
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -82,7 +80,6 @@ async fn test_loop_start_makes_loop_active_for_session() {
 
 #[tokio::test]
 async fn test_start_loop_replaces_existing_tracker() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let processor = make_processor(event_bus);
 
@@ -104,7 +101,6 @@ async fn test_start_loop_replaces_existing_tracker() {
 
 #[tokio::test]
 async fn test_terminate_loop_publishes_completed_event_and_deactivates() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let processor = make_processor(event_bus.clone());
@@ -142,7 +138,6 @@ async fn test_terminate_loop_publishes_completed_event_and_deactivates() {
 
 #[tokio::test]
 async fn test_terminate_loop_without_active_loop_is_noop() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let processor = make_processor(event_bus);
@@ -159,7 +154,6 @@ async fn test_terminate_loop_without_active_loop_is_noop() {
 
 #[tokio::test]
 async fn test_terminate_loop_is_idempotent_tracker_removed() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let processor = make_processor(event_bus);
 
@@ -181,7 +175,6 @@ async fn test_terminate_loop_is_idempotent_tracker_removed() {
 
 #[tokio::test]
 async fn test_clear_loop_removes_tracker_without_terminating() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let processor = make_processor(event_bus);
 
@@ -199,7 +192,6 @@ async fn test_clear_loop_removes_tracker_without_terminating() {
 
 #[tokio::test]
 async fn test_terminate_loop_carries_verification_and_reason() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let processor = make_processor(event_bus);

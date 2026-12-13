@@ -140,7 +140,6 @@ fn seed_long_history(storage: &Storage, session_id: &str) {
 
 #[tokio::test]
 async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let captured_requests = Arc::new(Mutex::new(Vec::new()));
     let mut provider_registry = ProviderRegistry::new();
     provider_registry.register(Box::new(CompactionMockProvider {
@@ -198,14 +197,12 @@ async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -349,7 +346,6 @@ async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
 
 #[tokio::test]
 async fn test_pre_send_compaction_skipped_when_auto_disabled() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // When `compaction.auto` is false, the pre-send path must not run even if
     // the estimate exceeds the threshold (FR-008). We verify by loading a
     // config with auto disabled. The processor loads config from disk via
@@ -415,14 +411,12 @@ async fn test_pre_send_compaction_skipped_when_auto_disabled() {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -596,7 +590,6 @@ impl Provider for OverflowMockProvider {
 
 #[tokio::test]
 async fn test_emergency_overflow_compaction_retries_once() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let captured_requests = Arc::new(Mutex::new(Vec::new()));
     let real_call_count = Arc::new(AtomicU32::new(0));
     let mut provider_registry = ProviderRegistry::new();
@@ -658,14 +651,12 @@ async fn test_emergency_overflow_compaction_retries_once() {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -751,7 +742,6 @@ async fn test_emergency_overflow_compaction_retries_once() {
 
 #[tokio::test]
 async fn test_emergency_overflow_compaction_skipped_with_partial_output() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // FR-004: emergency compaction only fires when NO assistant tokens were
     // produced. If the stream emitted meaningful partial output before the
     // overflow error, the emergency path must NOT discard it.
@@ -814,14 +804,12 @@ async fn test_emergency_overflow_compaction_skipped_with_partial_output() {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -967,7 +955,6 @@ impl Provider for SkippedNoticeMockProvider {
 
 #[tokio::test]
 async fn test_pre_send_compaction_skipped_notice_emitted_once_per_turn() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let mut provider_registry = ProviderRegistry::new();
     provider_registry.register(Box::new(SkippedNoticeMockProvider));
 
@@ -1023,14 +1010,12 @@ async fn test_pre_send_compaction_skipped_notice_emitted_once_per_turn() {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),

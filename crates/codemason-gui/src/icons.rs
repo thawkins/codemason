@@ -80,8 +80,6 @@ pub enum Icon {
     Loop,
     /// The log (`receipt_long`).
     Log,
-    /// The profiler (`speed`).
-    Profile,
     /// The task list (`checklist`).
     Tasks,
     /// Memory (`memory`).
@@ -150,7 +148,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 57] = [
         Self::Read,
         Self::Edit,
         Self::Command,
@@ -176,7 +174,6 @@ impl Icon {
         Self::Model,
         Self::Loop,
         Self::Log,
-        Self::Profile,
         Self::Tasks,
         Self::Memory,
         Self::Theme,
@@ -240,7 +237,6 @@ impl Icon {
             Self::Model => "\u{ea4a}",
             Self::Loop => "\u{e040}",
             Self::Log => "\u{ef6e}",
-            Self::Profile => "\u{e9e4}",
             Self::Tasks => "\u{e6b1}",
             Self::Memory => "\u{e322}",
             Self::Theme => "\u{e40a}",
@@ -305,7 +301,6 @@ impl Icon {
             Self::Model => "llm",
             Self::Loop => "oo",
             Self::Log => "log",
-            Self::Profile => "prf",
             Self::Tasks => "tsk",
             Self::Memory => "mem",
             Self::Theme => "thm",

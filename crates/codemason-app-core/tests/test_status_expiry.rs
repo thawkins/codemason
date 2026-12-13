@@ -117,14 +117,7 @@ async fn test_panel_toggle_slash_command_does_not_arm_the_status_timer() {
 async fn test_every_panel_only_slash_command_preserves_the_status_timer() {
     const HINT: &str = "Press Ctrl+C first, then Ctrl+D to quit";
 
-    for command in [
-        "/task",
-        "/log",
-        "/telemetry_panel",
-        "/memory show",
-        "/profile on",
-        "/perf on",
-    ] {
+    for command in ["/task", "/log", "/memory show"] {
         let mut app = make_app();
         app.session.session_id = Some("s1".to_string());
         app.status = HINT.to_string();

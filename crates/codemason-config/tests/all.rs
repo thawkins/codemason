@@ -161,9 +161,6 @@ mod test_small_sections_coverage;
 #[path = "test_stream_config_defaults.rs"]
 mod test_stream_config_defaults;
 
-#[path = "test_telemetry_config.rs"]
-mod test_telemetry_config;
-
 #[path = "test_thinking_config.rs"]
 mod test_thinking_config;
 

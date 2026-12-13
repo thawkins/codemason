@@ -60,6 +60,5 @@ No rendered message content to copy yet.
 
 ## Related
 
-- `/actionloop clip`  -  copy action-loop timing data to the clipboard
 - `/cost`  -  session token usage summary (a common thing to clip)
 - Text-selection copy reads the same rendered buffer directly

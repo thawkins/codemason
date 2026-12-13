@@ -66,19 +66,6 @@ async fn alt_o_second_press_disables_autopilot_and_clears_limits() {
 }
 
 #[tokio::test]
-async fn alt_o_does_not_toggle_the_telemetry_panel() {
-    let mut app = support::make_app();
-    assert!(!app.show_telemetry);
-
-    press_alt_o(&mut app).await;
-
-    assert!(
-        !app.show_telemetry,
-        "Alt+O no longer opens the Telemetry panel; use /telemetry_panel"
-    );
-}
-
-#[tokio::test]
 async fn alt_o_is_not_inserted_into_the_input_buffer() {
     let mut app = support::make_app();
     app.session.input.clear();

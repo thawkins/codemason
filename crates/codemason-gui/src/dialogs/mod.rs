@@ -703,8 +703,8 @@ fn is_dialog_act_key(key: KeyInput) -> bool {
 /// The provider dialog draws read-only value fields over the App's state rather
 /// than bound editors, and follows the same path.
 ///
-/// A press on a field nothing edits (a choice field, the telemetry transport
-/// toggle) matches no label and moves nothing.
+/// A press on a field nothing edits (a choice field) matches no label and
+/// moves nothing.
 ///
 /// # Arguments
 ///

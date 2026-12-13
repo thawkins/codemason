@@ -1124,7 +1124,7 @@ impl App {
         // Each notice is logged against the session it describes, which need
         // not be the one focused by the time the discovery finished.
         for (session_id, notice) in notices {
-            self.push_log_exported(crate::app::LogLevel::Info, notice, None, Some(session_id));
+            self.push_log_for(crate::app::LogLevel::Info, notice, None, Some(session_id));
         }
     }
 

@@ -164,8 +164,6 @@ pub enum InputAction {
     PasteFromClipboard,
     /// Toggle the log panel visibility (Alt+L).
     ToggleLog,
-    /// Toggle the profiler panel visibility and profiler state (Alt+P).
-    ToggleProfile,
     /// Toggle the Tasks panel visibility (Alt+I).
     ToggleTasksPanel,
     /// Toggle the Memory side panel visibility (Alt+M).
@@ -1426,7 +1424,6 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         Key::Char('k') if key.mods.contains(Modifiers::CTRL) => Some(InputAction::DeleteToLineEnd),
         Key::Char('u') if key.mods.contains(Modifiers::CTRL) => Some(InputAction::ClearLine),
         Key::Char('l') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleLog),
-        Key::Char('p') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleProfile),
         // Alt+I toggles the TODO panel (placed before generic char-insert
         // handling so the `i` is never inserted into the input buffer - NFR-002).
         Key::Char('i') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleTasksPanel),
@@ -1441,8 +1438,7 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         Key::Down if app.show_memory => Some(InputAction::MemoryCursorDown),
         // Open / delete the selected memory when the Memory panel is focused.
         // Alt+O toggles autopilot mode (placed before generic char-insert handling
-        // so the `o` is never inserted into the input buffer - NFR-002). The
-        // Telemetry side panel is still reachable via `/telemetry_panel`.
+        // so the `o` is never inserted into the input buffer - NFR-002).
         Key::Char('o') if key.mods.contains(Modifiers::ALT) => Some(InputAction::ToggleAutopilot),
         Key::Char('c') if key.mods.contains(Modifiers::ALT) => {
             Some(InputAction::ToggleContextPanel)
@@ -1653,28 +1649,6 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
             instance_url,
             token,
         } => on_gitlab_validating(app, key, instance_url, token),
-
-        // -- Telemetry setup (multi-field form) ---------------------------
-        ProviderSetupStep::TelemetrySetup {
-            endpoint_field,
-            protocol,
-            interval_field,
-            timeout_field,
-            port_field,
-            logs_field,
-            active_field,
-            error: _,
-        } => on_telemetry_setup(
-            app,
-            key,
-            endpoint_field,
-            protocol,
-            interval_field,
-            timeout_field,
-            port_field,
-            logs_field,
-            active_field,
-        ),
 
         ProviderSetupStep::LoadingModels { .. } => {
             // Loading state is read-only; any key besides Esc just keeps it alive.
@@ -2730,294 +2704,6 @@ fn on_gitlab_validating(app: &mut App, key: KeyInput, instance_url: String, toke
     }
 }
 
-/// Handle a key while the provider setup dialog shows the telemetry setup form.
-fn on_telemetry_setup(
-    app: &mut App,
-    key: KeyInput,
-    mut endpoint_field: crate::input_field::InputField,
-    mut protocol: codemason_config::OtelProtocol,
-    mut interval_field: crate::input_field::InputField,
-    mut timeout_field: crate::input_field::InputField,
-    mut port_field: crate::input_field::InputField,
-    mut logs_field: crate::input_field::InputField,
-    mut active_field: u8,
-) {
-    let is_text_field = active_field != 1;
-    // FUNC-043: resolve the active text field by index, returning
-    // None for the protocol (non-text) field instead of panicking.
-    fn telemetry_field<'a>(
-        idx: u8,
-        endpoint: &'a mut crate::input_field::InputField,
-        interval: &'a mut crate::input_field::InputField,
-        timeout: &'a mut crate::input_field::InputField,
-        port: &'a mut crate::input_field::InputField,
-        logs: &'a mut crate::input_field::InputField,
-    ) -> Option<&'a mut crate::input_field::InputField> {
-        match idx {
-            0 => Some(endpoint),
-            2 => Some(interval),
-            3 => Some(timeout),
-            4 => Some(port),
-            5 => Some(logs),
-            _ => None,
-        }
-    }
-    match key.key {
-        Key::Tab => {
-            active_field = (active_field + 1) % 6;
-        }
-        Key::BackTab => {
-            active_field = if active_field == 0 {
-                5
-            } else {
-                active_field - 1
-            };
-        }
-        Key::Up | Key::Down if active_field == 1 => {
-            let (next, from_port, to_port) = match protocol {
-                codemason_config::OtelProtocol::Http => {
-                    (codemason_config::OtelProtocol::Grpc, ":4318", ":4317")
-                }
-                codemason_config::OtelProtocol::Grpc => {
-                    (codemason_config::OtelProtocol::Http, ":4317", ":4318")
-                }
-            };
-            protocol = next;
-            // Follow the protocol with the endpoint's port when it is
-            // still the OTLP default for the old protocol (4318 for
-            // HTTP, 4317 for gRPC); a custom port is left alone.
-            if let Some(swapped) = swap_otlp_default_port(endpoint_field.text(), from_port, to_port)
-            {
-                endpoint_field = crate::input_field::InputField::with_text(&swapped);
-            }
-        }
-        Key::Enter => {
-            let endpoint = endpoint_field.text().trim().to_string();
-            let interval_str = interval_field.text().trim();
-            let timeout_str = timeout_field.text().trim();
-            let port_str = port_field.text().trim();
-            let logs_str = logs_field.text().trim().to_ascii_lowercase();
-
-            let interval = interval_str.parse::<u64>().unwrap_or(0);
-            let timeout = timeout_str.parse::<u64>().unwrap_or(0);
-            let internal_port = if port_str.is_empty() {
-                None
-            } else {
-                match port_str.parse::<u16>() {
-                    Ok(p) => Some(p),
-                    Err(_) => {
-                        app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-                            endpoint_field,
-                            protocol,
-                            interval_field,
-                            timeout_field,
-                            port_field,
-                            logs_field,
-                            active_field,
-                            error: Some(format!(
-                                "Internal port must be a number between 0 and {}.",
-                                u16::MAX
-                            )),
-                        });
-                        return;
-                    }
-                }
-            };
-
-            // The logs field is the OTLP logs-signal export level. Log
-            // export follows telemetry itself (spec `otel` FR-036), so
-            // this draft always enables both signals and an empty
-            // field simply keeps the default level.
-            let logs = codemason_config::OtelLogsConfig {
-                enabled: true,
-                level: if logs_str.is_empty() {
-                    "info".to_string()
-                } else {
-                    logs_str
-                },
-            };
-            // Merge the form onto the stored block: the dialog has no
-            // rows for `service_name`, `resource_attributes`, the
-            // per-metric toggles or `cardinality_limit`, and building
-            // a fresh block reset all of them to their defaults on
-            // every save.
-            let draft = codemason_config::OtelConfig {
-                enabled: true,
-                endpoint,
-                protocol,
-                export_interval_seconds: interval,
-                export_timeout_seconds: timeout,
-                internal_port,
-                logs,
-                ..app.telemetry_config_snapshot()
-            };
-
-            let problems = draft.validate();
-            if !problems.is_empty() {
-                app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-                    endpoint_field,
-                    protocol,
-                    interval_field,
-                    timeout_field,
-                    port_field,
-                    logs_field,
-                    active_field,
-                    error: Some(problems.join("; ")),
-                });
-                return;
-            }
-
-            match app.save_telemetry_otel(&draft) {
-                Ok(()) => {
-                    app.session_processor.invalidate_config_cache();
-                    // Bug fix: `/telemetry setup` used to persist the
-                    // new block and stop there, so an operator who had
-                    // already enabled telemetry kept exporting with
-                    // the OLD endpoint/protocol/interval until the
-                    // next restart. Reconfigure the live subsystem
-                    // exactly as `/telemetry on` does, so saving the
-                    // form takes effect immediately.
-                    let reconfigure_error = app
-                        .session_processor
-                        .telemetry
-                        .reconfigure(draft)
-                        .err()
-                        .map(|e| e.to_string());
-                    app.provider_setup = None;
-                    let mut message = String::from(
-                        "From: /telemetry setup\n[ok] **Telemetry configuration saved.**",
-                    );
-                    match reconfigure_error {
-                        // Reconfiguring a disabled subsystem is a
-                        // no-op, and a save with telemetry off is the
-                        // expected path for an operator preparing a
-                        // config, not a failure to report.
-                        None => message.push_str(
-                            "\n\nThe change is already live: the telemetry subsystem \
-                                     was reconfigured in place.",
-                        ),
-                        Some(e) => message.push_str(&format!(
-                            "\n\n[err] The new configuration was saved but could not be \
-                                     applied to the running telemetry subsystem: {e}\n\nThe \
-                                     settings take effect on the next codemason start."
-                        )),
-                    }
-                    app.append_assistant_text(&message);
-                    app.status = "telemetry: saved".to_string();
-                }
-                Err(e) => {
-                    app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-                        endpoint_field,
-                        protocol,
-                        interval_field,
-                        timeout_field,
-                        port_field,
-                        logs_field,
-                        active_field,
-                        error: Some(e),
-                    });
-                }
-            }
-            return;
-        }
-        Key::Char(c) if is_text_field => {
-            let Some(target) = telemetry_field(
-                active_field,
-                &mut endpoint_field,
-                &mut interval_field,
-                &mut timeout_field,
-                &mut port_field,
-                &mut logs_field,
-            ) else {
-                // Not a text field (protocol); no-op rather than panic.
-                return;
-            };
-            target.insert_char(c);
-        }
-        Key::Backspace if is_text_field => {
-            let Some(target) = telemetry_field(
-                active_field,
-                &mut endpoint_field,
-                &mut interval_field,
-                &mut timeout_field,
-                &mut port_field,
-                &mut logs_field,
-            ) else {
-                // Not a text field (protocol); no-op rather than panic.
-                return;
-            };
-            target.backspace();
-        }
-        Key::Left if is_text_field => {
-            let Some(target) = telemetry_field(
-                active_field,
-                &mut endpoint_field,
-                &mut interval_field,
-                &mut timeout_field,
-                &mut port_field,
-                &mut logs_field,
-            ) else {
-                // Not a text field (protocol); no-op rather than panic.
-                return;
-            };
-            target.move_left();
-        }
-        Key::Right if is_text_field => {
-            let Some(target) = telemetry_field(
-                active_field,
-                &mut endpoint_field,
-                &mut interval_field,
-                &mut timeout_field,
-                &mut port_field,
-                &mut logs_field,
-            ) else {
-                // Not a text field (protocol); no-op rather than panic.
-                return;
-            };
-            target.move_right();
-        }
-        Key::Home if is_text_field => {
-            let Some(target) = telemetry_field(
-                active_field,
-                &mut endpoint_field,
-                &mut interval_field,
-                &mut timeout_field,
-                &mut port_field,
-                &mut logs_field,
-            ) else {
-                // Not a text field (protocol); no-op rather than panic.
-                return;
-            };
-            target.move_home();
-        }
-        Key::End if is_text_field => {
-            let Some(target) = telemetry_field(
-                active_field,
-                &mut endpoint_field,
-                &mut interval_field,
-                &mut timeout_field,
-                &mut port_field,
-                &mut logs_field,
-            ) else {
-                // Not a text field (protocol); no-op rather than panic.
-                return;
-            };
-            target.move_end();
-        }
-        _ => {}
-    }
-
-    app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-        endpoint_field,
-        protocol,
-        interval_field,
-        timeout_field,
-        port_field,
-        logs_field,
-        active_field,
-        error: None,
-    });
-}
 /// Starts the Copilot device flow and spawns a background polling task.
 ///
 /// The device-flow start (a network call to `github.com/login/device/code`)
@@ -3702,27 +3388,4 @@ fn handle_router_model_picker_key(app: &mut App, key: KeyInput) {
             });
         }
     }
-}
-
-/// Swap the OTLP default port in `endpoint` from `from_port` to `to_port`
-/// (each written as `":4318"`), used when the telemetry setup dialog toggles
-/// the transport protocol.
-///
-/// Returns `None` unless the URL's authority ends in exactly `from_port`, so a
-/// custom port, a host without a port, or a path, query or fragment that
-/// happens to contain the digits is left untouched.
-fn swap_otlp_default_port(endpoint: &str, from_port: &str, to_port: &str) -> Option<String> {
-    let after_scheme = endpoint.find("://").map_or(0, |i| i + 3);
-    // The authority ends at the first path, query or fragment delimiter, so
-    // a `:4318` inside a query value is never mistaken for the port.
-    let authority_end = endpoint[after_scheme..]
-        .find(['/', '?', '#'])
-        .map_or(endpoint.len(), |i| after_scheme + i);
-    let authority = &endpoint[after_scheme..authority_end];
-    let host = authority.strip_suffix(from_port)?;
-    Some(format!(
-        "{}{host}{to_port}{}",
-        &endpoint[..after_scheme],
-        &endpoint[authority_end..]
-    ))
 }

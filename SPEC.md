@@ -100,7 +100,7 @@ sessions and headless CI/CD integration via its HTTP API.
 
 Codemason is in **beta**. The core architecture, tool system,
 GUI, HTTP server, memory system, spec management, skills system, research system,
-multi-agent coordination, security layer, telemetry, code index semantic graph,
+multi-agent coordination, security layer, code index semantic graph,
 plugin system, connector system (§19C), execution backends (§19D), the Agent
 Client Protocol client and server (§19E), the automation service (§19F), and
 release packaging are functional and under active development. The specification
@@ -232,7 +232,6 @@ variables use the `CODEMASON_` prefix, project and user state live in
 | **Swarm** | Parallel task decomposition across spawned agents |
 | **Autopilot** | Autonomous mode with auto-approval and iteration limits |
 | **Initiative** | Durable project-scoped goal with milestones |
-| **Telemetry** | OpenTelemetry metrics and log export for operator observability |
 
 ---
 
@@ -316,7 +315,6 @@ graph TB
 | `codemason-research` | Research types, gatherers, and plan-dep parser | ~39,000 |
 | `codemason-plugins` | Plugin discovery, dialect manifests, sandboxed JS runtime, lifecycle, skills/MCP/commands/agents/hooks bridges, `/plugins` surface | ~11,400 |
 | `codemason-surface` | Shared surface helpers for the plugin/connector families: attribution, subcommand tokeniser, store-dir resolution, harness step model, schema samples | ~1,200 |
-| `codemason-telemetry` | OpenTelemetry metrics export subsystem | ~6,400 |
 
 ### 2.2 Crate Dependency Graph
 
@@ -385,7 +383,7 @@ Per-crate `fn`-definition counts (lexical lower bounds, re-measured 2026-10-21):
 `codemason-research` 2,513 · `codemason-codeindex` 1,130 · `codemason-llm` 1,102 ·
 `codemason-tools-core` 1,001 · `codemason-plugins` 991 · `codemason-specs` 981 ·
 `codemason-tools-vcs` 941 · `codemason-connectors` 907 · `codemason-config` 787 ·
-`codemason-types` 590 · `codemason-storage` 585 · `codemason-telemetry` 550 ·
+`codemason-types` 590 · `codemason-storage` 585 ·
 `codemason-bench` 412 · `codemason-server` 363 · root `codemason` binary 159 ·
 `codemason-surface` 114 — 26,768 workspace-wide, measured before the GUI crate was removed (8,985 in `src/`, 17,667 in
 `tests/`, 66% test code).
@@ -1321,7 +1319,7 @@ Known credential prefixes have one list, `codemason_types::sanitize::CREDENTIAL_
 (`sk-`, `Bearer `, `ghp_`/`gho_`/`ghs_`/`ghr_`/`ghu_`, `github_pat_`, the GitLab
 `gl*-` token types, `xoxb-`/`xoxp-`/`xoxs-`, `AKIA`, `AIza`, `ya29.`, `jwt `, `hf_`,
 `npm_`). Log redaction (`redact_secrets`) masks each of them followed by a token, and
-telemetry treats an attribute value that starts with one as sensitive. Entries added
+Entries added
 after the original list need 16 characters after the prefix, so a tool name such as
 `npm_install` is not mistaken for a token. `test_credential_prefixes` fails if a
 listed prefix stops being redacted.
@@ -1371,10 +1369,6 @@ Each guard is a named helper or an explicit bound.
 | `check_path_within_root` on `from_files` and `sources_dir` | `codemason-research` / `codemason-server` | research file seeds and the sources directory are canonicalised; `POST /research` rejects either outside the project root with 400 |
 | ChaCha20-Poly1305 `v3:` credential store | `codemason-storage` | a per-install 0600 key file, an authenticated construction with a fresh nonce, and a hard error on a corrupt row (no empty-string downgrade) |
 | `sender_session_id` on `MailboxMessage` | `codemason-agent::team::mailbox` | the authenticated sender session id is recorded; a message claiming `from: "lead"` without one is rejected at the write boundary |
-| `tls-roots` OTLP transport | `codemason-telemetry` | the gRPC exporter is compiled with TLS, and a non-loopback `https://` endpoint is refused when TLS is unavailable |
-| Telemetry privilege stripping | `codemason-config` | telemetry enablement and endpoint overrides come from the user-global config only |
-| OTLP export health monitor | `codemason-telemetry` | every export outcome is classified and counted; 5 consecutive failures disable export instead of retrying a dead endpoint, and each failure surfaces as an `Agent Notice` with the masked endpoint |
-| Blocking OTLP exporter | `codemason-telemetry::subsystem::build_provider` | the OTLP exporter uses the blocking reqwest client (`reqwest-blocking-client`) under the default `PeriodicReader`, so an export needs no Tokio reactor and `flush` is safe from any thread |
 | Safe-command allowlist + in-crate calculator | `codemason-tools-core` | the allowlist is read-only commands only, interpreters always go through the permission gate, banned tools are consulted first, and `calculator` evaluates arithmetic in-process (no `python3 -c`) |
 | VCS argument hardening | `codemason-tools-vcs` | `reject_option_like` on every ref/branch/tag/remote/path, `--` before positionals, `validate_clone_directory` confines the clone target, and a `gitlab:<host>` host is accepted only when it matches the configured instance |
 
@@ -1434,7 +1428,6 @@ The same guard shapes at the remaining call sites: an explicit **cap/budget**, a
 | `/spec create` / `/spec specify` name validation | `codemason-specs::commands` | an invalid spec name is a usage error |
 | char-boundary diff split | `codemason-storage::snapshot` | `apply_unified_diff` splits on the first char, so a multibyte diff line cannot panic |
 | `is_safe_memory_component` | `codemason-agent::team::config` | `resolve_memory_dir` rejects a multi-component or `..` agent name |
-| `CardinalityCache::resolve` sanitisation | `codemason-telemetry::cardinality` | values are passed through `sanitize_attr_value` inside `resolve` and a poisoned lock fails closed to the unknown bucket |
 | `parse_alog_run_id_yes` validation | `codemason-app-core::app::helpers` | `/alog export` accepts only `[A-Za-z0-9_-]+` run ids |
 | `bash_scratch_dir` private fallback | `codemason-tools-core::bash` | a failed private-dir creation falls back to a process-private 0700 directory, never to shared temp |
 | tree-walk budget | `codemason-tools-vcs::github` | the GitHub recursive tree walk carries a `MAX_TREE_REQUESTS`/`MAX_TREE_ENTRIES` budget, matching the GitLab equivalent |
@@ -1471,7 +1464,7 @@ Call-site-preserving adapters delegate to it:
 **One redaction implementation.** `codemason-agent`, `codemason-storage`, and
 `codemason-tools-core` re-export `codemason_types::sanitize` instead of holding a
 second secret registry, so a credential registered anywhere is masked
-everywhere: `GET /config`, telemetry attributes, log lines, SSE payloads, and
+everywhere: `GET /config`, log lines, SSE payloads, and
 tool output all call the same `redact_secrets`.
 
 `Event` does not derive `Debug`. Its hand-written impl renders through an
@@ -1551,17 +1544,12 @@ occurrence is rejected. An intentional call is exempted with a same-line
 - Agent: a sub-agent report that cannot be persisted to
   `log/subagents/<task-id>.md` warns with the task id and target directory,
   instead of silently reporting `output_file: None`.
-- Telemetry: `ToolRecorder`, `SessionRecorder`, `CoordinatorRecorder`, and
-  `CompressionRecorder` honour the FR-027 per-metric toggles, and
-  `InstrumentRegistry::noop()` builds from an explicit locally-owned provider
-  rather than the process-global one, so a disabled subsystem cannot export.
 
 **Regression suites.** `crates/codemason-research/tests/test_search_retry_clamp.rs`,
 `crates/codemason-tools-vcs/tests/test_ms0_git_arg_guards.rs`,
 `crates/codemason-config/tests/test_ms0_config_guards.rs`,
 `crates/codemason-plugins/tests/test_add.rs`,
-`crates/codemason-specs/tests/test_govcreate_authoring.rs`,
-`crates/codemason-telemetry/tests/test_metric_toggles.rs` (all wired into the
+`crates/codemason-specs/tests/test_govcreate_authoring.rs` (all wired into the
 `ms0-regression` CI job).
 
 ### 4.6g Standards Gates
@@ -1677,7 +1665,6 @@ privileged keys before the merge and logs each rejected key at `warn!`:
 | Rejected project key | Reason |
 |---|---|
 | `yolo`, `permission` allow-rules, bash/dirs lists | would auto-approve or widen the sandbox |
-| `telemetry` | could point the OTLP endpoint at an attacker host |
 | `hooks` | runs `sh -c` outside the permission system |
 | `formatter` | runs formatter subprocesses outside the permission system (section 5.9) |
 | `openai` | enables the inbound OpenAI-compatible surface |
@@ -2057,122 +2044,12 @@ so a stray `Enter` deletes nothing.
 See `docs/sqlite.md` for the storage-level detail (pragma table and the
 retention section).
 
-### 5.7 Telemetry (`telemetry.otel`)
+### 5.7 Telemetry (removed)
 
-Observability export is opt-in and disabled by default. The `telemetry.otel`
-block configures an OTLP exporter for **metrics** and **logs** under one master
-switch: turning telemetry on exports both.
-
-```jsonc
-{ "telemetry": { "otel": {
-    "enabled": true,
-    "endpoint": "http://localhost:4318",
-    "protocol": "http",
-    "export_interval_seconds": 30,
-    "export_timeout_seconds": 10,
-    "logs": { "enabled": true, "level": "warn" }
-} } }
-```
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `otel.enabled` | `bool` | `false` | Master switch for the whole subsystem. |
-| `otel.endpoint` | `String` | `"http://localhost:4318"` | Collector **base** URL (`http://` or `https://`). |
-| `otel.protocol` | `OtelProtocol` | `http` | `http` or `grpc`. |
-| `otel.export_interval_seconds` | `u64` | `30` | Batch interval shared by both signals. |
-| `otel.export_timeout_seconds` | `u64` | `10` | Per-export request timeout shared by both signals. |
-| `otel.cardinality_limit` | `usize` | `1000` | Distinct attribute combinations per metric before overflow into the `unknown` bucket. |
-| `otel.logs.enabled` | `bool` | `false` | Ship `tracing` events over the OTLP logs signal. Written by `/telemetry on|off` alongside `otel.enabled`. |
-| `otel.logs.level` | `String` | `"info"` | `all`/`trace`/`debug`/`info`/`warn`/`error`; a floor for the **remote** export only (`all` exports every level the layer observes). |
-
-Rules:
-
-- **The endpoint is a base URL, and codemason resolves the signal path itself.**
-  `otlp_http_signal_endpoint` appends `/v1/metrics` or `/v1/logs` (trailing
-  slashes collapsed, query string and fragment preserved), keeps an existing
-  base path (`https://gw.example.com/otel`), and returns a value that already
-  names a signal path (`.../v1/metrics`) unchanged, so both documented forms
-  reach a stock collector. Passing the configured value straight to
-  `opentelemetry-otlp`'s `with_endpoint` posts to it verbatim, which a stock
-  collector answers with `404`.
-- **The logs signal composes, it does not redirect.** A
-  `tracing_subscriber::Layer` (`codemason_telemetry::logs::TracingLogsLayer`) is
-  installed beside the existing sinks, so the GUI log panel (or stderr in a
-  headless run) keeps every event `--log-level` admits and only the remote
-  export is filtered by `logs.level`.
-- **One switch, both signals.** `/telemetry on` enables metrics **and** logs
-  (writing `otel.logs.enabled: true` beside `otel.enabled: true`) and
-  `/telemetry off` stops both; there is no separate logs on/off command. Log
-  export still requires `otel.enabled: true`, so a hand-edited config with
-  `logs.enabled: true` and `otel.enabled: false` records the intent and ships
-  nothing until telemetry is on (FR-040).
-- **A logs failure never takes metrics down.** An exporter that cannot be built
-  is logged at `warn` and the metric signal keeps running (FR-041).
-- **Both signals are flushed and shut down together**, so the last records of a
-  run are not lost in the batch buffer.
-- **Every exported body and attribute is guarded.** Bodies pass through
-  `codemason_types::sanitize::redact_secrets` (over 16 KiB truncated with a
-  `... [truncated]` marker) and attributes through the metric sensitive-data
-  guard.
-- **Export failures are visible.** `codemason_telemetry::export_health` classifies
-  every metric export outcome; the GUI turns each into an `Agent Notice` naming
-  the consecutive-failure count, the reason and the masked endpoint, and five
-  consecutive failures switch telemetry off (persisting `enabled: false`)
-  rather than retrying a dead collector forever.
-- **A failure streak belongs to one pipeline generation.** `ExportHealth`
-  carries a generation number bumped by `begin_generation` on every
-  reconfigure; each `ObservedMetricExporter` records the generation it was built
-  in, and a result from an earlier generation is forwarded unchanged but neither
-  counted nor announced, so a retired pipeline's own final export cannot reset
-  or extend the live streak.
-- **A reconfigure never blocks the caller.** The live pipeline is detached into
-  a `RetiringPipeline` (Prometheus handle aborted, logs cell cleared, providers
-  taken) under the runtime lock and shut down on a named background thread
-  (`otel-retire`) once the lock is released, so `/telemetry off` against a dead
-  collector does not stall the GUI for the export timeout. `shutdown()` joins
-  the outstanding retire threads outside any lock, so an exit right after
-  `/telemetry off` still delivers the final export.
-- **Both signals fail independently.** `flush()` and `shutdown()` attempt the
-  logs signal and the metric signal regardless of the other's error (the first
-  error is still returned), so an unhealthy logs endpoint cannot drop the final
-  metric batch.
-- **The switch persists and reports honestly.** `/telemetry on|off` return a
-  user-facing error - reported as `[err]` - when the stored block is invalid,
-  the save fails, or the live subsystem refuses the change, instead of printing
-  `[ok]` unconditionally; an invalid enabled block is refused before it is
-  written. Saving removes the deprecated `experimental.open_telemetry` alias so
-  the state survives a restart, and creates the user-global config directory
-  when it is absent (without it the lock file cannot be created and every save
-  fails on a fresh install).
-- **`/telemetry setup` merges, it does not rebuild.** The dialog covers only
-  endpoint, protocol, interval, timeout, internal port and log level, so the
-  draft is built with `..stored_block` and prefilled from the same block; the
-  fields it cannot show (`service_name`, `resource_attributes`, the per-metric
-  toggles, `cardinality_limit`) survive a save. A changed `cardinality_limit`
-  applies on reconfigure (the cardinality cache is rebuilt), not at the next
-  restart. The protocol toggle follows the transport with the endpoint's OTLP
-  default port (4318 for HTTP, 4317 for gRPC), matching the URL authority only
-  (the authority ends at `/`, `?` or `#`), so a custom port and a path, query or
-  fragment containing the digits are left alone.
-- **The gRPC transport needs TLS off-loopback.** A cleartext non-loopback gRPC
-  endpoint is refused when TLS is unavailable.
-
-Surfaces: `/telemetry help|on|off|setup|counters` plus `/telemetry logs [<level>]`
-(the level only - enabling and disabling is `/telemetry on|off`) in the GUI, the
-`Logs level` row in `/telemetry setup` (an empty field keeps the default
-`info`; saving the dialog turns both signals on), `/telemetry counters` and the
-telemetry panel, and `docs/howtos/config.md` for the per-field reference.
-`App::telemetry_logs_state` supplies the one four-state label (`shipping`,
-`configured but not attached`, `off (logs signal disabled)`, `off (telemetry is
-disabled)`) that `/telemetry logs` and the panel both render, and `/telemetry
-logs warning` stores the canonical `warn`. The telemetry panel reads the live
-subsystem's config rather than `Config::load()`, so it costs no disk I/O per
-frame and describes this run; it opens with a `Status` block naming whether
-export is on, the log-signal state at its level, and the export-failure streak
-once any failure has been recorded. `OtelConfig::validate` reports an empty
-endpoint once (the URL check is chained under the non-empty check).
-
-See `specs/otel/` for FR-036..FR-042 and NFR-008.
+OpenTelemetry export, the `/telemetry` and `/telemetry_panel` commands and the
+agent-loop profiler (`/profile`, `/perf`, `/actionloop`, the Profile pane) have
+been removed. A `telemetry` block, `experimental.open_telemetry` or
+`agent_perf.profiling` left in an older config file is ignored on load.
 
 ### 5.8 GCF Encoding Configuration
 
@@ -2533,7 +2410,7 @@ app-core's action catalog (`shortcuts::action_catalog`; `ActionSpec` holds a
 dotted id, a title, default chords for Linux/Windows and macOS, and the terminal
 key press that runs it, if any). The actions and their default keys
 (Linux/Windows | macOS): `panel.log` (`Alt+L` | `Cmd+Shift+L`),
-`panel.profile` (`Alt+P` | `Cmd+Shift+P`), `panel.tasks` (`Alt+I` |
+`panel.tasks` (`Alt+I` |
 `Cmd+Shift+I`), `panel.memory` (`Alt+M` | `Cmd+Shift+M`), `panel.context`
 (`Alt+C` | `Cmd+Shift+C`), `panel.autofix` (`Alt+X` | `Cmd+Shift+X`),
 `panel.sessions` (`Alt+S` | `Cmd+Shift+S`),
@@ -2622,9 +2499,9 @@ turn runs and cannot land in the prompt or the input history (UI-01). This
 applies to `/undo`, `/redo`, `/clip`, `/compact`, `/session new`,
 `/session list`, `/quit`, `/provider`, `/model`, `/agent`, `/loop`,
 `/resume`, `/plugins claude`, `/connectors claude`, `/mcp discover`, `/theme`,
-`/cost`, `/stats`, `/doctor`, `/help` and the seven service toggles
-(`/gcf`, `/codeindex`, `/alog`, `/editlog`, `/telemetry`, `/autopilot`,
-`/yolo`). Six of the toggles run their `/command on|off` arm itself, so a
+`/cost`, `/stats`, `/doctor`, `/help` and the six service toggles
+(`/gcf`, `/codeindex`, `/alog`, `/editlog`, `/autopilot`,
+`/yolo`). Five of the toggles run their `/command on|off` arm itself, so a
 click reports exactly what the typed command reports. A command that needs data a click cannot carry asks for it in its
 own dialog first and hands the answer to a method as a value instead:
 `App::start_swarm` for the Swarm dialog's goal, `App::apply_template` for the
@@ -2776,7 +2653,7 @@ one, cancelling a running agent.
 
 ### 6.1 GUI Layout
 
-The GUI is a set of dockable panes (Messages, Prompt, Sessions, Log, Profile,
+The GUI is a set of dockable panes (Messages, Prompt, Sessions, Log,
 Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
 float a pane; the layout persists. The panels below are those panes and the
 modal dialogs:
@@ -2790,7 +2667,7 @@ frontend's in-memory transcript, which keeps what a compaction replaced), costed
 as the request carries it: tool results as their text cut to the agent's
 tool-result budget (`session::history::tool_result_bytes_for_llm`), and
 reasoning only when the provider's wire profile replays it (`echo_reasoning`). A row opens to list its items largest first (`ContextPartitionSnapshot::items`: each tool, MCP tools as `server: tool`, each skill, memory entry and the loaded instruction file, and the history by role with tool calls and results apart). Display-only: `codemason_app_core::context_items` builds the items, `codemason_app_core::context_panel::context_view` the view model, and `crates/codemason-gui/src/panels/context.rs` draws it; percentages read `unknown` when the provider advertises no context window. A layout saved before the tab was pinned has it moved beside Sessions on load (`dock::pin_context_tab`) |
-| Status bar | One row (it wraps only when the window is too narrow, in the width left of the interface controls at the right, which keep their places). In the bar: the Auto-fix summary, the `/research` web-phase countdown, compaction state, provider health dot, model, thinking level, agent, and the share of the context window the last request used. The turn's progress line - a spinner while the focused session's turn is running, then the status text, or `Ready` - is not in the bar: it sits at the right end of the ribbon's tab strip, left of the collapse chevron, and is drawn by `panels::status_bar::status_line_ui` under the accessible name `Status`; the ribbon sizes its slot from `status_line_width` up to 40% of the strip and shortens a longer line with an ellipsis. The line reports state, not change: a session switch, fork, archive, rename, pin or delete, a `/name`, a resume, an agent, model, theme or backend switch, and the like do not announce themselves there (each is reported in the transcript, the log, the sidebar or the window title), while refusals and failures stay, with a `[warn]` prefix where they had none. A `[warn]` line never expires, so the action that resolves the failure clears its own warning again (`App::clear_resolved_status`): a backend switch, a theme switch, or a theme-editor save or reset that succeeds on retry returns the line to `Ready` instead of leaving a resolved failure described on screen, and only while the line is still that exact warning - any other message that replaced it belongs to a different action and is left alone. That includes a reset that found another file still replacing the theme: when the user removes it, the reset that now finds nothing replacing the theme clears the line. The theme editor's `press Esc again to discard` prompt is cleared with the editor it describes, by the second Esc and by the save that keeps the edit. The progress line describes one session's turn, so a focus change recomputes it for the session it opens (`App::refresh_progress_status`) - `Ready` when that session is idle - rather than carrying the previous session's `running: <tool>` over, and it replaces only a progress line, never a notice or a warning. Shown only while they apply: the quota from 80%, a non-default execution backend, the `AUTO` chip with its countdown, `BUSY:cdx-idx` / `BUSY:cdx-graph`, and the `N need you` badge. A `Details` button opens a popup with the version, project directory, branch, last prompt, backend, quota, and one chip per service (`GCF`, `CDX`, `LOG`, `EDIT`, `TELE`, `AUTO`, `YOLO`). Every service indicator, in the bar and in the popup, is a dense (20 pt) Material status chip: a green check (filled) while the service is on and a red cross (outlined) while it is off; `AUTO` and `YOLO` use the caution tone (`error_container`). Clicking a chip in the summary or the popup runs the service's own toggle as the `UiCommand` its `/<command> on` or `off` reaches (`/gcf`, `/codeindex`, `/alog`, `/editlog`, `/telemetry`, `/autopilot`, `/yolo`) through `App::run_ui_command`, so it persists like the slash command without being queued behind a running turn, keeps the prompt's draft, and leaves the popup open so several services can be flipped in one visit; the tooltip still names the equivalent typed command (`Service::command_label`), and the chips never take the keyboard focus, so Enter stays with the prompt. The bar is always one chip high. The right end holds the interface controls, laid out right to left: the interface-scale slider (`Zoom`, 50%-200%, bound to egui's zoom factor; Ctrl+Plus / Ctrl+Minus / Ctrl+0 also change it, and the factor is saved in `gui-window.json` and restored before the first frame, so a chosen scale survives a restart) and, to its left, the always-visible `YOLO` toggle - the same caution status chip, whose click calls the `App::toggle_yolo` path `Alt+Y` and `/yolo` take (persisting the user-global config); the summary therefore has no YOLO chip of its own. Message-window tool categories use ASCII marker prefixes (`[file]`, `[dir]`, `[search]`, `[exec]`, `[git]`, `[team]`, ...) |
+| Status bar | One row (it wraps only when the window is too narrow, in the width left of the interface controls at the right, which keep their places). In the bar: the Auto-fix summary, the `/research` web-phase countdown, compaction state, provider health dot, model, thinking level, agent, and the share of the context window the last request used. The turn's progress line - a spinner while the focused session's turn is running, then the status text, or `Ready` - is not in the bar: it sits at the right end of the ribbon's tab strip, left of the collapse chevron, and is drawn by `panels::status_bar::status_line_ui` under the accessible name `Status`; the ribbon sizes its slot from `status_line_width` up to 40% of the strip and shortens a longer line with an ellipsis. The line reports state, not change: a session switch, fork, archive, rename, pin or delete, a `/name`, a resume, an agent, model, theme or backend switch, and the like do not announce themselves there (each is reported in the transcript, the log, the sidebar or the window title), while refusals and failures stay, with a `[warn]` prefix where they had none. A `[warn]` line never expires, so the action that resolves the failure clears its own warning again (`App::clear_resolved_status`): a backend switch, a theme switch, or a theme-editor save or reset that succeeds on retry returns the line to `Ready` instead of leaving a resolved failure described on screen, and only while the line is still that exact warning - any other message that replaced it belongs to a different action and is left alone. That includes a reset that found another file still replacing the theme: when the user removes it, the reset that now finds nothing replacing the theme clears the line. The theme editor's `press Esc again to discard` prompt is cleared with the editor it describes, by the second Esc and by the save that keeps the edit. The progress line describes one session's turn, so a focus change recomputes it for the session it opens (`App::refresh_progress_status`) - `Ready` when that session is idle - rather than carrying the previous session's `running: <tool>` over, and it replaces only a progress line, never a notice or a warning. Shown only while they apply: the quota from 80%, a non-default execution backend, the `AUTO` chip with its countdown, `BUSY:cdx-idx` / `BUSY:cdx-graph`, and the `N need you` badge. A `Details` button opens a popup with the version, project directory, branch, last prompt, backend, quota, and one chip per service (`GCF`, `CDX`, `LOG`, `EDIT`, `AUTO`, `YOLO`). Every service indicator, in the bar and in the popup, is a dense (20 pt) Material status chip: a green check (filled) while the service is on and a red cross (outlined) while it is off; `AUTO` and `YOLO` use the caution tone (`error_container`). Clicking a chip in the summary or the popup runs the service's own toggle as the `UiCommand` its `/<command> on` or `off` reaches (`/gcf`, `/codeindex`, `/alog`, `/editlog`, `/autopilot`, `/yolo`) through `App::run_ui_command`, so it persists like the slash command without being queued behind a running turn, keeps the prompt's draft, and leaves the popup open so several services can be flipped in one visit; the tooltip still names the equivalent typed command (`Service::command_label`), and the chips never take the keyboard focus, so Enter stays with the prompt. The bar is always one chip high. The right end holds the interface controls, laid out right to left: the interface-scale slider (`Zoom`, 50%-200%, bound to egui's zoom factor; Ctrl+Plus / Ctrl+Minus / Ctrl+0 also change it, and the factor is saved in `gui-window.json` and restored before the first frame, so a chosen scale survives a restart) and, to its left, the always-visible `YOLO` toggle - the same caution status chip, whose click calls the `App::toggle_yolo` path `Alt+Y` and `/yolo` take (persisting the user-global config); the summary therefore has no YOLO chip of its own. Message-window tool categories use ASCII marker prefixes (`[file]`, `[dir]`, `[search]`, `[exec]`, `[git]`, `[team]`, ...) |
 | Auto-fix (`Alt+X`) | The second pinned tab in the sessions sidebar's tab group (same permissions as Context, `dock::pin_left_tabs`; `Alt+X` brings it to the front without hiding other panes, and it is shown while the sidebar is or while `Alt+X` has it in front). Every pull/merge request Auto-fix is engaged with: the request label (`repo #12`) and title, its Auto-fix mode (`on`/`paused`), what it is bound to (repository and branch), the summary of its last wake-up, its wake-up counts per kind at the last-seen commit, and whether its session is archived. A binding whose Auto-fix is `off` is left out because it is not watched; rows are ordered watching first, then paused, and an archived session's request is listed but not polled. The header reports the watcher itself: `running` / `stopped` / `never_started`, its last poll, poll interval, attempt cap, how many requests it polled and triggered last tick, and any poll problems (no credentials, an API error). The view comes from the sources the `autofix_status` tool reads (`Storage::autofix_bindings`, `codemason_agent::autofix::WatcherHeartbeat`), is built by the pure `autofix_panel::autofix_view` and stored on the `App` by `App::refresh_autofix_panel`, which re-reads at most once per `AUTOFIX_PANEL_REFRESH` (2 s) while the panel is shown (from the housekeeping pass), so a frame does no database work; A right-click anywhere on a request's card (the status line, the title or a supporting line) opens a one-item menu, **Remove**, which stops Auto-fix watching that request: it arms the shared destructive row action (`RowAction::RemoveAutofix` via `App::open_autofix_remove`), whose question (`Remove PR #12 from Auto-fix?`, confirming button `Remove`, `No` selected) says the request is no longer watched or woken and is itself left open. Confirming calls `App::remove_autofix_binding` - the one path `/autofix unbind` also delegates to - which clears the session's binding, forgets its `autofix_status` summary, marks the sidebar dirty and clears `autofix_panel_read_at` so the panel is re-read at once and the card leaves the pane in the same frame. A session unbound since the pane read it arms nothing and reports `autofix: nothing to remove (not bound)`; a session whose binding a background bind replaced while the question was open (a `gh pr create` in a Bash call) is left alone and reports `autofix: nothing to remove (the binding changed)`, because the pending action carries the request's own identity (`forge`, `host`, `repo`, `number`) and `Storage::clear_session_request_if` checks it and deletes in one statement inside an immediate transaction - a read followed by a delete would remove whatever request arrived in between. The card's ids are scoped to the request too (`egui::Ui::push_id` keyed by its `session_id` and URL), so a refresh that reorders the pane cannot carry an open menu onto another card. `crates/codemason-gui/src/panels/autofix.rs` draws it |
 | Teammate strip | Not implemented in the GUI. Teammates are listed in the Sessions pane under their leader (spec `agentui` FR-027 described a row of pills under the status bar) |
 | Agent rows (Sessions pane) | The Agents and Teams panes were removed; their rows and actions live in the Sessions pane (`codemason_app_core::agent_rows`). Every agent row - principal session, running sub-agent, finished sub-agent (greyed with `(done)`/`(failed)`/`(cancelled)`, from `App::agents_history`), team or swarm leader, teammate - and every background shell task row (terminal icon, `shell: <command>`, from `App::bg_tasks`; a finished one stays listed with its exit code) ends in a run/pause toggle (two bars while running, a play arrow while paused or halted, disabled where neither applies) and a trash can (`material::icon_button::painted_icon_button`). Both, the row menu (`Pause`/`Run`, `Delete`, `Open`; `Approve plan`/`Reject plan` while a teammate's plan is pending) and `Space`/`Delete` on the focused row open the yes/no confirmation (`RowAction::Agent`), whose button carries the verb. Semantics: a session pauses its turn (the halt path) and runs again through `/resume`'s continuation, and deletes through the session delete; a sub-agent suspends/resumes its task and Delete kills it and deletes its child session once the task has stopped; a teammate suspends/resumes (Pause only while `Working`/`Idle`, Run only while `Suspended`, matching `TeamManager::suspend_teammate`/`resume_teammate`; a `Spawning`, `PlanPending` or `Blocked` teammate shows a disabled Pause) and Delete shuts it down at once, removes it from the roster (on disk directly when no manager is bound), returns its claimed tasks to `Pending` unassigned and hides its row at once (`SidebarState::dismissed_teammates`); a leader cascades Pause to its pausable members and Run to its `Suspended` ones (a blocked member keeps its block), and Delete cancels the leader, shuts every member down, removes the team directory and drops the leader's row and `team.leaders` record - the directory is resolved from the leader's own session (project `.codemason/teams/` or the global teams dir, inside that root, with the leader as `lead_session_id`), and when that is not unambiguous nothing is removed and the status line reports `[error]`; a deleted leader is never listed again, not even as a sub-agent or finished row; a running shell task is killed, a finished one removed. Every agent row's tooltip (`agent_rows::tip`, a `RowTip`) is the Material **rich** tooltip (`material::feedback::card_tooltip`, drawn by `card_frame`: `surface_container` at elevation 2, medium corners, a one point `outline_variant` edge and 16 by 12 points of padding) with a heading (`Session <title>`, `Sub-agent <agent>`, `team-leader: <team>`, `Teammate <name>`, `Background shell task: <command's first line>`), **one** state line with a tone (`running`, `waiting for you`, `idle`, `paused (halted; Run resumes it)`, `failed`, `unread`, `blocked`, `plan awaiting approval`, ...), then one row per fact that applies, and an optional hint. The state line replaces the separate status, activity and attention lines a row used to spend on one fact, ranked waiting-on-you over working over halted/failed over unread so no fact is under-reported. The waiting line is applied once, at the end of `tip`, from `awaits_user` rather than decided again per row kind: a leader or a started teammate parks its loop on the same permission request or question a session does while its own status still reads `running` / `working`, so without that it claimed to be working beside the `!` the pane painted for it. The unread line reads `SessionView::unread` as well as the cached sidebar set - the two sources `attention_of` reads for the row's attention dot - so a row cannot read `idle` while its own dot reads unread. A fact that only repeats the heading is not stated (`agent_rows::tooltip` remains as `tip(..).lines()` for the request popup's head and the accessible description). The facts are the session's own (`session_fields`: age, backend, branch, requests) and the agent's (agent, model, steps, contract, waiters, elapsed, claimed/done task counts, messages sent/received, a pending plan), and one that says nothing is left out: `Backend` only when the session runs off the local machine the window runs on, and `Requests` only when there is one, its newest cannot land, or the request state could not be read (then its badge count reads `?` and the fact says `data unavailable`, which is a different claim from "nothing is wrong"). The card's state word stays in `on_surface` and its tone is carried by the dot before it: the tone repeats what the word already says, so the line keeps its contrast whatever the theme (`CardInk` is `on_surface`/`on_surface_variant`, the roles checked against `surface_container`; a plain tooltip on `inverse_surface` keeps `inverse_on_surface` for its one short line). Runtime failures of these actions reach the status line as `[error] <reason>` (`App::row_action_errors`, drained by `poll_timers`). `Space` on a session with nothing to pause or run opens it; a disabled row icon still takes its click so the row under it does not open; a session row with requests shows its status lines at the top of the request popup; shell tasks started by a leader or teammate are listed under it. At the very start of the row, before its icon and text, every agent row has an activity indicator (`material::icon_button::activity_indicator`, the painted circular arrow `PaintedIcon::Refresh` / `refresh_icon_shapes`): it is drawn a fifth larger than the row's trailing icons and turns about once a second (`panels::sessions::activity_angle`) in cyan (`palette.info`) while `agent_rows::is_active` holds (a session whose open view is processing and that is not itself waiting on the user; a `Running` sub-agent or leader task whose session is not waiting on the user; a `Working` started teammate; a running shell task) and is still in `on_surface_variant` otherwise (greyed on a finished sub-agent or unstarted teammate); its accesskit label is `Active`/`Idle`, the same fact the tooltip's state line carries. The pane asks for a frame every 33 ms only while a turning indicator is drawn in a visible row, and a frame a second while the pointer rests on an agent row; nothing else in it repaints continuously. Immediately to the right of that indicator sits the **awaiting-user mark** (`panels::sessions::paint_awaiting`): a bold `!` in the theme's `warning` colour (bright yellow) drawn in the bold UI face, shown only while `agent_rows::awaits_user` holds - the row's session has a permission request or a question pending. A sub-agent, leader or teammate is marked when its own session waits, and a finished sub-agent, an unstarted teammate and a shell task never are. Its slot is reserved on every agent row, so the mark never shifts the row's text, and its accesskit label is `Waiting for your input` |
@@ -3405,9 +3282,8 @@ repository and does not use ETags.
 | `/init config` | Create a default `codemason.json` in the global config directory |
 | `/startup` | Show per-stage startup timing instrumentation |
 | `/prompt help\|primary [agent]\|subagent [agent]\|list\|<agent>` | Read-only agent system-prompt inspector (no LLM call) |
-| `/telemetry help\|on\|off\|setup\|counters\|logs` | Manage OpenTelemetry metrics and log export |
 | `/dirs` | Show configured writable directories |
-| `/profile` / `/status` / `/mouse` | UI preferences |
+| `/status` / `/mouse` | UI preferences |
 | `/skill` / `/skills` | Load or inspect skill packs |
 | `/mcp [status]\|config\|discover\|connect <id>\|disconnect <id>` | MCP server status, discovery location report, and enable/disable |
 | `/update` / `/update install` | Auto-update (reserved; not implemented) |

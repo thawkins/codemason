@@ -72,10 +72,6 @@ fn test_keymap_linux_defaults_use_alt() {
             "{platform:?}"
         );
         assert_eq!(
-            bound(&keymap, "panel.profile"),
-            vec![Binding::parse("Alt+P").expect("parse")]
-        );
-        assert_eq!(
             bound(&keymap, "panel.tasks"),
             vec![Binding::parse("Alt+I").expect("parse")]
         );

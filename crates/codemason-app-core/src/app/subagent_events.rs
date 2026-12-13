@@ -24,8 +24,8 @@
 //!   (FR-049).
 //!
 //! None of these touch the event bus, the task registry or the log: the
-//! caller keeps the log lines and the telemetry counters, which only fire when
-//! a row was genuinely appended (a replayed spawn must not double-count).
+//! caller keeps the log lines, which only fire when a row was genuinely
+//! appended (a replayed spawn must not double-count).
 
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 
@@ -55,8 +55,7 @@ impl App {
     /// and neither is derived from the other here.
     ///
     /// Returns `true` when a new row was appended and `false` when an existing
-    /// row was refreshed, so the caller can keep the telemetry counters honest
-    /// across a duplicated event.
+    /// row was refreshed, so the caller logs a duplicated event only once.
     pub(crate) fn note_subagent_started(
         &mut self,
         session_id: &str,
@@ -188,8 +187,7 @@ impl App {
     /// marked the run `failed` - so the row is recorded into history and
     /// removed.
     ///
-    /// Returns `true` when a row was removed, so the caller can keep the
-    /// active-agents telemetry gauge in step.
+    /// Returns `true` when a row was removed.
     pub(crate) fn note_subagent_killed(&mut self, task_id: &str, force: bool) -> bool {
         let Some(idx) = self.active_tasks.iter().position(|t| t.id == task_id) else {
             return false;

@@ -951,7 +951,6 @@ async fn alt_toggle_keys_map_to_actions() {
     let mut app = support::make_app();
     for (c, name) in [
         ('l', "ToggleLog"),
-        ('p', "ToggleProfile"),
         ('i', "ToggleTasksPanel"),
         ('m', "ToggleMemory"),
         ('o', "ToggleAutopilot"),

@@ -1043,25 +1043,6 @@ impl App {
                 target.backspace();
             }
             target.insert_str(&clean);
-        } else if let ProviderSetupStep::TelemetrySetup {
-            endpoint_field,
-            interval_field,
-            timeout_field,
-            port_field,
-            logs_field,
-            active_field,
-            ..
-        } = step
-        {
-            let target = match *active_field {
-                0 => endpoint_field,
-                2 => interval_field,
-                3 => timeout_field,
-                4 => port_field,
-                5 => logs_field,
-                _ => return,
-            };
-            target.insert_str(&clean);
         }
     }
 
@@ -1111,29 +1092,6 @@ impl App {
                 let target = match field {
                     0 => url,
                     1 => token,
-                    _ => return,
-                };
-                target.set_cursor(index);
-                target.clear_selection();
-                *active_field = field;
-            }
-            ProviderSetupStep::TelemetrySetup {
-                endpoint_field,
-                protocol: _,
-                interval_field,
-                timeout_field,
-                port_field,
-                logs_field,
-                active_field,
-                ..
-            } => {
-                let target = match field {
-                    0 => endpoint_field,
-                    2 => interval_field,
-                    3 => timeout_field,
-                    4 => port_field,
-                    5 => logs_field,
-                    // The transport protocol is a toggle, not a text field.
                     _ => return,
                 };
                 target.set_cursor(index);
@@ -2355,29 +2313,6 @@ impl App {
         self.session.autopilot_time_limit_secs = None;
         self.session.autopilot_started_at = None;
         self.session.autopilot_pending_continue = None;
-    }
-
-    pub(crate) fn set_profile_panel_enabled(&mut self, enabled: bool) {
-        let profiler = codemason_agent::session::profiler::agent_loop_profiler();
-        profiler.set_enabled(enabled);
-        self.show_profile = enabled;
-        if enabled {
-            // Entering profile mode: dismiss the other side panels so only one
-            // occupies the side column (FR-012 mutual-exclusion policy).
-            self.show_log = false;
-            self.show_tasks_panel = false;
-            self.show_memory = false;
-            self.show_telemetry = false;
-            self.dismiss_pinned_panels();
-        }
-        self.push_log_no_agent(
-            LogLevel::Info,
-            if enabled {
-                "Agent loop profiler enabled".to_string()
-            } else {
-                "Agent loop profiler disabled".to_string()
-            },
-        );
     }
 }
 

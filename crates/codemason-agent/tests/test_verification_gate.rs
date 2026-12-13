@@ -210,14 +210,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -255,7 +253,6 @@ use codemason_config::LoopConfig;
 /// label in the event.
 #[tokio::test]
 async fn test_verification_pass_completes_loop() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, _captured, _dir_guard) =
@@ -302,7 +299,6 @@ async fn test_verification_pass_completes_loop() -> Result<()> {
 /// response re-runs the gate, which now passes.
 #[tokio::test]
 async fn test_verification_failure_appends_observation_and_continues() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -383,7 +379,6 @@ async fn test_verification_failure_appends_observation_and_continues() -> Result
 /// a failed gate cannot retry, so the run terminates `budget_exhausted`.
 #[tokio::test]
 async fn test_verification_failure_without_steps_ends_budget_exhausted() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(
@@ -443,7 +438,6 @@ async fn test_verification_failure_without_steps_ends_budget_exhausted() -> Resu
 /// a no-tool-call response completes the loop directly after one request.
 #[tokio::test]
 async fn test_no_verification_command_completes_directly() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) =
@@ -492,7 +486,6 @@ async fn test_no_verification_command_completes_directly() -> Result<()> {
 /// until the budget gate stops it.
 #[tokio::test]
 async fn test_verification_failures_accumulate_until_budget_stops() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir_guard) = make_processor(

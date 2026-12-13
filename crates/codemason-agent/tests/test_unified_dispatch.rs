@@ -268,14 +268,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
@@ -333,7 +331,6 @@ fn count_permission_requests(rx: &mut tokio::sync::broadcast::Receiver<Event>) -
 /// as an error, and its corrective result offers the registered spelling.
 #[tokio::test]
 async fn test_unknown_tool_is_refused_with_a_did_you_mean_hint() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -408,7 +405,6 @@ async fn test_unknown_tool_is_refused_with_a_did_you_mean_hint() -> Result<()> {
 /// A name with no near neighbour is refused without inventing a suggestion.
 #[tokio::test]
 async fn test_unknown_tool_with_no_near_neighbour_offers_no_suggestion() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -464,7 +460,6 @@ async fn test_unknown_tool_with_no_near_neighbour_offers_no_suggestion() -> Resu
 /// would have prompted.
 #[tokio::test]
 async fn test_schema_violation_stops_before_hooks_and_permissions() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let marker_dir = crate::test_temp_dir().expect("marker dir");
@@ -539,7 +534,6 @@ async fn test_schema_violation_stops_before_hooks_and_permissions() -> Result<()
 /// keeps this behaviour observable now that `read` accepts the alias.
 #[tokio::test]
 async fn test_missing_argument_refusal_names_the_key_the_call_supplied() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -600,7 +594,6 @@ async fn test_missing_argument_refusal_names_the_key_the_call_supplied() -> Resu
 /// vocabulary.
 #[tokio::test]
 async fn test_read_accepts_file_path_as_a_deprecated_alias() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -667,7 +660,6 @@ async fn test_read_accepts_file_path_as_a_deprecated_alias() -> Result<()> {
 /// session has no rules and is not auto-approving.
 #[tokio::test]
 async fn test_unknown_tool_stops_before_the_permission_prompt() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let harness = make_processor(
@@ -715,7 +707,6 @@ async fn test_unknown_tool_stops_before_the_permission_prompt() -> Result<()> {
 /// schema, one that names no registered tool - and returns the per-call
 /// `(tool, status, error)` sequence.
 async fn run_mixed_step(parallel: bool) -> Result<Vec<(String, ToolCallStatus, Option<String>)>> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let config = serde_json::json!({
         "experimental": { "parallel_tool_calls": parallel }
@@ -867,7 +858,6 @@ async fn test_sequential_and_parallel_paths_produce_the_same_outcomes() -> Resul
 /// handler inline.
 #[tokio::test]
 async fn test_outcomes_keep_the_provider_order_in_both_modes() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     /// A tool that takes long enough for a completion-order append to differ
     /// from the provider's order: it waits on the session's persistent shell.
     const SLOW_TOOL: &str = "bash_reset";
@@ -1192,7 +1182,6 @@ fn unknown_tool_refusal_precedes_every_guard() {
 /// the canonical name so later stages key on one vocabulary.
 #[tokio::test]
 async fn test_tool_name_and_argument_key_case_variants_still_dispatch() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -1262,7 +1251,6 @@ async fn test_tool_name_and_argument_key_case_variants_still_dispatch() -> Resul
 /// inert for it - the exact lookup is tried first and is never re-spelled.
 #[tokio::test]
 async fn test_an_exact_tool_name_is_not_rewritten() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -1304,7 +1292,6 @@ async fn test_an_exact_tool_name_is_not_rewritten() -> Result<()> {
 /// case-insensitive fallback cannot turn a hallucinated name into a call.
 #[tokio::test]
 async fn test_an_unmatched_name_is_still_refused_after_folding() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let harness = make_processor(
         event_bus,
@@ -1365,7 +1352,6 @@ async fn test_an_unmatched_name_is_still_refused_after_folding() -> Result<()> {
 /// permission round trip per call rather than one 120-second timeout per call.
 #[tokio::test]
 async fn test_the_permission_stage_runs_once_per_call_in_both_modes() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     for parallel in [false, true] {
         let event_bus = Arc::new(EventBus::new(4096));
         let mut rx = event_bus.subscribe();

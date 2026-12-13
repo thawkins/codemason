@@ -19,7 +19,6 @@ storage, LLM, tools, and types crates behind the agent runtime.
 - codemason-tools-vcs
 - codemason-types
 - codemason-specs
-- codemason-telemetry
 
 ## External Dependencies
 
@@ -62,7 +61,7 @@ etc.).
 - **message** — Re-export of `codemason_types::message`.
 - **one_shot** — One-shot LLM dispatch helper (`send_one_shot`, re-exported at the crate root).
 - **orchestrator** — Multi-agent orchestration: registry, router, coordinator, leader election, conflict resolution.
-- **perf** — Agent-loop profiling flag (env/config/runtime override).
+- **perf** — Agent-loop performance master switch (`agent_perf.enabled`).
 - **permission** — Re-export of `codemason_config::permission` + `codemason_types::permission`.
 - **plugin** — Surfaces enabled plugins' contributions to the session (spec `plugins`).
 - **reference** — `@`-syntax file/dir/URL reference parsing + fuzzy matching.
@@ -74,7 +73,6 @@ etc.).
 - **storage** — Re-export of `codemason_storage`.
 - **task** — Sub-agent `AgentManager` (sync/background spawn, cancel, suspend, resume, kill).
 - **team** — Team coordination runtime (the `team_*` tools live in the `tool` module).
-- **telemetry** — Re-export of `codemason_telemetry`.
 - **template** — Prompt template discovery/loading/substitution.
 - **tool** — `Tool` trait, `ToolRegistry`, adapter layers, all built-in tool registrations, plus three data-modules rather than tools: `alias_table` (the FR-015 `ProviderAlias` table, `AliasTable`, the one inbound resolver `resolve_inbound_tool_name` applied in `process_message` before the unknown-tool check, and the one outbound projection `AliasTable::outbound_definitions` that `tools.expose_alias_names` turns on), `rename` (the FR-023 `(before, after)` table, re-exported from `codemason_types::tool_rename`), and `allowed_tools` (the FR-029 exact-name resolution of a skill's `allowed-tools` entries plus the once-per-`(declarer, entry)` report for an entry that names no registered tool; nothing there consults `rename`, deliberately). `mcp_tool` also carries the one MCP bridge, `bridge_server_tools`: it splits a server's advertised tools into wrappers and FR-032 refusals (`codemason_types::tool_bridge::check_dynamic_bridge`), reports the refusals once, and is shared by `SessionProcessor::set_mcp_client` and the TUI's `register_mcp_tools`, so a refused tool is structurally absent from `wrappers` instead of being filtered by each caller. An alias table entry is a spelling resolved on the way in; it is never a registry entry, so it is not counted or dispatched as a tool, and it reaches an outbound tool list only through `outbound_definitions` when `tools.expose_alias_names` asks for it (FR-030, FR-015).
 - **tool** (continued) — the crate's `tests/test_tool_rename_guard.rs` is the guard case for NFR-008 and NFR-009 (spec `uniformtools` T-048): it runs `scripts/check_tool_rename.py` - the ONE implementation the CI guard `scripts/check-tool-rename.sh` also invokes - as a subprocess, reads its `--json` report and asserts the same verdict, the same hits and the same ASCII wording the script prints, seeds each predicate's fixture into a private copy of the tree under `target/temp/` (`--root DIR`) rather than into the checkout, and pins the guard's cost (a full run inside a 10 s budget) and its hermeticity (no socket or workbook import, every reported path inside the root, a copy with no `tools.xlsx` judging identically). `UpdateFileTool::execute` forwards to the canonical `write::WriteTool` by design and says so in its own doc comment, which is the reviewed reason the predicate (g) exemption table records that line.

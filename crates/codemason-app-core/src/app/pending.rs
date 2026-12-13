@@ -15,8 +15,7 @@
 //! App itself shares long-term would read as always outstanding, which only
 //! costs the old 200 ms wake, never a lost result.
 //!
-//! Not counted (they land on the next wake of any kind): the OTLP exporter's
-//! failure notices, the periodic memory and code-index stat refreshes, and
+//! Not counted (they land on the next wake of any kind): the periodic memory and code-index stat refreshes, and
 //! the connector status snapshot. They report external state and have no
 //! job to wait for. The Auto-fix panel's read is counted, because the pass is
 //! what applies it and the pane would otherwise draw a read that has finished

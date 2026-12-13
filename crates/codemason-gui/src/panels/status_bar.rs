@@ -14,7 +14,7 @@
 //! - a `Details` button whose popup holds the rest: the application name and
 //!   version, `Project:`, `Branch:`, the last-prompt tag, the backend, the
 //!   quota, and a chip for every service ([`Service`]: GCF, code index,
-//!   activity log, autopilot, edit log, telemetry, YOLO).
+//!   activity log, autopilot, edit log, YOLO).
 //!
 //! Every service indicator, in the bar and in Details, is a dense Material
 //! status chip ([`crate::material::chip::chip_dense`]): a green check while
@@ -154,20 +154,17 @@ pub enum Service {
     Autopilot,
     /// The edit log.
     EditLog,
-    /// OpenTelemetry export.
-    Telemetry,
     /// YOLO mode (tool calls run without asking).
     Yolo,
 }
 
 impl Service {
     /// Every service, in the order Details shows them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Gcf,
         Self::CodeIndex,
         Self::ActivityLog,
         Self::EditLog,
-        Self::Telemetry,
         Self::Autopilot,
         Self::Yolo,
     ];
@@ -180,7 +177,6 @@ impl Service {
             Self::ActivityLog => "LOG",
             Self::Autopilot => "AUTO",
             Self::EditLog => "EDIT",
-            Self::Telemetry => "TELE",
             Self::Yolo => "YOLO",
         }
     }
@@ -193,7 +189,6 @@ impl Service {
             Self::ActivityLog => "Activity log",
             Self::Autopilot => "Autopilot",
             Self::EditLog => "Edit log",
-            Self::Telemetry => "Telemetry",
             Self::Yolo => "YOLO mode",
         }
     }
@@ -206,7 +201,6 @@ impl Service {
             Self::ActivityLog => codemason_config::activity_log::is_enabled(),
             Self::Autopilot => app.session.autopilot_enabled,
             Self::EditLog => codemason_tools_core::edit_log::is_edit_log_enabled(),
-            Self::Telemetry => app.session_processor.telemetry.is_enabled(),
             Self::Yolo => codemason_config::yolo::is_enabled(),
         }
     }
@@ -219,7 +213,6 @@ impl Service {
             Self::ActivityLog => UiCommand::ActivityLog(on),
             Self::Autopilot => UiCommand::Autopilot(on),
             Self::EditLog => UiCommand::EditLog(on),
-            Self::Telemetry => UiCommand::Telemetry(on),
             Self::Yolo => UiCommand::Yolo(on),
         }
     }
@@ -237,8 +230,6 @@ impl Service {
             (Self::Autopilot, false) => "/autopilot off",
             (Self::EditLog, true) => "/editlog on",
             (Self::EditLog, false) => "/editlog off",
-            (Self::Telemetry, true) => "/telemetry on",
-            (Self::Telemetry, false) => "/telemetry off",
             (Self::Yolo, true) => "/yolo on",
             (Self::Yolo, false) => "/yolo off",
         }
@@ -249,9 +240,7 @@ impl Service {
     const fn kind(self, on: bool) -> ChipKind {
         let caution = match self {
             Self::Autopilot | Self::Yolo => true,
-            Self::Gcf | Self::CodeIndex | Self::ActivityLog | Self::EditLog | Self::Telemetry => {
-                false
-            }
+            Self::Gcf | Self::CodeIndex | Self::ActivityLog | Self::EditLog => false,
         };
         ChipKind::Status { on, caution }
     }

@@ -84,7 +84,7 @@ pub fn scan_directory(root: &Path, config: &ScanConfig) -> Result<Vec<ScannedFil
     // Skip reasons are counted, never logged per path. A walk of a real
     // repository crosses thousands of files under `.git/`, `target/` and
     // `node_modules/`, so one event per skipped path made a single reindex
-    // emit ~6k `tracing` events (which the OTLP logs signal then exported).
+    // emit ~6k `tracing` events.
     // The counts carry the same information in one line.
     let mut skipped_symlink = 0usize;
     let mut skipped_excluded = 0usize;

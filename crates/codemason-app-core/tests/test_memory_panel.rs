@@ -138,34 +138,6 @@ async fn test_toggle_memory_mutually_excludes_tasks_panel() {
     );
 }
 
-#[tokio::test]
-async fn test_toggle_memory_mutually_excludes_profile_panel() {
-    // FR-004: enabling the Memory panel must hide the profile panel, and
-    // enabling the profile panel must hide the Memory panel. Profile toggle
-    // routes through `set_profile_panel_enabled` which dismisses every other
-    // side panel.
-    let mut app = make_app();
-    app.show_profile = true;
-    app.show_memory = false;
-
-    app.handle_key_event(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT))
-        .await;
-    assert!(app.show_memory);
-    assert!(
-        !app.show_profile,
-        "profile panel must hide when Memory is shown"
-    );
-
-    // Re-enable profile panel - Memory must be dismissed.
-    app.handle_key_event(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT))
-        .await;
-    assert!(app.show_profile);
-    assert!(
-        !app.show_memory,
-        "Memory panel must hide when profile is shown"
-    );
-}
-
 // =============================================================================
 // T-012: Alt+M does not insert `m` into the input buffer (FR-011)
 // =============================================================================
@@ -221,7 +193,6 @@ async fn test_log_scroll_down_on_memory_does_not_underflow_below_zero() {
     let mut app = make_app();
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
     app.memory_scroll_offset = 0;
 
@@ -241,7 +212,6 @@ async fn test_log_scroll_up_on_memory_increments_offset() {
     let mut app = make_app();
     app.show_memory = true;
     app.show_log = false;
-    app.show_profile = false;
     app.show_tasks_panel = false;
     assert_eq!(app.memory_scroll_offset, 0);
 

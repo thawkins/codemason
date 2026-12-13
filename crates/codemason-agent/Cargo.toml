@@ -65,7 +65,6 @@ codemason-tools-extended = { path = "../codemason-tools-extended" }
 codemason-tools-vcs = { path = "../codemason-tools-vcs" }
 codemason-types = { path = "../codemason-types" }
 codemason-specs = { path = "../codemason-specs" }
-codemason-telemetry = { path = "../codemason-telemetry" }
 
 [features]
 default = []

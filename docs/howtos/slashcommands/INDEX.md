@@ -26,8 +26,6 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/history` | [history](history.md) | Browse and re-use previous inputs; /history [filter] restricts to matching entries (arrow keys to select, Enter to insert, c to copy to clipboard); /history help |
 | `/log` | [log](log.md) | Log panel: /log [clear subagents\|panics\|research\|editlog\|help] |
 | `/loop` | [loop](loop.md) | Goal-driven agent loop: /loop opens setup, /loop <agent> <goal> starts, /loop help shows usage |
-| `/profile` | [profile](profile.md) | Toggle the agent-loop profiler panel (/profile on\|off\|help) |
-| `/perf` | [perf](perf.md) | Alias for /profile  -  toggle the agent-loop perf panel (/perf on\|off\|help) |
 | `/stats` | [stats](stats.md) | Usage and cost across sessions: /stats [--days N] [--project] [--json] \| /stats help |
 | `/llmstats` | [llmstats](llmstats.md) | Show average LLM response time and token throughput |
 | `/model` | [model](model.md) | Switch the active model, or show metadata with /model show (/model help for usage) |
@@ -76,12 +74,9 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/codeindex` | [codeindex](codeindex.md) | Manage codebase index: /codeindex on\|off\|show\|lang\|reindex\|rebuild\|graph <build\|export\|lang>\|explain <symbol>\|path <A> <B>\|communities\|godnodes\|help |
 | `/status` | [status](status.md) | Show status message history: /status [clear] |
 | `/mouse` | [mouse](mouse.md) | Toggle mouse support: /mouse on \| off \| help |
-| `/telemetry` | [telemetry](telemetry.md) | Telemetry management: /telemetry help\|on\|off\|setup\|counters\|logs |
-| `/telemetry_panel` | [telemetry_panel](telemetry_panel.md) | Toggle the telemetry side panel; use `/telemetry counters` to list values, including the OTLP log-export state |
 | `/router` | [router](router.md) | Model router management: /router on\|off\|status\|tiers\|weights\|boundaries\|test\|stats\|reload\|help |
 | `/startup` | [startup](startup.md) | Show startup timing breakdown for the current session |
 | `/editlog` | [editlog](editlog.md) | Edit-operation logging: /editlog on\|off\|status\|show\|analyse\|clear |
-| `/actionloop` | [actionloop](actionloop.md) | Agent action-loop timing: /actionloop [help\|clip] |
 | `/bug-report` | [bug-report](bug-report.md) | Generate diagnostic bug report with redacted session data (output to log/) |
 | `/triggers` | [triggers](triggers.md) | Manage trigger rules: /triggers [list\|enable\|disable\|remove\|status\|help] |
 | `/theme` | [theme](theme.md) | Switch the colour theme: /theme opens the picker, /theme <name>\|system\|dark\|light switches (/theme help) |

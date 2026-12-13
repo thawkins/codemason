@@ -261,17 +261,10 @@ pub struct Config {
     ///
     /// Controls the per-step wall-clock budget, the per-stream stall
     /// timeout, the maximum number of concurrent tool calls, and the
-    /// master enable / profiling switches.  See
+    /// master enable switch.  See
     /// `specs/AgentPerf/SPEC.md` for the full schema.
     #[serde(default)]
     pub agent_perf: AgentPerfConfig,
-    /// Telemetry configuration for the OpenTelemetry metrics export subsystem.
-    ///
-    /// See `specs/otel/SPEC.md` for the `telemetry.otel` schema. Defaults to
-    /// disabled; the legacy `experimental.open_telemetry` flag is mapped as a
-    /// deprecated alias via [`TelemetryConfig::apply_legacy_flag`](crate::telemetry::TelemetryConfig::apply_legacy_flag).
-    #[serde(default)]
-    pub telemetry: crate::telemetry::TelemetryConfig,
     /// YOLO mode - bypass command validation and tool restrictions.
     #[serde(default)]
     pub yolo: bool,
@@ -478,7 +471,6 @@ impl Default for Config {
             gitlab: GitLabIntegrationConfig::default(),
             vcs: VcsConfig::default(),
             agent_perf: AgentPerfConfig::default(),
-            telemetry: crate::telemetry::TelemetryConfig::default(),
             yolo: false,
             edit_log: false,
             activity_log: true,
@@ -568,7 +560,6 @@ const MAX_INPUT_QUEUE_CAPACITY: usize = 99;
 /// {
 ///   "agent_perf": {
 ///     "enabled": true,
-///     "profiling": true,
 ///     "step_budget_secs": 300,
 ///     "stall_timeout_secs": 60,
 ///     "max_concurrent_tools": 4,
@@ -582,9 +573,6 @@ pub struct AgentPerfConfig {
     /// When `false`, every performance optimisation short-circuits.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Emit detailed per-scope timing logs at `info` level.
-    #[serde(default)]
-    pub profiling: bool,
     /// Maximum wall-clock seconds per agent step.
     #[serde(default = "default_step_budget_secs")]
     pub step_budget_secs: u64,
@@ -627,7 +615,6 @@ impl Default for AgentPerfConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            profiling: false,
             step_budget_secs: default_step_budget_secs(),
             stall_timeout_secs: default_stall_timeout_secs(),
             max_concurrent_tools: default_max_concurrent_tools(),
@@ -831,8 +818,8 @@ pub struct StreamConfig {
     /// considered stalled (default: 120).
     ///
     /// Used by the session processor's per-event stall detection.  The
-    /// `agent_perf.stall_timeout_secs` knob is a separate budget used by
-    /// the agent-perf profiler and should be <= this value.
+    /// `agent_perf.stall_timeout_secs` knob is a separate budget and should
+    /// be <= this value.
     #[serde(default = "default_stream_timeout_secs")]
     pub timeout_secs: u64,
     /// Maximum number of retry attempts after a stall or connection failure (default: 4).
@@ -1811,9 +1798,6 @@ impl From<ExecutionBackendKind> for ExecutionBackend {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// Flags for experimental features that are not yet stable.
 pub struct ExperimentalFlags {
-    /// Enable OpenTelemetry trace export.
-    #[serde(default)]
-    pub open_telemetry: bool,
     /// Allow multiple tool calls from a single model turn to execute in parallel.
     ///
     /// Disabled by default so tool calls execute sequentially and each follow-up
@@ -1831,7 +1815,6 @@ pub struct ExperimentalFlags {
 impl Default for ExperimentalFlags {
     fn default() -> Self {
         Self {
-            open_telemetry: false,
             parallel_tool_calls: false,
             max_background_agents: default_max_background_agents(),
             background_agent_timeout: default_background_agent_timeout(),
@@ -2091,8 +2074,8 @@ impl Config {
         // Project config: ./.codemason/codemason.json
         // SEC-codemason-config-001/002/003 (T-011): repository content is
         // untrusted - merge it with the project-local guard so it cannot
-        // enable YOLO, widen allow-lists/roots, weaken deny rules, redirect
-        // telemetry, or inject hooks.
+        // enable YOLO, widen allow-lists/roots, weaken deny rules, or inject
+        // hooks.
         let project_path = base.join(".codemason").join("codemason.json");
         if project_path.exists() {
             let overlay = Self::load_file(&project_path)?;
@@ -3195,8 +3178,6 @@ impl Config {
     ///   inject denylist noise, or extend the tool escape roots beyond the
     ///   working directory. Both denylists follow the same policy so the two
     ///   list types are handled symmetrically (ANTIPAT M-3);
-    /// - `telemetry` is dropped entirely, so a project cannot enable telemetry
-    ///   or point the OTLP endpoint at an attacker host (SEC-codemason-telemetry-002);
     /// - `hooks` contributed by a project are dropped: a project hook runs
     ///   `sh -c` without ever entering the permission system;
     /// - `mcp` servers contributed by a project are dropped: a stdio server is
@@ -3254,16 +3235,6 @@ impl Config {
         if !overlay.dirs.allowed_roots.is_empty() {
             overlay.dirs.allowed_roots.clear();
             rejected.push("dirs.allowed_roots");
-        }
-        let default_telemetry = crate::telemetry::TelemetryConfig::default();
-        let project_has_telemetry = overlay.telemetry.otel.enabled
-            || overlay.telemetry.otel.endpoint != default_telemetry.otel.endpoint
-            || !overlay.telemetry.otel.resource_attributes.is_empty()
-            || overlay.experimental.open_telemetry;
-        if project_has_telemetry {
-            overlay.telemetry = Default::default();
-            overlay.experimental.open_telemetry = false;
-            rejected.push("telemetry");
         }
         if !overlay.hooks.is_empty() {
             overlay.hooks.clear();
@@ -3490,7 +3461,6 @@ impl Config {
             gitlab,
             vcs,
             agent_perf,
-            telemetry,
             yolo,
             edit_log,
             activity_log,
@@ -3531,7 +3501,7 @@ impl Config {
         // so an overlay that sets it wins outright.
         override_some(&mut base.response_language, response_language);
 
-        Self::merge_experimental_and_telemetry(&mut base, &experimental, &telemetry);
+        Self::merge_experimental(&mut base, &experimental);
 
         // Hooks append (overlay hooks are added on top of base hooks)
         base.hooks.extend(hooks);
@@ -3733,15 +3703,8 @@ impl Config {
         }
     }
 
-    /// The `experimental` and `telemetry` sections of [`Self::merge_inner`].
-    fn merge_experimental_and_telemetry(
-        base: &mut Self,
-        experimental: &ExperimentalFlags,
-        telemetry: &crate::telemetry::TelemetryConfig,
-    ) {
-        if experimental.open_telemetry {
-            base.experimental.open_telemetry = true;
-        }
+    /// The `experimental` section of [`Self::merge_inner`].
+    fn merge_experimental(base: &mut Self, experimental: &ExperimentalFlags) {
         if experimental.parallel_tool_calls {
             base.experimental.parallel_tool_calls = true;
         }
@@ -3753,15 +3716,6 @@ impl Config {
         }
         if experimental.background_agent_timeout != default_background_agent_timeout() {
             base.experimental.background_agent_timeout = experimental.background_agent_timeout;
-        }
-
-        // Telemetry: merge the overlay telemetry config into the base. The
-        // overlay takes precedence when it explicitly enables telemetry.
-        base.telemetry = crate::telemetry::TelemetryConfig::merge(&base.telemetry, telemetry);
-        // Legacy experimental.open_telemetry flag support: if the overlay has
-        // the legacy flag set, apply it after merging the new telemetry block.
-        if experimental.open_telemetry {
-            base.telemetry.apply_legacy_flag(true);
         }
     }
 
