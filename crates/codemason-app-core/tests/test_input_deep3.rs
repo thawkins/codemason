@@ -93,20 +93,6 @@ fn gitlab_setup(active: u8) -> ProviderSetupStep {
     }
 }
 
-/// A `TelemetrySetup` step focused on `active_field`.
-fn telemetry_setup(active: u8) -> ProviderSetupStep {
-    ProviderSetupStep::TelemetrySetup {
-        endpoint_field: InputField::with_text("http://localhost:4318"),
-        protocol: codemason_config::OtelProtocol::Http,
-        interval_field: InputField::with_text("30"),
-        timeout_field: InputField::with_text("10"),
-        port_field: InputField::new(),
-        logs_field: InputField::new(),
-        active_field: active,
-        error: None,
-    }
-}
-
 /// A `SetupRouter` step over one selected provider.
 fn router_setup(
     providers: Vec<(String, String)>,
@@ -413,79 +399,6 @@ async fn gitlab_validating_other_key_keeps_the_state() {
 // ===========================================================================
 // Provider setup: telemetry multi-field form
 // ===========================================================================
-
-#[tokio::test]
-async fn telemetry_setup_tab_cycles_all_six_fields() {
-    let mut app = support::make_app();
-    app.provider_setup = Some(telemetry_setup(0));
-    // Endpoint, protocol, interval, timeout, Prometheus port, logs level.
-    for expected in [1_u8, 2, 3, 4, 5, 0] {
-        app.handle_key_event(key(KeyCode::Tab)).await;
-        match app.provider_setup.as_ref().expect("setup") {
-            ProviderSetupStep::TelemetrySetup { active_field, .. } => {
-                assert_eq!(*active_field, expected);
-            }
-            other => panic!("expected TelemetrySetup, got {other:?}"),
-        }
-    }
-    // BackTab walks the other way and wraps at 0.
-    app.handle_key_event(key(KeyCode::BackTab)).await;
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { active_field, .. } => assert_eq!(*active_field, 5),
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn telemetry_setup_port_field_accepts_digits_and_edits() {
-    let mut app = support::make_app();
-    app.provider_setup = Some(telemetry_setup(4));
-    for digit in ['9', '1'] {
-        app.handle_key_event(key(KeyCode::Char(digit))).await;
-    }
-    app.handle_key_event(key(KeyCode::Home)).await;
-    app.handle_key_event(key(KeyCode::End)).await;
-    app.handle_key_event(key(KeyCode::Left)).await;
-    app.handle_key_event(key(KeyCode::Right)).await;
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { port_field, .. } => {
-            assert_eq!(port_field.text(), "91");
-        }
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
-    app.handle_key_event(key(KeyCode::Backspace)).await;
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { port_field, .. } => {
-            assert_eq!(port_field.text(), "9");
-        }
-        other => panic!("expected TelemetrySetup, got {other:?}"),
-    }
-}
-
-#[tokio::test]
-async fn telemetry_setup_enter_with_bad_endpoint_reports_problems() {
-    let mut app = support::make_app();
-    app.provider_setup = Some(ProviderSetupStep::TelemetrySetup {
-        endpoint_field: InputField::with_text("not-a-url"),
-        protocol: codemason_config::OtelProtocol::Grpc,
-        interval_field: InputField::with_text("30"),
-        timeout_field: InputField::with_text("10"),
-        port_field: InputField::new(),
-        logs_field: InputField::new(),
-        active_field: 0,
-        error: None,
-    });
-    app.handle_key_event(key(KeyCode::Enter)).await;
-    match app.provider_setup.as_ref().expect("setup") {
-        ProviderSetupStep::TelemetrySetup { error, .. } => {
-            assert!(
-                error.as_deref().unwrap_or("").contains("endpoint"),
-                "got: {error:?}"
-            );
-        }
-        other => panic!("expected TelemetrySetup error, got {other:?}"),
-    }
-}
 
 // ===========================================================================
 // Provider setup: router cluster panel and its model picker

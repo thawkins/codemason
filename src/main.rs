@@ -24,7 +24,6 @@ use codemason_agent::{
     provider,
     session::{SessionManager, processor::SessionProcessor},
     storage::Storage,
-    telemetry::{ShutdownGuard, TelemetrySubsystem, TracingLogsLayer},
     tool,
 };
 use codemason_app_core::app::StartupSession;
@@ -77,13 +76,6 @@ struct Cli {
     agent: String,
 
     /// Log level (trace, debug, info, warn, error, or all = trace everything)
-    ///
-    /// Defaults to `info`, not `warn`: the TUI log-window entries re-emitted to
-    /// `tracing` for the OTLP logs signal (spec `otel` FR-036) travel at their
-    /// own severity, and a tool call is `INFO`. A `warn` default silently
-    /// dropped every tool call from the export before the logs layer saw it,
-    /// which is why `--log-level` and `--log-level all` used to produce
-    /// different collector content for identical agent activity.
     #[arg(long, global = true, default_value = "info")]
     log_level: String,
 
@@ -504,7 +496,7 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     // For non-GUI modes (--no-tui, headless run, server, etc.): fall back to
     // the normal fmt subscriber so logs appear in the terminal as usual.
     let t0 = Instant::now();
-    let (gui_log_rx, logs_cell, gui_will_run) = init_tracing(&cli)?;
+    let (gui_log_rx, gui_will_run) = init_tracing(&cli)?;
     startup.record("Tracing init", t0.elapsed());
     tracing::info!(log_level = %cli.log_level, gui_mode = gui_will_run, "Tracing initialized");
 
@@ -526,8 +518,6 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
 
     let config = Arc::new(tokio::sync::RwLock::new(config));
 
-    let (telemetry, _telemetry_guard) = start_telemetry(&config, logs_cell, &mut startup).await;
-
     // Create session manager and processor
     let t0 = Instant::now();
     let (session_manager, session_processor) = build_session_processor(
@@ -538,7 +528,6 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
         &tool_registry,
         permission_checker,
         stream_config,
-        telemetry,
     );
     tracing::info!(auto_approve = cli.yes, "Session processor initialized");
     startup.record("Session manager & processor", t0.elapsed());
@@ -904,40 +893,6 @@ fn create_permission_checker(
     )));
     startup.record("Permission checker", t0.elapsed());
     permission_checker
-}
-
-/// Start the telemetry subsystem and attach it to the agent-loop profiler.
-///
-/// # Arguments
-/// * `config` - the shared runtime configuration.
-/// * `logs_cell` - the OTel log export cell from tracing initialisation.
-/// * `startup` - startup timings; records `Telemetry init`.
-///
-/// # Returns
-/// The telemetry subsystem and the guard that flushes it on exit; the caller
-/// keeps the guard alive for the rest of the process.
-async fn start_telemetry(
-    config: &Arc<tokio::sync::RwLock<Config>>,
-    logs_cell: codemason_agent::telemetry::ExportCell,
-    startup: &mut StartupTimings,
-) -> (Arc<TelemetrySubsystem>, ShutdownGuard) {
-    // Initialise telemetry subsystem from configuration.
-    // A ShutdownGuard keeps the provider alive for the process lifetime and
-    // flushes pending metrics on normal or panic exit paths.
-    //
-    // SEC-codemason-telemetry-002 (SECTASKS T-020): enablement and endpoint come
-    // from user-owned configuration only. The repository-local
-    // `.codemason/codemason.json` is merged through `Config::merge_project`, which
-    // drops its `telemetry` block entirely, so a cloned project cannot turn
-    // telemetry on or point the OTLP endpoint at an attacker host.
-    let t0 = Instant::now();
-    let telemetry = init_telemetry(&*config.read().await, logs_cell);
-    // The guard shares the live subsystem via `Arc` - with the same handle
-    // also wired into the session processor below, the shared-instance guard
-    // flushes the actual provider rather than a disabled clone.
-    let telemetry_guard = ShutdownGuard::new(Arc::clone(&telemetry));
-    startup.record("Telemetry init", t0.elapsed());
-    (telemetry, telemetry_guard)
 }
 
 /// Install the spec manager on the session processor.
@@ -1411,8 +1366,7 @@ fn check_and_stamp_crash_marker(working_dir: &std::path::Path) {
 
 /// Install the global tracing subscriber for the selected command.
 ///
-/// Returns the GUI log receiver (GUI mode only), the OTLP logs layer's swap
-/// cell, and whether the GUI will run.
+/// Returns the GUI log receiver (GUI mode only) and whether the GUI will run.
 ///
 /// # Errors
 ///
@@ -1421,14 +1375,11 @@ fn init_tracing(
     cli: &Cli,
 ) -> Result<(
     Option<codemason_app_core::log_channel::TuiLogReceiver>,
-    codemason_agent::telemetry::ExportCell,
     bool,
 )> {
     // `--log-level all` is the operator's "record everything" spelling. It is
     // not an `EnvFilter` directive, so map it to the `trace` directive before
-    // the filter is parsed: `trace` is the highest verbosity `tracing` defines,
-    // and the OTLP logs layer's own `telemetry.otel.logs.level = all` then has
-    // every record available to forward to the collector.
+    // the filter is parsed: `trace` is the highest verbosity `tracing` defines.
     let log_directive = if cli.log_level.trim().eq_ignore_ascii_case("all") {
         "trace"
     } else {
@@ -1482,15 +1433,6 @@ fn init_tracing(
                 | Commands::Research { .. }
         )
     );
-    // The OTLP logs layer (spec `otel` FR-036) is installed unconditionally,
-    // with an empty swap cell: the telemetry subsystem is built further down
-    // (it needs the loaded config) and hands its pipeline to this cell, and
-    // `/telemetry on|off` re-points it. The subscriber is global and can
-    // only be set once, so the layer must be in the registry from the start
-    // even when `telemetry.otel.logs.enabled` is false. While the cell is empty
-    // the layer costs one check per event and exports nothing.
-    let logs_layer = TracingLogsLayer::disabled();
-    let logs_cell = logs_layer.cell();
     let gui_log_rx = if gui_will_run {
         use tracing_subscriber::layer::SubscriberExt as _;
         use tracing_subscriber::util::SubscriberInitExt as _;
@@ -1498,7 +1440,6 @@ fn init_tracing(
         tracing_subscriber::registry()
             .with(filter)
             .with(codemason_app_core::tracing_layer::TuiTracingLayer::new(tx))
-            .with(logs_layer)
             .init();
         Some(rx)
     } else if machine_output {
@@ -1511,7 +1452,6 @@ fn init_tracing(
                     .with_target(false)
                     .with_writer(std::io::stderr),
             )
-            .with(logs_layer)
             .init();
         None
     } else {
@@ -1520,11 +1460,10 @@ fn init_tracing(
         tracing_subscriber::registry()
             .with(filter)
             .with(tracing_subscriber::fmt::layer().with_target(false))
-            .with(logs_layer)
             .init();
         None
     };
-    Ok((gui_log_rx, logs_cell, gui_will_run))
+    Ok((gui_log_rx, gui_will_run))
 }
 
 /// Load the configuration from `--config <path>`, or the layered default.
@@ -1789,47 +1728,6 @@ fn resolve_startup_agent(
     Ok(resolved_agent)
 }
 
-/// Build the telemetry subsystem and hand it the tracing logs-layer cell.
-///
-/// A construction failure is logged and replaced by a disabled subsystem.
-fn init_telemetry(
-    config: &Config,
-    logs_cell: codemason_agent::telemetry::ExportCell,
-) -> Arc<TelemetrySubsystem> {
-    let telemetry_config = config.telemetry.otel.clone();
-    let telemetry = match TelemetrySubsystem::new(telemetry_config) {
-        Ok(sub) => {
-            tracing::info!(
-                enabled = sub.is_enabled(),
-                endpoint = %sub.config().endpoint,
-                "Telemetry subsystem initialised"
-            );
-            Arc::new(sub)
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "Failed to initialise telemetry subsystem; continuing disabled");
-            Arc::new(TelemetrySubsystem::disabled())
-        }
-    };
-    // Hand the tracing layer's swap cell to the subsystem: from here on
-    // `reconfigure` (which every `/telemetry` subcommand goes through) fills
-    // the cell in when `telemetry.otel.logs.enabled` is set and clears it when
-    // the signal is off, so log export is live-settable without a restart.
-    telemetry.attach_logs_layer(logs_cell);
-    if telemetry.is_enabled() {
-        tracing::info!(
-            logs = telemetry.logs_exporting(),
-            "OTLP log export {}",
-            if telemetry.logs_exporting() {
-                "enabled"
-            } else {
-                "disabled"
-            }
-        );
-    }
-    telemetry
-}
-
 /// Create the session manager and the session processor that drives it.
 fn build_session_processor(
     cli: &Cli,
@@ -1839,7 +1737,6 @@ fn build_session_processor(
     tool_registry: &Arc<tool::ToolRegistry>,
     permission_checker: Arc<parking_lot::RwLock<PermissionChecker>>,
     stream_config: codemason_agent::StreamConfig,
-    telemetry: Arc<TelemetrySubsystem>,
 ) -> (Arc<SessionManager>, Arc<SessionProcessor>) {
     // Per-turn workspace snapshots for `/undo` and `/redo`.
     codemason_agent::session::turn_snapshot::enable(data_dir().join("snapshots"));
@@ -1886,11 +1783,9 @@ fn build_session_processor(
         )),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
-        telemetry,
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),

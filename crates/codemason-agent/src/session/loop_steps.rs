@@ -158,7 +158,6 @@ impl SessionProcessor {
         session_id: &str,
         user_msg_id: &str,
         agent: &AgentInfo,
-        profiler: &Arc<crate::session::profiler::AgentLoopProfiler>,
     ) -> Result<TurnClient> {
         let publish_error = |bus: &EventBus, sid: &str, msg_id: &str, err: &str| {
             bus.publish(Event::AgentError {
@@ -179,7 +178,6 @@ impl SessionProcessor {
         // Resolve working directory. A deleted CWD falls back to `.` (never
         // an empty path, which would silently misdirect context collection).
         let working_dir = {
-            let _scope = profiler.scope("session.resolve_working_dir");
             self.session_manager.get_session(session_id)?.map_or_else(
                 || {
                     std::env::current_dir().unwrap_or_else(|e| {
@@ -195,14 +193,12 @@ impl SessionProcessor {
         };
 
         let cfg = {
-            let _scope = profiler.scope("config.load");
             // MULTISESSION M6: the session's own project config, so a session
             // in another directory runs under that project's settings.
             self.load_config_for(&working_dir)
         };
 
         let model_ref = {
-            let _scope = profiler.scope("llm.resolve_model");
             if let Some(m) = agent.model.as_ref() {
                 m.clone()
             } else {
@@ -213,7 +209,6 @@ impl SessionProcessor {
         };
 
         let provider = {
-            let _scope = profiler.scope("llm.resolve_provider");
             match self.provider_registry.get(&model_ref.provider_id) {
                 Some(p) => p,
                 None => {
@@ -225,7 +220,6 @@ impl SessionProcessor {
         };
 
         let api_key = {
-            let _scope = profiler.scope("llm.resolve_api_key");
             match self.resolve_api_key(&model_ref.provider_id).await {
                 Ok(k) => k,
                 Err(e) => {
@@ -277,7 +271,6 @@ impl SessionProcessor {
             "creating LLM client"
         );
         let client = {
-            let _scope = profiler.scope("llm.create_client");
             // PERF-001: reuse the `cfg` loaded once at the top of the turn.
             let options = cfg.provider_client_options(&model_ref.provider_id, &model_ref.model_id);
 
@@ -348,7 +341,6 @@ impl SessionProcessor {
 
         // Resolve team context with 5-second cache (M8-T1).
         let team_context = {
-            let _scope = profiler.scope("team.resolve_context");
             const TEAM_CONTEXT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
             let session_key = session_id.to_string();
             let cached = {
@@ -409,7 +401,6 @@ impl SessionProcessor {
         // storage error defaults to "messages exist" (the conservative
         // choice: suppresses duplicate hook firing) and is logged.
         let has_prior_messages = {
-            let _scope = profiler.scope("history.check_prior_assistant");
             match self
                 .session_manager
                 .storage()
@@ -428,7 +419,6 @@ impl SessionProcessor {
             }
         };
         if !has_prior_messages {
-            let _scope = profiler.scope("hooks.on_session_start");
             crate::hooks::fire_hooks(
                 &parsed_hook_configs,
                 crate::hooks::HookTrigger::OnSessionStart,
@@ -477,22 +467,15 @@ impl SessionProcessor {
         working_dir: &std::path::Path,
         team_context: Option<&Arc<TeamContext>>,
         alias_table: &crate::tool::alias_table::AliasTable,
-        profiler: &Arc<crate::session::profiler::AgentLoopProfiler>,
     ) -> Result<Arc<str>> {
         let tool_registry = self.tool_registry_for(working_dir);
         // Load skill registry for system prompt injection. C-001: the
         // registry is cached keyed by skill-directory mtimes, so this only
         // touches disk on the first turn (or when a skill directory changes).
-        let skill_registry = {
-            let _scope = profiler.scope("skills.load_registry");
-            self.skill_registry(working_dir, &session_config.skill_dirs)
-        };
-        let (git_status, readme, agents_md, file_tree) = {
-            let _scope = profiler.scope("prompt.collect_context");
-            crate::agent::collect_prompt_context(working_dir).await
-        };
+        let skill_registry = { self.skill_registry(working_dir, &session_config.skill_dirs) };
+        let (git_status, readme, agents_md, file_tree) =
+            { crate::agent::collect_prompt_context(working_dir).await };
         let memory_section = {
-            let _scope = profiler.scope("prompt.build_memory_section");
             let wd = working_dir.to_path_buf();
             let storage = Arc::clone(self.session_manager.storage());
             let memory_cfg = session_config.memory.clone();
@@ -504,7 +487,6 @@ impl SessionProcessor {
         // jcodeport spec M8 (T-070): surface active durable initiatives on every
         // turn so the agent stays aware of long-term goals across sessions.
         let initiatives_section = {
-            let _scope = profiler.scope("prompt.build_initiatives_section");
             let wd = working_dir.to_path_buf();
             let storage = Arc::clone(self.session_manager.storage());
             spawn_blocking_section(move || {
@@ -513,7 +495,6 @@ impl SessionProcessor {
             .await
         };
         let mut system_prompt = {
-            let _scope = profiler.scope("prompt.build_system_prompt");
             crate::agent::build_system_prompt_with_storage_and_memory_and_config(
                 agent,
                 working_dir,
@@ -811,10 +792,8 @@ impl SessionProcessor {
         _agent: &AgentInfo,
         model_ref: &crate::agent::ModelRef,
         _session_config: &codemason_config::Config,
-        profiler: &Arc<crate::session::profiler::AgentLoopProfiler>,
     ) -> Result<(Arc<Vec<ChatMessage>>, u64, usize, Option<usize>)> {
         let mut history = {
-            let _scope = profiler.scope("history.load");
             // P-1: route `get_messages` through `storage_op` so the SQLite
             // read runs on a dedicated blocking thread instead of stalling
             // the async runtime.
@@ -948,7 +927,6 @@ impl SessionProcessor {
         system_prompt: &Arc<str>,
         context_window: usize,
         llm_request_start: Instant,
-        profiler: &Arc<crate::session::profiler::AgentLoopProfiler>,
     ) -> Result<LlmStepResult> {
         let max_retries = self.stream_config.max_retries;
         let backoff_secs = self.stream_config.retry_backoff_secs;
@@ -963,8 +941,6 @@ impl SessionProcessor {
         let mut last_input_tokens: u64 = 0;
         let mut last_output_tokens: u64 = 0;
 
-        let _scope = profiler.scope("loop.llm.total");
-        let llm_recorder = crate::telemetry::LlmRecorder::from_subsystem(&self.telemetry);
         'retry: for attempt in 0..=max_retries {
             let mut saw_completed_tool_call = false;
             // True once the provider has opened ANY tool call this attempt.
@@ -1008,7 +984,6 @@ impl SessionProcessor {
                     ),
                 });
                 {
-                    let _scope = profiler.scope("loop.llm.backoff_sleep");
                     tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
                 }
             }
@@ -1059,7 +1034,6 @@ impl SessionProcessor {
                     self.get_cached_tool_definition_bytes(),
                 ),
             });
-            llm_recorder.record_request(&turn.model_ref.model_id, &turn.model_ref.provider_id);
             // H4: surface provider progress so long `create_stream` waits do not
             // feel like hangs. A background task publishes an AgentNotice every 30s
             // after the first 30s, until the first stream event arrives.
@@ -1082,7 +1056,6 @@ impl SessionProcessor {
             // budget here makes the retry path reachable for every provider.
             let initial_secs = self.stream_config.initial_response_timeout_secs;
             let mut stream = {
-                let _scope = profiler.scope("loop.llm.create_stream");
                 let chat_result = match tokio::time::timeout(
                     std::time::Duration::from_secs(initial_secs),
                     turn.client.chat(attempt_request),
@@ -1123,9 +1096,7 @@ impl SessionProcessor {
             let mut fatal_stream_error: Option<String> = None;
             let mut stream_buffer = StreamBuffer::new();
             {
-                let _scope = profiler.scope("loop.llm.stream");
                 loop {
-                    let wait_started = Instant::now();
                     // Per-chunk stall safety net. The H1 optimisation assumed
                     // every provider wraps `stream.next()` in its own timeout,
                     // but only Ollama does - all other providers (OpenAI,
@@ -1167,10 +1138,6 @@ impl SessionProcessor {
                     if first_stream_event_pending {
                         if next_event.is_some() {
                             first_event_arrived.store(true, Ordering::Relaxed);
-                            profiler.record_duration(
-                                "loop.llm.first_event_wait",
-                                wait_started.elapsed(),
-                            );
                         }
                         first_stream_event_pending = false;
                     }
@@ -1274,12 +1241,6 @@ impl SessionProcessor {
                                     anchor,
                                 );
                             }
-                            llm_recorder.record_usage(
-                                &turn.model_ref.model_id,
-                                &turn.model_ref.provider_id,
-                                input_tokens,
-                                output_tokens,
-                            );
                             self.event_bus.publish(Event::TokenUsage {
                                 session_id: session_id.to_string(),
                                 input_tokens,

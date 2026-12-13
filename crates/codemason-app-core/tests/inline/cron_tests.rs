@@ -910,7 +910,6 @@ fn create_test_processor() -> codemason_agent::session::processor::SessionProces
             std::collections::HashMap::new(),
         )),
         cached_config: parking_lot::Mutex::new(None),
-        telemetry: std::sync::Arc::new(codemason_telemetry::TelemetrySubsystem::disabled()),
         skill_body_cache: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
@@ -919,7 +918,6 @@ fn create_test_processor() -> codemason_agent::session::processor::SessionProces
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),

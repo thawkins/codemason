@@ -415,13 +415,11 @@ fn make_scripted_app() -> (App, Arc<Mutex<Vec<ChatRequest>>>) {
         read_timestamps: std::sync::Arc::new(std::sync::RwLock::new(
             std::collections::HashMap::new(),
         )),
-        telemetry: std::sync::Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -800,12 +798,6 @@ async fn test_slash_loop_one_shot_records_telemetry_once() -> Result<()> {
     };
     assert_eq!(status, "completed", "stop condition 1 (FR-010)");
     assert_eq!(iterations, 1, "the final iteration count is recorded");
-    assert!(
-        app.session_processor
-            .loop_telemetry_recorded
-            .load(Ordering::SeqCst),
-        "the telemetry record flipped the exactly-once flag"
-    );
     Ok(())
 }
 

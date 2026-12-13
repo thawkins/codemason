@@ -189,11 +189,6 @@ pub struct LoopTracker {
     /// Consecutive recoverable-failure counter (FR-012 of the spec's error
     /// model); reset on every successful observation.
     consecutive_failures: u32,
-    /// Per-iteration tool-call tally (FR-025): the total number of tool
-    /// calls started across the run. Incremented per iteration by the
-    /// session processor and published with the loop telemetry on
-    /// termination.
-    tool_calls: u64,
     /// Set when a stop condition fired; no stage may run afterwards.
     stopped: Option<StopCondition>,
     /// The budget limits this tracker enforces.
@@ -213,7 +208,6 @@ impl LoopTracker {
             steps: 0,
             tokens: 0,
             consecutive_failures: 0,
-            tool_calls: 0,
             stopped: None,
             max_steps,
             cost_limit,
@@ -228,11 +222,6 @@ impl LoopTracker {
     /// The accumulated token usage.
     pub fn tokens(&self) -> u64 {
         self.tokens
-    }
-
-    /// The total tool-call count across the run (FR-025).
-    pub fn tool_calls(&self) -> u64 {
-        self.tool_calls
     }
 
     /// The consecutive recoverable-failure counter.
@@ -301,13 +290,6 @@ impl LoopTracker {
         self.tokens = self
             .tokens
             .saturating_add(input_tokens.saturating_add(output_tokens));
-    }
-
-    /// Record the tool calls started during an iteration (FR-025): adds
-    /// `count` to the per-run tool-call tally. Does not affect the step
-    /// counter - call [`LoopTracker::begin_step`] for that.
-    pub fn record_tool_calls(&mut self, count: u64) {
-        self.tool_calls = self.tool_calls.saturating_add(count);
     }
 
     /// Record a successful observation: resets the consecutive-failure

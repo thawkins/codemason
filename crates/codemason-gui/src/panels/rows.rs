@@ -1,4 +1,4 @@
-//! Shared drawing for the line-based side panels (Profile, Tasks, Memory).
+//! Shared drawing for the line-based side panels (Tasks, Memory).
 //!
 //! Each of those panels shows what the TUI paints as a list of coloured
 //! monospace lines. A panel builds its lines as [`Line`]s and draws them
@@ -111,7 +111,7 @@ pub enum Follow {
     /// The App keeps no offset for this list.
     None,
     /// Lines from the bottom: a larger offset shows earlier lines (the TUI's
-    /// Profile and Tasks panels).
+    /// Tasks panel).
     FromBottom(u16),
     /// Lines from the top: a larger offset shows later lines (the TUI's
     /// Memory panel).

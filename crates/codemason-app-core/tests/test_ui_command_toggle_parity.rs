@@ -118,12 +118,11 @@ async fn assert_parity(typed: &str, click: UiCommand) {
 #[tokio::test]
 async fn test_ui_command_toggle_parity_matches_the_typed_commands() {
     let (_guard, _restore) = enter_isolated_project("all");
-    let cases: [(&str, fn(bool) -> UiCommand); 6] = [
+    let cases: [(&str, fn(bool) -> UiCommand); 5] = [
         ("gcf", UiCommand::Gcf),
         ("alog", UiCommand::ActivityLog),
         ("autopilot", UiCommand::Autopilot),
         ("editlog", UiCommand::EditLog),
-        ("telemetry", UiCommand::Telemetry),
         ("yolo", UiCommand::Yolo),
     ];
     for (command, variant) in cases {

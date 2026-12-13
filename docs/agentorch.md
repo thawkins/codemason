@@ -69,7 +69,6 @@ Key fields:
 | `system_prompt_cache` | `processor.rs:131` | per-turn prompt component cache |
 | `read_timestamps` | `processor.rs:136` | stale-file edit detection |
 | `cached_config` | `processor.rs:145` | mtime-keyed config cache (P-2) |
-| `telemetry` | `processor.rs:148` | metrics subsystem |
 | `skill_body_cache` | `processor.rs:155` | per-session skill body cache |
 
 Tool-definition caching is managed by:
@@ -237,10 +236,9 @@ When the LLM returned no tool calls:
   5. Permission gate via `check_permission_with_prompt`
      (`session/permissions.rs:189`); bash sub-commands split and checked
      individually — `processor.rs:1216`
-  6. Record telemetry — `processor.rs:1308`
-  7. Run **post-tool-use hooks** (`hooks/mod.rs:398`) — `processor.rs:1324`
-  8. Publish `ToolCallEnd` + `ToolResult` — `processor.rs:1404` / `1424`
-  9. Feed `ExtractionEngine` for memory candidates — `processor.rs:1433`
+  6. Run **post-tool-use hooks** (`hooks/mod.rs:398`) — `processor.rs:1324`
+  7. Publish `ToolCallEnd` + `ToolResult` — `processor.rs:1404` / `1424`
+  8. Feed `ExtractionEngine` for memory candidates — `processor.rs:1433`
 - **Parallel vs serial**: when `experimental.parallel_tool_calls` is set the
   futures are `join_all`ed — `processor.rs:1457` / `1463`.
 - Publish a single `ToolCallBatch` (PERF-015) — `processor.rs:1476`.
@@ -383,18 +381,7 @@ Key events the loop emits: `MessageStart`, `ToolsSent`, `RequestStarted`,
 - `check_permission_with_prompt` — `session/permissions.rs:189`
 - bash splitting / resource extraction helpers imported in `processor.rs:39-41`.
 
-### 7.3 Profiler (`session/profiler.rs`)
-
-- `AgentLoopProfiler` — `profiler.rs:58`
-- `scope` / `scope_with` / `scope_owned` — `profiler.rs:111` / `125` / `137`
-- `record_duration` — `profiler.rs:156`
-- `snapshot` — `profiler.rs:173`
-- `agent_loop_profiler()` — `profiler.rs:355`
-
-Scopes are sprinkled through the loop (e.g. `loop.step.total`,
-`loop.tool_phase.total`, `loop.llm.stream`) and power the `/profiler` panel.
-
-### 7.4 Prompt builders (`session/prompt_builders.rs`)
+### 7.3 Prompt builders (`session/prompt_builders.rs`)
 
 - `TOOL_CALLING_GUIDANCE` — `prompt_builders.rs:16`
 - `build_codeindex_guidance_section_active` — `prompt_builders.rs:26`
@@ -403,7 +390,7 @@ Scopes are sprinkled through the loop (e.g. `loop.step.total`,
 - `build_detailed_tool_reference_section` — sub-agent variant (used at
   `loop_steps.rs:426`)
 
-### 7.5 Session-state / system-prompt cache (`session/cache.rs`)
+### 7.4 Session-state / system-prompt cache (`session/cache.rs`)
 
 - `SystemPromptCache` — `cache.rs:103` (agent prompt `:172`, tool reference
   `:217`, codeindex guidance `:252`, team guidance `:297`, spec section
@@ -412,7 +399,7 @@ Scopes are sprinkled through the loop (e.g. `loop.step.total`,
   `:504`, serialised cache `:528`)
 - `invalidate_all_caches` / `current_cache_version` — `cache.rs:24` / `30`
 
-### 7.6 Hooks (`hooks/mod.rs`)
+### 7.5 Hooks (`hooks/mod.rs`)
 
 - `HookTrigger` — `hooks/mod.rs:48`
 - `parse_hook_configs` — `hooks/mod.rs:122`
@@ -420,7 +407,7 @@ Scopes are sprinkled through the loop (e.g. `loop.step.total`,
 - `run_post_tool_use_hooks` — `hooks/mod.rs:398`
 - `fire_hooks` — `hooks/mod.rs:562`
 
-### 7.7 Tool registry (`tool/mod.rs`)
+### 7.6 Tool registry (`tool/mod.rs`)
 
 - `Tool::execute` trait — `tool/mod.rs:324`
 - `ToolRegistry::get` — `tool/mod.rs:1229`

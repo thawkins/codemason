@@ -608,7 +608,6 @@ impl App {
             InputAction::LogScrollUp => self.scroll_side_panel_up(),
             InputAction::LogScrollDown => self.scroll_side_panel_down(),
             InputAction::ToggleLog => self.toggle_log_panel_from_key(),
-            InputAction::ToggleProfile => self.toggle_profile_panel_from_key(),
             InputAction::ToggleYolo => {
                 // The same path the status bar's YOLO toggle and `/yolo` use.
                 self.toggle_yolo();
@@ -1057,19 +1056,12 @@ impl App {
                 self.autofix_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_add(SCROLL_STEP_LINES);
-        } else if self.show_profile {
-            self.profile_scroll_offset =
-                self.profile_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_tasks_panel {
             self.tasks_scroll_offset = self.tasks_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_memory {
             // Memory panel shares the LogScrollUp / LogScrollDown
             // key bindings with the other side panels (FR-009).
             self.memory_scroll_offset = self.memory_scroll_offset.saturating_add(SCROLL_STEP_LINES);
-        } else if self.show_telemetry {
-            self.telemetry_scroll_offset = self
-                .telemetry_scroll_offset
-                .saturating_add(SCROLL_STEP_LINES);
         }
     }
 
@@ -1104,17 +1096,10 @@ impl App {
                 .min(last);
         } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
-        } else if self.show_profile {
-            self.profile_scroll_offset =
-                self.profile_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         } else if self.show_tasks_panel {
             self.tasks_scroll_offset = self.tasks_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         } else if self.show_memory {
             self.memory_scroll_offset = self.memory_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
-        } else if self.show_telemetry {
-            self.telemetry_scroll_offset = self
-                .telemetry_scroll_offset
-                .saturating_sub(SCROLL_STEP_LINES);
         }
     }
 
@@ -1125,10 +1110,8 @@ impl App {
         if self.show_log {
             // Entering log mode: dismiss the other side panels so
             // only one occupies the side column (FR-012).
-            self.show_profile = false;
             self.show_tasks_panel = false;
             self.show_memory = false;
-            self.show_telemetry = false;
             self.dismiss_pinned_panels();
             self.spool_log_window_history();
         } else {
@@ -1149,36 +1132,12 @@ impl App {
         }
     }
 
-    /// Toggle the profile side panel (`ToggleProfile`), clearing
-    /// Profile-pane selection state on hide.
-    fn toggle_profile_panel_from_key(&mut self) {
-        let enabled = !self.show_profile;
-        self.set_profile_panel_enabled(enabled);
-        if !enabled {
-            if self
-                .text_selection
-                .as_ref()
-                .is_some_and(|s| s.pane == SelectionPane::Profile)
-            {
-                self.text_selection = None;
-            }
-            if self
-                .context_menu
-                .as_ref()
-                .is_some_and(|m| m.pane == SelectionPane::Profile)
-            {
-                self.context_menu = None;
-            }
-        }
-    }
-
     /// Toggle the TASKS side panel (`ToggleTasksPanel`, Alt+I).
     fn toggle_tasks_panel_from_key(&mut self) {
         // Toggle the TASKS side panel visibility (Alt+I). Implements
         // FR-002 (toggle) and FR-003 (mutual exclusion of side
-        // panels - only one of log/profile/tasks is visible at a
-        // time, matching the `/log` and `/profile` slash commands
-        // in app/slash.rs). On hide, any active Tasks-pane text
+        // panels - only one of log/tasks is visible at a time,
+        // matching the `/log` slash command in app/slash.rs). On hide, any active Tasks-pane text
         // selection or context menu is cleared.
         self.show_tasks_panel = !self.show_tasks_panel;
         if self.show_tasks_panel {
@@ -1189,9 +1148,7 @@ impl App {
             // first shown.
             self.session.tasks_cache_dirty = true;
             self.show_log = false;
-            self.show_profile = false;
             self.show_memory = false;
-            self.show_telemetry = false;
             self.dismiss_pinned_panels();
         } else {
             // Leaving TODO mode: clear Todo-pane selection state.
@@ -1219,9 +1176,7 @@ impl App {
             // Entering Memory mode: dismiss the other side panels
             // so only one occupies the side column (FR-004).
             self.show_log = false;
-            self.show_profile = false;
             self.show_tasks_panel = false;
-            self.show_telemetry = false;
             self.dismiss_pinned_panels();
             // Reset cursor to the first memory whenever the panel is opened.
             self.memory_cursor = 0;

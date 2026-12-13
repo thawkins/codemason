@@ -22,7 +22,6 @@ codemason-research = { path = "../codemason-research" }
 codemason-server = { path = "../codemason-server" }
 codemason-specs = { path = "../codemason-specs" }
 codemason-storage = { path = "../codemason-storage" }
-codemason-telemetry = { path = "../codemason-telemetry" }
 codemason-tools-core = { path = "../codemason-tools-core" }
 codemason-tools-extended = { path = "../codemason-tools-extended" }
 codemason-tools-vcs = { path = "../codemason-tools-vcs" }

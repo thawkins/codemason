@@ -88,7 +88,7 @@ fn test_status_bar_shows_autopilot_off_only_in_details() {
 fn test_status_bar_is_one_row_with_service_tags_in_details() {
     let mut rig = rig(|_, _| {});
     // None of the service chips or identity fields is in the bar itself.
-    for hidden in ["GCF", "CDX", "LOG", "EDIT", "TELE"] {
+    for hidden in ["GCF", "CDX", "LOG", "EDIT"] {
         assert!(rig.harness.query_by_label(hidden).is_none(), "{hidden}");
     }
     assert!(
@@ -445,7 +445,7 @@ fn test_status_bar_details_chips_ask_for_their_toggle_and_stay_open() {
     harness.run();
     assert_eq!(harness.state().1, Some(UiCommand::CodeIndex(true)));
     // The popup stays open, so another service can be flipped at once.
-    harness.get_by_label("TELE");
+    harness.get_by_label("EDIT");
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn test_status_bar_chip_keeps_the_draft_and_the_details_popup_open() {
         2,
         "the bar's AUTO chip and the still-open popup's"
     );
-    rig.harness.get_by_label("TELE");
+    rig.harness.get_by_label("EDIT");
 }
 
 /// A config write target in `target/temp`, so a YOLO toggle in a test never

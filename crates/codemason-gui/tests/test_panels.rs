@@ -24,7 +24,6 @@ use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::AUTOFIX_LABEL;
 use codemason_gui::panels::context::CONTEXT_LABEL;
 use codemason_gui::panels::log::LOG_LABEL;
-use codemason_gui::panels::profile::PROFILE_LABEL;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::sessions::{SESSIONS_LABEL, tab_title};
 use codemason_gui::panels::status_bar::STATUS_BAR_LABEL;
@@ -650,33 +649,6 @@ fn test_status_bar_shows_model_and_cost() {
 }
 
 #[test]
-fn test_dock_placeholder_panes_are_labelled() {
-    let mut rig = rig(|_, _| {});
-    rig.harness.run();
-    focus_prompt(&mut rig.harness);
-    // The profile pane is a fixed tab of the left column, behind the sidebar.
-    assert!(rig.harness.state().layout().contains(&PaneId::Profile));
-    assert_eq!(
-        rig.harness.state().layout().panel_state(&PaneId::Profile),
-        PanelState::Open
-    );
-
-    // Alt+P turns the profile panel on; its tab comes to the front and shows
-    // its labelled panel (Task 3.4b replaced the placeholder with the
-    // profiler table).
-    alt(&mut rig.harness, egui::Key::P, "p");
-    rig.harness.run();
-
-    assert!(rig.harness.state().app().show_profile);
-    assert_eq!(
-        rig.harness.state().layout().panel_state(&PaneId::Profile),
-        PanelState::Front
-    );
-    rig.harness
-        .get_by_role_and_label(Role::Table, PROFILE_LABEL);
-}
-
-#[test]
 fn test_dock_fixed_tabs_take_no_close_menu() {
     let mut rig = rig(|_, app| app.show_log = true);
     rig.harness.run();
@@ -733,18 +705,18 @@ fn test_dock_closing_the_sessions_tab_hides_the_sidebar() {
 }
 
 #[test]
-fn test_sessions_panel_alt_s_fronts_the_sidebar_over_profile() {
+fn test_sessions_panel_alt_s_fronts_the_sidebar_over_tasks() {
     let mut ids = None;
     let mut rig = rig(|rt, app| ids = Some(two_sessions(rt, app)));
     let _ = ids.expect("sessions");
     rig.harness.run();
     focus_prompt(&mut rig.harness);
 
-    // Alt+P puts Profile in front of Sessions (same tab group).
-    alt(&mut rig.harness, egui::Key::P, "p");
+    // Alt+I puts Tasks in front of Sessions (same tab group).
+    alt(&mut rig.harness, egui::Key::I, "i");
     rig.harness.run();
     assert_eq!(
-        rig.harness.state().layout().panel_state(&PaneId::Profile),
+        rig.harness.state().layout().panel_state(&PaneId::Tasks),
         PanelState::Front
     );
     assert!(!sessions_shown(&rig.harness));
@@ -849,7 +821,7 @@ fn test_dock_fresh_start_shows_panes_at_their_default_places() {
     assert_eq!(
         log.placement,
         Placement::Tab {
-            before: Some(PaneId::Profile)
+            before: Some(PaneId::Tasks)
         },
         "{log:?}"
     );
@@ -938,11 +910,6 @@ fn toggle_on_beside_focused_sidebar(key: egui::Key, letter: &str, pane: PaneId) 
         "the sidebar gave up the keyboard"
     );
     assert!(!sessions_shown(&rig.harness));
-}
-
-#[test]
-fn test_dock_alt_p_beside_focused_sidebar_fronts_profile() {
-    toggle_on_beside_focused_sidebar(egui::Key::P, "p", PaneId::Profile);
 }
 
 #[test]

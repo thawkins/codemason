@@ -8,7 +8,7 @@
 //! ([`crate::panels::research_widget`]), the input queue ([`queue_ui`])
 //! above the prompt editor ([`prompt_ui`]), which edits the App's own input
 //! buffer, the sessions sidebar ([`SessionsView`]), the log panel
-//! ([`log_ui`]), the profiler table ([`profile_ui`]), the task list
+//! ([`log_ui`]), the task list
 //! ([`tasks_ui`]), the memories ([`memory_ui`]), the context-window
 //! breakdown ([`context_ui`]) and the Agents and Teams window tables
 //! ([`agents_ui`], [`teams_ui`]). The queue pane, whose list
@@ -29,7 +29,7 @@
 //! brought to the front of its tab group, and the sessions sidebar is kept
 //! in front for as long as it has the keyboard, so keys never go to a
 //! covered pane. A pane toggled on in the focused sidebar's tab group
-//! (`Alt+P`, `Alt+M`) takes the front instead, and the sidebar gives up the
+//! (`Alt+I`, `Alt+M`) takes the front instead, and the sidebar gives up the
 //! keyboard (`sessions_sidebar_state::unfocus`, as a press outside it).
 //! The other actions the dock returns (moves, resizes, tab switches,
 //! floats) are applied to the layout. With a layout file
@@ -72,7 +72,6 @@ use crate::panels::context::context_ui;
 use crate::panels::log::log_ui;
 use crate::panels::memory::memory_ui;
 use crate::panels::messages::MessagesView;
-use crate::panels::profile::profile_ui;
 use crate::panels::prompt::{PromptInput, prompt_ui};
 use crate::panels::queue::queue_ui;
 use crate::panels::sessions::SessionsView;
@@ -763,7 +762,7 @@ impl Shell {
                         self.opened.insert(pane, now);
                     }
                 }
-                // A pane toggled on in the focused sidebar's tab group (Alt+P,
+                // A pane toggled on in the focused sidebar's tab group (Alt+I,
                 // Alt+M) is now in front of it. The TUI shows both side by
                 // side; here the new pane stays in front and the sidebar gives
                 // up the keyboard, as a press outside it does, so keys never
@@ -794,8 +793,8 @@ impl Shell {
 
     /// Keep the left column's front tab in step with the App's panel flags.
     ///
-    /// A flag app-core changed (`Alt+C`, `Alt+L`, `Alt+P`, `Alt+I`, `Alt+M`,
-    /// `/log`, `/profile`, ...) brings its tab to the front, so the panel it
+    /// A flag app-core changed (`Alt+C`, `Alt+L`, `Alt+I`, `Alt+M`,
+    /// `/log`, ...) brings its tab to the front, so the panel it
     /// turned on is the one the column shows; turning a panel off hands the
     /// front back to the sessions sidebar. The other direction - a tab the
     /// user picked - is handled where the click is applied
@@ -829,8 +828,8 @@ impl Shell {
 
     /// Bring a pane app-core has just started sending the keyboard to to
     /// the front of its tab group, and keep the sessions sidebar in front
-    /// while it has the keyboard (it shares a group with Profile and
-    /// Memory; the TUI never covers it).
+    /// while it has the keyboard (it shares a group with Memory; the TUI
+    /// never covers it).
     fn front_key_panes(&mut self, ctx: &egui::Context) {
         let takes: BTreeSet<PaneId> = PaneId::ALL
             .into_iter()
@@ -1130,7 +1129,7 @@ impl Shell {
         } = self;
         let sessions_tab = crate::panels::sessions::tab_title(app);
         // Each left tab carries what it holds (`Context (42%)`,
-        // `Auto-fix (2)`, `Tasks (4)`, `Memory (12)`); Log and Profile are
+        // `Auto-fix (2)`, `Tasks (4)`, `Memory (12)`); Log is
         // named only. Every title is built here, once per frame, because the
         // dock asks for a label through an `Fn` closure.
         let context_tab = crate::panels::context::tab_title(app);
@@ -1194,7 +1193,6 @@ impl Shell {
                         sessions_rect = Some(ui.max_rect());
                     }
                     PaneId::Log => log_ui(ui, app, palette),
-                    PaneId::Profile => profile_ui(ui, app, palette),
                     PaneId::Tasks => tasks_ui(ui, app, palette),
                     PaneId::Memory => memory_ui(ui, app, palette),
                     PaneId::Context => context_ui(ui, app, palette),

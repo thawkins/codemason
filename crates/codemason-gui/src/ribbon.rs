@@ -7,7 +7,7 @@
 //! ribbon only collects them in one place; [`crate::shell`] runs the
 //! [`RibbonAction`] a click returns, the same way it runs the native menu's.
 //!
-//! The left column's panels (Sessions, Context, Auto-fix, Log, Profile, Tasks,
+//! The left column's panels (Sessions, Context, Auto-fix, Log, Tasks,
 //! Memory) are their own dock tabs, so the ribbon carries no panel toggles: the
 //! tabs and their chords are the one place a panel is opened.
 //!

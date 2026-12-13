@@ -42,7 +42,6 @@ use crate::session::loop_state::LoopSpec;
 use crate::session::permissions::{
     extract_command_name, extract_resource_from_input, split_bash_command,
 };
-use crate::telemetry::{LlmRecorder, SessionRecorder};
 use crate::tool::alias_table::AliasTable;
 use crate::tool::{ToolContext, ToolRegistry};
 
@@ -733,9 +732,6 @@ pub struct SessionProcessor {
     /// (`CODEMASON_CONFIG` / `CODEMASON_CONFIG_CONTENT`) is present, which
     /// disables the cache because env vars have no mtime to track).
     pub cached_config: parking_lot::Mutex<Option<CachedConfig>>,
-    /// Telemetry subsystem for recording LLM, tool, session, and permission
-    /// metrics. Wired into the binary unconditionally.
-    pub telemetry: Arc<crate::telemetry::TelemetrySubsystem>,
     /// Per-session cache of invoked skill bodies (FR-008).
     ///
     /// Maps skill name -> processed body text. Populated on demand when a skill
@@ -799,12 +795,6 @@ pub struct SessionProcessor {
     /// the `loop` config default) so consumers see effective limits.
     pub active_loop_specs:
         tokio::sync::RwLock<HashMap<String, Arc<crate::session::loop_state::LoopSpec>>>,
-    /// FR-025: set to `true` when the loop telemetry record
-    /// ([`SessionRecorder::record_agent_loop`] plus the per-run tool-call
-    /// total) has been published for the current loop run, so it is recorded
-    /// exactly once per run. Cleared by [`SessionProcessor::start_loop`]
-    /// when a new run starts.
-    pub loop_telemetry_recorded: std::sync::atomic::AtomicBool,
     /// FR-016 (T-011): the human-interrupt flag for each active goal-driven
     /// loop run, keyed by session id. Raised by
     /// [`SessionProcessor::request_loop_interrupt`] (the TUI `Esc` path) and
@@ -1076,10 +1066,6 @@ impl SessionProcessor {
         if spec.checkpoint_timeout_secs.is_none() {
             spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
         }
-        // T-017 (FR-025): a fresh run must publish its own telemetry record,
-        // so clear the exactly-once flag here.
-        self.loop_telemetry_recorded
-            .store(false, std::sync::atomic::Ordering::Release);
         let tracker = crate::session::loop_state::LoopTracker::new(&spec);
         {
             let mut loops = self.active_loops.write().await;
@@ -1351,10 +1337,6 @@ impl SessionProcessor {
     ///
     /// Returns the effective stop condition, or `None` when no loop is
     /// active for the session.
-    ///
-    /// Note: this external path carries no run-start instant, so the
-    /// FR-025 telemetry record is not published here; in-run termination
-    /// paths (inside [`SessionProcessor::process_user_message`]) record it.
     pub async fn terminate_loop(
         &self,
         session_id: &str,
@@ -1362,24 +1344,14 @@ impl SessionProcessor {
         verification: Option<String>,
         reason: Option<String>,
     ) -> Option<crate::session::loop_state::StopCondition> {
-        self.terminate_loop_inner(
-            session_id,
-            condition,
-            None,
-            None,
-            verification,
-            reason,
-            None,
-        )
-        .await
+        self.terminate_loop_inner(session_id, condition, None, verification, reason, None)
+            .await
     }
 
     /// Shared termination path: take the tracker out of the active map,
     /// optionally tally the final exchange's tokens, apply the stop
     /// condition (first stop wins, FR-017), publish
-    /// [`Event::LoopTerminated`] exactly once, and - T-017 (FR-025) -
-    /// record the loop telemetry (`iterations` + `duration_ms`) exactly
-    /// once per run when `run_start` is supplied.
+    /// [`Event::LoopTerminated`] exactly once.
     ///
     /// T-012 (FR-019): when the run captured a pre-loop workspace snapshot,
     /// a [`Event::LoopChangeSummary`] is published after the termination
@@ -1390,7 +1362,6 @@ impl SessionProcessor {
         &self,
         session_id: &str,
         condition: crate::session::loop_state::StopCondition,
-        run_start: Option<Instant>,
         final_tokens: Option<(u64, u64)>,
         verification: Option<String>,
         reason: Option<String>,
@@ -1416,32 +1387,6 @@ impl SessionProcessor {
             verification,
             reason,
         });
-        // T-017 (FR-025): record the loop telemetry exactly once per run -
-        // the iteration count and total duration via the existing agent-loop
-        // instruments, plus the per-iteration tool-call tally published as
-        // the per-session tool-call total.
-        if run_start.is_some()
-            && !self
-                .loop_telemetry_recorded
-                .swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            let elapsed_ms = run_start.map_or(0, |start| {
-                u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
-            });
-            let duration_ms = elapsed_ms as f64;
-            let recorder = SessionRecorder::from_subsystem(&self.telemetry);
-            recorder.record_agent_loop(duration_ms, u64::from(iterations));
-            recorder.record_tool_calls_per_session(tracker.tool_calls());
-            tracing::info!(
-                session_id = %session_id,
-                status,
-                iterations,
-                duration_ms,
-                tool_calls = tracker.tool_calls(),
-                tokens,
-                "loop telemetry recorded (FR-025)"
-            );
-        }
         tracing::info!(
             session_id = %session_id,
             status,
@@ -1468,7 +1413,6 @@ impl SessionProcessor {
         condition: crate::session::loop_state::StopCondition,
         reason: String,
         log_line: String,
-        run_start: Option<Instant>,
         working_dir: Option<&std::path::Path>,
     ) {
         let active = self.active_loops.read().await.contains_key(session_id);
@@ -1476,16 +1420,8 @@ impl SessionProcessor {
             return;
         }
         tracing::info!(session_id = %session_id, "{log_line}");
-        self.terminate_loop_inner(
-            session_id,
-            condition,
-            run_start,
-            None,
-            None,
-            Some(reason),
-            working_dir,
-        )
-        .await;
+        self.terminate_loop_inner(session_id, condition, None, None, Some(reason), working_dir)
+            .await;
     }
 
     /// Persist the provider-reported input-token figure together with the local
@@ -1552,7 +1488,6 @@ impl SessionProcessor {
         &self,
         session_id: &str,
         err: &anyhow::Error,
-        run_start: Option<Instant>,
         working_dir: Option<&std::path::Path>,
     ) {
         // The single log site is `terminate_loop_with`: it emits the reason as
@@ -1564,7 +1499,6 @@ impl SessionProcessor {
             crate::session::loop_state::StopCondition::UnrecoverableError,
             reason,
             "loop terminated by unrecoverable error (FR-011); no retry".to_string(),
-            run_start,
             working_dir,
         )
         .await;
@@ -1582,7 +1516,6 @@ impl SessionProcessor {
     async fn terminate_loop_on_interrupt(
         &self,
         session_id: &str,
-        run_start: Option<Instant>,
         working_dir: Option<&std::path::Path>,
     ) {
         self.terminate_loop_with(
@@ -1590,7 +1523,6 @@ impl SessionProcessor {
             crate::session::loop_state::StopCondition::HumanIntervention,
             "interrupted by user (Esc)".to_string(),
             "loop interrupted by user (FR-016); stopping at the safe point".to_string(),
-            run_start,
             working_dir,
         )
         .await;
@@ -2517,18 +2449,12 @@ impl SessionProcessor {
         agent: &AgentInfo,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Message> {
-        let profiler = crate::session::profiler::agent_loop_profiler();
-        let session_recorder = SessionRecorder::from_subsystem(&self.telemetry);
-        session_recorder.record_session_start();
-
         let session_id_arc: std::sync::Arc<str> = std::sync::Arc::from(session_id);
         #[allow(clippy::needless_borrow)]
         let session_id: &str = &session_id_arc;
 
         // 1. Store user message, then start the turn's activity-log run.
-        let run_id = self
-            .store_turn_user_message(session_id, &user_msg, &profiler)
-            .await?;
+        let run_id = self.store_turn_user_message(session_id, &user_msg).await?;
         let turn_user_msg_id = user_msg.id.clone();
 
         // ACP agents (spec `openhands` FR-022): when the active agent is bound to
@@ -2557,13 +2483,10 @@ impl SessionProcessor {
         // model/provider, unusable key, client construction failure) is an
         // unrecoverable provider-stage error - terminate an active loop with
         // status `error` and surface the reason; no retry of the stage.
-        let turn = match self
-            .prepare_client(session_id, &user_msg.id, agent, &profiler)
-            .await
-        {
+        let turn = match self.prepare_client(session_id, &user_msg.id, agent).await {
             Ok(turn) => turn,
             Err(e) => {
-                self.terminate_loop_on_fatal_error(session_id, &e, None, None)
+                self.terminate_loop_on_fatal_error(session_id, &e, None)
                     .await;
                 return Err(e);
             }
@@ -2587,7 +2510,6 @@ impl SessionProcessor {
                 session_id_arc: &session_id_arc,
                 agent,
                 turn: &turn,
-                profiler: &profiler,
                 cancel_flag: &cancel_flag,
                 run_id,
                 turn_user_msg_id,
@@ -2607,7 +2529,7 @@ impl SessionProcessor {
         }
 
         // 7. Finalize
-        self.finish_turn(env, state, &session_recorder).await
+        self.finish_turn(env, state).await
     }
 
     /// Persist the turn's user message, announce it on the bus, and record it
@@ -2617,7 +2539,6 @@ impl SessionProcessor {
     ///
     /// * `session_id` - the session the turn belongs to.
     /// * `user_msg` - the user message that opens the turn.
-    /// * `profiler` - the agent-loop profiler for the storage scope.
     ///
     /// # Returns
     ///
@@ -2628,10 +2549,8 @@ impl SessionProcessor {
         &self,
         session_id: &str,
         user_msg: &Message,
-        profiler: &Arc<crate::session::profiler::AgentLoopProfiler>,
     ) -> Result<codemason_types::id::RunId> {
         {
-            let _scope = profiler.scope("storage.user_message.create");
             let msg = user_msg.clone();
             self.storage_op(move |s| s.create_message(&msg)).await?;
         }
@@ -2663,7 +2582,7 @@ impl SessionProcessor {
     /// # Arguments
     ///
     /// * `scope` - the turn's borrowed inputs (session, agent, client,
-    ///   profiler, cancel flag, run id, cost-summary publisher).
+    ///   cancel flag, run id, cost-summary publisher).
     ///
     /// # Returns
     ///
@@ -2680,7 +2599,6 @@ impl SessionProcessor {
             session_id_arc,
             agent,
             turn,
-            profiler,
             cancel_flag,
             run_id,
             turn_user_msg_id,
@@ -2696,7 +2614,6 @@ impl SessionProcessor {
                 &turn.working_dir,
                 turn.team_context.as_ref(),
                 &turn.alias_table,
-                profiler,
             )
             .await?;
 
@@ -2706,14 +2623,8 @@ impl SessionProcessor {
         // PERF-032: the returned history is already an `Arc`, shared with the
         // session-state cache by refcount (no per-turn transcript clone).
         let (chat_messages, last_reported_input_tokens, context_window, reported_anchor_estimate) =
-            self.build_turn_chat_messages(
-                session_id,
-                agent,
-                &turn.model_ref,
-                &turn.session_config,
-                profiler,
-            )
-            .await?;
+            self.build_turn_chat_messages(session_id, agent, &turn.model_ref, &turn.session_config)
+                .await?;
 
         // 5. Agent loop setup
         let max_steps = agent.max_steps.unwrap_or(1024) as usize;
@@ -2749,7 +2660,6 @@ impl SessionProcessor {
             .remove(session_id);
 
         let assistant_msg_id = {
-            let _scope = profiler.scope("storage.assistant_placeholder.create");
             let placeholder = Message::new(session_id, Role::Assistant, vec![]);
             let id = placeholder.id.clone();
             self.storage_op(move |s| s.create_message(&placeholder))
@@ -2782,7 +2692,6 @@ impl SessionProcessor {
             session_id_arc,
             agent,
             turn,
-            profiler,
             cancel_flag,
             loop_interrupt_flag,
             run_id,
@@ -2858,7 +2767,6 @@ impl SessionProcessor {
         state: &mut TurnState,
     ) -> std::ops::ControlFlow<StepExit> {
         self.run_step_gates(env, state).await?;
-        let _step_scope = env.profiler.scope("loop.step.total");
         let step = self.advance_step(env, state).await?;
         self.publish_tools_sent(env, step);
 
@@ -2956,7 +2864,7 @@ impl SessionProcessor {
             .await;
         if let Some(tracker) = state.loop_tracker.as_mut() {
             if self
-                .begin_loop_step(session_id, env.turn, env.total_start, tracker)
+                .begin_loop_step(session_id, env.turn, tracker)
                 .await
                 .is_break()
             {
@@ -2986,12 +2894,8 @@ impl SessionProcessor {
         state: &mut TurnState,
     ) -> std::ops::ControlFlow<StepExit> {
         if state.loop_tracker.is_some() && env.interrupt_requested() {
-            self.terminate_loop_on_interrupt(
-                env.session_id,
-                Some(env.total_start),
-                Some(&env.turn.working_dir),
-            )
-            .await;
+            self.terminate_loop_on_interrupt(env.session_id, Some(&env.turn.working_dir))
+                .await;
             state.loop_interrupted = true;
             return std::ops::ControlFlow::Break(StepExit::Break);
         }
@@ -3020,7 +2924,6 @@ impl SessionProcessor {
         let session_id = env.session_id;
         let max_steps = env.max_steps;
         let step = {
-            let _scope = env.profiler.scope("loop.step.setup");
             // P-13: compute the new step once, set it, and reuse the
             // value. The previous form called `current_step` twice
             // (once to read, once to re-read after `set_step`); the
@@ -3090,7 +2993,6 @@ impl SessionProcessor {
         // is populated we hand the `Arc<[String]>` straight to the event
         // (P-4/D-1), so the publish is a single refcount bump.
         if step == 1 && !env.tool_definitions.is_empty() {
-            let _scope = env.profiler.scope("loop.step.publish_tools");
             let tool_names: Vec<String> = match &env.cached_tool_names {
                 Some(names) => names.iter().cloned().collect(),
                 None => env
@@ -3256,20 +3158,14 @@ impl SessionProcessor {
                 &env.system_prompt,
                 env.context_window,
                 llm_request_start,
-                env.profiler,
             )
             .await;
         state.token_tracker = std::mem::take(&mut loop_state.token_tracker);
         let llm_result = match step {
             Ok(result) => result,
             Err(e) => {
-                self.terminate_loop_on_fatal_error(
-                    session_id,
-                    &e,
-                    Some(env.total_start),
-                    Some(&turn.working_dir),
-                )
-                .await;
+                self.terminate_loop_on_fatal_error(session_id, &e, Some(&turn.working_dir))
+                    .await;
                 return std::ops::ControlFlow::Break(StepExit::Return(Err(e)));
             }
         };
@@ -3353,7 +3249,6 @@ impl SessionProcessor {
         let turn = env.turn;
         // Collect parts from this turn
         {
-            let _scope = env.profiler.scope("loop.response.process");
             if !llm_result.reasoning_buffer.is_empty() {
                 // FR-011: the provider's signature is recorded beside the
                 // reasoning text, so a profile that declares
@@ -3368,12 +3263,6 @@ impl SessionProcessor {
                     codemason_types::truncate_bytes(&llm_result.text_buffer, 200);
                 let model_elapsed_ms = llm_request_start.elapsed().as_millis() as u64;
                 state.cumulative_model_wait_ms += model_elapsed_ms;
-                let llm_recorder = LlmRecorder::from_subsystem(&self.telemetry);
-                llm_recorder.record_duration(
-                    &turn.model_ref.model_id,
-                    &turn.model_ref.provider_id,
-                    model_elapsed_ms as f64,
-                );
                 self.event_bus.publish(Event::ModelResponse {
                     session_id: session_id.to_string(),
                     text: response_preview,
@@ -3589,7 +3478,6 @@ impl SessionProcessor {
             .run_verification_gate(
                 session_id,
                 turn,
-                env.total_start,
                 (llm_result.last_input_tokens, llm_result.last_output_tokens),
                 state.loop_tracker.as_ref(),
             )
@@ -3620,7 +3508,6 @@ impl SessionProcessor {
         self.terminate_loop_inner(
             session_id,
             crate::session::loop_state::StopCondition::GoalAchieved,
-            Some(env.total_start),
             Some((llm_result.last_input_tokens, llm_result.last_output_tokens)),
             None,
             None,
@@ -3674,10 +3561,8 @@ impl SessionProcessor {
         let session_id = env.session_id;
         // Background task injection (sub-agents)
         {
-            let _scope = env.profiler.scope("loop.background.total");
             self.inject_background_task_results(
                 session_id,
-                env.profiler,
                 &mut state.chat_messages,
                 &mut state.bg_parts,
             )
@@ -3686,7 +3571,6 @@ impl SessionProcessor {
 
         // Background shell task injection (M3 / T-023)
         {
-            let _scope = env.profiler.scope("loop.background.bg_shell");
             self.inject_background_shell_results(
                 session_id,
                 &mut state.chat_messages,
@@ -3696,7 +3580,6 @@ impl SessionProcessor {
         }
         // Interim save
         {
-            let _scope = env.profiler.scope("storage.assistant_interim.update");
             self.save_interim_assistant(
                 session_id,
                 &state.assistant_parts,
@@ -3709,25 +3592,19 @@ impl SessionProcessor {
 
     /// Finish the turn after the agent loop ended: persist a partial turn on a
     /// human interrupt, fail the run on a watchdog abort, or save the final
-    /// assistant message, record the run telemetry, publish the cost summary
+    /// assistant message, publish the cost summary
     /// and end the turn.
     ///
     /// # Arguments
     ///
     /// * `env` - the turn's read-only context (consumed).
     /// * `state` - the turn's loop state (consumed).
-    /// * `session_recorder` - the session telemetry recorder.
     ///
     /// # Returns
     ///
     /// The saved assistant message (an empty one for an interrupted turn), or
     /// the watchdog error / storage error that failed the turn.
-    async fn finish_turn(
-        &self,
-        env: TurnEnv<'_>,
-        state: TurnState,
-        session_recorder: &SessionRecorder,
-    ) -> Result<Message> {
+    async fn finish_turn(&self, env: TurnEnv<'_>, state: TurnState) -> Result<Message> {
         let session_id = env.session_id;
         let total_start = env.total_start;
         let run_id = &env.run_id;
@@ -3767,7 +3644,6 @@ impl SessionProcessor {
             self.terminate_loop_on_fatal_error(
                 session_id,
                 &watchdog_err,
-                Some(total_start),
                 Some(&env.turn.working_dir),
             )
             .await;
@@ -3803,9 +3679,6 @@ impl SessionProcessor {
             "Agent loop finished - timing breakdown: total={}ms, model_wait={}ms, other={}ms",
             total_elapsed_ms, cumulative_model_wait_ms, other_ms
         );
-        let iterations = self.event_bus.current_step(session_id);
-        session_recorder.record_session_end();
-        session_recorder.record_agent_loop(total_elapsed_ms as f64, iterations);
         // Yield once before publishing the cost summary: the accumulator task
         // is driven by `Event::TokenUsage` events on the bus, so on a fully
         // mocked (fast) provider the loop can reach this point having been the
@@ -3850,7 +3723,6 @@ impl SessionProcessor {
         &self,
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
-        total_start: Instant,
         tracker: &mut crate::session::loop_state::LoopTracker,
     ) -> std::ops::ControlFlow<()> {
         if !tracker.begin_step() {
@@ -3878,7 +3750,6 @@ impl SessionProcessor {
             self.terminate_loop_inner(
                 session_id,
                 breach,
-                Some(total_start),
                 None,
                 None,
                 Some(reason),
@@ -3956,7 +3827,6 @@ impl SessionProcessor {
                 }],
                 &prices,
             );
-            codemason_telemetry::counters::set_cost_session_last(summary.total_cost_usd);
             // Persist the summary so it can be attached to an explicit
             // `--include-cost` session export (FR-018). Stored separately
             // from the transcript so the default export never leaks cost.
@@ -4322,7 +4192,6 @@ impl SessionProcessor {
         &self,
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
-        total_start: Instant,
         tokens: (u64, u64),
         loop_tracker: Option<&crate::session::loop_state::LoopTracker>,
     ) -> Option<std::ops::ControlFlow<(), String>> {
@@ -4354,7 +4223,6 @@ impl SessionProcessor {
                     self.terminate_loop_inner(
                         session_id,
                         crate::session::loop_state::StopCondition::GoalAchieved,
-                        Some(total_start),
                         Some(tokens),
                         Some(label),
                         None,
@@ -4383,7 +4251,6 @@ impl SessionProcessor {
                     self.terminate_loop_inner(
                         session_id,
                         crate::session::loop_state::StopCondition::BudgetExhausted,
-                        Some(total_start),
                         None,
                         Some(verification_summary),
                         Some(reason),
@@ -4448,7 +4315,6 @@ impl SessionProcessor {
         &self,
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
-        total_start: Instant,
         tracker: &mut crate::session::loop_state::LoopTracker,
         batch_entries: &[codemason_types::event::ToolCallBatchEntry],
         tool_panic: Option<String>,
@@ -4474,7 +4340,6 @@ impl SessionProcessor {
             self.terminate_loop_inner(
                 session_id,
                 crate::session::loop_state::StopCondition::UnrecoverableError,
-                Some(total_start),
                 None,
                 None,
                 Some(reason),
@@ -4500,7 +4365,6 @@ impl SessionProcessor {
             self.terminate_loop_inner(
                 session_id,
                 crate::session::loop_state::StopCondition::UnrecoverableError,
-                Some(total_start),
                 None,
                 None,
                 Some(reason),
@@ -4574,7 +4438,6 @@ impl SessionProcessor {
     async fn inject_background_task_results(
         &self,
         session_id: &str,
-        profiler: &std::sync::Arc<crate::session::profiler::AgentLoopProfiler>,
         chat_messages: &mut std::sync::Arc<Vec<ChatMessage>>,
         bg_parts: &mut Vec<ContentPart>,
     ) {
@@ -4585,7 +4448,6 @@ impl SessionProcessor {
             if tm.has_pending_background() {
                 let completed = tm.drain_completed(session_id).await;
                 if !completed.is_empty() {
-                    let _scope = profiler.scope("loop.background.inject_completed");
                     // P-17: reuse the hoisted `bg_parts` buffer.
                     bg_parts.clear();
                     for task in &completed {
@@ -5121,8 +4983,6 @@ struct TurnScope<'a> {
     agent: &'a AgentInfo,
     /// The turn's prepared client, config, working dir and team context.
     turn: &'a crate::session::loop_steps::TurnClient,
-    /// The agent-loop profiler.
-    profiler: &'a Arc<crate::session::profiler::AgentLoopProfiler>,
     /// The user's cancel flag for this turn.
     cancel_flag: &'a AtomicBool,
     /// The activity-log run id linking every event of this turn.
@@ -5144,8 +5004,6 @@ struct TurnEnv<'a> {
     agent: &'a AgentInfo,
     /// The turn's prepared client, config, working dir and team context.
     turn: &'a crate::session::loop_steps::TurnClient,
-    /// The agent-loop profiler.
-    profiler: &'a Arc<crate::session::profiler::AgentLoopProfiler>,
     /// The user's cancel flag for this turn.
     cancel_flag: &'a AtomicBool,
     /// T-011 (FR-016): the session loop's human-interrupt flag, when a loop
@@ -5351,8 +5209,6 @@ mod tool_phase {
             let session_id = env.session_id;
             let agent = env.agent;
             let turn = env.turn;
-            let profiler = env.profiler;
-            let _scope = profiler.scope("loop.tool_phase.total");
             // P-17: clear the reused per-step buffers (cheap - the
             // allocations from the previous step are retained).
             state.assistant_content_parts.clear();
@@ -5542,7 +5398,6 @@ mod tool_phase {
                 canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
                 tool_registry: turn.tool_registry.clone(),
             };
-            let result_profiler = profiler.clone();
             // P-15: collect one `ToolCallBatchEntry` per tool call so a
             // single `Event::ToolCallBatch` can be published at the end of
             // the step, giving consumers an atomic view of all tool calls.
@@ -5582,7 +5437,6 @@ mod tool_phase {
                     ..
                 } = &mut *state;
                 let mut handle_tool_execution_result = |result: ToolExecutionResult| {
-                    let _scope = result_profiler.scope("loop.tool_phase.handle_result");
                     match result {
                         Ok((
                             tc,
@@ -5712,7 +5566,6 @@ mod tool_phase {
                 };
 
                 for (dispatch_order, tc) in llm_result.tool_calls.iter().enumerate() {
-                    let _scope = profiler.scope("loop.tool_phase.prepare_call");
                     // C4: an interrupt raised mid-phase stops further
                     // dispatch. Not-yet-started calls have no `ToolUse`
                     // record in the assistant parts, so breaking here keeps
@@ -5893,7 +5746,6 @@ mod tool_phase {
                             self.terminate_loop_inner(
                                 session_id,
                                 crate::session::loop_state::StopCondition::UnrecoverableError,
-                                Some(env.total_start),
                                 None,
                                 None,
                                 Some(format!("unrecoverable error: {err_msg}")),
@@ -5922,7 +5774,6 @@ mod tool_phase {
                         hook_configs: turn.parsed_hook_configs.clone(),
                         hook_working_dir: turn.working_dir.clone(),
                         tool_repeat_guard: self.tool_repeat_guard.clone(),
-                        telemetry: Arc::clone(&self.telemetry),
                         extraction_engine: self.extraction_engine.clone(),
                         storage: storage_clone.clone(),
                         team_context_cache: self.team_context_cache.clone(),
@@ -5941,18 +5792,11 @@ mod tool_phase {
                         checkpoint_timeout_secs,
                         pending_verdicts: self.pending_verdicts.clone(),
                     };
-                    let profiler_clone = profiler.clone();
                     // Before the spawn, so the watchdog sees a question the
                     // call asks at once (see `run_under_tool_watchdog`).
                     let watchdog_events = Some(self.event_bus.subscribe());
                     let fut = tokio::spawn(async move {
-                        ToolDispatchPipeline::run(
-                            &dispatch_ctx,
-                            &tc_clone,
-                            resolved,
-                            &profiler_clone,
-                        )
-                        .await
+                        ToolDispatchPipeline::run(&dispatch_ctx, &tc_clone, resolved).await
                     });
                     // Dropping a JoinHandle detaches its task, so a turn that is
                     // itself aborted (a teammate's loop when its team is closed)
@@ -6142,7 +5986,6 @@ mod tool_phase {
                     // `parallel_tool_calls`, which is what the one pipeline
                     // exists to prevent.
                     let results: Vec<ToolStepResult> = {
-                        let _scope = profiler.scope("loop.tool_phase.join_parallel");
                         let settled =
                             futures::future::join_all(futures.into_iter().map(|slot| async move {
                                 match slot {
@@ -6223,15 +6066,6 @@ mod tool_phase {
                 // batches the whole step into one blocking hop).
                 self.record_step_tool_results(&env.run_id, &batch_entries)
                     .await;
-                // T-017 (FR-025): tally this iteration's tool calls into
-                // the loop tracker so the run's tool-call total is
-                // published with the loop telemetry on termination. The
-                // tool-dispatch phase only runs when the response carried
-                // tool calls, so a no-tool-call step cannot double-count.
-                if let Some(tracker) = state.loop_tracker.as_mut() {
-                    tracker.record_tool_calls(llm_result.tool_calls.len() as u64);
-                    self.persist_loop_tracker(session_id, &tracker).await;
-                }
                 self.event_bus.publish(Event::ToolCallBatch {
                     session_id: env.session_id_arc.to_string(),
                     step: step as u64,
@@ -6256,7 +6090,6 @@ mod tool_phase {
                     .classify_step_failures(
                         session_id,
                         &turn,
-                        env.total_start,
                         tracker,
                         &batch_entries,
                         tool_panic.clone(),

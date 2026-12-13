@@ -240,16 +240,8 @@ async fn test_sessions_sidebar_focused_passes_alt_panel_chords_through() {
     let (mut app, _a, _b) = app_with_sidebar().await;
     sidebar_rows_effects(&mut app);
     app.sidebar.focused = true;
-    // The cursor sits on a session row, where plain `p` pins and `m` opens
-    // the session menu.
-
-    app.handle_key_event(key(KeyCode::Char('p'), KeyModifiers::ALT))
-        .await;
-    assert!(app.show_profile, "Alt+P toggles the profile panel");
-    assert!(
-        app.storage.pinned_session_ids().expect("pins").is_empty(),
-        "Alt+P does not pin the cursor session"
-    );
+    // The cursor sits on a session row, where plain `m` opens the session
+    // menu.
 
     app.handle_key_event(key(KeyCode::Char('m'), KeyModifiers::ALT))
         .await;

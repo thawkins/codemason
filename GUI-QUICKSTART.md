@@ -26,7 +26,7 @@ If `codemason` is not on your `PATH`, use the full path after building:
 ```
 
 A window opens with the message pane and the prompt in the middle, the status
-bar along the bottom, and the other panels (sessions, log, profile, tasks,
+bar along the bottom, and the other panels (sessions, log, tasks,
 memory, context, agents, teams) docked around them when shown. The window opens
 maximized the first time; after that it remembers its size and position. You can
 start typing in the prompt immediately.
@@ -85,10 +85,10 @@ for it):
   project folder, Quit), Home (sessions, undo and redo, copy, stop, compact),
   Insert (attach images, templates), Agent (provider, model, agent, loop, swarm,
   resume, wrap, merge, and a Maintenance group holding Cleanup), View (the Log,
-  Profile, Tasks and Memory panels, theme), Review (cost, stats, doctor), Spec
+  Tasks and Memory panels, theme), Review (cost, stats, doctor), Spec
   (Create, List, Implement) and Help (About). Every button runs a command
   codemason already has
-  and is labelled with its name. The Log, Profile, Tasks and Memory buttons
+  and is labelled with its name. The Log, Tasks and Memory buttons
   stay highlighted while their panel is open. The band of buttons spans the
   window, so it keeps its size when you switch tabs; in a window too narrow
   for a tab's buttons, a scroll bar appears under the band: drag it or scroll
@@ -440,7 +440,7 @@ and the app's shortcuts do not act behind it. On macOS the menu bar also
 carries About and Quit (`Cmd+Q`).
 
 The ribbon's **View** tab holds **Theme**. The side panels are their own tabs in
-the left column (Sessions, Context, Auto-fix, Log, Profile, Tasks, Memory), so
+the left column (Sessions, Context, Auto-fix, Log, Tasks, Memory), so
 the ribbon and the macOS menu bar carry no panel toggles: a panel is opened by
 clicking its tab or by its shortcut.
 
@@ -1012,40 +1012,7 @@ the main chat pane.
 
 ---
 
-## 11. Profile panel — `Alt+P` | `Cmd+Shift+P`
-
-Press **`Alt+P` | `Cmd+Shift+P`** to toggle the **Profile pane**.
-
-The Profile panel shows live performance data collected by the agent-loop
-profiler:
-
-- **uptime** — how long the current session has been running
-- **samples** — number of profiler samples taken
-- **ops** — number of distinct operations measured
-- A table of operations sorted by **self time**, showing:
-  - count
-  - average milliseconds
-  - total milliseconds
-  - self milliseconds
-  - max milliseconds
-  - last milliseconds
-  - operation name
-
-Use this panel to spot slow operations, repeated work, or unexpectedly long
-tool calls.
-
-### Interacting with the Profile panel
-
-- **`Scroll`** with the mouse wheel or drag the scrollbar.
-- Press **`Alt+P` | `Cmd+Shift+P`** again to hide the pane.
-
-Opening the Log pane dismisses the other side panes (an app-core rule); you can
-also rearrange the panes (see "Panes and
-layout").
-
----
-
-## 12. TASKS panel — `Alt+I` | `Cmd+Shift+I`
+## 11. TASKS panel — `Alt+I` | `Cmd+Shift+I`
 
 Press **`Alt+I` | `Cmd+Shift+I`** to toggle the **TASKS pane**.
 
@@ -1098,7 +1065,7 @@ immediately.
 
 ---
 
-## 13. Memory panel — `Alt+M` | `Cmd+Shift+M`
+## 12. Memory panel — `Alt+M` | `Cmd+Shift+M`
 
 Press **`Alt+M` | `Cmd+Shift+M`** to toggle the **Memory pane**.
 
@@ -1487,7 +1454,7 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
 
 ## Panes and layout
 
-Every panel is a dockable pane: Messages, Prompt, Sessions, Log, Profile,
+Every panel is a dockable pane: Messages, Prompt, Sessions, Log,
 Tasks, Memory, Context, Queue and Diff. The Messages and Prompt panes are
 the window's canvas: they cannot be closed or tabbed, but other panes can be
 split beside them.
@@ -1504,7 +1471,6 @@ The panes and their shortcuts:
 | Linux/Windows | macOS         | Pane      | Purpose                                           |
 | ------------- | ------------- | --------- | ------------------------------------------------- |
 | `Alt+L`       | `Cmd+Shift+L` | Log       | Runtime events, tool calls, warnings, errors      |
-| `Alt+P`       | `Cmd+Shift+P` | Profile   | Live agent-loop profiler output                   |
 | `Alt+I`       | `Cmd+Shift+I` | TASKS     | Session tasks and status                          |
 | `Alt+M`       | `Cmd+Shift+M` | Memory    | Project/user memory and structured-memory summary |
 | `Alt+C`       | -             | Context   | What fills the model's context window             |
@@ -1542,7 +1508,6 @@ reopens maximized.
 | `Ctrl+D`                        | `Cmd+Q`               | Ask to quit codemason (confirms first)      |
 | `Ctrl+C`                        | `Cmd+C`               | Copy kb selection / arm quit                 |
 | `Alt+L`                         | `Cmd+Shift+L`         | Toggle Log pane                             |
-| `Alt+P`                         | `Cmd+Shift+P`         | Toggle Profile pane                         |
 | `Alt+I`                         | `Cmd+Shift+I`         | Toggle TASKS pane                           |
 | `Alt+M`                         | `Cmd+Shift+M`         | Toggle Memory pane                          |
 | `Alt+C`                         | `Cmd+Shift+C`         | Toggle Context pane                         |
@@ -1571,7 +1536,7 @@ codemason config directory, by its id, for example:
 { "session.new": "Ctrl+Shift+N", "panel.context": "Alt+K", "help.shortcuts": "F1" }
 ```
 
-The ids are `panel.log`, `panel.profile`, `panel.tasks`, `panel.memory`,
+The ids are `panel.log`, `panel.tasks`, `panel.memory`,
 `panel.context`, `panel.sessions`, `queue.menu`,
 `mode.autopilot`, `mode.yolo`, `mode.edit_log`, `mode.gcf`, `attach.image`,
 `session.new`, `teammate.next`, `teammate.prev`, `app.quit`, `palette.show`,

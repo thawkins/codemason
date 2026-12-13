@@ -201,7 +201,6 @@ async fn test_commands_info_matches_the_tui_slash_command_table() {
         "tools",
         "help",
         "queue",
-        "telemetry",
         "codeindex",
         "team",
         "teams",

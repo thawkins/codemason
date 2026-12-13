@@ -322,7 +322,7 @@ Codemason loads configuration from multiple sources (last wins):
 5. `$CODEMASON_CONFIG_CONTENT` (inline JSON)
 
 A project-local file is untrusted, so the privileged keys it may not set are
-stripped before the merge: `yolo`, allow-rules, bash/dirs lists, `telemetry`,
+stripped before the merge: `yolo`, allow-rules, bash/dirs lists,
 `hooks`, `openai`, `mcp`, `acp`, and every provider's `api` block. Put those in
 the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged at
 `warn!`.
@@ -427,21 +427,6 @@ the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged a
     "enabled": false
   },
 
-  // OpenTelemetry metrics export (optional)
-  "telemetry": {
-    "otel": {
-      "enabled": false,
-      "endpoint": "http://localhost:4318",
-      "protocol": "http",
-      "export_interval_seconds": 30,
-      "export_timeout_seconds": 10,
-      "service_name": "codemason",
-      "resource_attributes": { "deployment": "local" },
-      "metrics": { "codemason.snapshot.restores": false },
-      "internal_port": null
-    }
-  },
-
   // Plugin subsystem (optional; defaults shown). Loads Codex- and
   // Claude Code/Desktop-dialect plugins on a sandboxed JS engine.
   // `enabled: false` makes the whole subsystem inert (no discovery/loading).
@@ -537,109 +522,6 @@ Use ↑/↓ (or `k`/`j`) to choose a backup, **Enter** to restore it over the ac
 `codemason.json`, or **Esc**/**q** to cancel. Restore is atomic and the running
 session's cached configuration is invalidated so the next agent turn picks up
 the restored values.
-
-### OpenTelemetry Metrics and Log Export
-
-Enable background metric export to any OTLP-compatible collector by adding a
-`telemetry.otel` block:
-
-```jsonc
-{
-  "telemetry": {
-    "otel": {
-      "enabled": true,
-      "endpoint": "http://localhost:4318",
-      "protocol": "http",
-      "export_interval_seconds": 30,
-      "export_timeout_seconds": 10,
-      "service_name": "codemason",
-      "resource_attributes": { "deployment": "local" },
-      "metrics": {
-        "codemason.llm.requests": true,
-        "codemason.tool.invocations": true,
-        "codemason.snapshot.restores": false
-      },
-      "internal_port": 9090,
-      "logs": { "enabled": true, "level": "warn" }
-    }
-  }
-}
-```
-
-- `enabled` — master switch. Default `false`; no metrics are recorded or
-  exported when disabled.
-- `endpoint` — OTLP collector **base** URL. Use `http://host:4318` for HTTP and
-  `http://host:4317` for gRPC. codemason appends the OTLP/HTTP signal path itself
-  (`/v1/metrics`, `/v1/logs`), so `http://localhost:4318` exports metrics to
-  `http://localhost:4318/v1/metrics`; a base path
-  (`https://gw.example.com/otel`) is kept, and a value that already names a
-  signal path (`.../v1/metrics`) is used exactly as written.
-- `protocol` — `http` (default) or `grpc`.
-- `export_interval_seconds` — how often buffered metrics and logs are exported.
-- `export_timeout_seconds` — per-export request timeout; a slow endpoint will
-  not block the agent loop.
-- `service_name`/`resource_attributes` — attached to every exported metric.
-- `metrics` — optional per-metric enable/disable toggles. Metrics not listed
-  are enabled by default.
-- `internal_port` — optional in-process Prometheus text endpoint on
-  `127.0.0.1:<port>/metrics` for local scraping.
-- `logs` — opt-in OTLP **logs** signal (`enabled: false` by default). It adds a
-  `tracing` sink beside the local one rather than replacing it, so the GUI log
-  panel (or stderr in a headless run) still shows everything `--log-level`
-  selects; `level` (`trace`/`debug`/`info`/`warn`/`error`, default `info`) is a
-  floor for the *remote* export only. Bodies pass through the shared credential
-  redactor (over 16 KiB truncated) and attributes through the metric
-  sensitive-data guard. Log export rides the same switch as the metrics:
-  `/telemetry on` enables both signals and `/telemetry off` stops both - there
-  is no separate logs on/off, only `/telemetry logs <level>` to set how much is
-  exported. A hand-edited config still needs `telemetry.otel.enabled: true` for
-  the `logs` block to ship anything.
-
-Export failures are surfaced rather than silent: each non-2xx response,
-transport error or timeout produces an `Agent Notice` naming the consecutive
-failure count and the masked endpoint, and five consecutive failures switch
-telemetry off (persisting `telemetry.otel.enabled: false`) instead of retrying a
-dead collector forever.
-
-Each failure streak belongs to one export pipeline. A reconfigure - any
-`/telemetry on|off|logs|setup` - starts a new generation, and the retired
-pipeline is shut down on a background thread after the runtime lock is
-released, so `/telemetry off` against a dead collector never freezes the GUI
-for the length of the export timeout. The retired pipeline's own final export
-is forwarded unchanged but no longer resets or extends the live streak, and
-`flush()`/`shutdown()` attempt both signals so an unhealthy log endpoint cannot
-drop the last metric batch.
-
-`/telemetry on|off` report `[err]` with the cause when the stored block is
-invalid, the save fails, or the live subsystem refuses the change - rather than
-printing `[ok]` unconditionally - and saving creates the user-global config
-directory when it does not exist, so a fresh install can configure telemetry at
-all. The switch survives a restart: saving removes the deprecated
-`experimental.open_telemetry` alias that would otherwise re-enable export on the
-next load. `/telemetry setup` merges the dialog onto the block already stored on
-disk (so `service_name`, `resource_attributes`, per-metric toggles and
-`cardinality_limit`, which have no dialog row, are preserved) and its protocol
-toggle follows the transport with the endpoint's OTLP default port - 4318 for
-HTTP, 4317 for gRPC - leaving a custom port alone. A changed
-`cardinality_limit` applies on reconfigure instead of at the next restart.
-
-Inside the GUI you can also run:
-
-```
-/telemetry on                                # export metrics AND logs
-/telemetry off                               # stop both (persists enabled: false)
-/telemetry logs [all|trace|debug|info|warn|error]  # log-export level only
-/telemetry counters                          # counters plus the log-export state
-/telemetry setup                             # dialog, including the Logs level row
-/telemetry_panel                             # toggle the live telemetry side panel
-```
-
-OTEL support is built in by default: `codemason-telemetry` enables its
-`telemetry` Cargo feature by default, so a plain `cargo build --release`
-includes the exporters. Only a build that disables that crate's default
-features compiles telemetry to zero-overhead no-ops with no OpenTelemetry
-dependencies; in such a build `/telemetry on` reports that the feature is
-missing.
 
 ---
 
@@ -2659,7 +2541,6 @@ Notes:
 | `PageUp/PageDown` | Scroll messages |
 | `Ctrl+PageUp/Down` | Scroll log panel |
 | `Alt+L` (macOS `Cmd+Shift+L`) | Toggle the Log pane |
-| `Alt+P` (macOS `Cmd+Shift+P`) | Toggle the Profile pane |
 | `Alt+I` (macOS `Cmd+Shift+I`) | Toggle the TASKS pane |
 | `Alt+M` (macOS `Cmd+Shift+M`) | Toggle the Memory pane |
 | `Alt+C` | Bring the pinned Context tab (what the next request sends to the model) to the front, or give the front back to Sessions |

@@ -351,14 +351,12 @@ fn make_processor(event_bus: Arc<EventBus>, replies: Vec<ScriptedReply>) -> Resu
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -424,7 +422,6 @@ fn collect_events(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> SeenEvent
 
 #[tokio::test]
 async fn test_single_text_step_prepares_client_calls_llm_and_persists_message() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -498,7 +495,6 @@ async fn test_single_text_step_prepares_client_calls_llm_and_persists_message() 
 
 #[tokio::test]
 async fn test_tool_step_then_text_step_runs_two_requests() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -548,7 +544,6 @@ async fn test_empty_reply_after_tool_step_is_nudged_to_continue() -> Result<()> 
     // The GUI stall: a tool call completed, then the model replied with no
     // text and no tool call, and the turn ended as if the task were done.
     // The loop must feed the stall nudge and run another step instead.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_processor(
         event_bus.clone(),
@@ -604,7 +599,6 @@ async fn test_second_stall_after_further_tool_work_is_nudged_to_continue() -> Re
     // one per-turn budget had already been spent, so the turn ended and the
     // user had to type "continue" themselves. Real work between the stalls must
     // restore the streak.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_processor(
         event_bus.clone(),
@@ -666,7 +660,6 @@ async fn test_repeated_stalls_without_work_stop_and_say_why() -> Result<()> {
     // The streak bound still stops a model that narrates without end: two
     // nudges with no tool call between them, then the turn ends and the notice
     // names the reason instead of leaving the user to guess.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -720,7 +713,6 @@ async fn test_per_turn_ceiling_stops_alternating_work_and_stalls() -> Result<()>
     // Eight nudges are allowed; the ninth stall is refused, says why, and makes
     // no further request - without the ceiling that stall would be nudged and
     // the turn would carry on indefinitely.
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let ceiling = codemason_agent::session::stall_guard::MAX_STALL_NUDGES_PER_TURN;
@@ -800,7 +792,6 @@ async fn test_per_turn_ceiling_stops_alternating_work_and_stalls() -> Result<()>
 
 #[tokio::test]
 async fn test_provider_error_surfaces_and_publishes_agent_error() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -888,7 +879,6 @@ fn test_a_tool_use_finish_without_a_call_is_a_truncation() {
 /// and is no longer reported as a truncation once it executes.
 #[tokio::test]
 async fn test_a_tool_use_finish_without_a_call_recovers_the_text_call() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let narrated = "Reading the notes now.\n\
@@ -978,7 +968,6 @@ async fn test_a_tool_use_finish_without_a_call_recovers_the_text_call() -> Resul
 /// reported as truncated rather than as a clean answer.
 #[tokio::test]
 async fn test_a_tool_use_finish_without_a_call_and_no_markup_reports_truncation() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -1041,7 +1030,6 @@ async fn test_a_tool_use_finish_without_a_call_and_no_markup_reports_truncation(
 /// call, so the step is NOT reclassified as a text-recovery truncation.
 #[tokio::test]
 async fn test_a_started_but_unfinished_call_is_not_reclassified() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured, _dir) = make_processor(
@@ -1142,7 +1130,6 @@ fn assistant_parts_of(request: &ChatRequest) -> Vec<&codemason_agent::llm::Conte
 /// request too late for the provider that requires it.
 #[tokio::test]
 async fn test_the_echoed_reasoning_block_precedes_the_tool_call_in_the_same_turn() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, captured, _dir) = make_processor(
         event_bus,
@@ -1204,7 +1191,6 @@ async fn test_the_echoed_reasoning_block_precedes_the_tool_call_in_the_same_turn
 /// rather than an unsigned paraphrase of the thinking.
 #[tokio::test]
 async fn test_the_persisted_reasoning_part_keeps_its_signature() -> Result<()> {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(4096));
     let (processor, working_dir, _captured, _dir) = make_processor(
         event_bus,

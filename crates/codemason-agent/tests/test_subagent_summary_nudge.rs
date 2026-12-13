@@ -210,14 +210,12 @@ fn make_processor(
         system_prompt_cache: parking_lot::RwLock::new(None),
         skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
         read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        telemetry: Arc::new(codemason_agent::telemetry::TelemetrySubsystem::disabled()),
         bg_service: std::sync::OnceLock::new(),
         activity_log: std::sync::OnceLock::new(),
         activity_log_tx: tokio::sync::Mutex::new(None),
         skill_registry_cache: parking_lot::Mutex::new(None),
         active_loops: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        loop_telemetry_recorded: std::sync::atomic::AtomicBool::new(false),
         active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
         active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
         last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
@@ -238,7 +236,6 @@ fn make_processor(
 /// the narration fragment.
 #[tokio::test]
 async fn test_subagent_narration_nudge_produces_findings() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     let event_bus = Arc::new(EventBus::new(64));
     let (processor, working_dir, call_count, _captured) = make_processor(event_bus.clone());
     let session_manager = processor.session_manager.clone();
@@ -298,7 +295,6 @@ async fn test_subagent_narration_nudge_produces_findings() {
 /// feed it the continue nudge so the turn keeps going instead of ending.
 #[tokio::test]
 async fn test_primary_agent_announced_step_gets_stall_nudge() {
-    let _loop_telemetry = crate::loop_telemetry_shared();
     // Large enough that no notice is dropped by broadcast lag.
     let event_bus = Arc::new(EventBus::new(4096));
     let mut events = event_bus.subscribe();

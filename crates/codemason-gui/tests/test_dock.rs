@@ -172,7 +172,6 @@ fn test_dock_context_tab_is_pinned_beside_sessions_by_default() {
             PaneId::Context,
             PaneId::Autofix,
             PaneId::Log,
-            PaneId::Profile,
             PaneId::Tasks,
             PaneId::Memory,
         ])
@@ -271,7 +270,6 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
             PaneId::Context,
             PaneId::Autofix,
             PaneId::Log,
-            PaneId::Profile,
             PaneId::Tasks,
             PaneId::Memory,
         ]),
@@ -298,6 +296,38 @@ fn test_dock_agents_and_teams_panes_are_gone() {
             "{pane:?} is still registered"
         );
     }
+}
+
+#[test]
+fn test_dock_hidden_place_naming_a_removed_pane_still_loads() {
+    // A hidden pane's place can name a removed pane as its anchor or as the
+    // tab it went before; those references must not reset the saved layout.
+    let dir = scratch_dir("removed_pane_refs");
+    let path = dir.join("gui-layout.json");
+    let mut layout = default_layout();
+    layout.root = Some(
+        serde_json::from_str(r#"{"Tabs":{"panels":["Diff"],"active":0}}"#).expect("decode root"),
+    );
+    let layout = serde_json::to_string(&layout).expect("encode layout");
+    let hidden = r#"{"Queue":{"floating":null,"anchor":"Profile",
+        "placement":{"Tab":{"before":"Profile"}},"size":null,"stack":null}}"#;
+    std::fs::write(&path, format!(r#"{{"layout":{layout},"hidden":{hidden}}}"#))
+        .expect("write layout");
+    let (layout, hidden) = codemason_gui::dock::load_dock(&path);
+    let root = layout.root.as_ref().expect("root");
+    assert_eq!(group_of(root, PaneId::Diff), Some(vec![PaneId::Diff]));
+    let place = hidden
+        .get(&PaneId::Queue)
+        .expect("Queue keeps its hidden place");
+    assert_eq!(place.anchor, None);
+    assert!(
+        matches!(
+            place.placement,
+            craft_ui::docking::Placement::Tab { before: None }
+        ),
+        "{:?}",
+        place.placement
+    );
 }
 
 #[test]
