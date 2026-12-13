@@ -15,6 +15,7 @@
 //! - Exposes reasoning summaries (not raw tokens)
 //! - Tracks `cache_write_tokens` separately in usage
 
+use super::streaming_caps;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -45,86 +46,52 @@ pub const RESPONSES_API_BASE: &str = "https://api.openai.com/v1";
 #[must_use]
 pub fn responses_api_default_models(provider_id: &str) -> Vec<ModelInfo> {
     vec![
-        ModelInfo {
-            id: "gpt-5.6".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "GPT-5.6".to_string(),
-            cost: Cost {
-                input: 1.25,
-                output: 10.0,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: openai_thinking_levels_for_model("gpt-5.6"),
-            },
-            context_window: 400_000,
-            max_output: Some(128_000),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "gpt-5.6-sol".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "GPT-5.6 Sol (Pro)".to_string(),
-            cost: Cost {
-                input: 2.50,
-                output: 20.0,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: openai_thinking_levels_for_model("gpt-5.6-sol"),
-            },
-            context_window: 400_000,
-            max_output: Some(128_000),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "o1".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "o1".to_string(),
-            cost: Cost {
-                input: 15.0,
-                output: 60.0,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: openai_thinking_levels_for_model("o1"),
-            },
-            context_window: 200_000,
-            max_output: Some(100_000),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "o3".to_string(),
-            provider_id: provider_id.to_string(),
-            name: "o3".to_string(),
-            cost: Cost {
-                input: 10.0,
-                output: 40.0,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: true,
-                tool_use: true,
-                thinking_levels: openai_thinking_levels_for_model("o3"),
-            },
-            context_window: 200_000,
-            max_output: Some(100_000),
-            request_multiplier: None,
-            thinking_config: None,
-        },
+        ModelInfo::catalog(
+            provider_id,
+            "gpt-5.6",
+            "GPT-5.6",
+            (1.25, 10.0),
+            400_000,
+            Some(128_000),
+            streaming_caps(
+                true,
+                true,
+                true,
+                openai_thinking_levels_for_model("gpt-5.6"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "gpt-5.6-sol",
+            "GPT-5.6 Sol (Pro)",
+            (2.50, 20.0),
+            400_000,
+            Some(128_000),
+            streaming_caps(
+                true,
+                true,
+                true,
+                openai_thinking_levels_for_model("gpt-5.6-sol"),
+            ),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "o1",
+            "o1",
+            (15.0, 60.0),
+            200_000,
+            Some(100_000),
+            streaming_caps(true, true, true, openai_thinking_levels_for_model("o1")),
+        ),
+        ModelInfo::catalog(
+            provider_id,
+            "o3",
+            "o3",
+            (10.0, 40.0),
+            200_000,
+            Some(100_000),
+            streaming_caps(true, true, true, openai_thinking_levels_for_model("o3")),
+        ),
     ]
 }
 

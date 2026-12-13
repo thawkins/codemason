@@ -14,180 +14,32 @@
 //! loop, raising the interrupt is a no-op and plain chat turns behave
 //! exactly as before.
 
-use std::collections::HashMap;
-use std::pin::Pin;
+#[path = "support/processor_fixture.rs"]
+mod processor_fixture;
+
+#[path = "support/scripted_llm.rs"]
+mod scripted_llm;
+
+use scripted_llm::{ScriptedProvider, ScriptedReply};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 
 use anyhow::Result;
 use codemason_agent::agent::{AgentInfo, ModelRef};
 use codemason_agent::event::{Event, EventBus, FinishReason};
-use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
+use codemason_agent::llm::ChatRequest;
 use codemason_agent::message::MessagePart;
 use codemason_agent::message::Role;
 use codemason_agent::permission::PermissionChecker;
-use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
+use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::loop_state::{LoopSpec, StopCondition};
-use codemason_agent::session::processor::{CachedConfig, SessionProcessor};
+use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool;
-use codemason_config::{Capabilities, Config as CodemasonConfig, Cost};
-use futures::stream;
-
-#[derive(Clone, Debug)]
-enum ScriptedReply {
-    /// A named tool call followed by `Finish { ToolUse }`.
-    ToolCallNamed { name: &'static str, args: String },
-    /// Text-only response ending with `Finish { Stop }` (goal achieved).
-    TextOnly(&'static str),
-}
-
-#[derive(Clone)]
-struct ScriptedProvider {
-    replies: Arc<Mutex<Vec<ScriptedReply>>>,
-    call_count: Arc<AtomicU32>,
-    shared_captured: Arc<Mutex<Vec<ChatRequest>>>,
-    /// Optional notification fired when the scripted client is called, so a
-    /// test can raise the interrupt while the LLM stream is still live.
-    notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
-}
-
-struct ScriptedClient {
-    replies: Arc<Mutex<Vec<ScriptedReply>>>,
-    call_count: Arc<AtomicU32>,
-    captured: Arc<Mutex<Vec<ChatRequest>>>,
-    notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
-}
-
-#[async_trait::async_trait]
-impl LlmClient for ScriptedClient {
-    async fn chat(
-        &self,
-        request: ChatRequest,
-    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        self.captured
-            .lock()
-            .expect("captured requests lock")
-            .push(request);
-        self.call_count.fetch_add(1, Ordering::SeqCst);
-        // The client is now "waiting on the model" - the interrupt race
-        // window opens here (the loop is inside the LLM stage).
-        if let Some(tx) = &self.notify_chat {
-            let _ = tx.send(());
-        }
-        // Strict in-order consumption: each call serves the next scripted
-        // reply; once the script is exhausted the final entry repeats for any
-        // further calls.
-        let reply = {
-            let mut replies = self.replies.lock().expect("replies lock");
-            if replies.len() > 1 {
-                replies.remove(0)
-            } else {
-                replies
-                    .last()
-                    .cloned()
-                    .unwrap_or(ScriptedReply::TextOnly("done"))
-            }
-        };
-        // Hold the stream briefly before delivering events. The interrupt
-        // tests raise the flag between "the client was called" and "the loop
-        // leaves the LLM stage"; without this hold the scripted replies are
-        // delivered faster than the test task can run, so the whole turn
-        // completes before the interrupt arms (CI flake, especially visible
-        // on single-core or heavily loaded runners).
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        let events: Vec<StreamEvent> = match reply {
-            ScriptedReply::TextOnly(text) => vec![
-                StreamEvent::TextDelta {
-                    text: text.to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::Stop,
-                },
-            ],
-            ScriptedReply::ToolCallNamed { name, args } => vec![
-                StreamEvent::ToolCallStart {
-                    id: "call_1".to_string(),
-                    name: name.to_string(),
-                },
-                StreamEvent::ToolCallDelta {
-                    id: "call_1".to_string(),
-                    args_json: args,
-                },
-                StreamEvent::ToolCallEnd {
-                    id: "call_1".to_string(),
-                },
-                StreamEvent::Usage {
-                    input_tokens: 10,
-                    output_tokens: 5,
-                },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::ToolUse,
-                },
-            ],
-        };
-        Ok(Box::pin(stream::iter(events)))
-    }
-}
-
-#[async_trait::async_trait]
-impl Provider for ScriptedProvider {
-    fn id(&self) -> &'static str {
-        "ollama"
-    }
-
-    fn name(&self) -> &'static str {
-        "Scripted Mock Ollama"
-    }
-
-    fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
-            name: "Qwen3".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-            },
-            context_window: 128_000,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        }]
-    }
-
-    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
-        self
-    }
-
-    async fn create_client(
-        &self,
-        _api_key: &str,
-        _base_url: Option<&str>,
-        _options: &HashMap<String, serde_json::Value>,
-    ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(ScriptedClient {
-            replies: Arc::clone(&self.replies),
-            call_count: Arc::clone(&self.call_count),
-            captured: Arc::clone(&self.shared_captured),
-            notify_chat: self.notify_chat.clone(),
-        }))
-    }
-}
+use codemason_config::Config as CodemasonConfig;
 
 type MakeProcessorResult = (
     Arc<SessionProcessor>,
@@ -221,6 +73,8 @@ fn make_processor_with_notify(
         call_count: Arc::new(AtomicU32::new(0)),
         shared_captured: Arc::clone(&captured),
         notify_chat,
+        chat_delay: Some(std::time::Duration::from_millis(50)),
+        ..Default::default()
     }));
 
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
@@ -229,52 +83,14 @@ fn make_processor_with_notify(
     // through its serde representation instead of struct-update syntax.
     let config: CodemasonConfig =
         serde_json::from_str(r#"{"loop":{"max_steps":25}}"#).expect("valid config JSON");
-    let processor = Arc::new(SessionProcessor {
+    let processor = Arc::new(processor_fixture::processor(
         session_manager,
-        provider_registry: Arc::new(provider_registry),
-        tool_registry: Arc::new(tool::create_default_registry()),
-        permission_checker: Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+        Arc::new(provider_registry),
+        Arc::new(tool::create_default_registry()),
+        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
         event_bus,
-        agent_manager: std::sync::OnceLock::new(),
-        team_managers: Default::default(),
-        mcp_client: std::sync::OnceLock::new(),
-        connector_session: tokio::sync::RwLock::new(None),
-        connector_statuses: tokio::sync::RwLock::new(None),
-        code_index: std::sync::OnceLock::new(),
-        project_code_indexes: Default::default(),
-        project_tool_registries: Default::default(),
-        active_spec: tokio::sync::RwLock::new(None),
-        spec_manager: std::sync::OnceLock::new(),
-        cached_tool_definitions: parking_lot::RwLock::new(None),
-        cached_tool_names: parking_lot::RwLock::new(None),
-        cached_tool_definition_bytes: parking_lot::RwLock::new(None),
-        llm_client_cache: parking_lot::RwLock::new(HashMap::new()),
-        cached_config: parking_lot::Mutex::new(Some(CachedConfig {
-            config: Arc::new(config),
-            file_mtimes: Vec::new(),
-            env_overrides_present: false,
-        })),
-        team_context_cache: Arc::new(parking_lot::RwLock::new(HashMap::new())),
-        tool_repeat_guard: std::sync::Arc::new(parking_lot::Mutex::new(
-            std::collections::HashMap::new(),
-        )),
-        extraction_engine: std::sync::OnceLock::new(),
-        stream_config: codemason_agent::StreamConfig::default(),
-        auto_approve: false,
-        system_prompt_cache: parking_lot::RwLock::new(None),
-        skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        bg_service: std::sync::OnceLock::new(),
-        activity_log: std::sync::OnceLock::new(),
-        activity_log_tx: tokio::sync::Mutex::new(None),
-        skill_registry_cache: parking_lot::Mutex::new(None),
-        active_loops: tokio::sync::RwLock::new(HashMap::new()),
-        active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
-        active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
-        last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
-        pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
-    });
+        Some(config),
+    ));
     let tmp = crate::test_temp_dir().expect("tempdir");
     let path = tmp.path().to_path_buf();
     Ok((processor, path, captured, tmp))

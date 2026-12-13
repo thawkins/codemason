@@ -1,0 +1,177 @@
+//! A shared scripted LLM provider for the agent loop tests.
+//!
+//! Several loop tests each carried their own copy of this mock: a provider
+//! (id `ollama`, model `qwen3:latest`) whose client replays a script of
+//! replies and records every request. The copies differed only in the
+//! optional hooks this module exposes as fields (a chat notification, a
+//! stream delay, a thinking config), so they share this one.
+//!
+//! Reply order: each `chat` call takes the first scripted reply; once one
+//! reply is left it repeats for every further call. An empty script answers
+//! `TextOnly("done")`.
+
+// Each test file includes this module and uses only part of it.
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Result;
+use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
+use codemason_agent::provider::{ModelInfo, Provider};
+use codemason_config::{Capabilities, Cost};
+use codemason_types::ThinkingConfig;
+use futures::stream;
+
+/// One scripted answer from the mock model.
+#[derive(Clone, Debug)]
+pub enum ScriptedReply {
+    /// A named tool call followed by `Finish { ToolUse }`.
+    ToolCallNamed { name: &'static str, args: String },
+    /// Text-only response ending with `Finish { Stop }`.
+    TextOnly(&'static str),
+}
+
+/// The mock provider. Build it with a struct literal and
+/// `..Default::default()` for the hooks a test does not use.
+#[derive(Clone, Default)]
+pub struct ScriptedProvider {
+    /// The script, consumed in order (see the module docs).
+    pub replies: Arc<Mutex<Vec<ScriptedReply>>>,
+    /// Number of `chat` calls made so far.
+    pub call_count: Arc<AtomicU32>,
+    /// Every request the client received, in order.
+    pub shared_captured: Arc<Mutex<Vec<ChatRequest>>>,
+    /// Sent one `()` per `chat` call, after the reply is chosen.
+    pub notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+    /// How long `chat` blocks before returning its stream, so a test can
+    /// act while the turn is still inside the LLM stage.
+    pub chat_delay: Option<Duration>,
+    /// The thinking config advertised on the one model.
+    pub thinking_config: Option<ThinkingConfig>,
+}
+
+/// The client `ScriptedProvider::create_client` hands out; shares the
+/// provider's script, counter and capture list.
+struct ScriptedClient {
+    replies: Arc<Mutex<Vec<ScriptedReply>>>,
+    call_count: Arc<AtomicU32>,
+    captured: Arc<Mutex<Vec<ChatRequest>>>,
+    notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+    chat_delay: Option<Duration>,
+}
+
+#[async_trait::async_trait]
+impl LlmClient for ScriptedClient {
+    async fn chat(
+        &self,
+        request: ChatRequest,
+    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        self.captured.lock().expect("captured lock").push(request);
+        self.call_count.fetch_add(1, Ordering::SeqCst);
+        if let Some(tx) = &self.notify_chat {
+            let _ = tx.send(()); // INTENTIONAL: a test that stopped listening is fine
+        }
+        let reply = {
+            let mut replies = self.replies.lock().expect("replies lock");
+            if replies.len() > 1 {
+                replies.remove(0)
+            } else {
+                replies
+                    .last()
+                    .cloned()
+                    .unwrap_or(ScriptedReply::TextOnly("done"))
+            }
+        };
+        if let Some(delay) = self.chat_delay {
+            std::thread::sleep(delay);
+        }
+        let events: Vec<StreamEvent> = match reply {
+            ScriptedReply::TextOnly(text) => vec![
+                StreamEvent::TextDelta {
+                    text: text.to_string(),
+                },
+                StreamEvent::Usage {
+                    input_tokens: 10,
+                    output_tokens: 5,
+                },
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::Stop,
+                },
+            ],
+            ScriptedReply::ToolCallNamed { name, args } => vec![
+                StreamEvent::ToolCallStart {
+                    id: "call_1".to_string(),
+                    name: name.to_string(),
+                },
+                StreamEvent::ToolCallDelta {
+                    id: "call_1".to_string(),
+                    args_json: args,
+                },
+                StreamEvent::ToolCallEnd {
+                    id: "call_1".to_string(),
+                },
+                StreamEvent::Usage {
+                    input_tokens: 10,
+                    output_tokens: 5,
+                },
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::ToolUse,
+                },
+            ],
+        };
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for ScriptedProvider {
+    fn id(&self) -> &'static str {
+        "ollama"
+    }
+    fn name(&self) -> &'static str {
+        "Scripted Mock Ollama"
+    }
+    fn default_models(&self) -> Vec<ModelInfo> {
+        vec![ModelInfo {
+            id: "qwen3:latest".to_string(),
+            provider_id: "ollama".to_string(),
+            name: "Qwen3".to_string(),
+            cost: Cost {
+                input: 0.0,
+                output: 0.0,
+            },
+            capabilities: Capabilities {
+                vision: false,
+                tool_use: true,
+                thinking_levels: vec![],
+                reasoning: false,
+                streaming: true,
+            },
+            context_window: 128_000,
+            max_output: Some(8_192),
+            request_multiplier: None,
+            thinking_config: self.thinking_config.clone(),
+        }]
+    }
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, serde_json::Value>,
+    ) -> Result<Box<dyn LlmClient>> {
+        Ok(Box::new(ScriptedClient {
+            replies: Arc::clone(&self.replies),
+            call_count: Arc::clone(&self.call_count),
+            captured: Arc::clone(&self.shared_captured),
+            notify_chat: self.notify_chat.clone(),
+            chat_delay: self.chat_delay,
+        }))
+    }
+}

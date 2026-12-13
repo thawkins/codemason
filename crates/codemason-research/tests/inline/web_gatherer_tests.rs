@@ -621,13 +621,7 @@ async fn gather_times_out_slow_fetch() {
         Arc::new(SlowFetch),
     )
     .with_fetch_timeout(std::time::Duration::from_millis(100));
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
+
     let obs = CollectEvents::default();
     let result = g
         .gather_with_observer("Rust async runtime", 5, Some(&obs))
@@ -1090,13 +1084,7 @@ async fn gather_with_observer_emits_search_failed_on_search_error() {
             Ok(page)
         }
     }
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
+
     let g = WebGatherer::new(Arc::new(FailSearch), Arc::new(OkFetch)).with_search_max_retries(0);
     let obs = CollectEvents::default();
     let result = g
@@ -1133,13 +1121,6 @@ async fn gather_with_observer_emits_search_failed_on_search_error() {
 }
 #[tokio::test]
 async fn gather_with_observer_emits_no_hits_when_search_is_empty() {
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
     let (g, _, _) = gatherer_with(Vec::new(), std::collections::HashMap::new(), Vec::new());
     let obs = CollectEvents::default();
     let result = g
@@ -1207,13 +1188,7 @@ async fn gather_with_observer_emits_fetch_failed_for_each_bad_url() {
         },
     );
     let (g, _, _) = gatherer_with(hits, pages, vec!["https://bad".into()]);
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
+
     let obs = CollectEvents::default();
     let result = g
         .gather_with_observer("topic", 5, Some(&obs))
@@ -1246,35 +1221,6 @@ async fn gather_with_decomposer_runs_parallel_sub_queries_and_dedupes() {
         ) -> anyhow::Result<Vec<WebSearchHit>> {
             self.calls.lock().unwrap().push(query.to_string());
             Ok(self.responses.get(query).cloned().unwrap_or_default())
-        }
-    }
-    struct OkFetch;
-    #[async_trait]
-    impl WebFetchTool for OkFetch {
-        async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
-            Ok(WebFetchedPage {
-                published_at: None,
-                url: url.to_string(),
-                title: format!("title-{url}"),
-                body: Arc::from(body256(&format!("body-{url}"))),
-                content_type: None,
-                page_type: None,
-                language: None,
-                author: None,
-            })
-        }
-
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
         }
     }
 
@@ -1962,13 +1908,7 @@ async fn h002_search_retries_exhausted_emits_search_failed() {
             Ok(page)
         }
     }
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
+
     let g = WebGatherer::new(Arc::new(AlwaysFail), Arc::new(OkFetch))
         .with_search_max_retries(2)
         .with_search_retry_base_delay_ms(0);
@@ -2089,13 +2029,7 @@ async fn gather_source_captured_event_carries_body_preview() {
         },
     );
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
+
     let obs = CollectEvents::default();
     g.gather_with_observer("Rust async runtime", 5, Some(&obs))
         .await
@@ -2159,13 +2093,7 @@ async fn gather_emits_fetch_failed_for_short_content() {
         },
     );
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
+
     let obs = CollectEvents::default();
     let result = g
         .gather_with_observer("Rust async runtime", 5, Some(&obs))
@@ -2265,17 +2193,6 @@ async fn gather_uses_vault_sources_when_available() {
 /// for a web search.
 #[tokio::test]
 async fn gather_ignores_stale_vault_sources() {
-    #[derive(Default)]
-    struct CountingSearch {
-        calls: std::sync::atomic::AtomicUsize,
-    }
-    #[async_trait]
-    impl WebSearchTool for CountingSearch {
-        async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(Vec::new())
-        }
-    }
     let tmp = target_temp::test_temp_dir().unwrap();
     let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "stale").unwrap();
     vault
@@ -2312,17 +2229,6 @@ async fn searches_with_vaulted(
     engine: &str,
     configure: impl FnOnce(WebGatherer) -> WebGatherer,
 ) -> usize {
-    #[derive(Default)]
-    struct CountingSearch {
-        calls: std::sync::atomic::AtomicUsize,
-    }
-    #[async_trait]
-    impl WebSearchTool for CountingSearch {
-        async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(Vec::new())
-        }
-    }
     let tmp = target_temp::test_temp_dir().unwrap();
     let vault = SourceVault::open_with_root(&tmp.path().join("vault"), "filters").unwrap();
     vault
@@ -2630,13 +2536,6 @@ async fn gather_emits_vault_sufficient_event() {
         }
     }
 
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
     let obs = CollectEvents::default();
     let g = WebGatherer::new(Arc::new(PanicSearch), Arc::new(PanicFetch))
         .with_vault(Arc::new(vault))
@@ -3115,13 +3014,6 @@ async fn width_sweep_emits_summary_event() {
     }
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
 
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
     let obs = CollectEvents::default();
     let result = g
         .gather_with_observer("Rust async runtime", 5, Some(&obs))
@@ -3238,13 +3130,6 @@ async fn width_sweep_summary_per_engine_accounting_balances() {
     );
     let (g, _, _) = gatherer_with(hits, pages, Vec::new());
 
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
     let obs = CollectEvents::default();
     let result = g
         .gather_with_observer("Rust async runtime", 10, Some(&obs))
@@ -3379,13 +3264,6 @@ async fn width_sweep_summary_breaks_fetch_failures_down_by_cause() {
     });
     let g = WebGatherer::new(search, Arc::new(fetch));
 
-    #[derive(Default)]
-    struct CollectEvents(Mutex<Vec<GatherEvent>>);
-    impl GatherObserver for CollectEvents {
-        fn on_event(&self, event: GatherEvent) {
-            self.0.lock().unwrap().push(event);
-        }
-    }
     let obs = CollectEvents::default();
     let result = g
         .gather_with_observer("Rust async runtime", 10, Some(&obs))
@@ -3616,35 +3494,7 @@ async fn volume_cap_sets_per_query_search_allowance() {
                 .collect())
         }
     }
-    struct OkFetch;
-    #[async_trait]
-    impl WebFetchTool for OkFetch {
-        async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
-            Ok(WebFetchedPage {
-                published_at: None,
-                url: url.to_string(),
-                title: format!("title-{url}"),
-                body: Arc::from(body256(&format!("body-{url}"))),
-                content_type: None,
-                page_type: None,
-                language: None,
-                author: None,
-            })
-        }
 
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
-        }
-    }
     // Capped run: the search tool sees the cap (2), not the caller's
     // `max_results` (10). 4 hits with a per-query allowance of 2 and a
     // fetch budget of 2 x 1 query = 2 -> 4 considered = 2 captured + 2
@@ -3700,42 +3550,7 @@ async fn fetch_budget_scales_with_sub_query_count() {
                 .collect())
         }
     }
-    struct OkFetch;
-    #[async_trait]
-    impl WebFetchTool for OkFetch {
-        async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
-            Ok(WebFetchedPage {
-                published_at: None,
-                url: url.to_string(),
-                title: format!("title-{url}"),
-                body: Arc::from(body256(&format!("body-{url}"))),
-                content_type: None,
-                page_type: None,
-                language: None,
-                author: None,
-            })
-        }
 
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
-        }
-    }
-    struct ThreeQueries;
-    #[async_trait]
-    impl QueryDecomposer for ThreeQueries {
-        async fn decompose(&self, _topic: &str) -> anyhow::Result<Vec<String>> {
-            Ok((0..3).map(|i| format!("q{i}")).collect())
-        }
-    }
     let g = WebGatherer::new(Arc::new(MultiQuerySearch), Arc::new(OkFetch))
         .with_decomposer(Arc::new(ThreeQueries));
     let result = g.gather_with_observer("topic", 2, None).await.unwrap();
@@ -3772,42 +3587,7 @@ async fn volume_cap_scales_fetch_budget_with_sub_query_count() {
                 .collect())
         }
     }
-    struct OkFetch;
-    #[async_trait]
-    impl WebFetchTool for OkFetch {
-        async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
-            Ok(WebFetchedPage {
-                published_at: None,
-                url: url.to_string(),
-                title: format!("title-{url}"),
-                body: Arc::from(body256(&format!("body-{url}"))),
-                content_type: None,
-                page_type: None,
-                language: None,
-                author: None,
-            })
-        }
 
-        async fn fetch_with_limit(
-            &self,
-            url: &str,
-            max_bytes: usize,
-        ) -> anyhow::Result<WebFetchedPage> {
-            let mut page = self.fetch(url).await?;
-            if page.body.len() > max_bytes {
-                let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
-                page.body = std::sync::Arc::from(truncated);
-            }
-            Ok(page)
-        }
-    }
-    struct ThreeQueries;
-    #[async_trait]
-    impl QueryDecomposer for ThreeQueries {
-        async fn decompose(&self, _topic: &str) -> anyhow::Result<Vec<String>> {
-            Ok((0..3).map(|i| format!("q{i}")).collect())
-        }
-    }
     let g = WebGatherer::new(Arc::new(MultiQuerySearch), Arc::new(OkFetch))
         .with_decomposer(Arc::new(ThreeQueries))
         .with_volume_cap(Some(2));
@@ -4035,4 +3815,64 @@ async fn query_searched_names_the_query_that_finished() {
         Some("Rust async"),
         "the slow first query finishes last; got {searched:?}"
     );
+}
+
+// Mocks shared by several tests in this file. A test that needs a
+// different version declares its own, which shadows these.
+#[derive(Default)]
+struct CollectEvents(Mutex<Vec<GatherEvent>>);
+impl GatherObserver for CollectEvents {
+    fn on_event(&self, event: GatherEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+struct OkFetch;
+#[async_trait]
+impl WebFetchTool for OkFetch {
+    async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
+        Ok(WebFetchedPage {
+            published_at: None,
+            url: url.to_string(),
+            title: format!("title-{url}"),
+            body: Arc::from(body256(&format!("body-{url}"))),
+            content_type: None,
+            page_type: None,
+            language: None,
+            author: None,
+        })
+    }
+
+    async fn fetch_with_limit(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> anyhow::Result<WebFetchedPage> {
+        let mut page = self.fetch(url).await?;
+        if page.body.len() > max_bytes {
+            let truncated = crate::truncate_body_to_bytes(page.body.as_ref(), max_bytes);
+            page.body = std::sync::Arc::from(truncated);
+        }
+        Ok(page)
+    }
+}
+
+#[derive(Default)]
+struct CountingSearch {
+    calls: std::sync::atomic::AtomicUsize,
+}
+#[async_trait]
+impl WebSearchTool for CountingSearch {
+    async fn search(&self, _query: &str, _: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Vec::new())
+    }
+}
+
+struct ThreeQueries;
+#[async_trait]
+impl QueryDecomposer for ThreeQueries {
+    async fn decompose(&self, _topic: &str) -> anyhow::Result<Vec<String>> {
+        Ok((0..3).map(|i| format!("q{i}")).collect())
+    }
 }

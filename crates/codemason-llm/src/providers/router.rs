@@ -9,6 +9,7 @@
 //! provider, it intercepts chat requests, classifies the prompt, and delegates
 //! to the resolved provider/model pair.
 
+use super::streaming_caps;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -190,26 +191,15 @@ impl Provider for RouterProvider {
     /// "no models available" message, and makes the router selectable like a
     /// concrete provider.
     fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "router".to_string(),
-            provider_id: "router".to_string(),
-            name: "Model Router".to_string(),
-            cost: codemason_config::Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: codemason_config::Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: Vec::new(),
-            },
-            context_window: 0,
-            max_output: None,
-            request_multiplier: None,
-            thinking_config: None,
-        }]
+        vec![ModelInfo::catalog(
+            "router",
+            "router",
+            "Model Router",
+            (0.0, 0.0),
+            0,
+            None,
+            streaming_caps(false, false, true, Vec::new()),
+        )]
     }
 
     /// Creates a [`RouterClient`] for routing chat requests.

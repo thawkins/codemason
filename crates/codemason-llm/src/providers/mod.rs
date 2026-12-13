@@ -88,6 +88,78 @@ pub struct ModelInfo {
     pub thinking_config: Option<codemason_types::ThinkingConfig>,
 }
 
+impl ModelInfo {
+    /// A static catalog entry with no request multiplier and no thinking
+    /// config override.
+    ///
+    /// The providers' built-in model lists are long runs of these; this keeps
+    /// each entry to its distinguishing values.
+    ///
+    /// # Arguments
+    ///
+    /// * `provider_id` - the provider the model belongs to.
+    /// * `id` - the model id sent to the API.
+    /// * `name` - the human-readable model name.
+    /// * `(input, output)` - cost in USD per million input and output tokens.
+    /// * `context_window` - the context window in tokens.
+    /// * `max_output` - the maximum output tokens, if known.
+    /// * `capabilities` - what the model supports (see [`streaming_caps`]).
+    ///
+    /// # Returns
+    ///
+    /// The model entry.
+    #[must_use]
+    pub fn catalog(
+        provider_id: &str,
+        id: &str,
+        name: &str,
+        (input, output): (f64, f64),
+        context_window: usize,
+        max_output: Option<usize>,
+        capabilities: Capabilities,
+    ) -> Self {
+        Self {
+            id: id.to_string(),
+            provider_id: provider_id.to_string(),
+            name: name.to_string(),
+            cost: Cost { input, output },
+            capabilities,
+            context_window,
+            max_output,
+            request_multiplier: None,
+            thinking_config: None,
+        }
+    }
+}
+
+/// Capabilities of a streaming model.
+///
+/// # Arguments
+///
+/// * `reasoning` - whether the model reasons before answering.
+/// * `vision` - whether it accepts images.
+/// * `tool_use` - whether it can call tools.
+/// * `thinking_levels` - the thinking levels it accepts.
+///
+/// # Returns
+///
+/// The capabilities, with `streaming` set.
+#[must_use]
+pub const fn streaming_caps(
+    reasoning: bool,
+    vision: bool,
+    tool_use: bool,
+    thinking_levels: Vec<codemason_types::ThinkingLevel>,
+) -> Capabilities {
+    Capabilities {
+        reasoning,
+        streaming: true,
+        vision,
+        tool_use,
+        thinking_levels,
+    }
+}
+
 /// Summary information about a provider and the models it offers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderInfo {
