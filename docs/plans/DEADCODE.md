@@ -74,8 +74,8 @@ Decide per item (reserved for planned work, or test-only):
 
 | Item | Decision needed |
 | --- | --- |
-| `analysis/prompt.rs` fields `audience_scope`, `persona` (research) | "Reserved for T-008". Wire up or delete |
-| `trigger/mcp_notification.rs` `persist_raw_payloads` (agent) | "Reserved for future persistence". Wire up or delete |
+| `analysis/prompt.rs` fields `audience_scope`, `persona` (research) | "Reserved for T-008". Kept for now (owner decision, 2026-12-14) |
+| `trigger/mcp_notification.rs` `persist_raw_payloads` (agent) | "Reserved for future persistence". Kept for now (owner decision, 2026-12-14) |
 | `analysis/prompt.rs` `build_synthesis_prompt`; `web_gatherer/relevance.rs` `compute_relevance_label`, `term_matches` (research) | Kept only so tests can call them. Move tests onto the production entry points, then delete |
 
 Keep (the suppression is correct; not dead code):
