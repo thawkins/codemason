@@ -501,6 +501,48 @@ async fn test_session_menu_no_open_request_when_unbound() {
 }
 
 #[tokio::test]
+async fn test_session_menu_automerge_reads_held_while_autofix_is_off() {
+    // Auto-merge merges on the watcher's ready verdict, which needs Auto-fix
+    // running. Turning Auto-fix off leaves the Auto-merge setting on, and the
+    // row used to keep saying "on" for a request that would never merge.
+    let (mut app, a, _b) = app_with_sidebar().await;
+    let request = codemason_storage::SessionRequest {
+        session_id: a.clone(),
+        forge: "github".to_string(),
+        host: "github.com".to_string(),
+        repo: "acme/app".to_string(),
+        number: 12,
+        title: "Fix".to_string(),
+        web_url: "https://github.com/acme/app/pull/12".to_string(),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    };
+    app.storage.set_session_request(&request).expect("bind");
+    assert!(app.storage.set_session_automerge(&a, true).expect("on"));
+    let label = |app: &codemason_app_core::app::App| {
+        app.sidebar.menu.as_ref().expect("menu").items[2]
+            .label
+            .clone()
+    };
+
+    put_cursor_on(&mut app, &a);
+    app.handle_key_event(key(KeyCode::Char('m'))).await;
+    assert_eq!(label(&app), "Auto-merge: on");
+    app.handle_key_event(key(KeyCode::Esc)).await;
+
+    app.storage.set_autofix_paused(&a, true).expect("pause");
+    put_cursor_on(&mut app, &a);
+    app.handle_key_event(key(KeyCode::Char('m'))).await;
+    assert_eq!(label(&app), "Auto-merge: on (held until Auto-fix runs)");
+    app.handle_key_event(key(KeyCode::Esc)).await;
+
+    app.storage.set_session_autofix(&a, false).expect("off");
+    put_cursor_on(&mut app, &a);
+    app.handle_key_event(key(KeyCode::Char('m'))).await;
+    assert_eq!(label(&app), "Auto-merge: on (held until Auto-fix runs)");
+}
+
+#[tokio::test]
 async fn test_session_menu_autofix_toggle_and_sidebar_glyphs() {
     let (mut app, a, _b) = app_with_sidebar().await;
     let request = codemason_storage::SessionRequest {

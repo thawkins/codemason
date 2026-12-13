@@ -48,9 +48,10 @@
 //!
 //! With nothing watched it says what will fill the panel ([`EMPTY_TEXT`],
 //! [`EMPTY_HINT`]) and offers the one action that gets a request there: a
-//! Material chip labelled [`EMPTY_ACTION`] that puts `/autofix on` in the
-//! prompt, as the Messages pane's starter actions do, leaving the sending to
-//! the reader.
+//! Material chip that puts [`EMPTY_ACTION`] (`/autofix bind`) in the prompt,
+//! or [`EMPTY_RESUME_ACTION`] (`/autofix on`) when the open session is already
+//! bound with Auto-fix off, as the Messages pane's starter actions do, leaving
+//! the sending to the reader.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
@@ -87,15 +88,19 @@ pub const AUTOFIX_LABEL: &str = "Auto-fix";
 pub const EMPTY_TEXT: &str = "No pull or merge request is watched";
 
 /// The line under [`EMPTY_TEXT`]: where a request comes from.
-pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
+pub const EMPTY_HINT: &str = "Open a PR/MR, then bind it in its session to watch it.";
 
-/// The empty pane's one action: the command that starts Auto-fix for the open
-/// session's request, offered as a chip that puts it in the prompt.
+/// The empty pane's action when the open session has no bound request: the
+/// command that binds the session's PR/MR, which also turns Auto-fix on
+/// (`vcs.autofix.default_on`), offered as a chip that puts it in the prompt.
 ///
-/// It is the command [`EMPTY_HINT`] names, so the pane says one thing and
-/// offers the same thing rather than describing a path the reader must then
-/// retype.
-pub const EMPTY_ACTION: &str = "/autofix on";
+/// It used to be `/autofix on`, which refuses an unbound session - and an
+/// empty pane is, most of the time, exactly that session.
+pub const EMPTY_ACTION: &str = "/autofix bind";
+
+/// The empty pane's action when the open session is bound but Auto-fix is
+/// off, so the pane lists nothing: the command that turns it back on.
+pub const EMPTY_RESUME_ACTION: &str = "/autofix on";
 
 /// The button that polls the watched requests now, under the last-poll strip.
 pub const CHECK_NOW: &str = "Check now";
@@ -131,7 +136,10 @@ pub const REMOVE: &str = "Remove";
 /// The tab title.
 pub fn tab_title(app: &mut App) -> String {
     codemason_app_core::sessions_sidebar_state::refresh_if_dirty(app);
-    format!("{AUTOFIX_LABEL} ({})", app.sidebar.watched_requests.len())
+    // A paused request is still Auto-fix's, and it is the one that needs the
+    // user: leaving it out made a pane with only paused requests read `(0)`.
+    let count = app.sidebar.watched_requests.len() + app.sidebar.paused_requests.len();
+    format!("{AUTOFIX_LABEL} ({count})")
 }
 
 /// The colour of the Auto-fix state a row reports: the `primary` role while
@@ -1156,8 +1164,9 @@ fn read_failure(ui: &mut egui::Ui, error: &str, palette: &Palette) {
 /// Draw the pane's empty state: what will fill it, and the one action that gets
 /// a request there.
 ///
-/// The action is a Material assist chip carrying [`EMPTY_ACTION`], the command
-/// [`EMPTY_HINT`] has just named. Pressing it puts that command in the prompt
+/// The action is a Material assist chip carrying [`EMPTY_ACTION`] (or
+/// [`EMPTY_RESUME_ACTION`] for a bound session), the step [`EMPTY_HINT`] has
+/// just named. Pressing it puts that command in the prompt
 /// and moves the focus there, as the Messages pane's starter actions do, so the
 /// reader sends it rather than retyping it. It does not run the command itself:
 /// `/autofix on` acts on the open session, which the pane may not be describing
@@ -1181,14 +1190,21 @@ fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         rgb(palette.m3.on_surface_variant),
     );
     ui.add_space(space::SM);
-    let action = chip::chip(ui, palette, ChipKind::Assist, None, EMPTY_ACTION);
+    // The sidebar's cached binding set answers without a database read in the
+    // frame: an unbound session needs a bind, a bound one only needs Auto-fix
+    // turned back on.
+    let command = match app.session.session_id.as_deref() {
+        Some(id) if app.sidebar.is_bound(id) => EMPTY_RESUME_ACTION,
+        _ => EMPTY_ACTION,
+    };
+    let action = chip::chip(ui, palette, ChipKind::Assist, None, command);
     crate::panels::keyboard_owner::register(ui.ctx(), action.id);
     if action.clicked() {
-        app.session.input = EMPTY_ACTION.to_string();
+        app.session.input = command.to_string();
         // The cursor goes to the end of what was put there, and the completion
         // menus are rebuilt, so a menu opened for the old draft cannot act on
         // the next `Enter`.
-        app.input_edited(EMPTY_ACTION.chars().count());
+        app.input_edited(command.chars().count());
         ui.ctx()
             .memory_mut(|memory| memory.request_focus(crate::panels::prompt::prompt_id()));
     }
@@ -1233,7 +1249,7 @@ fn wakeups(
             geometry.inset,
             Disclosure::None,
             None,
-            NO_WAKEUPS,
+            request.no_wakeups_text(),
             &[],
         );
         return;

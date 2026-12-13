@@ -3116,7 +3116,17 @@ on later polls of the same commit. Turning Auto-merge on also turns
 Auto-fix on (only a watched binding gets a ready verdict) and wakes the
 watcher; turning it off leaves Auto-fix as it is. The Auto-fix panel card of a
 request with Auto-merge on leads its second line with `auto-merge on`, and
-`autofix_status` reports `automerge`.
+`autofix_status` reports `automerge`. Auto-merge acts only on a running
+binding's ready verdict, so while Auto-fix is paused the card says
+`auto-merge held` instead, and the session menu row reads
+`Auto-merge: on (held until Auto-fix runs)` while Auto-fix is off or paused.
+The panel's tab counts watched and paused requests (`Auto-fix (2)`). Its empty
+state offers `/autofix bind` for a session with no bound request and
+`/autofix on` for a bound session whose Auto-fix is off. A request whose
+wake-ups or attempt counts could not be read says
+`Wake-up history could not be read` instead of `No wake-ups yet` and shows no
+counts. `/autofix on|off` clears `autofix_panel_read_at`, so the panel is
+re-read at once.
 
 
 Each new item is stored in `autofix_events` once it has woken the session, so a

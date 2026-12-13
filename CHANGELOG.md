@@ -21,6 +21,21 @@
 
 ### Fixed
 
+- Fixed: the empty Auto-fix panel offered `/autofix on`, which fails in a
+  session with no bound request - the usual case for an empty panel. It now
+  offers `/autofix bind`, or `/autofix on` for a bound session whose Auto-fix
+  is off.
+- Fixed: Auto-merge read "on" in the session menu and on a paused card while
+  Auto-fix was off or paused, although it can merge only while Auto-fix runs.
+  The menu now says `Auto-merge: on (held until Auto-fix runs)` and the card
+  `auto-merge held`.
+- Fixed: the Auto-fix tab count left out paused requests, the ones waiting on
+  the user.
+- Fixed: after `/autofix on|off` the Auto-fix panel kept showing the old state
+  until its next periodic read; it is now re-read at once.
+- Fixed: a wake-up history or attempt count the panel could not read was shown
+  as `No wake-ups yet` and zero attempts; the card now says
+  `Wake-up history could not be read`.
 - Fixed: Auto-fix could wake a session without end when the agent pushed a
   new commit on every wake-up. The attempt cap counts wake-ups per head commit,
   so each push restarted it and "CI red, push, CI red" never paused. A new

@@ -132,3 +132,26 @@ fn test_autofix_panel_reading_counts_as_pending_work() {
         app.autofix_panel.rows.len()
     );
 }
+
+#[test]
+fn test_autofix_panel_read_marks_an_unreadable_history_instead_of_an_empty_one() {
+    // A wake-up read that failed was drawn as "No wake-ups yet", and a count
+    // that failed as zero attempts: facts the panel did not have. The row now
+    // says its history could not be read.
+    use codemason_app_core::autofix_panel::{
+        AutofixWatcherView, HISTORY_UNREADABLE, NO_WAKEUPS, read_panel,
+    };
+    let app = app_watching_one_request();
+    app.storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("DROP TABLE autofix_events;")
+        .expect("drop the wake-up history");
+
+    let read = read_panel(&app.storage, AutofixWatcherView::default());
+    assert_eq!(read.view.rows.len(), 1, "the binding itself was read");
+    assert!(read.view.rows[0].history_unreadable);
+    let lines = read.view.text_lines(chrono::Utc::now());
+    assert!(lines.iter().any(|l| l == HISTORY_UNREADABLE), "{lines:?}");
+    assert!(!lines.iter().any(|l| l == NO_WAKEUPS), "{lines:?}");
+}

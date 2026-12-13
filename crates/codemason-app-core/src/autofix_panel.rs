@@ -49,6 +49,12 @@ pub const WAKEUPS_LABEL: &str = "Wake-ups";
 /// repeated by [`AutofixPanelView::text_lines`].
 pub const NO_WAKEUPS: &str = "No wake-ups yet";
 
+/// The line under a request whose wake-up history or attempt counts could not
+/// be read, in place of [`NO_WAKEUPS`] and the counts: an unreadable history
+/// is not an empty one, and zero attempts would be a fact the panel does not
+/// have.
+pub const HISTORY_UNREADABLE: &str = "Wake-up history could not be read";
+
 /// The section a request whose session has no project is listed under.
 pub const NO_PROJECT_LABEL: &str = "No project";
 
@@ -192,6 +198,10 @@ pub struct AutofixRow {
     pub wakeups: Vec<AutofixWakeup>,
     /// Whether the request has had more wake-ups than `wakeups` lists.
     pub more_wakeups: bool,
+    /// Whether its wake-ups or attempt counts could not be read, so
+    /// `wakeups` and `attempts` are empty for want of data, not for want of
+    /// wake-ups.
+    pub history_unreadable: bool,
 }
 
 impl AutofixRow {
@@ -271,9 +281,9 @@ impl AutofixRow {
     #[must_use]
     pub fn details(&self) -> String {
         let mut text = self.location();
-        if self.automerge {
+        if let Some(fact) = self.automerge_fact() {
             text.push_str(" - ");
-            text.push_str(autofix_text::AUTOMERGE_FACT);
+            text.push_str(fact);
         }
         if let Some(trigger) = &self.last_trigger {
             text.push_str(" - ");
@@ -304,19 +314,37 @@ impl AutofixRow {
     ///
     /// # Returns
     ///
-    /// [`autofix_text::WAITING_FACT`] for a paused request, then
-    /// [`autofix_text::AUTOMERGE_FACT`] when it will be merged without asking;
-    /// empty when it has neither.
+    /// [`autofix_text::WAITING_FACT`] for a paused request, then the Auto-merge
+    /// fact ([`Self::automerge_fact`]); empty when it has neither.
     #[must_use]
     pub fn lead_facts(&self) -> Vec<String> {
         let mut parts = Vec::new();
         if self.mode == AutofixMode::Paused {
             parts.push(autofix_text::WAITING_FACT.to_string());
         }
-        if self.automerge {
-            parts.push(autofix_text::AUTOMERGE_FACT.to_string());
+        if let Some(fact) = self.automerge_fact() {
+            parts.push(fact.to_string());
         }
         parts
+    }
+
+    /// The Auto-merge fact for this row: [`autofix_text::AUTOMERGE_FACT`] when
+    /// it will merge, [`autofix_text::AUTOMERGE_HELD_FACT`] when Auto-merge is
+    /// on but Auto-fix is not running, so nothing will merge; `None` when
+    /// Auto-merge is off.
+    ///
+    /// Auto-merge acts on the watcher's ready verdict, so a paused binding
+    /// never merges: saying "auto-merge on" there promised a merge that could
+    /// not happen.
+    #[must_use]
+    pub fn automerge_fact(&self) -> Option<&'static str> {
+        match (self.automerge, self.mode) {
+            (false, _) => None,
+            (true, AutofixMode::On) => Some(autofix_text::AUTOMERGE_FACT),
+            (true, AutofixMode::Paused | AutofixMode::Off) => {
+                Some(autofix_text::AUTOMERGE_HELD_FACT)
+            }
+        }
     }
 
     /// The facts that follow [`Self::location`], in reading order.
@@ -353,6 +381,9 @@ impl AutofixRow {
     /// The non-zero counts joined by two spaces; empty when nothing fired.
     #[must_use]
     pub fn attempts_text(&self) -> String {
+        if self.history_unreadable {
+            return String::new();
+        }
         self.attempts
             .iter()
             .filter(|(_, count)| *count > 0)
@@ -398,6 +429,17 @@ impl AutofixRow {
             lines.push(MORE_WAKEUPS.to_string());
         }
         lines
+    }
+
+    /// The line drawn when [`Self::wakeup_lines`] is empty: [`NO_WAKEUPS`], or
+    /// [`HISTORY_UNREADABLE`] when the history could not be read.
+    #[must_use]
+    pub fn no_wakeups_text(&self) -> &'static str {
+        if self.history_unreadable {
+            HISTORY_UNREADABLE
+        } else {
+            NO_WAKEUPS
+        }
     }
 
     /// Why `wakeup` fired, without the request label its stored summary
@@ -646,7 +688,7 @@ impl AutofixPanelView {
                 lines.push(WAKEUPS_LABEL.to_string());
                 let wakeups = row.wakeup_lines(now);
                 if wakeups.is_empty() {
-                    lines.push(NO_WAKEUPS.to_string());
+                    lines.push(row.no_wakeups_text().to_string());
                 } else {
                     lines.extend(wakeups);
                 }
@@ -766,6 +808,7 @@ pub fn autofix_view(
             attempts: counts,
             wakeups: recent,
             more_wakeups,
+            history_unreadable: false,
         });
     }
     rows.sort_by(|a, b| {
@@ -846,7 +889,13 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
         }
     };
     let beat = WatcherHeartbeat::load(storage);
-    let view = autofix_view(
+    // Sessions whose wake-ups or counts could not be read. The closures can
+    // only return a value, so they note the failure here and the rows are
+    // marked after the view is built: an unreadable history is drawn as
+    // unreadable, never as "No wake-ups yet" or zero attempts.
+    let unreadable: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::default();
+    let mut view = autofix_view(
         bindings.clone(),
         beat.as_ref(),
         Utc::now(),
@@ -854,10 +903,14 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
             let Some(sha) = &binding.state.head_sha else {
                 return 0;
             };
-            // An unreadable count reads as 0 in the panel's "attempts" line,
-            // which is the count it has to draw; the shared helper logs it.
+            // The shared helper logs the failure.
             codemason_agent::autofix::attempt_count(storage, &binding.request.session_id, sha, kind)
-                .unwrap_or(0)
+                .unwrap_or_else(|| {
+                    unreadable
+                        .borrow_mut()
+                        .insert(binding.request.session_id.clone());
+                    0
+                })
         },
         // One more than the panel lists, so the row can say that earlier
         // wake-ups exist instead of ending silently at the cap. The whole
@@ -869,10 +922,17 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
                 .autofix_wakeups(&binding.request, WAKEUP_LIMIT + 1)
                 .unwrap_or_else(|e| {
                     tracing::warn!(error = %e, "autofix panel: wake-ups unreadable");
+                    unreadable
+                        .borrow_mut()
+                        .insert(binding.request.session_id.clone());
                     Vec::new()
                 })
         },
     );
+    let unreadable = unreadable.into_inner();
+    for row in &mut view.rows {
+        row.history_unreadable = unreadable.contains(&row.session_id);
+    }
     PanelRead {
         view,
         bindings: Some(bindings),

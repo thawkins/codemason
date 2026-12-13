@@ -1202,6 +1202,9 @@ impl App {
         let request = self.session_request_of(id)?.ok_or(NOT_BOUND)?;
         let storage = Arc::clone(&self.storage);
         self.write_bound_setting(&request, |sid| storage.set_session_autofix(sid, on))?;
+        // The panel's rows changed: re-read them now, as the Auto-merge toggle
+        // does, instead of showing the old state until the periodic read.
+        self.autofix_panel_read_at = None;
         self.autofix_status.remove(&request.session_id);
         if !on {
             return Ok(format!("Auto-fix off for {}.", label_of(&request)));
