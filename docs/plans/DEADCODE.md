@@ -62,7 +62,13 @@ Delete (superseded or never wired):
 | `session/loop_steps.rs:1881` `finalize_assistant_message` (agent) | No caller |
 | `session/loop_steps.rs:104/143` fields `assistant_parts`, `cumulative_model_wait_ms`, `llm_request_start`, `should_break` (agent) | Written, never read |
 | `masterfetch/links.rs` `CONTENT_ELEMENTS`, `is_in_content`; `masterfetch/security.rs` `CLOUD_METADATA_IP` (tools-extended) | No caller |
-| `analysis/prompt.rs` `SynthesisPromptBuilder::config`, `cfg` (research) | No caller |
+| `analysis/prompt.rs` `SynthesisPromptBuilder::cfg` (research) | No caller. (`config` is kept: the inline unit tests use it to set the T-003..T-008 knobs) |
+
+Status: the delete list above is done. Deleting `finalize_assistant_message`
+left `LoopState::assistant_parts` and `cumulative_model_wait_ms` unread, and
+the `LlmStepResult` fields left `call_llm_step`'s and `run_llm_exchange`'s
+`llm_request_start` parameter unused, so those went too. `CLOUD_METADATA_IP`
+removal loses no protection: `169.254.0.0/16` is blocked as link-local.
 
 Decide per item (reserved for planned work, or test-only):
 
@@ -109,7 +115,7 @@ PR.
 
 1. Phase 1 - in a separate pull request.
 2. Phase 2 - done.
-3. Phase 3 delete list - about 1 hour; decisions list needs an owner answer first.
+3. Phase 3 delete list - done; decisions list needs an owner answer first.
 4. Phase 4 - about 1 hour (mostly `cargo check --all-targets` cycles).
 5. Phase 5 - about 1 to 2 days, one crate per PR.
 
