@@ -80,9 +80,51 @@ fn cached_chat_messages_for_version_misses_on_version_change() {
     // Different version -> miss.
     let cached = state.cached_chat_messages_for_version(99);
     assert!(cached.is_none());
+    // The caller rebuilds and stores the transcript for version 99.
+    state.store_chat_messages(
+        std::sync::Arc::new(
+            msgs.iter()
+                .map(|m| codemason_llm::llm::ChatMessage {
+                    role: "user".to_string(),
+                    content: codemason_llm::llm::ChatContent::Text(m.parts[0].text_clone()),
+                })
+                .collect(),
+        ),
+        None,
+    );
     // Same version -> hit.
     let cached = state.cached_chat_messages_for_version(99);
     assert!(cached.is_some());
+}
+
+/// A miss whose rebuild never stores (the turn was dropped mid-rebuild) must
+/// not mark the old transcript as current. Recording the version on the miss
+/// made the next lookup for that version return the stale transcript built
+/// for the previous history.
+#[test]
+fn cached_chat_messages_for_version_misses_after_an_abandoned_rebuild() {
+    let mut state = SessionState::new("s1");
+    let msgs = [user_message("m1", "hello")];
+    assert!(state.cached_chat_messages_for_version(1).is_none());
+    state.store_chat_messages(
+        std::sync::Arc::new(
+            msgs.iter()
+                .map(|m| codemason_llm::llm::ChatMessage {
+                    role: "user".to_string(),
+                    content: codemason_llm::llm::ChatContent::Text(m.parts[0].text_clone()),
+                })
+                .collect(),
+        ),
+        None,
+    );
+    // The history changes; the rebuild for version 2 is abandoned before it
+    // stores anything.
+    assert!(state.cached_chat_messages_for_version(2).is_none());
+    // Retrying version 2 must rebuild, not return version 1's transcript.
+    assert!(
+        state.cached_chat_messages_for_version(2).is_none(),
+        "the transcript stored for version 1 was served as current for version 2"
+    );
 }
 
 #[test]
@@ -127,10 +169,11 @@ fn cache_hit_shares_the_stored_allocation() {
         role: "user".to_string(),
         content: codemason_llm::llm::ChatContent::Text("hello".to_string()),
     }]);
-    state.store_chat_messages(std::sync::Arc::clone(&stored), None);
     let version = 5u64;
-    // First call records the version but returns None (no prior version match).
+    // First call misses; the caller then stores the transcript it rebuilt for
+    // this version, which is what makes the version current.
     assert!(state.cached_chat_messages_for_version(version).is_none());
+    state.store_chat_messages(std::sync::Arc::clone(&stored), None);
     let hit = state
         .cached_chat_messages_for_version(version)
         .expect("repeat call hits");

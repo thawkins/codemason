@@ -169,3 +169,42 @@ fn test_resolve_aws_credentials_falls_back_to_default_profile() {
 
     clear_aws_env();
 }
+
+/// The documented region precedence puts `AWS_BEDROCK_REGION` / `AWS_REGION`
+/// first, so a `region` key in the selected profile must not override them.
+#[test]
+fn test_resolve_aws_credentials_env_region_beats_profile_region() {
+    let _guard = env_lock();
+    clear_aws_env();
+
+    let mut file = tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile");
+    file.write_all(
+        b"[default]\naws_access_key_id = AKIADEFAULT\naws_secret_access_key = defaultsecret\nregion = us-east-1\n",
+    )
+    .expect("write");
+    file.flush().expect("flush");
+
+    // SAFETY: exclusive access via ENV_LOCK.
+    unsafe {
+        std::env::set_var(
+            "AWS_SHARED_CREDENTIALS_FILE",
+            file.path().to_string_lossy().to_string(),
+        );
+        std::env::set_var("AWS_REGION", "ap-southeast-2");
+    }
+    let creds = resolve_aws_credentials(&HashMap::new()).expect("default profile creds");
+    assert_eq!(
+        creds.region, "ap-southeast-2",
+        "AWS_REGION must beat profile"
+    );
+
+    // SAFETY: exclusive access via ENV_LOCK.
+    unsafe { std::env::set_var("AWS_BEDROCK_REGION", "eu-west-1") };
+    let creds = resolve_aws_credentials(&HashMap::new()).expect("default profile creds");
+    assert_eq!(
+        creds.region, "eu-west-1",
+        "AWS_BEDROCK_REGION must beat profile"
+    );
+
+    clear_aws_env();
+}

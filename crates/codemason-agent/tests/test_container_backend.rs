@@ -870,3 +870,61 @@ async fn container_provision_failure_is_sticky_per_session_only() {
     let calls = std::fs::read_to_string(&log).expect("runtime call log");
     assert_eq!(calls.lines().count(), 2, "one failed and one fresh `run`");
 }
+
+/// A `Bash` timeout must kill the command *inside* the sandbox, not only the
+/// host-side `exec` client (killing the client leaves the in-container process
+/// running for the rest of the sandbox's life), and must report a timed-out
+/// Bash failure with the partial output, as the local backend does.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_bash_timeout_kills_the_in_sandbox_command() {
+    // `exec` runs the script on the host, standing in for the sandbox shell.
+    let dir = scratch_dir("container-bash-timeout");
+    let runtime = scripted_runtime(
+        &dir,
+        "  container) echo true; exit 0 ;;\n  exec) shift 2; exec \"$@\" ;;",
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+
+    let (bash, _) = NamedTool::new("Bash");
+    let result = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &bash,
+            input: json!({
+                "command": "echo partial; sh -c 'echo $$ > pid; exec sleep 300'",
+                "timeout": 1
+            }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+
+    let pid = std::fs::read_to_string(workspace.join("pid")).expect("pid written");
+    let proc_dir = std::path::Path::new("/proc").join(pid.trim());
+    // A SIGKILLed process can linger briefly before it is reaped.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while proc_dir.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let survived = proc_dir.exists();
+    if survived {
+        // INTENTIONAL: clean up the leaked process before failing.
+        let _ = std::process::Command::new("kill")
+            .args(["-9", pid.trim()])
+            .status();
+    }
+    assert!(!survived, "the in-sandbox command survived the timeout");
+    let error = format!("{:#}", result.expect_err("a timeout is a Bash failure"));
+    assert!(
+        error.contains("timed out after 1 seconds") && error.contains("partial"),
+        "timeout error must name the timeout and keep partial output: {error}"
+    );
+}

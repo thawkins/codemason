@@ -112,3 +112,27 @@ fn test_split_keeps_separator_inside_quoted_substitution() {
         vec!["echo \"$(echo \"a;b\")\"".to_string(), "ls".to_string()]
     );
 }
+
+#[test]
+fn test_split_keeps_ampersand_in_redirections() {
+    // The `&` in `2>&1`, `<&3`, `&>` and `&>>` is part of a redirection, not a
+    // background separator. Splitting it produced bogus sub-commands such as
+    // `1`, which the permission loop then prompted for (and could grant).
+    assert_eq!(
+        split_bash_command("cargo build 2>&1 | tail -5"),
+        vec!["cargo build 2>&1".to_string(), "tail -5".to_string()]
+    );
+    assert_eq!(
+        split_bash_command("cat <&3; ls &> out; ls &>> log"),
+        vec![
+            "cat <&3".to_string(),
+            "ls &> out".to_string(),
+            "ls &>> log".to_string()
+        ]
+    );
+    // SEC-011: a bare background `&` must still split.
+    assert_eq!(
+        split_bash_command("ls & rm -rf docs/"),
+        vec!["ls".to_string(), "rm -rf docs/".to_string()]
+    );
+}

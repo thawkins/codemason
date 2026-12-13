@@ -758,3 +758,153 @@ async fn test_router_vision_fallback_warms_all_tiers_for_dynamic_providers() {
         "fallback should select the dynamic provider's vision model"
     );
 }
+
+/// The fallback search tries every higher tier before any lower one. A MEDIUM
+/// prompt with MEDIUM and COMPLEX empty must reach REASONING, not SIMPLE.
+#[tokio::test]
+async fn test_router_fallback_prefers_higher_tiers_over_lower() {
+    let mut config = config_with_known_models();
+    for tier in [Tier::Medium, Tier::Complex] {
+        config.tiers.insert(
+            tier.to_string(),
+            TierConfig {
+                models: vec![],
+                timeout_ms: None,
+            },
+        );
+    }
+    // Any composite score lands in MEDIUM.
+    config.boundaries.simple_medium = 0.0;
+    config.boundaries.medium_complex = 2.0;
+    config.boundaries.complex_reasoning = 3.0;
+    let (registry, seen_model) = registry_with_fake_provider();
+    let client = RouterClient::new(config, Some(registry), None);
+    let stream = client
+        .chat(request_with_prompt("hi"))
+        .await
+        .expect("router should fall back to another tier");
+    collect_events(stream).await;
+    assert_eq!(
+        seen_model.lock().unwrap().as_deref(),
+        Some("claude-opus-4-20250514"),
+        "router should fall back to the higher REASONING tier before SIMPLE"
+    );
+}
+
+/// Classify one request and return the dimension names the router reported.
+async fn reported_dimensions(messages: Vec<ChatMessage>) -> Vec<String> {
+    let bus = Arc::new(codemason_types::event::EventBus::new(8));
+    let mut rx = bus.subscribe();
+    let (registry, _seen_model) = registry_with_fake_provider();
+    let client = RouterClient::new(config_with_known_models(), Some(registry), None)
+        .with_event_bus(Some(Arc::clone(&bus)));
+    let mut request = request_with_prompt("unused");
+    request.messages = Arc::new(messages);
+    request.session_id = Some("s1".to_string());
+    let stream = client.chat(request).await.expect("router chat");
+    collect_events(stream).await;
+    loop {
+        match rx.try_recv().expect("classification event") {
+            codemason_types::event::Event::RouterClassification { dimensions, .. } => {
+                return dimensions.into_iter().map(|(name, _)| name).collect();
+            }
+            _ => continue,
+        }
+    }
+}
+
+/// The current prompt is not "history": a fresh conversation must not light
+/// up the context-dependency dimension, while one with prior turns does.
+#[tokio::test]
+async fn test_router_history_excludes_current_prompt() {
+    let user = |text: &str| ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Text(text.to_string()),
+    };
+    let fresh = reported_dimensions(vec![user("hi")]).await;
+    assert!(
+        !fresh.iter().any(|d| d == "context_dependency"),
+        "a fresh prompt has no history, got dimensions {fresh:?}"
+    );
+
+    let assistant = ChatMessage {
+        role: "assistant".to_string(),
+        content: ChatContent::Text("hello".to_string()),
+    };
+    let followup = reported_dimensions(vec![user("hey"), assistant, user("hi")]).await;
+    assert!(
+        followup.iter().any(|d| d == "context_dependency"),
+        "prior turns are history, got dimensions {followup:?}"
+    );
+}
+
+/// A stored key the test can rotate between calls.
+struct RotatingAuth(std::sync::Mutex<String>);
+
+impl codemason_types::provider_auth::ProviderAuthSource for RotatingAuth {
+    fn get_provider_auth(&self, _provider_id: &str) -> Result<Option<String>> {
+        Ok(Some(self.0.lock().unwrap().clone()))
+    }
+}
+
+/// Records the API key each downstream client was created with.
+struct KeyRecordingProvider(Arc<std::sync::Mutex<Vec<String>>>);
+
+#[async_trait::async_trait]
+impl Provider for KeyRecordingProvider {
+    fn id(&self) -> &'static str {
+        "fake"
+    }
+    fn name(&self) -> &'static str {
+        "Fake Provider"
+    }
+    fn default_models(&self) -> Vec<ModelInfo> {
+        vec![]
+    }
+    fn as_any_static(&self) -> &dyn std::any::Any {
+        self
+    }
+    async fn create_client(
+        &self,
+        api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, Value>,
+    ) -> Result<Box<dyn LlmClient>> {
+        self.0.lock().unwrap().push(api_key.to_string());
+        Ok(Box::new(MockLlmClient::with_scenario(
+            MockScenario::SimpleTextReply,
+        )))
+    }
+}
+
+/// A rotated stored key must reach the downstream client: the warm-client
+/// cache is reused only while the resolved key is unchanged.
+#[tokio::test]
+async fn test_router_rebuilds_downstream_client_after_key_rotation() {
+    let keys = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut registry = ProviderRegistry::new();
+    registry.register(Box::new(KeyRecordingProvider(Arc::clone(&keys))));
+    let auth = Arc::new(RotatingAuth(std::sync::Mutex::new("old-key".to_string())));
+    let client = RouterClient::new(
+        config_with_known_models(),
+        Some(Arc::new(registry)),
+        Some(Arc::clone(&auth)
+            as Arc<
+                dyn codemason_types::provider_auth::ProviderAuthSource,
+            >),
+    );
+
+    for _ in 0..2 {
+        let stream = client.chat(request_with_prompt("hi")).await.expect("chat");
+        collect_events(stream).await;
+    }
+    *auth.0.lock().unwrap() = "new-key".to_string();
+    let stream = client.chat(request_with_prompt("hi")).await.expect("chat");
+    collect_events(stream).await;
+
+    assert_eq!(
+        *keys.lock().unwrap(),
+        vec!["old-key".to_string(), "new-key".to_string()],
+        "the client is reused for an unchanged key and rebuilt after rotation"
+    );
+}

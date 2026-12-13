@@ -62,8 +62,9 @@ impl std::fmt::Debug for AwsCredentials {
 /// Region resolution precedence:
 /// 1. `AWS_BEDROCK_REGION` environment variable (Bedrock-specific override, FR-006)
 /// 2. `AWS_REGION` environment variable (FR-005)
-/// 3. `region` from `options` HashMap (FR-004)
-/// 4. Default `us-east-1`
+/// 3. `region` key of the resolved profile (profile credentials only)
+/// 4. `region` from `options` HashMap (FR-004)
+/// 5. Default `us-east-1`
 ///
 /// # Errors
 ///
@@ -93,7 +94,12 @@ pub fn resolve_aws_credentials(
         // is named; most setups (`aws configure`) only write that section.
         .unwrap_or_else(|| "default".to_string());
 
-    if let Some(creds) = creds_from_profile(&profile_name, &region)? {
+    if let Some(mut creds) = creds_from_profile(&profile_name, &region)? {
+        // The profile's `region` key may only fill in for an unset env region:
+        // AWS_BEDROCK_REGION / AWS_REGION outrank it (FR-005, FR-006).
+        if let Some(env_region) = env_region() {
+            creds.region = env_region;
+        }
         tracing::debug!(region = %region, profile = %profile_name, source = "aws_profile", "Resolved AWS credentials");
         return Ok(creds);
     }
@@ -130,13 +136,7 @@ pub fn resolve_aws_credentials(
 /// 4. Default `us-east-1`
 #[allow(clippy::implicit_hasher)] // called with the same plain std HashMap as resolve_aws_credentials
 pub fn resolve_region(options: &std::collections::HashMap<String, serde_json::Value>) -> String {
-    // FR-006: Bedrock-specific region override
-    if let Some(region) = codemason_config::credential_env::read_config_env("AWS_BEDROCK_REGION") {
-        return region;
-    }
-
-    // FR-005: General AWS region
-    if let Some(region) = codemason_config::credential_env::read_config_env("AWS_REGION") {
+    if let Some(region) = env_region() {
         return region;
     }
 
@@ -149,6 +149,15 @@ pub fn resolve_region(options: &std::collections::HashMap<String, serde_json::Va
 
     // Default
     "us-east-1".to_string()
+}
+
+/// Returns the region set by environment variable, if any.
+///
+/// 1. `AWS_BEDROCK_REGION` (FR-006, Bedrock-specific override)
+/// 2. `AWS_REGION` (FR-005)
+fn env_region() -> Option<String> {
+    codemason_config::credential_env::read_config_env("AWS_BEDROCK_REGION")
+        .or_else(|| codemason_config::credential_env::read_config_env("AWS_REGION"))
 }
 
 /// Attempts to read credentials from environment variables.

@@ -17,11 +17,11 @@
 //! ```
 //!
 //! The image is expected to provide a minimal POSIX shell userland (`sh`, `sed`,
-//! `grep`, `find`, `base64`); the container command is `sleep infinity` so the
-//! sandbox stays up for the whole session and each tool call is one cheap
-//! `exec`. The container is created before the first tool call is dispatched, so
-//! the project is "made available to it" (FR-009) as a workspace that survives the
-//! session.
+//! `grep`, `find`, `base64`, and `setsid` for the `Bash` timeout watchdog); the
+//! container command is `sleep infinity` so the sandbox stays up for the whole
+//! session and each tool call is one cheap `exec`. The container is created
+//! before the first tool call is dispatched, so the project is "made available
+//! to it" (FR-009) as a workspace that survives the session.
 //!
 //! ## Workspace isolation (FR-020, FR-035)
 //!
@@ -576,11 +576,19 @@ impl ExecutionBackend for ContainerBackend {
                 })?;
             self.ensure_ready(&call.ctx.session_id).await?;
 
-            let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120);
-            let script = format!("cd {} && {command}", sq(&self.workspace));
+            let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120).max(1);
+            let script = sandbox_timeout_script(
+                &format!("cd {} && {command}", sq(&self.workspace)),
+                timeout_secs,
+            );
             let started = Instant::now();
+            // The in-sandbox watchdog enforces `timeout_secs`; the host deadline
+            // is only a backstop for a wedged runtime, so it gets a grace period.
             let output = self
-                .exec_in_container(&script, Duration::from_secs(timeout_secs.max(1)))
+                .exec_in_container(
+                    &script,
+                    Duration::from_secs(timeout_secs.saturating_add(SANDBOX_TIMEOUT_GRACE_SECS)),
+                )
                 .await
                 .with_context(|| {
                     format!(
@@ -588,7 +596,13 @@ impl ExecutionBackend for ContainerBackend {
                         self.container, self.runtime
                     )
                 })?;
-            return Ok(self.bash_output(output, started.elapsed(), timeout_secs, &command));
+            let elapsed = started.elapsed();
+            if output.status.code() == Some(SANDBOX_TIMEOUT_EXIT)
+                && elapsed >= Duration::from_secs(timeout_secs)
+            {
+                return Err(sandbox_timeout_error(&output, timeout_secs, &command));
+            }
+            return Ok(self.bash_output(output, elapsed, &command));
         }
 
         // 2. The file/search subset the sandbox can serve through `exec`.
@@ -631,7 +645,6 @@ impl ContainerBackend {
         &self,
         output: std::process::Output,
         elapsed: Duration,
-        timeout_secs: u64,
         command: &str,
     ) -> crate::tool::ToolOutput {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -652,11 +665,6 @@ impl ContainerBackend {
         }
         if content.is_empty() {
             content = "(no output)".to_string();
-        }
-        if !output.status.success() && output.status.code().is_none() {
-            content = format!(
-                "Command timed out after {timeout_secs}s inside the sandbox and was killed.\n{content}"
-            );
         }
         let content = codemason_types::sanitize::redact_secrets(&content);
         let content =
@@ -682,6 +690,65 @@ impl ContainerBackend {
             })),
         }
     }
+}
+
+/// Exit status the sandbox watchdog script reports when it killed the command
+/// (the same value GNU `timeout` uses).
+const SANDBOX_TIMEOUT_EXIT: i32 = 124;
+
+/// Extra seconds the host-side `exec` deadline allows beyond the `Bash`
+/// timeout, so the in-sandbox watchdog fires first.
+const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
+
+/// Wrap `inner` so the sandbox itself kills it after `timeout_secs`.
+///
+/// Killing the host-side `exec` client does not signal the process inside the
+/// container, so the timeout has to be enforced in there. Busybox `timeout`
+/// only signals its direct child (a `cmd; sleep` or a pipeline would survive),
+/// so the command runs in its own session via `setsid` and a watchdog kills
+/// that whole process group. The script exits [`SANDBOX_TIMEOUT_EXIT`] when
+/// the watchdog fired, otherwise with the command's own status.
+fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
+    format!(
+        "setsid sh -lc {inner} & c=$!; \
+         setsid sh -c \"sleep {timeout_secs}; kill -KILL -$c\" 2>/dev/null & w=$!; \
+         wait $c; rc=$?; \
+         if kill -KILL -$w 2>/dev/null; then exit $rc; fi; exit {SANDBOX_TIMEOUT_EXIT}",
+        inner = sq(inner)
+    )
+}
+
+/// The `Bash` timeout failure, worded like the host `Bash` tool's so both
+/// backends report a timeout the same way, with the partial output kept.
+fn sandbox_timeout_error(
+    output: &std::process::Output,
+    timeout_secs: u64,
+    command: &str,
+) -> anyhow::Error {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut partial = stdout.into_owned();
+    if !stderr.is_empty() {
+        if !partial.is_empty() {
+            partial.push('\n');
+        }
+        partial.push_str("[stderr]\n");
+        partial.push_str(&stderr);
+    }
+    let partial = codemason_types::sanitize::redact_secrets(&partial);
+    let partial =
+        codemason_tools_core::truncate::truncate_content(&partial, MAX_OUTPUT_LINES.max(40));
+    let partial_note = if partial.is_empty() {
+        " No output was captured before the timeout.".to_string()
+    } else {
+        format!("\nPartial output captured before timeout:\n{partial}")
+    };
+    anyhow::anyhow!(
+        "Command timed out after {timeout_secs} seconds inside the sandbox and was killed. \
+         The command did not complete within the timeout; investigate the reason it \
+         stalled. Command: {}{partial_note}",
+        codemason_types::sanitize::redact_secrets(command)
+    )
 }
 
 /// Translate a core file/search tool into a sandbox `sh -lc` script.

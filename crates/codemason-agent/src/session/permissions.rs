@@ -230,6 +230,13 @@ pub fn split_bash_command(command: &str) -> Vec<String> {
                 substitution_depth -= 1;
                 current.push(c);
             }
+            // The `&` of a redirection (`2>&1`, `<&3`, `&>`, `&>>`) is not a
+            // separator; splitting it produced bogus sub-commands such as `1`.
+            '&' if matches!(current.chars().last(), Some('>' | '<'))
+                || chars.peek() == Some(&'>') =>
+            {
+                current.push(c);
+            }
             '&' | '|' | ';' if !in_single_quote && !in_double_quote && substitution_depth == 0 => {
                 // SEC-011: split on a *single* `&`/`|` too, not only the doubled
                 // forms. Previously `ls & rm -rf docs/` stayed one sub-command

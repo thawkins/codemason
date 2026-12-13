@@ -865,13 +865,23 @@ fn sha256_file(path: &Path) -> Result<String> {
 
 /// Create a tar.gz archive from a directory.
 fn create_tarball(source_dir: &Path, output_path: &Path) -> Result<()> {
+    let file = File::create(output_path)
+        .with_context(|| format!("Failed to create archive: {}", output_path.display()))?;
+    write_tarball(source_dir, file)?;
+    Ok(())
+}
+
+/// Write `source_dir` as a gzip-compressed tarball into `writer` and return
+/// the writer once the gzip stream is complete.
+///
+/// Split from [`create_tarball`] so the gzip completion path can be tested
+/// against a failing writer.
+fn write_tarball<W: std::io::Write>(source_dir: &Path, writer: W) -> Result<W> {
     use flate2::Compression;
     use flate2::write::GzEncoder;
     use tar::Builder;
 
-    let file = File::create(output_path)
-        .with_context(|| format!("Failed to create archive: {}", output_path.display()))?;
-    let encoder = GzEncoder::new(file, Compression::default());
+    let encoder = GzEncoder::new(writer, Compression::default());
     let mut tar = Builder::new(encoder);
 
     // Add all files and directories
@@ -894,8 +904,12 @@ fn create_tarball(source_dir: &Path, output_path: &Path) -> Result<()> {
         }
     }
 
-    tar.finish()?;
-    Ok(())
+    // `Builder::finish` only writes the tar end blocks into the encoder; the
+    // buffered deflate data and the gzip CRC trailer are written when the
+    // encoder finishes. Dropping it instead would swallow a write error there
+    // (e.g. a full disk) and report a truncated archive as success.
+    let encoder = tar.into_inner()?;
+    Ok(encoder.finish()?)
 }
 
 #[cfg(test)]

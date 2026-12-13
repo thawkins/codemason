@@ -297,9 +297,15 @@ pub fn compute_change_summary(capture: &LoopCapture, dir: &Path) -> ChangeSummar
         }
     }
 
-    // Created: live files the capture never saw.
+    // Created: live files the capture never saw. Files over the capture cap
+    // are out of the capture's scope (it skips them, and rollback cannot
+    // restore them), so absence from the snapshot says nothing about whether
+    // the loop created them; counting them would list every pre-existing
+    // large asset as "created" on every run.
     for path in current {
-        if !snapshot.files.contains_key(&path) {
+        let in_capture_scope = std::fs::metadata(&path)
+            .is_ok_and(|m| m.is_file() && m.len() <= MAX_CAPTURED_FILE_BYTES);
+        if in_capture_scope && !snapshot.files.contains_key(&path) {
             summary.created += 1;
             summary.files.push(relative_path(dir, &path));
             if let Some(content) = read_for_capture(&path) {

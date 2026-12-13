@@ -670,6 +670,79 @@ async fn acp_turn_renders_every_update_kind() {
     assert_eq!(assistant_text(&processor, &session_id), "Hello from ACP");
 }
 
+/// An ACP agent that reports one already-completed `tool_call`, then a second
+/// call that is updated to `in_progress` before it completes.
+const ACP_TOOL_LIFECYCLE_AGENT: &str = r#"
+import sys, json
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def update(body):
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": "s-1", "update": body}})
+
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    req = json.loads(line)
+    method = req.get("method")
+    rid = req.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s-1"}})
+    elif method == "session/prompt":
+        update({"sessionUpdate": "tool_call", "toolCallId": "tc-1",
+                "title": "run tests", "status": "completed"})
+        update({"sessionUpdate": "tool_call", "toolCallId": "tc-2",
+                "title": "build", "status": "pending"})
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "tc-2",
+                "title": "build", "status": "in_progress"})
+        update({"sessionUpdate": "tool_call_update", "toolCallId": "tc-2",
+                "title": "build", "status": "completed"})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        sys.stdout.flush()
+"#;
+
+#[tokio::test]
+async fn acp_turn_ends_each_tool_call_once_with_its_id() {
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    // A terminal `tool_call` must end with its own call id and title (a UI pairs
+    // start and end by id), and a non-terminal `tool_call_update`
+    // (`in_progress`) must not end the call early.
+    let script = write_script("rad_tool_lifecycle_agent.py", ACP_TOOL_LIFECYCLE_AGENT);
+    let processor = make_processor(acp_config("rad-acp-life", &script));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("rad-acp-life", "Rad ACP lifecycle");
+
+    let mut rx = processor.event_bus.subscribe();
+    let cancel = Arc::new(AtomicBool::new(false));
+    processor
+        .process_message(&session_id, "hi", &agent, cancel)
+        .await
+        .expect("the ACP relay must succeed");
+
+    let ends: Vec<(String, String)> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::ToolCallEnd { call_id, tool, .. } => Some((call_id, tool)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        vec![
+            ("tc-1".to_string(), "run tests".to_string()),
+            ("tc-2".to_string(), "build".to_string()),
+        ],
+        "each call ends once, on its terminal status, with its own id and title"
+    );
+}
+
 #[tokio::test]
 async fn acp_turn_failure_on_subprocess_exit_publishes_describe() {
     let _loop_telemetry = crate::loop_telemetry_shared();

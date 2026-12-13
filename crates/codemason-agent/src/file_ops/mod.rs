@@ -26,6 +26,14 @@ fn backup_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Remove a backup this commit wrote, if any. Failure is only logged: the edit
+/// itself is already settled, and a leftover backup is never trusted later.
+async fn remove_backup(backup: &Path, backed_up: bool) {
+    if backed_up && let Err(e) = tokio::fs::remove_file(backup).await {
+        tracing::warn!(backup = %backup.display(), error = %e, "failed to remove backup");
+    }
+}
+
 /// Result of reading a single file.
 pub struct FileReadResult {
     /// Path to the file that was read.
@@ -140,11 +148,14 @@ pub struct CommitResult {
     pub errors: Vec<(PathBuf, anyhow::Error)>,
 }
 
-/// Alias for the result produced by each commit task.
+/// Alias for the result produced by each commit task: the path, a conflict,
+/// an error, and whether this task wrote a backup (rollback must only trust a
+/// backup written by this commit, never a stale one found on disk).
 type CommitTaskResult = anyhow::Result<(
     PathBuf,
     Option<(PathBuf, String)>,
     Option<(PathBuf, anyhow::Error)>,
+    bool,
 )>;
 
 /// In-memory staging area for edits.
@@ -212,7 +223,8 @@ impl EditStaging {
             });
         }
 
-        let sem = Arc::new(Semaphore::new(concurrency_limit));
+        // A zero-permit semaphore would make acquire_owned wait forever.
+        let sem = Arc::new(Semaphore::new(concurrency_limit.max(1)));
         let mut handles: Vec<tokio::task::JoinHandle<CommitTaskResult>> = Vec::new();
 
         for e in &self.edits {
@@ -232,6 +244,7 @@ impl EditStaging {
                 let tmp = path.with_extension(format!("codemason_tmp_{}", Uuid::new_v4()));
                 // write backup in case we need rollback
                 let backup = backup_path(&path);
+                let mut backed_up = false;
 
                 // Conflict detection: re-read current file and compare checksum
                 if path.exists() {
@@ -247,6 +260,7 @@ impl EditStaging {
                                         "checksum mismatch: file changed since staging".to_string(),
                                     )),
                                     None,
+                                    false,
                                 ));
                             }
                             // write backup; a failure is a per-file error like the
@@ -256,30 +270,45 @@ impl EditStaging {
                                     path.clone(),
                                     None,
                                     Some((path, anyhow::Error::new(e))),
+                                    false,
                                 ));
                             }
+                            backed_up = true;
                         }
                         Err(e) => {
                             return Ok((
                                 path.clone(),
                                 None,
                                 Some((path.clone(), anyhow::Error::new(e))),
+                                false,
                             ));
                         }
                     }
                 }
 
                 if let Err(e) = tokio::fs::write(&tmp, content.as_bytes()).await {
-                    return Ok((path.clone(), None, Some((path, anyhow::Error::new(e)))));
+                    remove_backup(&backup, backed_up).await;
+                    return Ok((
+                        path.clone(),
+                        None,
+                        Some((path, anyhow::Error::new(e))),
+                        false,
+                    ));
                 }
                 if let Err(e) = tokio::fs::rename(&tmp, &path).await {
                     // clean up the abandoned temp file so it does not leak on disk
                     let _ = tokio::fs::remove_file(&tmp).await;
-                    return Ok((path.clone(), None, Some((path, anyhow::Error::new(e)))));
+                    remove_backup(&backup, backed_up).await;
+                    return Ok((
+                        path.clone(),
+                        None,
+                        Some((path, anyhow::Error::new(e))),
+                        false,
+                    ));
                 }
 
                 // successful write
-                Ok((path.clone(), None, None))
+                Ok((path.clone(), None, None, backed_up))
             });
             handles.push(h);
         }
@@ -289,13 +318,13 @@ impl EditStaging {
         let mut errors = Vec::new();
         for h in handles {
             match h.await {
-                Ok(Ok((p, conflict, err))) => {
+                Ok(Ok((p, conflict, err, backed_up))) => {
                     if let Some(c) = conflict {
                         conflicts.push(c);
                     } else if let Some(e) = err {
                         errors.push(e);
                     } else {
-                        applied.push(p);
+                        applied.push((p, backed_up));
                     }
                 }
                 Ok(Err(e)) => return Err(e).context("commit task failed"),
@@ -307,9 +336,9 @@ impl EditStaging {
         if !conflicts.is_empty() || !errors.is_empty() {
             tracing::warn!("conflicts_or_errors_detected: attempting rollback for applied files");
             let mut rollback_errors: Vec<(PathBuf, anyhow::Error)> = Vec::new();
-            for p in &applied {
-                let backup = backup_path(p);
-                if tokio::fs::metadata(&backup).await.is_ok() {
+            for (p, backed_up) in &applied {
+                if *backed_up {
+                    let backup = backup_path(p);
                     if let Err(e) = tokio::fs::rename(&backup, &p).await {
                         rollback_errors.push((p.clone(), anyhow::Error::new(e)));
                     }
@@ -330,8 +359,14 @@ impl EditStaging {
             applied.clear();
         }
 
+        // The batch is committed: its backups are no longer needed and must
+        // not litter the user's tree.
+        for (p, backed_up) in &applied {
+            remove_backup(&backup_path(p), *backed_up).await;
+        }
+
         Ok(CommitResult {
-            applied,
+            applied: applied.into_iter().map(|(p, _)| p).collect(),
             conflicts,
             errors,
         })

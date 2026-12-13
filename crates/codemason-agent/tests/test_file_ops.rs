@@ -212,3 +212,71 @@ async fn commit_all_rolls_back_when_a_backup_write_fails() {
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "a-original\n");
     assert_eq!(std::fs::read_to_string(&b).unwrap(), "b-original\n");
 }
+
+/// A fully successful commit must not leave `.codemason_backup` files in the
+/// user's tree.
+#[tokio::test]
+async fn commit_all_success_removes_backups() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let a = write(dir.path(), "a.txt", "a-original\n");
+
+    let result = apply_batch_edits(vec![(a.clone(), "a-new\n".to_string())], 1, false)
+        .await
+        .expect("apply_batch_edits");
+    assert_eq!(result.applied, vec![a.clone()]);
+    assert!(
+        !dir.path().join("a.txt.codemason_backup").exists(),
+        "backup left behind after a successful commit"
+    );
+}
+
+/// Rollback must only use a backup written by this commit. A stale backup
+/// from an earlier run must not be renamed over a file that had no backup
+/// this time (it did not exist at commit time, so rollback removes it).
+#[tokio::test]
+async fn commit_all_rollback_ignores_stale_backup() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let gone = write(dir.path(), "gone.txt", "staged\n");
+    let race = write(dir.path(), "race.txt", "v1\n");
+
+    let mut staging = EditStaging::new(false);
+    staging
+        .stage_edit(&gone, "gone-new\n".to_string())
+        .await
+        .expect("stage gone");
+    staging
+        .stage_edit(&race, "v2\n".to_string())
+        .await
+        .expect("stage race");
+    // gone.txt disappears before commit, and a stale backup from an earlier
+    // run sits next to it; race.txt conflicts, forcing a rollback.
+    std::fs::remove_file(&gone).expect("remove gone");
+    std::fs::write(dir.path().join("gone.txt.codemason_backup"), "stale\n").expect("stale");
+    std::fs::write(&race, "v1-external\n").expect("external write");
+
+    let result = staging.commit_all(1).await.expect("commit_all");
+    assert_eq!(result.conflicts.len(), 1, "conflict expected");
+    assert!(
+        !gone.exists(),
+        "rollback restored a stale backup: {:?}",
+        std::fs::read_to_string(&gone).ok()
+    );
+}
+
+/// A concurrency limit of 0 is clamped to 1 instead of waiting forever on a
+/// zero-permit semaphore.
+#[tokio::test]
+async fn apply_batch_edits_zero_concurrency_does_not_hang() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let a = write(dir.path(), "a.txt", "old\n");
+
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        apply_batch_edits(vec![(a.clone(), "new\n".to_string())], 0, false),
+    )
+    .await
+    .expect("apply_batch_edits hung with concurrency 0")
+    .expect("apply_batch_edits");
+    assert_eq!(result.applied, vec![a.clone()]);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "new\n");
+}

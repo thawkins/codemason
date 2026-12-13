@@ -35,6 +35,11 @@ pub fn acp_agent_for<'a>(config: &'a Config, agent: &AgentInfo) -> Option<&'a Ac
     acp.agents.get(id).filter(|entry| entry.enabled)
 }
 
+/// Whether an ACP tool-call status means the call has finished.
+fn is_terminal_status(status: &str) -> bool {
+    status == "completed" || status == "failed"
+}
+
 /// Translate one streamed ACP update into a local event-bus publication.
 fn publish_update(bus: &EventBus, session_id: &str, update: AcpUpdate) {
     match update {
@@ -57,14 +62,16 @@ fn publish_update(bus: &EventBus, session_id: &str, update: AcpUpdate) {
         } => {
             bus.publish(Event::ToolCallStart {
                 session_id: session_id.to_string(),
-                call_id: tool_call_id,
-                tool: title,
+                call_id: tool_call_id.clone(),
+                tool: title.clone(),
             });
-            if status == "completed" || status == "failed" {
+            if is_terminal_status(&status) {
+                // A UI pairs start and end by call id, so the end must carry
+                // the same id and title as the start it closes.
                 bus.publish(Event::ToolCallEnd {
                     session_id: session_id.to_string(),
-                    call_id: String::new(),
-                    tool: String::new(),
+                    call_id: tool_call_id,
+                    tool: title,
                     error: (status == "failed").then(|| "tool call failed".to_string()),
                     duration_ms: 0,
                 });
@@ -75,7 +82,9 @@ fn publish_update(bus: &EventBus, session_id: &str, update: AcpUpdate) {
             title,
             status,
         } => {
-            if let Some(status) = status {
+            // Only a terminal status ends the call: `pending`/`in_progress`
+            // updates arrive while the tool is still running.
+            if let Some(status) = status.filter(|s| is_terminal_status(s)) {
                 bus.publish(Event::ToolCallEnd {
                     session_id: session_id.to_string(),
                     call_id: tool_call_id,
