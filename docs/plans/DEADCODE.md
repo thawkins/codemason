@@ -93,9 +93,14 @@ About 35 of the 63 suppressions hid nothing in the lib build (for example
 `prompt_builders.rs`). Most exist because a test re-imports the file with
 `#[path]` and the item is dead *in that test binary*.
 
-Action: remove each attribute, then run
-`cargo check --workspace --all-targets`. Keep only the ones the test target
-needs, and reword their comment to say so.
+Status: done. With every suppression stripped, `cargo check --workspace
+--all-targets` (with and without `--all-features`) still warned on 37 of the
+54 attributes, so those stay. The 17 that hid nothing were removed with their
+reason comments: `prompt_builders.rs` (1), `app/reverse.rs` (3),
+`multiedit.rs` (4), `bash.rs` (4: `get_safe_commands`, `get_builtin_lists`,
+`validate_shell_command`, `spawn_background_shell`), `cron_log.rs` (1).
+`FailedEditRisk` keeps its attribute: it covers fields the test target warns
+on.
 
 ## Phase 5: Test-only `pub` items (~300, review later)
 
@@ -116,7 +121,7 @@ PR.
 1. Phase 1 - in a separate pull request.
 2. Phase 2 - done.
 3. Phase 3 delete list - done; decisions list needs an owner answer first.
-4. Phase 4 - about 1 hour (mostly `cargo check --all-targets` cycles).
+4. Phase 4 - done.
 5. Phase 5 - about 1 to 2 days, one crate per PR.
 
 Each phase must pass before commit:

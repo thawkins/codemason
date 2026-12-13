@@ -52,10 +52,6 @@ use crate::check_path_within_allowed_roots_cached;
 
 /// An edit match failed with `outcome`; log the failure (with the match lane
 /// and a length note) and return it as the tool error.
-///
-/// `#[allow(dead_code)]` - used by the lib build but not by the test target that
-/// re-imports this source via `#[path]`.
-#[allow(dead_code)]
 fn fail_match(
     ctx: &ToolContext,
     path: &Path,
@@ -87,11 +83,6 @@ fn fail_match(
 /// All edits are validated first (each `old_string` must match exactly once in
 /// its target file). Only after all validations pass are the files written. If
 /// any edit fails validation, no files are modified.
-///
-/// `#[allow(dead_code)]` - the type is registered and used by the lib target,
-/// but it is never directly constructed by the external integration test target
-/// that re-imports this source via `#[path]`.
-#[allow(dead_code)]
 pub struct MultiEditTool;
 
 /// The files a `multi_edit` call would edit, for the permission layer: each
@@ -114,16 +105,7 @@ pub fn permission_paths(input: &Value) -> Vec<String> {
         })
         .unwrap_or_default()
 }
-// `MultiEditTool` is constructed and registered via
-// `crates/codemason-tools-core/src/lib.rs`. The "never constructed" warning
-// appears only because the integration test target re-imports this source
-// file via `#[path]` and compiles a fresh copy that is not wired into a
-// registry.
 /// A single edit operation parsed from the input JSON.
-///
-/// `#[allow(dead_code)]` - used by the lib build but not by the test target that
-/// re-imports this source via `#[path]`.
-#[allow(dead_code)]
 struct EditOp {
     path: PathBuf,
     old_str: String,
@@ -134,10 +116,6 @@ struct EditOp {
 
 /// A resolved edit: the original input index, the byte range against the
 /// original file content, and the replacement text.
-///
-/// `#[allow(dead_code)]` - used by the lib build but not by the test target that
-/// re-imports this source via `#[path]`.
-#[allow(dead_code)]
 struct ResolvedEdit {
     /// Index of this edit in the original JSON `edits` array (for diagnostics).
     input_index: usize,
