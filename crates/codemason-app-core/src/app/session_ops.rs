@@ -2628,6 +2628,18 @@ impl App {
         }
     }
 
+    /// Re-resolve what installed plugins contribute to the `/` menu after the
+    /// plugin store changed (an install, removal, enable or disable).
+    ///
+    /// The `/` menu reads plugin skills from [`App::cached_skill_registry`],
+    /// which is built once and reused per keystroke, and plugin commands from
+    /// [`App::plugin_commands`], resolved at startup. Without this a plugin
+    /// installed mid-session contributed nothing to the menu until restart.
+    pub fn refresh_plugin_surface(&mut self) {
+        self.cached_skill_registry = None;
+        self.plugin_commands = crate::app::state::plugin_commands_for_surface(&self.cwd_path);
+    }
+
     /// Derive the installed-plugin-id set for the current working directory from
     /// the plugin store scan (FR-005, A5). Never fails: an absent or unreadable
     /// store scans as empty.
@@ -2770,6 +2782,18 @@ impl App {
     /// installed set is then re-derived immediately. No path panics (FR-025).
     fn spawn_plugin_store_install(&mut self, kind: StoreKind, id: String, source: String) {
         let (dirs, _config) = store_and_config(&self.cwd_path);
+        // A store install goes to the user-global store, not the session
+        // folder's project store: installed into one folder, a plugin showed
+        // in sessions of that folder only and read as "not installed" after a
+        // restart in another. The project leg is the fallback only when no
+        // global store resolves.
+        let dirs = match dirs.global {
+            Some(global) => StoreDirs {
+                project: None,
+                global: Some(global),
+            },
+            None => dirs,
+        };
         let workdir = self.cwd_path.clone();
         let slot = Arc::clone(&self.plugin_store_install_result);
 
@@ -2801,6 +2825,7 @@ impl App {
                 let result = run_plugin_store_install(&dirs, &workdir, kind, &id, &source);
                 if result.succeeded {
                     self.refresh_plugin_store_installed();
+                    self.refresh_plugin_surface();
                 }
                 self.apply_plugin_store_install_result(result);
             }
@@ -2837,6 +2862,7 @@ impl App {
         };
         if result.succeeded {
             self.refresh_plugin_store_installed();
+            self.refresh_plugin_surface();
         }
         self.apply_plugin_store_install_result(result);
     }

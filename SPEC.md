@@ -2707,8 +2707,12 @@ closes it so a line range can be typed (see below). The GUI draws it as a
 Material menu surface of roomy list options, each row leading with a folder,
 file or search icon (`material::list::dense_icon_option`; the icon is
 decorative and the path stays the row's accessible name), at most half the
-prompt's width (`MENTION_WIDTH_FACTOR`) and at most eight rows tall
-(`COMPLETION_MAX_ROWS`). The rows are virtualised with `ScrollArea::show_rows`,
+prompt's width (`MENTION_WIDTH_FACTOR`). The `@` browser and the `/` command
+table share one height rule: at least half the room above the prompt
+(`COMPLETION_MIN_ROOM_FRACTION`) or eight rows (`COMPLETION_MAX_ROWS`),
+whichever is taller, shrinking only when the matches fit in less and never
+taller than that room, so a bare `/` fills half the transcript instead of a
+short list that reads as missing commands. The rows are virtualised with `ScrollArea::show_rows`,
 so a folder of thousands of entries lays out only the rows in view rather than
 a widget and an accessibility node for each; the highlighted row is scrolled
 into view by an exact `vertical_scroll_offset` whenever the highlight moves or
@@ -3432,6 +3436,16 @@ graph LR
 ### 6.5 Plugin-Store Category and Marketplace Navigators
 
 In the GUI, the Codex plugin, Claude plugin and Claude connector indexes are prefetched at startup into an in-memory store index cache in `codemason-app-core`; the browsers read it (warnings surface on first open), `--refresh` or the footer Refresh button re-fetches it, and a marketplace add/remove refetches the affected index. The GUI presents plugins as a wide three-pane Plugin Store dialog with a Codex | Claude switcher and connectors as a separate Connectors dialog (sign-in badges, requested scopes, credential name, MCP servers); see `docs/superpowers/specs/2026-11-22-marketplace-browser-gui-design.md`.
+
+An install from this panel (`ENTER`, or the GUI's Install button) goes to
+the **user-global** plugin store (`~/.config/codemason/plugins/`), so the
+plugin is available in every session whatever its folder; the session
+folder's project store is used only when no global store resolves.
+`/plugins add <source>` still installs into the project store. After any
+successful install, removal, enable or disable the `/` menu re-resolves the
+plugins' skills and commands (`App::refresh_plugin_surface`), so a new
+plugin's skills (for example a skill-only Claude plugin) are offered at once,
+without a restart.
 
 The plugin-store browse panel opened by `/plugins codex` and `/plugins claude`
 (spec `catnav`, `pluginstores` FR-052) splits its inner area into a left-hand

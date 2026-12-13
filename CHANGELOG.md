@@ -4,6 +4,21 @@
 
 ### Fixed
 
+- Fixed: a plugin installed from the plugin store went into the session
+  folder's `.codemason/plugins`, so it showed only in sessions of that folder
+  and looked uninstalled after a restart elsewhere. Store installs now go to
+  the user-global store (`~/.config/codemason/plugins`).
+- Fixed: a plugin's skills (such as cnp-review's `/cnp-*` skills) did not
+  appear in the `/` menu until a restart: the menu kept a skill registry
+  cached from before the install. Installing, removing, enabling or disabling
+  a plugin now refreshes the menu.
+- Fixed: the `/` and `@` completion popups were at most eight rows tall and
+  changed height with the matches, so a bare `/` could look like only `/about`
+  existed. They now fill at least half the room above the prompt.
+- Fixed (tests): the plugin-store install tests wrote the enable flag into the
+  developer's real `~/.config/codemason/plugins/_state.json`; they now point
+  the user-global config at a scratch directory.
+
 - Fixed (PR 244 review): with `research.clarify: true`, HTTP create, update
   and continue and CLI continue failed with `NeedsClarification`, because none
   of them can answer the question. They now run with clarification off.

@@ -1157,6 +1157,29 @@ fn test_prompt_completion_popup_lays_out_only_the_rows_in_view() {
 }
 
 #[test]
+fn test_prompt_slash_menu_fills_at_least_half_the_room_above_the_prompt() {
+    // On a tall window a bare `/` must fill at least half the transcript's
+    // height, not a fixed eight rows that read as a short, partial list.
+    let (_rt, mut harness) = rig(|_| {});
+    harness.set_size(egui::vec2(800.0, 1400.0));
+    harness.run();
+    focus_prompt(&mut harness);
+
+    prompt(&harness).type_text("/");
+    harness.run();
+
+    let room = prompt(&harness).rect().top();
+    let list = harness
+        .get_by_role_and_label(Role::ListBox, SLASH_LABEL)
+        .rect()
+        .height();
+    assert!(
+        list >= room.mul_add(0.5, -16.0),
+        "the command list is {list} tall, under half the {room} above the prompt"
+    );
+}
+
+#[test]
 fn test_prompt_slash_menu_scrolls_to_the_highlighted_row() {
     // The open `/` list draws every row in one scroll area, so a highlight
     // moved past the rows on screen scrolls the list instead of leaving the

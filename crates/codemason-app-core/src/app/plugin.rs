@@ -55,6 +55,11 @@ pub(super) fn handle_plugins_command(app: &mut crate::app::App, args: &str) -> O
             app.marketplace_changed(StoreCacheKey::Plugins(kind));
         }
     }
+    // An install, removal, enable or disable changes the skills and commands
+    // the plugins contribute, so the `/` menu re-resolves them.
+    if matches!(sub, "add" | "remove" | "enable" | "disable") {
+        app.refresh_plugin_surface();
+    }
     // A removal changes what is installed, so an open plugin store re-derives
     // its installed rows (the browser's Uninstall runs this command).
     if sub == "remove"
@@ -348,7 +353,7 @@ pub(crate) fn toggle_plugin_enabled(
     // session command surface must adopt the new set so the `/` menu and help
     // stay in step with the store.
     if ok {
-        app.plugin_commands = crate::app::state::plugin_commands_for_surface(&app.cwd_path);
+        app.refresh_plugin_surface();
     }
 
     // Rebuild the panel from the persisted state, keeping the cursor where it

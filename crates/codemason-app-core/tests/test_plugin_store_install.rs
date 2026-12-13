@@ -53,6 +53,25 @@ fn codex_source(root: &std::path::Path, id: &str) -> std::path::PathBuf {
     plugin
 }
 
+/// Hold the crate-wide env lock and point the user-global config (and so the
+/// user-global plugin store, where store installs land) under `temp`, so a test
+/// install never writes into the developer's real `~/.config/codemason`.
+fn isolate_global(
+    temp: &std::path::Path,
+) -> (
+    std::sync::MutexGuard<'static, ()>,
+    support::GlobalConfigGuard,
+) {
+    let lock = crate::global_env_lock();
+    let guard = support::GlobalConfigGuard::install(temp, "{}");
+    (lock, guard)
+}
+
+/// The user-global plugin store under an [`isolate_global`] `temp`.
+fn global_store(temp: &std::path::Path) -> std::path::PathBuf {
+    temp.join(".config").join("codemason").join("plugins")
+}
+
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
@@ -126,8 +145,10 @@ fn drain_install(app: &mut App) {
 // -- ENTER installs and re-colours (FR-006, FR-011) --------------------------
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn enter_installs_a_local_source_and_the_row_re_colours() {
     let temp = temp_dir("install-ok");
+    let _isolated = isolate_global(&temp);
     let source = codex_source(&temp, "codex-weather");
     let mut app = open_with_entries(
         temp.clone(),
@@ -167,8 +188,10 @@ async fn enter_installs_a_local_source_and_the_row_re_colours() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn the_installed_plugin_lands_in_the_store_scan() {
     let temp = temp_dir("install-scan");
+    let _isolated = isolate_global(&temp);
     let source = codex_source(&temp, "codex-weather");
     let mut app = open_with_entries(
         temp.clone(),
@@ -178,23 +201,32 @@ async fn the_installed_plugin_lands_in_the_store_scan() {
     handle_key(&mut app, key(KeyCode::Enter)).await;
     drain_install(&mut app);
 
-    // The install committed into the project store the app's cwd resolves to.
-    let installed = temp
-        .join(".codemason")
-        .join("plugins")
-        .join("codex-weather");
+    // A store install lands in the user-global store, so the plugin shows in
+    // every session whatever its folder, and not in the session folder's
+    // project store.
+    let installed = global_store(&temp).join("codex-weather");
     assert!(
         installed.join("codex-plugin.json").exists(),
-        "the plugin files are in the project store: {}",
+        "the plugin files are in the user-global store: {}",
         installed.display()
+    );
+    assert!(
+        !temp
+            .join(".codemason")
+            .join("plugins")
+            .join("codex-weather")
+            .exists(),
+        "the plugin is not installed into the session folder's project store"
     );
 }
 
 // -- Double-install guard (FR-014) -------------------------------------------
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn a_second_enter_on_an_installed_result_is_refused_without_writing() {
     let temp = temp_dir("install-double");
+    let _isolated = isolate_global(&temp);
     let source = codex_source(&temp, "codex-weather");
     let mut app = open_with_entries(
         temp.clone(),
@@ -223,8 +255,10 @@ async fn a_second_enter_on_an_installed_result_is_refused_without_writing() {
 // -- Failure reporting (FR-024, FR-025) --------------------------------------
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn a_non_https_source_is_refused_and_reported_without_panic() {
     let temp = temp_dir("install-bad-scheme");
+    let _isolated = isolate_global(&temp);
     let mut app = open_with_entries(
         temp.clone(),
         vec![entry("codex-weather", "http://example.com/plugin.zip")],
@@ -252,8 +286,10 @@ async fn a_non_https_source_is_refused_and_reported_without_panic() {
 }
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn a_missing_source_is_reported_as_a_failure() {
     let temp = temp_dir("install-missing");
+    let _isolated = isolate_global(&temp);
     let mut app = open_with_entries(temp.clone(), vec![entry("codex-weather", "does/not/exist")]);
 
     handle_key(&mut app, key(KeyCode::Enter)).await;
@@ -368,8 +404,10 @@ fn a_foreign_store_result_never_fills_another_stores_panel() {
 // -- No install without ENTER (FR-022) ---------------------------------------
 
 #[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn typing_and_moving_never_spawn_an_install() {
     let temp = temp_dir("install-no-enter");
+    let _isolated = isolate_global(&temp);
     let source = codex_source(&temp, "codex-weather");
     let mut app = open_with_entries(
         temp.clone(),
@@ -386,8 +424,9 @@ async fn typing_and_moving_never_spawn_an_install() {
         "browsing, typing, and moving install nothing (FR-022)"
     );
     assert!(
-        !temp.join(".codemason").join("plugins").exists(),
-        "no store directory was written (FR-022)"
+        !temp.join(".codemason").join("plugins").exists()
+            && !global_store(&temp).join("codex-weather").exists(),
+        "no plugin was written to either store (FR-022)"
     );
 }
 
