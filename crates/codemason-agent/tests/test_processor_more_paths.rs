@@ -25,6 +25,10 @@
 //! - parallel tool calls;
 //! - the tool-call args accumulation cap.
 
+// The Rust 2024 `std::env::set_var` migration: the key-rotation test sets
+// `OLLAMA_API_KEY` while holding `crate::global_env_lock()`.
+#![allow(unsafe_code)]
+
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -74,6 +78,8 @@ struct ScriptedProvider {
     call_count: Arc<AtomicU32>,
     captured: Arc<Mutex<Vec<ChatRequest>>>,
     context_window: usize,
+    /// The API key each `create_client` call was given, in order.
+    api_keys: Arc<Mutex<Vec<String>>>,
 }
 
 struct ScriptedClient {
@@ -206,10 +212,14 @@ impl Provider for ScriptedProvider {
 
     async fn create_client(
         &self,
-        _api_key: &str,
+        api_key: &str,
         _base_url: Option<&str>,
         _options: &HashMap<String, serde_json::Value>,
     ) -> Result<Box<dyn LlmClient>> {
+        self.api_keys
+            .lock()
+            .expect("api keys lock")
+            .push(api_key.to_string());
         Ok(Box::new(ScriptedClient {
             replies: Arc::clone(&self.replies),
             call_count: Arc::clone(&self.call_count),
@@ -245,6 +255,7 @@ fn make_processor(
         call_count: Arc::new(AtomicU32::new(0)),
         captured: Arc::clone(&captured),
         context_window,
+        api_keys: Arc::new(Mutex::new(Vec::new())),
     }));
 
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
@@ -2124,6 +2135,69 @@ async fn test_stalled_stream_is_retried_not_polled_forever() -> Result<()> {
         captured_count(&captured),
         2,
         "the stall triggered one retry"
+    );
+    Ok(())
+}
+
+/// A changed API key reaches the next turn. The warm client cache was keyed
+/// only by `provider/model`, so after a key rotation every later turn kept
+/// using the client built with the old key.
+// The env lock is held across both awaited turns on purpose: the key each turn
+// resolves must not change under it.
+#[allow(clippy::await_holding_lock)]
+#[tokio::test]
+async fn test_rotated_api_key_rebuilds_the_cached_client() -> Result<()> {
+    let _env = crate::global_env_lock();
+    let _loop_telemetry = crate::loop_telemetry_shared();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, _captured, _dir) = make_plain(
+        event_bus.clone(),
+        vec![ScriptedReply::Text("ok".to_string())],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    let previous = std::env::var("OLLAMA_API_KEY").ok();
+
+    let mut seen = Vec::new();
+    for key in ["first-key", "second-key"] {
+        // SAFETY: the binary-wide env lock is held for the whole test.
+        unsafe { std::env::set_var("OLLAMA_API_KEY", key) };
+        processor
+            .process_message(
+                &session.id,
+                "hello",
+                &make_agent(),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .await
+            .expect("turn succeeds");
+        let provider = processor
+            .provider_registry
+            .get(PROVIDER_ID)
+            .and_then(|p| p.as_any_static().downcast_ref::<ScriptedProvider>())
+            .expect("scripted provider");
+        seen.push(
+            provider
+                .api_keys
+                .lock()
+                .expect("api keys lock")
+                .last()
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
+    match previous {
+        // SAFETY: the binary-wide env lock is still held.
+        Some(v) => unsafe { std::env::set_var("OLLAMA_API_KEY", v) },
+        None => unsafe { std::env::remove_var("OLLAMA_API_KEY") },
+    }
+
+    assert_eq!(
+        seen,
+        vec!["first-key".to_string(), "second-key".to_string()],
+        "the turn after a key change must build its client with the new key"
     );
     Ok(())
 }

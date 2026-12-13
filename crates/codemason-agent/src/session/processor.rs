@@ -699,8 +699,11 @@ pub struct SessionProcessor {
     /// to call on every turn. Caching the resulting `Arc<dyn LlmClient>` here
     /// lets a session reuse one warm client across all its turns and loop
     /// steps instead of re-establishing connections each time.
-    pub llm_client_cache:
-        parking_lot::RwLock<std::collections::HashMap<String, Arc<dyn crate::llm::LlmClient>>>,
+    ///
+    /// Each entry carries a fingerprint of the credentials it was built with
+    /// ([`CachedLlmClient`]), so a rotated API key or a changed base URL
+    /// rebuilds the client instead of reusing the old one.
+    pub llm_client_cache: parking_lot::RwLock<std::collections::HashMap<String, CachedLlmClient>>,
     /// LLM stream configuration (timeouts, retries, backoff).
     pub stream_config: crate::StreamConfig,
     /// Memory extraction engine for automatic memory candidate generation.
@@ -4863,8 +4866,12 @@ impl SessionProcessor {
             let cache = self.llm_client_cache.read();
             cache
                 .get(&main_key)
-                .or_else(|| cache.get(&cache_key))
-                .map(Arc::clone)
+                .and_then(|entry| entry.client_for_key(&api_key))
+                .or_else(|| {
+                    cache
+                        .get(&cache_key)
+                        .and_then(|entry| entry.client_for(&api_key, None))
+                })
         } {
             return Some((cached, model_id, timeout_secs));
         }
@@ -4888,7 +4895,10 @@ impl SessionProcessor {
                 {
                     cache.remove(&key);
                 }
-                cache.insert(cache_key, arc.clone());
+                cache.insert(
+                    cache_key,
+                    CachedLlmClient::new(Arc::clone(&arc), &api_key, None),
+                );
                 Some((arc, model_id, timeout_secs))
             }
             Err(e) => {
@@ -4979,6 +4989,78 @@ impl SessionProcessor {
              or run `codemason auth {provider_id} <key>` to store one."
         )
     }
+}
+
+/// A warm LLM client in [`SessionProcessor::llm_client_cache`], with
+/// fingerprints of the credentials it was built with.
+///
+/// The cache is keyed by `provider/model`, so without these a client built
+/// with an old API key or base URL was reused for the rest of the process
+/// after the user changed either. Only hashes are kept, never the key itself.
+#[derive(Clone)]
+pub struct CachedLlmClient {
+    /// Hash of the API key the client was built with.
+    key_hash: u64,
+    /// Hash of the base URL the client was built with.
+    base_url_hash: u64,
+    /// The client.
+    client: Arc<dyn crate::llm::LlmClient>,
+}
+
+impl CachedLlmClient {
+    /// Wrap `client`, recording the credentials it was built with.
+    ///
+    /// # Arguments
+    /// * `client` - the client `create_client` returned.
+    /// * `api_key` - the API key it was built with.
+    /// * `base_url` - the base URL it was built with, if any.
+    #[must_use]
+    pub fn new(
+        client: Arc<dyn crate::llm::LlmClient>,
+        api_key: &str,
+        base_url: Option<&str>,
+    ) -> Self {
+        Self {
+            key_hash: credential_hash(api_key),
+            base_url_hash: credential_hash(&base_url),
+            client,
+        }
+    }
+
+    /// The client, when it was built with exactly this API key and base URL.
+    #[must_use]
+    pub fn client_for(
+        &self,
+        api_key: &str,
+        base_url: Option<&str>,
+    ) -> Option<Arc<dyn crate::llm::LlmClient>> {
+        (self.client_for_key(api_key).is_some() && self.base_url_hash == credential_hash(&base_url))
+            .then(|| Arc::clone(&self.client))
+    }
+
+    /// The client, when it was built with this API key (any base URL). For a
+    /// caller that does not resolve the base URL itself, such as the security
+    /// analyzer borrowing the main turn's warm client.
+    #[must_use]
+    pub fn client_for_key(&self, api_key: &str) -> Option<Arc<dyn crate::llm::LlmClient>> {
+        (self.key_hash == credential_hash(api_key)).then(|| Arc::clone(&self.client))
+    }
+}
+
+impl std::fmt::Debug for CachedLlmClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The hashes are not printed: they would let a reader test guesses
+        // against the key.
+        f.debug_struct("CachedLlmClient").finish_non_exhaustive()
+    }
+}
+
+/// In-process hash of one credential value for [`CachedLlmClient`].
+fn credential_hash<T: std::hash::Hash + ?Sized>(value: &T) -> u64 {
+    use std::hash::Hasher as _;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// M-007: shared tool-result display preview - trim, truncate to `max_chars`

@@ -286,7 +286,14 @@ impl SessionProcessor {
             // `create_client` is amortised over the whole session instead of
             // being re-created on every turn.
             let cache_key = format!("{}/{}", model_ref.provider_id, model_ref.model_id);
-            if let Some(cached) = self.llm_client_cache.read().get(&cache_key).map(Arc::clone) {
+            // The entry is reused only when it was built with the key and base
+            // URL resolved for this turn; otherwise it is rebuilt and replaced.
+            let cached = self
+                .llm_client_cache
+                .read()
+                .get(&cache_key)
+                .and_then(|entry| entry.client_for(&api_key, base_url.as_deref()));
+            if let Some(cached) = cached {
                 cached
             } else {
                 match provider
@@ -302,14 +309,23 @@ impl SessionProcessor {
                         {
                             let mut cache = self.llm_client_cache.write();
                             const MAX_LLM_CLIENTS: usize = 8;
-                            if cache.len() >= MAX_LLM_CLIENTS {
+                            // A rebuilt entry replaces its own slot, so only a
+                            // new key needs room.
+                            if cache.len() >= MAX_LLM_CLIENTS && !cache.contains_key(&cache_key) {
                                 // Evict an arbitrary entry (HashMap has no
                                 // ordering, so this is effectively random).
                                 if let Some(key) = cache.keys().next().cloned() {
                                     cache.remove(&key);
                                 }
                             }
-                            cache.insert(cache_key, arc.clone());
+                            cache.insert(
+                                cache_key,
+                                crate::session::processor::CachedLlmClient::new(
+                                    Arc::clone(&arc),
+                                    &api_key,
+                                    base_url.as_deref(),
+                                ),
+                            );
                         }
                         arc
                     }
