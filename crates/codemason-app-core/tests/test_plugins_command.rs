@@ -581,6 +581,9 @@ fn write_claude_skill_plugin(dir: &std::path::Path, id: &str, skill: &str) {
 async fn add_offers_the_new_plugins_skills_in_the_slash_menu_at_once() {
     let _lock = crate::global_env_lock();
     let (_guard, temp) = enter_temp_dir();
+    // `add` mirrors the enabled flag into the user-global plugin ledger, so the
+    // global config is redirected under `temp` to keep the real one untouched.
+    let _global = support::GlobalConfigGuard::install(temp.path(), "{}");
     let src = temp.path().join("src-skill-plugin");
     write_claude_skill_plugin(&src, "cnp-review", "cnp-code-review");
 

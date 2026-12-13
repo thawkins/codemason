@@ -56,15 +56,19 @@ fn codex_source(root: &std::path::Path, id: &str) -> std::path::PathBuf {
 /// Hold the crate-wide env lock and point the user-global config (and so the
 /// user-global plugin store, where store installs land) under `temp`, so a test
 /// install never writes into the developer's real `~/.config/codemason`.
+///
+/// The guard comes first in the tuple because tuple fields drop in order: the
+/// config is restored while the lock is still held, so no other test can set
+/// its own override in between and have it overwritten by this restoration.
 fn isolate_global(
     temp: &std::path::Path,
 ) -> (
-    std::sync::MutexGuard<'static, ()>,
     support::GlobalConfigGuard,
+    std::sync::MutexGuard<'static, ()>,
 ) {
     let lock = crate::global_env_lock();
     let guard = support::GlobalConfigGuard::install(temp, "{}");
-    (lock, guard)
+    (guard, lock)
 }
 
 /// The user-global plugin store under an [`isolate_global`] `temp`.
