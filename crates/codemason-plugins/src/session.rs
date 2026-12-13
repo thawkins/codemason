@@ -392,25 +392,6 @@ impl PluginSession {
             .unwrap_or_default()
     }
 
-    /// The prompt-command definitions for a loaded plugin: `(trigger, prompt
-    /// body)` pairs for every command whose behaviour is a prompt template
-    /// (FR-031). Empty for an inline-only or absent plugin.
-    #[must_use]
-    pub fn prompt_commands(&self, plugin_id: &str) -> Vec<(String, String)> {
-        self.manager
-            .get(plugin_id)
-            .map(|p| {
-                p.commands
-                    .iter()
-                    .filter_map(|c| {
-                        c.prompt()
-                            .map(|body| (c.decl.name.clone(), body.to_string()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
     /// Per-plugin load reports from session start (FR-008).
     #[must_use]
     pub fn reports(&self) -> &[LoadReport] {
