@@ -1295,6 +1295,10 @@ struct GithubPoll<'a> {
     mergeable_state: &'a str,
     /// `(status, latest_check_runs_count, created_at)` of each check suite.
     suites: &'a [(&'a str, u64, &'a str)],
+    /// The pull request's `updated_at`: long ago by default, so a poll with no
+    /// CI at all stands for a repository that has none rather than a commit
+    /// whose CI has not registered yet.
+    updated_at: &'a str,
 }
 
 impl Default for GithubPoll<'_> {
@@ -1309,6 +1313,7 @@ impl Default for GithubPoll<'_> {
             threads: &[],
             mergeable_state: "clean",
             suites: &[],
+            updated_at: "2020-01-01T00:00:00Z",
         }
     }
 }
@@ -1326,6 +1331,7 @@ impl GithubPoll<'_> {
             threads,
             mergeable_state,
             suites,
+            updated_at,
         } = *self;
         server.reset().await;
         get(
@@ -1338,7 +1344,8 @@ impl GithubPoll<'_> {
                 "head": { "ref": "fix", "sha": sha, "repo": { "full_name": "acme/app" } },
                 "base": { "ref": "main", "repo": { "full_name": "acme/app" } },
                 "mergeable": mergeable_state == "clean",
-                "mergeable_state": mergeable_state
+                "mergeable_state": mergeable_state,
+                "updated_at": updated_at
             }),
         )
         .await;
@@ -3414,6 +3421,126 @@ async fn test_autofix_watcher_github_review_list_past_the_page_cap_is_not_ready(
     // One item short of a full page is the whole list, and it is green.
     GithubPoll {
         reviews: &full[..99],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_check_list_past_the_page_cap_is_not_ready() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    // Every page of check runs is full, so the walk stops at the page cap with
+    // runs it never read: the failed or running check can be one of them.
+    let full: Vec<(u64, &str, &str)> = (0..100).map(|i| (i, "completed", "success")).collect();
+    GithubPoll {
+        checks: &full,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert!(
+        kinds(&watcher.tick().await).is_empty(),
+        "a truncated check list is not the verdict that CI is green"
+    );
+    let beat = codemason_agent::autofix::WatcherHeartbeat::load(&storage).expect("heartbeat");
+    assert!(
+        beat.problems
+            .iter()
+            .any(|p| p.contains("cannot report ready") && p.contains("CI")),
+        "the request says why it cannot be ready: {:?}",
+        beat.problems
+    );
+
+    // One run short of a full page is the whole list, and it is green.
+    GithubPoll {
+        checks: &full[..99],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_discussion_list_past_the_page_cap_is_not_ready() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    gitlab_mr(
+        &server,
+        SHA_A,
+        json!({ "id": 90, "status": "success", "sha": SHA_A }),
+        json!([]),
+    )
+    .await;
+    // Every page still points at another one, so the walk stops at the page cap
+    // and an unresolved thread on the page after it is never seen.
+    Mock::given(method("GET"))
+        .and(path(format!("{project}/merge_requests/7/discussions")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-next-page", "2")
+                .set_body_json(json!([{ "notes": [] }])),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    assert!(
+        kinds(&watcher.tick().await).is_empty(),
+        "a truncated discussion list is not the verdict that nothing is unresolved"
+    );
+    let beat = codemason_agent::autofix::WatcherHeartbeat::load(&storage).expect("heartbeat");
+    assert!(
+        beat.problems
+            .iter()
+            .any(|p| p.contains("cannot report ready") && p.contains("discussion list")),
+        "the request says why it cannot be ready: {:?}",
+        beat.problems
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_ci_to_register_on_a_new_push() {
+    // A commit pushed a moment ago can be `clean` before GitHub Actions has
+    // created its check suite: no run, no suite, no status. That is not a
+    // green verdict, so nothing is reported until CI shows up or the request
+    // has been quiet long enough that no CI is coming.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let now = chrono::Utc::now().to_rfc3339();
+
+    GithubPoll {
+        updated_at: now.as_str(),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a just-pushed commit with no CI reported yet is not ready"
+    );
+
+    // CI has reported on the commit: that is evidence, however recent the push.
+    GithubPoll {
+        updated_at: now.as_str(),
+        checks: &[(11, "completed", "success")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+
+    // A repository with no CI at all is ready once the request has been quiet
+    // past the grace period, rather than never.
+    GithubPoll {
+        sha: SHA_B,
         ..Default::default()
     }
     .mount(&server)

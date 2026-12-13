@@ -21,7 +21,7 @@ use std::sync::Arc;
 use crate::message;
 use crate::trigger::dynamic::DynamicTriggerEngine;
 use codemason_storage::storage::{CronEventRow, Storage};
-use codemason_types::cron::{CronEvent, CronSchedule};
+use codemason_types::cron::{CronEvent, parse_schedule};
 use codemason_types::trigger::TriggerRule;
 
 /// Resolve the codemason global-state directory, failing loudly when the
@@ -535,6 +535,59 @@ pub async fn import_session_archive(
         })?;
     }
 
+    // Parse trigger rules and every cron job before the first persistent
+    // write, so a malformed sidecar fails the import with nothing stored.
+    let mut triggers: Vec<TriggerRule> = Vec::new();
+    if config.import_triggers {
+        let triggers_path = temp_dir.path().join("triggers.json");
+        if triggers_path.exists() {
+            let triggers_content =
+                fs::read_to_string(&triggers_path).context("Failed to read triggers.json")?;
+            triggers =
+                serde_json::from_str(&triggers_content).context("Failed to parse triggers.json")?;
+        }
+    }
+
+    // A bad schedule
+    // found mid-import used to leave the session, its messages and the jobs
+    // before it (enabled, so they fired) in storage while returning `Err`, and
+    // a retry duplicated them with no `ImportResult` to clean up from.
+    let mut cron_events: Vec<(String, CronEvent)> = Vec::new();
+    if config.activate_cron {
+        let cron_path = temp_dir.path().join("cron_jobs.json");
+        if cron_path.exists() {
+            let cron_content =
+                fs::read_to_string(&cron_path).context("Failed to read cron_jobs.json")?;
+            let cron_exports: Vec<CronEventExport> =
+                serde_json::from_str(&cron_content).context("Failed to parse cron_jobs.json")?;
+
+            for cron_export in cron_exports {
+                // Re-parse the original expression, as every creation path
+                // does, so a one-shot stays one-shot and a `from <ts>` job
+                // keeps its start, with next_due computed from it.
+                let parsed =
+                    parse_schedule(&cron_export.schedule_raw, Utc::now()).with_context(|| {
+                        format!(
+                            "Invalid schedule {:?} for cron job {}",
+                            cron_export.schedule_raw, cron_export.id
+                        )
+                    })?;
+                let mut cron_event = CronEvent::new(
+                    uuid::Uuid::new_v4().to_string(),
+                    cron_export.agent_type,
+                    cron_export.prompt,
+                    parsed.schedule,
+                    cron_export.schedule_raw,
+                    parsed.next_due,
+                );
+                cron_event.enabled = cron_export.enabled;
+                cron_event.stateful = cron_export.stateful;
+                cron_event.reset_session = cron_export.reset_session;
+                cron_events.push((cron_export.id, cron_event));
+            }
+        }
+    }
+
     // Generate a new session ID and create it
     let session_id = uuid::Uuid::new_v4().to_string();
     storage.create_session(&session_id, &session_dir.to_string_lossy())?;
@@ -560,53 +613,27 @@ pub async fn import_session_archive(
         imported_count += 1;
     }
 
-    // Import trigger rules if present and enabled
+    // Import the trigger rules parsed above.
     let mut triggers_imported = 0;
-    if config.import_triggers {
-        let triggers_path = temp_dir.path().join("triggers.json");
-        if triggers_path.exists() {
-            let triggers_content =
-                fs::read_to_string(&triggers_path).context("Failed to read triggers.json")?;
-            let triggers: Vec<TriggerRule> =
-                serde_json::from_str(&triggers_content).context("Failed to parse triggers.json")?;
-
-            if let Some(engine) = trigger_engine {
-                for trigger in triggers {
-                    // add_rule unconditionally consumes the rule and reports
-                    // the assigned id, so every presented rule counts.
-                    // INTENTIONAL: trigger runtime is optional; its absence is not fatal
-                    let _ = engine.runtime().add_rule(trigger);
-                    triggers_imported += 1;
-                }
-            }
+    if let Some(engine) = trigger_engine {
+        for trigger in triggers {
+            // add_rule unconditionally consumes the rule and reports
+            // the assigned id, so every presented rule counts.
+            // INTENTIONAL: trigger runtime is optional; its absence is not fatal
+            let _ = engine.runtime().add_rule(trigger);
+            triggers_imported += 1;
         }
     }
 
-    // Import cron jobs if present and enabled
+    // Import the cron jobs validated above.
     let mut cron_jobs_imported = 0;
-    if config.activate_cron {
-        let cron_path = temp_dir.path().join("cron_jobs.json");
-        if cron_path.exists() {
-            let cron_content =
-                fs::read_to_string(&cron_path).context("Failed to read cron_jobs.json")?;
-            let cron_exports: Vec<CronEventExport> =
-                serde_json::from_str(&cron_content).context("Failed to parse cron_jobs.json")?;
-
-            for cron_export in cron_exports {
-                let schedule = CronSchedule::repeat_now(cron_export.duration_secs.unwrap_or(300));
-                let mut cron_event = CronEvent::new(
-                    uuid::Uuid::new_v4().to_string(),
-                    cron_export.agent_type,
-                    cron_export.prompt,
-                    schedule,
-                    cron_export.schedule_raw,
-                    chrono::Utc::now(),
-                );
-                cron_event.reset_session = cron_export.reset_session;
-                storage.insert_cron_event(&cron_event)?;
-                cron_jobs_imported += 1;
-            }
-        }
+    // Exported event id -> id the job was imported under, so restored loop
+    // state is written where the imported job will read it.
+    let mut imported_cron_ids: HashMap<String, String> = HashMap::new();
+    for (old_id, cron_event) in cron_events {
+        storage.insert_cron_event(&cron_event)?;
+        imported_cron_ids.insert(old_id, cron_event.id);
+        cron_jobs_imported += 1;
     }
 
     // Restore loop state files if enabled
@@ -623,10 +650,18 @@ pub async fn import_session_archive(
                 let entry = entry?;
                 let path = entry.path();
                 if path.is_file() {
-                    let Some(file_name) = path.file_name() else {
+                    // State is keyed by event id. Only state whose job was
+                    // imported is restored, under the new id: the exported id
+                    // may name a live job on this machine whose state must
+                    // not be overwritten.
+                    let Some(new_id) = path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .and_then(|old_id| imported_cron_ids.get(old_id))
+                    else {
                         continue;
                     };
-                    let target_path = loop_state_target.join(file_name);
+                    let target_path = loop_state_target.join(format!("{new_id}.txt"));
                     fs::copy(&path, &target_path).with_context(|| {
                         format!("Failed to restore loop state file: {}", path.display())
                     })?;
@@ -776,8 +811,7 @@ fn verify_archive_checksums(extract_dir: &Path, manifest: &ArchiveManifest) -> R
 /// Cron job export structure for import.
 #[derive(Debug, Clone, Deserialize)]
 struct CronEventExport {
-    // reason: id is deserialised for import validation but not consumed by the archive step.
-    #[allow(dead_code)]
+    /// Exported event id; maps the job's loop-state file to its new id.
     id: String,
     agent_type: String,
     prompt: String,
@@ -787,10 +821,11 @@ struct CronEventExport {
     // reason: start_at is read from export payloads but not needed for re-import.
     #[allow(dead_code)]
     start_at: Option<String>,
+    // reason: the interval is re-derived from schedule_raw on import.
+    #[allow(dead_code)]
     duration_secs: Option<i64>,
     schedule_raw: String,
-    // reason: enabled is captured for completeness but not applied during import.
-    #[allow(dead_code)]
+    /// Whether the job was enabled; a disabled job stays disabled.
     enabled: bool,
     // reason: next_due is informational from the export and not used on import.
     #[allow(dead_code)]
@@ -801,8 +836,7 @@ struct CronEventExport {
     // reason: last_fired is historical metadata that is not re-imported.
     #[allow(dead_code)]
     last_fired: Option<String>,
-    // reason: stateful flag is read to preserve semantics but not used in archive.
-    #[allow(dead_code)]
+    /// Whether the job runs in stateful loop mode.
     stateful: bool,
     /// Whether each run restarts the event's session from an empty history.
     ///
@@ -842,13 +876,23 @@ fn sha256_file(path: &Path) -> Result<String> {
 
 /// Create a tar.gz archive from a directory.
 fn create_tarball(source_dir: &Path, output_path: &Path) -> Result<()> {
+    let file = File::create(output_path)
+        .with_context(|| format!("Failed to create archive: {}", output_path.display()))?;
+    write_tarball(source_dir, file)?;
+    Ok(())
+}
+
+/// Write `source_dir` as a gzip-compressed tarball into `writer` and return
+/// the writer once the gzip stream is complete.
+///
+/// Split from [`create_tarball`] so the gzip completion path can be tested
+/// against a failing writer.
+fn write_tarball<W: std::io::Write>(source_dir: &Path, writer: W) -> Result<W> {
     use flate2::Compression;
     use flate2::write::GzEncoder;
     use tar::Builder;
 
-    let file = File::create(output_path)
-        .with_context(|| format!("Failed to create archive: {}", output_path.display()))?;
-    let encoder = GzEncoder::new(file, Compression::default());
+    let encoder = GzEncoder::new(writer, Compression::default());
     let mut tar = Builder::new(encoder);
 
     // Add all files and directories
@@ -871,8 +915,12 @@ fn create_tarball(source_dir: &Path, output_path: &Path) -> Result<()> {
         }
     }
 
-    tar.finish()?;
-    Ok(())
+    // `Builder::finish` only writes the tar end blocks into the encoder; the
+    // buffered deflate data and the gzip CRC trailer are written when the
+    // encoder finishes. Dropping it instead would swallow a write error there
+    // (e.g. a full disk) and report a truncated archive as success.
+    let encoder = tar.into_inner()?;
+    Ok(encoder.finish()?)
 }
 
 #[cfg(test)]

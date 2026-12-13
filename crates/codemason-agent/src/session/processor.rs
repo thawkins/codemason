@@ -698,8 +698,11 @@ pub struct SessionProcessor {
     /// to call on every turn. Caching the resulting `Arc<dyn LlmClient>` here
     /// lets a session reuse one warm client across all its turns and loop
     /// steps instead of re-establishing connections each time.
-    pub llm_client_cache:
-        parking_lot::RwLock<std::collections::HashMap<String, Arc<dyn crate::llm::LlmClient>>>,
+    ///
+    /// Each entry carries a fingerprint of the credentials it was built with
+    /// ([`CachedLlmClient`]), so a rotated API key or a changed base URL
+    /// rebuilds the client instead of reusing the old one.
+    pub llm_client_cache: parking_lot::RwLock<std::collections::HashMap<String, CachedLlmClient>>,
     /// LLM stream configuration (timeouts, retries, backoff).
     pub stream_config: crate::StreamConfig,
     /// Memory extraction engine for automatic memory candidate generation.
@@ -3511,6 +3514,11 @@ impl SessionProcessor {
             Some(&turn.working_dir),
         )
         .await;
+        // The loop is over. Drop the turn's working copy of the tracker so a
+        // Stop-hook continuation below runs as a plain step: otherwise the
+        // next `begin_loop_step` would persist the unstopped copy back into
+        // `active_loops` and resurrect the run without its spec.
+        state.loop_tracker = None;
 
         // FR-033: a Stop (`on_session_end`) hook may block the turn and
         // return findings (the Claude `asyncRewake` shape). Fold them
@@ -4701,26 +4709,62 @@ impl SessionProcessor {
         // fail-safe `ask` verdict (published like any other) instead of leaving
         // the action with no verdict at all. Providers that need no key (local
         // endpoints) already resolve to an empty key above.
-        let api_key = match self.resolve_api_key(&provider_id).await {
-            Ok(k) => k,
+        let (api_key, key_resolved) = match self.resolve_api_key(&provider_id).await {
+            Ok(k) => (k, true),
             Err(e) => {
                 tracing::warn!(provider = %provider_id, error = %e, "security analyzer API key resolution failed; proceeding without a key (the call will fail safe)");
-                String::new()
+                (String::new(), false)
             }
         };
 
-        let cache_key = format!("{provider_id}/{model_id}");
-        if let Some(cached) = self.llm_client_cache.read().get(&cache_key).map(Arc::clone) {
-            return Some((cached, model_id, timeout_secs));
-        }
+        // Reuse the main turn's warm client when one exists for this model: it
+        // carries the resolved base_url and provider options. The analyzer's
+        // own client is built without those, so it is cached under a separate
+        // key; sharing the main key would let a later main turn on this model
+        // pick up the analyzer's misconfigured client.
+        let main_key = format!("{provider_id}/{model_id}");
+        let cache_key = format!("security_analyzer:{main_key}");
         let mut options: HashMap<String, serde_json::Value> = HashMap::new();
         options.insert(
             "model_id".to_string(),
             serde_json::Value::String(model_id.clone()),
         );
+        // Each entry is checked against the credentials its own options
+        // resolve to: the main turn's client was built with the configured
+        // provider options, the analyzer's own with `options` above.
+        let main_fingerprint =
+            codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                &provider_id,
+                &api_key,
+                &cfg.provider_client_options(&provider_id, &model_id),
+            );
+        let own_fingerprint =
+            codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                &provider_id,
+                &api_key,
+                &options,
+            );
+        if let Some(cached) = {
+            let cache = self.llm_client_cache.read();
+            cache
+                .get(&main_key)
+                .and_then(|entry| entry.client_for_key(main_fingerprint))
+                .or_else(|| {
+                    cache
+                        .get(&cache_key)
+                        .and_then(|entry| entry.client_for(own_fingerprint, None))
+                })
+        } {
+            return Some((cached, model_id, timeout_secs));
+        }
         match provider.create_client(&api_key, None, &options).await {
             Ok(c) => {
                 let arc: Arc<dyn crate::llm::LlmClient> = Arc::from(c);
+                // A client built with the empty fallback key is not cached, so
+                // the analyzer recovers once the key becomes resolvable.
+                if !key_resolved {
+                    return Some((arc, model_id, timeout_secs));
+                }
                 let mut cache = self.llm_client_cache.write();
                 const MAX_LLM_CLIENTS: usize = 8;
                 if cache.len() >= MAX_LLM_CLIENTS
@@ -4728,7 +4772,10 @@ impl SessionProcessor {
                 {
                     cache.remove(&key);
                 }
-                cache.insert(cache_key, arc.clone());
+                cache.insert(
+                    cache_key,
+                    CachedLlmClient::new(Arc::clone(&arc), own_fingerprint, None),
+                );
                 Some((arc, model_id, timeout_secs))
             }
             Err(e) => {
@@ -4819,6 +4866,87 @@ impl SessionProcessor {
              or run `codemason auth {provider_id} <key>` to store one."
         )
     }
+}
+
+/// A warm LLM client in [`SessionProcessor::llm_client_cache`], with
+/// fingerprints of the credentials it was built with.
+///
+/// The cache is keyed by `provider/model`, so without these a client built
+/// with an old API key or base URL was reused for the rest of the process
+/// after the user changed either. The credential fingerprint comes from
+/// [`codemason_llm::providers::bedrock_credentials::client_credential_fingerprint`],
+/// which also covers the AWS credentials Bedrock resolves inside
+/// `create_client`. Only hashes are kept, never a secret.
+#[derive(Clone)]
+pub struct CachedLlmClient {
+    /// Fingerprint of the credentials the client was built with.
+    key_hash: u64,
+    /// Hash of the base URL the client was built with.
+    base_url_hash: u64,
+    /// The client.
+    client: Arc<dyn crate::llm::LlmClient>,
+}
+
+impl CachedLlmClient {
+    /// Wrap `client`, recording the credentials it was built with.
+    ///
+    /// # Arguments
+    /// * `client` - the client `create_client` returned.
+    /// * `credential_fingerprint` - `client_credential_fingerprint` of the
+    ///   provider, API key and options it was built with.
+    /// * `base_url` - the base URL it was built with, if any.
+    #[must_use]
+    pub fn new(
+        client: Arc<dyn crate::llm::LlmClient>,
+        credential_fingerprint: u64,
+        base_url: Option<&str>,
+    ) -> Self {
+        Self {
+            key_hash: credential_fingerprint,
+            base_url_hash: credential_hash(&base_url),
+            client,
+        }
+    }
+
+    /// The client, when it was built with exactly these credentials and base
+    /// URL.
+    #[must_use]
+    pub fn client_for(
+        &self,
+        credential_fingerprint: u64,
+        base_url: Option<&str>,
+    ) -> Option<Arc<dyn crate::llm::LlmClient>> {
+        (self.client_for_key(credential_fingerprint).is_some()
+            && self.base_url_hash == credential_hash(&base_url))
+        .then(|| Arc::clone(&self.client))
+    }
+
+    /// The client, when it was built with these credentials (any base URL).
+    /// For a caller that does not resolve the base URL itself, such as the
+    /// security analyzer borrowing the main turn's warm client.
+    #[must_use]
+    pub fn client_for_key(
+        &self,
+        credential_fingerprint: u64,
+    ) -> Option<Arc<dyn crate::llm::LlmClient>> {
+        (self.key_hash == credential_fingerprint).then(|| Arc::clone(&self.client))
+    }
+}
+
+impl std::fmt::Debug for CachedLlmClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The hashes are not printed: they would let a reader test guesses
+        // against the key.
+        f.debug_struct("CachedLlmClient").finish_non_exhaustive()
+    }
+}
+
+/// In-process hash of one credential value for [`CachedLlmClient`].
+fn credential_hash<T: std::hash::Hash + ?Sized>(value: &T) -> u64 {
+    use std::hash::Hasher as _;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// M-007: shared tool-result display preview - trim, truncate to `max_chars`
@@ -5469,6 +5597,17 @@ mod tool_phase {
                     // model sent; it is `Value::Null` only when the payload would
                     // not decode at all.
                     let input: Value = resolved.input.clone();
+                    // The tool use is recorded before the refusal check: a
+                    // refused call still gets a `ToolResult` below, and a
+                    // result whose `tool_use_id` has no matching tool use in
+                    // the same request is rejected by the provider (400).
+                    // Its input is normalised to an object for the same
+                    // reason; the record below keeps the original value.
+                    assistant_content_parts.push(ContentPart::ToolUse {
+                        id: tc.id.clone(),
+                        name: tc.name.clone(),
+                        input: crate::session::history::provider_tool_input(&input),
+                    });
                     if let Err(refusal) = &resolved.tool {
                         // A refusal is answered here, before the tool task is
                         // spawned, so no hook, permission check or backend call
@@ -5503,11 +5642,6 @@ mod tool_phase {
                         }
                         continue;
                     }
-                    assistant_content_parts.push(ContentPart::ToolUse {
-                        id: tc.id.clone(),
-                        name: tc.name.clone(),
-                        input: input.clone(),
-                    });
                     // Publish the fully-assembled tool arguments so the TUI can
                     // render the call summary regardless of provider-specific
                     // streaming quirks (some local providers omit ToolCallEnd

@@ -79,3 +79,39 @@ fn test_import_config_defaults() {
     assert!(config.verify_checksums);
     assert!(!config.import_triggers);
 }
+
+/// Accepts the 10-byte gzip header, then fails every write with ENOSPC, so
+/// only the final flush (buffered deflate data + CRC trailer) can fail.
+struct FailAfterHeader {
+    written: usize,
+}
+
+impl std::io::Write for FailAfterHeader {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        const GZIP_HEADER_LEN: usize = 10;
+        if self.written >= GZIP_HEADER_LEN {
+            return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+        }
+        let n = buf.len().min(GZIP_HEADER_LEN - self.written);
+        self.written += n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The export must report a failed gzip trailer write rather than return a
+/// truncated archive as success.
+#[test]
+fn test_write_tarball_reports_gzip_finish_write_error() {
+    let dir = target_temp::test_temp_dir().expect("tempdir");
+    std::fs::write(dir.path().join("session.json"), "{}").expect("source file");
+
+    let result = write_tarball(dir.path(), FailAfterHeader { written: 0 });
+    assert!(
+        result.is_err(),
+        "a failed gzip trailer write must surface as an error"
+    );
+}

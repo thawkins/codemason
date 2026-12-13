@@ -469,3 +469,45 @@ async fn test_analyzer_allow_never_overrides_explicit_deny() -> Result<()> {
     );
     Ok(())
 }
+
+/// The analyzer builds its client without the main turn's resolved `base_url`
+/// or provider options (and, on a key failure, with an empty key), so it must
+/// not cache that client under the main turn's `provider/model` key: a later
+/// main turn on the same model would reuse the analyzer's misconfigured client.
+#[tokio::test]
+async fn test_analyzer_client_not_cached_under_main_turn_key() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, _dir) = make_processor(
+        event_bus.clone(),
+        vec![write_call(), Reply::TextOnly("done")],
+        r#"{"verdict":"allow","rationale":"safe write"}"#,
+        Vec::new(),
+        r#"{"enabled":true,"model":{"provider_id":"securitymock","model_id":"analyzer"}}"#,
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session");
+
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(Default::default()),
+        )
+        .await
+        .expect("turn completes");
+
+    let cache = processor.llm_client_cache.read();
+    assert!(
+        cache.contains_key("ollama/qwen3:latest"),
+        "the main turn client is cached under its own key"
+    );
+    assert!(
+        !cache.contains_key("securitymock/analyzer"),
+        "the analyzer client must not occupy the main-turn key: {:?}",
+        cache.keys().collect::<Vec<_>>()
+    );
+    Ok(())
+}

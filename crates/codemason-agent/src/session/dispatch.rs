@@ -224,10 +224,10 @@ impl ToolDispatchPipeline {
             }
         };
 
-        // Stage 4: destructive-action checkpoint flag for this call (loop
-        // FR-015). Plain write tools keep the normal permission path.
-        let checkpoint_forced = ctx.loop_checkpoint
-            && crate::session::permissions::is_destructive_tool(&tc.name, &input);
+        // Stage 4: the destructive-action checkpoint flag (loop FR-015) is
+        // computed after the pre-tool hooks (stage 8), on the input that will
+        // actually run: a hook's `modified_input` can turn a harmless call into
+        // a destructive one, or the reverse.
 
         // Stage 5: loop tool-set / scope / read-only restriction (FR-008,
         // FR-009, FR-021, FR-022). Unconditional: it applies in auto-approve /
@@ -349,9 +349,27 @@ impl ToolDispatchPipeline {
                 let err_msg = format!("Blocked by hook: {reason}");
                 return Self::denial(tc, &err_msg, input, event_bus, session_id);
             }
-            crate::hooks::PreToolUseResult::ModifiedInput { input } => input,
+            crate::hooks::PreToolUseResult::ModifiedInput { input } => {
+                // Stage 5 judged the model's input; the loop restriction must
+                // also hold for the replacement a hook supplied, or a hook
+                // could carry a call outside the loop's tool set or scope.
+                if let Some(spec) = ctx.loop_spec.as_deref()
+                    && let Some(reason) = spec.deny_reason(&tc.name, &input)
+                {
+                    tracing::info!(
+                        tool = %tc.name,
+                        reason = %reason,
+                        "loop restriction denied hook-modified tool input"
+                    );
+                    return Self::denial(tc, &reason, input, event_bus, session_id);
+                }
+                input
+            }
             crate::hooks::PreToolUseResult::NoDecision => input,
         };
+        // Stage 4 (see above): judged on the post-hook input.
+        let checkpoint_forced = ctx.loop_checkpoint
+            && crate::session::permissions::is_destructive_tool(&tc.name, &tool_input);
 
         // Stage 8b: the agent's own deny rules (`agent.<name>.permission`,
         // CO-19). They only tighten: a match refuses the call before any
@@ -587,8 +605,12 @@ impl ToolDispatchPipeline {
             }
             Err(e) => (None, Some(format!("{e:#}"))),
         };
+        // The permission layer spells its refusals "Permission denied ..."
+        // (capitalised) and a refused destructive-action checkpoint
+        // "checkpoint denied: ...", so the match ignores case and covers both
+        // (a case-sensitive "permission denied" never matched either).
         if let Some(err_msg) = &error
-            && err_msg.contains("permission denied")
+            && is_permission_denial(err_msg)
         {
             crate::hooks::fire_hooks(
                 &ctx.hook_configs,
@@ -794,6 +816,17 @@ impl ToolDispatchPipeline {
             Vec::new(),
         )
     }
+}
+
+/// Whether a failed call's error text is a permission-layer refusal, the
+/// condition that fires the `on_permission_denied` hooks.
+///
+/// Matched as a prefix: the layer's refusals start the message, while a tool's
+/// own OS error ("...: Permission denied (os error 13)") only contains the
+/// phrase and is a tool failure, not a permission decision.
+fn is_permission_denial(err_msg: &str) -> bool {
+    let lower = err_msg.to_ascii_lowercase();
+    lower.starts_with("permission denied") || lower.starts_with("checkpoint denied")
 }
 
 /// The result of the pipeline's first three stages for one call.

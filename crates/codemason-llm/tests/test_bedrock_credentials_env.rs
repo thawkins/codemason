@@ -8,7 +8,9 @@
 
 #![allow(unsafe_code)]
 
-use codemason_llm::providers::bedrock_credentials::{resolve_aws_credentials, resolve_region};
+use codemason_llm::providers::bedrock_credentials::{
+    client_credential_fingerprint, resolve_aws_credentials, resolve_region,
+};
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -138,5 +140,121 @@ fn test_resolve_aws_credentials_errors_when_no_source() {
     assert!(err.contains("No AWS credentials found"), "error: {err}");
     assert!(!err.contains("AKIA"), "error must not leak keys: {err}");
 
+    clear_aws_env();
+}
+
+/// With neither `AWS_PROFILE` nor the `profile` option set, the chain falls
+/// back to the `[default]` profile, as the standard AWS provider chain does.
+#[test]
+fn test_resolve_aws_credentials_falls_back_to_default_profile() {
+    let _guard = env_lock();
+    clear_aws_env();
+
+    let mut file = tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile");
+    file.write_all(
+        b"[default]\naws_access_key_id = AKIADEFAULT\naws_secret_access_key = defaultsecret\n",
+    )
+    .expect("write");
+    file.flush().expect("flush");
+
+    // SAFETY: exclusive access via ENV_LOCK.
+    unsafe {
+        std::env::set_var(
+            "AWS_SHARED_CREDENTIALS_FILE",
+            file.path().to_string_lossy().to_string(),
+        );
+    }
+
+    let creds = resolve_aws_credentials(&HashMap::new()).expect("default profile creds");
+    assert_eq!(creds.access_key, "AKIADEFAULT");
+    assert_eq!(creds.secret_key, "defaultsecret");
+
+    clear_aws_env();
+}
+
+/// The documented region precedence puts `AWS_BEDROCK_REGION` / `AWS_REGION`
+/// first, so a `region` key in the selected profile must not override them.
+#[test]
+fn test_resolve_aws_credentials_env_region_beats_profile_region() {
+    let _guard = env_lock();
+    clear_aws_env();
+
+    let mut file = tempfile::NamedTempFile::new_in(crate::test_temp_root()).expect("tempfile");
+    file.write_all(
+        b"[default]\naws_access_key_id = AKIADEFAULT\naws_secret_access_key = defaultsecret\nregion = us-east-1\n",
+    )
+    .expect("write");
+    file.flush().expect("flush");
+
+    // SAFETY: exclusive access via ENV_LOCK.
+    unsafe {
+        std::env::set_var(
+            "AWS_SHARED_CREDENTIALS_FILE",
+            file.path().to_string_lossy().to_string(),
+        );
+        std::env::set_var("AWS_REGION", "ap-southeast-2");
+    }
+    let creds = resolve_aws_credentials(&HashMap::new()).expect("default profile creds");
+    assert_eq!(
+        creds.region, "ap-southeast-2",
+        "AWS_REGION must beat profile"
+    );
+
+    // SAFETY: exclusive access via ENV_LOCK.
+    unsafe { std::env::set_var("AWS_BEDROCK_REGION", "eu-west-1") };
+    let creds = resolve_aws_credentials(&HashMap::new()).expect("default profile creds");
+    assert_eq!(
+        creds.region, "eu-west-1",
+        "AWS_BEDROCK_REGION must beat profile"
+    );
+
+    clear_aws_env();
+}
+
+/// The cache fingerprint must change whenever any resolved AWS credential
+/// changes for Bedrock (whose `create_client` ignores the API key), and must
+/// ignore AWS variables for every other provider.
+#[test]
+fn test_client_credential_fingerprint_tracks_bedrock_aws_credentials() {
+    let _guard = env_lock();
+    clear_aws_env();
+    let options = HashMap::new();
+    let set = |var: &str, value: &str| {
+        // SAFETY: exclusive access to the AWS_* variables via env_lock.
+        unsafe { std::env::set_var(var, value) };
+    };
+    set("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE");
+    set("AWS_SECRET_ACCESS_KEY", "first-secret");
+    let bedrock = || client_credential_fingerprint("bedrock", "", &options);
+    let other = || client_credential_fingerprint("openai", "sk-key", &options);
+    let base_bedrock = bedrock();
+    let base_other = other();
+
+    set("AWS_SECRET_ACCESS_KEY", "second-secret");
+    let rotated_secret = bedrock();
+    assert_ne!(
+        base_bedrock, rotated_secret,
+        "a rotated secret must change it"
+    );
+    set("AWS_SESSION_TOKEN", "token-1");
+    let with_token = bedrock();
+    assert_ne!(rotated_secret, with_token, "a session token must change it");
+    set("AWS_SESSION_TOKEN", "token-2");
+    assert_ne!(with_token, bedrock(), "a rotated token must change it");
+    let before_region = bedrock();
+    set("AWS_REGION", "eu-west-1");
+    assert_ne!(before_region, bedrock(), "a changed region must change it");
+    assert_eq!(bedrock(), bedrock(), "unchanged credentials give one value");
+
+    assert_eq!(
+        base_other,
+        other(),
+        "AWS variables do not affect other providers"
+    );
+    assert_ne!(
+        base_other,
+        client_credential_fingerprint("openai", "sk-rotated", &options),
+        "the API key still counts for other providers"
+    );
     clear_aws_env();
 }

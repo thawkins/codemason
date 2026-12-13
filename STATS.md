@@ -2,6 +2,15 @@
 
 **Version:** 1.0.190
 
+> **Bug-hunt fixes: 38 defects in the agent, its backends and the LLM providers
+> (unreleased).** No crate is added or removed. Four commits fix 4 high, 19
+> medium and 14 low findings of a bug hunt over the nine highest-risk units
+> (`codemason-agent` `session/`, `backend/`, `file_ops/`, `autofix.rs`;
+> `codemason-llm` `providers/`), plus a stale-credential LLM client cache found
+> while fixing them (`CachedLlmClient` in `session/processor.rs`). 38 files
+> changed, +2,715/-241 lines; each fix has a test shown to fail without it, and
+> the 3,805 tests of the two crates pass.
+
 > **Telemetry and profiling removed (unreleased).** The `codemason-telemetry`
 > crate is deleted, so the workspace has one crate fewer, and `Cargo.lock` drops
 > 13 packages (the crate plus opentelemetry, opentelemetry_sdk,

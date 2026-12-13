@@ -25,6 +25,10 @@
 //! - parallel tool calls;
 //! - the tool-call args accumulation cap.
 
+// The Rust 2024 `std::env::set_var` migration: the key-rotation test sets
+// `OLLAMA_API_KEY` while holding `crate::global_env_lock()`.
+#![allow(unsafe_code)]
+
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -64,6 +68,8 @@ enum ScriptedReply {
     Tools(Vec<(String, String)>),
     /// An arbitrary scripted event sequence.
     Events(Vec<StreamEvent>),
+    /// A stream that never yields an event (a stalled connection).
+    Stall,
 }
 
 #[derive(Clone)]
@@ -72,6 +78,8 @@ struct ScriptedProvider {
     call_count: Arc<AtomicU32>,
     captured: Arc<Mutex<Vec<ChatRequest>>>,
     context_window: usize,
+    /// The API key each `create_client` call was given, in order.
+    api_keys: Arc<Mutex<Vec<String>>>,
 }
 
 struct ScriptedClient {
@@ -159,6 +167,7 @@ impl LlmClient for ScriptedClient {
                 events
             }
             ScriptedReply::Events(events) => events,
+            ScriptedReply::Stall => return Ok(Box::pin(stream::pending())),
         };
         Ok(Box::pin(stream::iter(events)))
     }
@@ -203,10 +212,14 @@ impl Provider for ScriptedProvider {
 
     async fn create_client(
         &self,
-        _api_key: &str,
+        api_key: &str,
         _base_url: Option<&str>,
         _options: &HashMap<String, serde_json::Value>,
     ) -> Result<Box<dyn LlmClient>> {
+        self.api_keys
+            .lock()
+            .expect("api keys lock")
+            .push(api_key.to_string());
         Ok(Box::new(ScriptedClient {
             replies: Arc::clone(&self.replies),
             call_count: Arc::clone(&self.call_count),
@@ -242,6 +255,7 @@ fn make_processor(
         call_count: Arc::new(AtomicU32::new(0)),
         captured: Arc::clone(&captured),
         context_window,
+        api_keys: Arc::new(Mutex::new(Vec::new())),
     }));
 
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
@@ -1971,6 +1985,197 @@ async fn test_schema_violation_names_the_parameter_and_is_marked_on_the_wire() -
         refusal_results(&captured, 1),
         vec![true],
         "the refused call's tool result is marked is_error (FR-014)"
+    );
+    Ok(())
+}
+
+/// A refused call's tool result must be paired with its tool use in the next
+/// request of the same turn. The refusal branch used to `continue` before the
+/// `ToolUse` part was pushed, so the provider received a `tool_result` whose
+/// `tool_use_id` matched no `tool_use` - which Anthropic and OpenAI-style APIs
+/// reject with a 400.
+#[tokio::test]
+async fn test_refused_call_tool_result_has_matching_tool_use() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, captured, _dir) = make_plain(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::ToolCall {
+                name: "tool_info".to_string(),
+                args: "[1, 2]".to_string(),
+            },
+            ScriptedReply::Text("retried".to_string()),
+        ],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    processor
+        .process_message(
+            &session.id,
+            "list the tools",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("refused turn succeeds");
+
+    let requests = captured_requests(&captured);
+    let second = requests.get(1).expect("a second request was sent");
+    let parts: Vec<&ContentPart> = second
+        .messages
+        .iter()
+        .filter_map(|m| match &m.content {
+            ChatContent::Parts(parts) => Some(parts),
+            ChatContent::Text(_) => None,
+        })
+        .flatten()
+        .collect();
+    let result_ids: Vec<&String> = parts
+        .iter()
+        .filter_map(|p| match p {
+            ContentPart::ToolResult { tool_use_id, .. } => Some(tool_use_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        result_ids.len(),
+        1,
+        "the refusal is sent back as one result"
+    );
+    for id in result_ids {
+        assert!(
+            parts
+                .iter()
+                .any(|p| matches!(p, ContentPart::ToolUse { id: use_id, .. } if use_id == id)),
+            "tool_result {id} has no matching tool_use in the same request"
+        );
+    }
+    // The refused `[1, 2]` arguments are not an object; Anthropic rejects a
+    // non-object `tool_use.input` with a 400, so the provider-facing block
+    // must carry an object even though the record keeps the original value.
+    for p in &parts {
+        if let ContentPart::ToolUse { id, input, .. } = p {
+            assert!(
+                input.is_object(),
+                "tool_use {id} input must be an object, got {input}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A stream that stops sending data is retried once the stall timeout fires.
+/// The synthesised stall error used to leave the inner read loop running: it
+/// polled the stalled stream again, timed out again and published another
+/// "will retry" notice every stall period, so the turn never ended.
+#[tokio::test]
+async fn test_stalled_stream_is_retried_not_polled_forever() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::Stall,
+            ScriptedReply::Text("recovered".to_string()),
+        ],
+        Vec::new(),
+        false,
+        StreamConfig {
+            max_retries: 1,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        128_000,
+        default_config(),
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    let mut agent = make_agent();
+    agent.stall_timeout_secs = Some(1);
+
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        processor.process_message(
+            &session.id,
+            "hello",
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        ),
+    )
+    .await
+    .expect("a stalled stream must not hang the turn")
+    .expect("the retried turn succeeds");
+
+    assert_eq!(reply.text_content(), "recovered");
+    assert_eq!(
+        captured_count(&captured),
+        2,
+        "the stall triggered one retry"
+    );
+    Ok(())
+}
+
+/// A changed API key reaches the next turn. The warm client cache was keyed
+/// only by `provider/model`, so after a key rotation every later turn kept
+/// using the client built with the old key.
+// The env lock is held across both awaited turns on purpose: the key each turn
+// resolves must not change under it.
+#[allow(clippy::await_holding_lock)]
+#[tokio::test]
+async fn test_rotated_api_key_rebuilds_the_cached_client() -> Result<()> {
+    let _env = crate::global_env_lock();
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, _captured, _dir) = make_plain(
+        event_bus.clone(),
+        vec![ScriptedReply::Text("ok".to_string())],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    let previous = std::env::var("OLLAMA_API_KEY").ok();
+
+    let mut seen = Vec::new();
+    for key in ["first-key", "second-key"] {
+        // SAFETY: the binary-wide env lock is held for the whole test.
+        unsafe { std::env::set_var("OLLAMA_API_KEY", key) };
+        processor
+            .process_message(
+                &session.id,
+                "hello",
+                &make_agent(),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .await
+            .expect("turn succeeds");
+        let provider = processor
+            .provider_registry
+            .get(PROVIDER_ID)
+            .and_then(|p| p.as_any_static().downcast_ref::<ScriptedProvider>())
+            .expect("scripted provider");
+        seen.push(
+            provider
+                .api_keys
+                .lock()
+                .expect("api keys lock")
+                .last()
+                .cloned()
+                .unwrap_or_default(),
+        );
+    }
+    match previous {
+        // SAFETY: the binary-wide env lock is still held.
+        Some(v) => unsafe { std::env::set_var("OLLAMA_API_KEY", v) },
+        None => unsafe { std::env::remove_var("OLLAMA_API_KEY") },
+    }
+
+    assert_eq!(
+        seen,
+        vec!["first-key".to_string(), "second-key".to_string()],
+        "the turn after a key change must build its client with the new key"
     );
     Ok(())
 }

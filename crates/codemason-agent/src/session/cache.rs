@@ -544,6 +544,11 @@ pub struct SessionState {
     /// to provider-specific chat messages on every iteration of the
     /// tool-call loop.
     last_history_version: u64,
+    /// The version a cache miss asked for, made current only when
+    /// [`Self::store_chat_messages`] stores its rebuilt transcript. Recording
+    /// it on the miss itself let a rebuild dropped before it stored (a
+    /// cancelled turn) leave the previous transcript marked current.
+    pending_history_version: u64,
     /// Cached serialised form of the most recent `ChatRequest` whose
     /// history did not change.  Used by the FR-007 fast path so a step
     /// that does not mutate the history can skip the JSON serialisation
@@ -580,6 +585,7 @@ impl SessionState {
             session_id: session_id.into(),
             thinking: ThinkingConfig::default(),
             last_history_version: 0,
+            pending_history_version: 0,
             cached_serialised: None,
             last_reported_input_tokens: 0,
             reported_anchor_estimate: None,
@@ -611,6 +617,7 @@ impl SessionState {
         self.cached_prefix_version = 0;
         self.last_updated = std::time::Instant::now();
         self.last_history_version = 0;
+        self.pending_history_version = 0;
         self.cached_serialised = None;
         self.clear_reported_input_tokens();
     }
@@ -665,8 +672,9 @@ impl SessionState {
     /// `(count, last_id, last_modified_ms)`).  When the version matches
     /// the cached one, the previously-converted list is returned
     /// without re-running `history_to_chat_messages`.  When it differs,
-    /// the version is recorded and `None` is returned, signalling that
-    /// the caller should rebuild the list.
+    /// `None` is returned, signalling that the caller should rebuild the
+    /// list; the version becomes current only when the rebuilt list is
+    /// stored with [`Self::store_chat_messages`].
     ///
     /// PERF-032: the cache-hit path returns a refcount bump on the cached
     /// `Arc`, never a copy of the transcript.
@@ -677,7 +685,7 @@ impl SessionState {
         if self.last_history_version == history_version && !self.cached_chat_messages.is_empty() {
             Some(Arc::clone(&self.cached_chat_messages))
         } else {
-            self.last_history_version = history_version;
+            self.pending_history_version = history_version;
             None
         }
     }
@@ -728,6 +736,7 @@ impl SessionState {
     ) {
         self.last_message_count = messages.len();
         self.cached_chat_messages = messages;
+        self.last_history_version = self.pending_history_version;
         self.cached_serialised = serialised;
     }
 
