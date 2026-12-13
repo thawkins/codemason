@@ -45,6 +45,7 @@ fn test_create_options_cover_every_flag_the_help_block_documents() {
     let documented = [
         "--depth",
         "--tier",
+        "--chapter-count",
         "--mode",
         "--format",
         "--iterations",
@@ -169,6 +170,7 @@ fn test_a_blank_option_is_the_option_left_out() {
         brief,
         evaluate,
         url_cloak,
+        chapter_count: _,
         max_age,
     } = create_command(&create)
     else {

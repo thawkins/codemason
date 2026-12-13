@@ -21,6 +21,8 @@
 
 ### Fixed
 
+- Chapter partitioning clamps to 12 chapters, but its fallback had only 8
+  dimensions, so a short topic could get at most 8; it now has 12.
 - Fixed: 38 defects found by a bug hunt of the agent session loop,
   permissions, execution backends, Auto-fix and the LLM providers. Each fix
   has a test that fails without it.
@@ -192,6 +194,12 @@
 
 ### Added
 
+- `--chapter-count N` for `--tier dissertation` research runs (FR-013), on
+  `/research create`, `cdmn research create`, the create dialog and
+  `POST /research`. The dissertation tier's `chapter_partition` step now runs
+  instead of being skipped as a stub: it splits the topic into N chapters
+  (default 5, max 12) and searches each chapter's queries after the main
+  gather. Before this the partitioner existed but was never compiled.
 - Added: the research plan's Phase 7 checks each success measure with a test
   or a recorded measurement. A standard run is 63% faster than before Phase 1
   but makes 10% more LLM calls; follow-ups R-58 and R-59 are in

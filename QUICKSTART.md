@@ -2081,8 +2081,8 @@ its own `age` column. A malformed span is a usage error (exit 2), and
 The flag is recorded in frontmatter, so `/research update` replays it.
 
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
-(default), or `dissertation` (extended with depth investigations and
-source tensions). The `--mode` flag selects the execution strategy:
+(default), or `dissertation` (`full` plus a search pass for each of
+`--chapter-count N` chapters, default 5, max 12). The `--mode` flag selects the execution strategy:
 `tiered` (default single pipeline), `supervisor` (parallel sub-topic
 researchers coordinated by a lead supervisor), or `competitive`
 (supervisor graph specialised for comparing entities). In `supervisor`

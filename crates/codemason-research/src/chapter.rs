@@ -41,7 +41,7 @@ impl ChapterPlan {
         self.chapters.iter().map(|c| c.queries.len()).sum()
     }
 
-/// Collect all chapter titles in order.
+    /// Collect all chapter titles in order.
     #[must_use]
     pub fn titles(&self) -> Vec<String> {
         self.chapters.iter().map(|c| c.title.clone()).collect()
@@ -100,7 +100,7 @@ fn split_segments(topic: &str) -> Vec<String> {
         .replace(" or ", " | ")
         .replace(" / ", " | ");
     normalized
-        .split(|c: char| c == ';' || c == '.' || c == ',' || c == '|')
+        .split([';', '.', ',', '|'])
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
@@ -113,8 +113,14 @@ fn build_plan_from_segments(segments: &[String], count: usize) -> ChapterPlan {
     let mut extra = segments.len() % count;
     let mut chapters = Vec::new();
     let mut pos = 0;
-    for i in 0..count {
-        let group_len = base + if extra > 0 { extra -= 1; 1 } else { 0 };
+    for _ in 0..count {
+        let group_len = base
+            + if extra > 0 {
+                extra -= 1;
+                1
+            } else {
+                0
+            };
         let group = &segments[pos..pos + group_len];
         pos += group_len;
         let title = if group_len == 1 {
@@ -147,6 +153,10 @@ fn build_plan_from_dimensions(topic: &str, count: usize) -> ChapterPlan {
         "comparative analysis",
         "discussion and implications",
         "limitations and critique",
+        "theoretical framework",
+        "case studies",
+        "policy and practice",
+        "open problems",
         "future directions",
         "conclusions",
     ];
@@ -166,8 +176,3 @@ fn build_plan_from_dimensions(topic: &str, count: usize) -> ChapterPlan {
         .collect();
     ChapterPlan { chapters }
 }
-
-#[cfg(test)]
-#[path = "../tests/inline/chapter_tests.rs"]
-mod tests;
-

@@ -661,6 +661,9 @@ pub struct RunEngineConfig {
     /// `--mode` research execution strategy (FR-001, FR-009 of
     /// specs/opendeepresearch). Defaults to [`ResearchMode::Tiered`].
     pub mode: ResearchMode,
+    /// `--chapter-count` (FR-013): how many chapters the dissertation tier's
+    /// `chapter_partition` step splits the topic into. Other tiers ignore it.
+    pub chapter_count: usize,
     /// `research.supervisor.max_concurrent_research_units` - maximum parallel
     /// researcher agents in supervisor/competitive modes (FR-012).
     pub max_concurrent_research_units: usize,
@@ -816,6 +819,7 @@ impl Default for RunEngineConfig {
         Self {
             tier: Tier::Full,
             mode: ResearchMode::Tiered,
+            chapter_count: crate::chapter::DEFAULT_CHAPTER_COUNT,
             max_concurrent_research_units: crate::supervisor::DEFAULT_MAX_CONCURRENT_RESEARCH_UNITS,
         }
     }
@@ -2876,7 +2880,7 @@ impl ResearchSession {
         // For supervisor/competitive modes, create a mode-aware router so the
         // run manifest records the graph steps instead of the tiered pipeline.
         // The router is passed into  and driven there.
-        let mut router = TierRouter::new_with_mode(
+        let router = TierRouter::new_with_mode(
             &run_tag,
             name_str,
             &state.topic,
@@ -2884,11 +2888,6 @@ impl ResearchSession {
             config.engine.mode,
         );
         let router_observer = TierRouterToSessionObserver::new(observer.clone());
-        // A step runs only when it is the next pending one, so an unimplemented
-        // step must be skipped before the steps after it are reached. Skipping
-        // `chapter_partition` (the dissertation tier's first step) at the end
-        // of the analysis left every dissertation step pending.
-        Self::skip_stub_steps(config, &mut router, &router_observer);
         (router, router_observer)
     }
 
@@ -2972,6 +2971,12 @@ impl ResearchSession {
         let allow_pdf_web_sources = config.allow_pdf_web_sources();
         let gather_start = Instant::now();
 
+        // Dissertation runs partition the topic into chapters first (FR-013);
+        // the chapter queries are searched once the main gather is done.
+        let chapter_plan = router.run_step_if(RunStep::ChapterPartition, router_observer, || {
+            crate::chapter::partition_topic(&state.topic, config.engine.chapter_count)
+        });
+
         // Decompose is the first step for every tier except dissertation.
         router.run_step_if(RunStep::Decompose, router_observer, || {});
 
@@ -2997,6 +3002,10 @@ impl ResearchSession {
                 web_deadline,
             )
             .await;
+        }
+        if let Some(plan) = chapter_plan {
+            self.gather_chapter_queries(config, observer, state, &plan, web_deadline)
+                .await;
         }
         tracing::info!(
             phase = "gather",
@@ -3130,6 +3139,64 @@ impl ResearchSession {
             state.sources.extend(local_sources);
         } else if let Err(e) = local_r {
             tracing::warn!(error = %e, "research: local phase failed; continuing");
+        }
+    }
+
+    /// Search each dissertation chapter's queries after the main gather, so
+    /// every chapter has evidence of its own rather than whatever the
+    /// whole-topic decomposition happened to cover (FR-013).
+    ///
+    /// The queries are searched as they are (no decomposer call), inside the
+    /// run's one web deadline. Pages the main pass already captured are not
+    /// added twice, and at most the run's web budget of new pages is kept.
+    ///
+    /// # Arguments
+    /// * `config` - supplies the web budget and per-run web settings.
+    /// * `observer` - receives the pass's gather events.
+    /// * `state` - new sources and the chapter queries are appended here.
+    /// * `plan` - the chapter plan the `chapter_partition` step produced.
+    /// * `web_deadline` - the run's web-phase deadline.
+    async fn gather_chapter_queries(
+        &self,
+        config: &SessionConfig,
+        observer: &Arc<dyn SessionObserver>,
+        state: &mut RunState,
+        plan: &crate::chapter::ChapterPlan,
+        web_deadline: Option<Instant>,
+    ) {
+        tracing::info!(chapters = ?plan.titles(), "research: dissertation chapter plan");
+        let queries: Vec<String> = plan
+            .queries_by_chapter()
+            .into_iter()
+            .flatten()
+            .filter(|q| !state.web_queries.contains(q))
+            .collect();
+        let Some(web) = &self.web else { return };
+        if queries.is_empty() {
+            return;
+        }
+        let budget = config.effective_web_budget();
+        let forwarder = GatherEventForwarder {
+            observer: observer.clone(),
+            opens_web_phase: false,
+        };
+        let web = gap_fill_gatherer(
+            apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
+            &queries,
+        )
+        .with_phase_deadline(web_deadline);
+        match web
+            .gather_with_observer(&queries.join(" | "), budget, Some(&forwarder))
+            .await
+        {
+            Ok(result) => {
+                let found = Self::new_gap_sources(&state.sources, result.sources, budget);
+                state.sources.extend(found);
+                state.web_queries.extend(queries);
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "research: chapter query pass failed; continuing");
+            }
         }
     }
 
@@ -3504,39 +3571,6 @@ impl ResearchSession {
                 draft
             })
             .unwrap_or_else(crate::digest::TripleDraft::empty)
-    }
-
-    /// Mark the pending not-yet-implemented steps skipped.
-    ///
-    /// # Arguments
-    /// * `config` - the tier decides the skip detail text.
-    /// * `router` / `router_observer` - the tier router and its event bridge.
-    fn skip_stub_steps(
-        config: &SessionConfig,
-        router: &mut TierRouter,
-        router_observer: &TierRouterToSessionObserver,
-    ) {
-        // Mark remaining full-only steps skipped for `light`; for `full` they
-        // are also skipped-stubs until later tasks implement them. This
-        // satisfies FR-008 and FR-005's step-list contract.
-        let remaining_stub_steps: Vec<RunStep> = router
-            .manifest()
-            .steps
-            .iter()
-            .filter(|s| {
-                s.status == crate::run_manifest::StepStatus::Pending
-                    && s.step == RunStep::ChapterPartition
-            })
-            .map(|s| s.step)
-            .collect();
-        for step in remaining_stub_steps {
-            let detail = if config.engine.tier == Tier::Light {
-                Some("not required for light tier".to_string())
-            } else {
-                Some("step not yet implemented; skipped".to_string())
-            };
-            router.skip_step(step, detail, router_observer);
-        }
     }
 
     /// Run the synthesize step: cap the sources, synthesize with the

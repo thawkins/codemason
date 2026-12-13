@@ -4642,7 +4642,7 @@ The `--tier` flag selects the depth of analysis:
 |---|---|
 | `light` | Minimal analysis — web gathering + mechanical digest only. |
 | `full` | Full analysis pipeline — contradiction graph, loci analysis, reconcile, corpus critic, synthesis, QA (default). |
-| `dissertation` | Extended pipeline — includes depth investigations, source tensions, evidence digest, and width sweeps. |
+| `dissertation` | `full` plus chapter partitioning: the topic is split into `--chapter-count N` chapters (default 5, max 12) and each chapter's queries are searched after the main gather (FR-013). |
 
 ### 11.9 HTTP Research API
 

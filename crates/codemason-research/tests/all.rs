@@ -45,6 +45,8 @@ mod test_analysis_engine;
 mod test_analysis_engine_builders;
 #[path = "test_assemble_imrad.rs"]
 mod test_assemble_imrad;
+#[path = "test_chapter.rs"]
+mod test_chapter;
 #[path = "test_chunked_synthesis_diagram.rs"]
 mod test_chunked_synthesis_diagram;
 #[path = "test_clarification_brief_entity.rs"]
@@ -103,6 +105,8 @@ mod test_deck_refusals;
 mod test_deck_render;
 #[path = "test_deck_select.rs"]
 mod test_deck_select;
+#[path = "test_dissertation_chapters.rs"]
+mod test_dissertation_chapters;
 #[path = "test_findings_diagram_section.rs"]
 mod test_findings_diagram_section;
 #[path = "test_findings_diagram_section_skeleton.rs"]
