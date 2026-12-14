@@ -51,10 +51,15 @@ impl Default for TriggerConfig {
     }
 }
 
+/// The shortest poll interval honoured, in seconds.
+pub const MIN_POLL_INTERVAL_SECS: u64 = 5;
+
 impl TriggerConfig {
-    /// Returns the poll interval as a `Duration`.
+    /// Returns the poll interval as a `Duration`, at least
+    /// [`MIN_POLL_INTERVAL_SECS`] so a zero (which a project config can set)
+    /// never spins the poller.
     pub fn poll_interval(&self) -> Duration {
-        Duration::from_secs(self.poll_interval_secs)
+        Duration::from_secs(self.poll_interval_secs.max(MIN_POLL_INTERVAL_SECS))
     }
 
     /// Returns `true` if the trigger system is enabled.

@@ -59,14 +59,16 @@ pub struct ParsedTriggerRequest {
 pub fn parse_trigger_request(input: &str) -> Result<ParsedTriggerRequest, DynamicTriggerError> {
     let input = input.trim();
 
-    // Strip leading "when " or "if " keyword.
-    let body = if let Some(rest) = input.strip_prefix("when ") {
-        rest
-    } else if let Some(rest) = input.strip_prefix("if ") {
-        rest
-    } else {
-        input
-    };
+    // Strip a leading "when " or "if " keyword, in any case ("When ...").
+    // Both keywords are ASCII, so a byte length is a char boundary.
+    let body = ["when ", "if "]
+        .into_iter()
+        .find(|keyword| {
+            input
+                .get(..keyword.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(keyword))
+        })
+        .map_or(input, |keyword| &input[keyword.len()..]);
 
     // Try comma delimiter first: "condition, action"
     if let Some(idx) = body.find(',') {

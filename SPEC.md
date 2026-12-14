@@ -6253,18 +6253,24 @@ friends), together with its last observed state and an edge sequence number.
   permission checker asks by default; params `request`, `repeat`,
   `promote_to_chat`) or `/triggers add [--repeat] [--promote] <request>`.
   Both validate with `codemason_agent::tool::trigger::validate_trigger_request`
-  and enforce `trigger.max_rules` per session.
+  and enforce `trigger.max_rules` per session. `trigger_add` is an
+  interactive tool (`INTERACTIVE_TOOLS`): sub-agent runs, including a fired
+  trigger's own run, never see it, so every rule has a user's approval.
 - **Conditions** (`codemason_agent::trigger::condition`, checkable only, no
   model call): `<path> exists`, `<path> changes` (mtime or size differs from
   the previous check) and `command <cmd> succeeds` (exit 0 within 10 s, run
-  in the session directory). A command must be allowed by the bash permission
-  rules when the rule is created; at poll time a command that is no longer
-  allowed evaluates false. A free-text condition is rejected with the
-  accepted forms.
+  in the session directory). A command must be one the bash tool would run
+  without asking (`condition::command_allowed_by`: every sub-command is on
+  the safe list or allowed by name under `bash:execute`) when the rule is
+  created; at poll time a command that is no longer allowed evaluates false.
+  A free-text condition is rejected with the accepted forms. A `changes`
+  baseline is stored with the rule (`fingerprint` column), so every poller
+  compares against the same one.
 - **Poller** (`codemason_app_core::app::trigger_poller`): started beside the
   cron scheduler and stopped on quit; every `trigger.poll_interval_secs`
-  (default 30) it evaluates each enabled rule. A rule whose session no longer
-  exists is deleted. On a false-to-true edge (including a condition already
+  (default 30, at least 5) it evaluates each enabled rule. A rule whose
+  session no longer exists is deleted, and deleting a session deletes its
+  rules. On a false-to-true edge (including a condition already
   true at its first check) it claims the fire with a compare-and-set on the
   edge sequence (`claim_trigger_fire`), so two processes sharing the database
   (TUI and GUI) fire each edge once; passes the edge's envelope

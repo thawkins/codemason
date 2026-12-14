@@ -973,17 +973,14 @@ const SCHEMA_DDL: &str = "
             CREATE INDEX IF NOT EXISTS idx_fts_keys_session
             ON message_fts_keys(session_id);
 
-            -- Agent cron system (spec agentchron): scheduled agent runs.
-            -- Stores one-shot and repeating events with their schedule
-            -- definition, enabled flag, and computed next-due timestamp.
-            -- The scheduler reads enabled events whose next_due has passed
-            -- and spawns agent runs via the existing new_agent path.
             -- Dynamic trigger rules (FR-002): one row per rule, owned by the
             -- session that created it. `enabled` and `fired_at` are the
             -- authoritative copies of those rule fields; `last_state` is the
             -- condition's value at the previous poll and `edge_seq` counts
             -- claimed false-to-true edges (the claim is a compare-and-set
-            -- on it, so two pollers never fire one edge twice).
+            -- on it, so two pollers never fire one edge twice). `fingerprint`
+            -- is a `changes` condition's baseline, shared so every poller
+            -- compares against the same one.
             CREATE TABLE IF NOT EXISTS trigger_rules (
             id TEXT PRIMARY KEY,
             session_id TEXT NOT NULL,
@@ -992,12 +989,18 @@ const SCHEMA_DDL: &str = "
             last_state INTEGER NOT NULL DEFAULT 0,
             edge_seq INTEGER NOT NULL DEFAULT 0,
             fired_at TEXT,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            fingerprint TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_trigger_rules_session
             ON trigger_rules(session_id);
 
+            -- Agent cron system (spec agentchron): scheduled agent runs.
+            -- Stores one-shot and repeating events with their schedule
+            -- definition, enabled flag, and computed next-due timestamp.
+            -- The scheduler reads enabled events whose next_due has passed
+            -- and spawns agent runs via the existing new_agent path.
             CREATE TABLE IF NOT EXISTS cron_events (
             id TEXT PRIMARY KEY,
             agent_type TEXT NOT NULL,
@@ -1048,6 +1051,7 @@ fn add_task_columns(
         ("cron_events", "stateful"),
         ("cron_events", "reset_session"),
         ("cron_events", "session_id"),
+        ("trigger_rules", "fingerprint"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2784,6 +2788,7 @@ impl Storage {
                 "run_cost_summaries",
                 "background_tasks",
                 "todos",
+                "trigger_rules",
                 "sessions",
             ] {
                 let column = if table == "sessions" {
@@ -6898,8 +6903,8 @@ impl Storage {
     fn query_trigger_rules(&self, session_id: Option<&str>) -> Result<Vec<TriggerRuleRow>> {
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(
-            "SELECT session_id, rule_json, enabled, fired_at, last_state, edge_seq \
-             FROM trigger_rules WHERE ?1 IS NULL OR session_id = ?1 \
+            "SELECT session_id, rule_json, enabled, fired_at, last_state, edge_seq, \
+             fingerprint FROM trigger_rules WHERE ?1 IS NULL OR session_id = ?1 \
              ORDER BY created_at, id",
         )?;
         let raw = stmt
@@ -6911,12 +6916,13 @@ impl Storage {
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, i64>(4)?,
                     row.get::<_, i64>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         raw.into_iter()
             .map(
-                |(session_id, rule_json, enabled, fired_at, last_state, edge_seq)| {
+                |(session_id, rule_json, enabled, fired_at, last_state, edge_seq, fingerprint)| {
                     let mut rule: codemason_types::trigger::TriggerRule =
                         serde_json::from_str(&rule_json).context("parse stored trigger rule")?;
                     rule.enabled = enabled != 0;
@@ -6931,6 +6937,7 @@ impl Storage {
                         rule,
                         last_state: last_state != 0,
                         edge_seq: u64::try_from(edge_seq).unwrap_or_default(),
+                        fingerprint,
                     })
                 },
             )
@@ -6995,6 +7002,24 @@ impl Storage {
         conn.execute(
             "UPDATE trigger_rules SET last_state = ?1 WHERE id = ?2",
             params![i64::from(last_state), rule_id],
+        )?;
+        Ok(())
+    }
+
+    /// Store a `changes` condition's baseline (`None` clears it).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn set_trigger_rule_fingerprint(
+        &self,
+        rule_id: &str,
+        fingerprint: Option<&str>,
+    ) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE trigger_rules SET fingerprint = ?1 WHERE id = ?2",
+            params![fingerprint, rule_id],
         )?;
         Ok(())
     }
@@ -10461,6 +10486,9 @@ pub struct TriggerRuleRow {
     pub last_state: bool,
     /// How many false-to-true edges have been claimed.
     pub edge_seq: u64,
+    /// A `changes` condition's stored baseline; `None` before its first
+    /// check.
+    pub fingerprint: Option<String>,
 }
 
 // -- Cron Events (spec agentchron T-006) ------------------------------

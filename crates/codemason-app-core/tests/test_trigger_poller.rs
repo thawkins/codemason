@@ -167,3 +167,27 @@ async fn test_trigger_tick_publishes_notice() {
         "the owning session is told the trigger fired: {notices:?}"
     );
 }
+
+/// A `changes` rule fires once per modification even with two pollers
+/// (TUI and GUI) on one database whose ticks interleave: the baseline lives
+/// in storage, not in each process's memory.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_changes_rule_fires_once_across_two_pollers() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    let log = temp.path().join("a.log");
+    std::fs::write(&log, "one").expect("write log");
+    add_rule(&app, "a.log changes", true);
+    let (mut tui, mut gui) = (PollerState::default(), PollerState::default());
+
+    // Both take their baseline.
+    assert_eq!(tick(&app, &mut tui).await + tick(&app, &mut gui).await, 0);
+    std::fs::write(&log, "one two").expect("change log");
+    // The TUI sees the change and fires, then sees it settle...
+    let mut fired = tick(&app, &mut tui).await;
+    fired += tick(&app, &mut tui).await;
+    // ...before the GUI's next tick: it must not fire the same change again.
+    fired += tick(&app, &mut gui).await;
+    assert_eq!(fired, 1, "one modification, one fire");
+}

@@ -161,3 +161,28 @@ async fn test_evaluate_command_times_out() {
         "the command is killed at the 10 s limit"
     );
 }
+
+/// A command condition is allowed exactly when the bash tool would run it
+/// without asking: every sub-command is either on the safe list or allowed
+/// by name, so a narrow allow rule cannot carry a second command with it.
+#[test]
+fn test_command_allowed_matches_the_bash_tool_per_sub_command() {
+    let git = allowing("git");
+    assert!(command_allowed_by(&git, "git status"), "allowed by name");
+    assert!(
+        !command_allowed_by(&git, "git status; rm -rf build"),
+        "a second sub-command is checked on its own"
+    );
+    assert!(
+        command_allowed_by(&git, "git status && ls"),
+        "a safe sub-command needs no rule"
+    );
+    assert!(
+        command_allowed_by(&PermissionChecker::new(vec![]), "ls target"),
+        "a safe command is allowed with no rules, as the bash tool runs it"
+    );
+    assert!(
+        command_allowed_by(&allowing("cargo"), "cargo test --workspace"),
+        "a name rule allows the command with its arguments"
+    );
+}

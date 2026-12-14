@@ -137,7 +137,8 @@ async fn test_trigger_add_rejects_unallowed_command() {
         gated_config(true, 10),
         PermissionChecker::new(vec![PermissionRule {
             permission: Permission::Bash,
-            pattern: Some("make check".to_string()),
+            // The bash tool checks a rule against the command's name.
+            pattern: Some("make".to_string()),
             action: PermissionAction::Allow,
         }]),
     );
@@ -195,4 +196,15 @@ fn test_trigger_add_permission_category_is_trigger_write() {
         PermissionAction::Ask,
         "with no rule the user is asked before a rule is planted"
     );
+}
+
+/// A sub-agent run has no user to approve a rule, so `trigger_add` is kept
+/// off its tool surface and denied at dispatch, like `AskUserQuestion`:
+/// an unattended run (including a fired trigger's own run) can never plant
+/// a rule.
+#[test]
+fn test_trigger_add_is_not_available_to_sub_agents() {
+    assert!(codemason_agent::session::permissions::is_interactive_tool(
+        "trigger_add"
+    ));
 }

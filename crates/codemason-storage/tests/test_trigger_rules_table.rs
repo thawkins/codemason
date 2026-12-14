@@ -106,3 +106,47 @@ fn test_trigger_rules_enable_delete_and_count() {
     assert!(!storage.delete_trigger_rule("nope").expect("delete unknown"));
     assert_eq!(storage.count_trigger_rules_for("s1").expect("count"), 0);
 }
+
+/// Deleting a session deletes its trigger rules, enabled or not, so a
+/// disabled or fired rule of a deleted session is not kept forever.
+#[test]
+fn test_trigger_rules_deleted_with_their_session() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage.create_session("s1", "/work").expect("session");
+    let mut disabled = rule("a.done exists", "run a");
+    disabled.enabled = false;
+    storage
+        .insert_trigger_rule("s1", &disabled)
+        .expect("insert");
+    storage
+        .insert_trigger_rule("s1", &rule("b.done exists", "run b"))
+        .expect("insert");
+
+    storage.delete_session("s1").expect("delete session");
+
+    assert_eq!(storage.count_trigger_rules_for("s1").expect("count"), 0);
+}
+
+/// The `changes` baseline is stored with the rule, so every poller sharing
+/// the database compares against the same fingerprint.
+#[test]
+fn test_trigger_rules_fingerprint_round_trip() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let r = rule("a.log changes", "run a");
+    storage.insert_trigger_rule("s1", &r).expect("insert");
+    assert_eq!(
+        storage.list_trigger_rules().expect("list")[0].fingerprint,
+        None
+    );
+
+    storage
+        .set_trigger_rule_fingerprint(r.id.as_str(), Some("12.5:40"))
+        .expect("store fingerprint");
+
+    assert_eq!(
+        storage.list_trigger_rules().expect("list")[0]
+            .fingerprint
+            .as_deref(),
+        Some("12.5:40")
+    );
+}

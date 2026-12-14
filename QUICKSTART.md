@@ -2617,7 +2617,7 @@ condition becomes true. Rules are off until you opt in, in `codemason.json`:
 ```jsonc
 {
   "piegap": { "triggers": true },
-  "trigger": { "poll_interval_secs": 30, "max_rules": 32 } // optional
+  "trigger": { "poll_interval_secs": 30, "max_rules": 32 } // optional; 5 s minimum
 }
 ```
 
@@ -2635,7 +2635,7 @@ Conditions, checked every poll interval with no model call:
 |---|---|
 | `<path> exists` | the file or directory exists (`~` and `$HOME` expand; relative paths start at the session's directory) |
 | `<path> changes` | its modification time or size differs from the last check |
-| `command <cmd> succeeds` | the command exits 0 within 10 s; it must already be allowed by your bash permission rules |
+| `command <cmd> succeeds` | the command exits 0 within 10 s; the bash tool must already run it without asking (each part of `a && b` is checked) |
 
 A rule fires once and is then disabled, unless added with `--repeat`, which
 fires again on every false-to-true change. The session that owns the rule

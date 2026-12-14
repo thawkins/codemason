@@ -131,3 +131,24 @@ fn test_edge_envelopes_are_never_capped() {
         "the same edge submitted twice is deduplicated"
     );
 }
+
+/// The leading keyword is matched without regard to case, like the
+/// condition itself; "When" must not become part of the path.
+#[test]
+fn test_parse_capitalised_keyword() {
+    let parsed = parse_trigger_request("When build.done exists, run tests").expect("parses");
+    assert_eq!(parsed.condition, "build.done exists");
+    let parsed = parse_trigger_request("IF build.done exists then run tests").expect("parses");
+    assert_eq!(parsed.condition, "build.done exists");
+}
+
+/// A zero (or tiny) poll interval would spin the poller; it has a floor.
+#[test]
+fn test_config_poll_interval_has_a_floor() {
+    let config = TriggerConfig {
+        enabled: true,
+        poll_interval_secs: 0,
+        max_rules: 32,
+    };
+    assert_eq!(config.poll_interval(), Duration::from_secs(5));
+}

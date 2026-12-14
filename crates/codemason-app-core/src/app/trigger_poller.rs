@@ -25,7 +25,6 @@
 //!
 //! [`TriggerConfig::poll_interval`]: codemason_config::TriggerConfig::poll_interval
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,13 +48,13 @@ const TRIGGER_AGENT: &str = "general";
 /// How often a `promote_to_chat` watcher checks whether its run finished.
 const PROMOTE_POLL: Duration = Duration::from_secs(1);
 
-/// What the poller keeps between ticks.
+/// What the poller keeps between ticks. A `changes` condition's baseline is
+/// not here: it is stored with the rule, so pollers sharing one database
+/// agree on it.
 #[derive(Debug, Default)]
 pub struct PollerState {
     /// Dedup and cycle suppression for fired edges.
     pub runtime: TriggerRuntime,
-    /// Per-rule memory for `changes` conditions, keyed by rule id.
-    pub conditions: HashMap<String, ConditionState>,
 }
 
 /// Stops the background poller when stopped or dropped.
@@ -163,7 +162,6 @@ async fn poll_rule(
             if let Err(e) = storage.delete_trigger_rule(rule_id) {
                 tracing::warn!(rule_id, error = %e, "could not delete an orphaned trigger rule");
             }
-            state.conditions.remove(rule_id);
             return false;
         }
         Err(e) => {
@@ -187,8 +185,15 @@ async fn poll_rule(
     };
     let checker = Arc::clone(&session_processor.permission_checker);
     let command_allowed = move |command: &str| command_allowed_by(&checker.read(), command);
-    let condition_state = state.conditions.entry(rule_id.to_string()).or_default();
-    let matched = evaluate_condition(&condition, &dir, condition_state, &command_allowed).await;
+    let mut condition_state = ConditionState::from_stored(row.fingerprint.as_deref());
+    let matched =
+        evaluate_condition(&condition, &dir, &mut condition_state, &command_allowed).await;
+    let fingerprint = condition_state.to_stored();
+    if fingerprint != row.fingerprint {
+        if let Err(e) = storage.set_trigger_rule_fingerprint(rule_id, fingerprint.as_deref()) {
+            tracing::warn!(rule_id, error = %e, "could not store a trigger rule's baseline");
+        }
+    }
 
     match (matched, row.last_state) {
         (true, false) => fire_edge(storage, session_processor, state, row, &dir).await,

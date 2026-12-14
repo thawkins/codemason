@@ -52,6 +52,54 @@ pub struct ConditionState {
     pub fingerprint: Option<Option<(SystemTime, u64)>>,
 }
 
+/// How a missing path's fingerprint is stored.
+const MISSING: &str = "missing";
+
+impl ConditionState {
+    /// Rebuild the state from its stored form ([`Self::to_stored`]).
+    ///
+    /// The baseline is kept in storage rather than in one poller's memory so
+    /// that two processes sharing the database (TUI and GUI) see one change
+    /// once. Text that does not parse counts as no baseline yet.
+    ///
+    /// # Arguments
+    ///
+    /// * `stored` - the stored fingerprint, `None` before the first check.
+    pub fn from_stored(stored: Option<&str>) -> Self {
+        let fingerprint = stored.and_then(|text| {
+            if text == MISSING {
+                return Some(None);
+            }
+            let (time, len) = text.split_once(':')?;
+            let (secs, nanos) = time.split_once('.')?;
+            let since_epoch = std::time::Duration::new(secs.parse().ok()?, nanos.parse().ok()?);
+            Some(Some((
+                SystemTime::UNIX_EPOCH + since_epoch,
+                len.parse().ok()?,
+            )))
+        });
+        Self { fingerprint }
+    }
+
+    /// The state in the form [`Self::from_stored`] reads: `<secs>.<nanos>:<size>`,
+    /// `missing`, or `None` before the first check.
+    pub fn to_stored(&self) -> Option<String> {
+        self.fingerprint.map(|fingerprint| match fingerprint {
+            None => MISSING.to_string(),
+            Some((modified, len)) => {
+                let since_epoch = modified
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap_or_default();
+                format!(
+                    "{}.{}:{len}",
+                    since_epoch.as_secs(),
+                    since_epoch.subsec_nanos()
+                )
+            }
+        })
+    }
+}
+
 /// Parse a rule's condition text into a checkable condition.
 ///
 /// Keywords are matched without regard to ASCII case and surrounding
@@ -161,15 +209,25 @@ fn fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-/// Whether `checker` already allows `command` under the bash tool's own
-/// permission category (`bash:execute`).
+/// Whether the bash tool would run `command` without asking.
+///
+/// The same decision the processor makes for a `Bash` call: the command is
+/// split into its sub-commands, a sub-command on the safe list needs no
+/// rule, and every other one must be allowed by name under `bash:execute`.
+/// Matching the whole string instead would let a narrow rule (`git*`)
+/// carry a second command (`git status; rm -rf build`) with it.
 ///
 /// # Arguments
 ///
 /// * `checker` - the permission rules.
 /// * `command` - the shell command.
 pub fn command_allowed_by(checker: &crate::permission::PermissionChecker, command: &str) -> bool {
-    checker.check("bash:execute", command) == crate::permission::PermissionAction::Allow
+    use crate::session::permissions::{extract_command_name, split_bash_command};
+    split_bash_command(command).iter().all(|sub| {
+        codemason_tools_core::bash::is_safe_command(sub)
+            || checker.check("bash:execute", &extract_command_name(sub))
+                == crate::permission::PermissionAction::Allow
+    })
 }
 
 /// Run a command condition: `true` only when it is allowed, valid, and exits
