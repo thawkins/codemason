@@ -115,12 +115,6 @@ impl TierRouter {
         }
     }
 
-    /// Wrap an existing manifest, e.g. when resuming an interrupted run.
-    #[must_use]
-    pub fn from_manifest(manifest: RunManifest) -> Self {
-        Self { manifest }
-    }
-
     /// Borrow the underlying manifest.
     #[must_use]
     pub fn manifest(&self) -> &RunManifest {
@@ -261,27 +255,6 @@ impl TierRouter {
             .count();
         self.manifest.complete_run();
         observer.on_done(completed, skipped, failed);
-    }
-
-    /// Mark all pending or failed steps for the current tier as skipped.
-    ///
-    /// This is a convenience helper used when the run must terminate early
-    /// without reaching the normal end of the pipeline (e.g. a fatal error).
-    pub fn skip_remaining(&mut self, reason: &str, observer: &dyn TierRouterObserver) {
-        let pending: Vec<RunStep> = self
-            .manifest
-            .steps
-            .iter()
-            .filter(|s| {
-                s.status == StepStatus::Pending
-                    || s.status == StepStatus::InProgress
-                    || s.status == StepStatus::Failed
-            })
-            .map(|s| s.step)
-            .collect();
-        for step in pending {
-            self.skip_step(step, Some(reason.to_string()), observer);
-        }
     }
 
     /// Advance through all remaining steps, applying the supplied closure to

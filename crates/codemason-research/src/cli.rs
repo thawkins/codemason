@@ -11,10 +11,8 @@
 //! so the same command grammar can be reused by the TUI slash command parser
 //! without pulling in heavy CLI machinery.
 
-use std::collections::HashMap;
-
 use crate::deck::DeckElement;
-use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
+use crate::run_config::{Depth, ResearchMode, Tier};
 
 /// What `/research collection` does (gap G6).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2455,65 +2453,6 @@ pub fn render_deck_event_json(name: &str, outcome: &crate::deck::DeckOutcome) ->
         }))
         .unwrap_or_else(|_| "{}".to_string())
     )
-}
-
-/// Parse a `<name>` / `<status>` filter pair from a `search` query string.
-///
-/// Supports the grammar:
-///
-/// - `status:archived` - limit to archived items.
-/// - `name:foo` - substring match on item name.
-/// - Any other token matches against title/topic.
-#[must_use]
-pub fn parse_search_filters(query: &str) -> SearchFilters {
-    let mut filters = SearchFilters::default();
-    for token in query.split_whitespace() {
-        if let Some(rest) = token.strip_prefix("status:") {
-            filters.status = Some(rest.to_string());
-        } else if let Some(rest) = token.strip_prefix("name:") {
-            filters.name = Some(rest.to_string());
-        } else {
-            filters.text.push(token.to_string());
-        }
-    }
-    filters
-}
-
-/// Parsed filters from a `search` query.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SearchFilters {
-    /// Substring filter on item name.
-    pub name: Option<String>,
-    /// Exact status filter (matches `ResearchStatus::as_str`).
-    pub status: Option<String>,
-    /// Free-form text tokens matched against title and topic.
-    pub text: Vec<String>,
-}
-
-/// Build a deterministic hash map from a list of research item names to their
-/// index positions in `research/INDEX.md` (T-038). Used by the HTTP API to
-/// resolve item order without re-parsing the index file.
-#[must_use]
-pub fn build_index_name_map(index_content: &str) -> HashMap<String, usize> {
-    let mut map = HashMap::new();
-    let mut position = 0usize;
-    for line in index_content.lines() {
-        if let Some(stripped) = line.strip_prefix("- ") {
-            if let Some(name) = stripped.split(':').next() {
-                map.insert(name.trim().to_string(), position);
-                position += 1;
-            }
-        }
-    }
-    map
-}
-
-/// Parse an `OutputFormat` from a CLI `--format` value, returning the default
-/// report format for unknown values so callers can log a warning instead of
-/// failing the whole run.
-#[must_use]
-pub fn parse_output_format(s: &str) -> OutputFormat {
-    OutputFormat::parse(s).unwrap_or(OutputFormat::Report)
 }
 
 /// Parse a `Depth` from a CLI `--depth` value. Returns `None` for unknown

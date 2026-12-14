@@ -260,7 +260,6 @@ fn test_diff_reports_reports_no_changes_for_an_identical_pair() {
 ## In-Project Cross-References\n\n- `ship.rs` - release path\n";
     let diff = diff_reports(&parse_ok(report), &parse_ok(report));
     assert!(!diff.has_changes(), "an identical pair has no changes");
-    assert_eq!(diff.changed_elements().count(), 0);
     assert!(
         diff.item_count() > 0,
         "the items are still present, they are simply all OLD"

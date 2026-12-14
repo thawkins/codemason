@@ -256,6 +256,12 @@
   `article_by_title`, `SpecTemplate::generate_with_research`, and the
   `impl_runner` message and argument helpers left from an in-process
   `/spec impl` design. `/spec` behaviour is unchanged.
+- Removed unused `codemason-research` helpers: the `search` query parsers,
+  `parse_output_format`, `SourceVault::read_summary` and five unused async
+  vault wrappers, the gap, status-count and in-progress setters, the
+  manifest-resume `TierRouter::from_manifest` and `skip_remaining`, and
+  small deck, contradiction and run-request accessors. Research runs,
+  resume and decks are unchanged.
 
 ### Fixed
 

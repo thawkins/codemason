@@ -66,21 +66,6 @@ fn walk_remaining_runs_steps_in_order() {
 }
 
 #[test]
-fn skip_remaining_marks_pending_steps_skipped() {
-    let mut router = TierRouter::new("run-1", "demo", "demo topic", Tier::Full);
-    let observer = CollectingTierRouterObserver::new();
-    router.start_step(RunStep::Decompose, &observer);
-    router.finish_step(RunStep::Decompose, &observer);
-    router.skip_remaining("early termination", &observer);
-    let events = observer.events();
-    let skipped = events
-        .iter()
-        .filter(|(_, s, _)| *s == StepStatus::Skipped)
-        .count();
-    assert_eq!(skipped, RunStep::steps_for_tier(Tier::Full).len() - 1);
-}
-
-#[test]
 fn supervisor_router_uses_graph_steps() {
     let router = TierRouter::new_with_mode(
         "run-sv",

@@ -108,15 +108,6 @@ impl ContradictionGraph {
                 .then(a.dimension.cmp(&b.dimension))
         });
     }
-
-    /// Return all edges that involve a specific source index.
-    #[must_use]
-    pub fn edges_for_source(&self, index: usize) -> Vec<&ContradictionEdge> {
-        self.edges
-            .iter()
-            .filter(|e| e.claim_a.source_index == index || e.claim_b.source_index == index)
-            .collect()
-    }
 }
 
 /// One configurable polarity dimension.

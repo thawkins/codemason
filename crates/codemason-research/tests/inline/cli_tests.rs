@@ -358,20 +358,6 @@ fn truncate_long_string_ellipsises() {
 }
 
 #[test]
-fn parse_search_filters_extracts_status_and_name() {
-    let f = parse_search_filters("status:complete name:rust async");
-    assert_eq!(f.status.as_deref(), Some("complete"));
-    assert_eq!(f.name.as_deref(), Some("rust"));
-    assert_eq!(f.text, vec!["async"]);
-}
-
-#[test]
-fn parse_output_format_defaults_unknown_to_report() {
-    assert_eq!(parse_output_format("weird"), OutputFormat::Report);
-    assert_eq!(parse_output_format("imrad"), OutputFormat::Imrad);
-}
-
-#[test]
 fn parse_depth_returns_none_for_unknown() {
     assert!(parse_depth("deep").is_some());
     assert!(parse_depth("weird").is_none());
@@ -387,13 +373,6 @@ fn parse_tier_returns_none_for_unknown() {
 fn parse_mode_returns_none_for_unknown() {
     assert!(parse_mode("supervisor").is_some());
     assert!(parse_mode("weird").is_none());
-}
-
-#[test]
-fn build_index_name_map_assigns_positions() {
-    let map = build_index_name_map("- alpha: title\n- beta: other\n");
-    assert_eq!(map.get("alpha"), Some(&0));
-    assert_eq!(map.get("beta"), Some(&1));
 }
 
 #[test]

@@ -243,6 +243,32 @@ Progress:
   `PhaseMinusOneGates::is_all_checked` / `has_all_required_gates`: one-line
   queries over used siblings that about 70 test assertions read; rewriting
   them would cost more than the code saved.
+- `codemason-gui`: done, nothing removed. Every candidate is a test seam:
+  `PALETTE_TITLE` and `search_field_id` (accessibility lookups for the
+  palette tests), `KeyRouter::pending_leader`, `card_max_height`,
+  `Shell::with_external_editor` (keeps `/editor` tests out of the system
+  temp directory) and `session_details` (the `label: value` view of
+  `session_fields` that seven sidebar tests read).
+- `codemason-research`: done. Removed the `search` query helpers
+  `parse_search_filters`, `SearchFilters` and `build_index_name_map`, and
+  `parse_output_format` (production calls `OutputFormat::parse`);
+  `SourceVault::read_summary` and the async wrappers `search_async`,
+  `find_by_url_async`, `read_content_async`, `list_async` and `count_async`
+  (the gatherer calls the sync API inside `spawn_blocking`; `store_async`
+  stays); `ResearchState::add_gap` / `resolve_gap` (the engine writes
+  `gaps` directly) and `ResearchPlan::status_counts`;
+  `SupervisorState::set_in_progress` (researchers go straight to completed
+  or failed); `TierRouter::from_manifest` and `skip_remaining` (resume runs
+  from checkpoints through `/research continue`, which `resume` aliases);
+  `ContradictionGraph::edges_for_source`, `DeckDiff::changed_elements`,
+  `DeckRenderOptions::with_findings` (`new` already sets the findings),
+  `DeckPptxOutcome::written_path`, `deck_progress::element_label` and
+  `ResearchRunRequest::missing_subject`. Kept
+  `AnalysisEngine::with_persona` (sets the reserved `persona` field the
+  owner chose to keep), `FLAG_ALIASES` (parity table the completion test
+  checks), and the seams `with_retry_backoff`, `directory_scans`,
+  `walk_remaining`, `with_oa_client` and `term_matches`. `chapter.rs`
+  (`total_queries`, `queries_by_chapter`) is left to Phase 1.
 
 ## Execution order and verification
 

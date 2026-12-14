@@ -25,7 +25,7 @@ use codemason_research::{
     RecoveredOpenAccess, RecoverySource, ResearchDocument, ResearchItem, ResearchName, Source,
     SourceTensions, TensionKind, TensionRecord, Tier, TierRouter, assemble_document,
     contradiction::ContradictionGraph as ContrGraph,
-    run_manifest::{RunManifest, RunStep, StepStatus},
+    run_manifest::RunStep,
     source_vault::{NewVaultSource, SourceVault},
     web_gatherer::{WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool},
 };
@@ -210,27 +210,6 @@ fn manual_case_3_dissertation_tier_starts_with_chapter_partition() {
     assert!(steps.contains(&RunStep::ContradictionGraph));
     assert!(steps.contains(&RunStep::Synthesize));
     assert!(steps.contains(&RunStep::ReadabilityAudit));
-}
-
-#[test]
-fn manual_case_4_manifest_resumes_without_losing_state() {
-    let mut router = TierRouter::new("run-resume", "glp1", "GLP-1 outcomes", Tier::Full);
-    let observer = codemason_research::tier_router::NoopTierRouterObserver;
-    router.start_step(RunStep::Decompose, &observer);
-    router.finish_step(RunStep::Decompose, &observer);
-    router.start_step(RunStep::WidthSweep, &observer);
-
-    let json = router.manifest_json().expect("manifest serializes");
-    let manifest = RunManifest::from_json(&json).expect("manifest deserializes");
-    let resumed = TierRouter::from_manifest(manifest);
-
-    assert_eq!(resumed.manifest().steps[0].status, StepStatus::Completed);
-    assert_eq!(resumed.manifest().steps[1].status, StepStatus::InProgress);
-    assert_eq!(
-        resumed.next_step(),
-        Some(RunStep::WidthSweep),
-        "resume must continue at the in-progress step"
-    );
 }
 
 struct PanicSearch;

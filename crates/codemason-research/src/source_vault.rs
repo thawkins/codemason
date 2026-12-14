@@ -308,25 +308,6 @@ impl SourceVault {
         Ok(fs::read_to_string(PathBuf::from(path))?)
     }
 
-    /// Read the optional summary text for a stored source id back into a string.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SourceVaultError::SourceNotFound`] when the source id does not
-    /// exist in the index.
-    pub fn read_summary(&self, source_id: &str) -> Result<Option<String>> {
-        let summary: Option<String> = self
-            .lock_conn()?
-            .query_row(
-                "SELECT summary_text FROM vault_sources
-                   WHERE run_tag = ?1 AND source_id = ?2",
-                params![self.run_tag, source_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(summary)
-    }
-
     /// Store a new source in the vault, or return the existing record if the
     /// same URL has already been captured for this run. An existing copy
     /// older than [`VAULT_REFRESH_AFTER_HOURS`] is replaced by this capture,
@@ -631,29 +612,6 @@ impl SourceVault {
             .map_err(|e| SourceVaultError::TaskPanic(format!("{op}: {e}")))?
     }
 
-    /// Async [`Self::search`]: off-loads the blocking vault query to the
-    /// blocking pool.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the blocking task panics or the vault query fails.
-    pub async fn search_async(&self, query: &str, limit: usize) -> Result<Vec<VaultSource>> {
-        let query = query.to_string();
-        self.run_blocking("vault search", move |v| v.search(&query, limit))
-            .await
-    }
-
-    /// Async [`Self::find_by_url`]: off-loads the blocking vault query.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the blocking task panics or the vault query fails.
-    pub async fn find_by_url_async(&self, url: &str) -> Result<Option<VaultSource>> {
-        let url = url.to_string();
-        self.run_blocking("vault find_by_url", move |v| v.find_by_url(&url))
-            .await
-    }
-
     /// Async [`Self::store`]: off-loads the blocking write + file I/O.
     ///
     /// # Errors
@@ -663,36 +621,6 @@ impl SourceVault {
         let source = source.clone();
         self.run_blocking("vault store", move |v| v.store(&source))
             .await
-    }
-
-    /// Async [`Self::read_content`]: off-loads the blocking read.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the blocking task panics or the read fails.
-    pub async fn read_content_async(&self, source_id: &str) -> Result<String> {
-        let source_id = source_id.to_string();
-        self.run_blocking("vault read_content", move |v| v.read_content(&source_id))
-            .await
-    }
-
-    /// Async [`Self::list`]: off-loads the blocking vault query.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the blocking task panics or the vault query fails.
-    pub async fn list_async(&self, limit: usize) -> Result<Vec<VaultSource>> {
-        self.run_blocking("vault list", move |v| v.list(limit))
-            .await
-    }
-
-    /// Async [`Self::count`]: off-loads the blocking vault query.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the blocking task panics or the vault query fails.
-    pub async fn count_async(&self) -> Result<usize> {
-        self.run_blocking("vault count", |v| v.count()).await
     }
 }
 

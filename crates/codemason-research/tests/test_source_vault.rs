@@ -209,23 +209,24 @@ async fn concurrent_vault_calls_complete_from_async_tasks() {
         vault.store_async(&source).await.expect("store_async");
     }
 
-    // Fire reads, searches and counts concurrently.
+    // Fire reads concurrently on the blocking pool, the way the gatherer
+    // reads the vault from async code.
     let reads = (0..8).map(|_| {
         let vault = vault.clone();
-        async move { vault.list_async(50).await }
+        tokio::task::spawn_blocking(move || vault.list(50))
     });
-    let searches = futures::future::join_all(reads).await;
-    for result in searches {
-        assert_eq!(result.expect("list_async").len(), 16);
+    let lists = futures::future::join_all(reads).await;
+    for result in lists {
+        assert_eq!(result.expect("join").expect("list").len(), 16);
     }
 
-    assert_eq!(vault.count_async().await.expect("count_async"), 16);
+    assert_eq!(vault.count().expect("count"), 16);
 }
 
-/// FUNC-017: the async store/search wrappers round-trip through the blocking
-/// pool and return the same data the synchronous API does.
+/// FUNC-017: a source written through the async store wrapper reads back
+/// through the synchronous API.
 #[tokio::test]
-async fn async_wrappers_round_trip() {
+async fn async_store_round_trips() {
     let temp = crate::test_temp_dir().unwrap();
     let vault = open_vault(&temp, "run-func017b");
 
@@ -237,22 +238,15 @@ async fn async_wrappers_round_trip() {
     let stored = vault.store_async(&source).await.expect("store_async");
 
     let found = vault
-        .find_by_url_async("https://example.com/func017b")
-        .await
-        .expect("find_by_url_async")
+        .find_by_url("https://example.com/func017b")
+        .expect("find_by_url")
         .expect("present");
     assert_eq!(found.source_id, stored.source_id);
 
-    let hits = vault
-        .search_async("unique-needle-func017b", 10)
-        .await
-        .expect("search_async");
+    let hits = vault.search("unique-needle-func017b", 10).expect("search");
     assert_eq!(hits.len(), 1);
 
-    let body = vault
-        .read_content_async(&stored.source_id)
-        .await
-        .expect("read_content_async");
+    let body = vault.read_content(&stored.source_id).expect("read_content");
     assert!(body.contains("unique-needle-func017b"));
 }
 

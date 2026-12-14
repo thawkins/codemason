@@ -2,13 +2,13 @@
 //! rendering helpers in `crates/codemason-research/src/cli.rs`.
 //!
 //! These exercise every verb arm, every `create` flag (including the numeric
-//! validation failures), the render helpers, and the search/output-format
-//! helpers. Pure logic only - no network or filesystem access.
+//! validation failures), the render helpers, and the output-format/depth/
+//! tier/mode parsers. Pure logic only - no network or filesystem access.
 
 use codemason_research::cli::{
-    ResearchCliCommand, build_index_name_map, parse_depth, parse_mode, parse_output_format,
-    parse_search_filters, parse_tier, render_list_output, render_list_output_json,
-    render_search_output, render_search_output_json, render_show_output, render_show_output_json,
+    ResearchCliCommand, parse_depth, parse_mode, parse_tier, render_list_output,
+    render_list_output_json, render_search_output, render_search_output_json, render_show_output,
+    render_show_output_json,
 };
 use codemason_research::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 
@@ -436,31 +436,12 @@ fn render_show_output_includes_and_omits_preview() {
 // -- small parsers ---------------------------------------------------------
 
 #[test]
-fn parse_search_filters_extracts_and_defaults() {
-    let f = parse_search_filters("status:archived name:foo bar baz");
-    assert_eq!(f.status.as_deref(), Some("archived"));
-    assert_eq!(f.name.as_deref(), Some("foo"));
-    assert_eq!(f.text, vec!["bar", "baz"]);
-    let empty = parse_search_filters("");
-    assert!(empty.status.is_none() && empty.name.is_none() && empty.text.is_empty());
-}
-
-#[test]
-fn build_index_name_map_parses_bullet_lines() {
-    let content = "- alpha: desc\nnoise\n- beta: other\n";
-    let map = build_index_name_map(content);
-    assert_eq!(map.get("alpha"), Some(&0));
-    assert_eq!(map.get("beta"), Some(&1));
-    assert_eq!(map.len(), 2);
-}
-
-#[test]
 fn output_format_depth_tier_mode_parsers() {
     assert_eq!(
-        parse_output_format("executive-summary"),
-        OutputFormat::ExecutiveSummary
+        OutputFormat::parse("executive-summary"),
+        Some(OutputFormat::ExecutiveSummary)
     );
-    assert_eq!(parse_output_format("nonsense"), OutputFormat::Report);
+    assert_eq!(OutputFormat::parse("nonsense"), None);
     assert_eq!(parse_depth("shallow"), Some(Depth::Shallow));
     assert_eq!(parse_depth("nonsense"), None);
     assert_eq!(parse_tier("full"), Some(Tier::Full));

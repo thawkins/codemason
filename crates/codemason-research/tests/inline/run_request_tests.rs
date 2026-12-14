@@ -6,15 +6,8 @@ use super::*;
 use crate::session::DEFAULT_WEB_PHASE_TIMEOUT_SECS;
 
 #[test]
-fn default_request_has_no_subject() {
-    let req = ResearchRunRequest::default();
-    assert!(req.missing_subject());
-}
-
-#[test]
-fn request_with_topic_has_subject() {
+fn request_new_sets_name_and_topic() {
     let req = ResearchRunRequest::new("rust", "Rust programming language");
-    assert!(!req.missing_subject());
     assert_eq!(req.name, "rust");
     assert_eq!(req.topic, "Rust programming language");
 }

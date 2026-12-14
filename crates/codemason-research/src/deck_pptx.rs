@@ -631,15 +631,6 @@ pub enum DeckPptxOutcome {
 }
 
 impl DeckPptxOutcome {
-    /// The written presentation, when one was written.
-    #[must_use]
-    pub fn written_path(&self) -> Option<&Path> {
-        match self {
-            Self::Written { path, .. } => Some(path),
-            Self::Unavailable | Self::Failed { .. } => None,
-        }
-    }
-
     /// A one-line report suitable for a success line or a notice.
     #[must_use]
     pub fn describe(&self) -> String {

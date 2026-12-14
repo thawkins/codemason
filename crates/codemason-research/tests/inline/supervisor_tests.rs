@@ -317,7 +317,6 @@ fn supervisor_state_tracks_assignments() {
     assert_eq!(state.assignments.len(), 2);
     assert_eq!(state.pending().len(), 2);
 
-    state.set_in_progress("researcher-1");
     state.set_completed("researcher-1", vec![], "done");
     assert_eq!(state.completed().len(), 1);
     assert!(state.pending().iter().any(|a| a.id == "researcher-2"));
