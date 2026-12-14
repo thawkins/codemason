@@ -255,6 +255,9 @@ impl super::App {
             Arc::clone(&self.session_processor),
             cwd.clone(),
         ));
+        // MCP server notifications are drained on the housekeeping tick
+        // (piegap FR-003); the app is their one consumer.
+        self.mcp_notification_rx = self.session_processor.take_mcp_notification_receiver();
         self.trigger_poller = Some(super::trigger_poller::start_trigger_poller(
             Arc::clone(&self.storage),
             Arc::clone(&self.session_processor),
