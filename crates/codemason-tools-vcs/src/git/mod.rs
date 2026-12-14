@@ -324,21 +324,3 @@ pub fn run_git(args: &[&str], cwd: &std::path::Path) -> Result<(String, String)>
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     Ok((stdout, stderr))
 }
-
-/// Run a git command and return stdout only, treating non-zero exit as an error.
-pub fn run_git_or_error(args: &[&str], cwd: &std::path::Path) -> Result<String> {
-    let output = run_git_output(args, cwd)?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-
-    if output.success {
-        Ok(stdout)
-    } else {
-        let msg = if stderr.is_empty() { stdout } else { stderr };
-        Err(anyhow::anyhow!(
-            "git {} failed: {}",
-            args.join(" "),
-            msg.trim()
-        ))
-    }
-}

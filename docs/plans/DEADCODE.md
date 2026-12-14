@@ -178,6 +178,12 @@ Progress:
   - `HostApiInstall::with_config`: production never attaches plugin
     config, so the `codemason.config.get` host call always returns
     `undefined`. Wire plugin config through or drop the host call.
+- `codemason-surface`, `codemason-tools-vcs`, `codemason-server`: done.
+  Removed `store_entry_is_dir` (its own doc pointed callers to
+  `store_entry_dir`, which avoids the SEC-025 check-then-use race) and
+  `run_git_or_error` (the git tools moved to `run_git_output` in PERF-057;
+  the per-tool single-spawn test remains). The server item,
+  `descriptor_for`, is a test seam and stays.
 
 ## Execution order and verification
 

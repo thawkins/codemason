@@ -97,6 +97,8 @@
   `edit_log_summary` and `clear_edit_logs`; `/editlog` is unchanged.
 - Removed `IoError::message_str` from `codemason-plugins`; its `Display`
   output is the same text.
+- Removed the unused `store_entry_is_dir` (`codemason-surface`; use
+  `store_entry_dir`) and `run_git_or_error` (`codemason-tools-vcs`).
 
 ### Fixed
 
