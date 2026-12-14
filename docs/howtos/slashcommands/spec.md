@@ -1,6 +1,6 @@
 # /spec
 
-> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|constitution|clarify|analyze|checklist|help
+> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|constitution|clarify|analyze|checklist|converge|help
 
 ## Overview
 
@@ -40,6 +40,7 @@ reports results in the message window as a table or status block.
 /spec clarify <name> [<focus>]   # answer the spec's open questions, update SPEC.md
 /spec analyze <name> [--deep]    # read-only check that SPEC, PLAN and TASKS agree
 /spec checklist <name> [<focus>] # write a requirement-quality checklist you tick
+/spec converge <name>            # check the code meets every requirement
 ```
 
 ## Subcommands
@@ -72,6 +73,7 @@ reports results in the message window as a table or status block.
 | `/spec constitution` | Creates `specs/CONSTITUTION.md` from the five default articles if it is missing, then shows it. |
 | `/spec constitution <request>` | The agent amends the constitution and adds a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to the articles through Phase -1 gates, and `/spec validate` / `/spec analyze` report an unjustified gate failure as an error. |
 | `/spec clarify <name> [<focus>]` | Lists the spec's `[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms. With none, says so. Otherwise the agent asks up to five, one at a time, and writes each answer into SPEC.md and a dated `## Clarifications` section. |
+| `/spec converge <name>` | The agent checks every requirement against the code changed since implementation started. All met: logs `Converged` in `CONVERGENCE.md`, PLAN.md unchanged. Otherwise: appends `Converge:` tasks to PLAN.md for `/spec impl`. `/spec status <name> verified` warns unless the last check converged. |
 | `/spec checklist <name> [<focus>]` | The agent writes `specs/<name>/checklists/<focus>.md` (default `requirements.md`): questions about whether the requirements are complete, unambiguous and measurable. You tick the items; `/spec impl` refuses to start while one is unticked unless given `--ignore-checklists`. |
 | `/spec analyze <name> [--deep]` | Checks, without writing anything, that SPEC.md, PLAN.md and TASKS.md agree; findings are ranked critical, high, medium, low. `--deep` adds an agent review for contradictions and inconsistent terms. |
 
@@ -185,6 +187,13 @@ Prints, for example:
 ```
 Writes `specs/notes-sync/checklists/security.md`. Until every item is ticked,
 `/spec impl notes-sync` lists the unticked items and starts nothing.
+
+```
+/spec converge notes-sync
+```
+Checks the code against every notes-sync requirement; unmet ones become
+`Converge:` tasks in PLAN.md, and the verdict is logged in
+`specs/notes-sync/CONVERGENCE.md`.
 
 ```
 /spec govcreate payments-arch https://docs.provider.gov/payment-service ./payments-svc

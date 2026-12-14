@@ -160,6 +160,12 @@ pub enum SpecCommand {
         /// Also ask the agent for a read-only review of conflicts and drift.
         deep: bool,
     },
+    /// `/spec converge <spec-id>`: have the agent check every requirement
+    /// against the code and append tasks for the unmet ones.
+    Converge {
+        /// Spec identifier (directory name under `specs/`).
+        spec_id: String,
+    },
     /// `/spec checklist <spec-id> [focus]`: have the agent write a
     /// requirement-quality checklist to `specs/<id>/checklists/<focus>.md`.
     Checklist {
@@ -596,6 +602,7 @@ const USAGE_SUBCOMMANDS: &[&str] = &[
     "tasks",
     "feedback",
     "checklist",
+    "converge",
     "clarify",
     "analyze",
     "govcreate",
@@ -881,6 +888,16 @@ impl SpecCommand {
                     }
                 }
             }
+            "converge" => {
+                let spec_id = rest.trim();
+                if crate::spec::SpecId::new(spec_id).is_none() {
+                    Self::Unknown("converge".to_string())
+                } else {
+                    Self::Converge {
+                        spec_id: spec_id.to_string(),
+                    }
+                }
+            }
             "checklist" => {
                 let (spec_id, focus) = rest
                     .trim()
@@ -977,6 +994,7 @@ impl SpecCommand {
                     | `/spec deactivate` | none | Deactivate the currently active spec. |\n\
                     | `/spec coverage <spec-id>` | required `spec-id` | Show requirement coverage report. |\n\
                     | `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists]` | required `spec-id`, optional flags | Implement a spec by executing its PLAN.md tasks in dependency order. Use `--task` to run a single task, `--dry-run` to preview the plan. Refuses to start while `checklists/` has unticked items unless `--ignore-checklists` is given. Alias: `/spec implement`. |\n\
+                    | `/spec converge <spec-id>` | required `spec-id` | Have the agent check every requirement against the code changed since implementation started. All met: logs `Converged` in `CONVERGENCE.md` and leaves PLAN.md unchanged. Otherwise: appends `Converge:` tasks to PLAN.md for the unmet requirements, for `/spec impl` to run. |\n\
                     | `/spec checklist <spec-id> [<focus>]` | required `spec-id`, optional focus area | Have the agent write a requirement-quality checklist to `specs/<id>/checklists/<focus>.md` (default `requirements.md`): questions about whether the requirements are complete, unambiguous and measurable. You tick the items; `/spec impl` waits for them. |\n\
                     | `/spec jtbd <spec-id> [--force] [--agent <name>]` | required `spec-id`, optional `--force` and `--agent` | Perform a Jobs-To-Be-Done analysis of `specs/<spec-id>/SPEC.md` and write `specs/<spec-id>/JTBD.md`. Use `--force` to overwrite an existing file, `--agent <name>` to dispatch to a specific agent. |\n\
                     | `/spec update <spec-id>` | required `spec-id` | Re-read the existing `SPEC.md` and regenerate `PLAN.md` and `TESTPLAN.md` from its current content. |\n\
@@ -1453,6 +1471,61 @@ Do NOT modify any file. Do not call Write, Edit or any other tool that changes f
     }
 
     // -- Clarify helpers (SPECKITGAP Phase 2) --
+
+    /// Build the `/spec converge` prompt: the agent checks every requirement
+    /// against the code and records the verdict.
+    ///
+    /// # Arguments
+    /// * `spec_id` - Spec identifier.
+    /// * `spec_md` / `plan_md` - Current SPEC.md and PLAN.md content.
+    /// * `changes` - The changed files since implementation started (a
+    ///   `git diff --stat`), or a note saying why there is none.
+    /// * `next_task_id` - The first free task ID, from
+    ///   [`crate::converge::next_task_id`].
+    /// * `today` - Today's date as `YYYY-MM-DD`, for the log row.
+    #[must_use]
+    pub fn build_converge_prompt(
+        spec_id: &str,
+        spec_md: &str,
+        plan_md: &str,
+        changes: &str,
+        next_task_id: &str,
+        today: &str,
+    ) -> String {
+        format!(
+            r"Check whether the code meets the specification `specs/{spec_id}/SPEC.md`.
+
+**Files changed since implementation started:**
+
+```text
+{changes}
+```
+
+**Current SPEC.md:**
+
+{spec_md}
+
+**Current PLAN.md:**
+
+{plan_md}
+
+Rules:
+
+1. For EVERY requirement (FR-NNN and NFR-NNN) find the code that implements it and the test that shows its acceptance criteria hold. Read the files; start from the changed files above, then search the repository. A requirement is met only when the code does what it says, including its numbers and error cases. A completed task is not evidence on its own.
+2. Do NOT modify source code, tests, SPEC.md or any file other than the two named below.
+3. If every requirement is met: leave PLAN.md byte for byte unchanged.
+4. If any requirement is unmet: append one new row per unmet requirement (or per fix that covers several) to the END of the existing task table under `## Tasks` in `specs/{spec_id}/PLAN.md`, directly after its last row, with no blank line or heading in between. Number them from {next_task_id} upwards, start each Title with `Converge: ` and say what is missing, put the requirement IDs in the Requirement cell, Status `Pending`, and list dependencies only on existing task IDs. Never change or reorder an existing row.
+5. Append the verdict as a row to `specs/{spec_id}/CONVERGENCE.md`, creating it with this header if it does not exist:
+
+   # Convergence log
+
+   | Date | Result | Unmet requirements |
+   |------|--------|--------------------|
+
+   The row is `| {today} | Converged | - |` when every requirement is met, otherwise `| {today} | Not converged | FR-003, NFR-001 |` listing every unmet requirement.
+6. Finish with a table of every requirement (ID, met or unmet, the file and test that show it, or what is missing), then one line: `Converged` or `Not converged: run /spec impl {spec_id} to implement the new tasks`."
+        )
+    }
 
     /// Build the `/spec checklist` prompt: the agent writes a
     /// requirement-quality checklist and must not tick any item.

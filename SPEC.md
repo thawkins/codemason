@@ -3973,6 +3973,7 @@ specs/
     ├── contracts/       # Optional: API contracts directory (gated by sdd.contracts)
     ├── quickstart.md    # Key validation scenarios derived from SPEC.md
     ├── checklists/      # Optional: requirement-quality checklists /spec impl waits for (10.8b)
+    ├── CONVERGENCE.md   # Optional: /spec converge verdict log, last row wins (10.8c)
     ├── FEEDBACK.md      # Optional: production feedback notes
     ├── JTBD.md          # Optional: Jobs-To-Be-Done analysis
     └── REPORT.md        # Optional audit/completion report
@@ -4015,6 +4016,7 @@ graph LR
 | `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
 | `/spec analyze <spec-id> [--deep]` | Read-only check that `SPEC.md`, `PLAN.md` and `TASKS.md` agree, ranked critical to low (10.8a) |
+| `/spec converge <spec-id>` | Have the agent check every requirement against the code; unmet ones become `Converge:` tasks in PLAN.md, and the verdict is logged in `CONVERGENCE.md` (10.8c) |
 | `/spec checklist <spec-id> [<focus>]` | Have the agent write a requirement-quality checklist to `checklists/<focus>.md`; `/spec impl` waits for every item to be ticked (10.8b) |
 | `/spec clarify <spec-id> [<focus>]` | Ask up to five questions about the spec's open questions and write the answers into `SPEC.md` (10.9) |
 | `/spec constitution [<amendment request>]` | Create `specs/CONSTITUTION.md` from the default articles if missing and show it; with a request, the agent amends it and logs the change (10.11) |
@@ -4122,6 +4124,29 @@ cases. Items inside code fences are ignored; `[x]`/`[X]` is ticked.
   has no `checklists/` directory writes the default `requirements.md` (five
   items) and so waits for it. This replaces the unused template-embedded
   `## Quality Checklist` sections as the flag's effect.
+
+### 10.8c Convergence
+
+`/spec converge <spec-id>` checks the code against the spec after
+implementation (`codemason_specs::converge`).
+
+- The changed files come from `git::changes_since`: the last commit before the
+  spec's most recent transition to `in_progress` (`implementation_start`,
+  read from the audit trail), `git diff --stat` against it (committed and
+  uncommitted, capped at 200 lines), plus untracked files. Without a start
+  time, a repository or an earlier commit it returns a note instead.
+- The agent checks every FR/NFR. All met: PLAN.md stays byte-identical.
+  Otherwise it appends `Converge: ...` rows to the end of the `## Tasks`
+  table from `next_task_id` (the highest `T-NNN` plus one), so the plan
+  parser and `/spec impl` see them; existing rows are never changed.
+- The verdict is appended to `CONVERGENCE.md` as
+  `| <date> | Converged | - |` or `| <date> | Not converged | FR-003, ... |`;
+  `last_verdict` reads the last dated row.
+- `/spec status <id> verified` always transitions, and appends
+  `verify_warning`'s `[warn]` when the last verdict is not "Converged" or
+  there is none (warn only, by decision).
+- A `/spec impl` run that completes every task ends its settled record with
+  the `/spec converge` next step.
 
 ### 10.9 Clarification Markers
 

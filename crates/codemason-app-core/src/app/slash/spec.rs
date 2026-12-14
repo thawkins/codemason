@@ -153,6 +153,7 @@ impl App {
                     || sub == "tasks"
                     || sub == "feedback"
                     || sub == "checklist"
+                    || sub == "converge"
                     || sub == "clarify"
                     || sub == "analyze"
                     || sub == "govcreate"
@@ -241,6 +242,11 @@ impl App {
                     .await
                     .is_break()
                 {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Converge { spec_id } => {
+                if self.spec_converge(&spec_manager, spec_id).await.is_break() {
                     return std::ops::ControlFlow::Break(());
                 }
             }
@@ -973,12 +979,29 @@ impl App {
         })
         .map(|outcome| match outcome {
             codemason_specs::StatusOutcome::Transitioned { id, from, to } => {
-                format!(
+                let mut text = format!(
                     "From: /spec status\n\n**{}** transitioned from `{}` to `{}`.",
                     id,
                     from.as_str(),
                     to.as_str()
-                )
+                );
+                // Verifying a spec the code was never checked against is
+                // allowed, but not silently.
+                if to == codemason_specs::spec::SpecStatus::Verified {
+                    let log_path = mgr
+                        .root()
+                        .join(id.as_str())
+                        .join(codemason_specs::converge::CONVERGENCE_FILE);
+                    // A missing log is the "never checked" case the warning names.
+                    let log = std::fs::read_to_string(log_path).ok(); // no-error-ok: absent log means never converged
+                    if let Some(warning) =
+                        codemason_specs::converge::verify_warning(id.as_str(), log.as_deref())
+                    {
+                        text.push_str("\n\n");
+                        text.push_str(&warning);
+                    }
+                }
+                text
             }
             codemason_specs::StatusOutcome::Current {
                 id,
@@ -2371,6 +2394,97 @@ impl App {
                 event_bus.publish(codemason_agent::event::Event::AgentError {
                     session_id: sid_msg,
                     error: format!("spec analyze review failed: {e}"),
+                });
+            }
+        });
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the `/spec` `SpecCommand::Converge` arm.
+    ///
+    /// Collects the files changed since implementation started and hands
+    /// them, with SPEC.md and PLAN.md, to the agent, which checks every
+    /// requirement against the code, appends `Converge:` tasks for the unmet
+    /// ones and logs the verdict in `CONVERGENCE.md`.
+    ///
+    /// Returns `Break` when the spec cannot be read, so `slash_spec`
+    /// forwards it to the dispatcher.
+    async fn spec_converge(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+        use codemason_specs::converge::{implementation_start, next_task_id};
+
+        let Some(sid) = self.spec_id_or_report("converge", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let result: Result<codemason_specs::Spec, String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                let spec = match mgr.read_spec(&sid).await {
+                    Ok(s) => s,
+                    Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
+                };
+                if spec.status == codemason_specs::spec::SpecStatus::Archived {
+                    return Err(format!(
+                        "spec: '{spec_id}' is archived and cannot be updated"
+                    ));
+                }
+                Ok(spec)
+            })
+        });
+        let spec = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec converge\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let changes =
+            codemason_specs::git::changes_since(&self.cwd_path, implementation_start(&spec));
+        let next_id = next_task_id(&spec.plan_md);
+        self.append_assistant_text(&format!(
+            "From: /spec converge\n\nChecking every requirement in `specs/{spec_id}/SPEC.md` \
+             against the code. Unmet requirements get `Converge:` tasks from {next_id} in \
+             PLAN.md; the verdict is logged in `specs/{spec_id}/CONVERGENCE.md`."
+        ));
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let prompt = SpecCommand::build_converge_prompt(
+            &spec_id,
+            &spec.spec_md,
+            &spec.plan_md,
+            &changes,
+            &next_id,
+            &today,
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: converging {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: converge failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec converge failed: {e}"),
                 });
             }
         });

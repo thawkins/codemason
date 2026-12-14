@@ -4,6 +4,12 @@
 
 ### Added
 
+- `/spec converge <spec-id>`: the agent checks every requirement against the
+  code changed since implementation started. When all are met PLAN.md is left
+  unchanged; otherwise `Converge:` tasks are appended to its task table for the
+  next `/spec impl`. The verdict is logged in `specs/<id>/CONVERGENCE.md`;
+  `/spec status <id> verified` warns unless the last verdict is "Converged",
+  and a finished `/spec impl` run's record suggests `/spec converge`.
 - `/spec checklist <spec-id> [<focus>]`: the agent writes a requirement-quality
   checklist to `specs/<id>/checklists/<focus>.md`. `/spec impl` refuses to
   start while any item is unticked (listing each one), `--ignore-checklists`

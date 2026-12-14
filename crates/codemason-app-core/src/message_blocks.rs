@@ -332,6 +332,12 @@ impl SpecTaskState {
 /// card into a next action.
 pub const SPEC_HALTED_NOTE: &str = "paused - /resume to continue";
 
+/// The next action a run that implemented every task offers: completed tasks
+/// are the agent's own word, so the record names the command that checks the
+/// code against the spec. A card shows the spec id beside it; the transcript
+/// text adds the id to the command.
+pub const SPEC_CONVERGE_HINT: &str = "next: /spec converge checks the code against the spec";
+
 /// One task row of a spec run's progress card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecTaskRow {
@@ -431,10 +437,18 @@ impl TranscriptBlock {
                 done,
                 total,
                 outcome,
-            } => format!(
-                "Spec settled: {spec_id} ({done}/{total}) {}",
-                outcome.label()
-            ),
+            } => {
+                let mut text = format!(
+                    "Spec settled: {spec_id} ({done}/{total}) {}",
+                    outcome.label()
+                );
+                if *outcome == crate::app::SpecOutcome::Implemented {
+                    text.push_str(&format!(
+                        "\nnext: /spec converge {spec_id} checks the code against the spec"
+                    ));
+                }
+                text
+            }
         }
     }
 

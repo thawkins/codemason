@@ -65,6 +65,8 @@ compliance, and orchestrate implementation.
   anything, that `SPEC.md`, `PLAN.md` and `TASKS.md` agree.
 - **Requirement checklists** — `/spec checklist` writes questions about the
   quality of the requirements; `/spec impl` waits until you tick them all.
+- **Convergence** — `/spec converge` checks the code against every
+  requirement after implementation and adds tasks for what is missing.
 
 ### What it does not do
 
@@ -1062,6 +1064,71 @@ Tick each item in `specs/notes-sync/checklists/` once SPEC.md satisfies it, or r
 To tick an item, change `- [ ]` to `- [x]` in the file. Fix `SPEC.md` first
 when the item points at a real gap (`/spec clarify` helps).
 
+### 5.25 `/spec converge <spec-id>`
+
+Check that the code meets the spec. `/spec impl` ends when the agent marks its
+own tasks completed; nothing re-reads the code. `/spec converge` does.
+
+1. Code finds the files changed since implementation started: the last commit
+   before the spec's most recent move to `in_progress`, diffed against the
+   working tree (`git diff --stat`), plus untracked files. Without git, a
+   start time or an earlier commit, it says so and the agent searches the
+   repository instead.
+2. The agent checks every FR and NFR against the code and its tests. A
+   completed task is not evidence on its own.
+3. **All met:** `PLAN.md` is left byte for byte unchanged.
+4. **Some unmet:** one `Converge: ...` task per unmet requirement is appended
+   to the end of the `## Tasks` table, numbered after the highest existing ID,
+   `Pending`. Existing rows are never changed. Run `/spec impl <id>` to
+   implement them, then converge again.
+5. Either way the verdict is appended to `specs/<id>/CONVERGENCE.md`.
+6. The agent may not change code, tests, `SPEC.md` or any other file.
+
+```text
+/spec converge notes-sync
+```
+
+Output:
+
+```text
+From: /spec converge
+
+Checking every requirement in `specs/notes-sync/SPEC.md` against the code. Unmet requirements get `Converge:` tasks from T-004 in PLAN.md; the verdict is logged in `specs/notes-sync/CONVERGENCE.md`.
+```
+
+The agent then reports every requirement (met or unmet, with the file and
+test that show it). After two runs, `CONVERGENCE.md` reads:
+
+```markdown
+# Convergence log
+
+| Date | Result | Unmet requirements |
+|------|--------|--------------------|
+| 2026-12-12 | Not converged | FR-003 |
+| 2026-12-14 | Converged | - |
+```
+
+and the first run appended this row to `PLAN.md`'s task table:
+
+```markdown
+| T-004 | Converge: queue offline edits and upload within 5 s of reconnecting | FR-003 | M | High | Pending | T-001 |
+```
+
+When a `/spec impl` run completes every task, its finished-run record ends
+with `next: /spec converge <id> checks the code against the spec`.
+
+`/spec status <id> verified` reads the last row of `CONVERGENCE.md`. It always
+makes the transition, but adds a warning when the spec was never converged or
+the last check found unmet requirements:
+
+```text
+From: /spec status
+
+**notes-sync** transitioned from `implemented` to `verified`.
+
+[warn] `notes-sync` has never been checked for convergence; run `/spec converge notes-sync` to check the code against the spec.
+```
+
 ### Spec file write semantics
 
 All spec files are written atomically: content is written to a uniquely named
@@ -1305,6 +1372,10 @@ planning, allowing for review and clarification between stages.
 8. /spec status <name> approved
        ↓
 9. /spec impl <name>
+       ↓
+10. /spec converge <name>
+       ↓
+   Converged, or new tasks: back to step 9
        ↓
    Tasks executed in dependency order
 ```
@@ -1630,6 +1701,10 @@ The `sdd.feedback_loop` flag enables this feature:
 # Step 9: Implement
 /spec impl websocket
 
+# Step 9b: Check the code against the spec; if tasks were added,
+# run /spec impl websocket again, then converge again
+/spec converge websocket
+
 # Step 10: Verify and archive
 /spec status websocket implemented
 /spec status websocket verified
@@ -1845,6 +1920,9 @@ coding agent can read and track specs without slash commands:
 | `/spec analyze`: `is in PLAN.md but not in TASKS.md` | `TASKS.md` was generated before the plan changed | Run `/spec tasks <id>` |
 | `/spec impl` says `has N unticked checklist item(s); implementation has not started` | An item in `specs/<id>/checklists/` is still `- [ ]` | Tick it (`- [x]`) once SPEC.md satisfies it, or run with `--ignore-checklists` |
 | `checklists/requirements.md` appeared after `/spec impl` | `sdd.quality_checklists` is on and the spec had no checklists | Review and tick its five items, then run `/spec impl` again |
+| `/spec status ... verified` prints `has never been checked for convergence` | No `CONVERGENCE.md`, or it has no dated row | Run `/spec converge <id>`; the transition was still made |
+| `/spec converge` added `Converge:` tasks | Some requirements are not met by the code | Run `/spec impl <id>`, then `/spec converge <id>` again |
+| `/spec converge` says `no commit before implementation started` | Every commit is newer than the spec's move to `in_progress` | Nothing to fix: the agent searches the repository instead |
 | `/spec impl` prints `[warn] ... critical analysis finding(s)` | `/spec analyze` finds critical problems | Run `/spec analyze <id>`; the warning does not stop the run |
 
 ---

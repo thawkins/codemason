@@ -135,7 +135,7 @@ created by the agent, so the default `requirements.md` is seeded by the first
 real `/spec impl` when `sdd.quality_checklists` is on; the template sections
 the flag used to name are left as they were (only tests call them).
 
-### Phase 5 - `/spec converge <id>` (G4). About 2 days.
+### Phase 5 - `/spec converge <id>` (G4). Done 2026-12-14.
 
 1. Inject a prompt that reads SPEC.md, PLAN.md and the changed code (git diff
    since the spec's branch point or the first task's completion), and checks
@@ -149,6 +149,14 @@ the flag used to name are left as they were (only tests call them).
 Done when: on a fixture where one requirement has no code, converge appends a
 task for it; on a complete fixture it reports Converged and PLAN.md is byte
 identical.
+
+As built: the verdict is logged in `CONVERGENCE.md` (last row wins) so
+`verified` can read it, and the gate warns rather than blocks (open question
+3, decided 2026-12-14). The plan parser reads only the `## Tasks` table, so
+convergence tasks are `Converge:` rows appended to that table, not a separate
+`## Convergence` section. Both outcomes are the agent's edits; the tests
+cover the prompt's rules, the next task ID, the log parsing and that the
+appended rows parse as runnable tasks, not a live model run.
 
 ### Phase 6 - Second tier (G6 to G8). About 3 to 4 days, can be split.
 
@@ -179,4 +187,4 @@ Each phase updates SPEC.md section 10, QUICKSTART.md, CHANGELOG.md and the
 2. Spec naming: keep slug IDs (`specs/agentui/`) or adopt Spec Kit's
    `NNN-slug` numbering? This plan keeps slugs.
 3. Should converge failures block the `verified` transition (Phase 5.3) or
-   only warn?
+   only warn? Decided: warn only.

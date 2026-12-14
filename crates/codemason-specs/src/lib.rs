@@ -12,6 +12,7 @@ pub mod analyze;
 pub mod checklist;
 pub mod commands;
 pub mod constitution;
+pub mod converge;
 /// Typed errors for the spec management system.
 pub mod error;
 pub mod git;

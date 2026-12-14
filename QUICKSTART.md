@@ -1950,6 +1950,7 @@ as one `gather+analysis` stage.
 /spec tasks async-await
 /spec analyze async-await
 /spec checklist async-await security
+/spec converge async-await
 /spec feedback async-await "Users report panics on drop"
 /spec constitution
 /spec constitution "Allow up to four projects for plugin hosts"
@@ -1994,6 +1995,12 @@ requirement-quality checklist to `specs/<spec-id>/checklists/<focus>.md`
 them; `/spec impl` refuses to start while any item is unticked unless given
 `--ignore-checklists`. With `sdd.quality_checklists` on, the first
 `/spec impl` seeds `checklists/requirements.md`.
+
+`/spec converge <spec-id>` checks the code against every requirement after
+`/spec impl`. When everything is met it logs `Converged` in
+`specs/<spec-id>/CONVERGENCE.md` and leaves `PLAN.md` unchanged; otherwise it
+appends `Converge:` tasks to `PLAN.md` for the next `/spec impl`.
+`/spec status <spec-id> verified` warns unless the last check converged.
 
 `/spec feedback <spec-id> <note>` appends a production feedback note to
 `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during
@@ -2339,6 +2346,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/spec analyze <name> [--deep]` | Check SPEC.md, PLAN.md and TASKS.md agree (read-only) |
 | `/spec clarify <name> [<focus>]` | Ask up to five questions and write the answers into SPEC.md |
 | `/spec checklist <name> [<focus>]` | Write a requirement-quality checklist; `/spec impl` waits until you tick it |
+| `/spec converge <name>` | Check the code meets every requirement; add tasks for the unmet ones |
 | `/spec constitution [<request>]` | Create, show or amend specs/CONSTITUTION.md |
 | `/spec jtbd <name> [--force] [--agent <name>]` | Perform JTBD analysis on an existing spec |
 | `/spec list \|search \|show \|validate \|status \|task` | Spec lifecycle commands |

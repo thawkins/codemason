@@ -46,6 +46,8 @@ mod test_spec_checklist;
 mod test_spec_clarify;
 #[path = "test_spec_commands.rs"]
 mod test_spec_commands;
+#[path = "test_spec_converge.rs"]
+mod test_spec_converge;
 #[path = "test_spec_impl.rs"]
 mod test_spec_impl;
 #[path = "test_spec_io.rs"]

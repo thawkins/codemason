@@ -115,3 +115,69 @@ pub fn create_spec_branch(specname: &str, working_dir: &Path) -> BranchResult {
         },
     }
 }
+
+/// Most lines of `git diff --stat` output [`changes_since`] keeps, so a large
+/// refactor cannot crowd the spec out of the converge prompt.
+const MAX_CHANGE_LINES: usize = 200;
+
+/// Describe the files changed in `working_dir` since `since` (Unix seconds,
+/// when implementation started), for the `/spec converge` prompt.
+///
+/// The base is the last commit made before `since`; the result is
+/// `git diff --stat <base>` (committed and uncommitted changes) followed by
+/// untracked files marked `(new, untracked)`. Best effort: when there is no
+/// start time, no repository or no earlier commit, it returns a sentence
+/// saying so, and the agent searches the repository instead.
+///
+/// # Arguments
+/// * `working_dir` - The project root.
+/// * `since` - When implementation started, from
+///   [`crate::converge::implementation_start`].
+pub fn changes_since(working_dir: &Path, since: Option<u64>) -> String {
+    let Some(since) = since else {
+        return "(the spec has never been in_progress, so there is no start point; \
+                search the repository for each requirement)"
+            .to_string();
+    };
+    let run = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(working_dir)
+            .output()
+            .ok()?; // no-error-ok: git missing is reported as "not a git repository"
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    if run(&["rev-parse", "--is-inside-work-tree"]).is_none() {
+        return "(not a git repository; search the repository for each requirement)".to_string();
+    }
+    let before = format!("--before=@{since}");
+    let base = run(&["rev-list", "-1", &before, "HEAD"]).unwrap_or_default();
+    let base = base.trim();
+    if base.is_empty() {
+        return "(no commit before implementation started; search the repository \
+                for each requirement)"
+            .to_string();
+    }
+    let mut lines: Vec<String> = run(&["diff", "--stat=100", base])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    lines.extend(
+        run(&["ls-files", "--others", "--exclude-standard"])
+            .unwrap_or_default()
+            .lines()
+            .map(|f| format!(" {f} (new, untracked)")),
+    );
+    if lines.is_empty() {
+        return format!("(no changes since commit {base})");
+    }
+    let total = lines.len();
+    if total > MAX_CHANGE_LINES {
+        lines.truncate(MAX_CHANGE_LINES);
+        lines.push(format!("... {} more line(s)", total - MAX_CHANGE_LINES));
+    }
+    format!("Changes since commit {base}:\n{}", lines.join("\n"))
+}
