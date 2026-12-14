@@ -82,12 +82,27 @@ fn test_percent_of_window_arithmetic() {
 fn test_app_snapshot_matches_component_methods() {
     // FR-012: the App-level snapshot must agree with the individual
     // partition methods it aggregates.
+    // The prompt's git section is read twice here, once per build, and each
+    // git command has a one-second deadline: on a slow runner one build can
+    // drop a section the other kept (Windows CI: 7404 against 7383, then 7397
+    // against 7423). `target/temp` is still inside the checkout, so a scratch
+    // cwd alone does not help. This test compares the two builds, not git
+    // output, so turn the git section off for it. The switch is process-wide:
+    // hold the shared lock and turn it back on even if the test panics.
+    struct RestoreGitContext;
+    impl Drop for RestoreGitContext {
+        fn drop(&mut self) {
+            codemason_agent::agent::enable_prompt_context_for_test();
+        }
+    }
+    let _lock = crate::global_env_lock();
+    let _restore = RestoreGitContext;
+    codemason_agent::agent::disable_git_prompt_context();
+    codemason_agent::agent::clear_prompt_context_cache();
+
     let mut app = support::make_app();
-    // The prompt carries a live `git status` of `cwd_path`, which
-    // `make_app` takes from the process cwd: the repository checkout, where
-    // a file another test creates between the two prompt builds changes the
-    // count (seen on Windows CI, 7404 against 7383). Pin it to an empty
-    // folder of this test's own, outside any repository's changing state.
+    // Pin the cwd to an empty folder of this test's own, so the README and
+    // instruction-file lookups do not read the changing checkout either.
     let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/temp/test_context_panel_t009/snapshot")
         .join(std::process::id().to_string());
