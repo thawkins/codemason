@@ -112,18 +112,19 @@ naming each row's marketplace. A refused added marketplaces URL is skipped and
 reported as a warning in the message window rather than blinding the panel.
 
 While the panel is open it owns the keyboard: `Up`/`Down` move the cursor,
-`ENTER` installs the highlighted result, `Backspace` and `Esc` edit the query
-(and `Esc` on an empty query dismisses the panel). The category navigator lists
+`ENTER` installs the highlighted result, typing edits the search query where its
+caret sits (`c` included), and `Backspace` on an empty query does nothing; `Esc`
+empties the query and then dismisses the panel. The category navigator lists
 `ALL`, an `Installed` pseudo-category, then the categories the catalogue declares;
 the marketplace navigator lists `ALL` then the marketplaces the fetched entries
 came from. Three panes are focusable - the result list, then the two navigators -
 and `Tab`/`BackTab` cycle through them, with only the focused pane's cursor filled.
-`Up`/`Down` over a navigator apply the highlighted filter immediately, `ENTER` over
-a navigator applies it and hands focus back to the results, and `c` clears the
-focused navigator's filter back to `ALL`. The mouse works too: click a row in either
-navigator to apply it, wheel over a navigator to scroll it, and click `[x] clear`
-in the search box to wipe the query. The catalogue fetch runs off the event loop,
-so the UI keeps animating while it loads.
+`Up`/`Down` over a navigator apply the highlighted filter immediately, and `ENTER`
+over a navigator applies it and hands focus back to the results. The mouse works
+too: click a row in either navigator to apply it and wheel over a navigator to
+scroll it, and the **Clear** button right of the search field empties the query and
+puts both navigator filters back to `ALL`. The catalogue fetch runs off the event
+loop, so the UI keeps animating while it loads.
 
 `/connectors marketplace show` lists each marketplace configured for the Claude
 catalogue (the base endpoint plus every added marketplace, tagged

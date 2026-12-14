@@ -100,16 +100,25 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// the title; `tests/test_cron_storage_round_trip.rs` holds a renamed session to
 /// it.
 ///
-/// Version 22 adds the `trigger_rules` table (dynamic trigger rules). A
-/// version-21 database takes the fast path and would never create it, and
-/// then every rule operation and every session delete (whose cascade names
-/// the table) fails. `tests/test_trigger_rules_migration.rs` holds a
-/// version-21 database to the repair.
+/// Version 22 exists only because `session_requests.forge_status` and
+/// `session_requests.autofix_wakeups` joined the column probe in `migrate`
+/// after version 21 was already being written, and neither was bumped: a
+/// database from that release claims 21, takes the fast path above, keeps a
+/// `session_requests` table without either column, and every read of it fails
+/// (`no such column: forge_status`). `Storage::autofix_bindings` is the first
+/// such read, so the Auto-fix panel reports the bindings as unreadable and the
+/// watcher sees none; `bind_session_request_watched` then fails on the same
+/// column, which left `autofix_add` unable to bind a request it had just
+/// opened. `tests/test_schema_version_fast_path.rs` holds a version-21 database
+/// to the repair.
 ///
-/// Version 23 adds the `session_notices` table: trigger notices raised while
-/// their session was not open, kept until it is. A version-22 database would
-/// take the fast path and never create it; `tests/test_session_notices.rs`
-/// holds one to the repair.
+/// Version 23 adds the `trigger_rules` table (dynamic trigger rules) and the
+/// `session_notices` table (trigger notices raised while their session was not
+/// open, kept until it is). A version-22 database takes the fast path and would
+/// never create them, and then every rule operation and every session delete
+/// (whose cascade names both tables) fails.
+/// `tests/test_trigger_rules_migration.rs` and `tests/test_session_notices.rs`
+/// hold a version-22 database to the repair.
 pub const SCHEMA_VERSION: u32 = 23;
 
 /// The most notices kept for one session; older ones are dropped first, so a

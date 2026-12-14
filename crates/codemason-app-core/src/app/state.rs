@@ -2603,8 +2603,9 @@ pub struct SubagentLaunchOutcome {
 ///
 /// The panel has a result list and a left column split vertically into the
 /// category navigator (top) and the marketplace navigator (bottom). `Tab`/`BackTab`
-/// cycle through the three panes in this order; `Up`/`Down`, `Enter`, and the
-/// clear key route to whichever pane is focused.
+/// cycle through the three panes in this order; `Up`/`Down` and `Enter` route to
+/// whichever pane is focused, and the dialog's Clear button resets both navigators
+/// to `ALL` whatever pane holds focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StorePane {
     /// The result list; the initial focus.

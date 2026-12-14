@@ -234,3 +234,65 @@ fn test_schema_version_fast_path_repairs_a_column_its_version_lacks() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A version-21 database gains the Auto-fix columns added without a bump.
+///
+/// `session_requests.forge_status` and `session_requests.autofix_wakeups`
+/// joined the column probe in `migrate` while version 21 was already being
+/// written, so a database from that release claims 21 and takes the fast path:
+/// it keeps a `session_requests` table without either column, and every read of
+/// it fails on `no such column: forge_status`. `autofix_bindings` is the first
+/// such read, and `bind_session_request_watched` writes the same column, so
+/// Auto-fix could neither list its bindings nor keep a new one. The version-22
+/// bump is what repairs it; this rewinds a current database to that exact state
+/// (version 21, neither column) and asserts the reopen repairs both.
+#[test]
+fn test_version_21_database_gains_the_autofix_columns_it_lacks() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/schema_version_21_autofix_columns");
+    let _ = std::fs::remove_dir_all(&dir); // INTENTIONAL: may not exist yet
+    std::fs::create_dir_all(&dir).expect("create fixture dir");
+    let path = dir.join("codemason.db");
+
+    {
+        let storage = Storage::open(&path).expect("first open");
+        storage
+            .bind_session_request_watched(&codemason_storage::SessionRequest {
+                session_id: "sess-v21".to_string(),
+                forge: "github".to_string(),
+                host: "github.com".to_string(),
+                repo: "owner/repo".to_string(),
+                number: 9,
+                title: "a version 21 binding".to_string(),
+                web_url: "https://github.com/owner/repo/pull/9".to_string(),
+                head_branch: "feature".to_string(),
+                state: "open".to_string(),
+            })
+            .expect("bind a watched request");
+        let guard = storage.conn_lock_for_test().expect("lock");
+        guard
+            .execute_batch(
+                "ALTER TABLE session_requests DROP COLUMN forge_status;
+                 ALTER TABLE session_requests DROP COLUMN autofix_wakeups;
+                 UPDATE settings SET value = '21' WHERE key = 'schema_version';",
+            )
+            .expect("rewind to the v21 shape");
+    }
+
+    let storage = Storage::open(&path).expect("reopen");
+    let bindings = storage
+        .autofix_bindings()
+        .expect("autofix_bindings works on a repaired version-21 database");
+    assert_eq!(bindings.len(), 1, "the version-21 binding survives");
+    assert_eq!(bindings[0].request.number, 9);
+    assert!(
+        bindings[0].state.enabled,
+        "a watched binding keeps Auto-fix on"
+    );
+    assert_eq!(
+        bindings[0].state.forge_status, None,
+        "no poll had recorded a forge status before the repair"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

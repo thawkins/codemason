@@ -1,11 +1,11 @@
 //! Regression test for the `trigger_rules` table and [`SCHEMA_VERSION`].
 //!
-//! The table was added while `SCHEMA_VERSION` still said 21, so a database
+//! The table was added while `SCHEMA_VERSION` still said 22, so a database
 //! written by that release takes `Storage::migrate`'s fast path and never
 //! creates it. Every rule operation then fails with `no such table`, and so
 //! does deleting a session, whose cascade names the table, even with
 //! triggers off. This test starts from that shape: no `trigger_rules`,
-//! version 21. It then checks that reopening creates the table.
+//! version 22. It then checks that reopening creates the table.
 //!
 //! The fixture lives under the git-ignored `target/temp/` tree.
 
@@ -15,7 +15,7 @@ use codemason_storage::{SCHEMA_VERSION, Storage};
 use codemason_types::trigger::TriggerRule;
 
 /// The `schema_version` of the release before `trigger_rules`. Frozen.
-const PRE_TRIGGER_RULES_VERSION: &str = "21";
+const PRE_TRIGGER_RULES_VERSION: &str = "22";
 
 /// A database file unique to `name`, under the git-ignored `target/temp/` tree.
 fn db_path(name: &str) -> PathBuf {
@@ -29,7 +29,7 @@ fn db_path(name: &str) -> PathBuf {
 }
 
 #[test]
-fn test_trigger_rules_created_on_a_version_21_database() {
+fn test_trigger_rules_created_on_a_version_22_database() {
     let path = db_path("upgrade");
     {
         let storage = Storage::open(&path).expect("open");

@@ -7,8 +7,9 @@
 //! model (FR-052): `Tab`/`BackTab` cycle focus forward/backward through the result
 //! list, the category navigator, and the marketplace navigator, `Up`/`Down` route to
 //! the focused pane (applying the highlighted value over a navigator), `ENTER` over a
-//! navigator applies the value and focuses the result list without installing, and `c`
-//! clears the focused navigator's filter.
+//! navigator applies the value and focuses the result list without installing, and
+//! every printable character - `c` included - types into the search query whatever
+//! pane holds focus.
 
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -205,13 +206,13 @@ async fn moving_the_category_cursor_applies_the_category_and_narrows_results() {
     );
 
     // Up twice steps back through `Utility` to the `Installed` pseudo-category,
-    // which lists only the plugins already in the store scan (none here), and then
-    // `c` restores `ALL` (FR-054, FR-015).
+    // which lists only the plugins already in the store scan (none here), and one
+    // more Up reaches the `ALL` row at the top (FR-054, FR-015).
     handle_key(&mut app, key(KeyCode::Up)).await;
     handle_key(&mut app, key(KeyCode::Up)).await;
     assert_eq!(browser(&app).active_category(), "Installed");
     assert!(filtered_ids(&app).is_empty(), "nothing is installed here");
-    handle_key(&mut app, key(KeyCode::Char('c'))).await;
+    handle_key(&mut app, key(KeyCode::Up)).await;
     // Back to `ALL`: every entry, including the uncategorised one, returns
     // alphabetically by id (FR-050).
     assert_eq!(browser(&app).active_category(), "ALL");
@@ -297,42 +298,41 @@ async fn enter_on_the_result_list_still_starts_an_install() {
     );
 }
 
-// -- Clear-category key (FR-015) ----------------------------------------------
+// -- `c` is a search-field character, never a clear key (FR-015, FR-017) -------
 
 #[tokio::test]
-async fn the_clear_key_sets_the_category_to_all_and_restores_the_full_set() {
+async fn c_types_into_the_query_instead_of_clearing_the_category() {
     let mut app = open();
     handle_key(&mut app, key(KeyCode::Tab)).await;
     down_to(&mut app, "Utility").await;
     assert_eq!(filtered_ids(&app), ["codex-shell", "codex-time"]);
+    let row = browser(&app).category_cursor_row();
 
     handle_key(&mut app, key(KeyCode::Char('c'))).await;
 
-    // `c` clears the active category to `ALL` and re-derives the visible set; it
-    // is consumed as a command and never typed into the query (FR-015, FR-017).
-    assert_eq!(browser(&app).active_category(), "ALL");
-    assert_eq!(browser(&app).category_cursor_row(), 0);
+    // The navigator has no letter command: `c` reaches the search field like any
+    // other printable character, and the category filter it was typed under stays
+    // applied (FR-015, FR-017).
+    assert_eq!(browser(&app).query, "c", "`c` is typed into the query");
     assert_eq!(
-        filtered_ids(&app),
-        ["codex-shell", "codex-time", "codex-uncat", "codex-weather"]
+        browser(&app).active_category(),
+        "Utility",
+        "the category filter is untouched"
     );
-    assert!(
-        browser(&app).query.is_empty(),
-        "`c` is not a query character"
-    );
+    assert_eq!(browser(&app).category_cursor_row(), row);
     assert!(
         browser(&app).last_install.is_none(),
-        "clearing installs nothing (FR-024)"
+        "typing installs nothing (FR-024)"
     );
 }
 
 #[tokio::test]
-async fn the_clear_key_clears_the_category_while_the_result_list_is_focused() {
+async fn c_types_into_the_query_while_the_result_list_is_focused() {
     let mut app = open();
     handle_key(&mut app, key(KeyCode::Tab)).await;
     down_to(&mut app, "Utility").await;
     // Two more Tabs return focus to the result list (category -> marketplace ->
-    // results), so the clear key must fall back to clearing the category (FR-015).
+    // results), where `c` is still a search character rather than a clear key.
     handle_key(&mut app, key(KeyCode::Tab)).await;
     handle_key(&mut app, key(KeyCode::Tab)).await;
     assert!(
@@ -342,14 +342,15 @@ async fn the_clear_key_clears_the_category_while_the_result_list_is_focused() {
 
     handle_key(&mut app, key(KeyCode::Char('c'))).await;
 
-    assert_eq!(browser(&app).active_category(), "ALL");
+    assert_eq!(browser(&app).query, "c");
+    assert_eq!(browser(&app).active_category(), "Utility");
 }
 
 #[tokio::test]
-async fn the_clear_key_clears_the_marketplace_when_that_pane_is_focused() {
+async fn c_types_into_the_query_while_the_marketplace_pane_is_focused() {
     let mut app = open();
     // Give the entries marketplaces so the marketplace navigator has a real filter
-    // to clear (`open()` leaves them blank, an ALL-only navigator).
+    // to leave alone (`open()` leaves them blank, an ALL-only navigator).
     let mut entries = vec![
         entry("codex-weather", Some("Web")),
         entry("codex-time", Some("Utility")),
@@ -374,15 +375,23 @@ async fn the_clear_key_clears_the_marketplace_when_that_pane_is_focused() {
 
     handle_key(&mut app, key(KeyCode::Char('c'))).await;
 
-    // `c` clears the focused navigator's filter, so the marketplace (not the
-    // category) goes back to `ALL` (FR-052).
-    assert_eq!(browser(&app).active_marketplace(), "ALL");
-    assert_eq!(browser(&app).marketplace_cursor_row(), 0);
-    assert_eq!(
-        browser(&app).active_category(),
-        "ALL",
-        "the category filter is untouched"
+    // `c` is typed, and the active marketplace stays applied (FR-052).
+    assert_eq!(browser(&app).query, "c");
+    assert_eq!(browser(&app).active_marketplace(), "codex");
+    assert_eq!(browser(&app).marketplace_cursor_row(), 1);
+}
+
+#[tokio::test]
+async fn backspace_on_an_empty_query_leaves_the_panel_open() {
+    let mut app = open();
+
+    handle_key(&mut app, key(KeyCode::Backspace)).await;
+
+    assert!(
+        app.plugin_store.is_some(),
+        "`Backspace` on an empty query does nothing; only `Esc` closes (FR-012)"
     );
+    assert_eq!(browser(&app).query, "", "the query is still empty");
 }
 
 // -- Routing: printable keys still edit the query while navigator-focused (FR-017) --
@@ -396,8 +405,8 @@ async fn printable_keys_edit_the_query_while_the_navigator_is_focused() {
         handle_key(&mut app, key(KeyCode::Char(c))).await;
     }
 
-    // The navigator consumes only Up/Down/Enter/`c`; every other printable
-    // character still reaches the search field (FR-017).
+    // The navigator consumes only Up/Down/Enter; every printable character,
+    // `c` included, still reaches the search field (FR-017).
     assert_eq!(browser(&app).query, "weath");
     assert_eq!(filtered_ids(&app), ["codex-weather"]);
 }

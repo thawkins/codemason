@@ -125,13 +125,27 @@ fn row_of(app: &App, label: &str) -> usize {
         .unwrap_or_else(|| panic!("no navigator row for `{label}`"))
 }
 
+/// Move the category cursor back to the `ALL` row (row `0`) with the real
+/// keyboard path.
+///
+/// `Up` clamps at the top of the navigator, so one press per row always lands on
+/// `ALL` and applies it. The panel has no letter "clear" key: `c` is a
+/// search-field character.
+async fn reset_to_all(app: &mut App) {
+    for _ in 0..browser(app).category_row_count() {
+        handle_key(app, key(KeyCode::Up)).await;
+    }
+    assert_eq!(browser(app).active_category(), "ALL");
+    assert_eq!(browser(app).category_cursor_row(), 0);
+}
+
 /// Focus the navigator, reset to `ALL`, and move the category cursor onto
 /// `label` using the real keyboard path.
 async fn select_category(app: &mut App, label: &str) {
     if !app.plugin_store_nav_focused() {
         handle_key(app, key(KeyCode::Tab)).await;
     }
-    handle_key(app, key(KeyCode::Char('c'))).await; // reset to ALL
+    reset_to_all(app).await;
     let target = row_of(app, label);
     for _ in 0..target {
         handle_key(app, key(KeyCode::Down)).await;
@@ -204,9 +218,9 @@ async fn tc_003_selecting_a_category_narrows_and_all_restores_the_full_set() {
     select_category(&mut app, "Database").await;
     assert_eq!(filtered_ids(&app), ["codex-db"]);
 
-    // `c` clears back to ALL and re-derives the full set, including the
-    // uncategorised entry (FR-015, FR-018).
-    handle_key(&mut app, key(KeyCode::Char('c'))).await;
+    // Back on `ALL` the full set returns, including the uncategorised entry
+    // (FR-015, FR-018).
+    reset_to_all(&mut app).await;
     assert_eq!(browser(&app).active_category(), "ALL");
     assert_eq!(browser(&app).category_cursor_row(), 0);
     let ids = filtered_ids(&app);
@@ -341,7 +355,7 @@ async fn tc_010_a_category_matches_its_entries_case_insensitively() {
         "the uncategorised entry is not under a specific category"
     );
 
-    handle_key(&mut app, key(KeyCode::Char('c'))).await;
+    reset_to_all(&mut app).await;
     assert!(
         filtered_ids(&app).iter().any(|id| id == "codex-uncat"),
         "ALL shows the uncategorised entry again"

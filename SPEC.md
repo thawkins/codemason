@@ -6272,7 +6272,7 @@ friends), together with its last observed state and an edge sequence number.
   slow poller cannot overwrite a newer one; clearing a rule's matched state
   is tied to the `edge_seq` the poller read, and a fire is claimed only
   while the rule is still enabled. The `trigger_rules` table arrived with
-  schema version 22.
+  schema version 23.
 - **Poller** (`codemason_app_core::app::trigger_poller`): started beside the
   cron scheduler and stopped on quit; every `trigger.poll_interval_secs`
   (default 30, at least 5) it evaluates each enabled rule. A rule whose

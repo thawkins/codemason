@@ -160,6 +160,26 @@
 
 ### Fixed
 
+- The plugin-store and connector-catalogue browsers could not be searched for a
+  word containing `c`: the panel bound the letter to "clear the focused
+  navigator's filter", so `claude`, `context` and every other `c` were swallowed
+  instead of typed. `c` is now an ordinary character in the search field, and the
+  spec's clear action is the **Clear** button right of the search field (as the
+  prompt's Clear sits at the right end of the draft): it empties the query and
+  puts both navigator filters back to `ALL`.
+- `Backspace` in an empty search field closed the plugin-store and
+  connector-catalogue browsers, so clearing a query dismissed the panel. It now
+  edits the query (removing nothing when already empty) and leaves the panel
+  open; only `Esc` dismisses it.
+- Auto-fix was dead on any database upgraded from a build that wrote schema
+  version 21: `session_requests.forge_status` and
+  `session_requests.autofix_wakeups` had joined the migration's column probe
+  without a version bump, so a database already claiming 21 took the fast path,
+  kept the table without either column, and every read of it failed with
+  `no such column: forge_status`. The Auto-fix panel reported its bindings as
+  unreadable, the watcher saw none, and `autofix_add` could open a request and
+  then fail to bind it. Schema version 22 runs the probe again and adds what is
+  missing.
 - Fixed: hooks set on the `on_turn_start`, `on_turn_end` and
   `on_compaction` triggers never ran. The functions that fire them existed
   but nothing called them, so a configured hook, including a Claude-format
