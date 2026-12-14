@@ -267,7 +267,7 @@ pub fn edge_envelope(rule: &TriggerRule, edge_seq: u64) -> TriggerEnvelope {
     TriggerEnvelope::new(
         TriggerSourceKind::Dynamic,
         rule.id.as_str(),
-        &format!("{}#{edge_seq}", rule.condition),
+        format!("{}#{edge_seq}", rule.condition),
         &rule.action,
         TriggerActionKind::SubAgent,
         rule.promote_to_chat,
