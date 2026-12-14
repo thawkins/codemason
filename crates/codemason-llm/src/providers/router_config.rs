@@ -66,17 +66,6 @@ impl Tier {
             Self::Reasoning => 'R',
         }
     }
-
-    /// Parse a tier from a case-insensitive string.
-    pub fn from_str_insensitive(s: &str) -> Option<Self> {
-        match s.to_uppercase().as_str() {
-            "SIMPLE" => Some(Self::Simple),
-            "MEDIUM" => Some(Self::Medium),
-            "COMPLEX" => Some(Self::Complex),
-            "REASONING" => Some(Self::Reasoning),
-            _ => None,
-        }
-    }
 }
 
 impl std::fmt::Display for Tier {

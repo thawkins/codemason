@@ -291,14 +291,6 @@ impl ToolCallAccumulator {
             .count()
     }
 
-    /// How many whole calls are waiting for the provider to flush its frame.
-    ///
-    /// Gemini uses this to skip a flush that would emit nothing.
-    #[must_use]
-    pub fn deferred_count(&self) -> usize {
-        self.deferred.len()
-    }
-
     /// Record the provider's id for the call at `key`, opening the call if this is
     /// the first frame to mention it.
     ///
