@@ -39,6 +39,10 @@ pub struct PlanNotice {
     pub topic: String,
     /// The proposed queries.
     pub queries: Vec<String>,
+    /// The review ended without a decision from the App (it timed out or the
+    /// run stopped): the dialog for `name` closes.
+    #[serde(default)]
+    pub ended: bool,
 }
 
 impl PlanNotice {
@@ -90,10 +94,18 @@ impl PlanGate for AppPlanGate {
             };
             gates.insert(proposal.name.clone(), tx);
         }
+        // Runs however the wait ends, including when `decide` drops this
+        // future at the review timeout or the run is cancelled.
+        let _end = ReviewEnd {
+            gates: self.gates.clone(),
+            event_bus: self.event_bus.clone(),
+            name: proposal.name.clone(),
+        };
         let notice = PlanNotice {
             name: proposal.name,
             topic: proposal.topic,
             queries: proposal.queries,
+            ended: false,
         };
         self.event_bus.publish(Event::AgentNotice {
             session_id: String::new(),
@@ -102,6 +114,47 @@ impl PlanGate for AppPlanGate {
         // A dropped sender (the App replaced the entry) approves the plan as
         // proposed, like the timeout.
         rx.await.unwrap_or(PlanDecision::Approve(Vec::new()))
+    }
+}
+
+/// Ends a plan review that the App did not decide.
+///
+/// Without it a review that timed out (or whose run stopped) would leave its
+/// sender in [`PlanGates`] and the plan dialog open: the run searches while
+/// the dialog still asks for approval, and Cancel run then fails because the
+/// receiver is gone. On drop, a sender whose receiver is gone is removed and
+/// a [`PlanNotice`] with `ended` set closes the dialog. A sender that is still
+/// open belongs to a newer review of the same item and is left alone; one the
+/// App already took (a decision) is not there.
+struct ReviewEnd {
+    gates: PlanGates,
+    event_bus: Arc<codemason_types::event::EventBus>,
+    name: String,
+}
+
+impl Drop for ReviewEnd {
+    fn drop(&mut self) {
+        let removed = {
+            let Ok(mut gates) = self.gates.lock() else {
+                return;
+            };
+            let stale = gates
+                .get(&self.name)
+                .is_some_and(oneshot::Sender::is_closed);
+            stale && gates.remove(&self.name).is_some()
+        };
+        if removed {
+            let notice = PlanNotice {
+                name: self.name.clone(),
+                topic: String::new(),
+                queries: Vec::new(),
+                ended: true,
+            };
+            self.event_bus.publish(Event::AgentNotice {
+                session_id: String::new(),
+                message: notice.to_notice(),
+            });
+        }
     }
 }
 
@@ -117,6 +170,20 @@ impl App {
             tracing::warn!("undecodable research plan notice");
             return;
         };
+        if notice.ended {
+            if self
+                .research_plan
+                .as_ref()
+                .is_some_and(|plan| plan.name == notice.name)
+            {
+                self.research_plan = None;
+                self.status = format!(
+                    "research: '{}' no longer waits for plan approval",
+                    notice.name
+                );
+            }
+            return;
+        }
         self.status = format!(
             "research: '{}' is waiting for plan approval (/research plan approve {})",
             notice.name, notice.name

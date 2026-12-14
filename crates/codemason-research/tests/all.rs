@@ -188,6 +188,8 @@ mod test_research_limits;
 mod test_research_output_limit_args;
 #[path = "test_research_resume.rs"]
 mod test_research_resume;
+#[path = "test_research_run_claim.rs"]
+mod test_research_run_claim;
 #[path = "test_research_run_request.rs"]
 mod test_research_run_request;
 #[path = "test_scoreboard.rs"]

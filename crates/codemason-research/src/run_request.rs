@@ -238,6 +238,10 @@ impl ResearchRunRequest {
         req.clarify = Some(false);
         req.from_urls.clear();
         req.from_files.clear();
+        // Membership lives in the item's frontmatter, which a move changes;
+        // `None` keeps whatever collection the item is in now instead of the
+        // one it was created with.
+        req.collection = None;
         req.title = Some(title.to_string());
         req.topic = topic.to_string();
         req

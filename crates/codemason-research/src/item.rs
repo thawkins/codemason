@@ -455,7 +455,7 @@ impl ResearchItem {
 
 /// A collection name or tag made safe for one frontmatter line: control
 /// characters, quotes and commas (the tag separator) are dropped.
-fn frontmatter_word(value: &str) -> String {
+pub(crate) fn frontmatter_word(value: &str) -> String {
     strip_control_chars(value)
         .chars()
         .filter(|c| !matches!(c, '"' | ',' | '\n' | '\r'))

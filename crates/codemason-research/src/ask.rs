@@ -176,7 +176,7 @@ pub fn source_text(file: &str) -> String {
 /// # Errors
 /// [`AskError::Io`] when the sources cannot be read.
 pub fn load_passages(root: &Path, name: &ResearchName) -> Result<Vec<Passage>, AskError> {
-    let metas = crate::cluster::load_web_source_metadata(root, name)
+    let metas = crate::cluster::load_cited_web_sources(root, name)
         .map_err(|e| AskError::Io(e.to_string()))?;
     let dir = ResearchIo::sources_dir(root, name);
     let mut passages = Vec::new();
@@ -192,6 +192,41 @@ pub fn load_passages(root: &Path, name: &ResearchName) -> Result<Vec<Passage>, A
         }));
     }
     Ok(passages)
+}
+
+/// Append one JSON line to the thread file at `path`.
+///
+/// One `O_APPEND` write per turn, not a read-modify-replace: two questions
+/// answered at once (two HTTP requests) would each read the same thread and
+/// the second rename would drop the first answer. A line written with one
+/// append lands whole after whatever is already there. A leading newline is
+/// added when the file does not end in one, so a torn last line from an older
+/// writer cannot merge with the new turn.
+async fn append_turn_line(path: &Path, line: &str) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _, AsyncWriteExt as _};
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(path)
+        .await?;
+    let len = file.metadata().await?.len();
+    let mut record = String::with_capacity(line.len() + 2);
+    if len > 0 {
+        let mut last = [0u8; 1];
+        file.seek(std::io::SeekFrom::Start(len - 1)).await?;
+        file.read_exact(&mut last).await?;
+        if last[0] != b'\n' {
+            record.push('\n');
+        }
+    }
+    record.push_str(line);
+    record.push('\n');
+    file.write_all(record.as_bytes()).await?;
+    file.flush().await
 }
 
 /// The lowercase words of `text` worth ranking by.
@@ -391,18 +426,7 @@ pub async fn ask(
         .map_err(|e| AskError::Model(e.to_string()))?;
     let turn = check_answer(question, &reply, &chosen);
     let line = serde_json::to_string(&turn).map_err(|e| AskError::Io(e.to_string()))?;
-    let path = ask_path(root, &valid);
-    let mut content = match tokio::fs::read_to_string(&path).await {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(AskError::Io(e.to_string())),
-    };
-    if !content.is_empty() && !content.ends_with('\n') {
-        content.push('\n');
-    }
-    content.push_str(&line);
-    content.push('\n');
-    ResearchIo::atomic_write(&path, &content)
+    append_turn_line(&ask_path(root, &valid), &line)
         .await
         .map_err(|e| AskError::Io(e.to_string()))?;
     Ok(turn)

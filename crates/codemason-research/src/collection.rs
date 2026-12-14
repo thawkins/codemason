@@ -109,9 +109,19 @@ pub fn save(root: &Path, collection: &Collection) -> Result<(), CollectionError>
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(io)?;
     }
-    let tmp = path.with_extension("json.tmp");
+    // A temporary name of this save's own: two saves of one collection at
+    // once would otherwise write the same `.tmp`, and the second rename would
+    // find no file.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
     std::fs::write(&tmp, text).map_err(io)?;
-    std::fs::rename(&tmp, &path).map_err(io)
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        // INTENTIONAL: the rename error is the one reported; a leftover
+        // temporary file is only clutter.
+        let _ = std::fs::remove_file(&tmp);
+        io(e)
+    })
 }
 
 /// Read collection `name`. Synchronous, so a caller can decide before it
@@ -230,4 +240,34 @@ pub fn apply_to_request(collection: &Collection, req: &mut ResearchRunRequest) {
         }
     }
     req.collection = Some(collection.name.clone());
+}
+
+/// Point a replayed run (an update) at the item's *current* collection.
+///
+/// A recorded invocation keeps the `--collection` it was created with, but
+/// membership lives in the item's frontmatter and a move changes it. Every
+/// replay front-end (app, CLI, HTTP, scheduled update) calls this after
+/// rebuilding the request, so an item moved elsewhere (or out of any
+/// collection) is not moved back, and the run gets the instructions, pinned
+/// sources and defaults of the collection it is in now. A collection that no
+/// longer exists keeps the membership and adds nothing.
+///
+/// # Arguments
+///
+/// * `root` - the research root.
+/// * `current` - the item's collection, from its frontmatter.
+/// * `req` - the rebuilt request.
+pub fn apply_current(root: &Path, current: Option<&str>, req: &mut ResearchRunRequest) {
+    req.collection = current.map(str::to_string);
+    let Some(name) = current else {
+        return;
+    };
+    match load(root, name) {
+        Ok(collection) => apply_to_request(&collection, req),
+        Err(e) => tracing::warn!(
+            collection = name,
+            error = %e,
+            "replay: the item's collection cannot be read; replaying without it"
+        ),
+    }
 }

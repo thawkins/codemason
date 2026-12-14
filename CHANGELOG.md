@@ -152,6 +152,30 @@
 
 ### Fixed
 
+- Fixed: research items under concurrent use (PR 263 review). A cron
+  **Run now** or scheduled update of an item no longer runs alongside an
+  interactive run, another update, a move or a delete of it: all of them now
+  take one process-wide claim on the item. Two questions asked at once both
+  stay in the item's Ask thread (it was read, extended and replaced, so one
+  answer was lost), and two saves of one collection no longer share a
+  temporary file.
+- Fixed: research collections. An update now uses the collection the item is
+  in now (its instructions, pinned sources and defaults), not the
+  `--collection` it was created with, so a moved item is not moved back; a
+  continue keeps the item's collection. `PUT /research/{name}` checks the
+  collection's pinned files against the project root. Moving an item changes
+  only its `collection:` line, where it used to reset `sources:` to 0 and drop
+  other frontmatter keys. A tag with a space recorded by `POST /research`
+  replays as one tag.
+- Fixed: research views and tables. Ask, extraction tables and the viewer's
+  Sources tab number sources as the report cites them; in an item with local
+  sources, `web-01.md` could be cited as the wrong source. The Ask thread,
+  the table and the Sources tab no longer show another project's item of the
+  same name. An exported table CSV writes a cell that starts like a formula
+  (`=`, `+`, `-`, `@`) as text. A plan review that times out closes its
+  dialog. A bad cadence for an already scheduled item keeps the old
+  schedule. The Research List keeps the chosen tag's chip after a collection
+  switch, so the filter can be cleared.
 - Fixed: under load, a sandboxed `Bash` command that hit its timeout was
   sometimes reported as a normal exit 137 instead of a timeout error. The
   sandbox script judged whether its watchdog had fired by whether the watchdog

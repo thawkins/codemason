@@ -36,6 +36,10 @@ pub enum ExtractEvent {
 /// An extraction's notice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtractNotice {
+    /// The research root of the item's project: a name alone matches a
+    /// same-named item of another project.
+    #[serde(default)]
+    pub root: std::path::PathBuf,
     /// The item.
     pub name: String,
     /// What happened.
@@ -62,6 +66,8 @@ impl ExtractNotice {
 /// The Table tab's state for the open item.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResearchExtractState {
+    /// The research root the item was loaded from.
+    pub root: std::path::PathBuf,
     /// The item.
     pub name: String,
     /// The saved or last extracted table; `None` before the first extract.
@@ -104,15 +110,16 @@ impl crate::app::App {
     /// # Arguments
     /// * `name` - the item the viewer shows.
     pub fn research_extract_load(&mut self, name: &str) {
-        if self.research_extract.name == name {
+        let root = self.cwd_path.join("research");
+        if self.research_extract.name == name && self.research_extract.root == root {
             return;
         }
-        let root = self.cwd_path.join("research");
         let (table, error) = match codemason_research::extract::load_table(&root, name) {
             Ok(table) => (table, None),
             Err(e) => (None, Some(e.to_string())),
         };
         *self.research_extract = ResearchExtractState {
+            root,
             name: name.to_string(),
             table,
             running: None,
@@ -185,6 +192,7 @@ impl crate::app::App {
                          first."
                 .to_string();
             self.apply_extract_notice(&ExtractNotice {
+                root: self.cwd_path.join("research"),
                 name: name.to_string(),
                 event: ExtractEvent::Done(Err(error.clone())),
             });
@@ -196,7 +204,8 @@ impl crate::app::App {
             }
             return;
         };
-        if self.research_extract.name == name {
+        let root = self.cwd_path.join("research");
+        if self.research_extract.name == name && self.research_extract.root == root {
             self.research_extract.running = Some((0, 0));
             self.research_extract.error = None;
         }
@@ -206,15 +215,17 @@ impl crate::app::App {
             storage: Some(self.storage.clone()),
             model_ref,
         };
-        let root = self.cwd_path.join("research");
         let name = name.to_string();
         tokio::spawn(async move {
             let progress_bus = event_bus.clone();
             let progress_name = name.clone();
+            let progress_root = root.clone();
+            let notice_root = root.clone();
             let progress = move |done: usize, total: usize| {
                 progress_bus.publish(Event::AgentNotice {
                     session_id: String::new(),
                     message: ExtractNotice {
+                        root: progress_root.clone(),
                         name: progress_name.clone(),
                         event: ExtractEvent::Progress { done, total },
                     }
@@ -239,6 +250,7 @@ impl crate::app::App {
             event_bus.publish(Event::AgentNotice {
                 session_id: String::new(),
                 message: ExtractNotice {
+                    root: notice_root,
                     name,
                     event: ExtractEvent::Done(result),
                 }
@@ -264,7 +276,7 @@ impl crate::app::App {
                 Err(_) => format!("research: could not extract a table from '{}'", notice.name),
             };
         }
-        if self.research_extract.name != notice.name {
+        if self.research_extract.name != notice.name || self.research_extract.root != notice.root {
             return;
         }
         match &notice.event {

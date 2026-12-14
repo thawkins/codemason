@@ -321,6 +321,7 @@ pub async fn run_scheduled_update(
     request.name = name.to_string();
     request.title = Some(item.title.clone());
     request.clarify = Some(false);
+    codemason_research::collection::apply_current(&root, item.collection.as_deref(), &mut request);
     // Nobody is there to approve a plan on a schedule.
     request.review_plan = false;
 
@@ -414,6 +415,10 @@ impl crate::app::App {
         if !dir.is_dir() {
             return Err(format!("No research item is named `{name}`."));
         }
+        // Check the new cadence before removing the old schedule: a bad one
+        // must leave the item scheduled as it was.
+        let schedule = schedule_for(cadence);
+        schedule_preview(&schedule).map_err(|e| format!("`{schedule}` is not a schedule: {e}"))?;
         let id = research_cron_id(name);
         if matches!(self.storage.get_cron_event(&id), Ok(Some(_))) {
             self.cron_delete(&id)?;
@@ -421,7 +426,7 @@ impl crate::app::App {
         let line = self.cron_add(
             &id,
             RESEARCH_CRON_AGENT,
-            &schedule_for(cadence),
+            &schedule,
             &research_cron_prompt(name, notify_always),
             true,
         )?;

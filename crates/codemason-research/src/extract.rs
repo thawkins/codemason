@@ -267,11 +267,24 @@ pub fn parse_reply(
 }
 
 /// Quote a CSV field when it needs it.
+///
+/// Titles, column names and extracted values come from web pages and the
+/// model, so a field a spreadsheet would read as a formula (`=`, `+`, `-`,
+/// `@`, or a leading tab or carriage return) gets a leading `'` and is shown
+/// as text. Quoting alone does not stop a spreadsheet evaluating it. A plain
+/// number such as `-5` is left alone: it is data, not a formula.
 fn csv_field(text: &str) -> String {
-    if text.contains([',', '"', '\n', '\r']) {
-        format!("\"{}\"", text.replace('"', "\"\""))
+    let neutral = if text.starts_with(['=', '+', '-', '@', '\t', '\r'])
+        && text.trim().parse::<f64>().is_err()
+    {
+        format!("'{text}")
     } else {
         text.to_string()
+    };
+    if neutral.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", neutral.replace('"', "\"\""))
+    } else {
+        neutral
     }
 }
 
@@ -444,7 +457,7 @@ pub async fn extract(
     if columns.is_empty() {
         return Err(ExtractError::NoColumns);
     }
-    let metas = crate::cluster::load_web_source_metadata(root, &valid)
+    let metas = crate::cluster::load_cited_web_sources(root, &valid)
         .map_err(|e| ExtractError::Io(e.to_string()))?;
     if metas.is_empty() {
         return Err(ExtractError::NoSources(name.to_string()));

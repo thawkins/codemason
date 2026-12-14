@@ -172,6 +172,45 @@ fn test_research_schedule_refuses_an_unknown_item_and_a_bad_schedule() {
     assert_eq!(app.research_schedules(), Vec::<(String, String)>::new());
 }
 
+/// PR 263 review: a bad cadence for an item that is already scheduled leaves
+/// the old schedule in place; it used to be deleted before the new one was
+/// refused.
+#[test]
+fn test_research_schedule_bad_replacement_keeps_the_old_schedule() {
+    let (mut app, _dir) = app_with_item("ai-tools");
+    app.research_schedule("ai-tools", "weekly", false)
+        .expect("scheduled");
+    app.research_schedule("ai-tools", "fortnightly", false)
+        .expect_err("bad schedule");
+    let row = app
+        .storage
+        .get_cron_event("research-ai-tools")
+        .expect("read")
+        .expect("still stored");
+    assert_eq!(row.schedule_raw, "every 7d");
+}
+
+/// PR 263 review: Run now of a research schedule is refused while the item
+/// is held by another run (here a claim standing in for an interactive run
+/// or a scheduled update), instead of starting a second writer.
+#[tokio::test]
+async fn test_research_schedule_run_now_refuses_a_busy_item() {
+    let (mut app, dir) = app_with_item("ai-tools");
+    app.research_schedule("ai-tools", "weekly", false)
+        .expect("scheduled");
+    let held = codemason_research::run_claim::ItemRunClaim::try_claim(
+        &dir.path().join("research"),
+        "ai-tools",
+    )
+    .expect("claim");
+    let refused = app
+        .cron_run_now(&research_cron_id("ai-tools"))
+        .await
+        .expect_err("busy item");
+    assert!(refused.contains("already being run"), "{refused}");
+    drop(held);
+}
+
 #[test]
 fn test_research_unschedule_removes_the_event() {
     let (mut app, _dir) = app_with_item("ai-tools");

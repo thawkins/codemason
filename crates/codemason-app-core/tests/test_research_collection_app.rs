@@ -52,3 +52,25 @@ async fn test_research_collection_unknown_collection_refuses_the_run() {
         "no run started"
     );
 }
+
+/// PR 263 review: a move is refused while the item is held by a run, since
+/// the run's last write would undo it. A claim stands in for the live run.
+#[tokio::test]
+async fn test_research_collection_move_refuses_a_running_item() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    std::fs::create_dir_all(dir.path().join("research/runtimes")).expect("item");
+    let mut app = app_in(dir.path());
+    app.execute_slash_command("/research collection create science Prefer reviews")
+        .await;
+    let held = codemason_research::run_claim::ItemRunClaim::try_claim(
+        &dir.path().join("research"),
+        "runtimes",
+    )
+    .expect("claim");
+    app.execute_slash_command("/research move runtimes science")
+        .await;
+    let text = joined_text(&app);
+    assert!(text.contains("Not moved."), "{text}");
+    assert_eq!(app.status, "research: 'runtimes' is running; not moved");
+    drop(held);
+}

@@ -1632,6 +1632,11 @@ pub async fn handle_research_command_with_model(
             // The item name comes from the frontmatter, which is authoritative.
             req.name = name.clone();
             req.title = Some(item.title.clone());
+            codemason_research::collection::apply_current(
+                manager.root(),
+                item.collection.as_deref(),
+                &mut req,
+            );
             cliprintln_err!("codemason-research: updating research/{name} - replaying: {recorded}");
             let config_arc = Some(Arc::clone(&startup_config));
             let config = codemason_research::build_session_config(&req, config_arc.as_deref());

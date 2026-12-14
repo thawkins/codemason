@@ -21,6 +21,7 @@ fn test_research_plan_notice_round_trips() {
         name: "runtimes".to_string(),
         topic: "t".to_string(),
         queries: vec!["q".to_string()],
+        ended: false,
     };
     assert_eq!(PlanNotice::from_notice(&notice.to_notice()), Some(notice));
     assert_eq!(PlanNotice::from_notice("plain"), None);
@@ -72,4 +73,45 @@ async fn test_research_plan_command_cancels_the_run() {
     assert_eq!(run.await.expect("run"), PlanDecision::Cancel);
     let again = app.research_plan_decide("runtimes", PlanDecision::Cancel);
     assert!(again.is_err(), "the decision is taken once");
+}
+
+/// PR 263 review: a review that ends without a decision (the timeout drops
+/// it, or the run stops) closes the dialog and frees the item's gate, so a
+/// later Cancel run does not find a dead channel.
+#[tokio::test]
+async fn test_research_plan_dropped_review_closes_the_dialog() {
+    let mut app = support::make_app();
+    let mut rx = app.event_bus.subscribe();
+    let run = waiting_run(&mut app).await;
+    assert!(app.research_plan.is_some(), "the plan is shown");
+    run.abort();
+    assert!(run.await.is_err(), "the review was dropped");
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match rx.recv().await.expect("the bus stays open") {
+                Event::AgentNotice { message, .. }
+                    if PlanNotice::from_notice(&message).is_some_and(|n| n.ended) =>
+                {
+                    break Event::AgentNotice {
+                        session_id: String::new(),
+                        message,
+                    };
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the end of the review is published");
+    app.handle_event(ended).await;
+    assert_eq!(app.research_plan, None, "the dialog closes");
+    assert!(
+        app.research_plan_gates
+            .lock()
+            .expect("gates")
+            .get("runtimes")
+            .is_none(),
+        "the gate is freed"
+    );
+    assert!(app.status.contains("no longer waits"), "{}", app.status);
 }

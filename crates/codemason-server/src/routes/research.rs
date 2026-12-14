@@ -1438,7 +1438,10 @@ impl CreateResearchRequest {
             parts.push(format!("--collection {c}"));
         }
         for tag in &self.tags {
-            parts.push(format!("--tag {tag}"));
+            // Quoted like the other free-text fields: `--tag machine
+            // learning` would replay as the tag `machine` and add `learning`
+            // to the topic.
+            parts.push(format!("--tag {}", quote_recorded_value(tag)));
         }
         parts.join(" ")
     }
@@ -1805,7 +1808,7 @@ async fn update_research(
         )
         .into_response();
     };
-    let run_req = match replay_request(&recorded, &name, &item.title) {
+    let mut run_req = match replay_request(&recorded, &name, &item.title) {
         Ok(req) => req,
         Err(e) => {
             return error_response(
@@ -1815,6 +1818,13 @@ async fn update_research(
             .into_response();
         }
     };
+    // The item's current collection, so its pinned files are checked below
+    // with the recorded ones.
+    codemason_research::collection::apply_current(
+        &research_root(&state),
+        item.collection.as_deref(),
+        &mut run_req,
+    );
     // The recorded paths may come from the CLI or the TUI, so they get the
     // project-root boundary `POST /research` applies.
     if let Some(refusal) = out_of_root_refusal(

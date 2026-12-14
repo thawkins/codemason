@@ -638,9 +638,14 @@ fn fire_research_event(
 /// findings changed, and clears the event's [`RunningEvents`] record (when one
 /// was passed) as it ends.
 ///
+/// The item is claimed process-wide
+/// ([`ItemRunClaim`](codemason_research::run_claim::ItemRunClaim)) for the
+/// whole update, so a Run now, a second scheduled fire or an interactive run
+/// of the same item cannot write the report at the same time.
+///
 /// # Errors
 /// Returns a message when the event's prompt is not a research schedule
-/// prompt.
+/// prompt, or when the item is already being run or changed.
 pub(crate) fn start_research_schedule_run(
     session_processor: &codemason_agent::session::processor::SessionProcessor,
     working_dir: &std::path::Path,
@@ -656,6 +661,14 @@ pub(crate) fn start_research_schedule_run(
             event.prompt
         ));
     };
+    let Some(claim) = codemason_research::run_claim::ItemRunClaim::try_claim(
+        &working_dir.join("research"),
+        &name,
+    ) else {
+        return Err(format!(
+            "research/{name} is already being run or changed; try again when it finishes"
+        ));
+    };
     if let Some(events) = &running_events
         && let Ok(mut events) = events.lock()
     {
@@ -665,6 +678,7 @@ pub(crate) fn start_research_schedule_run(
     let working_dir = working_dir.to_path_buf();
     let event = event.clone();
     tokio::spawn(async move {
+        let _claim = claim;
         let result = run_scheduled_update(&deps, &working_dir, &name, notify_always).await;
         if let Some(events) = &running_events
             && let Ok(mut events) = events.lock()

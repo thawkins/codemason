@@ -181,3 +181,33 @@ async fn test_research_extract_export_csv() {
         render_csv(&table)
     );
 }
+
+/// PR 263 review: a field a spreadsheet would run as a formula is written as
+/// text, while plain numbers are left alone.
+#[test]
+fn test_research_extract_csv_neutralises_formulas() {
+    let table = codemason_research::extract::ExtractTable {
+        columns: vec![ExtractColumn {
+            name: "=HYPERLINK(\"x\")".to_string(),
+            instruction: "x".to_string(),
+        }],
+        rows: vec![codemason_research::extract::TableRow {
+            source: 1,
+            title: "@SUM(A1)".to_string(),
+            url: "https://a.example".to_string(),
+            cells: vec![codemason_research::extract::TableCell {
+                value: "-5".to_string(),
+                quote: String::new(),
+                verified: false,
+            }],
+            error: None,
+        }],
+        extracted_at: None,
+    };
+    let csv = render_csv(&table);
+    assert!(
+        csv.starts_with("source,title,url,\"'=HYPERLINK(\"\"x\"\")\"\n"),
+        "{csv}"
+    );
+    assert!(csv.contains("1,'@SUM(A1),https://a.example,-5"), "{csv}");
+}

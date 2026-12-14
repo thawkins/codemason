@@ -190,3 +190,72 @@ async fn test_research_ask_refuses_an_item_without_sources_and_an_empty_question
     ));
     assert_eq!(load_thread(tmp.path(), "runtimes").expect("thread"), vec![]);
 }
+
+/// PR 263 review: questions answered at the same time each keep their turn.
+/// The thread used to be read, extended and replaced, so the last replace
+/// dropped the other answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn test_research_ask_concurrent_questions_all_keep_their_turn() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    three_sources(tmp.path());
+    let root = std::sync::Arc::new(tmp.path().to_path_buf());
+    let model = std::sync::Arc::new(StubModel::new("Tokio leads [#2]."));
+    let tasks: Vec<_> = (0..24)
+        .map(|i| {
+            let root = root.clone();
+            let model = model.clone();
+            tokio::spawn(async move {
+                ask(
+                    &root,
+                    "runtimes",
+                    &format!("Question {i} about Tokio?"),
+                    &*model,
+                )
+                .await
+            })
+        })
+        .collect();
+    for task in tasks {
+        task.await.expect("join").expect("answered");
+    }
+    let thread = load_thread(&root, "runtimes").expect("thread");
+    assert_eq!(thread.len(), 24, "every answer is in the thread");
+}
+
+/// PR 263 review: an item with a local source before its web sources cites
+/// `web-01.md` as `[#2]`. Passages carry the report's numbers, read from its
+/// References Index, not the web file's ordinal.
+#[test]
+fn test_research_ask_passages_use_the_report_numbers() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    three_sources(tmp.path());
+    let row = |n: usize, kind: &str, path: &str| {
+        format!("| {n} | {kind} | page | - | {path} | T | - | - | - | - | - | - |\n")
+    };
+    let report = format!(
+        "---\nname: runtimes\n---\n\nBody.\n\n## References Index\n\n\
+         | # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | \
+         Search tool | Engine | Captured |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|\n{}{}{}{}",
+        row(1, "doc", "notes/local.md"),
+        row(2, "web", "https://site1.example/page"),
+        row(3, "web", "https://site3.example/page"),
+        row(4, "web", "https://site2.example/page"),
+    );
+    std::fs::write(tmp.path().join("runtimes/RESEARCH-2026-12-01.md"), report).expect("report");
+    let name = ResearchName::try_new("runtimes").expect("name");
+    let passages = load_passages(tmp.path(), &name).expect("passages");
+    let by_url: Vec<(String, usize)> = passages.iter().map(|p| (p.url.clone(), p.source)).collect();
+    assert!(
+        by_url.contains(&("https://site1.example/page".to_string(), 2)),
+        "{by_url:?}"
+    );
+    assert!(
+        by_url.contains(&("https://site2.example/page".to_string(), 4)),
+        "{by_url:?}"
+    );
+    assert!(
+        by_url.contains(&("https://site3.example/page".to_string(), 3)),
+        "{by_url:?}"
+    );
+}

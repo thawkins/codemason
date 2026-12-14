@@ -223,6 +223,10 @@ struct LiveRunGuard {
     cancels: ResearchCancels,
     name: String,
     cancel: codemason_research::RunCancel,
+    /// The process-wide claim on the item, which also keeps a scheduled
+    /// update or a cron Run now out while this run holds it. Released after
+    /// [`Drop::drop`] below, as fields drop.
+    _item: codemason_research::run_claim::ItemRunClaim,
 }
 
 /// The cancel handle of each live `/research` run, by name (R-20).
@@ -991,23 +995,18 @@ impl App {
                 // The check claims the name in the same lock: the guard moves
                 // into the delete task, so an `update` or `continue` cannot
                 // claim the name while the background delete is pending.
-                let claimed = crate::app::session_ops::recover_poisoned(
-                    self.research_live_runs.lock(),
-                    "research_live_runs",
-                )
-                .insert(name.clone());
-                if !claimed {
+                let Some(item) = self.claim_research_item(&name) else {
                     self.status = format!("research: '{name}' is running; not deleted");
                     self.append_assistant_text(&format!(
                         "From: /research delete\n\nNot deleted. A research run for `{name}` is \
                          still in progress; delete it after the run finishes."
                     ));
                     return;
-                }
+                };
                 // A delete cannot be stopped part-way, so its guard registers
                 // no cancel handle and `/research cancel` reports it as not
                 // running.
-                let guard = self.live_run_guard_without_cancel(&name);
+                let guard = self.live_run_guard_without_cancel(&name, item);
                 self.status = format!("research: deleting '{name}'...");
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
@@ -1076,8 +1075,21 @@ impl App {
                     self.append_assistant_text(&format!("From: {invocation}\n\n**Error:** {e}"));
                     return;
                 }
+                // A run's last write would undo the move (or the move would
+                // overwrite the run's metadata), so the item is claimed as a
+                // delete claims it and held until the frontmatter is written.
+                let Some(item) = self.claim_research_item(&name) else {
+                    self.status = format!("research: '{name}' is running; not moved");
+                    self.append_assistant_text(&format!(
+                        "From: {invocation}\n\nNot moved. A research run for `{name}` is still \
+                         in progress; move it after the run finishes."
+                    ));
+                    return;
+                };
+                let guard = self.live_run_guard_without_cancel(&name, item);
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "move", async move {
+                    let _guard = guard;
                     mgr.set_collection(&name, collection.as_deref())
                         .await
                         .map_err(|e| e.to_string())?;
@@ -1224,6 +1236,11 @@ impl App {
                         // authoritative for a replay.
                         req.name = name.clone();
                         req.title = Some(item.title.clone());
+                        codemason_research::collection::apply_current(
+                            ctx.manager.root(),
+                            item.collection.as_deref(),
+                            &mut req,
+                        );
                         let config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
                         let session = ctx.build_session(&name, &config);
@@ -1989,14 +2006,10 @@ impl App {
     /// Claim `name` for a new `/research <verb>` run.
     ///
     /// Returns the guard the run's task must hold, or `None` - after telling
-    /// the user - when a run for `name` is already live in this session.
+    /// the user - when a run for `name` is already live in this session, or
+    /// a scheduled update of it is running.
     fn claim_research_run(&mut self, verb: &str, name: &str) -> Option<LiveRunGuard> {
-        let claimed = crate::app::session_ops::recover_poisoned(
-            self.research_live_runs.lock(),
-            "research_live_runs",
-        )
-        .insert(name.to_string());
-        if !claimed {
+        let Some(item) = self.claim_research_item(name) else {
             self.status = format!("research: '{name}' is already running");
             self.note_refused_second_run(
                 name,
@@ -2008,19 +2021,47 @@ impl App {
                 &format!("/research {verb}"),
             );
             return None;
-        }
+        };
         // A run started, so record the launch. The count only ever grows:
         // completion does not decrement it, which is what lets
         // [`App::execute_slash_command`](crate::app::App::execute_slash_command)
         // tell a launch of its own from another run's completion.
         self.research_runs_launched
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(self.live_run_guard(name))
+        Some(self.live_run_guard(name, item))
+    }
+
+    /// Claim item `name` both in this session's [`App::research_live_runs`]
+    /// and process-wide, so a scheduled update or a cron Run now of the same
+    /// item cannot start while it is held (and this cannot start during
+    /// one).
+    ///
+    /// # Returns
+    /// The process-wide claim, or `None` when either is already held; the
+    /// session set is left as it was then.
+    fn claim_research_item(
+        &self,
+        name: &str,
+    ) -> Option<codemason_research::run_claim::ItemRunClaim> {
+        let item = codemason_research::run_claim::ItemRunClaim::try_claim(
+            &self.cwd_path.join("research"),
+            name,
+        )?;
+        crate::app::session_ops::recover_poisoned(
+            self.research_live_runs.lock(),
+            "research_live_runs",
+        )
+        .insert(name.to_string())
+        .then_some(item)
     }
 
     /// The guard for run `name`, whose name is already in
     /// [`App::research_live_runs`]; registers its cancel handle (R-20).
-    fn live_run_guard(&self, name: &str) -> LiveRunGuard {
+    fn live_run_guard(
+        &self,
+        name: &str,
+        item: codemason_research::run_claim::ItemRunClaim,
+    ) -> LiveRunGuard {
         let cancel = codemason_research::RunCancel::new();
         crate::app::session_ops::recover_poisoned(self.research_cancels.lock(), "research_cancels")
             .insert(name.to_string(), cancel.clone());
@@ -2029,6 +2070,7 @@ impl App {
             cancels: self.research_cancels.clone(),
             name: name.to_string(),
             cancel,
+            _item: item,
         }
     }
 
@@ -2066,12 +2108,17 @@ impl App {
     }
 
     /// The guard for a task holding `name` that cannot be cancelled.
-    fn live_run_guard_without_cancel(&self, name: &str) -> LiveRunGuard {
+    fn live_run_guard_without_cancel(
+        &self,
+        name: &str,
+        item: codemason_research::run_claim::ItemRunClaim,
+    ) -> LiveRunGuard {
         LiveRunGuard {
             runs: self.research_live_runs.clone(),
             cancels: self.research_cancels.clone(),
             name: name.to_string(),
             cancel: codemason_research::RunCancel::new(),
+            _item: item,
         }
     }
 

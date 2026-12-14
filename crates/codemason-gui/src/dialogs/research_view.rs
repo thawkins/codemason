@@ -353,6 +353,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             state.confirm_update = false;
             state.tab = 0;
             state.source = None;
+            // A different report (another project's item of the same name, or
+            // a newer run) has different captured sources.
+            state.sources = None;
         }
     }
     // The Ask thread and the sources belong to the open item.

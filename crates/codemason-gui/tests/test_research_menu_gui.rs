@@ -1955,6 +1955,42 @@ fn write_sources(scratch: &Scratch, name: &str) {
     }
 }
 
+/// PR 263 review: opening another project's item of the same name shows
+/// that item's sources; the Sources tab kept the first project's list
+/// because its cache was keyed by the item name alone.
+#[test]
+fn test_research_view_sources_follow_the_open_report() {
+    let first = Scratch::new("view-sources-a");
+    let second = Scratch::new("view-sources-b");
+    let (runtime, mut harness) = rig(first.dir.dir());
+    write_sources(&first, "same-name");
+    open_long_report(&first, &runtime, &mut harness, "same-name");
+    harness.get_by_label("Sources").click();
+    harness.run();
+    harness.get_by_label("[#2] Benchmarks - site2.example - not cited");
+
+    let dir = second.dir.dir().join("research/same-name/sources");
+    std::fs::create_dir_all(&dir).expect("sources dir");
+    std::fs::write(
+        dir.join("web-01.md"),
+        "# Web source\n\n- URL: https://other.example/a\n- Title: Elsewhere\n\n\
+         ```text\nAnother project's text.\n```\n",
+    )
+    .expect("source");
+    harness.state_mut().app_mut().cwd_path = second.dir.dir().to_path_buf();
+    open_long_report(&second, &runtime, &mut harness, "same-name");
+    harness.get_by_label("Sources").click();
+    harness.run();
+    assert!(
+        harness.query_by_label_contains("Elsewhere").is_some(),
+        "the second project's source is listed"
+    );
+    assert!(
+        harness.query_by_label_contains("Benchmarks").is_none(),
+        "the first project's sources are gone"
+    );
+}
+
 /// Gap G4: the viewer's Sources tab lists the item's sources and shows one's
 /// text; an answer in the Ask tab draws its citations as chips, flags one
 /// outside the passages, and a chip opens its source.
@@ -1982,6 +2018,7 @@ fn test_research_view_sources_and_ask_tabs() {
     harness.get_by_label("Ask").click();
     harness.run();
     let notice = AskNotice {
+        root: scratch.dir.dir().join("research"),
         name: "ask-run".to_string(),
         question: "How fast was Tokio?".to_string(),
         result: Ok(AskTurn {
@@ -2176,6 +2213,53 @@ fn test_research_list_collection_drawer_and_editor() {
     harness.run();
     assert_eq!(load(&root, "art").expect("created").name, "art");
     harness.get_by_label("art (0)");
+}
+
+/// PR 263 review: a chosen tag keeps its chip after switching to a
+/// collection none of whose items carry it, so the filter can be cleared;
+/// the table used to go empty with no chip to click.
+#[test]
+fn test_research_list_chosen_tag_chip_survives_a_collection_switch() {
+    use codemason_research::collection::{Collection, save};
+    let scratch = Scratch::new("list-tag-switch");
+    let root = scratch.dir.dir().join("research");
+    item_in(&scratch, "topic-b", "science");
+    let dir = root.join("topic-c");
+    std::fs::create_dir_all(&dir).expect("research item dir");
+    std::fs::write(
+        dir.join("RESEARCH-2025-02-14.md"),
+        "---\nname: topic-c\ntitle: topic-c\ntopic: topic-c\nstatus: completed\n\
+         created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\n\
+         collection: history\n---\n\n# topic-c\n",
+    )
+    .expect("report");
+    for name in ["science", "history"] {
+        save(
+            &root,
+            &Collection {
+                name: name.to_string(),
+                ..Collection::default()
+            },
+        )
+        .expect("collection");
+    }
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    harness.get_by_label("rust").click();
+    harness.run();
+    harness.get_by_label("history (1)").click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(&format!("{MORE_LABEL} topic-c"))
+            .is_none(),
+        "the tag filter still applies"
+    );
+    harness.get_by_label("rust").click();
+    harness.run();
+    harness.get_by_label(&format!("{MORE_LABEL} topic-c"));
 }
 
 /// Gap G6: Move to collection... files the item under the chosen collection.

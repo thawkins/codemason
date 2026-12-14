@@ -200,6 +200,87 @@ pub fn load_web_source_metadata(
     Ok(out)
 }
 
+/// The item's web sources numbered as its newest report cites them.
+///
+/// `web-NN.md` is numbered among the web sources only, while the report's
+/// References Index (and every `[#N]` in it) numbers local and web sources
+/// together: in an item with one local file, `web-01.md` is `[#2]`. Ask,
+/// extraction tables and the viewer's Sources tab cite by the report's
+/// numbers, so they read sources through this. Each source is matched to a
+/// `web` row of the References Index by its URL (as written there, cloaked or
+/// not); a source the report does not list keeps its file number.
+///
+/// Use it only once a run has written its report: during a run the newest
+/// report is the previous run's.
+///
+/// # Errors
+///
+/// As [`load_web_source_metadata`].
+pub fn load_cited_web_sources(
+    research_root: &Path,
+    name: &ResearchName,
+) -> Result<Vec<WebSourceMeta>, ResearchIoError> {
+    let mut metas = load_web_source_metadata(research_root, name)?;
+    let numbers = report_web_numbers(research_root, name);
+    if numbers.is_empty() {
+        return Ok(metas);
+    }
+    for meta in &mut metas {
+        let written = [
+            crate::io::sanitize_inline(&meta.url),
+            crate::io::cloak_url(&meta.url),
+        ];
+        if let Some(n) = written.iter().find_map(|url| numbers.get(url)) {
+            meta.index = *n;
+        }
+    }
+    metas.sort_by_key(|m| m.index);
+    Ok(metas)
+}
+
+/// The References Index number of each `web` row of the item's newest
+/// report, by the URL cell as written; empty when there is no readable
+/// report.
+fn report_web_numbers(
+    research_root: &Path,
+    name: &ResearchName,
+) -> std::collections::HashMap<String, usize> {
+    let dir = ResearchIo::item_dir(research_root, name);
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let Some(report) = crate::io::pick_research_file_name(&names)
+        .and_then(|file| std::fs::read_to_string(dir.join(file)).ok())
+    else {
+        return std::collections::HashMap::new();
+    };
+    let Some(index) = report.split("## References Index").nth(1) else {
+        return std::collections::HashMap::new();
+    };
+    index
+        .lines()
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| {
+            // `\|` inside a cell is an escaped pipe, not a column break.
+            let cells: Vec<String> = line
+                .replace(r"\|", "\u{0}")
+                .split('|')
+                .map(|cell| cell.trim().replace('\u{0}', r"\|"))
+                .collect();
+            // ["", "#", "Type", "Media", "Language", "Path/URL", ...]
+            let n = cells.get(1)?.parse::<usize>().ok()?;
+            if cells.get(2)?.as_str() != "web" {
+                return None;
+            }
+            Some((cells.get(5)?.clone(), n))
+        })
+        .collect()
+}
+
 /// Parse the `- Key: value` header lines of a web source supporting file.
 ///
 /// Only the lines before the first ``` fence are considered; the fenced body

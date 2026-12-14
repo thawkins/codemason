@@ -23,6 +23,10 @@ pub const RESEARCH_ASK_PREFIX: &str = "\u{1}research-ask:";
 /// The outcome of one question, published to the App.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskNotice {
+    /// The research root of the project the item is in: an item name alone
+    /// matches a same-named item of another project.
+    #[serde(default)]
+    pub root: std::path::PathBuf,
     /// The research item asked.
     pub name: String,
     /// The question.
@@ -51,6 +55,8 @@ impl AskNotice {
 /// The Ask thread of the item open in the viewer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResearchAskState {
+    /// The research root the item was loaded from.
+    pub root: std::path::PathBuf,
     /// The item the thread belongs to; empty until one is loaded.
     pub name: String,
     /// The recorded turns, oldest first.
@@ -90,15 +96,16 @@ impl crate::app::App {
     /// # Arguments
     /// * `name` - the research item.
     pub fn research_ask_load(&mut self, name: &str) {
-        if self.research_ask.name == name {
+        let root = self.cwd_path.join("research");
+        if self.research_ask.name == name && self.research_ask.root == root {
             return;
         }
-        let root = self.cwd_path.join("research");
         let (turns, error) = match codemason_research::ask::load_thread(&root, name) {
             Ok(turns) => (turns, None),
             Err(e) => (Vec::new(), Some(e.to_string())),
         };
         *self.research_ask = ResearchAskState {
+            root,
             name: name.to_string(),
             turns,
             pending: None,
@@ -133,6 +140,7 @@ impl crate::app::App {
         let event_bus = self.event_bus.clone();
         let Some(model_ref) = model_ref else {
             let notice = AskNotice {
+                root: self.cwd_path.join("research"),
                 name: name.to_string(),
                 question,
                 result: Err(
@@ -153,7 +161,8 @@ impl crate::app::App {
             }
             return;
         };
-        if self.research_ask.name == name {
+        let root = self.cwd_path.join("research");
+        if self.research_ask.name == name && self.research_ask.root == root {
             self.research_ask.pending = Some(question.clone());
             self.research_ask.error = None;
         }
@@ -163,7 +172,6 @@ impl crate::app::App {
             storage: Some(self.storage.clone()),
             model_ref,
         };
-        let root = self.cwd_path.join("research");
         let name = name.to_string();
         tokio::spawn(async move {
             let result = codemason_research::ask::ask(&root, &name, &question, &model)
@@ -180,6 +188,7 @@ impl crate::app::App {
                 });
             }
             let notice = AskNotice {
+                root,
                 name,
                 question,
                 result,
@@ -206,7 +215,7 @@ impl crate::app::App {
             Ok(_) => format!("research: answered a question about '{}'", notice.name),
             Err(_) => format!("research: could not answer about '{}'", notice.name),
         };
-        if self.research_ask.name != notice.name {
+        if self.research_ask.name != notice.name || self.research_ask.root != notice.root {
             return;
         }
         self.research_ask.pending = None;
@@ -230,7 +239,7 @@ impl crate::app::App {
         };
         let root = self.cwd_path.join("research");
         let dir = ResearchIo::sources_dir(&root, &valid);
-        codemason_research::cluster::load_web_source_metadata(&root, &valid)
+        codemason_research::cluster::load_cited_web_sources(&root, &valid)
             .unwrap_or_default()
             .into_iter()
             .map(|meta| {

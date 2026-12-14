@@ -223,6 +223,26 @@ fn invocation_summary_round_trips_the_source_age_span() {
     );
 }
 
+/// PR 263 review: a tag with a space or a quote replays as one tag; it used
+/// to be written bare, so `machine learning` replayed as the tag `machine`
+/// with `learning` added to the topic.
+#[test]
+fn invocation_summary_round_trips_tags_with_spaces_and_quotes() {
+    let req = CreateResearchRequest {
+        tags: vec!["machine learning".into(), "say \"hi\"".into()],
+        ..minimal_request("tags-rt", false)
+    };
+    let summary = req.invocation_summary();
+    let replayed = codemason_research::ResearchRunRequest::from_invocation(&summary)
+        .expect("summary with tags must replay");
+    assert_eq!(
+        replayed.tags,
+        vec!["machine learning".to_string(), "say \"hi\"".to_string()],
+        "{summary}"
+    );
+    assert_eq!(replayed.topic, "Rust async", "{summary}");
+}
+
 #[test]
 fn invocation_summary_omits_the_age_span_when_unset() {
     let summary = minimal_request("age-off", false).invocation_summary();

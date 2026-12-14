@@ -888,16 +888,20 @@ fn confirm(
 /// Draw a filter chip for each tag the listed items carry (gap G6); a
 /// chosen chip keeps only the items with that tag.
 fn tag_chips(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) {
-    let mut tags: Vec<&str> = rows
-        .iter()
-        .flat_map(|row| row.tags.iter().map(String::as_str))
-        .collect();
-    tags.sort_unstable();
-    tags.dedup();
     let chosen = ui
         .ctx()
         .data(|d| d.get_temp::<Option<String>>(tag_filter_id()))
         .flatten();
+    // The chosen tag keeps its chip even when no listed item carries it (a
+    // collection switch), or the filter would hide every row with no way to
+    // clear it.
+    let mut tags: Vec<&str> = rows
+        .iter()
+        .flat_map(|row| row.tags.iter().map(String::as_str))
+        .chain(chosen.as_deref())
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
     for tag in tags {
         let on = chosen.as_deref() == Some(tag);
         if chip(ui, palette, ChipKind::Filter { selected: on }, None, tag).clicked() {

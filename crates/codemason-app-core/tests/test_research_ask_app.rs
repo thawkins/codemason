@@ -20,6 +20,7 @@ fn turn(question: &str) -> AskTurn {
 #[test]
 fn test_research_ask_notice_round_trips() {
     let notice = AskNotice {
+        root: std::path::PathBuf::from("/p/research"),
         name: "runtimes".to_string(),
         question: "q".to_string(),
         result: Ok(turn("q")),
@@ -45,8 +46,17 @@ async fn test_research_ask_answer_joins_the_loaded_thread_only() {
     app.research_ask_load("runtimes");
     assert_eq!(app.research_ask.turns, vec![]);
 
-    for name in ["runtimes", "other-item"] {
+    // The loaded item, another item, and a same-named item of another
+    // project: only the first joins the thread.
+    let root = dir.path().join("research");
+    let other_root = dir.path().join("other-project/research");
+    for (root, name) in [
+        (&root, "runtimes"),
+        (&root, "other-item"),
+        (&other_root, "runtimes"),
+    ] {
         let notice = AskNotice {
+            root: root.clone(),
             name: name.to_string(),
             question: "How fast?".to_string(),
             result: Ok(turn("How fast?")),

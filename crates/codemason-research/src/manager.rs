@@ -524,13 +524,17 @@ impl ResearchManager {
         };
         let content = ResearchIo::read_file(&path).await?;
         let (frontmatter, body) = ResearchIo::split_frontmatter(&content);
-        let mut item =
+        // Parsed only to refuse a report whose frontmatter is not an item's.
+        let item =
             ResearchItem::from_frontmatter(&frontmatter).map_err(|e| ResearchError::Parse {
                 name: name.to_string(),
                 message: e.to_string(),
             })?;
-        item.collection = collection.map(str::to_string);
-        let new_content = format!("{}{body}", item.render_frontmatter());
+        // Only the `collection:` line changes. Re-rendering the parsed item
+        // would write `sources: 0` (the parse keeps the count only as a hint)
+        // and drop keys the item type does not model, as `complete_gathering`
+        // explains for the status line.
+        let new_content = replace_frontmatter_collection_line(&frontmatter, &body, collection);
         ResearchIo::atomic_write(&path, &new_content).await?;
         self.invalidate_cache(&path);
         self.refresh_index_entry(&item.name).await?;
@@ -1702,6 +1706,32 @@ pub fn suggest_closest_from(candidates: &[String], target: &str) -> String {
 /// block while keeping every other line (including the `sources:` count and
 /// `queries:` list) intact. Falls back to rendering a fresh frontmatter if the
 /// file has no frontmatter block.
+/// The report with its frontmatter's `collection:` line set to `collection`,
+/// or removed when it is `None`; every other line is kept as it was.
+///
+/// # Arguments
+/// * `frontmatter` - the frontmatter block, without its fences.
+/// * `body` - the report after the frontmatter.
+/// * `collection` - the new collection, if any.
+fn replace_frontmatter_collection_line(
+    frontmatter: &str,
+    body: &str,
+    collection: Option<&str>,
+) -> String {
+    let mut lines: Vec<String> = frontmatter
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("collection:"))
+        .map(str::to_string)
+        .collect();
+    if let Some(collection) = collection {
+        lines.push(format!(
+            "collection: {}",
+            crate::item::frontmatter_word(collection)
+        ));
+    }
+    format!("---\n{}\n---\n\n{body}", lines.join("\n"))
+}
+
 fn replace_frontmatter_status_line(content: &str, status: ResearchStatus) -> String {
     let (fm_block, body) = ResearchIo::split_frontmatter(content);
     if fm_block.is_empty() {
