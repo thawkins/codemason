@@ -176,10 +176,17 @@ fn test_research_create_dialog_tags_and_sites_are_chips() {
     type_into(&mut harness, TOPIC_LABEL, "chips");
     harness.get_by_label(ADVANCED_LABEL).click();
     harness.run();
+    // Tags and its chips sit below the tab's scrolled area (more Run
+    // options came after this was written), so each is scrolled into view
+    // before it is clicked.
+    harness.get_by_label("Tags").scroll_to_me();
+    harness.run();
     type_into(&mut harness, "Tags", "rust, gui");
     harness.key_press(Key::Enter);
     harness.run();
     harness.get_by_label(&remove_label("rust"));
+    harness.get_by_label(&remove_label("gui")).scroll_to_me();
+    harness.run();
     harness.get_by_label(&remove_label("gui")).click();
     harness.run();
     harness.get_by_label("Sources").click();
