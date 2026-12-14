@@ -133,19 +133,11 @@ fn connector_catalogue_search_box_edit_and_clear_paths() {
     let browser = app.connector_store.as_ref().expect("panel open");
     assert_eq!(browser.query, "gi");
 
-    assert!(app.connector_catalogue_edit_or_close());
-    assert!(app.connector_catalogue_edit_or_close());
-    assert!(!app.connector_catalogue_edit_or_close());
-    assert!(
-        app.connector_store.is_none(),
-        "the panel closes on empty Esc"
-    );
-}
-
-#[test]
-fn connector_catalogue_edit_or_close_on_no_panel_is_false() {
-    let mut app = support::make_app();
-    assert!(!app.connector_catalogue_edit_or_close());
+    // The dialog's Clear empties the query and leaves the panel open; only `Esc`
+    // (or the panel's own close) dismisses it.
+    app.connector_catalogue_clear_search();
+    let browser = app.connector_store.as_ref().expect("panel stays open");
+    assert_eq!(browser.query, "");
 }
 
 #[test]
@@ -544,18 +536,20 @@ fn plugin_store_refresh_installed_noop_without_panel() {
 }
 
 #[test]
-fn plugin_store_edit_or_close_backspaces_then_closes() {
+fn plugin_store_backspace_edits_without_closing_the_panel() {
     let mut app = open_plugin_store(StoreKind::Codex, vec![store_entry("alpha", "one")]);
     app.plugin_store_push_char('x');
-    assert!(app.plugin_store_edit_or_close());
-    assert!(!app.plugin_store_edit_or_close());
-    assert!(app.plugin_store.is_none());
-}
+    {
+        let browser = app.plugin_store.as_mut().expect("panel still open");
+        assert!(browser.backspace(), "the character was removed");
+        assert_eq!(browser.query, "");
+    }
 
-#[test]
-fn plugin_store_edit_or_close_without_panel_is_false() {
-    let mut app = support::make_app();
-    assert!(!app.plugin_store_edit_or_close());
+    // A `Backspace` on the empty query removes nothing and closes nothing: the
+    // panel is dismissed by `Esc` only.
+    let browser = app.plugin_store.as_mut().expect("panel still open");
+    assert!(!browser.backspace(), "there is nothing left to remove");
+    assert!(app.plugin_store.is_some(), "the panel stays open");
 }
 
 #[test]

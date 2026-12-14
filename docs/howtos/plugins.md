@@ -842,7 +842,10 @@ is driven by keyboard and mouse:
 | `Tab` | Move focus between the navigator and the result list. |
 | `Up` / `Down` | Move the focused pane's cursor. Moving the category cursor applies the highlighted category on the same keypress. |
 | `Enter` | Over the navigator, apply the category and return focus to the results (never installs); over a result, install the plugin. |
-| `c` | Clear the category back to `ALL`. |
+| Typing | Insert into the search field where its caret sits, so a query may contain any character, `c` included. |
+| `Backspace` | Remove the character before the search field's caret; on an empty query it does nothing (only `Esc` closes the panel). |
+| `Esc` | Empty the search field, then close the panel. |
+| **Clear** | The button right of the search field: empty the query and put both navigator filters back to `ALL`. |
 | Click | A left-click on a category row selects and applies it; a left-click on a result row moves the result cursor. |
 | Wheel | Scrolling over the navigator moves its viewport without changing the active category. |
 

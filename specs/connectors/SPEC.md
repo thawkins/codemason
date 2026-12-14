@@ -477,7 +477,8 @@ selected category, shall exclude connectors whose declared category differs, and
 report the active category together with the match count. In the browser the filter is set
 by `--category` at launch, by clicking a row of the left-hand category navigator,
 or by moving the navigator's category cursor over the categories the fetched
-catalogue declares; the `c` key clears the filter back to `ALL`.
+catalogue declares; the **Clear** button right of the search field clears the filter back
+to `ALL` (and empties the search query with it).
 
 **FR-040** — When the `ALL` category is selected, the system shall clear any active
 category filter and display every connector regardless of category, and `ALL` shall be the
@@ -609,7 +610,8 @@ catalogue browser and reads both:
   dimmed, so which pane owns `Up`/`Down` is visible at a glance. `Up`/`Down` shall move
   the focused pane's cursor and apply a navigator selection immediately; `Enter` over
   either navigator shall apply its filter and return focus to the result list without
-  installing anything; `c` shall clear the focused navigator's filter to `ALL`.
+  installing anything; the **Clear** button right of the search field shall reset both
+  navigators and the search query to `ALL`.
 - The result rows shall use the shared template: a two-column cursor gutter carrying
   `>` only on the row under the cursor, a one-column installed lane carrying `*` in
   bold green on an installed row and a blank otherwise (so the columns stay aligned),

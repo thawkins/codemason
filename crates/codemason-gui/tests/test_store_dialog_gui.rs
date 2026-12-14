@@ -16,8 +16,8 @@ use codemason_app_core::input_event::{Key, KeyInput};
 use codemason_gui::dialogs::stores::frame::{RAIL_WIDTH, dialog_size};
 use codemason_gui::dialogs::stores::snapshot::StoreSnapshot;
 use codemason_gui::dialogs::stores::{
-    CATEGORIES_LABEL, DETAILS_LABEL, INSTALL, MARKETPLACES_LABEL, PLUGIN_STORE_TITLE, REFRESH,
-    REFRESH_FAILED, REFRESHING, RESULTS_LABEL, RETRY, UNINSTALL, show_plugin_store,
+    CATEGORIES_LABEL, CLEAR, DETAILS_LABEL, INSTALL, MARKETPLACES_LABEL, PLUGIN_STORE_TITLE,
+    REFRESH, REFRESH_FAILED, REFRESHING, RESULTS_LABEL, RETRY, UNINSTALL, show_plugin_store,
 };
 use codemason_gui::dialogs::take_keys;
 use codemason_plugins::{
@@ -833,6 +833,56 @@ fn test_store_dialog_search_click_before_typing_inserts_the_character_at_the_cli
     assert_ne!(
         browser.query, "abX",
         "not where the caret was before the click"
+    );
+    finish(rt, harness);
+}
+
+/// Three entries with categories, so both navigators have a row beyond `ALL`.
+fn categorised() -> Vec<StoreEntry> {
+    let mut entries = three();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.category = Some(if index == 0 { "Utility" } else { "Web" }.to_string());
+    }
+    entries
+}
+
+/// The Clear button at the field's right end puts the panel back to what it
+/// showed on open: the search query and both navigator filters go to `ALL`.
+///
+/// It is the panel's clear affordance - no key clears a filter, so `c` types into
+/// the search field - and it is drawn whether or not there is anything to clear, so
+/// the field keeps its width as the query is typed.
+#[test]
+fn test_store_dialog_clear_button_resets_the_query_and_both_filters() {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let mut app = app_with(&rt, categorised());
+    {
+        let browser = app.plugin_store.as_mut().expect("panel open");
+        browser.set_query("alp".to_string());
+        assert!(browser.category_select_row(1), "the `Utility` row");
+        assert!(browser.marketplace_select_row(1), "the `acme` row");
+    }
+    let mut harness = rig(WIDE, app);
+    let clear = harness.get_by_label(CLEAR).rect();
+    assert!(
+        clear.width() > 0.0 && clear.height() > 0.0,
+        "the Clear button is drawn right of the search field"
+    );
+
+    click_at(&mut harness, clear.center());
+
+    let browser = harness
+        .state()
+        .app
+        .plugin_store
+        .as_ref()
+        .expect("the panel stays open");
+    assert!(browser.query.is_empty(), "the search query is cleared");
+    assert_eq!(browser.active_category(), "ALL", "the category is cleared");
+    assert_eq!(
+        browser.active_marketplace(),
+        "ALL",
+        "the marketplace is cleared"
     );
     finish(rt, harness);
 }

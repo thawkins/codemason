@@ -260,16 +260,17 @@ async fn esc_on_an_empty_query_dismisses_the_panel_without_side_effects() {
 }
 
 #[tokio::test]
-async fn backspace_on_an_empty_query_dismisses_the_panel() {
+async fn backspace_on_an_empty_query_keeps_the_panel_open() {
     let mut app = support::make_app();
     app.open_plugin_store(StoreKind::Codex, "", false);
 
     handle_key(&mut app, key(KeyCode::Backspace)).await;
 
     assert!(
-        app.plugin_store.is_none(),
-        "the panel is dismissed (FR-009)"
+        app.plugin_store.is_some(),
+        "`Backspace` on an empty query does nothing; `Esc` dismisses (FR-009, FR-012)"
     );
+    assert!(query(&app).is_empty(), "the query is still empty");
 }
 
 #[tokio::test]

@@ -260,10 +260,12 @@ installed.
 ### State-driven requirements
 
 **FR-015** - While the browse panel is open, the system shall route `Up` / `Down` /
-`ENTER` / `ESC` / `Backspace` / `Tab` / the clear key and printable characters to the
-panel, shall swallow all other keys, and shall lock the message input field and the input
-queue. `Tab`/`BackTab` cycle focus through the result list, the category navigator, and
-the marketplace navigator (FR-052).
+`ENTER` / `ESC` / `Backspace` / `Tab` and printable characters to the panel, shall swallow
+all other keys, and shall lock the message input field and the input queue. `Tab`/`BackTab`
+cycle focus through the result list, the category navigator, and the marketplace navigator
+(FR-052). Every printable character - `c` included - is typed into the search field where
+its caret sits, and `Backspace` on an already-empty query does nothing; only `ESC` dismisses
+the panel.
 
 **FR-016** - While a store-index fetch is in flight, the system shall render a loading
 indicator in the panel and shall keep the event loop responsive so the agent turn and
@@ -405,7 +407,8 @@ guards.
     navigator (bottom), each listing `ALL` plus the distinct values the index declares
     (FR-052).
 12. `Tab`/`BackTab` cycle focus through the result list, the category navigator, and the
-    marketplace navigator; `Up`/`Down`/`ENTER`/the clear key route to the focused pane and
+    marketplace navigator; `Up`/`Down`/`ENTER` route to the focused pane, the **Clear**
+    button right of the search field resets the query and both navigators to `ALL`, and
     the result list is filtered by the query, category, and marketplace together
     (FR-052).
 
@@ -587,12 +590,13 @@ marketplace navigator shall list the `ALL` sentinel first, then the distinct, so
 case-insensitive non-blank `marketplace` labels present in the loaded entries, and shall
 behave exactly like the category navigator: the row under its block cursor shows the
 active marketplace, moving the cursor up/down applies the highlighted marketplace on the
-same keypress, `ENTER` applies it and transfers focus to the result list, and a clear key
-resets it to `ALL`. The panel shall have three focusable panes - the result list, the
-category navigator, and the marketplace navigator - and `Tab`/`BackTab` shall cycle focus
-forward/backward through them (`Results` -> `Categories` -> `Marketplaces` -> `Results`);
-`Up`/`Down`, `ENTER`, and the clear key shall route to whichever pane holds focus, and the
-focused pane's cursor shall be rendered distinctly. A left-click on a marketplace row
+same keypress, `ENTER` applies it and transfers focus to the result list, and the **Clear**
+button right of the search field resets it to `ALL`. The panel shall have three focusable
+panes - the result list, the category navigator, and the marketplace navigator - and
+`Tab`/`BackTab` shall cycle focus forward/backward through them (`Results` -> `Categories`
+-> `Marketplaces` -> `Results`); `Up`/`Down` and `ENTER` shall route to whichever pane holds
+focus, and the focused pane's cursor shall be rendered distinctly. A left-click on a
+marketplace row
 shall select, apply, and focus the marketplace pane, and a wheel over the marketplace
 navigator shall scroll its viewport without changing the active marketplace. An entry is
 shown only when it matches the search query, the active category, *and* the active

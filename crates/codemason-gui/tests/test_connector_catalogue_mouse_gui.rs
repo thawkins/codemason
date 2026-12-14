@@ -120,28 +120,32 @@ async fn tab_cycles_focus_through_the_three_panes() {
 }
 
 #[tokio::test]
-async fn c_clears_the_focused_navigators_filter() {
-    // `c` is pane-scoped: over the navigator it clears the category, over the
-    // marketplace navigator it clears the marketplace, and both leave the other
-    // filter alone.
+async fn the_clear_button_actions_reset_both_navigators_and_the_query() {
+    // The dialog's Clear button, right of the search field, resets the search
+    // query and both navigator filters to `ALL`. Nothing on the keyboard does:
+    // `c` is a search-field character, and `Backspace` on an empty query does
+    // nothing. What the button runs is what this asserts.
     let mut app = open_with_marketplaces();
     render_effects(&mut app, 130, 30);
-    // Apply both filters directly so the assertions isolate the clear key.
+    // Apply both filters directly so the assertions isolate the clear actions.
     {
         let browser = app.connector_store.as_mut().expect("panel open");
         assert!(browser.category_select_row(2)); // `acme` is not a category; use `developer`
         assert!(browser.marketplace_select_row(1)); // acme
     }
-    // Focus the marketplace pane and clear only that filter.
+    app.connector_catalogue_push_char('g');
+    // Focus the marketplace pane: the clear does not depend on which pane holds
+    // focus now that it is a button rather than a key.
     app.connector_catalogue_focus_next();
     app.connector_catalogue_focus_next();
     assert!(app.connector_catalogue_marketplace_focused());
-    crate::term_events::handle_key(&mut app, key(KeyCode::Char('c'))).await;
-    let browser = app.connector_store.as_ref().expect("panel open");
+
+    app.connector_catalogue_clear_search();
+    app.connector_catalogue_clear_category();
+    app.connector_catalogue_clear_marketplace();
+
+    let browser = app.connector_store.as_ref().expect("the panel stays open");
     assert_eq!(browser.active_marketplace(), "ALL", "marketplace cleared");
-    assert_eq!(
-        browser.active_category(),
-        "developer",
-        "the category filter is untouched"
-    );
+    assert_eq!(browser.active_category(), "ALL", "category cleared");
+    assert!(browser.query.is_empty(), "search cleared");
 }

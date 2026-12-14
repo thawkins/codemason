@@ -391,13 +391,13 @@ fn browse_panel_key(app: &mut App, key: KeyInput) -> KeyResult {
     // highlighted filter immediately (FR-007, FR-008, FR-017, FR-052); `ENTER` over a
     // navigator applies the highlighted filter and focuses the result list without
     // installing anything, while `ENTER` over the result list keeps the existing
-    // install behaviour (FR-010, FR-024); `c` clears the focused navigator's filter to
-    // `ALL` (FR-015, FR-052); `Backspace` and `Esc` edit the query (and `Esc` on an
-    // empty query dismisses the panel), and printable characters type into the panel's
-    // own search field. Every other key is swallowed, nothing here mutates the message
-    // input buffer or the input queue, and the field stays locked (FR-007, FR-009,
-    // FR-017, FR-024). Placed before the queue modals so the panel has priority while
-    // it is open.
+    // install behaviour (FR-010, FR-024); every other key is a text-field edit on the
+    // search query - a printable character types where the caret sits, `Backspace`
+    // removes one and leaves the panel open when the query is already empty, and `Esc`
+    // drains the query then dismisses the panel (FR-007, FR-009, FR-017, FR-024).
+    // Nothing here mutates the message input buffer or the input queue, and the field
+    // stays locked. Placed before the queue modals so the panel has priority while it
+    // is open.
     if app.plugin_store.is_some() {
         plugin_store_key(app, key);
         return KeyResult::Done(None);
@@ -411,11 +411,12 @@ fn browse_panel_key(app: &mut App, key: KeyInput) -> KeyResult {
     // pane's cursor and, for either navigator, apply the highlighted filter
     // immediately; `ENTER` over a navigator applies its filter and returns focus
     // to the result list without installing anything, while `ENTER` over the
-    // result list keeps the install behaviour; `c` clears the focused navigator's
-    // filter to `ALL`; `Backspace` and `Esc` edit the query (and `Esc` on an empty
-    // query dismisses the panel), and printable characters type into the panel's
-    // own search field. Every other key is swallowed and the input field stays
-    // locked.
+    // result list keeps the install behaviour; every other key is a text-field
+    // edit on the search query - a printable character types where the caret
+    // sits, `Backspace` removes one and leaves the panel open when the query is
+    // already empty, and `Esc` drains the query then dismisses the panel. Nothing
+    // here mutates the message input buffer or the input queue, and the field
+    // stays locked.
     // While the connector catalogue's server-address prompt is open it owns the
     // keyboard: characters edit the address, Enter installs with it, Esc
     // cancels; every other key is swallowed.
@@ -502,6 +503,11 @@ pub(crate) fn caret_edit_of(key: Key, mods: Modifiers) -> Option<CaretEdit> {
 
 /// Apply a key to the open plugin-store browse panel.
 ///
+/// `Tab`/`BackTab` move focus, `Up`/`Down` move the focused pane, `ENTER`
+/// applies or installs, `Esc` drains the query then closes, and everything else
+/// edits the search query as a text field - `c` is a letter here, and
+/// `Backspace` on an empty query does nothing.
+///
 /// # Arguments
 /// * `app` - application state with `plugin_store` open; the panel is mutated.
 /// * `key` - the key press. Unbound keys are swallowed.
@@ -536,30 +542,19 @@ fn plugin_store_key(app: &mut App, key: KeyInput) {
                 app.plugin_store_install_selected();
             }
         }
-        Key::Char('c') if !key.mods.contains(Modifiers::CTRL) => {
-            if app.plugin_store_marketplace_focused() {
-                app.plugin_store_clear_marketplace();
-            } else {
-                app.plugin_store_clear_category();
-            }
-        }
-        // `Backspace` is an editing key and stays caret-relative; `Esc` is the
-        // dismiss key, which drains the query from its end so repeated presses
-        // close the panel however the caret was left
-        // (`plugin_store_esc_or_close`). Only a plain press edits-or-closes:
-        // `Ctrl+Backspace` deletes the word before the caret instead.
-        Key::Backspace if !key.mods.contains(Modifiers::CTRL) => {
-            app.plugin_store_edit_or_close();
-        }
+        // `Esc` is the dismiss key, which drains the query from its end so
+        // repeated presses close the panel however the caret was left
+        // (`plugin_store_esc_or_close`).
         Key::Esc => {
             app.plugin_store_esc_or_close();
         }
-        Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
-            app.plugin_store_push_char(c);
-        }
-        // The caret keys the search field edits with: they are swallowed like
-        // every other key here, so a `Left` moves the query's caret instead of
-        // the prompt's.
+        // Everything else is a text-field edit on the search query: a printable
+        // character types where the caret sits (so `c` is a letter here, not a
+        // "clear the navigator" command), `Backspace` removes one and the caret
+        // keys move it. The keys are swallowed like every other key here, so a
+        // `Left` moves the query's caret instead of the prompt's. A `Backspace`
+        // on an empty query edits nothing and leaves the panel open: only `Esc`
+        // closes it.
         other => {
             if let Some(edit) = caret_edit_of(other, key.mods) {
                 app.plugin_store_edit_query(edit);
@@ -591,6 +586,11 @@ fn connector_url_prompt_key(app: &mut App, key: KeyInput) {
 }
 
 /// Apply a key to the open connector-catalogue browse panel.
+///
+/// `Tab`/`BackTab` move focus, `Up`/`Down` move the focused pane, `ENTER`
+/// applies or installs, `Esc` drains the query then closes, and everything else
+/// edits the search query as a text field - `c` is a letter here, and
+/// `Backspace` on an empty query does nothing.
 ///
 /// # Arguments
 /// * `app` - application state with `connector_store` open; it is mutated.
@@ -626,31 +626,19 @@ fn connector_store_key(app: &mut App, key: KeyInput) {
                 app.connector_catalogue_install_selected();
             }
         }
-        Key::Char('c') if !key.mods.contains(Modifiers::CTRL) => {
-            if app.connector_catalogue_marketplace_focused() {
-                app.connector_catalogue_clear_marketplace();
-            } else {
-                app.connector_catalogue_clear_category();
-            }
-        }
-        // `Backspace` is an editing key and stays caret-relative; `Esc` is the
-        // dismiss key, which drains the query from its end so repeated presses
-        // close the panel however the caret was left
-        // (`connector_catalogue_esc_or_close`). Only a plain press
-        // edits-or-closes: `Ctrl+Backspace` deletes the word before the caret
-        // instead.
-        Key::Backspace if !key.mods.contains(Modifiers::CTRL) => {
-            app.connector_catalogue_edit_or_close();
-        }
+        // `Esc` is the dismiss key, which drains the query from its end so
+        // repeated presses close the panel however the caret was left
+        // (`connector_catalogue_esc_or_close`).
         Key::Esc => {
             app.connector_catalogue_esc_or_close();
         }
-        Key::Char(c) if !key.mods.contains(Modifiers::CTRL) => {
-            app.connector_catalogue_push_char(c);
-        }
-        // The caret keys the search field edits with: they are swallowed like
-        // every other key here, so a `Left` moves the query's caret instead of
-        // the prompt's.
+        // Everything else is a text-field edit on the search query: a printable
+        // character types where the caret sits (so `c` is a letter here, not a
+        // "clear the navigator" command), `Backspace` removes one and the caret
+        // keys move it. The keys are swallowed like every other key here, so a
+        // `Left` moves the query's caret instead of the prompt's. A `Backspace`
+        // on an empty query edits nothing and leaves the panel open: only `Esc`
+        // closes it.
         other => {
             if let Some(edit) = caret_edit_of(other, key.mods) {
                 app.connector_catalogue_edit_query(edit);

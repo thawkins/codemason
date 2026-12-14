@@ -57,8 +57,9 @@ pub const INSTALLED_CATEGORY: &str = "Installed";
 ///
 /// The panel has a result list and a left column split vertically into the
 /// category navigator (top) and the marketplace navigator (bottom). `Tab`/
-/// `BackTab` cycle through the three panes in this order; `Up`/`Down`, `Enter`,
-/// and the clear key route to whichever pane is focused. Mirrors the plugin-store
+/// `BackTab` cycle through the three panes in this order; `Up`/`Down` and `Enter`
+/// route to whichever pane is focused, and the dialog's Clear button resets both
+/// navigators to `ALL` whatever pane holds focus. Mirrors the plugin-store
 /// panel's `StorePane` so the two panels read the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CataloguePane {

@@ -7,9 +7,13 @@
 //! navigator and the marketplace navigator; Up/Down move the focused pane
 //! (a navigator applies its filter at once); Enter over a navigator applies
 //! it and focuses the results, Enter over the results installs the
-//! highlighted entry; `c` clears the focused navigator; typed characters
-//! edit the search query, Backspace removes one and Esc on an empty query
-//! closes. The keys reach the App through the router like any other key.
+//! highlighted entry; every other key edits the search query as a text field -
+//! typed characters (including `c`, which is a letter here) insert where the
+//! caret sits, Backspace removes one and does nothing on an empty query, and
+//! Esc drains the query, then closes. A navigator's filter goes back to `ALL`
+//! with the **Clear** button right of the search field, which also empties the
+//! query (as the prompt's Clear empties the draft). The keys reach the App
+//! through the router like any other key.
 //!
 //! Each frame reads one [`snapshot::StoreSnapshot`] of the open browser and
 //! [`frame`] draws it: the header (title, the Codex | Claude switcher for
@@ -63,8 +67,12 @@ pub const INSTALLED: &str = "Installed";
 /// the result.
 pub const UNINSTALL: &str = "Uninstall";
 
-/// The button that clears the search query.
-pub const CLEAR_SEARCH: &str = "Clear search";
+/// The label of the button right of the search field, and its accessible name:
+/// it clears the search query and both navigator filters.
+pub const CLEAR: &str = "Clear";
+
+/// The Clear button's tooltip: what it puts back.
+pub const CLEAR_TOOLTIP: &str = "Clear the search and the filters";
 
 /// The button that closes the panel.
 pub const CLOSE: &str = "Close";
@@ -124,8 +132,8 @@ pub enum Click {
     RowUninstall(usize),
     /// The details pane's Uninstall: uninstall the highlighted result.
     Uninstall,
-    /// Clear the search query.
-    ClearSearch,
+    /// Clear the search query and both navigator filters back to `ALL`.
+    Clear,
     /// Close the dialog.
     Close,
     /// Re-fetch the index (the footer's Refresh).
@@ -168,7 +176,13 @@ pub fn show_plugin_store(ctx: &egui::Context, app: &mut App) -> bool {
 /// Do what `click` asks of the plugin store.
 fn apply_plugin(ctx: &egui::Context, app: &mut App, click: Click) {
     match click {
-        Click::ClearSearch => app.plugin_store_clear_search(),
+        // The panel's Clear: the search query and both navigator filters go back
+        // to `ALL`, so one press shows what the panel showed when it opened.
+        Click::Clear => {
+            app.plugin_store_clear_search();
+            app.plugin_store_clear_category();
+            app.plugin_store_clear_marketplace();
+        }
         Click::Close => app.close_plugin_store(),
         Click::Refresh | Click::Retry => app.refresh_open_store(),
         Click::SwitchKind(kind) => app.switch_plugin_store_kind(kind),
@@ -355,7 +369,13 @@ fn selected_connector_id(app: &mut App) -> Option<String> {
 /// Do what `click` asks of the connector catalogue.
 fn apply_connector(ctx: &egui::Context, app: &mut App, click: Click) {
     match click {
-        Click::ClearSearch => app.connector_catalogue_clear_search(),
+        // The panel's Clear: the search query and both navigator filters go back
+        // to `ALL`, so one press shows what the panel showed when it opened.
+        Click::Clear => {
+            app.connector_catalogue_clear_search();
+            app.connector_catalogue_clear_category();
+            app.connector_catalogue_clear_marketplace();
+        }
         Click::Close => app.close_connector_catalogue(),
         Click::Refresh | Click::Retry => app.refresh_open_store(),
         // The catalogue has one kind; it shows no switcher.

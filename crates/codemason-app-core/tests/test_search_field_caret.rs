@@ -98,7 +98,8 @@ async fn test_plugin_store_left_and_right_move_the_query_caret() {
 #[tokio::test]
 async fn test_plugin_store_home_end_and_delete_edit_around_the_caret() {
     let mut app = plugin_store();
-    // No `c`: the panel binds it to "clear the focused navigator's filter".
+    // Typed with the text the caret test edits; `c` is an ordinary character here
+    // (the panel's filters are reset with the dialog's Clear button, not a key).
     type_into(&mut app, "abd").await;
 
     handle_key(&mut app, key(KeyCode::Home)).await;
@@ -204,8 +205,8 @@ async fn test_connector_catalogue_esc_drains_the_query_from_its_end_whatever_the
 #[tokio::test]
 async fn test_plugin_store_a_press_places_the_query_caret() {
     let mut app = plugin_store();
-    // No `c`: the panel binds it to "clear the focused navigator's filter".
-    type_into(&mut app, "abde").await;
+    // `c`, like every other printable character, is typed into the field.
+    type_into(&mut app, "abce").await;
 
     // What the dialog's search field reports for a click on the third character.
     app.plugin_store_set_query_caret(2);
@@ -217,7 +218,7 @@ async fn test_plugin_store_a_press_places_the_query_caret() {
     // Typing lands at the placed caret and re-filters from it.
     app.plugin_store_set_query_caret(1);
     handle_key(&mut app, key(KeyCode::Char('l'))).await;
-    assert_eq!(plugin_query(&app), ("albde".to_string(), 2));
+    assert_eq!(plugin_query(&app), ("albce".to_string(), 2));
     assert_eq!(
         app.plugin_store
             .as_ref()
