@@ -260,12 +260,10 @@ fn test_accumulator_holds_a_whole_deferred_call_until_it_is_flushed() {
         "{\"location\":\"London\"}".to_string(),
     );
     acc.defer("read_file".to_string(), "{\"path\":\"a.rs\"}".to_string());
-    assert_eq!(acc.deferred_count(), 2);
     assert_eq!(acc.open_count(), 0, "deferred calls are not open");
 
     let events = acc.flush_deferred();
     assert_eq!(events.len(), 6, "start, delta and end per call");
-    assert_eq!(acc.deferred_count(), 0);
     assert!(acc.flush_deferred().is_empty(), "a flush drains the buffer");
 
     let starts: Vec<(String, String)> = events

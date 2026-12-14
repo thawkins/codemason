@@ -194,6 +194,18 @@ Progress:
   Kept the fixture builders (`with_var`, `with_index`, `with_disabled`),
   `active_category`/`active_marketplace` (read-backs the tests use), and
   `servers_of`/`has_supported_server` (mirror used siblings).
+- `codemason-llm`: done. Removed `Tier::from_str_insensitive` (tiers are
+  read by serde; nothing parses them this way) and
+  `ToolCallAccumulator::deferred_count` (its doc said Gemini used it to skip
+  an empty flush; Gemini never called it). Kept the nine per-dimension
+  `score_*` entry points (test seams over the `*_lower` scorers that
+  `score_all_dimensions` uses), `AzureResourceProvider::with_path` and
+  `trace::next_path` (test seams). Owner decision open:
+  - `resolve_xai_model_id` and `XAI_MODEL_ALIASES`: nothing applies them,
+    so a short alias such as `grok3` is never expanded to a real xAI model
+    id. (A vendor suffix such as `grok-3@xai` already resolves: the registry's
+    `find_model_in_list` strips it.) Wire the aliases into xAI model
+    resolution or delete them.
 
 ## Execution order and verification
 

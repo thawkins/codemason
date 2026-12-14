@@ -89,18 +89,6 @@ fn test_default_router_config_disabled() {
 }
 
 #[test]
-fn test_tier_from_str_insensitive() {
-    assert_eq!(Tier::from_str_insensitive("simple"), Some(Tier::Simple));
-    assert_eq!(Tier::from_str_insensitive("MEDIUM"), Some(Tier::Medium));
-    assert_eq!(Tier::from_str_insensitive("Complex"), Some(Tier::Complex));
-    assert_eq!(
-        Tier::from_str_insensitive("reasoning"),
-        Some(Tier::Reasoning)
-    );
-    assert_eq!(Tier::from_str_insensitive("unknown"), None);
-}
-
-#[test]
 fn test_tier_display() {
     assert_eq!(Tier::Simple.to_string(), "SIMPLE");
     assert_eq!(Tier::Medium.to_string(), "MEDIUM");
