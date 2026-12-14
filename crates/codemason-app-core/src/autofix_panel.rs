@@ -20,7 +20,7 @@
 //! `codemason-storage` for the binding and wake-up types.
 
 use chrono::{DateTime, Utc};
-use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
+use codemason_agent::autofix::{ForgeStatus, TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
 use codemason_storage::{AutofixBinding, AutofixWakeup, Storage};
 use codemason_types::autofix_text;
@@ -202,6 +202,9 @@ pub struct AutofixRow {
     /// `wakeups` and `attempts` are empty for want of data, not for want of
     /// wake-ups.
     pub history_unreadable: bool,
+    /// What the watcher's last poll read from the forge: merge state, checks
+    /// and open review threads; `None` before the first poll.
+    pub forge_status: Option<ForgeStatus>,
 }
 
 impl AutofixRow {
@@ -294,6 +297,24 @@ impl AutofixRow {
             text.push_str(autofix_text::ARCHIVED_FACT);
         }
         text
+    }
+
+    /// The forge's view of the request as the card's status line shows it:
+    /// merge state, checks and open review threads.
+    ///
+    /// Only an open request has one: the last poll of a merged or closed
+    /// request describes a request that no longer waits on anything.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `["CLEAN, mergeable", "checks 13/13 pass", "0 unresolved threads"]`;
+    /// empty when there is nothing to show.
+    #[must_use]
+    pub fn status_facts(&self) -> Vec<String> {
+        match &self.forge_status {
+            Some(status) if self.state == "open" => status.facts(),
+            _ => Vec::new(),
+        }
     }
 
     /// Where the request lives, as one fact: `host/repo - branch`.
@@ -681,6 +702,10 @@ impl AutofixPanelView {
                     row.state
                 ));
                 lines.push(row.details());
+                let status = row.status_facts();
+                if !status.is_empty() {
+                    lines.push(status.join(" - "));
+                }
                 let attempts = row.attempts_text();
                 if !attempts.is_empty() {
                     lines.push(attempts);
@@ -809,6 +834,11 @@ pub fn autofix_view(
             wakeups: recent,
             more_wakeups,
             history_unreadable: false,
+            forge_status: binding
+                .state
+                .forge_status
+                .as_deref()
+                .and_then(ForgeStatus::parse),
         });
     }
     rows.sort_by(|a, b| {

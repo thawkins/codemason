@@ -62,6 +62,10 @@
   (`codemason_gui::material::editable`). The Create dialog's Tags and site
   fields are chip inputs; the plan review queries and a collection's pinned
   sources are editable lists.
+- Auto-fix panel cards show the pull/merge request's live forge status from
+  the watcher's last poll: merge state and verdict (`CLEAN, mergeable`),
+  checks (`checks 11 pass, 2 running`, or the GitLab pipeline status) and open
+  review threads (`0 unresolved threads`).
 - `/autofix merge on|off` turns Auto-merge on or off. Previously it could be
   switched only from the session menu.
 - The Auto-fix panel's card menu offers **Open session**, and **Resume

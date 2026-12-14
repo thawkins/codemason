@@ -1176,6 +1176,9 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         ("autofix_wakeups", "INTEGER NOT NULL DEFAULT 0"),
         // Merge the request once the watcher finds it ready.
         ("automerge", "INTEGER NOT NULL DEFAULT 0"),
+        // What the last poll read from the forge (merge state, checks, open
+        // threads), as JSON, for the Auto-fix panel's card.
+        ("forge_status", "TEXT"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2963,6 +2966,9 @@ impl Storage {
               autofix_wakeups = CASE WHEN number = excluded.number AND repo = excluded.repo \
                   AND forge = excluded.forge AND host = excluded.host \
                   THEN autofix_wakeups ELSE 0 END, \
+              forge_status = CASE WHEN number = excluded.number AND repo = excluded.repo \
+                  AND forge = excluded.forge AND host = excluded.host \
+                  THEN forge_status ELSE NULL END, \
               forge = excluded.forge, host = excluded.host, repo = excluded.repo, \
               number = excluded.number, title = excluded.title, web_url = excluded.web_url, \
               head_branch = excluded.head_branch, state = excluded.state, \
@@ -3462,7 +3468,7 @@ impl Storage {
         let row = conn
             .query_row(
                 "SELECT autofix, autofix_paused, head_sha, last_polled_at, last_trigger, \
-                 automerge FROM session_requests WHERE session_id = ?1",
+                 automerge, forge_status FROM session_requests WHERE session_id = ?1",
                 params![session_id],
                 |r| {
                     Ok(AutofixState {
@@ -3472,6 +3478,7 @@ impl Storage {
                         last_polled_at: r.get(3)?,
                         last_trigger: r.get(4)?,
                         automerge: r.get::<_, i64>(5)? != 0,
+                        forge_status: r.get(6)?,
                     })
                 },
             )
@@ -3686,7 +3693,7 @@ impl Storage {
              r.head_branch, r.state, r.autofix, r.autofix_paused, r.head_sha, \
              r.last_polled_at, r.last_trigger, s.archived_at IS NOT NULL, \
              COALESCE(s.title, ''), COALESCE(s.project_id, ''), COALESCE(p.name, ''), \
-             r.automerge \
+             r.automerge, r.forge_status \
              FROM session_requests r LEFT JOIN sessions s ON s.id = r.session_id \
              LEFT JOIN projects p ON p.id = s.project_id \
              ORDER BY r.session_id",
@@ -3712,6 +3719,7 @@ impl Storage {
                         last_polled_at: r.get(12)?,
                         last_trigger: r.get(13)?,
                         automerge: r.get::<_, i64>(18)? != 0,
+                        forge_status: r.get(19)?,
                     },
                     archived: r.get(14)?,
                     session_title: r.get(15)?,
@@ -3739,6 +3747,36 @@ impl Storage {
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
         Ok(rows)
+    }
+
+    /// Records what the last Auto-fix poll read from the forge about
+    /// `binding`'s request (`status`, JSON the agent writes and the Auto-fix
+    /// panel reads). Written after [`Self::record_autofix_poll`] kept the poll,
+    /// under the same guard, so a poll that raced a rebind cannot paint the
+    /// new request with the old one's status.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn record_autofix_forge_status(
+        &self,
+        binding: &SessionRequest,
+        status: &str,
+    ) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE session_requests SET forge_status = ?2 WHERE session_id = ?1 \
+             AND repo = ?3 AND number = ?4 AND forge = ?5 AND host = ?6 AND autofix = 1",
+            params![
+                binding.session_id,
+                status,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ],
+        )?;
+        Ok(())
     }
 
     /// Records one Auto-fix poll of `binding`'s request: its state, title
@@ -9294,6 +9332,10 @@ pub struct AutofixState {
     pub last_trigger: Option<String>,
     /// Auto-merge is on: the watcher merges the request once it is ready.
     pub automerge: bool,
+    /// What the last poll read from the forge, as the JSON
+    /// [`Storage::record_autofix_forge_status`] stored; `None` before the
+    /// first poll.
+    pub forge_status: Option<String>,
 }
 
 /// One Auto-merge attempt claimed by the poll that is about to make it

@@ -335,6 +335,7 @@ fn test_status_bar_shows_a_watched_request_with_nothing_pending() {
             wakeups: Vec::new(),
             more_wakeups: false,
             history_unreadable: false,
+            forge_status: None,
         }],
         watcher: Default::default(),
         read_error: None,
