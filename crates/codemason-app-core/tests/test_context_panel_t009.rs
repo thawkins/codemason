@@ -99,9 +99,6 @@ fn test_app_snapshot_matches_component_methods() {
     assert_eq!(snap.tool_metadata_tokens, app.tool_metadata_token_count());
     assert_eq!(snap.history_tokens, app.conversation_history_token_count());
     assert_eq!(snap.history_message_count, app.conversation_message_count());
-    assert_eq!(snap.skills_tokens, app.skills_token_count());
-    assert_eq!(snap.memory_tokens, app.memory_injection_token_count());
-    assert_eq!(snap.agents_md_tokens, app.agents_md_token_count());
     assert_eq!(
         snap.context_window_tokens,
         app.active_context_window_tokens()

@@ -1,6 +1,5 @@
-//! Tests for uninstalling the highlighted entry from the store browsers
-//! (`App::plugin_store_uninstall_selected`,
-//! `App::connector_catalogue_uninstall_selected`).
+//! Tests for uninstalling the highlighted entry from the plugin store browser
+//! (`App::plugin_store_uninstall_selected`).
 //!
 //! The plugin store is pointed at a scratch directory under `target/temp`
 //! through `CODEMASON_CONFIG_CONTENT`, so the removal never touches a real
@@ -11,9 +10,6 @@
 #![allow(unsafe_code)]
 
 use codemason_app_core::app::{App, PluginStoreBrowser};
-use codemason_connectors::{
-    CatalogueBrowser, ConnectorAuthShape, ConnectorDescriptor, ConnectorId,
-};
 use codemason_plugins::{StoreEntry, StoreKind};
 
 #[path = "support/mod.rs"]
@@ -130,60 +126,4 @@ fn test_store_uninstall_plugin_not_installed_yields_no_commands() {
 
     assert_eq!(app.plugin_store_uninstall_commands(), Vec::<String>::new());
     assert_eq!(plugin_notice(&app), "plugin alpha is not installed");
-}
-
-/// A connector `github` with no servers.
-fn github() -> ConnectorDescriptor {
-    ConnectorDescriptor {
-        id: ConnectorId::new("github").expect("valid id"),
-        name: "github".to_string(),
-        description: String::new(),
-        category: "developer".to_string(),
-        tags: Vec::new(),
-        source: String::new(),
-        marketplace: String::new(),
-        provenance: Default::default(),
-        auth: ConnectorAuthShape::None,
-        auth_scope: Vec::new(),
-        credential: None,
-        servers: Vec::new(),
-        unsupported: Vec::new(),
-    }
-}
-
-/// The connector browser's footer notice.
-fn connector_notice(app: &App) -> String {
-    app.connector_store
-        .as_ref()
-        .and_then(|b| b.last_install.clone())
-        .unwrap_or_default()
-}
-
-#[test]
-fn test_store_uninstall_connector_commands_disable_then_remove() {
-    let mut app = support::make_app();
-    let mut browser = CatalogueBrowser::new("", false);
-    browser.set_entries(vec![github()], 0);
-    browser.set_installed(std::iter::once("github".to_string()).collect());
-    app.connector_store = Some(browser);
-
-    assert_eq!(
-        app.connector_catalogue_uninstall_commands(),
-        ["/connectors disable github", "/connectors remove github"]
-    );
-    assert_eq!(connector_notice(&app), "uninstalling github...");
-}
-
-#[test]
-fn test_store_uninstall_connector_not_installed_yields_no_commands() {
-    let mut app = support::make_app();
-    let mut browser = CatalogueBrowser::new("", false);
-    browser.set_entries(vec![github()], 0);
-    app.connector_store = Some(browser);
-
-    assert_eq!(
-        app.connector_catalogue_uninstall_commands(),
-        Vec::<String>::new()
-    );
-    assert_eq!(connector_notice(&app), "connector github is not installed");
 }

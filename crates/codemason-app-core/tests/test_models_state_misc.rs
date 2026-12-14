@@ -661,8 +661,8 @@ fn state_plugin_browser_category_navigator() {
     assert_eq!(browser.category_row_count(), 4);
     assert_eq!(browser.category_row_label(0), "ALL");
     assert_eq!(browser.category_row_label(1), "Installed");
-    assert_eq!(browser.category_row_display(0), "ALL (2)");
-    assert_eq!(browser.category_row_display(1), "Installed (0)");
+    assert_eq!(browser.category_entry_count("ALL"), 2);
+    assert_eq!(browser.category_entry_count("Installed"), 0);
     assert_eq!(browser.active_category(), "ALL");
     assert_eq!(browser.category_cursor_row(), 0);
 
@@ -685,8 +685,7 @@ fn state_plugin_browser_category_navigator() {
     assert_eq!(browser.active_category(), "ALL");
     assert_eq!(browser.filtered.len(), 2);
 
-    // Wheel scroll and viewport clamping.
-    browser.category_scroll_by(5);
+    // Viewport clamping.
     browser.ensure_category_visible(2);
     // A row select beyond the range is rejected.
     assert!(!browser.category_select_row(99));
@@ -732,7 +731,6 @@ fn state_plugin_browser_marketplace_navigator() {
 
     assert_eq!(browser.marketplace_row_count(), 3);
     assert_eq!(browser.marketplace_row_label(0), "ALL");
-    assert!(browser.marketplace_row_display(0).contains("ALL"));
     assert_eq!(browser.active_marketplace(), "ALL");
     assert_eq!(browser.marketplace_cursor_row(), 0);
 
@@ -749,7 +747,6 @@ fn state_plugin_browser_marketplace_navigator() {
     browser.marketplace_clear();
     assert_eq!(browser.active_marketplace(), "ALL");
 
-    browser.marketplace_scroll_by(3);
     browser.ensure_marketplace_visible(2);
     assert!(!browser.marketplace_select_row(99));
     assert_eq!(browser.marketplace_entry_count("ALL"), 2);

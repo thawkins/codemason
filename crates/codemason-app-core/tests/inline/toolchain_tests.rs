@@ -176,10 +176,6 @@ fn lookup_classifies_known_and_unknown_ids() {
     let rt = runtime.expect("rust runtime present");
     assert!(rt.commands.contains(&"cargo"));
     assert!(rt.commands.contains(&"rustc"));
-    assert!(is_application("rust"));
-    assert!(is_application("python"));
-    assert!(!is_application("toml"));
-    assert!(!is_application("hcl"));
     assert!(lookup("notalanguage").is_none());
 }
 

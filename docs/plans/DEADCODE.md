@@ -269,6 +269,24 @@ Progress:
   checks), and the seams `with_retry_backoff`, `directory_scans`,
   `walk_remaining`, `with_oa_client` and `term_matches`. `chapter.rs`
   (`total_queries`, `queries_by_chapter`) is left to Phase 1.
+- `codemason-app-core`: done. Removed the plugin-store navigator helpers
+  `category_row_display`, `category_scroll_by`, `marketplace_row_display`
+  and `marketplace_scroll_by` (the GUI store dialog reads `*_row_label` and
+  `*_entry_count`; the wheel helpers were text-UI only), the
+  `agents_md_token_count`, `memory_injection_token_count` and
+  `skills_token_count` duplicates of `compute_disk_context_partitions`
+  (the FR-009 bound check now reads the snapshot), the connector-catalogue
+  `uninstall_commands` / `uninstall_selected` variants and
+  `next_category` (the GUI calls `connector_catalogue_uninstall` and the
+  category cursor), `usage_display` and its helper
+  `context_window_display` (the GUI status bar reads `quota_percent`
+  itself), and `toolchain::is_application` (tests use `lookup`). Kept the
+  `*_for_test(s)` seams, `LoopSetupState::field_ref` (mirrors `field_mut`),
+  `leader_resume_in_flight`, `open_startup_session` (the session-selection
+  slice of startup that `test_startup_session` drives),
+  `ContextPartitionSnapshot::total_percent`, and the plugin browser's
+  `active_category` / `active_marketplace` (one-line queries a dozen tests
+  read).
 
 ## Execution order and verification
 

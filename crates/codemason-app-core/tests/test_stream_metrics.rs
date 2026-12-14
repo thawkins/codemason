@@ -1,28 +1,9 @@
-//! Regression tests for status-bar context and stream byte metrics.
+//! Regression tests for stream byte metrics.
 
 use codemason_agent::event::Event;
-use codemason_app_core::app::{ConfiguredProvider, ProviderSource};
 
 #[path = "support/mod.rs"]
 mod support;
-
-#[test]
-fn test_usage_display_shows_pct_then_context_window_size() {
-    let mut app = support::make_app();
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "ollama_cloud".to_string(),
-        name: "Ollama Cloud".to_string(),
-        source: ProviderSource::Database,
-    });
-    app.session.selected_model = Some("ollama_cloud/kimi-k2.6".to_string());
-    app.session.selected_model_ctx_window = Some(200_000);
-    app.session.last_input_tokens = 50_000;
-
-    let (label, unknown) = app.usage_display();
-
-    assert!(!unknown);
-    assert_eq!(label, "ctx: 25% 50K/200K");
-}
 
 #[tokio::test]
 async fn test_request_started_accumulates_outbound_bytes_across_turn() {

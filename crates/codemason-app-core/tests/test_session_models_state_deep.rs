@@ -953,49 +953,6 @@ fn accept_file_menu_selection_navigates_into_a_directory() {
     );
 }
 
-#[test]
-fn usage_display_covers_quota_context_and_unknown() {
-    let mut app = support::make_app();
-
-    // No provider and no context window.
-    app.configured_provider = None;
-    assert_eq!(app.usage_display(), ("unknown".to_string(), true));
-
-    // A provider quota percentage wins over the context display.
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "openai".to_string(),
-        name: "OpenAI".to_string(),
-        source: ProviderSource::Database,
-    });
-    app.quota_percent = Some(41.5);
-    assert_eq!(app.usage_display(), ("quota: 41.5%".to_string(), false));
-
-    // Without a quota the context-window usage is shown.
-    app.quota_percent = None;
-    app.session.selected_model = Some("gemini/gemini-2.5-pro-preview-05-06".to_string());
-    app.session.last_input_tokens = 1_000;
-    let (label, is_rate) = app.usage_display();
-    assert!(label.starts_with("ctx: "), "label: {label}");
-    assert!(!is_rate);
-
-    // An ollama-family provider with no context window reports "local".
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "ollama".to_string(),
-        name: "Ollama".to_string(),
-        source: ProviderSource::Database,
-    });
-    app.session.selected_model = None;
-    assert_eq!(app.usage_display(), ("local".to_string(), false));
-
-    // A non-ollama provider with no context window reports unknown + rate.
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "openai".to_string(),
-        name: "OpenAI".to_string(),
-        source: ProviderSource::Database,
-    });
-    assert_eq!(app.usage_display(), ("unknown".to_string(), true));
-}
-
 #[tokio::test]
 async fn plan_approval_restores_the_previous_agent() {
     let (_g, _e, _t, mut app) = isolated_app();

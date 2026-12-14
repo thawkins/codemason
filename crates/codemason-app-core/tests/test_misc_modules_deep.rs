@@ -184,14 +184,6 @@ fn toolchain_lookup_classifies_application_and_data_format() {
 }
 
 #[test]
-fn toolchain_is_application_matches_the_classification() {
-    assert!(toolchain::is_application("rust"));
-    assert!(toolchain::is_application("python"));
-    assert!(!toolchain::is_application("json"));
-    assert!(!toolchain::is_application("no-such-language-xyz"));
-}
-
-#[test]
 fn toolchain_version_flag_uses_overrides_and_the_default() {
     assert_eq!(toolchain::version_flag_for("java"), "-version");
     assert_eq!(toolchain::version_flag_for("go"), "version");

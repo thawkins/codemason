@@ -3359,19 +3359,6 @@ impl PluginStoreBrowser {
             .count()
     }
 
-    /// The string rendered for navigator row `row`: the base
-    /// [`Self::category_row_label`] with the row's entry count appended as ` (N)`
-    /// (spec `pluginstores` FR-053, FR-054).
-    ///
-    /// A still-loading index, or one that declares no category, still renders the
-    /// `ALL (0)` and `Installed (0)` rows so the navigator shows a count in every
-    /// state (FR-016, FR-018).
-    #[must_use]
-    pub fn category_row_display(&self, row: usize) -> String {
-        let label = self.category_row_label(row);
-        format!("{label} ({})", self.category_entry_count(label))
-    }
-
     /// The navigator row currently under the category cursor, clamped to the row
     /// count (spec `catnav` FR-002).
     #[must_use]
@@ -3418,30 +3405,6 @@ impl PluginStoreBrowser {
         self.apply_category_cursor();
         self.ensure_category_visible(self.category_viewport);
         true
-    }
-
-    /// Move the navigator viewport by `delta` rows without touching the category
-    /// cursor or the active category (spec `catnav` FR-012).
-    ///
-    /// The wheel over the navigator calls this. `delta` is positive to reveal
-    /// rows further down and negative to scroll back up. It is deliberately
-    /// independent of [`Self::category_cursor`], so the active category (and the
-    /// result list) stays exactly as it was; the scroll is clamped to
-    /// `0..=rows - 1`, so it never points past the last row.
-    pub fn category_scroll_by(&mut self, delta: i16) {
-        let rows = self.category_row_count();
-        if rows == 0 {
-            self.category_scroll = 0;
-            return;
-        }
-        let max = rows - 1;
-        let next = if delta.is_negative() {
-            self.category_scroll
-                .saturating_sub(delta.unsigned_abs() as usize)
-        } else {
-            self.category_scroll.saturating_add(delta as usize)
-        };
-        self.category_scroll = next.min(max);
     }
 
     /// Clear the category filter to `ALL` and re-derive the results (spec `catnav`
@@ -3560,15 +3523,6 @@ impl PluginStoreBrowser {
             .count()
     }
 
-    /// The string rendered for marketplace navigator row `row`: the base
-    /// [`Self::marketplace_row_label`] with the row's entry count appended as ` (N)`
-    /// (spec `pluginstores` FR-053).
-    #[must_use]
-    pub fn marketplace_row_display(&self, row: usize) -> String {
-        let label = self.marketplace_row_label(row);
-        format!("{label} ({})", self.marketplace_entry_count(label))
-    }
-
     /// The marketplace row currently under the marketplace cursor, clamped to the
     /// row count (FR-052).
     #[must_use]
@@ -3611,24 +3565,6 @@ impl PluginStoreBrowser {
         self.apply_marketplace_cursor();
         self.ensure_marketplace_visible(self.marketplace_viewport);
         true
-    }
-
-    /// Move the marketplace viewport by `delta` rows without touching the
-    /// marketplace cursor or the active marketplace (FR-052).
-    pub fn marketplace_scroll_by(&mut self, delta: i16) {
-        let rows = self.marketplace_row_count();
-        if rows == 0 {
-            self.marketplace_scroll = 0;
-            return;
-        }
-        let max = rows - 1;
-        let next = if delta.is_negative() {
-            self.marketplace_scroll
-                .saturating_sub(delta.unsigned_abs() as usize)
-        } else {
-            self.marketplace_scroll.saturating_add(delta as usize)
-        };
-        self.marketplace_scroll = next.min(max);
     }
 
     /// Clear the marketplace filter to `ALL` and re-derive the results (FR-052).

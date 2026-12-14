@@ -262,6 +262,12 @@
   manifest-resume `TierRouter::from_manifest` and `skip_remaining`, and
   small deck, contradiction and run-request accessors. Research runs,
   resume and decks are unchanged.
+- Removed unused `codemason-app-core` helpers: text-UI plugin-store
+  navigator row and wheel helpers, three context-panel token counters that
+  duplicated the snapshot computation, two connector uninstall variants and
+  category cycling, the text-UI `usage_display` status label, and
+  `toolchain::is_application`. The GUI store dialogs, Context panel and
+  status bar are unchanged.
 
 ### Fixed
 

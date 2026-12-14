@@ -688,59 +688,6 @@ impl App {
         bytes_to_tokens(prompt.len())
     }
 
-    /// Compute the token size of the project-guideline (`AGENTS.md`) block
-    /// the system prompt carries.
-    ///
-    /// FR-009: this is a sub-partition of the assembled system prompt (see
-    /// [`App::system_prompt_token_count`]), surfaced separately so the panel
-    /// can show where the prompt's weight comes from. Uses the same
-    /// discovery-and-load precedence as the prompt builder.
-    pub fn agents_md_token_count(&self) -> u64 {
-        let working_dir = self.cwd_path.clone();
-        let (content, _) =
-            codemason_agent::agent::collect_agents_md_content_with_discovery(&working_dir);
-        bytes_to_tokens(content.len())
-    }
-
-    /// Compute the token size of the memory injections the system prompt
-    /// carries (structured memories, MEMORY.md blocks, project analysis).
-    ///
-    /// FR-009: sub-partition of the assembled system prompt; the same
-    /// section builder the agent loop passes through `spawn_blocking` is
-    /// measured here synchronously.
-    pub fn memory_injection_token_count(&self) -> u64 {
-        let working_dir = self.cwd_path.clone();
-        let config = self.current_config();
-        bytes_to_tokens(
-            codemason_agent::agent::build_memory_prompt_section(
-                &working_dir,
-                Some(&self.storage),
-                Some(&config.memory),
-            )
-            .len(),
-        )
-    }
-
-    /// Compute the token size of the skills context injected into the system
-    /// prompt.
-    ///
-    /// FR-009: sub-partition of the assembled system prompt, measured via the
-    /// shared [`codemason_agent::agent::skills_prompt_section`] formatter so it
-    /// can never drift from what the model actually receives. Zero when no
-    /// agent-invocable skills resolve for the active agent.
-    pub fn skills_token_count(&self) -> u64 {
-        let working_dir = self.cwd_path.clone();
-        let config = self.current_config();
-        let Some(registry) = self
-            .session_processor
-            .skill_registry(&working_dir, &config.skill_dirs)
-        else {
-            return 0;
-        };
-        let agent = self.session.agent_info.clone();
-        bytes_to_tokens(codemason_agent::agent::skills_prompt_section(&registry, &agent).len())
-    }
-
     /// Return the context-window capacity (tokens) of the model that will
     /// serve the next request.
     ///
@@ -3277,35 +3224,6 @@ impl App {
         }
     }
 
-    /// The slash commands that uninstall the highlighted connector-catalogue
-    /// result: `/connectors disable <id>` (a connector must be disabled before
-    /// it can be removed; disabling a disabled connector is a no-op) then
-    /// `/connectors remove <id>`.
-    ///
-    /// The caller runs them in order as typed slash commands; the `remove`
-    /// then re-derives the installed set ([`Self::connector_catalogue_removed`]).
-    /// A result that is not installed records a notice and yields no commands.
-    #[must_use]
-    pub fn connector_catalogue_uninstall_commands(&mut self) -> Vec<String> {
-        let Some(browser) = self.connector_store.as_mut() else {
-            return Vec::new();
-        };
-        let Some(entry) = browser.selected() else {
-            browser.last_install = Some("no result highlighted".to_string());
-            return Vec::new();
-        };
-        let id = entry.id.as_str().to_string();
-        if !browser.is_installed(&id) {
-            browser.last_install = Some(format!("connector {id} is not installed"));
-            return Vec::new();
-        }
-        browser.last_install = Some(format!("uninstalling {id}..."));
-        vec![
-            format!("/connectors disable {id}"),
-            format!("/connectors remove {id}"),
-        ]
-    }
-
     /// Uninstall connector `id` now, without going through the slash-command
     /// parser.
     ///
@@ -3332,20 +3250,6 @@ impl App {
                 browser.last_install = Some(format!("could not remove {id}"));
             }
         }
-    }
-
-    /// Uninstall the highlighted connector-catalogue result, if it is
-    /// installed.
-    pub async fn connector_catalogue_uninstall_selected(&mut self) {
-        let Some(id) = self
-            .connector_store
-            .as_mut()
-            .and_then(|browser| browser.selected())
-            .map(|entry| entry.id.as_str().to_string())
-        else {
-            return;
-        };
-        self.connector_catalogue_uninstall(&id).await;
     }
 
     /// After `/connectors remove <id>` ran: re-derive the open catalogue's
@@ -3795,44 +3699,6 @@ impl App {
         if let Some(browser) = self.connector_store.as_mut() {
             browser.category_clear();
         }
-    }
-
-    /// Advance the connector-catalogue panel to the next category filter.
-    ///
-    /// The cycle runs over the categories the fetched catalogue actually
-    /// declares (FR-039) and then back to the `ALL` sentinel (FR-040): the
-    /// browser's own [`CategoryFilterState`] enumerates them, so the panel and
-    /// the `/connectors list` report can never disagree about which categories
-    /// exist. A catalogue with a single category still cycles back to `ALL`, so
-    /// the filter can always be cleared. Every step re-derives the visible rows
-    /// and repaints on the next frame; nothing is enabled, connected, or
-    /// installed.
-    ///
-    /// This is the textual-report cycling helper kept for callers that want the
-    /// category stepping without the navigator's row semantics; the panel
-    /// itself applies a category through the category cursor
-    /// ([`Self::connector_catalogue_category_move_up`] and friends).
-    pub fn connector_catalogue_next_category(&mut self) {
-        let Some(browser) = self.connector_store.as_mut() else {
-            return;
-        };
-        let mut order: Vec<CategoryFilter> = Vec::new();
-        order.push(CategoryFilter::all());
-        order.extend(
-            browser
-                .categories()
-                .categories()
-                .iter()
-                .map(|name| CategoryFilter::of(name)),
-        );
-        let current = browser.categories().filter().label().to_ascii_lowercase();
-        let next = order
-            .iter()
-            .position(|filter| filter.label().to_ascii_lowercase() == current)
-            .map_or(0, |index| (index + 1) % order.len());
-        browser.categories_mut().select(order[next].clone());
-        browser.sync_category_cursor_from_filter();
-        browser.reapply_filter();
     }
 
     /// Close the connector-catalogue browse panel.
@@ -5982,77 +5848,6 @@ impl App {
             return 0.0;
         }
         tokens as f64 / (elapsed_ms as f64 / 1000.0)
-    }
-
-    /// Build the usage display string (provider quota % or token-rate info)
-    /// and a flag indicating whether the value is a rate limit.
-    pub fn usage_display(&self) -> (String, bool) {
-        let provider_id = self
-            .configured_provider
-            .as_ref()
-            .map(|p| p.id.as_str())
-            .unwrap_or("");
-
-        // Provider rate-limit quota % takes priority when available.
-        if let Some(quota) = self.quota_percent {
-            let label = if provider_id == "copilot" {
-                let plan = codemason_agent::provider::copilot::cached_copilot_plan()
-                    .unwrap_or_else(|| "Copilot".to_string());
-                format!("{} quota: {:.1}%", plan, quota)
-            } else {
-                format!("quota: {:.1}%", quota)
-            };
-            return (label, false);
-        }
-
-        let ctx_detail = self.context_window_display();
-        let ctx_label = |prefix: &str| -> String {
-            match ctx_detail.as_deref() {
-                Some(detail) if prefix.is_empty() => format!("ctx: {detail}"),
-                Some(detail) => format!("{prefix} ctx: {detail}"),
-                None => prefix.to_string(),
-            }
-        };
-
-        if provider_id == "copilot" {
-            let plan = codemason_agent::provider::copilot::cached_copilot_plan()
-                .unwrap_or_else(|| "Copilot".to_string());
-            (ctx_label(&plan), false)
-        } else if crate::text_utils::is_ollama_family(provider_id) {
-            let label = ctx_label("");
-            if label.is_empty() {
-                (
-                    if provider_id == "ollama" {
-                        "local"
-                    } else {
-                        "ollama"
-                    }
-                    .to_string(),
-                    false,
-                )
-            } else {
-                (label, false)
-            }
-        } else {
-            let label = ctx_label("");
-            if label.is_empty() {
-                ("unknown".to_string(), true)
-            } else {
-                (label, false)
-            }
-        }
-    }
-
-    /// Build the `"pct usedK/contextK"` context-window usage display, or
-    /// `None` when no model context window is configured.
-    pub(crate) fn context_window_display(&self) -> Option<String> {
-        let ctx_window = self.selected_model_context_window()?;
-        let pct = (self.session.last_input_tokens as f32 / ctx_window as f32 * 100.0).min(100.0);
-        Some(format!(
-            "{pct:.0}% {}K/{}K",
-            self.session.last_input_tokens / 1000,
-            ctx_window / 1000
-        ))
     }
 
     /// Refresh the file-mention autocomplete menu based on the active mention
