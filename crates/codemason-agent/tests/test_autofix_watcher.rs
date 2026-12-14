@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use codemason_agent::autofix::{AutofixWatcher, SourceResolver};
+use codemason_agent::autofix::{AutofixWatcher, CheckTally, ForgeStatus, SourceResolver};
 use codemason_agent::event::{Event, EventBus};
 use codemason_agent::project::requests::RequestSource;
 use codemason_config::VcsAutofixConfig;
@@ -4020,5 +4020,111 @@ async fn test_autofix_watcher_github_sends_an_inline_comment_with_no_thread_id_t
         review.contains("github_comment_issue"),
         "a review body and a conversation comment are still answered on the \
          conversation: {review}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_poll_records_the_forge_status() {
+    // The Auto-fix panel's card shows the forge's merge state, the checks and
+    // the open review threads from the watcher's last poll.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll {
+        checks: &[
+            (11, "completed", "success"),
+            (12, "completed", "skipped"),
+            (13, "in_progress", ""),
+        ],
+        statuses: &[("lint", "pending")],
+        threads: &[("PRRC_1", "alice", false), ("PRRC_2", "alice", true)],
+        mergeable_state: "blocked",
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    let status = ForgeStatus::parse(&json).expect("parses");
+    assert_eq!(status.merge_state.as_deref(), Some("BLOCKED"));
+    assert_eq!(status.mergeable, Some(false));
+    assert_eq!(
+        status.checks,
+        Some(CheckTally {
+            passed: 2,
+            running: 2,
+            failed: 0
+        })
+    );
+    assert_eq!(status.unresolved_threads, Some(1));
+    assert_eq!(
+        status.facts(),
+        [
+            "BLOCKED, not mergeable",
+            "checks 2 pass, 2 running",
+            "1 unresolved thread"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_poll_records_the_forge_status() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "mergeable",
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([
+            { "notes": [
+                { "id": 1, "resolvable": true, "resolved": false, "system": false,
+                  "author": { "username": "carol" }, "body": "Add a test." },
+                { "id": 2, "resolvable": true, "resolved": false, "system": false,
+                  "author": { "username": "bot" }, "body": "Will do." }
+            ]},
+            { "notes": [
+                { "id": 3, "resolvable": true, "resolved": true, "system": false,
+                  "author": { "username": "carol" }, "body": "Done." }
+            ]}
+        ]),
+    )
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    assert_eq!(
+        ForgeStatus::parse(&json).expect("parses").facts(),
+        [
+            "MERGEABLE, mergeable",
+            "pipeline success",
+            "1 unresolved thread"
+        ],
+        "one open discussion with a reply is one thread"
     );
 }

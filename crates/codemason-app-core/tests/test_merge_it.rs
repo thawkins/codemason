@@ -55,6 +55,7 @@ fn snapshot(state: RequestState, ready: bool, kinds: &[TriggerKind]) -> Snapshot
         ready,
         same_repo: true,
         not_ready_reason: None,
+        status: Default::default(),
     }
 }
 

@@ -373,6 +373,134 @@ pub struct Snapshot {
     /// simply never be announced with no visible reason. Reported once per
     /// binding in the watcher's problems, not once per poll.
     pub not_ready_reason: Option<String>,
+    /// What the forge reported about the request this poll, for the Auto-fix
+    /// panel's card; [`ForgeStatus::default`] when the request is not open.
+    pub status: ForgeStatus,
+}
+
+/// What one poll read about an open request, as the Auto-fix panel's card shows
+/// it: the forge's merge verdict, the head commit's checks and the review
+/// threads left open.
+///
+/// The watcher already reads all of this to decide readiness; it is stored
+/// with the poll ([`Storage::record_autofix_poll`]) as JSON so the panel can
+/// show it without asking the forge again. Every part is optional: a part the
+/// poll could not read is `None` and shown as unknown, never as zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ForgeStatus {
+    /// The forge's merge state word, upper-cased: GitHub's `mergeable_state`
+    /// (`CLEAN`, `BLOCKED`, `BEHIND`, `DIRTY`, `UNSTABLE`, ...) or GitLab's
+    /// `detailed_merge_status` (`MERGEABLE`, `CI_STILL_RUNNING`, ...).
+    pub merge_state: Option<String>,
+    /// Whether the forge says the request can be merged: `None` while it is
+    /// still computing it.
+    pub mergeable: Option<bool>,
+    /// The head commit's checks, counted by outcome (GitHub).
+    pub checks: Option<CheckTally>,
+    /// The head pipeline's status word (GitLab), e.g. `success`, `running`.
+    pub pipeline: Option<String>,
+    /// Review threads left open by someone other than the token's user; `None`
+    /// when the poll could not read them in full.
+    pub unresolved_threads: Option<usize>,
+}
+
+/// The head commit's checks, counted by outcome.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CheckTally {
+    /// Finished without failing (success, neutral, skipped).
+    pub passed: usize,
+    /// Queued or still running.
+    pub running: usize,
+    /// Failed, timed out, cancelled or errored.
+    pub failed: usize,
+}
+
+impl CheckTally {
+    /// The tally as the card prints it.
+    ///
+    /// # Returns
+    ///
+    /// `13/13 pass` when every check passed, `11 pass, 2 running` (with
+    /// `, 1 failed`) otherwise, and `no checks` when there are none.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let total = self.passed + self.running + self.failed;
+        if total == 0 {
+            return "no checks".to_string();
+        }
+        if self.passed == total {
+            return format!("{total}/{total} pass");
+        }
+        let mut parts = vec![format!("{} pass", self.passed)];
+        if self.running > 0 {
+            parts.push(format!("{} running", self.running));
+        }
+        if self.failed > 0 {
+            parts.push(format!("{} failed", self.failed));
+        }
+        parts.join(", ")
+    }
+}
+
+impl ForgeStatus {
+    /// Read a status stored by [`Storage::record_autofix_poll`].
+    ///
+    /// # Arguments
+    ///
+    /// * `json` - the stored text.
+    ///
+    /// # Returns
+    ///
+    /// The status, or `None` when the text is not one.
+    #[must_use]
+    pub fn parse(json: &str) -> Option<Self> {
+        serde_json::from_str(json).ok()
+    }
+
+    /// The merge verdict as the card prints it.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `CLEAN, mergeable`, `BLOCKED, mergeable`, `DIRTY, not mergeable`;
+    /// `None` when the poll read neither part.
+    #[must_use]
+    pub fn merge_text(&self) -> Option<String> {
+        let verdict = self
+            .mergeable
+            .map(|ok| if ok { "mergeable" } else { "not mergeable" });
+        match (self.merge_state.as_deref(), verdict) {
+            (Some(state), Some(verdict)) => Some(format!("{state}, {verdict}")),
+            (Some(state), None) => Some(state.to_string()),
+            (None, Some(verdict)) => Some(verdict.to_string()),
+            (None, None) => None,
+        }
+    }
+
+    /// The card's status facts, in reading order: the merge verdict, the
+    /// checks and the open review threads.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `["CLEAN, mergeable", "checks 13/13 pass", "0 unresolved threads"]`;
+    /// empty when the poll read nothing.
+    #[must_use]
+    pub fn facts(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if let Some(merge) = self.merge_text() {
+            parts.push(merge);
+        }
+        if let Some(checks) = &self.checks {
+            parts.push(format!("checks {}", checks.text()));
+        }
+        if let Some(pipeline) = &self.pipeline {
+            parts.push(format!("pipeline {pipeline}"));
+        }
+        if let Some(threads) = self.unresolved_threads {
+            let noun = if threads == 1 { "thread" } else { "threads" };
+            parts.push(format!("{threads} unresolved {noun}"));
+        }
+        parts
+    }
 }
 
 /// Reads request `number` of the repository at `remote`: state, head
@@ -1081,6 +1209,8 @@ struct GithubCi {
     reported: bool,
     /// Whether all three lists were read to their end.
     complete: bool,
+    /// The check runs and commit statuses, counted by outcome.
+    tally: CheckTally,
 }
 
 /// Whether `pull` has gone unchanged for longer than [`NO_CI_GRACE`]. A push
@@ -1130,6 +1260,16 @@ async fn github_snapshot(
     // repository with no CI is reported late rather than never.
     let ci_reported = ci.reported || github_pull_quiet(&pull, chrono::Utc::now());
     let ci_complete = ci.complete;
+    let mut status = ForgeStatus {
+        merge_state: pull["mergeable_state"]
+            .as_str()
+            .map(str::to_ascii_uppercase),
+        mergeable: pull["mergeable"].as_bool(),
+        // A list cut off at the page cap would undercount, so it is not shown.
+        checks: ci_complete.then_some(ci.tally),
+        pipeline: None,
+        unresolved_threads: None,
+    };
     push_kind(&mut items, TriggerKind::Ci, ci.failed);
 
     // The forge's own verdict. A request it reports as behind, blocked or
@@ -1159,7 +1299,9 @@ async fn github_snapshot(
 
     // Review comments by anyone but the token's own user.
     let Some(me) = token_user(user, client.current_user(), "login").await? else {
-        return Ok(snapshot(info, head_sha, items, false));
+        let mut snap = snapshot(info, head_sha, items, false);
+        snap.status = status;
+        return Ok(snap);
     };
     // Everything a reviewer has left open, which the forge itself will not
     // merge past: an inline comment that is not in a resolved thread, a review
@@ -1177,6 +1319,7 @@ async fn github_snapshot(
     // threads do. A comment inside a resolved thread is answered and must
     // not wake the session, so read what has been resolved first.
     let threads = github_review_threads(client, repo, number, &me).await?;
+    status.unresolved_threads = threads.known.then_some(threads.unresolved);
     let (mut comments, review_outstanding) = github_inline_items(&inline, &threads, &me);
     // An open review thread also blocks the merge on its own, whatever the
     // page of inline comments the poll read: GitHub counts the thread, not the
@@ -1227,6 +1370,7 @@ async fn github_snapshot(
         && changes_requested == 0
         && reviews_read;
     let mut snap = snapshot(info, head_sha, items, ready);
+    snap.status = status;
     snap.same_repo = github_same_repo(&pull, &remote.path);
     // A request that is otherwise landable but can never be reported ready
     // says why, rather than sitting silent for ever: an unreadable
@@ -1279,6 +1423,7 @@ async fn github_ci(
     // CI: failed check runs and failed commit statuses for the head commit.
     let mut failed = Vec::new();
     let mut in_flight = 0usize;
+    let mut tally = CheckTally::default();
     let (runs, runs_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
@@ -1290,7 +1435,15 @@ async fn github_ci(
         if run["status"] != "completed" {
             // Queued or running: the verdict is not in yet.
             in_flight += 1;
+            tally.running += 1;
             continue;
+        }
+        // The tally is what the card shows, so it counts every way a check
+        // can end red; only a failure or a timeout is something to wake for.
+        if matches!(conclusion, "success" | "neutral" | "skipped") {
+            tally.passed += 1;
+        } else {
+            tally.failed += 1;
         }
         if !matches!(conclusion, "failure" | "timed_out") {
             continue;
@@ -1359,7 +1512,13 @@ async fn github_ci(
         let state = entry["state"].as_str().unwrap_or_default();
         if state == "pending" {
             in_flight += 1;
+            tally.running += 1;
             continue;
+        }
+        if state == "success" {
+            tally.passed += 1;
+        } else {
+            tally.failed += 1;
         }
         let (Some(id), Some("failure" | "error")) = (entry["id"].as_u64(), Some(state)) else {
             continue;
@@ -1378,6 +1537,7 @@ async fn github_ci(
         in_flight,
         reported,
         complete: runs_complete && suites_complete && statuses_complete,
+        tally,
     })
 }
 
@@ -1569,6 +1729,18 @@ async fn gitlab_snapshot(
     // GitLab reports it for an MR whose pipeline is optional, so a red pipeline
     // can sit behind a mergeable status.
     let ci_succeeded = pipeline_for_head && pipeline_status == "success";
+    let mut status = ForgeStatus {
+        merge_state: mr["detailed_merge_status"]
+            .as_str()
+            .or_else(|| mr["merge_status"].as_str())
+            .map(str::to_ascii_uppercase),
+        mergeable: None,
+        checks: None,
+        // A pipeline for an older commit says nothing about this one.
+        pipeline: (pipeline_for_head && !pipeline_status.is_empty())
+            .then(|| pipeline_status.to_string()),
+        unresolved_threads: None,
+    };
 
     // GitLab's own verdict, from the detailed merge status when the
     // installation reports one and from the older `merge_status` otherwise.
@@ -1583,6 +1755,7 @@ async fn gitlab_snapshot(
     // a merge request whose older response says `cannot_be_merged` is woken
     // for, not only drawn red.
     let conflicted = gitlab_conflicts(&mr);
+    status.mergeable = Some(forge_mergeable && !conflicted);
     if conflicted {
         push_kind(
             &mut items,
@@ -1603,7 +1776,9 @@ async fn gitlab_snapshot(
     // plain MR comment) has no resolved state and always counts, which is
     // where "please also handle X" lands.
     let Some(me) = token_user(user, client.get("/user"), "username").await? else {
-        return Ok(snapshot(info, head_sha, items, false));
+        let mut snap = snapshot(info, head_sha, items, false);
+        snap.status = status;
+        return Ok(snap);
     };
     let (discussions, discussions_complete) = gitlab_list(
         client,
@@ -1615,7 +1790,18 @@ async fn gitlab_snapshot(
     // "discussions not resolved". A note that is not resolvable has no such
     // state, so it never holds readiness back.
     let mut unresolved_resolvable = 0usize;
+    // Threads, not notes, are what the card counts: one open discussion with
+    // three replies is one thing for the reader to resolve.
+    let mut unresolved_threads = 0usize;
     for discussion in &discussions {
+        let notes = discussion["notes"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        if notes.iter().any(|note| {
+            note["resolvable"] == Value::Bool(true) && note["resolved"] != Value::Bool(true)
+        }) {
+            unresolved_threads += 1;
+        }
         for note in discussion["notes"]
             .as_array()
             .map_or(&[][..], Vec::as_slice)
@@ -1662,7 +1848,9 @@ async fn gitlab_snapshot(
         && ci_succeeded
         && unresolved_resolvable == 0
         && discussions_complete;
+    status.unresolved_threads = discussions_complete.then_some(unresolved_threads);
     let mut snap = snapshot(info, head_sha, items, ready);
+    snap.status = status;
     snap.same_repo = mr["source_project_id"].as_u64().is_some()
         && mr["source_project_id"] == mr["target_project_id"];
     // A merge request that is otherwise landable but whose commit has no
@@ -1701,6 +1889,7 @@ fn snapshot(
         ready,
         same_repo: false,
         not_ready_reason: None,
+        status: ForgeStatus::default(),
     }
 }
 
@@ -2485,7 +2674,18 @@ impl AutofixWatcher {
             &snap.title,
             &snap.head_sha,
         ) {
-            Ok(true) => {}
+            Ok(true) => {
+                // The card's status is shown, not decided on, so a failed
+                // write costs one stale card line until the next poll.
+                match serde_json::to_string(&snap.status) {
+                    Ok(json) => {
+                        if let Err(e) = self.storage.record_autofix_forge_status(binding, &json) {
+                            tracing::warn!(error = %e, "autofix: could not record forge status");
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "autofix: forge status unserialisable"),
+                }
+            }
             Ok(false) => {
                 // Rebound or turned off while this poll ran.
                 tracing::debug!(session_id, "autofix: binding changed; poll dropped");

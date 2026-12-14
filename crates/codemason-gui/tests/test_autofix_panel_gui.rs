@@ -379,6 +379,14 @@ fn test_autofix_panel_card_layout_keeps_the_mode_off_a_long_title() {
     app.storage
         .set_autofix_paused("s-paused-long", true)
         .expect("pause the request");
+    // A polled request also has the forge-status line, so this is the card
+    // with every line it can have.
+    app.storage
+        .record_autofix_forge_status(
+            &request_titled("s-paused-long", "acme/app", 7, title),
+            r#"{"merge_state":"CLEAN","mergeable":true,"unresolved_threads":0}"#,
+        )
+        .expect("record the forge status");
     app.sidebar.visible = true;
     app.set_autofix_panel_shown(true);
     let mut rig = rig_of(runtime, app);
@@ -467,6 +475,14 @@ fn test_autofix_panel_card_grows_with_the_text_size() {
     app.storage
         .set_autofix_paused("s-paused-large", true)
         .expect("pause the request");
+    // A polled request also has the forge-status line, so this is the card
+    // with every line it can have.
+    app.storage
+        .record_autofix_forge_status(
+            &request_titled("s-paused-large", "acme/app", 7, "Fix the thing"),
+            r#"{"merge_state":"CLEAN","mergeable":true,"unresolved_threads":0}"#,
+        )
+        .expect("record the forge status");
     app.sidebar.visible = true;
     app.set_autofix_panel_shown(true);
     let mut rig = rig_of(runtime, app);

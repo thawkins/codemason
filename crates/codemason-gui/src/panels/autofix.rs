@@ -407,6 +407,7 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
 fn facts(request: &AutofixRow) -> Vec<String> {
     let mut parts = request.lead_facts();
     parts.push(request.location());
+    parts.extend(request.status_facts());
     parts.extend(request.trail_facts());
     parts
 }
@@ -499,6 +500,9 @@ impl CardGeometry {
             height += self.gap + self.title;
         }
         height += self.gap + self.support;
+        if !request.status_facts().is_empty() {
+            height += self.gap + self.support;
+        }
         if has_others_line(request) {
             height += self.gap + self.support;
         }
@@ -525,8 +529,9 @@ impl CardGeometry {
 
     /// The height of the tallest card: the one with every line it can have.
     ///
-    /// A card omits the title or facts line it has nothing for; this is the
-    /// height of one that has both, and the pane's scroll unit is half of it.
+    /// A card omits the title, forge-status or facts line it has nothing for;
+    /// this is the height of one that has all three, and the pane's scroll
+    /// unit is half of it.
     ///
     /// # Returns
     ///
@@ -534,7 +539,7 @@ impl CardGeometry {
     fn max_height(&self) -> f32 {
         2.0f32.mul_add(
             self.inset,
-            self.status + self.title + self.gap.mul_add(3.0, 2.0 * self.support),
+            self.status + self.title + self.gap.mul_add(4.0, 3.0 * self.support),
         )
     }
 }
@@ -542,8 +547,8 @@ impl CardGeometry {
 /// The height of the tallest card the pane can draw, in points: the surface
 /// [`card`] reserves for a request that has every line, measured from `ctx`.
 ///
-/// A card omits the title or facts line it has nothing for; this is the height
-/// of one that has both, so a caller can reserve the room for the tallest card
+/// A card omits the title, forge-status or facts line it has nothing for; this
+/// is the height of one that has all three, so a caller can reserve the room for the tallest card
 /// without drawing one.
 ///
 /// # Arguments
@@ -768,6 +773,8 @@ fn card(
     );
     let title = request.title.trim();
     let location = request.location();
+    // The forge's view of the request: merge state, checks, open threads.
+    let status = request.status_facts().join("  -  ");
     // What the card says beside where the request lives: the flags that lead
     // the description, then what has happened to it. The line is drawn from
     // [`has_others_line`], the same predicate [`CardGeometry::height`] laid the
@@ -857,6 +864,18 @@ fn card(
         y + geometry.gap + geometry.support / 2.0,
     );
     y += geometry.gap + geometry.support;
+    if !status.is_empty() {
+        cut |= paint_line(
+            ui,
+            &status,
+            small.clone(),
+            variant,
+            left,
+            right,
+            y + geometry.gap + geometry.support / 2.0,
+        );
+        y += geometry.gap + geometry.support;
+    }
     if let Some(others) = &others {
         cut |= paint_line(
             ui,

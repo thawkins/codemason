@@ -3120,6 +3120,13 @@ request with Auto-merge on leads its second line with `auto-merge on`, and
 binding's ready verdict, so while Auto-fix is paused the card says
 `auto-merge held` instead, and the session menu row reads
 `Auto-merge: on (held until Auto-fix runs)` while Auto-fix is off or paused.
+An open request's card also carries a status line from the watcher's last
+poll: the forge's merge state and verdict (`CLEAN, mergeable`,
+`BLOCKED, mergeable`; GitLab's `detailed_merge_status`), the head commit's
+checks (`checks 13/13 pass`, `checks 11 pass, 2 running`; GitLab shows the head
+pipeline, `pipeline success`) and the review threads others left open
+(`0 unresolved threads`). The poll stores it in `session_requests.forge_status`;
+a part the poll could not read is left out rather than shown as zero.
 The panel's tab counts watched and paused requests (`Auto-fix (2)`). Its empty
 state offers `/autofix bind` for a session with no bound request and
 `/autofix on` for a bound session whose Auto-fix is off. A request whose

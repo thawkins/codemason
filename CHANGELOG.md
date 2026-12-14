@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- Auto-fix panel cards show the pull/merge request's live forge status from
+  the watcher's last poll: merge state and verdict (`CLEAN, mergeable`),
+  checks (`checks 11 pass, 2 running`, or the GitLab pipeline status) and open
+  review threads (`0 unresolved threads`).
+
 ## [1.0.191] - 2026-12-14
 
 ### Changed
