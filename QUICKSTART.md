@@ -2609,6 +2609,40 @@ Disabled events are skipped with a `"skipped"` outcome. Past-start
 timestamps for `from <ts> every <d>` are advanced by whole duration
 intervals until `next_due` is in the future.
 
+## Trigger Rules
+
+A trigger rule runs a prompt as a background agent when a checkable
+condition becomes true. Rules are off until you opt in, in `codemason.json`:
+
+```jsonc
+{
+  "piegap": { "triggers": true },
+  "trigger": { "poll_interval_secs": 30, "max_rules": 32 } // optional
+}
+```
+
+Then add a rule (or ask the agent, which uses the `trigger_add` tool and
+asks your permission first):
+
+```
+/triggers add when target/build.done exists, run the tests and summarise failures
+/triggers add --repeat --promote when CHANGELOG.md changes, review the new entry
+```
+
+Conditions, checked every poll interval with no model call:
+
+| Condition | True when |
+|---|---|
+| `<path> exists` | the file or directory exists (`~` and `$HOME` expand; relative paths start at the session's directory) |
+| `<path> changes` | its modification time or size differs from the last check |
+| `command <cmd> succeeds` | the command exits 0 within 10 s; it must already be allowed by your bash permission rules |
+
+A rule fires once and is then disabled, unless added with `--repeat`, which
+fires again on every false-to-true change. The session that owns the rule
+gets a notice when it fires; `--promote` also shows the run's final reply.
+Notices never start a turn. Manage rules with `/triggers list`, `enable`,
+`disable`, `remove` and `status`.
+
 ### Benchmark Workflow
 
 The benchmark runner uses the **currently selected model/provider** in the GUI and writes one

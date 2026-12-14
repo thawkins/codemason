@@ -39,6 +39,12 @@ preserve the numbering of the remaining tasks.
 | T-021 | Feature-gate configuration blocks in`codemason.json` for all gap features                 | FR-016, FR-018                 | M      | High     | completed | pending      |
 | T-022 | Integration tests — verify standalone compilation with each feature disabled            | FR-001, FR-016, FR-017, FR-019 | M      | High     | completed | pending      |
 
+T-002 note (2026-12-14): the shipped engine polled natural-language
+conditions through a model call and was never constructed. It was replaced
+by stored rules with checkable conditions (`<path> exists`, `<path>
+changes`, `command <cmd> succeeds`), polled by the app's trigger poller and
+fired as detached background runs; see SPEC.md section 16B.
+
 ## Requirement Coverage
 
 | Requirement | Covered by tasks           |

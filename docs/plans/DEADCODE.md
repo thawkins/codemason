@@ -308,18 +308,20 @@ Progress:
   loop_active`, `stall_pattern_set`, `SkillRegistry::list_agent_invocable`
   (mirrors `list_user_invocable`) and `TeamManager::approve_plan`.
   Owner decisions open (each is built and tested but never reached from
-  production; wire it or delete it):
-  - Unwired subsystems: `trigger::dynamic::DynamicTriggerEngine` (never
-    constructed; session archive export and import pass `None`),
-    `trigger::mcp_notification::McpNotificationAdapter`,
+  production; wire it or delete it).
+  Resolved: dynamic trigger rules (owner decision 2026-12-14, wired up):
+  the LLM-condition `DynamicTriggerEngine` was deleted and replaced by
+  stored rules with checkable conditions, a background poller (which also
+  calls `TriggerRuntime::purge_expired` every tick) and storage-backed
+  `/triggers` and session archives. Still open:
+  - Unwired subsystems: `trigger::mcp_notification::McpNotificationAdapter`
+    (MCP notification push, FR-003, still open),
     `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
     goal persistence, per the `/goal test` note), and
     `file_ops::ConcurrentFileReader`.
   - Hooks: `fire_turn_start_hooks`, `fire_turn_end_hooks` and
     `fire_compaction_hooks` are never called, so hooks configured for the
     `OnTurnStart`, `OnTurnEnd` and `OnCompaction` triggers never run.
-  - `TriggerRuntime::purge_expired` is documented as "called periodically"
-    but nothing calls it, so the trigger dedup cache only grows.
   - Loop constraints: `LoopSpec::path_in_scope` / `path_is_read_only`
     (FR-021, FR-022) are unused; scope and read-only paths are only stated
     in the loop prompt, not enforced on tool calls.

@@ -6240,6 +6240,49 @@ the future. The original `start_at` timestamp is preserved unchanged.
 
 ---
 
+## 16B. Dynamic Trigger Rules (spec `piegap` FR-002)
+
+A trigger rule is `when <condition>, <prompt>` stored for one session in the
+`trigger_rules` table (`codemason_storage::Storage::insert_trigger_rule` and
+friends), together with its last observed state and an edge sequence number.
+
+- **Gate:** rules are created and polled only when `piegap.triggers` is
+  `true` (default `false`) and `trigger.enabled` is not `false` (a kill
+  switch), read from the owning session's effective config.
+- **Creation:** the `trigger_add` tool (category `trigger:write`, so the
+  permission checker asks by default; params `request`, `repeat`,
+  `promote_to_chat`) or `/triggers add [--repeat] [--promote] <request>`.
+  Both validate with `codemason_agent::tool::trigger::validate_trigger_request`
+  and enforce `trigger.max_rules` per session.
+- **Conditions** (`codemason_agent::trigger::condition`, checkable only, no
+  model call): `<path> exists`, `<path> changes` (mtime or size differs from
+  the previous check) and `command <cmd> succeeds` (exit 0 within 10 s, run
+  in the session directory). A command must be allowed by the bash permission
+  rules when the rule is created; at poll time a command that is no longer
+  allowed evaluates false. A free-text condition is rejected with the
+  accepted forms.
+- **Poller** (`codemason_app_core::app::trigger_poller`): started beside the
+  cron scheduler and stopped on quit; every `trigger.poll_interval_secs`
+  (default 30) it evaluates each enabled rule. A rule whose session no longer
+  exists is deleted. On a false-to-true edge (including a condition already
+  true at its first check) it claims the fire with a compare-and-set on the
+  edge sequence (`claim_trigger_fire`), so two processes sharing the database
+  (TUI and GUI) fire each edge once; passes the edge's envelope
+  (`trigger::dynamic::edge_envelope`, edge-sequenced so distinct edges are
+  never deduplicated or capped) through `TriggerRuntime`; and launches the
+  prompt with `AgentManager::spawn_detached` under the owning session with the
+  `general` agent. A fire-once rule is disabled by the claim.
+- **Display-only result:** the owning session receives an `AgentNotice`
+  ("Trigger <id> fired ..."); with `promote_to_chat` a second notice carries
+  the run's final reply. Neither enters model history nor starts a turn.
+- **`/triggers`:** `add`, `list`, `enable`, `disable`, `remove`, `status`,
+  `help`, all against the current session's stored rules.
+- **Archives:** session export writes the session's rules to
+  `triggers.json`; import with `import_triggers` stores them under the new
+  session with fresh ids, disabled unless `activate_triggers` is set.
+
+---
+
 ## 17. Orchestrator & Multi-Agent Coordination
 
 ### 17.1 Core Components
