@@ -978,6 +978,26 @@ const SCHEMA_DDL: &str = "
             -- definition, enabled flag, and computed next-due timestamp.
             -- The scheduler reads enabled events whose next_due has passed
             -- and spawns agent runs via the existing new_agent path.
+            -- Dynamic trigger rules (FR-002): one row per rule, owned by the
+            -- session that created it. `enabled` and `fired_at` are the
+            -- authoritative copies of those rule fields; `last_state` is the
+            -- condition's value at the previous poll and `edge_seq` counts
+            -- claimed false-to-true edges (the claim is a compare-and-set
+            -- on it, so two pollers never fire one edge twice).
+            CREATE TABLE IF NOT EXISTS trigger_rules (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            rule_json TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_state INTEGER NOT NULL DEFAULT 0,
+            edge_seq INTEGER NOT NULL DEFAULT 0,
+            fired_at TEXT,
+            created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_trigger_rules_session
+            ON trigger_rules(session_id);
+
             CREATE TABLE IF NOT EXISTS cron_events (
             id TEXT PRIMARY KEY,
             agent_type TEXT NOT NULL,
@@ -6820,6 +6840,198 @@ impl Storage {
 
     // -- Cron Events CRUD (spec agentchron T-006) ---------------------
 
+    /// Store a new trigger rule owned by `session_id` (FR-002), with its
+    /// condition unseen (`last_state` false) and no claimed edges.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session that owns the rule.
+    /// * `rule` - the rule; its `enabled` and `fired_at` seed those columns.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the rule cannot be serialised or the insert fails
+    /// (e.g. a duplicate id).
+    pub fn insert_trigger_rule(
+        &self,
+        session_id: &str,
+        rule: &codemason_types::trigger::TriggerRule,
+    ) -> Result<()> {
+        let rule_json = serde_json::to_string(rule).context("serialise trigger rule")?;
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "INSERT INTO trigger_rules \
+             (id, session_id, rule_json, enabled, fired_at, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                rule.id.as_str(),
+                session_id,
+                rule_json,
+                i64::from(rule.enabled),
+                rule.fired_at.map(|t| t.to_rfc3339()),
+                rule.created_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Every stored trigger rule, oldest first (FR-002).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails or a stored rule does not parse.
+    pub fn list_trigger_rules(&self) -> Result<Vec<TriggerRuleRow>> {
+        self.query_trigger_rules(None)
+    }
+
+    /// The trigger rules owned by `session_id`, oldest first (FR-002).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails or a stored rule does not parse.
+    pub fn list_trigger_rules_for(&self, session_id: &str) -> Result<Vec<TriggerRuleRow>> {
+        self.query_trigger_rules(Some(session_id))
+    }
+
+    /// Shared body of [`Self::list_trigger_rules`] and
+    /// [`Self::list_trigger_rules_for`].
+    fn query_trigger_rules(&self, session_id: Option<&str>) -> Result<Vec<TriggerRuleRow>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT session_id, rule_json, enabled, fired_at, last_state, edge_seq \
+             FROM trigger_rules WHERE ?1 IS NULL OR session_id = ?1 \
+             ORDER BY created_at, id",
+        )?;
+        let raw = stmt
+            .query_map(params![session_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        raw.into_iter()
+            .map(
+                |(session_id, rule_json, enabled, fired_at, last_state, edge_seq)| {
+                    let mut rule: codemason_types::trigger::TriggerRule =
+                        serde_json::from_str(&rule_json).context("parse stored trigger rule")?;
+                    rule.enabled = enabled != 0;
+                    rule.fired_at = fired_at
+                        .as_deref()
+                        .map(DateTime::parse_from_rfc3339)
+                        .transpose()
+                        .context("parse trigger rule fired_at")?
+                        .map(|t| t.with_timezone(&Utc));
+                    Ok(TriggerRuleRow {
+                        session_id,
+                        rule,
+                        last_state: last_state != 0,
+                        edge_seq: u64::try_from(edge_seq).unwrap_or_default(),
+                    })
+                },
+            )
+            .collect()
+    }
+
+    /// How many trigger rules `session_id` owns (for `trigger.max_rules`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn count_trigger_rules_for(&self, session_id: &str) -> Result<usize> {
+        let conn = lock_conn_read!(self)?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM trigger_rules WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or_default())
+    }
+
+    /// Enable or disable a trigger rule.
+    ///
+    /// # Returns
+    ///
+    /// `false` when no rule has `rule_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn set_trigger_rule_enabled(&self, rule_id: &str, enabled: bool) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute(
+            "UPDATE trigger_rules SET enabled = ?1 WHERE id = ?2",
+            params![i64::from(enabled), rule_id],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Delete a trigger rule.
+    ///
+    /// # Returns
+    ///
+    /// `false` when no rule has `rule_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete fails.
+    pub fn delete_trigger_rule(&self, rule_id: &str) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute("DELETE FROM trigger_rules WHERE id = ?1", params![rule_id])?;
+        Ok(changed == 1)
+    }
+
+    /// Record the condition's value seen at this poll.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn set_trigger_rule_state(&self, rule_id: &str, last_state: bool) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE trigger_rules SET last_state = ?1 WHERE id = ?2",
+            params![i64::from(last_state), rule_id],
+        )?;
+        Ok(())
+    }
+
+    /// Claim the fire of the rule's next false-to-true edge.
+    ///
+    /// A compare-and-set on `edge_seq`: it succeeds only while the stored
+    /// sequence is still `expected_edge_seq`, so two pollers sharing this
+    /// database (the TUI and the GUI) can never both fire one edge. A
+    /// successful claim advances the sequence, records the condition as true
+    /// and the fire time, and disables the rule when `disable` (fire-once).
+    ///
+    /// # Returns
+    ///
+    /// `true` when this caller won the claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn claim_trigger_fire(
+        &self,
+        rule_id: &str,
+        expected_edge_seq: u64,
+        fired_at: DateTime<Utc>,
+        disable: bool,
+    ) -> Result<bool> {
+        let expected = i64::try_from(expected_edge_seq).context("edge sequence out of range")?;
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute(
+            "UPDATE trigger_rules SET edge_seq = edge_seq + 1, last_state = 1, \
+             fired_at = ?1, enabled = CASE WHEN ?2 THEN 0 ELSE enabled END \
+             WHERE id = ?3 AND edge_seq = ?4",
+            params![fired_at.to_rfc3339(), disable, rule_id, expected],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// Insert a new cron event into the `cron_events` table (FR-001, FR-002).
     ///
     /// The event's `id` must be unique; inserting a duplicate id fails with a
@@ -10230,6 +10442,25 @@ pub struct SessionSearchParams {
     pub include_system: bool,
     /// Restrict search to a specific session id (optional).
     pub session_id: Option<String>,
+}
+
+// -- Trigger rules (FR-002) ------------------------------------------
+
+/// A stored trigger rule with its owner and poll state (FR-002).
+///
+/// Returned by [`Storage::list_trigger_rules`] and
+/// [`Storage::list_trigger_rules_for`]. `rule.enabled` and `rule.fired_at`
+/// are read from their authoritative columns.
+#[derive(Debug, Clone)]
+pub struct TriggerRuleRow {
+    /// The session that owns the rule.
+    pub session_id: String,
+    /// The rule itself.
+    pub rule: codemason_types::trigger::TriggerRule,
+    /// The condition's value at the previous poll.
+    pub last_state: bool,
+    /// How many false-to-true edges have been claimed.
+    pub edge_seq: u64,
 }
 
 // -- Cron Events (spec agentchron T-006) ------------------------------
