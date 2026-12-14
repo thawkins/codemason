@@ -56,6 +56,8 @@ mod test_spec_converge;
 mod test_spec_impl;
 #[path = "test_spec_io.rs"]
 mod test_spec_io;
+#[path = "test_spec_phases.rs"]
+mod test_spec_phases;
 #[path = "test_spec_reverse_flags.rs"]
 mod test_spec_reverse_flags;
 #[path = "test_spec_roundtrip.rs"]

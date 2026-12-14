@@ -164,6 +164,13 @@ impl PlanTask {
             deps
         )
     }
+
+    /// Whether the plan marks this task safe to run in parallel with the
+    /// other `[P]` tasks of its phase: its title starts with `[P]`.
+    #[must_use]
+    pub fn is_parallel(&self) -> bool {
+        self.title.trim_start().starts_with("[P]")
+    }
 }
 
 // -- Milestone -------------------------------------------------------------
@@ -640,19 +647,25 @@ impl PlanParser {
     }
 
     /// Attach milestone names to tasks by matching normalised bullet text
-    /// to the lowercased task title. Each task is assigned to the first
-    /// milestone whose items match its title.
+    /// to the lowercased task title, or to the task ID when the bullet starts
+    /// with it (`- T-003` or `- T-003 Login form`). Each task is assigned to
+    /// the first milestone whose items match it.
     fn attach_milestones(tasks: &mut [PlanTask], milestones: &[Milestone]) {
         if milestones.is_empty() {
             return;
         }
         for task in tasks.iter_mut() {
             let title_lower = task.title.to_lowercase();
+            let id_lower = task.id.to_lowercase();
+            // The ID must end at a non-digit, so `T-001` never matches `T-0010`.
+            let names_id = |item: &str| {
+                item.strip_prefix(id_lower.as_str())
+                    .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+            };
             for m in milestones {
-                if m.items
-                    .iter()
-                    .any(|item| title_lower == *item || title_lower.contains(item))
-                {
+                if m.items.iter().any(|item| {
+                    title_lower == *item || title_lower.contains(item) || names_id(item)
+                }) {
                     task.milestone = Some(m.name.clone());
                     break;
                 }
