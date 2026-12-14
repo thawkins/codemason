@@ -205,7 +205,7 @@ so they need no rewrite:
 | Bold ID with an EARS type | `**FR-001 (Ubiquitous)** The system shall ...`, or the text on the next line |
 | Plain ID with a separator | `FR-001: The system **shall** ...`, `FR-001 (ubiquitous) — ...` |
 | List item | `- **FR-001** The system shall ...` |
-| Table row | `\| NFR-004 \| The ledger shall be append-only. \|` |
+| Table row | `NFR-004` in the first cell, `The ledger shall be append-only.` in the next |
 
 Bold markers are dropped and wrapped lines joined, so the EARS checks see the
 whole sentence. A line that only mentions an ID (`FR-001 and FR-002 share a
