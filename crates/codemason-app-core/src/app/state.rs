@@ -4196,6 +4196,8 @@ pub struct App {
     pub(crate) code_index_fallback_thread: Option<std::thread::JoinHandle<()>>,
     /// The cron scheduler started at launch; stopped on quit.
     pub cron_scheduler: Option<super::cron::CronSchedulerHandle>,
+    /// The dynamic trigger rule poller started at launch; stopped on quit.
+    pub trigger_poller: Option<super::trigger_poller::TriggerPollerHandle>,
     /// The automation scheduler, when the config enables automation.
     pub automation_scheduler: Option<codemason_agent::automation::AutomationSchedulerHandle>,
     /// Active MCP discovery dialog, if any.

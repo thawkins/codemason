@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::permission::{PermissionAction, PermissionChecker};
+use crate::permission::PermissionChecker;
 use crate::trigger::condition::{TriggerCondition, parse_condition};
 use crate::trigger::dynamic::parse_trigger_request;
 use codemason_types::trigger::TriggerRule;
@@ -66,7 +66,7 @@ pub fn validate_trigger_request(
     }
     let parsed = parse_trigger_request(request)?;
     if let TriggerCondition::CommandSucceeds(command) = parse_condition(&parsed.condition)? {
-        if checker.check("bash:execute", &command) != PermissionAction::Allow {
+        if !crate::trigger::condition::command_allowed_by(checker, &command) {
             bail!(
                 "the command '{command}' is not allowed by your bash permission rules; \
                  a trigger runs it unattended, so allow it first"

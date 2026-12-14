@@ -242,10 +242,13 @@ impl App {
         session_processor: &SessionProcessor,
         mcp_timeout: Duration,
     ) {
-        // Stop the schedulers started at launch (FR-017) so no cron or
+        // Stop the schedulers started at launch (FR-017) so no cron, trigger or
         // automation run starts during teardown.
         if let Some(cron) = self.cron_scheduler.take() {
             cron.stop();
+        }
+        if let Some(triggers) = self.trigger_poller.take() {
+            triggers.stop();
         }
         if let Some(automation) = self.automation_scheduler.take() {
             automation.stop();

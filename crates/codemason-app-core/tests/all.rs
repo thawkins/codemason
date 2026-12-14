@@ -697,6 +697,8 @@ mod test_teams_window_table;
 mod test_text_selection;
 #[path = "test_theme_command.rs"]
 mod test_theme_command;
+#[path = "test_trigger_poller.rs"]
+mod test_trigger_poller;
 
 #[path = "test_theme_editor.rs"]
 mod test_theme_editor;

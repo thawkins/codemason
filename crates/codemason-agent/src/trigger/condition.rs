@@ -24,7 +24,6 @@ use std::time::{Duration, SystemTime};
 use tracing::warn;
 
 use super::dynamic::DynamicTriggerError;
-use crate::permission::{PermissionAction, PermissionChecker};
 
 /// How long a `command <cmd> succeeds` check may run before it is killed
 /// and counts as false.
@@ -127,7 +126,9 @@ pub fn resolve_path(path: &str, working_dir: &Path) -> PathBuf {
 /// * `condition` - the condition to check.
 /// * `working_dir` - the owning session's working directory.
 /// * `state` - the rule's memory between checks (used by `Changes`).
-/// * `checker` - the bash permission rules a command must already pass.
+/// * `command_allowed` - whether the bash permission rules already allow a
+///   command; a closure so a caller can consult a locked checker without
+///   holding its guard across this function's await.
 ///
 /// # Returns
 ///
@@ -137,7 +138,7 @@ pub async fn evaluate_condition(
     condition: &TriggerCondition,
     working_dir: &Path,
     state: &mut ConditionState,
-    checker: &PermissionChecker,
+    command_allowed: &(dyn Fn(&str) -> bool + Sync),
 ) -> bool {
     match condition {
         TriggerCondition::Exists(path) => resolve_path(path, working_dir).exists(),
@@ -149,7 +150,7 @@ pub async fn evaluate_condition(
             }
         }
         TriggerCondition::CommandSucceeds(command) => {
-            run_command_condition(command, working_dir, checker).await
+            run_command_condition(command, working_dir, command_allowed).await
         }
     }
 }
@@ -160,14 +161,25 @@ fn fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
+/// Whether `checker` already allows `command` under the bash tool's own
+/// permission category (`bash:execute`).
+///
+/// # Arguments
+///
+/// * `checker` - the permission rules.
+/// * `command` - the shell command.
+pub fn command_allowed_by(checker: &crate::permission::PermissionChecker, command: &str) -> bool {
+    checker.check("bash:execute", command) == crate::permission::PermissionAction::Allow
+}
+
 /// Run a command condition: `true` only when it is allowed, valid, and exits
 /// 0 within [`COMMAND_TIMEOUT`].
 async fn run_command_condition(
     command: &str,
     working_dir: &Path,
-    checker: &PermissionChecker,
+    command_allowed: &(dyn Fn(&str) -> bool + Sync),
 ) -> bool {
-    if checker.check("bash:execute", command) != PermissionAction::Allow {
+    if !command_allowed(command) {
         warn!(
             command,
             "trigger command condition is not allowed by the bash rules; treated as false"

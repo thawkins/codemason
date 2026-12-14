@@ -8,7 +8,8 @@ use codemason_agent::permission::{
     Permission, PermissionAction, PermissionChecker, PermissionRule,
 };
 use codemason_agent::trigger::condition::{
-    ConditionState, TriggerCondition, evaluate_condition, parse_condition, resolve_path,
+    ConditionState, TriggerCondition, command_allowed_by, evaluate_condition, parse_condition,
+    resolve_path,
 };
 
 /// A checker that allows exactly the bash command `command`.
@@ -65,19 +66,45 @@ async fn test_evaluate_exists_and_changes() {
     let mut exists_state = ConditionState::default();
     let mut changes_state = ConditionState::default();
 
-    assert!(!evaluate_condition(&exists, dir.path(), &mut exists_state, &checker).await);
+    assert!(
+        !evaluate_condition(&exists, dir.path(), &mut exists_state, &|c| {
+            command_allowed_by(&checker, c)
+        })
+        .await
+    );
     std::fs::write(dir.path().join("flag.done"), "1").expect("write");
-    assert!(evaluate_condition(&exists, dir.path(), &mut exists_state, &checker).await);
+    assert!(
+        evaluate_condition(&exists, dir.path(), &mut exists_state, &|c| {
+            command_allowed_by(&checker, c)
+        })
+        .await
+    );
 
     assert!(
-        !evaluate_condition(&changes, dir.path(), &mut changes_state, &checker).await,
+        !evaluate_condition(&changes, dir.path(), &mut changes_state, &|c| {
+            command_allowed_by(&checker, c)
+        })
+        .await,
         "the first check only records the baseline"
     );
-    assert!(!evaluate_condition(&changes, dir.path(), &mut changes_state, &checker).await);
-    std::fs::write(dir.path().join("flag.done"), "12").expect("rewrite");
-    assert!(evaluate_condition(&changes, dir.path(), &mut changes_state, &checker).await);
     assert!(
-        !evaluate_condition(&changes, dir.path(), &mut changes_state, &checker).await,
+        !evaluate_condition(&changes, dir.path(), &mut changes_state, &|c| {
+            command_allowed_by(&checker, c)
+        })
+        .await
+    );
+    std::fs::write(dir.path().join("flag.done"), "12").expect("rewrite");
+    assert!(
+        evaluate_condition(&changes, dir.path(), &mut changes_state, &|c| {
+            command_allowed_by(&checker, c)
+        })
+        .await
+    );
+    assert!(
+        !evaluate_condition(&changes, dir.path(), &mut changes_state, &|c| {
+            command_allowed_by(&checker, c)
+        })
+        .await,
         "the new fingerprint is the baseline for the next check"
     );
 }
@@ -91,11 +118,27 @@ async fn test_evaluate_command_requires_allow() {
     let fails = TriggerCondition::CommandSucceeds("false".to_string());
 
     assert!(
-        !evaluate_condition(&ok, dir.path(), &mut state, &PermissionChecker::new(vec![])).await,
+        !evaluate_condition(&ok, dir.path(), &mut state, &|c| command_allowed_by(
+            &PermissionChecker::new(vec![]),
+            c
+        ))
+        .await,
         "a command that would need approval counts as false"
     );
-    assert!(evaluate_condition(&ok, dir.path(), &mut state, &allowing("true")).await);
-    assert!(!evaluate_condition(&fails, dir.path(), &mut state, &allowing("false")).await);
+    assert!(
+        evaluate_condition(&ok, dir.path(), &mut state, &|c| command_allowed_by(
+            &allowing("true"),
+            c
+        ))
+        .await
+    );
+    assert!(
+        !evaluate_condition(&fails, dir.path(), &mut state, &|c| command_allowed_by(
+            &allowing("false"),
+            c
+        ))
+        .await
+    );
 }
 
 #[cfg(unix)]
@@ -106,7 +149,13 @@ async fn test_evaluate_command_times_out() {
     let hang = TriggerCondition::CommandSucceeds("sleep 30".to_string());
     let started = std::time::Instant::now();
 
-    assert!(!evaluate_condition(&hang, dir.path(), &mut state, &allowing("sleep 30")).await);
+    assert!(
+        !evaluate_condition(&hang, dir.path(), &mut state, &|c| command_allowed_by(
+            &allowing("sleep 30"),
+            c
+        ))
+        .await
+    );
     assert!(
         started.elapsed() < std::time::Duration::from_secs(15),
         "the command is killed at the 10 s limit"

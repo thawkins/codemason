@@ -255,6 +255,10 @@ impl super::App {
             Arc::clone(&self.session_processor),
             cwd.clone(),
         ));
+        self.trigger_poller = Some(super::trigger_poller::start_trigger_poller(
+            Arc::clone(&self.storage),
+            Arc::clone(&self.session_processor),
+        ));
 
         let automation_config = self
             .session_processor

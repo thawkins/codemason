@@ -34,6 +34,7 @@ mod init;
 mod input_handler;
 mod loop_dialog;
 mod theme_editor;
+pub mod trigger_poller;
 pub use self::md_worker::MdWorker;
 pub mod md_worker;
 

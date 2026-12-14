@@ -379,6 +379,7 @@ impl App {
             code_index_startup_rx: None,
             code_index_fallback_thread: None,
             cron_scheduler: None,
+            trigger_poller: None,
             automation_scheduler: None,
             spec_manager: None,
             startup_timings: Some(sub),

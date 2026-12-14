@@ -1,0 +1,169 @@
+//! The dynamic trigger poller (FR-002): one poll tick checks every stored
+//! rule's condition, fires a background run on each false-to-true edge
+//! (claimed in storage so two pollers never fire one edge), and posts a
+//! notice to the owning session.
+
+//! Env mutation is `unsafe` in edition 2024 and the workspace denies
+//! `unsafe_code`, so this target opts back in for the isolation harness; that
+//! harness holds a process-global mutex across the async body, so
+//! `clippy::await_holding_lock` is allowed too.
+#![allow(unsafe_code)]
+#![cfg(test)]
+#![allow(clippy::await_holding_lock)]
+
+use std::sync::Arc;
+
+use codemason_app_core::app::trigger_poller::{PollerState, trigger_tick};
+use codemason_types::trigger::TriggerRule;
+
+mod slash_support;
+mod support;
+
+/// Project config with the trigger opt-in on.
+const TRIGGERS_ON: &str = r#"{ "defaultAgent": "general", "piegap": { "triggers": true } }"#;
+
+/// The session `app_with_session` opens.
+const SESSION: &str = "slash-support";
+
+/// Store a rule for the test session; returns its id.
+fn add_rule(app: &codemason_app_core::app::App, condition: &str, repeat: bool) -> String {
+    let mut rule = TriggerRule::new(condition, "run the checks");
+    rule.fire_once = !repeat;
+    app.storage
+        .insert_trigger_rule(SESSION, &rule)
+        .expect("insert rule");
+    rule.id.as_str().to_string()
+}
+
+/// One tick of `state` against the app's storage and processor.
+async fn tick(app: &codemason_app_core::app::App, state: &mut PollerState) -> usize {
+    trigger_tick(&app.storage, &app.session_processor, state).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_fires_once_when_file_appears() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    add_rule(&app, "x.done exists", false);
+    let mut state = PollerState::default();
+
+    assert_eq!(tick(&app, &mut state).await, 0, "the file is not there yet");
+    std::fs::write(temp.path().join("x.done"), "").expect("create flag");
+    assert_eq!(tick(&app, &mut state).await, 1, "the file appeared");
+    assert_eq!(
+        tick(&app, &mut state).await,
+        0,
+        "a fire-once rule fires once"
+    );
+    let row = &app.storage.list_trigger_rules_for(SESSION).expect("list")[0];
+    assert!(!row.rule.enabled, "a fired fire-once rule is disabled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_repeating_rule_fires_per_edge() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    add_rule(&app, "x.done exists", true);
+    let flag = temp.path().join("x.done");
+    let mut state = PollerState::default();
+    let mut fired = 0;
+
+    for present in [true, false, true, false, true] {
+        if present {
+            std::fs::write(&flag, "").expect("create flag");
+        } else {
+            std::fs::remove_file(&flag).expect("remove flag");
+        }
+        fired += tick(&app, &mut state).await;
+        fired += tick(&app, &mut state).await;
+    }
+    assert_eq!(fired, 3, "one fire per false-to-true edge, never capped");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_fires_on_first_check_when_already_true() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    std::fs::write(temp.path().join("x.done"), "").expect("create flag");
+    add_rule(&app, "x.done exists", false);
+
+    assert_eq!(tick(&app, &mut PollerState::default()).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_drops_rules_of_deleted_sessions() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    std::fs::write(temp.path().join("x.done"), "").expect("create flag");
+    let mut rule = TriggerRule::new("x.done exists", "run the checks");
+    rule.fire_once = false;
+    app.storage
+        .insert_trigger_rule("no-such-session", &rule)
+        .expect("insert orphan rule");
+
+    assert_eq!(tick(&app, &mut PollerState::default()).await, 0);
+    assert!(
+        app.storage
+            .list_trigger_rules_for("no-such-session")
+            .expect("list")
+            .is_empty(),
+        "a rule whose session is gone is deleted"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_second_state_cannot_double_fire() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    add_rule(&app, "x.done exists", true);
+    std::fs::write(temp.path().join("x.done"), "").expect("create flag");
+
+    // Two pollers sharing one database, like the TUI and the GUI.
+    let first = tick(&app, &mut PollerState::default()).await;
+    let second = tick(&app, &mut PollerState::default()).await;
+    assert_eq!(first + second, 1, "one edge fires exactly once");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_skips_rules_when_gate_off() {
+    let (_guard, _env, temp) = slash_support::enter_project(r#"{ "defaultAgent": "general" }"#);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    std::fs::write(temp.path().join("x.done"), "").expect("create flag");
+    add_rule(&app, "x.done exists", false);
+
+    assert_eq!(tick(&app, &mut PollerState::default()).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_publishes_notice() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    support::attach_leader_runtime(&mut app);
+    let id = add_rule(&app, "x.done exists", false);
+    std::fs::write(temp.path().join("x.done"), "").expect("create flag");
+    let mut events = Arc::clone(&app.session_processor.event_bus).subscribe();
+
+    assert_eq!(tick(&app, &mut PollerState::default()).await, 1);
+    let mut notices = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let codemason_types::event::Event::AgentNotice {
+            session_id,
+            message,
+        } = event
+        {
+            notices.push((session_id, message));
+        }
+    }
+    assert!(
+        notices
+            .iter()
+            .any(|(session, message)| session == SESSION && message.contains(&id)),
+        "the owning session is told the trigger fired: {notices:?}"
+    );
+}
