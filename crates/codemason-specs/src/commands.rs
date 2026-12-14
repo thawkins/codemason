@@ -150,6 +150,14 @@ pub enum SpecCommand {
         /// Free-text feedback note (production metric, incident, user report).
         note: String,
     },
+    /// `/spec analyze <spec-id> [--deep]`: read-only check that SPEC.md,
+    /// PLAN.md and TASKS.md agree.
+    Analyze {
+        /// Spec identifier (directory name under `specs/`).
+        spec_id: String,
+        /// Also ask the agent for a read-only review of conflicts and drift.
+        deep: bool,
+    },
     /// `/spec clarify <spec-id> [focus]`: ask the user about the spec's open
     /// questions and write the answers back into `SPEC.md`.
     Clarify {
@@ -578,6 +586,7 @@ const USAGE_SUBCOMMANDS: &[&str] = &[
     "tasks",
     "feedback",
     "clarify",
+    "analyze",
     "govcreate",
     "reverse",
 ];
@@ -842,6 +851,20 @@ impl SpecCommand {
                     }
                 }
             }
+            "analyze" => {
+                let mut parts = rest.split_whitespace();
+                let spec_id = parts.next().unwrap_or("");
+                let flags: Vec<&str> = parts.collect();
+                let deep = flags == ["--deep"];
+                if crate::spec::SpecId::new(spec_id).is_none() || !(flags.is_empty() || deep) {
+                    Self::Unknown("analyze".to_string())
+                } else {
+                    Self::Analyze {
+                        spec_id: spec_id.to_string(),
+                        deep,
+                    }
+                }
+            }
             "clarify" => {
                 let (spec_id, focus) = rest
                     .trim()
@@ -929,6 +952,7 @@ impl SpecCommand {
                     | `/spec specify <specname> <feature description> [--from-research <name>]` | required `specname` + `feature description`, optional `--from-research` | Generate `specs/<specname>/SPEC.md` only (EARS spec with requirements and `[NEEDS CLARIFICATION]` markers). Does NOT generate PLAN.md - use `/spec plan` after clarification. When `sdd.branch_per_spec` is enabled, also creates a `spec/<specname>` git branch. `--from-research` links the spec to a research artifact via YAML frontmatter. |\n\
                     | `/spec plan <spec-id> <tech-context>` | required `spec-id` + `tech-context` | Generate (or regenerate) `specs/<spec-id>/PLAN.md` from the existing `SPEC.md` using the provided technology context as guidance. Coexists with `/spec update` which regenerates from an edited `SPEC.md` without tech context. |\n\
                     | `/spec tasks <spec-id>` | required `spec-id` | Generate `specs/<spec-id>/TASKS.md` containing an ordered task list derived from the existing `PLAN.md`, plus `specs/<spec-id>/quickstart.md` with key validation scenarios derived from `SPEC.md`. |\n\
+                    | `/spec analyze <spec-id> [--deep]` | required `spec-id`, optional `--deep` | Read-only check that `SPEC.md`, `PLAN.md` and `TASKS.md` agree: requirements without tasks, tasks citing unknown requirements, `TASKS.md` drift, open clarifications and constitution violations, ranked critical to low. `--deep` also asks the agent for a read-only review of conflicts and terminology drift. Never writes a file. |\n\
                     | `/spec clarify <spec-id> [<focus>]` | required `spec-id`, optional focus area | Ask up to five questions about the spec's `[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms, one at a time, and write each answer into `SPEC.md` and its dated `## Clarifications` section. Reports \"no open questions\" and asks nothing when there are none. |\n\
                     | `/spec constitution [<amendment request>]` | optional amendment request | Create `specs/CONSTITUTION.md` from the default articles when it is missing and show it; with a request, the agent amends it and records a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to its articles and `/spec validate` reports unjustified gate failures as errors. |\n\
                     | `/spec feedback <spec-id> <note>` | required `spec-id` + `note` | Append a production feedback note to `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during `/spec plan` regeneration. |\n\
@@ -1338,6 +1362,62 @@ Write `specs/{spec_id}/PLAN.md` with:
 Do NOT modify `SPEC.md` or any other file. Only write `specs/{spec_id}/PLAN.md`.{data_model_instruction}{contracts_instruction}{feedback_instruction}
 
 Use the `Write` tool to create the file. Ensure the plan is clear, actionable, and complete."
+        )
+    }
+
+    // -- Analyze helpers (SPECKITGAP Phase 3) --
+
+    /// Build the agent prompt for `/spec analyze --deep`.
+    ///
+    /// The deterministic report goes in first so the agent does not repeat
+    /// it; the agent looks for what code cannot: requirements and tasks that
+    /// contradict each other, terms used with two meanings, and tasks that do
+    /// not actually deliver the requirement they cite. The review is
+    /// read-only: findings go in the reply, never into the files.
+    ///
+    /// # Arguments
+    ///
+    /// * `spec_id` - The spec identifier (directory name under `specs/`).
+    /// * `spec_md` / `plan_md` / `tasks_md` - The artifact contents (`tasks_md`
+    ///   may be empty).
+    /// * `report` - The deterministic report from `format_analysis`.
+    #[must_use]
+    pub fn build_analyze_prompt(
+        spec_id: &str,
+        spec_md: &str,
+        plan_md: &str,
+        tasks_md: &str,
+        report: &str,
+    ) -> String {
+        format!(
+            r"Review the artifacts of spec `{spec_id}` for consistency. This is a read-only review.
+
+**Automated findings (already reported, do not repeat):**
+
+{report}
+
+**specs/{spec_id}/SPEC.md:**
+
+{spec_md}
+
+**specs/{spec_id}/PLAN.md:**
+
+{plan_md}
+
+**specs/{spec_id}/TASKS.md:**
+
+{tasks_md}
+
+Report only what the automated check cannot see:
+
+1. Requirements that contradict each other, or tasks that contradict a requirement.
+2. Tasks that cite a requirement but would not actually satisfy its acceptance criteria.
+3. The same term used with different meanings, or different terms for one thing.
+4. Technology or design choices in PLAN.md that SPEC.md rules out.
+
+Answer with a markdown table `| Severity | Artifact and location | Finding | Suggested fix |`, severity one of critical, high, medium, low, most severe first, at most 20 rows. If you find nothing, say so in one line.
+
+Do NOT modify any file. Do not call Write, Edit or any other tool that changes files."
         )
     }
 

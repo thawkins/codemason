@@ -152,6 +152,7 @@ impl App {
                     || sub == "tasks"
                     || sub == "feedback"
                     || sub == "clarify"
+                    || sub == "analyze"
                     || sub == "govcreate"
                     || sub == "reverse" =>
             {
@@ -229,6 +230,15 @@ impl App {
             }
             SpecCommand::Tasks { spec_id } => {
                 if self.spec_tasks(&spec_manager, spec_id).await.is_break() {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Analyze { spec_id, deep } => {
+                if self
+                    .spec_analyze(&spec_manager, spec_id, deep)
+                    .await
+                    .is_break()
+                {
                     return std::ops::ControlFlow::Break(());
                 }
             }
@@ -1325,19 +1335,11 @@ impl App {
         // Check spec exists on disk and read its status
         let mgr = spec_manager();
         let rt = tokio::runtime::Handle::current();
-        let (spec_exists, spec_status): (
-            bool,
-            Option<codemason_specs::spec::SpecStatus>,
-            // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
-        ) = tokio::task::block_in_place(|| {
-            rt.block_on(async {
-                let spec = mgr.read_spec(&sid).await;
-                match spec {
-                    Ok(s) => (true, Some(s.status)),
-                    Err(_) => (false, None),
-                }
-            })
-        });
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let read_spec: Option<codemason_specs::Spec> =
+            tokio::task::block_in_place(|| rt.block_on(async { mgr.read_spec(&sid).await.ok() }));
+        let spec_exists = read_spec.is_some();
+        let spec_status = read_spec.as_ref().map(|s| s.status);
         if !spec_exists {
             // List available specs with plans
             // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
@@ -1416,6 +1418,31 @@ impl App {
             sdd_cfg.constitution,
             sdd_cfg.feedback_loop,
         ));
+
+        // Warn (never block) when the artifacts contradict each other or the
+        // constitution: the user may know better, but should not start an
+        // implementation run without seeing it.
+        if let Some(spec) = &read_spec {
+            match self.spec_analysis(spec) {
+                Ok(findings) => {
+                    let critical = findings
+                        .iter()
+                        .filter(|f| f.severity == codemason_specs::FindingSeverity::Critical)
+                        .count();
+                    if critical > 0 {
+                        self.append_assistant_text(&format!(
+                            "From: /spec impl\n\n[warn] `{spec_id}` has {critical} critical \
+                             analysis finding(s); run `/spec analyze {spec_id}` to see them. \
+                             This does not stop the run."
+                        ));
+                    }
+                }
+                Err(e) => self.push_log_no_agent(
+                    crate::app::LogLevel::Warn,
+                    format!("spec impl: analysis skipped: {e}"),
+                ),
+            }
+        }
 
         // Create runner
         let runner_result: Result<SpecImplRunner, String> =
@@ -2172,6 +2199,128 @@ impl App {
                 ));
             }
         }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the cross-artifact analysis for one spec.
+    ///
+    /// Reads `TASKS.md` (absent is fine) and, when `sdd.constitution` is on,
+    /// `specs/CONSTITUTION.md`, then calls the pure
+    /// [`codemason_specs::analyze_spec`]. Writes nothing.
+    fn spec_analysis(
+        &self,
+        spec: &codemason_specs::Spec,
+    ) -> Result<Vec<codemason_specs::AnalysisFinding>, String> {
+        let specs_root = self.cwd_path.join("specs");
+        let tasks_path = specs_root.join(spec.id.dir_name()).join("TASKS.md");
+        let tasks_md = match std::fs::read_to_string(&tasks_path) {
+            Ok(s) => Some(s),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("cannot read {}: {e}", tasks_path.display())),
+        };
+        let constitution_on = codemason_agent::Config::load_for(&self.cwd_path)
+            .unwrap_or_default()
+            .sdd
+            .constitution;
+        let constitution = if constitution_on {
+            codemason_specs::Constitution::load(&specs_root)
+                .map_err(|e| format!("cannot read CONSTITUTION.md: {e}"))?
+        } else {
+            codemason_specs::Constitution::empty()
+        };
+        Ok(codemason_specs::analyze_spec(
+            spec,
+            tasks_md.as_deref(),
+            &constitution,
+        ))
+    }
+
+    /// Run the `/spec` `SpecCommand::Analyze` arm.
+    ///
+    /// Prints the deterministic report; with `deep` it also asks the agent
+    /// for a read-only review. Never writes a file.
+    ///
+    /// Returns `Break` when the spec cannot be read.
+    async fn spec_analyze(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+        deep: bool,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+
+        let Some(sid) = self.spec_id_or_report("analyze", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let read: Result<codemason_specs::Spec, String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                match mgr.read_spec(&sid).await {
+                    Ok(s) => Ok(s),
+                    Err(_e) => Err(spec_not_found(&mgr, &spec_id).await),
+                }
+            })
+        });
+        let analysis = read.and_then(|spec| {
+            let findings = self.spec_analysis(&spec)?;
+            Ok((spec, findings))
+        });
+        let (spec, findings) = match analysis {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec analyze\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let report = codemason_specs::format_analysis(&spec_id, &findings);
+        self.append_assistant_text(&format!("From: /spec analyze\n\n{report}"));
+        self.status = format!("spec: {spec_id} analysed, {} finding(s)", findings.len());
+        if !deep {
+            return std::ops::ControlFlow::Continue(());
+        }
+
+        let tasks_md = std::fs::read_to_string(
+            self.cwd_path
+                .join("specs")
+                .join(spec.id.dir_name())
+                .join("TASKS.md"),
+        )
+        .unwrap_or_default(); // no-error-ok: TASKS.md is optional; spec_analysis already surfaced a real read error
+        let prompt = SpecCommand::build_analyze_prompt(
+            &spec_id,
+            &spec.spec_md,
+            &spec.plan_md,
+            &tasks_md,
+            &report,
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: reviewing {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: analyze review failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec analyze review failed: {e}"),
+                });
+            }
+        });
         std::ops::ControlFlow::Continue(())
     }
 

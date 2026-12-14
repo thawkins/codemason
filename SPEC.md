@@ -3961,6 +3961,7 @@ graph LR
 | `/spec update <specname>` | Re-read `SPEC.md` and regenerate `PLAN.md` + `TESTPLAN.md` (preserves unchanged task IDs) |
 | `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
+| `/spec analyze <spec-id> [--deep]` | Read-only check that `SPEC.md`, `PLAN.md` and `TASKS.md` agree, ranked critical to low (10.8a) |
 | `/spec clarify <spec-id> [<focus>]` | Ask up to five questions about the spec's open questions and write the answers into `SPEC.md` (10.9) |
 | `/spec constitution [<amendment request>]` | Create `specs/CONSTITUTION.md` from the default articles if missing and show it; with a request, the agent amends it and logs the change (10.11) |
 | `/spec impl <id>` / `/spec implement <id>` | Transition spec to `in_progress` and generate plan |
@@ -4010,6 +4011,30 @@ to EARS compliance:
 
 Consistency warnings are included in the validation report alongside EARS
 errors and `[NEEDS CLARIFICATION]` marker warnings.
+
+### 10.8a Cross-Artifact Analysis
+
+`/spec analyze <spec-id>` checks that the spec's files agree with each other
+(`codemason_specs::analyze`, a pure function over the file contents; the
+command writes nothing). Findings, most severe first:
+
+| Severity | Finding |
+|----------|---------|
+| critical | A task cites a requirement ID that `SPEC.md` does not define |
+| critical | PLAN.md breaks a constitution article without justification (10.11; only with `sdd.constitution` on) |
+| high | A requirement has no task in PLAN.md |
+| high | An unresolved `[NEEDS CLARIFICATION]` marker (fix with `/spec clarify`) |
+| high | PLAN.md has no task table (reported alone; the coverage checks are skipped) |
+| medium | A task is in PLAN.md but not TASKS.md, or the reverse (fix with `/spec tasks`) |
+| low | A task traces to no requirement |
+
+`--deep` also hands the files and this report to the agent for a read-only
+review of what code cannot see: contradictions between requirements and
+tasks, tasks that would not meet the acceptance criteria they cite, terms used
+with two meanings, and plan choices the spec rules out.
+
+`/spec impl` (including `--dry-run`) runs the same analysis and prints a
+warning naming the critical-finding count; it does not stop the run.
 
 ### 10.9 Clarification Markers
 

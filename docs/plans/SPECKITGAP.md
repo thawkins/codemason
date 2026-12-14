@@ -96,7 +96,7 @@ the wiring.
 Done when: running clarify on a spec with markers leaves zero markers and
 `/spec status <id> approved` succeeds.
 
-### Phase 3 - `/spec analyze <id>` (G3). About 2 days.
+### Phase 3 - `/spec analyze <id>` (G3). Done 2026-12-14.
 
 1. Deterministic pass (no model): requirements with no task, tasks citing
    unknown requirement IDs, tasks in TASKS.md missing from PLAN.md and the
@@ -107,6 +107,11 @@ Done when: running clarify on a spec with markers leaves zero markers and
    terminology drift, with severity (critical, high, medium, low).
 3. Read-only: analyze never writes files. `/spec impl` warns (does not block)
    when the last analyze reported critical findings.
+
+As built: the "PLAN.md newer than TASKS.md" check compares task IDs instead
+of file times (times change on checkout; IDs do not), the model pass is opt-in
+with `--deep`, and `/spec impl` runs the analysis itself rather than reading a
+stored result, so nothing has to be persisted.
 
 Done when: a fixture with a requirement that has no task and a task with a
 dangling requirement ID reports both, and writes nothing.

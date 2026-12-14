@@ -8,6 +8,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod analyze;
 pub mod commands;
 pub mod constitution;
 /// Typed errors for the spec management system.
@@ -24,6 +25,7 @@ pub mod spec;
 pub mod templates;
 pub mod validate;
 
+pub use analyze::{AnalysisFinding, FindingSeverity, analyze_spec, format_analysis};
 pub use commands::SpecCommand;
 pub use constitution::{
     Amendment, AmendmentIssue, AmendmentRequest, Article, Constitution, parse_constitution,

@@ -4,6 +4,14 @@
 
 ### Added
 
+- `/spec analyze <spec-id> [--deep]` checks that `SPEC.md`, `PLAN.md` and
+  `TASKS.md` agree and ranks what it finds critical to low: tasks citing a
+  requirement `SPEC.md` does not define, constitution violations, requirements
+  with no task, open `[NEEDS CLARIFICATION]` markers, `TASKS.md` drift, and
+  tasks that trace to no requirement. It never writes a file; `--deep` also
+  asks the agent for a read-only review of contradictions and terminology.
+- `/spec impl` (including `--dry-run`) warns, without stopping, when the spec
+  has critical analysis findings.
 - `/spec clarify <spec-id> [<focus>]` lists the spec's `[NEEDS CLARIFICATION]`
   markers, vague terms and undefined acronyms; when there are any, the agent
   asks up to five of them one at a time and writes each answer into

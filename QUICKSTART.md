@@ -1947,6 +1947,7 @@ as one `gather+analysis` stage.
 /spec clarify async-await
 /spec plan async-await "Rust 2024 edition, tokio runtime"
 /spec tasks async-await
+/spec analyze async-await
 /spec feedback async-await "Users report panics on drop"
 /spec constitution
 /spec constitution "Allow up to four projects for plugin hosts"
@@ -1977,6 +1978,13 @@ config flag is enabled.
 list derived from `PLAN.md`) and `specs/<spec-id>/quickstart.md` (key
 validation scenarios derived from `SPEC.md` acceptance criteria). Both are
 deterministic extractions — no LLM call required.
+
+`/spec analyze <spec-id> [--deep]` checks that `SPEC.md`, `PLAN.md` and
+`TASKS.md` agree: requirements without tasks, tasks citing unknown
+requirements, `TASKS.md` drift, open clarifications and constitution
+violations, ranked critical to low. It never changes a file. Run it before
+`/spec impl`, which warns when critical findings remain. `--deep` adds an
+agent review for contradictions and inconsistent terms.
 
 `/spec feedback <spec-id> <note>` appends a production feedback note to
 `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during
@@ -2319,6 +2327,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/spec update <name>` | Regenerate PLAN.md and TESTPLAN.md from an edited SPEC.md |
 | `/spec add <name> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <name> <note>` | Append a production feedback note to FEEDBACK.md |
+| `/spec analyze <name> [--deep]` | Check SPEC.md, PLAN.md and TASKS.md agree (read-only) |
 | `/spec clarify <name> [<focus>]` | Ask up to five questions and write the answers into SPEC.md |
 | `/spec constitution [<request>]` | Create, show or amend specs/CONSTITUTION.md |
 | `/spec jtbd <name> [--force] [--agent <name>]` | Perform JTBD analysis on an existing spec |
