@@ -264,7 +264,9 @@ impl TaskStatus {
     pub fn parse_status_cell(cell: &str) -> Option<(Self, Option<u64>)> {
         let cell = cell.trim();
         let (name, rest) = cell.split_once(char::is_whitespace).unwrap_or((cell, ""));
-        let status = Self::parse(name)?;
+        // Cells are hand- or model-written (`Completed`, `Blocked`), so the
+        // name is matched without regard to case.
+        let status = Self::parse(&name.to_ascii_lowercase())?;
         let completed_at = rest
             .trim()
             .strip_prefix('(')

@@ -48,7 +48,9 @@
 //! `material`, `metrics` and `palette`.
 
 use codemason_app_core::app::SpecOutcome;
-use codemason_app_core::message_blocks::{SPEC_HALTED_NOTE, SpecTaskRow, SpecTaskState};
+use codemason_app_core::message_blocks::{
+    SPEC_CONVERGE_HINT, SPEC_HALTED_NOTE, SpecTaskRow, SpecTaskState,
+};
 use egui::{Align, Color32, Layout, RichText};
 
 use crate::material::badge::{BadgeTone, badge};
@@ -254,8 +256,9 @@ pub fn running_ui(ui: &mut egui::Ui, palette: &Palette, block: &SpecBlock<'_>) {
 /// Draw a run that has ended.
 ///
 /// The record names the outcome and how many tasks completed, and carries the
-/// outcome's note when there is one - the status a spec was left at, or what
-/// stopped the run. Nothing on it responds to a click.
+/// outcome's note - the status a spec was left at, what stopped the run, or,
+/// for a run that implemented every task, the `/spec converge` next step.
+/// Nothing on it responds to a click.
 ///
 /// # Arguments
 ///
@@ -291,14 +294,16 @@ pub fn settled_ui(ui: &mut egui::Ui, palette: &Palette, block: &SettledSpecBlock
                 );
             });
         });
-        if let SpecOutcome::LeftAs(note) | SpecOutcome::Stopped(note) = block.outcome {
-            ui.add_space(space::XS);
-            ui.label(
-                RichText::new(note)
-                    .size(text_size::SMALL + 1.0)
-                    .color(rgb(palette.m3.on_surface_variant)),
-            );
-        }
+        let note = match block.outcome {
+            SpecOutcome::LeftAs(note) | SpecOutcome::Stopped(note) => note.as_str(),
+            SpecOutcome::Implemented => SPEC_CONVERGE_HINT,
+        };
+        ui.add_space(space::XS);
+        ui.label(
+            RichText::new(note)
+                .size(text_size::SMALL + 1.0)
+                .color(rgb(palette.m3.on_surface_variant)),
+        );
     });
 }
 
@@ -346,9 +351,11 @@ pub fn card_height(block: &SpecBlock<'_>, row_height: f32) -> f32 {
 /// The height the record is expected to take.
 #[must_use]
 pub fn settled_height(outcome: &SpecOutcome, row_height: f32) -> f32 {
+    // Every outcome draws one note line: its own note, or the converge hint.
     let note = match outcome {
-        SpecOutcome::Implemented => 0.0,
-        SpecOutcome::LeftAs(_) | SpecOutcome::Stopped(_) => space::XS + row_height,
+        SpecOutcome::Implemented | SpecOutcome::LeftAs(_) | SpecOutcome::Stopped(_) => {
+            space::XS + row_height
+        }
     };
     CARD_STROKE.mul_add(
         2.0,

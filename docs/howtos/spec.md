@@ -56,6 +56,17 @@ compliance, and orchestrate implementation.
   frontmatter linkage.
 - **Branch-per-spec** — optionally creates a dedicated git branch
   (`spec/<specname>`) for each specification.
+- **Project constitution** — `/spec constitution` creates and amends
+  `specs/CONSTITUTION.md`; with `sdd.constitution` on, plans must answer to its
+  articles through Phase -1 gates.
+- **Guided clarification** — `/spec clarify` turns a spec's open questions into
+  a short question-and-answer session and writes the answers back.
+- **Cross-artifact analysis** — `/spec analyze` checks, without writing
+  anything, that `SPEC.md`, `PLAN.md` and `TASKS.md` agree.
+- **Requirement checklists** — `/spec checklist` writes questions about the
+  quality of the requirements; `/spec impl` waits until you tick them all.
+- **Convergence** — `/spec converge` checks the code against every
+  requirement after implementation and adds tasks for what is missing.
 
 ### What it does not do
 
@@ -178,6 +189,33 @@ Each spec should use at least one of each template type. Requirements are
 numbered as `FR-001`, `FR-002`, etc. (functional requirements) or
 `NFR-001`, `NFR-002`, etc. (non-functional requirements).
 
+### Requirement formats codemason reads
+
+New specs use a heading with the sentence in backticks:
+
+```markdown
+### FR-001 - Sync on save
+
+`When the user saves a note, the system shall upload it to the server.`
+```
+
+Validation, coverage and `/spec analyze` also read the styles older specs use,
+so they need no rewrite:
+
+| Style | Example |
+|-------|---------|
+| Heading, plain or quoted paragraph | `### FR-001 (Ubiquitous)` then `The system **shall** ...` or `> When ..., the system shall ...` |
+| Bold ID with a separator | `**FR-001** - The system shall ...`, `**FR-001** — ...` |
+| Bold ID with an EARS type | `**FR-001 (Ubiquitous)** The system shall ...`, or the text on the next line |
+| Plain ID with a separator | `FR-001: The system **shall** ...`, `FR-001 (ubiquitous) — ...` |
+| List item | `- **FR-001** The system shall ...` |
+| Table row | `NFR-004` in the first cell, `The ledger shall be append-only.` in the next |
+
+Bold markers are dropped and wrapped lines joined, so the EARS checks see the
+whole sentence. A line that only mentions an ID (`FR-001 and FR-002 share a
+cache`, `FR-001-FR-003`, a traceability row with no "shall") is not a
+definition, and the first definition of an ID wins.
+
 ### Example SPEC.md structure
 
 ```markdown
@@ -247,6 +285,23 @@ to the SPEC.md body.
 /spec create data-export Add CSV and JSON export for all list views --from-research export-format-study
 ```
 
+`SPEC.md` starts with a `## User Stories` section: one story per heading,
+numbered in priority order, each a usable increment on its own. `/spec plan`
+turns each story into a phase of tasks (see 5.4).
+
+```markdown
+## User Stories
+
+### US1 (P1) - Edit offline
+
+As a field engineer, I want my notes saved while offline, so that a dead
+spot does not lose my work.
+
+**Requirements:** FR-001, FR-003
+**Independent test:** Turn off the network, edit a note, reconnect; the edit
+reaches the server.
+```
+
 ### 5.3 `/spec specify <specname> <feature> [--from-research <name>]`
 
 Create a `SPEC.md` only — no `PLAN.md` or `TESTPLAN.md`. This separates the
@@ -265,6 +320,8 @@ creates a `spec/<specname>` git branch.
 /spec specify auth-v2 Implement OAuth2 with PKCE --from-research oauth-study
 ```
 
+The spec includes the same `## User Stories` section as `/spec create` (5.2).
+
 ### 5.4 `/spec plan <spec-id> <tech-context>`
 
 Generate or regenerate `PLAN.md` from an existing `SPEC.md` using the
@@ -279,6 +336,24 @@ When `sdd.data_model` is enabled, the prompt also instructs the agent to
 generate an optional `data-model.md` artifact. When `sdd.contracts` is
 enabled, it instructs the agent to generate an optional `contracts/`
 directory. When `FEEDBACK.md` exists, its notes are surfaced in the prompt.
+
+The plan also gets:
+
+- a `## Milestones` section that groups every task into phases: `### Setup`,
+  `### Foundational`, one `### US1 (P1) - <title>` per user story, then
+  `### Polish`, each listing its tasks by ID (`- T-004`);
+- a `[P]` prefix on a task title when the task can run in parallel with the
+  other `[P]` tasks of its phase (no shared file, no dependency between them),
+  which `/spec impl --parallel` uses (5.15).
+
+Next to `PLAN.md` the agent writes two more files:
+
+- `research.md`: one section per key technical decision, each with
+  **Decision**, **Alternatives considered** (and why each was rejected) and
+  **Rationale**.
+- `quickstart.md`: the shortest runnable path to see the feature work: setup
+  commands, then numbered steps with the exact command or UI action and the
+  expected result. `/spec tasks` keeps this file (5.16).
 
 ```text
 /spec plan websocket Use tokio-tungstenite for WebSocket server, Redis for pub/sub
@@ -339,6 +414,11 @@ Validation checks include:
   `sdd.consistency_checks` is enabled)
 - **Phase -1 gates** — validates pre-implementation gate checkboxes (when
   `sdd.phase_minus_one_gates` is enabled)
+- **Constitution** — reports an error for each unchecked Phase -1 gate whose
+  article is in `specs/CONSTITUTION.md`, unless `PLAN.md` has a
+  `## Complexity Tracking` section, and for amendment-log rows missing a date,
+  rationale or compatibility note (when `sdd.constitution` is enabled; see
+  5.21)
 
 ```text
 /spec validate websocket
@@ -465,7 +545,7 @@ always agree on format) contains:
 /spec coverage websocket
 ```
 
-### 5.15 `/spec impl <spec-id> [--task <ID>] [--dry-run]`
+### 5.15 `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists] [--parallel]`
 
 Implement a spec by executing its `PLAN.md` tasks in dependency order. The
 runner reads the plan, resolves dependency order, and constructs per-task
@@ -476,6 +556,13 @@ Flags:
 - `--task <ID>` — execute only the specified task and its transitive
   dependencies
 - `--dry-run` — display the execution plan without actually running tasks
+- `--ignore-checklists` — start even though `checklists/` has unticked items
+  (see 5.24)
+- `--parallel` — run each group of `[P]` tasks in one phase at the same time:
+  the agent starts one background sub-agent per task (`new_agent`), waits for
+  all of them (`wait_agents`), and the run moves on once the whole group is
+  done. A blocked task in the group stops the run. Tasks without `[P]` still
+  run one at a time.
 
 Alias: `/spec implement`
 
@@ -483,6 +570,8 @@ Alias: `/spec implement`
 /spec impl websocket                       # implement all tasks in order
 /spec impl websocket --dry-run             # preview the execution plan
 /spec impl websocket --task T-003          # implement only T-003 and its deps
+/spec impl websocket --ignore-checklists   # start despite unticked checklist items
+/spec impl websocket --parallel            # hand [P] task groups to sub-agents
 /spec implement auth-v2                    # alias
 ```
 
@@ -490,11 +579,64 @@ Progress is reported through the `spec_task_update` tool, which
 creates-or-updates the session tracker task for each spec task (seeded from
 the spec's `PLAN.md` entry) as the runner works through the plan.
 
+Before it starts (and in `--dry-run`), `/spec impl` runs the same checks as
+`/spec analyze` (5.23). Critical findings print a warning; they do not stop
+the run. Output for the example spec in 5.21:
+
+```text
+From: /spec impl
+
+[warn] `notes-sync` has 2 critical analysis finding(s); run `/spec analyze notes-sync` to see them. This does not stop the run.
+
+From: /spec impl --dry-run
+
+## Dry Run: notes-sync
+
+**Tasks to execute:** 3
+
+| # | ID | Title | Effort | Priority | Dependencies | Status |
+|---|----|-------|--------|----------|--------------|--------|
+| 1 | T-001 | Upload on save | M | High | - | pending |
+| 2 | T-002 | Side-by-side conflict view | M | High | T-001 | pending |
+| 3 | T-003 | Retry with backoff | S | Medium | T-001 | pending |
+
+No tasks were executed. Remove `--dry-run` to begin implementation.
+```
+
 ### 5.16 `/spec tasks <spec-id>`
 
 Generate `TASKS.md` containing an ordered task list derived from the existing
 `PLAN.md`, plus `quickstart.md` with key validation scenarios derived from
 `SPEC.md` requirements.
+
+`quickstart.md` is only a fallback: when the file exists and was written by
+`/spec plan` (5.4), `/spec tasks` keeps it and says so in the status line. It
+rewrites only a missing file or its own earlier output.
+
+When `PLAN.md` has a `## Milestones` section, `TASKS.md` also lists the tasks
+by phase, ticked when completed. Output for a plan with a Setup task, two `[P]`
+tasks for one story, a Polish task and one task in no phase:
+
+```markdown
+## Phases
+
+### Setup
+
+- [x] T-001 Create the crate
+
+### US1 (P1) - Sign in
+
+- [ ] T-002 [P] Login form (FR-001)
+- [ ] T-003 [P] Session store (FR-002)
+
+### Polish
+
+- [ ] T-004 Docs pass
+
+### Other tasks
+
+- [ ] T-005 Stray task (FR-003)
+```
 
 ```text
 /spec tasks websocket
@@ -618,6 +760,473 @@ confirmation prompt.
 /spec delete old-feature --yes
 ```
 
+### The example spec used in 5.21 to 5.23
+
+The output blocks in the next three sections were captured by running the
+commands against this small spec, with
+`"sdd": { "constitution": true, "clarification_markers": true, "phase_minus_one_gates": true }`
+in `codemason.json`. Output is shown as text rather than as screenshots, and
+is the same in the GUI message window.
+
+`specs/notes-sync/SPEC.md` (it omits the Executive Summary and other sections
+a full spec has, so `/spec validate` also reports those as missing):
+
+```markdown
+---
+status: draft
+id: notes-sync
+---
+# Specification: Notes Sync
+
+## Functional Requirements
+
+### FR-001 - Sync on save
+
+`When the user saves a note, the system shall upload it to the server.`
+
+### FR-002 - Conflict view
+
+`If two devices edit the same note, then the system shall show both versions side by side.`
+
+### FR-003 - Offline queue
+
+`While the device is offline, the system shall queue changes and keep them fast.`
+
+Synced notes are kept on the server [NEEDS CLARIFICATION: for how long?].
+```
+
+`specs/notes-sync/PLAN.md`:
+
+```markdown
+## Tasks
+
+| ID | Title | Requirement | Effort | Priority | Status | Dependencies |
+|---|---|---|---|---|---|---|
+| T-001 | Upload on save | FR-001 | M | High | Pending | - |
+| T-002 | Side-by-side conflict view | FR-002 | M | High | Pending | T-001 |
+| T-003 | Retry with backoff | FR-004 | S | Medium | Pending | T-001 |
+
+## Phase -1 Gates
+
+- [ ] **Simplicity:** adds a separate sync service
+- [x] **Anti-Abstraction:** no new layers
+- [x] **Integration-First:** tests hit a real server
+```
+
+`specs/notes-sync/TASKS.md` lists only T-001 and T-002 (it was generated
+before T-003 was added to the plan).
+
+The spec has five deliberate problems: an open clarification, a vague term
+("fast"), a requirement with no task (FR-003), a task citing a requirement
+that does not exist (FR-004), and an unchecked Simplicity gate.
+
+### 5.21 `/spec constitution [<amendment request>]`
+
+Create, show or amend the project constitution, `specs/CONSTITUTION.md`. One
+constitution governs every spec in the project. Articles are
+`## Article <n>: <Title>` headings; changes are recorded as rows of a
+`## Amendment Log` table.
+
+- **No argument:** if the file is missing, it is created from the five default
+  articles; then it is shown.
+- **With a request:** the agent amends the file. It may edit only
+  `specs/CONSTITUTION.md`, must keep the article headings and numbering, and
+  must add one amendment-log row per changed article with today's date, the
+  rationale and a backward-compatibility assessment (no empty cell). It asks
+  you first if the request is unclear or removes a principle without a reason.
+
+What the constitution changes (only with `sdd.constitution` on; the command
+says so when the flag is off):
+
+- `/spec plan` lists every article in its prompt and requires a
+  `## Phase -1 Gates` checklist in `PLAN.md` (Simplicity, Anti-Abstraction,
+  Integration-First), with a `## Complexity Tracking` section for any gate
+  the plan cannot pass.
+- `/spec validate` and `/spec analyze` report an unchecked gate as an error
+  when the constitution has the article behind it, unless `PLAN.md` has a
+  `## Complexity Tracking` section. Gates match articles by title prefix, so
+  the `Integration-First` gate is governed by `Article 4: Integration-First
+  Testing`. Deleting an article stops its gate being enforced.
+- An amendment-log row missing its date, rationale or compatibility note is
+  an error.
+
+```text
+/spec constitution
+/spec constitution "Allow up to four projects when a plugin host needs them"
+/spec constitution "Add an article: every public API change needs a migration note"
+```
+
+Output of `/spec constitution` in a project without one:
+
+```text
+From: /spec constitution
+
+Created `specs/CONSTITUTION.md` from the default articles.
+
+# Constitution
+
+Immutable architectural principles that govern generated implementations.
+These articles constrain how plans and tasks are structured.
+
+## Article 1: Library-First
+
+Depend on libraries, not frameworks. Avoid vendor lock-in. Prefer composing from small libraries over building monolithic subsystems.
+
+## Article 2: Simplicity
+
+Do the simplest thing that works. No speculative abstractions. If a senior engineer would say it is overcomplicated, simplify.
+
+## Article 3: Anti-Abstraction
+
+Abstract only when you have three concrete examples. No premature abstraction for single-use code.
+
+## Article 4: Integration-First Testing
+
+Test through public interfaces. Test the integration, not the implementation. Write tests before source files.
+
+## Article 5: Constitutional Amendment Process
+
+Amendments require a dated changelog entry and version increment. Existing articles are immutable unless amended through this process.
+
+---
+
+*Amendments require a dated changelog entry and version increment.*
+```
+
+After an amendment, the end of the file looks like this:
+
+```markdown
+## Amendment Log
+
+| Date | Article | Rationale | Compatibility |
+|------|---------|-----------|---------------|
+| 2026-12-14 | Article 2 | Plugin hosts need a separate loader process | Existing plans unaffected; new plans may cite this in Complexity Tracking |
+```
+
+How a constitution failure shows up in `/spec validate notes-sync` (the
+unchecked Simplicity gate; the missing-section lines are trimmed):
+
+```text
+  [ERROR] Constitution - Phase -1 gate 'Simplicity' is unchecked, so the plan breaks Article 2: Simplicity; justify it in a '## Complexity Tracking' section of PLAN.md or change the plan (at file)
+  [WARNING] Clarification - Unresolved clarification marker: [NEEDS CLARIFICATION: for how long?] (at line 21)
+  [WARNING] Plan - PLAN.md references unknown requirement FR-004 (at file)
+  [WARNING] Phase -1 Gate - Phase -1 gate 'Simplicity' is unchecked - must be acknowledged before implementation (FR-008) (at file)
+```
+
+To accept the exception instead of changing the plan, add to `PLAN.md`:
+
+```markdown
+## Complexity Tracking
+
+| Gate | Article | Why it is needed | Simpler alternative rejected |
+|------|---------|------------------|------------------------------|
+| Simplicity | Article 2 | Sync must survive app restarts | In-process queue loses edits on crash |
+```
+
+### 5.22 `/spec clarify <spec-id> [<focus>]`
+
+Resolve a spec's open questions by asking you about them, then write the
+answers into `SPEC.md`. Run it between `/spec specify` and `/spec plan`.
+
+1. The open questions are found in code, not by the model:
+   `[NEEDS CLARIFICATION]` markers first, then the vague terms ("fast",
+   "scalable", "some") and undefined acronyms that ambiguity detection finds,
+   each with its line number and nearest requirement.
+2. With none, the command says so and asks nothing.
+3. Otherwise the agent picks at most five, the ones that most change scope,
+   data, security or tests (questions about `<focus>` first when you give
+   one), and asks them one at a time in the question dialog. Each question
+   offers a recommended answer first and an `Other (I will type it)` option.
+4. After each answer, before the next question, the agent rewrites the
+   affected requirement so it is testable, removes its marker, and records
+   `- Q: ... -> A: ...` under `## Clarifications` / `### Session <date>`.
+5. Say stop, done or skip to end early; answers already given are kept. The
+   agent may not change the frontmatter, the status or any other file.
+
+```text
+/spec clarify notes-sync
+/spec clarify notes-sync data retention and privacy
+```
+
+Output of `/spec clarify notes-sync`:
+
+```text
+From: /spec clarify
+
+Found 2 open question(s) in `specs/notes-sync/SPEC.md`; asking up to five, one at a time.
+```
+
+The list the agent starts from (from its prompt):
+
+```text
+- line 21: [NEEDS CLARIFICATION: for how long?]
+- line 19 (FR-003): vague term "fast" - replace with a measurable criterion
+```
+
+The first question then appears in the question dialog. The wording and
+options come from the model; a typical first question:
+
+```text
+How long should synced notes be kept on the server?
+  > 1 year after the last edit (recommended)
+    Until the user deletes them
+    30 days
+    Other (I will type it)
+```
+
+After two answers (the answers here are examples), `SPEC.md` ends like this:
+
+```markdown
+### FR-003 - Offline queue
+
+`While the device is offline, the system shall queue changes and upload them within 5 seconds of reconnecting.`
+
+Synced notes are kept on the server for 1 year after their last edit.
+
+## Clarifications
+
+### Session 2026-12-14
+
+- Q: How long should synced notes be kept on the server? -> A: 1 year after the last edit
+- Q: What does "fast" mean for the offline queue? -> A: Upload within 5 seconds of reconnecting
+```
+
+On a spec with nothing to ask:
+
+```text
+From: /spec clarify
+
+No open questions in `specs/clean/SPEC.md`: no `[NEEDS CLARIFICATION]` markers, vague terms or undefined acronyms.
+```
+
+### 5.23 `/spec analyze <spec-id> [--deep]`
+
+Check that a spec's files agree with each other. `/spec validate` checks each
+file on its own terms; `/spec analyze` checks them against each other. It
+never writes a file, so it is safe to run at any time; run it before
+`/spec status <id> approved` and before `/spec impl`.
+
+| Severity | Finding |
+|----------|---------|
+| critical | A task cites a requirement ID that `SPEC.md` does not define |
+| critical | `PLAN.md` breaks a constitution article without justification (only with `sdd.constitution` on) |
+| high | A requirement has no task in `PLAN.md` |
+| high | An unresolved `[NEEDS CLARIFICATION]` marker (fix with `/spec clarify`) |
+| high | `PLAN.md` has no task table (reported alone; the coverage checks are skipped) |
+| high | `PLAN.md` has no `## Phase -1 Gates` section, so it predates the constitution (only with `sdd.constitution` on; run `/spec plan`) |
+| medium | A task is in `PLAN.md` but not `TASKS.md`, or the reverse (fix with `/spec tasks`) |
+| low | A task traces to no requirement |
+
+Requirement cells may list IDs (`FR-001, FR-003`) or ranges (`FR-005-FR-009`,
+`FR-005..FR-009`, `FR-001 through FR-016`); every ID in a range counts as
+covered. Ranges wider than 1,000 IDs keep only their endpoints.
+
+`--deep` also gives the agent the three files and this report and asks for a
+review of what code cannot see: requirements and tasks that contradict each
+other, tasks that would not meet the acceptance criteria they cite, a term
+used with two meanings, and plan choices the spec rules out. The agent
+answers with a severity-ranked table and is told not to modify any file.
+
+```text
+/spec analyze notes-sync
+/spec analyze notes-sync --deep
+```
+
+Output of `/spec analyze notes-sync`:
+
+```text
+From: /spec analyze
+
+## Analysis: `notes-sync`
+
+2 critical, 2 high, 1 medium, 0 low
+
+| Severity | Finding |
+|---|---|
+| critical | Phase -1 gate 'Simplicity' is unchecked, so the plan breaks Article 2: Simplicity; justify it in a '## Complexity Tracking' section of PLAN.md or change the plan |
+| critical | T-003 (Retry with backoff) cites FR-004, which SPEC.md does not define |
+| high | SPEC.md line 21 is still undecided: [NEEDS CLARIFICATION: for how long?]; run /spec clarify |
+| high | FR-003 has no task in PLAN.md; run /spec plan or /spec update |
+| medium | T-003 is in PLAN.md but not in TASKS.md; run /spec tasks |
+```
+
+After `/spec clarify`, adding a Complexity Tracking section, re-running
+`/spec plan` and `/spec tasks`, the same command prints:
+
+```text
+From: /spec analyze
+
+## Analysis: `notes-sync`
+
+No issues found: SPEC.md, PLAN.md and TASKS.md agree.
+```
+
+### 5.24 `/spec checklist <spec-id> [<focus>]`
+
+Write a requirement-quality checklist: "unit tests for the requirements".
+Each item asks whether `SPEC.md` is complete, unambiguous, consistent and
+measurable ("Is the session timeout quantified?"), never whether the code
+works. You tick the items; `/spec impl` will not start until every item in
+`specs/<id>/checklists/` is ticked.
+
+- The file is `specs/<id>/checklists/<focus>.md`: the focus is lower-cased
+  and every run of other characters becomes one `-` (`Security & Auth` gives
+  `security-auth.md`). With no focus it is `requirements.md`.
+- The agent reads `SPEC.md` and `PLAN.md` and writes 8 to 20 items, grouped
+  by quality dimension, each one `- [ ] CHK001 <question> [<dimension>, Spec FR-NNN]`
+  or `[Gap]` when the spec says nothing.
+- Run it again on the same focus to extend the file: existing items, ticked or
+  not, are kept with their IDs and wording.
+- The agent may not tick an item, and may not change `SPEC.md`, `PLAN.md` or
+  any other file. Implementation prompts also forbid editing `checklists/`.
+
+```text
+/spec checklist notes-sync
+/spec checklist notes-sync security
+/spec checklist notes-sync "Security & Auth"
+```
+
+Output of `/spec checklist notes-sync security`:
+
+```text
+From: /spec checklist
+
+Writing `specs/notes-sync/checklists/security.md`. Tick each item yourself once SPEC.md satisfies it; `/spec impl` waits until every item is ticked.
+```
+
+A checklist the agent writes looks like this (the wording comes from the
+model):
+
+```markdown
+# Security checklist: Notes Sync
+
+## Completeness
+
+- [ ] CHK001 Is authentication required for every upload in FR-001? [Completeness, Spec FR-001]
+- [ ] CHK002 Is it specified who may see the other device's version in FR-002? [Completeness, Spec FR-002]
+
+## Measurability
+
+- [ ] CHK003 Is the retention period for synced notes stated as a number? [Measurability, Gap]
+```
+
+How `/spec impl` uses checklists:
+
+| Situation | What happens |
+|-----------|--------------|
+| Every item ticked, or no `checklists/` directory | The run starts |
+| An item unticked | Refuses, lists each item with its file and line, and starts nothing |
+| An item unticked, `--ignore-checklists` | Prints a `[warn]` line and starts |
+| An item unticked, `--dry-run` | Prints a `[warn]` line and shows the plan |
+| `sdd.quality_checklists` on and no `checklists/` directory | The first real run writes `checklists/requirements.md` (five standard items) and waits for it |
+
+`/spec impl notes-sync` with two unticked items:
+
+```text
+From: /spec impl
+
+`notes-sync` has 2 unticked checklist item(s); implementation has not started.
+
+- checklists/security.md:5 CHK001 Is authentication required for every upload in FR-001? [Completeness, Spec FR-001]
+- checklists/security.md:10 CHK003 Is the retention period for synced notes stated as a number? [Measurability, Gap]
+
+Tick each item in `specs/notes-sync/checklists/` once SPEC.md satisfies it, or run `/spec impl notes-sync --ignore-checklists` to start anyway.
+```
+
+To tick an item, change `- [ ]` to `- [x]` in the file. Fix `SPEC.md` first
+when the item points at a real gap (`/spec clarify` helps).
+
+### 5.25 `/spec converge <spec-id>`
+
+Check that the code meets the spec. `/spec impl` ends when the agent marks its
+own tasks completed; nothing re-reads the code. `/spec converge` does.
+
+1. Code finds the files changed since implementation started: the last commit
+   before the spec's most recent move to `in_progress`, diffed against the
+   working tree (`git diff --stat`), plus untracked files. Without git, a
+   start time or an earlier commit, it says so and the agent searches the
+   repository instead.
+2. The agent checks every FR and NFR against the code and its tests. A
+   completed task is not evidence on its own.
+3. **All met:** `PLAN.md` is left byte for byte unchanged.
+4. **Some unmet:** one `Converge: ...` task per unmet requirement is appended
+   to the end of the `## Tasks` table, numbered after the highest existing ID,
+   `Pending`. Existing rows are never changed. Run `/spec impl <id>` to
+   implement them, then converge again.
+5. Either way the verdict is appended to `specs/<id>/CONVERGENCE.md`.
+6. The agent may not change code, tests, `SPEC.md` or any other file.
+
+```text
+/spec converge notes-sync
+```
+
+Output:
+
+```text
+From: /spec converge
+
+Checking every requirement in `specs/notes-sync/SPEC.md` against the code. Unmet requirements get `Converge:` tasks from T-004 in PLAN.md; the verdict is logged in `specs/notes-sync/CONVERGENCE.md`.
+```
+
+The agent then reports every requirement (met or unmet, with the file and
+test that show it). After two runs, `CONVERGENCE.md` reads:
+
+```markdown
+# Convergence log
+
+| Date | Result | Unmet requirements |
+|------|--------|--------------------|
+| 2026-12-12 | Not converged | FR-003 |
+| 2026-12-14 | Converged | - |
+```
+
+and the first run appended this row to `PLAN.md`'s task table:
+
+```markdown
+| T-004 | Converge: queue offline edits and upload within 5 s of reconnecting | FR-003 | M | High | Pending | T-001 |
+```
+
+When a `/spec impl` run completes every task, its finished-run record ends
+with `next: /spec converge <id> checks the code against the spec`.
+
+`/spec status <id> verified` reads the last row of `CONVERGENCE.md`. It always
+makes the transition, but adds a warning when the spec was never converged or
+the last check found unmet requirements:
+
+```text
+From: /spec status
+
+**notes-sync** transitioned from `implemented` to `verified`.
+
+[warn] `notes-sync` has never been checked for convergence; run `/spec converge notes-sync` to check the code against the spec.
+```
+
+### Project templates (`specs/.templates/`)
+
+A project can set its own layout for generated files. Put a Markdown file in
+`specs/.templates/`:
+
+| File | Used by |
+|------|---------|
+| `spec.md` | `/spec create`, `/spec specify` (SPEC.md) |
+| `plan.md` | `/spec create`, `/spec plan`, `/spec update` (PLAN.md) |
+| `testplan.md` | `/spec create`, `/spec update` (TESTPLAN.md) |
+| `constitution.md` | `/spec constitution`, when it creates `CONSTITUTION.md` |
+
+The agent writes spec files, so a template is added to the generation prompt
+as the structure to follow: its headings and section order, with its
+guidance text replaced by real content. Where the template conflicts with the
+fixed rules (frontmatter, `FR-NNN` IDs, the task table's columns), the rules
+win, because `/spec validate` and `/spec impl` read them. A constitution
+template is copied as-is. A missing or blank template uses the built-in
+layout, and `.templates` is never listed as a spec.
+
+```text
+mkdir -p specs/.templates
+printf '## Risks And Mitigations\n\n<one row per risk>\n' > specs/.templates/spec.md
+/spec specify notes Sync notes between devices
+```
+
 ### Spec file write semantics
 
 All spec files are written atomically: content is written to a uniquely named
@@ -712,11 +1321,11 @@ The `PLAN.md` task table uses these columns:
 | Column | Description |
 |--------|-------------|
 | ID | Task identifier (T-001, T-002, ...) |
-| Title | Human-readable task title |
+| Title | Human-readable task title; a leading `[P]` marks it safe to run in parallel within its phase |
 | Requirement | Linked requirement IDs (FR-007, NFR-003, ...) |
 | Effort | Size estimate: S, M, or L |
 | Priority | Critical, High, Medium, or Low |
-| Status | Task status: Pending, in_progress, completed, or blocked (initially Pending) |
+| Status | Task status: Pending, in_progress, completed, or blocked (initially Pending; read without regard to case) |
 | Dependencies | Task IDs that must complete first (an inclusive range such as `T-001–T-014` expands to every spanned ID) |
 
 ### Dependency ordering
@@ -825,11 +1434,17 @@ planning, allowing for review and clarification between stages.
 ### SDD workflow stages
 
 ```
+0. /spec constitution                (once per project, optional)
+       ↓
+   specs/CONSTITUTION.md: the principles every plan answers to
+       ↓
 1. /spec specify <name> <feature>
        ↓
    SPEC.md created with [NEEDS CLARIFICATION] markers
        ↓
-2. Review SPEC.md, resolve clarification markers
+2. /spec clarify <name>
+       ↓
+   Up to five questions answered; SPEC.md updated
        ↓
 3. /spec validate <name>
        ↓
@@ -838,14 +1453,27 @@ planning, allowing for review and clarification between stages.
 4. /spec plan <name> <tech-context>
        ↓
    PLAN.md created from SPEC.md + technology context
+   (with Phase -1 gates when the constitution is on)
        ↓
 5. /spec tasks <name>
        ↓
    TASKS.md + quickstart.md created
        ↓
-6. /spec status <name> approved
+6. /spec analyze <name>
        ↓
-7. /spec impl <name>
+   SPEC.md, PLAN.md and TASKS.md agree
+       ↓
+7. /spec checklist <name> [<focus>]  (optional)
+       ↓
+   You tick every item once SPEC.md satisfies it
+       ↓
+8. /spec status <name> approved
+       ↓
+9. /spec impl <name>
+       ↓
+10. /spec converge <name>
+       ↓
+   Converged, or new tasks: back to step 9
        ↓
    Tasks executed in dependency order
 ```
@@ -904,8 +1532,8 @@ SDD capabilities are gated by configuration flags in `codemason.json` under the
 | Flag | Effect |
 |------|--------|
 | `clarification_markers` | Enable `[NEEDS CLARIFICATION]` marker detection in validation |
-| `quality_checklists` | Embed quality checklists in spec and plan templates |
-| `constitution` | Generate and parse `CONSTITUTION.md` architectural-principles artifact |
+| `quality_checklists` | The first real `/spec impl` of a spec with no `checklists/` directory writes `checklists/requirements.md` and waits for its five items to be ticked (5.24). `/spec checklist` and the impl gate work with the flag off |
+| `constitution` | Bind `/spec plan` to `specs/CONSTITUTION.md` and check plans against it in `/spec validate` and `/spec analyze` (5.21). `/spec constitution` works with the flag off |
 | `phase_minus_one_gates` | Enable Phase -1 pre-implementation gate validation |
 | `branch_per_spec` | Create a git branch (`spec/<specname>`) per spec on `/spec specify` |
 | `research_artifacts` | Link research artifacts into SPEC.md frontmatter |
@@ -947,6 +1575,7 @@ SDD capabilities are gated by configuration flags in `codemason.json` under the
 | `Contradiction` | Opposing requirement claims detected |
 | `Gap` | Missing testable criteria or coverage gaps |
 | `PhaseMinusOneGate` | Pre-implementation gate checkboxes not checked |
+| `Constitution` | An unchecked gate breaks a constitution article with no Complexity Tracking entry, or an amendment-log row is incomplete (5.21) |
 
 ### Validation categories gated by SDD flags
 
@@ -1140,8 +1769,8 @@ The `sdd.feedback_loop` flag enables this feature:
 # Step 1: Specify the feature
 /spec specify websocket Add a real-time collaborative editing feature using WebSockets
 
-# Step 2: Review the generated SPEC.md, resolve [NEEDS CLARIFICATION] markers
-# (manually edit specs/websocket/SPEC.md)
+# Step 2: Answer the spec's open questions (up to five, one at a time)
+/spec clarify websocket
 
 # Step 3: Validate
 /spec validate websocket
@@ -1152,8 +1781,13 @@ The `sdd.feedback_loop` flag enables this feature:
 # Step 5: Generate task list and quickstart
 /spec tasks websocket
 
-# Step 6: Check coverage
+# Step 6: Check coverage and that SPEC.md, PLAN.md and TASKS.md agree
 /spec coverage websocket
+/spec analyze websocket
+
+# Step 6b: Write a security checklist, then tick its items in
+# specs/websocket/checklists/security.md once SPEC.md satisfies them
+/spec checklist websocket security
 
 # Step 7: Move through the lifecycle
 /spec status websocket in_review
@@ -1164,6 +1798,10 @@ The `sdd.feedback_loop` flag enables this feature:
 
 # Step 9: Implement
 /spec impl websocket
+
+# Step 9b: Check the code against the spec; if tasks were added,
+# run /spec impl websocket again, then converge again
+/spec converge websocket
 
 # Step 10: Verify and archive
 /spec status websocket implemented
@@ -1278,6 +1916,38 @@ The `sdd.feedback_loop` flag enables this feature:
 
 ---
 
+### Example 9: A constitution-governed project
+
+```text
+# Once per project: turn the constitution on in codemason.json
+#   "sdd": { "constitution": true, "phase_minus_one_gates": true }
+
+# Create the constitution and review the default articles
+/spec constitution
+
+# Adjust a principle; the agent logs the change with rationale and compatibility
+/spec constitution "Allow up to four projects when a plugin host needs them"
+
+# Plans now carry a Phase -1 Gates checklist answering to the articles
+/spec plan websocket Use tokio-tungstenite for WebSocket server, Redis for pub/sub
+
+# An unchecked gate without a Complexity Tracking entry is an error here
+/spec validate websocket
+/spec analyze websocket
+```
+
+### Example 10: Fixing what `/spec analyze` finds
+
+```text
+/spec analyze notes-sync            # 2 critical, 2 high, 1 medium (see 5.23)
+/spec clarify notes-sync            # resolves the open marker and "fast"
+# edit PLAN.md: add ## Complexity Tracking for the Simplicity gate
+/spec update notes-sync             # replans: drops FR-004, adds a task for FR-003
+/spec tasks notes-sync              # brings TASKS.md back in line with PLAN.md
+/spec analyze notes-sync            # No issues found
+/spec analyze notes-sync --deep     # optional agent review for contradictions
+```
+
 ## 17. Tips for good specs
 
 - **Use specific feature descriptions.** "Add a real-time collaborative
@@ -1339,6 +2009,19 @@ coding agent can read and track specs without slash commands:
 | `contracts/` not generated | `sdd.contracts` not enabled | Enable the flag in `codemason.json` |
 | JTBD overwrites existing file | `--force` not specified | Re-run with `--force` to overwrite |
 | Feedback not surfaced in plan | `sdd.feedback_loop` not enabled | Enable the flag in `codemason.json` |
+| `/spec constitution` says `sdd.constitution` is off | The file exists but plans and validation ignore it | Set `"sdd": { "constitution": true }` in `codemason.json` |
+| `[ERROR] Constitution - Phase -1 gate '...' is unchecked` | The plan breaks the article behind that gate | Change the plan and tick the gate, or add a `## Complexity Tracking` section to `PLAN.md` explaining the exception |
+| `CONSTITUTION.md: amendment ... is missing rationale` | An amendment-log row has an empty cell, or fewer than four cells | Fill in the date, article, rationale and compatibility columns |
+| `/spec clarify` asks nothing | No markers, vague terms or undefined acronyms were found | Nothing to do; add `[NEEDS CLARIFICATION: question]` where you want a question asked |
+| `/spec analyze`: `cites FR-NNN, which SPEC.md does not define` | The task cites a missing requirement, or the requirement is written in a form the parser does not read (section 4 lists the forms it reads) | Add the requirement, or fix the task's Requirement cell |
+| `PLAN.md has no '## Phase -1 Gates' section` | The plan predates the constitution | Run `/spec plan <id>` to replan against it; until then this is one warning, not an error per gate |
+| `/spec analyze`: `is in PLAN.md but not in TASKS.md` | `TASKS.md` was generated before the plan changed | Run `/spec tasks <id>` |
+| `/spec impl` says `has N unticked checklist item(s); implementation has not started` | An item in `specs/<id>/checklists/` is still `- [ ]` | Tick it (`- [x]`) once SPEC.md satisfies it, or run with `--ignore-checklists` |
+| `checklists/requirements.md` appeared after `/spec impl` | `sdd.quality_checklists` is on and the spec had no checklists | Review and tick its five items, then run `/spec impl` again |
+| `/spec status ... verified` prints `has never been checked for convergence` | No `CONVERGENCE.md`, or it has no dated row | Run `/spec converge <id>`; the transition was still made |
+| `/spec converge` added `Converge:` tasks | Some requirements are not met by the code | Run `/spec impl <id>`, then `/spec converge <id>` again |
+| `/spec converge` says `no commit before implementation started` | Every commit is newer than the spec's move to `in_progress` | Nothing to fix: the agent searches the repository instead |
+| `/spec impl` prints `[warn] ... critical analysis finding(s)` | `/spec analyze` finds critical problems | Run `/spec analyze <id>`; the warning does not stop the run |
 
 ---
 

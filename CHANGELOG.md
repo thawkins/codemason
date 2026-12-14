@@ -62,6 +62,54 @@
   (`codemason_gui::material::editable`). The Create dialog's Tags and site
   fields are chip inputs; the plan review queries and a collection's pinned
   sources are editable lists.
+- Specs get prioritised user stories (`## User Stories`, `US1 (P1)` with an
+  independent test). `/spec plan` groups tasks into Setup, Foundational, one
+  phase per story and Polish, marks tasks that can run side by side with
+  `[P]`, and `TASKS.md` lists the tasks by phase.
+- `/spec impl --parallel`: each group of `[P]` tasks in one phase runs as
+  background sub-agents in one turn; the run moves on when the whole group is
+  done and stops if any task in it is blocked.
+- `/spec plan` also writes `research.md` (decision, alternatives, rationale)
+  and a runnable `quickstart.md`; `/spec tasks` keeps that file and writes
+  its mechanical quickstart only when none exists.
+- Project templates: `specs/.templates/{spec,plan,testplan,constitution}.md`
+  set the layout the agent follows for generated files; a constitution
+  template replaces the default articles.
+- `/spec converge <spec-id>`: the agent checks every requirement against the
+  code changed since implementation started. When all are met PLAN.md is left
+  unchanged; otherwise `Converge:` tasks are appended to its task table for the
+  next `/spec impl`. The verdict is logged in `specs/<id>/CONVERGENCE.md`;
+  `/spec status <id> verified` warns unless the last verdict is "Converged",
+  and a finished `/spec impl` run's record suggests `/spec converge`.
+- `/spec checklist <spec-id> [<focus>]`: the agent writes a requirement-quality
+  checklist to `specs/<id>/checklists/<focus>.md`. `/spec impl` refuses to
+  start while any item is unticked (listing each one), `--ignore-checklists`
+  starts anyway with a warning, and `--dry-run` only warns. Implementation
+  prompts forbid editing `checklists/`, so only the user ticks items.
+- `sdd.quality_checklists` now has an effect: the first real `/spec impl` of a
+  spec with no `checklists/` directory seeds `checklists/requirements.md` and
+  waits for it. Before, the flag only fed template sections nothing used.
+- `/spec analyze <spec-id> [--deep]` checks that `SPEC.md`, `PLAN.md` and
+  `TASKS.md` agree and ranks what it finds critical to low: tasks citing a
+  requirement `SPEC.md` does not define, constitution violations, requirements
+  with no task, open `[NEEDS CLARIFICATION]` markers, `TASKS.md` drift, and
+  tasks that trace to no requirement. It never writes a file; `--deep` also
+  asks the agent for a read-only review of contradictions and terminology.
+- `/spec impl` (including `--dry-run`) warns, without stopping, when the spec
+  has critical analysis findings.
+- `/spec clarify <spec-id> [<focus>]` lists the spec's `[NEEDS CLARIFICATION]`
+  markers, vague terms and undefined acronyms; when there are any, the agent
+  asks up to five of them one at a time and writes each answer into
+  `SPEC.md` (the requirement and a dated `## Clarifications` section).
+- `/spec constitution [<amendment request>]` creates `specs/CONSTITUTION.md`
+  from the default articles when it is missing and shows it; with a request
+  the agent amends it and logs a dated row with rationale and compatibility.
+- With `sdd.constitution` on, `/spec plan` lists the constitution's articles
+  in its prompt and asks for the `## Phase -1 Gates` checklist, and
+  `/spec validate` reports an unchecked gate as an error when the
+  constitution carries the matching article and PLAN.md has no
+  `## Complexity Tracking` section. Incomplete amendment-log rows are errors
+  too.
 - Auto-fix panel cards show the pull/merge request's live forge status from
   the watcher's last poll: merge state and verdict (`CLEAN, mergeable`),
   checks (`checks 11 pass, 2 running`, or the GitLab pipeline status) and open
@@ -100,6 +148,40 @@
 - While the Auto-fix panel is hidden, its read runs every 15 s instead of
   every 2 s; each request's attempt counts are now read in one query.
 - GitHub Enterprise's `has_hooks` merge state counts as mergeable.
+
+### Fixed
+
+- PLAN.md status cells written as `Completed` or `Blocked` were read as
+  pending, so `/spec impl` could re-run finished or blocked tasks; the cell is
+  now read without regard to case.
+
+- Specs written in older requirement styles (`**FR-001** - ...`,
+  `FR-001: ...`, `### FR-001 (Ubiquitous)` with a plain or quoted paragraph,
+  list items, table rows) now parse. 36 of the 63 specs in this repository
+  parsed no requirements, so `/spec analyze` reported up to 95 false critical
+  findings per spec and validation reported every requirement as missing its
+  EARS text; across all 63 specs 2 critical findings remain, both genuine.
+- A PLAN.md with no Phase -1 Gates section (62 of 63 existing plans) is now one
+  constitution warning asking to replan, instead of an error per gate.
+- The constitution parser, template and `sdd.constitution` flag existed but
+  nothing called them, so turning the flag on did nothing.
+- Requirement headings written `### FR-001: Title` (colon) are now read as
+  requirements by `/spec validate`, `/spec coverage` and `/spec analyze`;
+  only dash separators were accepted before.
+- `/spec analyze` expands requirement ranges in a task's Requirement cell
+  (`FR-005-FR-009`, `FR-005..FR-009`, `FR-001 through FR-016`), so their IDs
+  count as covered and an unknown ID inside a range is reported.
+- A constitution amendment-log row with missing cells is reported as missing
+  its rationale or compatibility instead of being silently dropped.
+- The `/spec impl` critical-findings warning is now its own paragraph instead
+  of running into the next message.
+
+### Documentation
+
+- `docs/howtos/spec.md` (and its PDF) and `docs/howtos/slashcommands/spec.md`
+  document `/spec constitution`, `/spec clarify` and `/spec analyze` with a
+  worked example spec and captured command output, plus the updated SDD
+  workflow, flag, validation-category and troubleshooting tables.
 
 ## [1.0.191] - 2026-12-14
 

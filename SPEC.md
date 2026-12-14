@@ -3963,15 +3963,19 @@ event plumbing):
 
 ```text
 specs/
+├── CONSTITUTION.md      # Optional: project constitution shared by every spec (10.11)
+├── .templates/          # Optional: project layouts for spec/plan/testplan/constitution (10.8d)
 └── testspec/
     ├── SPEC.md          # EARS requirements and status (required)
     ├── PLAN.md          # Implementation tasks and Phase -1 gates
     ├── TASKS.md         # Ordered task list extracted from PLAN.md
     ├── TESTPLAN.md      # Manual test-plan with TC-NNN test cases
-    ├── CONSTITUTION.md  # Optional: project constitution with nine articles
     ├── data-model.md    # Optional: data-model artifact (gated by sdd.data_model)
     ├── contracts/       # Optional: API contracts directory (gated by sdd.contracts)
-    ├── quickstart.md    # Key validation scenarios derived from SPEC.md
+    ├── research.md      # Decisions, alternatives and rationale (written by /spec plan)
+    ├── quickstart.md    # Runnable validation steps (/spec plan); mechanical fallback from /spec tasks
+    ├── checklists/      # Optional: requirement-quality checklists /spec impl waits for (10.8b)
+    ├── CONVERGENCE.md   # Optional: /spec converge verdict log, last row wins (10.8c)
     ├── FEEDBACK.md      # Optional: production feedback notes
     ├── JTBD.md          # Optional: Jobs-To-Be-Done analysis
     └── REPORT.md        # Optional audit/completion report
@@ -4008,11 +4012,16 @@ graph LR
 |---------|---------|
 | `/spec create <name> <title> [--from-research <name>] [--folder <path>]` | Create a new spec (SPEC.md + PLAN.md + TESTPLAN.md). `--folder` targets another project's `specs/` root (used by `/spec reverse --folder` chaining) |
 | `/spec specify <name> <feature> [--from-research <name>]` | Generate SPEC.md only (EARS spec with `[NEEDS CLARIFICATION]` markers); optionally creates a git branch when `sdd.branch_per_spec` is enabled |
-| `/spec plan <name> <tech-context>` | Generate or regenerate PLAN.md from existing SPEC.md using technology context as guidance |
-| `/spec tasks <name>` | Generate TASKS.md (ordered task list from PLAN.md) and quickstart.md (validation scenarios from SPEC.md) |
+| `/spec plan <name> <tech-context>` | Generate or regenerate PLAN.md from existing SPEC.md using technology context as guidance, with phased milestones and `[P]` markers (10.8d), plus `research.md` and `quickstart.md` |
+| `/spec tasks <name>` | Generate TASKS.md (ordered task list from PLAN.md, plus a per-phase checklist when PLAN.md has milestones) and, unless `/spec plan` wrote one, quickstart.md (validation scenarios from SPEC.md) |
 | `/spec update <specname>` | Re-read `SPEC.md` and regenerate `PLAN.md` + `TESTPLAN.md` (preserves unchanged task IDs) |
 | `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
+| `/spec analyze <spec-id> [--deep]` | Read-only check that `SPEC.md`, `PLAN.md` and `TASKS.md` agree, ranked critical to low (10.8a) |
+| `/spec converge <spec-id>` | Have the agent check every requirement against the code; unmet ones become `Converge:` tasks in PLAN.md, and the verdict is logged in `CONVERGENCE.md` (10.8c) |
+| `/spec checklist <spec-id> [<focus>]` | Have the agent write a requirement-quality checklist to `checklists/<focus>.md`; `/spec impl` waits for every item to be ticked (10.8b) |
+| `/spec clarify <spec-id> [<focus>]` | Ask up to five questions about the spec's open questions and write the answers into `SPEC.md` (10.9) |
+| `/spec constitution [<amendment request>]` | Create `specs/CONSTITUTION.md` from the default articles if missing and show it; with a request, the agent amends it and logs the change (10.11) |
 | `/spec impl <id>` / `/spec implement <id>` | Transition spec to `in_progress` and generate plan |
 | `/spec jtbd <specname> [--force] [--agent <name>]` | Perform JTBD analysis and write `JTBD.md` in the spec folder |
 | `/spec list [--status <status>] [--prefix <prefix>] [--archived]` | List specs with optional filtering; `--status=<s>` is accepted too, and an unknown status or flag, a flag followed by another option, or an empty `--status=` is an error instead of a full listing |
@@ -4045,6 +4054,8 @@ opt-in Spec-Driven Development capabilities:
 | `data_model` | `false` | Generate `data-model.md` during `/spec plan` |
 | `contracts` | `false` | Generate `contracts/` directory during `/spec plan` |
 | `feedback_loop` | `false` | Surface `FEEDBACK.md` notes during `/spec plan` regeneration |
+| `constitution` | `false` | Bind `/spec plan` to `specs/CONSTITUTION.md` and check it in `/spec validate` (10.11) |
+| `quality_checklists` | `false` | The first real `/spec impl` of a spec with no `checklists/` directory seeds `checklists/requirements.md` and waits for it (10.8b) |
 
 ### 10.8 Consistency Validation
 
@@ -4060,12 +4071,134 @@ to EARS compliance:
 Consistency warnings are included in the validation report alongside EARS
 errors and `[NEEDS CLARIFICATION]` marker warnings.
 
+### 10.8a Cross-Artifact Analysis
+
+`/spec analyze <spec-id>` checks that the spec's files agree with each other
+(`codemason_specs::analyze`, a pure function over the file contents; the
+command writes nothing). Findings, most severe first:
+
+| Severity | Finding |
+|----------|---------|
+| critical | A task cites a requirement ID that `SPEC.md` does not define |
+| critical | PLAN.md breaks a constitution article without justification (10.11; only with `sdd.constitution` on) |
+| high | A requirement has no task in PLAN.md |
+| high | An unresolved `[NEEDS CLARIFICATION]` marker (fix with `/spec clarify`) |
+| high | PLAN.md has no task table (reported alone; the coverage checks are skipped) |
+| high | PLAN.md has no `## Phase -1 Gates` section, so it predates the constitution (only with `sdd.constitution` on; `/spec validate` reports it as one warning) |
+| medium | A task is in PLAN.md but not TASKS.md, or the reverse (fix with `/spec tasks`) |
+| low | A task traces to no requirement |
+
+`--deep` also hands the files and this report to the agent for a read-only
+review of what code cannot see: contradictions between requirements and
+tasks, tasks that would not meet the acceptance criteria they cite, terms used
+with two meanings, and plan choices the spec rules out.
+
+`/spec impl` (including `--dry-run`) runs the same analysis and prints a
+warning naming the critical-finding count; it does not stop the run.
+
+Requirement IDs come from `validate::parse_requirements`, which reads the
+canonical `### FR-001 - Title` + backtick sentence and the styles older specs
+use: a heading followed by a plain or blockquoted "shall" paragraph, a bold or
+plain ID followed by a separator or an EARS-type parenthetical, a list item,
+and a table row whose text cell contains "shall". Bold markers are removed and
+wrapped lines joined. Mentions (prose, ranges, traceability rows, code fences)
+are not definitions, and the first definition of an ID wins. Against the
+repository's 63 specs this turns 36 specs that parsed no requirements into 1
+(whose IDs are `FR-M1-001`, outside the `FR-NNN` scheme).
+
+### 10.8b Requirement-Quality Checklists
+
+A checklist (`specs/<id>/checklists/*.md`, `codemason_specs::checklist`) tests
+the written requirements, not the code: each `- [ ]` item asks whether
+`SPEC.md` is complete, unambiguous, consistent, measurable and covers its edge
+cases. Items inside code fences are ignored; `[x]`/`[X]` is ticked.
+
+- `/spec checklist <spec-id> [<focus>]` has the agent write
+  `checklists/<slug>.md` (the focus lower-cased, other characters collapsed to
+  `-`; `requirements.md` with no focus), keeping any existing items. The agent
+  may not tick items or touch any other file.
+- `/spec impl` reads every `checklists/*.md` in name order. With an unticked
+  item it lists each one (file, line, text) and starts nothing;
+  `--ignore-checklists` starts with a warning, and `--dry-run` only warns.
+- Only the user ticks items: implementation prompts forbid edits under
+  `checklists/`.
+- With `sdd.quality_checklists` on, the first real `/spec impl` of a spec that
+  has no `checklists/` directory writes the default `requirements.md` (five
+  items) and so waits for it. This replaces the unused template-embedded
+  `## Quality Checklist` sections as the flag's effect.
+
+### 10.8c Convergence
+
+`/spec converge <spec-id>` checks the code against the spec after
+implementation (`codemason_specs::converge`).
+
+- The changed files come from `git::changes_since`: the last commit before the
+  spec's most recent transition to `in_progress` (`implementation_start`,
+  read from the audit trail), `git diff --stat` against it (committed and
+  uncommitted, capped at 200 lines), plus untracked files. Without a start
+  time, a repository or an earlier commit it returns a note instead.
+- The agent checks every FR/NFR. All met: PLAN.md stays byte-identical.
+  Otherwise it appends `Converge: ...` rows to the end of the `## Tasks`
+  table from `next_task_id` (the highest `T-NNN` plus one), so the plan
+  parser and `/spec impl` see them; existing rows are never changed.
+- The verdict is appended to `CONVERGENCE.md` as
+  `| <date> | Converged | - |` or `| <date> | Not converged | FR-003, ... |`;
+  `last_verdict` reads the last dated row.
+- `/spec status <id> verified` always transitions, and appends
+  `verify_warning`'s `[warn]` when the last verdict is not "Converged" or
+  there is none (warn only, by decision).
+- A `/spec impl` run that completes every task ends its settled record with
+  the `/spec converge` next step.
+
+### 10.8d User Stories, Phases, Parallel Tasks and Project Templates
+
+- **User stories.** The create and specify prompts ask for `## User Stories`:
+  `### US<n> (P<n>) - <title>` in priority order, an as-a/I-want/so-that line,
+  `**Requirements:**` and `**Independent test:**`.
+- **Phases.** The plan prompt asks for `## Milestones` with `### Setup`,
+  `### Foundational`, one heading per user story and `### Polish`, each
+  listing its tasks by ID. Milestone bullets match a task by a leading ID
+  (digit boundary: `T-001` does not match `T-0010`) or by title text.
+  `TASKS.md` adds a `## Phases` checklist when any task has a milestone.
+- **`[P]` tasks.** A title starting `[P]` (`PlanTask::is_parallel`) may run in
+  parallel within its phase. With `/spec impl --parallel`,
+  `SpecImplRunner::group_len` groups a `[P]` task with the following `[P]`
+  tasks of the same milestone that depend on nothing already in the group;
+  the group's prompt has the agent start one background `new_agent` per task
+  and `wait_agents`. The driver derives the group from its runner snapshot:
+  when the turn ends it stops on any blocked group task, auto-completes the
+  rest and advances past the group. Without the flag every group is one task.
+- **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
+  Alternatives considered, Rationale per decision) and a runnable
+  `quickstart.md`. `/spec tasks` keeps a quickstart without its own footer
+  (`SpecCommand::is_generated_quickstart`).
+- **Project templates.** `templates::project_template(specs_root, name)` reads
+  `specs/.templates/<name>.md` for `spec`, `plan`, `testplan` and
+  `constitution`; other names, missing and blank files give `None`. The spec,
+  plan and test-plan templates are appended to the create, specify, plan and
+  update prompts (`build_template_instruction`; the prompt's own rules win on
+  conflict). The constitution template replaces the default articles when
+  `/spec constitution` creates the file.
+- **Status cells** in the task table are read without regard to case
+  (`Completed`, `Blocked`).
+
 ### 10.9 Clarification Markers
 
 During `/spec specify`, the LLM is instructed to insert
 `[NEEDS CLARIFICATION]` markers for ambiguous or underspecified requirements.
 These markers are detected during validation and block the `approved` status
 transition until resolved.
+
+`/spec clarify <spec-id> [<focus>]` resolves them. It lists the open
+questions in code (`clarify_findings`): the markers first, then the vague
+terms and undefined acronyms that ambiguity detection finds, each with its line
+number. With none it says so and asks nothing. Otherwise the agent picks at
+most five by impact (preferring the focus area when given), asks them one at a
+time with `AskUserQuestion` (a recommended option first, plus an "Other"
+option for a typed answer), and after each answer edits `SPEC.md`: it rewrites
+the requirement so it is testable, removes the marker, and records
+`- Q: ... -> A: ...` under `## Clarifications` / `### Session <date>`. It may
+not change the frontmatter, the status or any other file.
 
 ### 10.10 Production Feedback Loop
 
@@ -4196,10 +4329,25 @@ card or the record for one run, never both.
 
 ### 10.11 Constitutional Amendment Process
 
-When a spec directory contains a `CONSTITUTION.md`, amendments require
-explicit rationale documentation, a backwards-compatibility assessment, and
-a dated changelog entry within the file. The constitution parser validates
-the nine-article structure and the amendment process.
+The project constitution is one file, `specs/CONSTITUTION.md`, shared by
+every spec. Articles are `## Article <n>: <Title>` headings; amendments are
+rows of a `## Amendment Log` table (date, article, rationale, compatibility).
+
+- `/spec constitution` creates the file from the five default articles
+  (Library-First, Simplicity, Anti-Abstraction, Integration-First Testing,
+  Constitutional Amendment Process) when it is missing, then shows it.
+  `/spec constitution <request>` hands the change to the agent, which may edit
+  only that file and must add a log row with no empty cell.
+- With `sdd.constitution` on, `/spec plan` appends every article to its prompt
+  and requires a `## Phase -1 Gates` checklist (Simplicity, Anti-Abstraction,
+  Integration-First), with a `## Complexity Tracking` section for any gate the
+  plan cannot pass.
+- With `sdd.constitution` on, `/spec validate` reports a `Constitution` error
+  for each unchecked gate whose article (matched by title prefix, so
+  "Integration-First" governs "Integration-First Testing") is in the
+  constitution, unless PLAN.md has a `## Complexity Tracking` section. A gate
+  whose article was removed is not enforced. A log row missing its date,
+  rationale or compatibility is an error. No `CONSTITUTION.md` adds no checks.
 
 ### 10.12 Project Scaffolding (`/new`)
 

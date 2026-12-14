@@ -110,6 +110,36 @@ impl Constitution {
         specs_root.join("CONSTITUTION.md")
     }
 
+    /// Load `CONSTITUTION.md` from the specs root.
+    ///
+    /// A missing file is not an error: it yields [`Constitution::empty`], so
+    /// projects without a constitution keep their current behaviour (FR-018).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpecError::Io`] when the file exists but cannot be read.
+    pub fn load(specs_root: &Path) -> Result<Self, SpecError> {
+        match std::fs::read_to_string(Self::path(specs_root)) {
+            Ok(content) => Ok(parse_constitution(&content)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::empty()),
+            Err(e) => Err(SpecError::Io(e)),
+        }
+    }
+
+    /// Find the article that governs a Phase -1 gate.
+    ///
+    /// Gate names are shorter than article titles ("Integration-First" governs
+    /// "Integration-First Testing"), so the match is a case-insensitive title
+    /// prefix. Returns `None` when the constitution has no such article, which
+    /// means the project has not adopted that principle.
+    #[must_use]
+    pub fn article_for_gate(&self, gate: &str) -> Option<&Article> {
+        let gate = gate.to_ascii_lowercase();
+        self.articles
+            .iter()
+            .find(|a| a.title.to_ascii_lowercase().starts_with(&gate))
+    }
+
     /// Apply a constitutional amendment, returning updated markdown (FR-016).
     ///
     /// Validates that the amendment request has:
@@ -488,14 +518,21 @@ fn parse_amendments(content: &str) -> Vec<Amendment> {
 
 /// Parse a single markdown table row into an [`Amendment`].
 /// Expected format: `| date | article | rationale | compatibility |`
+///
+/// A row with fewer cells is kept, with the missing trailing fields empty, so
+/// `validate_amendments` reports the missing rationale or compatibility
+/// instead of the row vanishing unchecked.
 fn parse_amendment_row(row: &str) -> Option<Amendment> {
-    let cells: Vec<&str> = row.split('|').collect::<Vec<_>>();
+    let mut cells: Vec<&str> = row.split('|').collect::<Vec<_>>();
     // Leading/trailing empty strings from the outer pipes; a well-formed row
     // has 6 cells. When the rationale itself contains a literal `|`, extra
     // cells appear between article and compatibility - rejoin them so the
     // row is not silently mis-parsed.
-    if cells.len() < 6 {
+    if cells.len() < 3 {
         return None;
+    }
+    while cells.len() < 6 {
+        cells.insert(cells.len() - 1, "");
     }
     let date = cells[1].trim().to_string();
     let article = cells[2].trim().to_string();

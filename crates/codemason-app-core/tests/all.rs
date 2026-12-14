@@ -609,16 +609,28 @@ mod test_slash_router;
 mod test_slash_session;
 #[path = "test_slash_spec.rs"]
 mod test_slash_spec;
+#[path = "test_slash_spec_analyze.rs"]
+mod test_slash_spec_analyze;
+#[path = "test_slash_spec_checklist.rs"]
+mod test_slash_spec_checklist;
+#[path = "test_slash_spec_converge.rs"]
+mod test_slash_spec_converge;
 #[path = "test_slash_spec_deep.rs"]
 mod test_slash_spec_deep;
 #[path = "test_slash_spec_deep2.rs"]
 mod test_slash_spec_deep2;
+#[path = "test_slash_spec_quickstart.rs"]
+mod test_slash_spec_quickstart;
+#[path = "test_slash_spec_templates.rs"]
+mod test_slash_spec_templates;
 #[path = "test_slash_team_create_leader.rs"]
 mod test_slash_team_create_leader;
 #[path = "test_slash_teams_deep.rs"]
 mod test_slash_teams_deep;
 #[path = "test_slash_tools.rs"]
 mod test_slash_tools;
+#[path = "test_spec_impl_parallel.rs"]
+mod test_spec_impl_parallel;
 #[path = "test_spec_jtbd.rs"]
 mod test_spec_jtbd;
 #[path = "test_spec_menu.rs"]

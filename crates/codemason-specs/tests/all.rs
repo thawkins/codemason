@@ -16,6 +16,8 @@ pub use target_temp::{test_temp_dir, test_temp_root};
 mod test_backward_compat;
 #[path = "test_clarification_code_spans.rs"]
 mod test_clarification_code_spans;
+#[path = "test_constitution_wiring.rs"]
+mod test_constitution_wiring;
 #[path = "test_git_branch.rs"]
 mod test_git_branch;
 #[path = "test_govcreate_authoring.rs"]
@@ -30,16 +32,34 @@ mod test_id_scanner;
 mod test_manager;
 #[path = "test_ms04_spec_id_validation.rs"]
 mod test_ms04_spec_id_validation;
+#[path = "test_plan_artifacts.rs"]
+mod test_plan_artifacts;
+#[path = "test_project_templates.rs"]
+mod test_project_templates;
+#[path = "test_requirement_formats.rs"]
+mod test_requirement_formats;
 #[path = "test_slash_spec.rs"]
 mod test_slash_spec;
 #[path = "test_spec.rs"]
 mod test_spec;
+#[path = "test_spec_analyze.rs"]
+mod test_spec_analyze;
+#[path = "test_spec_checklist.rs"]
+mod test_spec_checklist;
+#[path = "test_spec_clarify.rs"]
+mod test_spec_clarify;
 #[path = "test_spec_commands.rs"]
 mod test_spec_commands;
+#[path = "test_spec_converge.rs"]
+mod test_spec_converge;
 #[path = "test_spec_impl.rs"]
 mod test_spec_impl;
 #[path = "test_spec_io.rs"]
 mod test_spec_io;
+#[path = "test_spec_parallel.rs"]
+mod test_spec_parallel;
+#[path = "test_spec_phases.rs"]
+mod test_spec_phases;
 #[path = "test_spec_reverse_flags.rs"]
 mod test_spec_reverse_flags;
 #[path = "test_spec_roundtrip.rs"]

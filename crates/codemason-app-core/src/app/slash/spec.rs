@@ -126,9 +126,18 @@ impl App {
                 spec_id,
                 task_id,
                 dry_run,
+                ignore_checklists,
+                parallel,
             } => {
                 if self
-                    .spec_impl(&spec_manager, spec_id, task_id, dry_run)
+                    .spec_impl(
+                        &spec_manager,
+                        spec_id,
+                        task_id,
+                        dry_run,
+                        ignore_checklists,
+                        parallel,
+                    )
                     .await
                     .is_break()
                 {
@@ -151,6 +160,10 @@ impl App {
                     || sub == "plan"
                     || sub == "tasks"
                     || sub == "feedback"
+                    || sub == "checklist"
+                    || sub == "converge"
+                    || sub == "clarify"
+                    || sub == "analyze"
                     || sub == "govcreate"
                     || sub == "reverse" =>
             {
@@ -230,6 +243,41 @@ impl App {
                 if self.spec_tasks(&spec_manager, spec_id).await.is_break() {
                     return std::ops::ControlFlow::Break(());
                 }
+            }
+            SpecCommand::Analyze { spec_id, deep } => {
+                if self
+                    .spec_analyze(&spec_manager, spec_id, deep)
+                    .await
+                    .is_break()
+                {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Converge { spec_id } => {
+                if self.spec_converge(&spec_manager, spec_id).await.is_break() {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Checklist { spec_id, focus } => {
+                if self
+                    .spec_checklist(&spec_manager, spec_id, focus)
+                    .await
+                    .is_break()
+                {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Clarify { spec_id, focus } => {
+                if self
+                    .spec_clarify(&spec_manager, spec_id, focus)
+                    .await
+                    .is_break()
+                {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Constitution { request } => {
+                self.spec_constitution(request).await;
             }
             SpecCommand::Feedback { spec_id, note } => {
                 if self
@@ -369,7 +417,14 @@ impl App {
         // by the `/spec impl` arm itself.
         // INTENTIONAL: the arm reports every outcome, so the value is dropped.
         let _ = self
-            .spec_impl(&manager, spec_id.trim().to_string(), None, false)
+            .spec_impl(
+                &manager,
+                spec_id.trim().to_string(),
+                None,
+                false,
+                false,
+                false,
+            )
             .await;
     }
 
@@ -461,13 +516,29 @@ impl App {
         // project's `specs/` root (used by `/spec reverse
         // --folder` chaining); otherwise the invoking directory
         // is used, as before.
+        let templates_root = folder.as_ref().map_or_else(
+            || self.cwd_path.join("specs"),
+            |target| std::path::Path::new(target).join("specs"),
+        );
+        let overrides = template_overrides(
+            &templates_root,
+            &specname,
+            &[
+                ("spec", "SPEC.md"),
+                ("plan", "PLAN.md"),
+                ("testplan", "TESTPLAN.md"),
+            ],
+        );
         let task = match folder {
             Some(target) => format!(
-                "{}\n\nWrite the spec directory under `{target}/specs/` \
+                "{}{overrides}\n\nWrite the spec directory under `{target}/specs/` \
                                  (absolute path), not the current directory.",
                 SpecCommand::build_create_prompt(&specname, &feature, from_research.as_deref(),)
             ),
-            None => SpecCommand::build_create_prompt(&specname, &feature, from_research.as_deref()),
+            None => format!(
+                "{}{overrides}",
+                SpecCommand::build_create_prompt(&specname, &feature, from_research.as_deref())
+            ),
         };
         let msg = Message::user_text(&sid, &task);
         self.session.messages.push(msg);
@@ -666,7 +737,7 @@ impl App {
         spec_id: Option<String>,
     ) {
         use codemason_specs::SddFlags;
-        use codemason_specs::validate_with_flags;
+        use codemason_specs::validate_with_constitution;
 
         // FR-019: Build SDD flags from loaded config so
         // SDD-specific checks are opt-in.
@@ -709,9 +780,16 @@ impl App {
                 if specs.is_empty() {
                     return Ok("No specs found.".to_string());
                 }
+                // A missing CONSTITUTION.md loads as empty and adds no checks.
+                let constitution = if flags.constitution {
+                    codemason_specs::Constitution::load(mgr.root())
+                        .map_err(|e| format!("failed to read CONSTITUTION.md: {e}"))?
+                } else {
+                    codemason_specs::Constitution::empty()
+                };
                 let mut lines = vec!["From: /spec validate".to_string()];
                 for spec in &specs {
-                    let report = validate_with_flags(spec, &flags);
+                    let report = validate_with_constitution(spec, &flags, &constitution);
                     lines.push(format!("\n## Validation: `{}`", spec.id));
                     lines.push(report.format(spec.id.as_str()));
                 }
@@ -932,12 +1010,29 @@ impl App {
         })
         .map(|outcome| match outcome {
             codemason_specs::StatusOutcome::Transitioned { id, from, to } => {
-                format!(
+                let mut text = format!(
                     "From: /spec status\n\n**{}** transitioned from `{}` to `{}`.",
                     id,
                     from.as_str(),
                     to.as_str()
-                )
+                );
+                // Verifying a spec the code was never checked against is
+                // allowed, but not silently.
+                if to == codemason_specs::spec::SpecStatus::Verified {
+                    let log_path = mgr
+                        .root()
+                        .join(id.as_str())
+                        .join(codemason_specs::converge::CONVERGENCE_FILE);
+                    // A missing log is the "never checked" case the warning names.
+                    let log = std::fs::read_to_string(log_path).ok(); // no-error-ok: absent log means never converged
+                    if let Some(warning) =
+                        codemason_specs::converge::verify_warning(id.as_str(), log.as_deref())
+                    {
+                        text.push_str("\n\n");
+                        text.push_str(&warning);
+                    }
+                }
+                text
             }
             codemason_specs::StatusOutcome::Current {
                 id,
@@ -1289,6 +1384,8 @@ impl App {
         spec_id: String,
         task_id: Option<String>,
         dry_run: bool,
+        ignore_checklists: bool,
+        parallel: bool,
     ) -> std::ops::ControlFlow<()> {
         use codemason_specs::SddFlags;
 
@@ -1305,19 +1402,11 @@ impl App {
         // Check spec exists on disk and read its status
         let mgr = spec_manager();
         let rt = tokio::runtime::Handle::current();
-        let (spec_exists, spec_status): (
-            bool,
-            Option<codemason_specs::spec::SpecStatus>,
-            // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
-        ) = tokio::task::block_in_place(|| {
-            rt.block_on(async {
-                let spec = mgr.read_spec(&sid).await;
-                match spec {
-                    Ok(s) => (true, Some(s.status)),
-                    Err(_) => (false, None),
-                }
-            })
-        });
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let read_spec: Option<codemason_specs::Spec> =
+            tokio::task::block_in_place(|| rt.block_on(async { mgr.read_spec(&sid).await.ok() }));
+        let spec_exists = read_spec.is_some();
+        let spec_status = read_spec.as_ref().map(|s| s.status);
         if !spec_exists {
             // List available specs with plans
             // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
@@ -1383,6 +1472,9 @@ impl App {
         if dry_run {
             opts = opts.with_dry_run();
         }
+        if parallel {
+            opts = opts.with_parallel();
+        }
         // FR-019: gate the in_progress transition checks with
         // the configured SDD flags, as `/spec status` does.
         let sdd_cfg = codemason_agent::Config::load_for(&self.cwd_path)
@@ -1396,6 +1488,72 @@ impl App {
             sdd_cfg.constitution,
             sdd_cfg.feedback_loop,
         ));
+
+        // Warn (never block) when the artifacts contradict each other or the
+        // constitution: the user may know better, but should not start an
+        // implementation run without seeing it.
+        if let Some(spec) = &read_spec {
+            match self.spec_analysis(spec) {
+                Ok(findings) => {
+                    let critical = findings
+                        .iter()
+                        .filter(|f| f.severity == codemason_specs::FindingSeverity::Critical)
+                        .count();
+                    if critical > 0 {
+                        self.append_assistant_text(&format!(
+                            "From: /spec impl\n\n[warn] `{spec_id}` has {critical} critical \
+                             analysis finding(s); run `/spec analyze {spec_id}` to see them. \
+                             This does not stop the run.\n\n"
+                        ));
+                    }
+                }
+                Err(e) => self.push_log_no_agent(
+                    crate::app::LogLevel::Warn,
+                    format!("spec impl: analysis skipped: {e}"),
+                ),
+            }
+        }
+
+        // Requirement-quality checklists gate the run: only the user ticks
+        // items, so an unticked one means the requirements are not signed off.
+        if let Some(spec) = &read_spec {
+            let spec_dir = mgr.root().join(&spec_id);
+            let seed = sdd_cfg.quality_checklists && !dry_run;
+            match spec_checklist_items(&spec_dir, &spec.title, seed) {
+                Ok(items) if items.is_empty() => {}
+                Ok(items) if dry_run || ignore_checklists => {
+                    let why = if dry_run {
+                        "a real run will wait for them"
+                    } else {
+                        "starting anyway (--ignore-checklists)"
+                    };
+                    self.append_assistant_text(&format!(
+                        "From: /spec impl\n\n[warn] `{spec_id}` has {} unticked checklist \
+                         item(s) in `specs/{spec_id}/checklists/`; {why}.\n\n",
+                        items.len()
+                    ));
+                }
+                Ok(items) => {
+                    self.append_assistant_text(&format!(
+                        "From: /spec impl\n\n{}",
+                        codemason_specs::checklist::format_blocking_items(&spec_id, &items)
+                    ));
+                    self.status = format!(
+                        "spec: {spec_id} waits for {} checklist item(s)",
+                        items.len()
+                    );
+                    return std::ops::ControlFlow::Break(());
+                }
+                Err(e) => {
+                    self.append_assistant_text(&format!(
+                        "From: /spec impl\n\n**Error:** cannot read \
+                         `specs/{spec_id}/checklists/`: {e}"
+                    ));
+                    self.status = format!("spec: {spec_id} checklists unreadable");
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+        }
 
         // Create runner
         let runner_result: Result<SpecImplRunner, String> =
@@ -1472,7 +1630,8 @@ impl App {
 
                             // Dispatch the first task's prompt.
                             if let Some(prompt) = runner.task_prompt(1) {
-                                self.dispatch_spec_impl_task(prompt, &spec_id, 1, total);
+                                let last = runner.group_len(1).max(1);
+                                self.dispatch_spec_impl_task(prompt, &spec_id, 1, last, total);
                             }
                         }
                     }
@@ -1710,7 +1869,12 @@ impl App {
         let agent = self.select_general_agent();
 
         // FR-008/FR-011: build prompt with plan_md for status preservation
-        let prompt = SpecCommand::build_update_prompt(&spec_id, &plan_md);
+        let mut prompt = SpecCommand::build_update_prompt(&spec_id, &plan_md);
+        prompt.push_str(&template_overrides(
+            &self.cwd_path.join("specs"),
+            &spec_id,
+            &[("plan", "PLAN.md"), ("testplan", "TESTPLAN.md")],
+        ));
         let sid = self.session.session_id.clone().unwrap_or_default();
         let msg = Message::user_text(&sid, &prompt);
         self.session.messages.push(msg);
@@ -1766,7 +1930,13 @@ impl App {
 
         let agent = self.select_general_agent();
 
-        let task = SpecCommand::build_specify_prompt(&specname, &feature, from_research.as_deref());
+        let mut task =
+            SpecCommand::build_specify_prompt(&specname, &feature, from_research.as_deref());
+        task.push_str(&template_overrides(
+            &self.cwd_path.join("specs"),
+            &specname,
+            &[("spec", "SPEC.md")],
+        ));
         let msg = Message::user_text(&sid, &task);
         self.session.messages.push(msg);
 
@@ -1869,7 +2039,7 @@ impl App {
 
         let agent = self.select_general_agent();
 
-        let prompt = SpecCommand::build_plan_prompt(
+        let mut prompt = SpecCommand::build_plan_prompt(
             &spec_id,
             &tech_context,
             &spec_md,
@@ -1878,6 +2048,26 @@ impl App {
             contracts_enabled,
             feedback_md,
         );
+        prompt.push_str(&template_overrides(
+            &self.cwd_path.join("specs"),
+            &spec_id,
+            &[("plan", "PLAN.md")],
+        ));
+        // The constitution binds the plan through its Phase -1 gates, which
+        // `/spec validate` then checks against the same articles.
+        if sdd_cfg.constitution {
+            match codemason_specs::Constitution::load(&self.cwd_path.join("specs")) {
+                Ok(constitution) => {
+                    prompt.push_str(&SpecCommand::build_constitution_instruction(&constitution));
+                }
+                Err(e) => {
+                    self.push_log_no_agent(
+                        crate::app::LogLevel::Warn,
+                        format!("spec plan: CONSTITUTION.md not read, plan is unconstrained: {e}"),
+                    );
+                }
+            }
+        }
         let sid_msg = self.session.session_id.clone().unwrap_or_default();
         let msg = Message::user_text(&sid_msg, &prompt);
         self.session.messages.push(msg);
@@ -2005,7 +2195,15 @@ impl App {
                 // FR-013, T-023: also generate quickstart.md
                 // with key validation scenarios from SPEC.md
                 let quickstart_path = specs_root.join(&spec_id).join("quickstart.md");
-                let quickstart_md = SpecCommand::build_quickstart_md(&spec_id, &title, &spec_md);
+                // `/spec plan` has the agent write a runnable quickstart; the
+                // mechanical one is only the fallback, so it never replaces it.
+                let model_written = std::fs::read_to_string(&quickstart_path) // no-error-ok: absent file means no model quickstart
+                    .is_ok_and(|existing| !SpecCommand::is_generated_quickstart(&existing));
+                let quickstart_md = if model_written {
+                    None
+                } else {
+                    SpecCommand::build_quickstart_md(&spec_id, &title, &spec_md)
+                };
                 let quickstart_written = match &quickstart_md {
                     Some(qs_md) => {
                         // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
@@ -2032,6 +2230,11 @@ impl App {
                         "spec: wrote specs/{}/TASKS.md ({} tasks) + \
                                          quickstart.md",
                         spec_id, task_count
+                    );
+                } else if model_written {
+                    self.status = format!(
+                        "spec: wrote specs/{spec_id}/TASKS.md ({task_count} tasks); \
+                         kept the plan's quickstart.md"
                     );
                 } else {
                     self.status = format!(
@@ -2139,6 +2342,519 @@ impl App {
         }
         std::ops::ControlFlow::Continue(())
     }
+
+    /// Run the cross-artifact analysis for one spec.
+    ///
+    /// Reads `TASKS.md` (absent is fine) and, when `sdd.constitution` is on,
+    /// `specs/CONSTITUTION.md`, then calls the pure
+    /// [`codemason_specs::analyze_spec`]. Writes nothing.
+    fn spec_analysis(
+        &self,
+        spec: &codemason_specs::Spec,
+    ) -> Result<Vec<codemason_specs::AnalysisFinding>, String> {
+        let specs_root = self.cwd_path.join("specs");
+        let tasks_path = specs_root.join(spec.id.dir_name()).join("TASKS.md");
+        let tasks_md = match std::fs::read_to_string(&tasks_path) {
+            Ok(s) => Some(s),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("cannot read {}: {e}", tasks_path.display())),
+        };
+        let constitution_on = codemason_agent::Config::load_for(&self.cwd_path)
+            .unwrap_or_default()
+            .sdd
+            .constitution;
+        let constitution = if constitution_on {
+            codemason_specs::Constitution::load(&specs_root)
+                .map_err(|e| format!("cannot read CONSTITUTION.md: {e}"))?
+        } else {
+            codemason_specs::Constitution::empty()
+        };
+        Ok(codemason_specs::analyze_spec(
+            spec,
+            tasks_md.as_deref(),
+            &constitution,
+        ))
+    }
+
+    /// Run the `/spec` `SpecCommand::Analyze` arm.
+    ///
+    /// Prints the deterministic report; with `deep` it also asks the agent
+    /// for a read-only review. Never writes a file.
+    ///
+    /// Returns `Break` when the spec cannot be read.
+    async fn spec_analyze(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+        deep: bool,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+
+        let Some(sid) = self.spec_id_or_report("analyze", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let read: Result<codemason_specs::Spec, String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                match mgr.read_spec(&sid).await {
+                    Ok(s) => Ok(s),
+                    Err(_e) => Err(spec_not_found(&mgr, &spec_id).await),
+                }
+            })
+        });
+        let analysis = read.and_then(|spec| {
+            let findings = self.spec_analysis(&spec)?;
+            Ok((spec, findings))
+        });
+        let (spec, findings) = match analysis {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec analyze\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let report = codemason_specs::format_analysis(&spec_id, &findings);
+        self.append_assistant_text(&format!("From: /spec analyze\n\n{report}"));
+        self.status = format!("spec: {spec_id} analysed, {} finding(s)", findings.len());
+        if !deep {
+            return std::ops::ControlFlow::Continue(());
+        }
+
+        let tasks_md = std::fs::read_to_string(
+            self.cwd_path
+                .join("specs")
+                .join(spec.id.dir_name())
+                .join("TASKS.md"),
+        )
+        .unwrap_or_default(); // no-error-ok: TASKS.md is optional; spec_analysis already surfaced a real read error
+        let prompt = SpecCommand::build_analyze_prompt(
+            &spec_id,
+            &spec.spec_md,
+            &spec.plan_md,
+            &tasks_md,
+            &report,
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: reviewing {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: analyze review failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec analyze review failed: {e}"),
+                });
+            }
+        });
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the `/spec` `SpecCommand::Converge` arm.
+    ///
+    /// Collects the files changed since implementation started and hands
+    /// them, with SPEC.md and PLAN.md, to the agent, which checks every
+    /// requirement against the code, appends `Converge:` tasks for the unmet
+    /// ones and logs the verdict in `CONVERGENCE.md`.
+    ///
+    /// Returns `Break` when the spec cannot be read, so `slash_spec`
+    /// forwards it to the dispatcher.
+    async fn spec_converge(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+        use codemason_specs::converge::{implementation_start, next_task_id};
+
+        let Some(sid) = self.spec_id_or_report("converge", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let result: Result<codemason_specs::Spec, String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                let spec = match mgr.read_spec(&sid).await {
+                    Ok(s) => s,
+                    Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
+                };
+                if spec.status == codemason_specs::spec::SpecStatus::Archived {
+                    return Err(format!(
+                        "spec: '{spec_id}' is archived and cannot be updated"
+                    ));
+                }
+                Ok(spec)
+            })
+        });
+        let spec = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec converge\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let changes =
+            codemason_specs::git::changes_since(&self.cwd_path, implementation_start(&spec));
+        let next_id = next_task_id(&spec.plan_md);
+        self.append_assistant_text(&format!(
+            "From: /spec converge\n\nChecking every requirement in `specs/{spec_id}/SPEC.md` \
+             against the code. Unmet requirements get `Converge:` tasks from {next_id} in \
+             PLAN.md; the verdict is logged in `specs/{spec_id}/CONVERGENCE.md`."
+        ));
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let prompt = SpecCommand::build_converge_prompt(
+            &spec_id,
+            &spec.spec_md,
+            &spec.plan_md,
+            &changes,
+            &next_id,
+            &today,
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: converging {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: converge failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec converge failed: {e}"),
+                });
+            }
+        });
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the `/spec` `SpecCommand::Checklist` arm.
+    ///
+    /// Hands SPEC.md, PLAN.md and any existing checklist of the same name to
+    /// the agent, which writes `specs/<id>/checklists/<focus>.md` with every
+    /// item unticked.
+    ///
+    /// Returns `Break` when the spec cannot be read or the focus has no
+    /// usable name, so `slash_spec` forwards it to the dispatcher.
+    async fn spec_checklist(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+        focus: Option<String>,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+        use codemason_specs::checklist::{CHECKLISTS_DIR, checklist_file_name};
+
+        let Some(sid) = self.spec_id_or_report("checklist", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let Some(file_name) = checklist_file_name(focus.as_deref()) else {
+            self.append_assistant_text(
+                "From: /spec checklist\n\n**Error:** the focus needs at least one letter \
+                 or digit, e.g. `/spec checklist <spec-id> security`.",
+            );
+            self.status = "spec: checklist focus has no usable name".to_string();
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let path = mgr
+            .root()
+            .join(&spec_id)
+            .join(CHECKLISTS_DIR)
+            .join(&file_name);
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let result: Result<(String, String, Option<String>), String> =
+            tokio::task::block_in_place(|| {
+                rt.block_on(async {
+                    let spec = match mgr.read_spec(&sid).await {
+                        Ok(s) => s,
+                        Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
+                    };
+                    if spec.status == codemason_specs::spec::SpecStatus::Archived {
+                        return Err(format!(
+                            "spec: '{spec_id}' is archived and cannot be updated"
+                        ));
+                    }
+                    // A missing file is the normal case: the agent creates it.
+                    let existing = tokio::fs::read_to_string(&path).await.ok(); // no-error-ok: absent file means a new checklist
+                    Ok((spec.spec_md, spec.plan_md, existing))
+                })
+            });
+        let (spec_md, plan_md, existing) = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec checklist\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let verb = if existing.is_some() {
+            "Extending"
+        } else {
+            "Writing"
+        };
+        self.append_assistant_text(&format!(
+            "From: /spec checklist\n\n{verb} `specs/{spec_id}/{CHECKLISTS_DIR}/{file_name}`. \
+             Tick each item yourself once SPEC.md satisfies it; `/spec impl` waits \
+             until every item is ticked."
+        ));
+        let prompt = SpecCommand::build_checklist_prompt(
+            &spec_id,
+            &spec_md,
+            &plan_md,
+            &file_name,
+            focus.as_deref(),
+            existing.as_deref(),
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: writing checklist for {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: checklist failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec checklist failed: {e}"),
+                });
+            }
+        });
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the `/spec` `SpecCommand::Clarify` arm.
+    ///
+    /// Finds the spec's open questions in code; with none it reports that and
+    /// asks nothing, otherwise it hands the list to the agent, which asks the
+    /// user up to five of them and writes each answer into `SPEC.md`.
+    ///
+    /// Returns `Break` when the spec cannot be read, so `slash_spec`
+    /// forwards it to the dispatcher.
+    async fn spec_clarify(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+        focus: Option<String>,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+
+        let Some(sid) = self.spec_id_or_report("clarify", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let result: Result<String, String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                let spec = match mgr.read_spec(&sid).await {
+                    Ok(s) => s,
+                    Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
+                };
+                if spec.status == codemason_specs::spec::SpecStatus::Archived {
+                    return Err(format!(
+                        "spec: '{spec_id}' is archived and cannot be updated"
+                    ));
+                }
+                Ok(spec.spec_md)
+            })
+        });
+        let spec_md = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec clarify\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let findings = codemason_specs::clarify_findings(&spec_md);
+        if findings.is_empty() {
+            self.append_assistant_text(&format!(
+                "From: /spec clarify\n\nNo open questions in `specs/{spec_id}/SPEC.md`: \
+                 no `[NEEDS CLARIFICATION]` markers, vague terms or undefined acronyms."
+            ));
+            self.status = format!("spec: {spec_id} has no open questions");
+            return std::ops::ControlFlow::Continue(());
+        }
+
+        self.append_assistant_text(&format!(
+            "From: /spec clarify\n\nFound {} open question(s) in `specs/{spec_id}/SPEC.md`; \
+             asking up to five, one at a time.",
+            findings.len()
+        ));
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let prompt = SpecCommand::build_clarify_prompt(
+            &spec_id,
+            &spec_md,
+            &findings,
+            focus.as_deref(),
+            &today,
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: clarifying {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: clarify failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec clarify failed: {e}"),
+                });
+            }
+        });
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the `/spec` `SpecCommand::Constitution` arm.
+    ///
+    /// Creates `specs/CONSTITUTION.md` from the default articles when it is
+    /// missing. Without a request it shows the file; with one it hands the
+    /// amendment to the agent, which must log it with rationale and
+    /// compatibility (FR-016).
+    async fn spec_constitution(&mut self, request: Option<String>) {
+        use codemason_specs::{Constitution, ConstitutionTemplate, SpecCommand};
+
+        let specs_root = self.cwd_path.join("specs");
+        let path = Constitution::path(&specs_root);
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let loaded: Result<(String, bool), String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                match tokio::fs::read_to_string(&path).await {
+                    Ok(content) => Ok((content, false)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        // A project override replaces the default articles.
+                        let content = codemason_specs::templates::project_template(
+                            &specs_root,
+                            "constitution",
+                        )
+                        .unwrap_or_else(ConstitutionTemplate::generate);
+                        tokio::fs::create_dir_all(&specs_root)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        codemason_specs::io::SpecIo::atomic_write(&path, &content)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok((content, true))
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            })
+        });
+        let (content, created) = match loaded {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: constitution: {e}");
+                self.append_assistant_text(&format!(
+                    "From: /spec constitution\n\n**Error:** cannot read or create \
+                     `specs/CONSTITUTION.md`: {e}"
+                ));
+                return;
+            }
+        };
+
+        let enabled = codemason_agent::Config::load_for(&self.cwd_path)
+            .unwrap_or_default()
+            .sdd
+            .constitution;
+        let mut header = String::from("From: /spec constitution\n\n");
+        if created {
+            header.push_str("Created `specs/CONSTITUTION.md` from the default articles.\n\n");
+        }
+        if !enabled {
+            header.push_str(
+                "Note: `sdd.constitution` is off in `codemason.json`, so `/spec plan` and \
+                 `/spec validate` ignore the constitution until you turn it on.\n\n",
+            );
+        }
+
+        let Some(request) = request else {
+            self.append_assistant_text(&format!("{header}{content}"));
+            self.status = "spec: constitution".to_string();
+            return;
+        };
+
+        self.append_assistant_text(&format!("{header}Amending the constitution: {request}"));
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let prompt = SpecCommand::build_constitution_amend_prompt(&request, &content, &today);
+        let sid = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = "spec: amending constitution".to_string();
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {
+                tracing::warn!(error = %e, "spec: constitution amendment failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid,
+                    error: format!("spec constitution amendment failed: {e}"),
+                });
+            }
+        });
+    }
 }
 
 /// The "spec not found" error text, listing the specs that do exist (or
@@ -2157,4 +2873,49 @@ async fn spec_not_found(mgr: &SpecManager, spec_id: &str) -> String {
         available.join("\n")
     };
     format!("Spec `{spec_id}` not found.\n\nAvailable specs:\n{avail_str}")
+}
+
+/// Unticked checklist items for the spec in `spec_dir`. With `seed`, a spec
+/// that has no `checklists/` directory first gets the default
+/// `checklists/requirements.md` (the `sdd.quality_checklists` flag), so its
+/// first implementation run waits for the requirements to be signed off.
+fn spec_checklist_items(
+    spec_dir: &std::path::Path,
+    title: &str,
+    seed: bool,
+) -> Result<Vec<codemason_specs::checklist::ChecklistItem>, codemason_specs::SpecError> {
+    use codemason_specs::checklist::{
+        CHECKLISTS_DIR, default_requirements_checklist, load_unchecked,
+    };
+
+    let dir = spec_dir.join(CHECKLISTS_DIR);
+    if seed && !dir.exists() {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("requirements.md"),
+            default_requirements_checklist(title),
+        )?;
+    }
+    load_unchecked(spec_dir)
+}
+
+/// The template instructions for the project overrides that exist among
+/// `files` (`(template name, file name)` pairs), for appending to a
+/// generation prompt; empty when the project overrides none of them.
+fn template_overrides(
+    specs_root: &std::path::Path,
+    spec_id: &str,
+    files: &[(&str, &str)],
+) -> String {
+    files
+        .iter()
+        .filter_map(|(name, file)| {
+            codemason_specs::templates::project_template(specs_root, name).map(|t| {
+                codemason_specs::SpecCommand::build_template_instruction(
+                    &format!("specs/{spec_id}/{file}"),
+                    &t,
+                )
+            })
+        })
+        .collect()
 }

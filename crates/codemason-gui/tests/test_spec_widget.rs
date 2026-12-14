@@ -333,3 +333,27 @@ async fn test_a_halted_run_is_drawn_paused_and_names_the_way_back() {
         "a halted run's current task must not read as running"
     );
 }
+
+#[tokio::test]
+async fn test_an_implemented_run_offers_converge() {
+    let mut harness = harness(app_with_settled(
+        SpecOutcome::Implemented,
+        5,
+        5,
+        Some("m-0"),
+    ));
+    harness.run();
+    harness.get_by_label_contains("/spec converge");
+}
+
+#[tokio::test]
+async fn test_a_stopped_run_does_not_offer_converge() {
+    let mut harness = harness(app_with_settled(
+        SpecOutcome::Stopped("blocked".to_string()),
+        2,
+        5,
+        Some("m-0"),
+    ));
+    harness.run();
+    assert!(harness.query_by_label_contains("/spec converge").is_none());
+}

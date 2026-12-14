@@ -10,6 +10,7 @@
 //! [`validate_with_flags`]. When a flag is `false`, the corresponding
 //! SDD-specific check is skipped so existing workflows are not disrupted.
 
+use crate::constitution::Constitution;
 use crate::plan_parser::PlanParser;
 use crate::spec::{EarsTemplate, Spec, SpecStatus};
 use regex::Regex;
@@ -146,8 +147,20 @@ static RE_SECTION_HEADER: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^(#{
 static RE_INLINE_REQUIREMENT: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^(FR|NFR)-(\d+)\.\s+(.*)$"));
 
+/// A requirement defined at the start of a line in one of the looser styles
+/// older specs use: `**FR-001** - text`, `FR-001: text`, `- **FR-001** text`,
+/// `**FR-001 (Ubiquitous)**`, `FR-001 (ubiquitous) - text`, `### FR-001`.
+/// Groups: 1 heading hashes, 2 opening bold, 3 prefix, 4 number, 5 rest.
+static RE_LOOSE_REQUIREMENT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^\s*(?:[-*]\s+)?(#{2,4}\s+)?(\*\*)?(FR|NFR)-(\d+)\b(.*)$"));
+
+/// A requirement defined as a table row: `| NFR-004 | The ledger shall ... |`.
+/// Groups: 1 prefix, 2 number, 3 the text cell.
+static RE_TABLE_REQUIREMENT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^\|\s*(FR|NFR)-(\d+)\s*\|([^|]*)\|"));
+
 static RE_REQUIREMENT_HEADER: LazyLock<Regex> =
-    LazyLock::new(|| static_regex(r"^(#{2,3})\s+(FR|NFR)-(\d+)\s*[\u{2013}\u{2014}-]\s*(.*)$"));
+    LazyLock::new(|| static_regex(r"^(#{2,3})\s+(FR|NFR)-(\d+)\s*[:\u{2013}\u{2014}-]\s*(.*)$"));
 
 static RE_STATUS_FRONTMATTER: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^status:\s*(\S+)$"));
@@ -219,6 +232,9 @@ pub enum Category {
     Gap,
     /// Phase -1 pre-implementation gate not checked (FR-008).
     PhaseMinusOneGate,
+    /// Plan breaks a `CONSTITUTION.md` article without justification, or the
+    /// constitution's amendment log is incomplete.
+    Constitution,
 }
 
 impl fmt::Display for Category {
@@ -235,6 +251,7 @@ impl fmt::Display for Category {
             Self::Contradiction => write!(f, "Contradiction"),
             Self::Gap => write!(f, "Gap"),
             Self::PhaseMinusOneGate => write!(f, "Phase -1 Gate"),
+            Self::Constitution => write!(f, "Constitution"),
         }
     }
 }
@@ -715,6 +732,31 @@ impl fmt::Display for AmbiguityKind {
             Self::UndefinedAcronym => write!(f, "undefined acronym"),
         }
     }
+}
+
+/// List the open questions in a SPEC.md for `/spec clarify`, one line each.
+///
+/// `[NEEDS CLARIFICATION]` markers come first because the author flagged them
+/// on purpose and they block approval; the vague terms and undefined acronyms
+/// that [`detect_ambiguity`] finds follow. Each line names the 1-based line
+/// number and, for ambiguity, the nearest requirement ID, so the agent can
+/// find the text it must rewrite.
+#[must_use]
+pub fn clarify_findings(spec_md: &str) -> Vec<String> {
+    let markers = detect_clarification_markers(spec_md)
+        .into_iter()
+        .map(|m| format!("line {}: [NEEDS CLARIFICATION: {}]", m.line, m.question));
+    let ambiguity = detect_ambiguity(spec_md).into_iter().map(|a| {
+        let req = a
+            .requirement_id
+            .map(|id| format!(" ({id})"))
+            .unwrap_or_default();
+        format!(
+            "line {}{req}: {} \"{}\" - {}",
+            a.line, a.kind, a.term, a.suggestion
+        )
+    });
+    markers.chain(ambiguity).collect()
 }
 
 /// A single ambiguity issue detected in a SPEC.md (FR-015, T-026).
@@ -1328,11 +1370,15 @@ pub struct ParsedRequirement {
 /// Extracts FR-### and NFR-### headers and the first backtick-enclosed
 /// text block following each header.
 pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
-    let mut reqs = Vec::new();
+    let mut reqs: Vec<ParsedRequirement> = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
     let mut i = 0;
+    let mut in_fence = false;
 
     while i < lines.len() {
+        if lines[i].trim_start().starts_with("```") {
+            in_fence = !in_fence;
+        }
         if let Some(caps) = RE_REQUIREMENT_HEADER.captures(lines[i]) {
             let id = format!("{}-{}", &caps[2], &caps[3]);
             let title = caps[4].trim().to_string();
@@ -1341,10 +1387,12 @@ pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
             // Look for the first backtick-enclosed text after this header
             let mut ears_text = String::new();
             let mut ears_line = 0;
+            // Older specs write the requirement as a plain paragraph instead.
+            let mut first_paragraph: Option<usize> = None;
             let mut j = i + 1;
             while j < lines.len() {
                 let line = lines[j];
-                if RE_REQUIREMENT_HEADER.is_match(line) || line.starts_with("## ") {
+                if RE_REQUIREMENT_HEADER.is_match(line) || line.starts_with('#') {
                     break;
                 }
                 if line.starts_with('`') && line.ends_with('`') {
@@ -1352,7 +1400,26 @@ pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
                     ears_line = j + 1;
                     break;
                 }
+                let t = line.trim();
+                if first_paragraph.is_none()
+                    && !t.is_empty()
+                    && !t.starts_with(['|', '-', '*'])
+                    && !t.starts_with("```")
+                {
+                    first_paragraph = Some(j);
+                }
                 j += 1;
+            }
+            // Only a paragraph that states a requirement counts; prose such as
+            // a rationale line stays "no EARS text".
+            if ears_text.is_empty()
+                && let Some(p) = first_paragraph
+            {
+                let text = continuation(&lines, p, lines[p].trim());
+                if text.to_lowercase().contains("shall") {
+                    ears_text = text;
+                    ears_line = p + 1;
+                }
             }
 
             reqs.push(ParsedRequirement {
@@ -1381,11 +1448,149 @@ pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
                 ears_text,
                 ears_line: i + 1,
             });
+        } else if !in_fence
+            && let Some(req) =
+                parse_loose_requirement(&lines, i).or_else(|| parse_table_requirement(&lines, i))
+            && !reqs.iter().any(|r| r.id == req.id)
+        {
+            // A later mention in a looser style (a traceability line, say)
+            // never redefines a requirement: the first definition wins.
+            reqs.push(req);
         }
         i += 1;
     }
 
     reqs
+}
+
+/// Parse a requirement written in one of the looser legacy styles at line `i`.
+///
+/// Older specs define requirements without the canonical
+/// `### FR-001 - Title` + backtick-text layout. A line counts as a definition
+/// only when the ID opens it and is either marked (bold or a heading) or
+/// followed by a separator (`:`, a dash, `(`), so prose and range references
+/// such as `FR-001 and FR-002 ...` or `FR-001-FR-003` are not definitions.
+/// The requirement text is the rest of the line plus its continuation lines,
+/// or, when the line holds only an ID and a label, the next paragraph; bold
+/// markers are removed so the EARS checks see `shall`.
+fn parse_loose_requirement(lines: &[&str], i: usize) -> Option<ParsedRequirement> {
+    let caps = RE_LOOSE_REQUIREMENT.captures(lines[i])?;
+    let heading = caps.get(1).is_some();
+    let marked = heading || caps.get(2).is_some();
+    let rest = caps[5].replace("**", "");
+    let rest = rest.trim();
+    let starts_with_separator = rest
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, ':' | '-' | '\u{2013}' | '\u{2014}' | '(' | '.'));
+    if !(marked || starts_with_separator) {
+        return None;
+    }
+    let after_sep = rest.trim_start_matches([':', '-', '\u{2013}', '\u{2014}', '.', ' ']);
+    if after_sep.starts_with("FR-") || after_sep.starts_with("NFR-") {
+        return None; // a range such as FR-001-FR-003, not a definition
+    }
+    let id = format!("{}-{}", &caps[3], &caps[4]);
+    let label = strip_label(rest);
+
+    let (ears_text, ears_line) = if !heading && !label.is_empty() {
+        (continuation(lines, i, label), i + 1)
+    } else {
+        // A heading, or only an ID and a label: the text is the next paragraph.
+        let next = (i + 1..lines.len()).find(|&j| !lines[j].trim().is_empty());
+        match next {
+            Some(j)
+                if !lines[j].trim_start().starts_with('#')
+                    && !RE_LOOSE_REQUIREMENT.is_match(lines[j]) =>
+            {
+                let text = continuation(lines, j, lines[j].trim());
+                (text.trim_matches('`').to_string(), j + 1)
+            }
+            _ => (String::new(), 0),
+        }
+    };
+    let title = if heading && !label.is_empty() {
+        label.to_string()
+    } else if ears_text.len() > TITLE_PREVIEW_LEN {
+        format!(
+            "{ears_text:.width$}...",
+            width = TITLE_PREVIEW_TRUNCATED_LEN
+        )
+    } else {
+        ears_text.clone()
+    };
+    Some(ParsedRequirement {
+        id,
+        title,
+        header_line: i + 1,
+        ears_text,
+        ears_line,
+    })
+}
+
+/// Parse a requirement defined as a table row at line `i`. Only a row whose
+/// text cell states a requirement ("shall") counts, so traceability rows such
+/// as `| FR-001 | T-001 |` are not definitions.
+fn parse_table_requirement(lines: &[&str], i: usize) -> Option<ParsedRequirement> {
+    let caps = RE_TABLE_REQUIREMENT.captures(lines[i])?;
+    let ears_text = caps[3].replace("**", "").trim().to_string();
+    if !ears_text.to_lowercase().contains("shall") {
+        return None;
+    }
+    let title = if ears_text.len() > TITLE_PREVIEW_LEN {
+        format!(
+            "{ears_text:.width$}...",
+            width = TITLE_PREVIEW_TRUNCATED_LEN
+        )
+    } else {
+        ears_text.clone()
+    };
+    Some(ParsedRequirement {
+        id: format!("{}-{}", &caps[1], &caps[2]),
+        title,
+        header_line: i + 1,
+        ears_text,
+        ears_line: i + 1,
+    })
+}
+
+/// Drop the separators and an EARS-type parenthetical such as `(Ubiquitous)`
+/// from the text after a requirement ID.
+fn strip_label(rest: &str) -> &str {
+    let mut s = rest.trim_start_matches([':', '-', '\u{2013}', '\u{2014}', '.', ' ']);
+    if s.starts_with('(')
+        && let Some(close) = s.find(')')
+    {
+        s = &s[close + 1..];
+    }
+    s.trim_start_matches([':', '-', '\u{2013}', '\u{2014}', '.', ' '])
+        .trim()
+}
+
+/// Join `first` with the lines after `start` up to a blank line, a heading, a
+/// table row, a fence, a list item or another requirement definition, with
+/// blockquote and bold markers removed and whitespace collapsed.
+fn continuation(lines: &[&str], start: usize, first: &str) -> String {
+    let mut parts = vec![first.trim_start_matches('>').replace("**", "")];
+    for line in lines.iter().skip(start + 1) {
+        let t = line.trim().trim_start_matches('>').trim();
+        if t.is_empty()
+            || t.starts_with('#')
+            || t.starts_with('|')
+            || t.starts_with("```")
+            || t.starts_with("- ")
+            || t.starts_with("* ")
+            || RE_LOOSE_REQUIREMENT.is_match(line)
+        {
+            break;
+        }
+        parts.push(t.replace("**", ""));
+    }
+    parts
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 /// Extract required section headers from a SPEC.md.
 pub fn extract_sections(content: &str) -> Vec<(usize, String, usize)> {
@@ -1427,6 +1632,21 @@ pub fn validate(spec: &Spec) -> Report {
 /// preserving existing workflows for users who have not opted in.
 #[must_use]
 pub fn validate_with_flags(spec: &Spec, flags: &SddFlags) -> Report {
+    validate_with_constitution(spec, flags, &Constitution::empty())
+}
+
+/// Validate a spec against the project constitution as well as the flags.
+///
+/// Runs every check [`validate_with_flags`] runs and, when
+/// `flags.constitution` is set, [`validate_constitution`]. An empty
+/// constitution (no `CONSTITUTION.md`) adds nothing, so the result equals
+/// [`validate_with_flags`].
+#[must_use]
+pub fn validate_with_constitution(
+    spec: &Spec,
+    flags: &SddFlags,
+    constitution: &Constitution,
+) -> Report {
     let mut report = Report::new();
 
     // Core checks - always run.
@@ -1443,6 +1663,9 @@ pub fn validate_with_flags(spec: &Spec, flags: &SddFlags) -> Report {
     }
     if flags.phase_minus_one_gates {
         validate_phase_minus_one_gates(spec, &mut report);
+    }
+    if flags.constitution {
+        validate_constitution(spec, constitution, &mut report);
     }
 
     report.sort();
@@ -1832,6 +2055,62 @@ pub fn validate_phase_minus_one_gates(spec: &Spec, report: &mut Report) {
                  acknowledged before implementation (FR-008)"
             ),
         ));
+    }
+}
+
+/// Check PLAN.md against the project constitution.
+///
+/// The Phase -1 gates are where a plan answers to the constitution: a gate
+/// left unchecked means the plan breaks the principle behind it. That is an
+/// error only when the constitution actually carries the governing article
+/// (a project that dropped the article has not adopted the principle) and
+/// PLAN.md has no `## Complexity Tracking` section justifying the exception.
+/// Incomplete amendment-log entries are reported as errors too, because an
+/// amendment without rationale or compatibility notes is not a valid change
+/// of the rules.
+pub fn validate_constitution(spec: &Spec, constitution: &Constitution, report: &mut Report) {
+    if constitution.is_empty() {
+        return;
+    }
+    for issue in constitution.validate_amendments() {
+        report.add(Issue::new(
+            Severity::Error,
+            Category::Constitution,
+            format!("CONSTITUTION.md: {}", issue.message),
+        ));
+    }
+    if spec.plan_md.trim().is_empty() {
+        return;
+    }
+    let gates = PlanParser::parse_phase_minus_one_gates(&spec.plan_md);
+    if gates.is_empty() {
+        // No gates section at all: the plan was written before the
+        // constitution existed, not against it. One warning to replan, not
+        // an error per gate.
+        report.add(Issue::new(
+            Severity::Warning,
+            Category::Constitution,
+            "PLAN.md has no '## Phase -1 Gates' section (it predates the constitution); \
+             run /spec plan to check the plan against the constitution",
+        ));
+        return;
+    }
+    if gates.has_complexity_tracking {
+        return;
+    }
+    for gate_name in gates.unchecked_required_gates() {
+        if let Some(article) = constitution.article_for_gate(gate_name) {
+            report.add(Issue::new(
+                Severity::Error,
+                Category::Constitution,
+                format!(
+                    "Phase -1 gate '{gate_name}' is unchecked, so the plan breaks \
+                     Article {}: {}; justify it in a '## Complexity Tracking' section \
+                     of PLAN.md or change the plan",
+                    article.number, article.title
+                ),
+            ));
+        }
     }
 }
 

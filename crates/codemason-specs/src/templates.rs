@@ -1,4 +1,7 @@
 //! Default templates for SPEC.md, PLAN.md, CONSTITUTION.md, and FEEDBACK.md generation.
+//!
+//! A project can override the spec, plan, test-plan and constitution layouts
+//! with `specs/.templates/<name>.md` ([`project_template`]).
 
 use crate::spec::SpecId;
 
@@ -361,4 +364,31 @@ impl ConstitutionTemplate {
              *Amendments require a dated changelog entry and version increment.*\n"
         )
     }
+}
+
+/// Directory, inside the specs root, that holds project template overrides.
+pub const TEMPLATES_DIR: &str = ".templates";
+
+/// The template names a project may override: `spec` (SPEC.md), `plan`
+/// (PLAN.md), `testplan` (TESTPLAN.md) and `constitution` (CONSTITUTION.md).
+pub const TEMPLATE_NAMES: &[&str] = &["spec", "plan", "testplan", "constitution"];
+
+/// Read the project's override for template `name` from
+/// `<specs_root>/.templates/<name>.md`.
+///
+/// Spec files are written by the agent, so an override is not filled in by
+/// code: the generation prompt hands it to the agent as the structure to
+/// follow (see `SpecCommand::build_template_instruction`). The constitution
+/// override replaces [`ConstitutionTemplate::generate`] outright.
+///
+/// Returns `None` when `name` is not in [`TEMPLATE_NAMES`] or the file is
+/// missing, unreadable or blank, so callers fall back to the built-in layout.
+pub fn project_template(specs_root: &std::path::Path, name: &str) -> Option<String> {
+    if !TEMPLATE_NAMES.contains(&name) {
+        return None;
+    }
+    let path = specs_root.join(TEMPLATES_DIR).join(format!("{name}.md"));
+    // A missing or unreadable override means "use the built-in layout".
+    let content = std::fs::read_to_string(path).ok()?; // no-error-ok: absent override falls back to built-in
+    (!content.trim().is_empty()).then_some(content)
 }

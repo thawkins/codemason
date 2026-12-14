@@ -8,8 +8,11 @@
 
 #![deny(unsafe_code)]
 
+pub mod analyze;
+pub mod checklist;
 pub mod commands;
 pub mod constitution;
+pub mod converge;
 /// Typed errors for the spec management system.
 pub mod error;
 pub mod git;
@@ -24,6 +27,7 @@ pub mod spec;
 pub mod templates;
 pub mod validate;
 
+pub use analyze::{AnalysisFinding, FindingSeverity, analyze_spec, format_analysis};
 pub use commands::SpecCommand;
 pub use constitution::{
     Amendment, AmendmentIssue, AmendmentRequest, Article, Constitution, parse_constitution,
@@ -44,8 +48,8 @@ pub use spec::{EarsTemplate, Plan, Requirement, Spec, SpecId, SpecStatus, Task, 
 pub use templates::{ConstitutionTemplate, FeedbackTemplate, PlanTemplate, SpecTemplate};
 pub use validate::{
     AmbiguityIssue, AmbiguityKind, Category, ClarificationMarker, ContradictionIssue,
-    ContradictionKind, GapIssue, GapKind, Issue, Report, SddFlags, Severity, detect_ambiguity,
-    detect_clarification_markers, detect_contradictions, detect_ears_template, detect_gaps,
-    parse_requirements, validate, validate_clarifications, validate_consistency,
-    validate_with_flags,
+    ContradictionKind, GapIssue, GapKind, Issue, Report, SddFlags, Severity, clarify_findings,
+    detect_ambiguity, detect_clarification_markers, detect_contradictions, detect_ears_template,
+    detect_gaps, parse_requirements, validate, validate_clarifications, validate_consistency,
+    validate_constitution, validate_with_constitution, validate_with_flags,
 };

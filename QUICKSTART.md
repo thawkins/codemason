@@ -1945,9 +1945,15 @@ as one `gather+analysis` stage.
 /research create llm-pricing "Current frontier model pricing" --age 30d
 /spec create async-await Add async/await ergonomics --from-research rust-async
 /spec specify async-await Add async/await ergonomics --from-research rust-async
+/spec clarify async-await
 /spec plan async-await "Rust 2024 edition, tokio runtime"
 /spec tasks async-await
+/spec analyze async-await
+/spec checklist async-await security
+/spec converge async-await
 /spec feedback async-await "Users report panics on drop"
+/spec constitution
+/spec constitution "Allow up to four projects for plugin hosts"
 /spec jtbd async-await
 /spec update async-await
 ```
@@ -1959,20 +1965,61 @@ When `sdd.branch_per_spec` is enabled, it also creates a `spec/<specname>` git
 branch. `--from-research` links the spec to a research artifact via YAML
 frontmatter and adds a `## Related Research` section to the SPEC.md body.
 
+`/spec clarify <spec-id> [<focus>]` resolves the spec's
+`[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms: the agent
+asks up to five questions one at a time and writes each answer into
+`SPEC.md`, under a dated `## Clarifications` section. Run it between
+`/spec specify` and `/spec plan`.
+
 `/spec plan <spec-id> <tech-context>` generates (or regenerates)
 `specs/<spec-id>/PLAN.md` from the existing `SPEC.md` using the provided
 technology context as guidance. Production feedback notes from `FEEDBACK.md`
 are automatically surfaced in the plan prompt when the `sdd.feedback_loop`
 config flag is enabled.
 
+The plan groups tasks into phases (Setup, Foundational, one per user story in
+`SPEC.md`, Polish), marks tasks that can run side by side with `[P]`, and
+comes with `research.md` (decisions and the alternatives rejected) and a
+runnable `quickstart.md`. `/spec impl <spec-id> --parallel` hands each group
+of `[P]` tasks to sub-agents. To impose your own section layout, put
+`spec.md`, `plan.md`, `testplan.md` or `constitution.md` in `specs/.templates/`.
+
 `/spec tasks <spec-id>` generates `specs/<spec-id>/TASKS.md` (an ordered task
-list derived from `PLAN.md`) and `specs/<spec-id>/quickstart.md` (key
+list derived from `PLAN.md`, with a per-phase checklist) and, unless
+`/spec plan` already wrote one, `specs/<spec-id>/quickstart.md` (key
 validation scenarios derived from `SPEC.md` acceptance criteria). Both are
 deterministic extractions — no LLM call required.
+
+`/spec analyze <spec-id> [--deep]` checks that `SPEC.md`, `PLAN.md` and
+`TASKS.md` agree: requirements without tasks, tasks citing unknown
+requirements, `TASKS.md` drift, open clarifications and constitution
+violations, ranked critical to low. It never changes a file. Run it before
+`/spec impl`, which warns when critical findings remain. `--deep` adds an
+agent review for contradictions and inconsistent terms.
+
+`/spec checklist <spec-id> [<focus>]` has the agent write a
+requirement-quality checklist to `specs/<spec-id>/checklists/<focus>.md`
+(default `requirements.md`). You tick its items once `SPEC.md` satisfies
+them; `/spec impl` refuses to start while any item is unticked unless given
+`--ignore-checklists`. With `sdd.quality_checklists` on, the first
+`/spec impl` seeds `checklists/requirements.md`.
+
+`/spec converge <spec-id>` checks the code against every requirement after
+`/spec impl`. When everything is met it logs `Converged` in
+`specs/<spec-id>/CONVERGENCE.md` and leaves `PLAN.md` unchanged; otherwise it
+appends `Converge:` tasks to `PLAN.md` for the next `/spec impl`.
+`/spec status <spec-id> verified` warns unless the last check converged.
 
 `/spec feedback <spec-id> <note>` appends a production feedback note to
 `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during
 `/spec plan` regeneration so real-world issues inform plan updates.
+
+`/spec constitution [<request>]` creates `specs/CONSTITUTION.md` from the
+default articles if it is missing and shows it; with a request, the agent
+amends it and records a dated `## Amendment Log` row. Turn on
+`sdd.constitution` in `codemason.json` to make `/spec plan` answer to the
+articles through its `## Phase -1 Gates` checklist and `/spec validate` report
+unjustified gate failures as errors.
 
 `/spec update <specname>` re-reads the existing `specs/<specname>/SPEC.md`
 and regenerates `PLAN.md` and `TESTPLAN.md` to match the current requirements.
@@ -2374,6 +2421,11 @@ Type `/` in the input to open an autocomplete menu:
 | `/spec update <name>` | Regenerate PLAN.md and TESTPLAN.md from an edited SPEC.md |
 | `/spec add <name> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <name> <note>` | Append a production feedback note to FEEDBACK.md |
+| `/spec analyze <name> [--deep]` | Check SPEC.md, PLAN.md and TASKS.md agree (read-only) |
+| `/spec clarify <name> [<focus>]` | Ask up to five questions and write the answers into SPEC.md |
+| `/spec checklist <name> [<focus>]` | Write a requirement-quality checklist; `/spec impl` waits until you tick it |
+| `/spec converge <name>` | Check the code meets every requirement; add tasks for the unmet ones |
+| `/spec constitution [<request>]` | Create, show or amend specs/CONSTITUTION.md |
 | `/spec jtbd <name> [--force] [--agent <name>]` | Perform JTBD analysis on an existing spec |
 | `/spec list \|search \|show \|validate \|status \|task` | Spec lifecycle commands |
 | `/new --language <lang> --type <type> [--stack <name>] [--github\|--gitlab]` | Scaffold a new project in the current directory (46 canonical languages spanning the codeindex scanner set, from rust/python to json/sql/cmake; library/cmdline/tui/gui/webapp; optional GitHub/GitLab hosting + push) |

@@ -1,6 +1,6 @@
 # /spec
 
-> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|help
+> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|constitution|clarify|analyze|checklist|converge|help
 
 ## Overview
 
@@ -29,13 +29,18 @@ reports results in the message window as a table or status block.
 /spec activate <name>        # mark a spec as the active spec
 /spec deactivate             # clear the active spec
 /spec coverage <name>        # requirement-to-task coverage report
-/spec impl|implement <name> [--task <ID>] [--dry-run]
+/spec impl|implement <name> [--task <ID>] [--dry-run] [--parallel]
 /spec jtbd <name> [--force] [--agent <name>]
 /spec update <name>          # regenerate PLAN.md / TESTPLAN.md from SPEC.md
 /spec specify <name>         # edit or regenerate the SPEC.md body
 /spec plan <name>            # regenerate PLAN.md
-/spec tasks <name>           # regenerate TESTPLAN.md
+/spec tasks <name>           # regenerate TASKS.md (and a fallback quickstart.md)
 /spec feedback <name>        # manage review feedback (REVIEW.md / FEEDBACK.md)
+/spec constitution [<request>]   # create, show or amend specs/CONSTITUTION.md
+/spec clarify <name> [<focus>]   # answer the spec's open questions, update SPEC.md
+/spec analyze <name> [--deep]    # read-only check that SPEC, PLAN and TASKS agree
+/spec checklist <name> [<focus>] # write a requirement-quality checklist you tick
+/spec converge <name>            # check the code meets every requirement
 ```
 
 ## Subcommands
@@ -57,14 +62,20 @@ reports results in the message window as a table or status block.
 | `/spec activate <name>` | Sets the active spec used by /spec update, /spec tasks, and spec task tools. |
 | `/spec deactivate` | Clears the active spec. |
 | `/spec coverage <name>` | Renders the `[ok]`/`[wait]`/`[sync]`/`[stop]` coverage report linking requirements to completed tasks. |
-| `/spec impl <name>` | Marks the spec as implementing; creates-or-updates session tracker tasks seeded from PLAN.md. `--task <ID>` targets one task, `--dry-run` previews without writing. |
+| `/spec impl <name>` | Marks the spec as implementing; creates-or-updates session tracker tasks seeded from PLAN.md. `--task <ID>` targets one task, `--dry-run` previews without writing, `--parallel` hands each group of `[P]` tasks in one phase to background sub-agents. |
 | `/spec implement <name>` | Alias of `/spec impl`, same flags. |
 | `/spec jtbd <name>` | Performs a Jobs-To-Be-Done analysis on the spec. `--force` overwrites prior analysis; `--agent <name>` runs the analysis through a specific agent. |
 | `/spec update <name>` | Regenerates PLAN.md and TESTPLAN.md from an edited SPEC.md. |
 | `/spec specify <name>` | Regenerates or edits the SPEC.md content itself. |
-| `/spec plan <name>` | Regenerates PLAN.md only. |
-| `/spec tasks <name>` | Regenerates TESTPLAN.md only. |
+| `/spec plan <name>` | Regenerates PLAN.md (tasks grouped into Setup, Foundational, one phase per user story, Polish, with `[P]` markers), plus `research.md` and a runnable `quickstart.md`. Follows `specs/.templates/plan.md` when present. |
+| `/spec tasks <name>` | Regenerates TASKS.md (with a per-phase checklist when PLAN.md has milestones). Writes `quickstart.md` only when it is missing or its own earlier output. |
 | `/spec feedback <name>` | Manages the spec's feedback loop (REVIEW.md / FEEDBACK.md). |
+| `/spec constitution` | Creates `specs/CONSTITUTION.md` from the five default articles if it is missing, then shows it. |
+| `/spec constitution <request>` | The agent amends the constitution and adds a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to the articles through Phase -1 gates, and `/spec validate` / `/spec analyze` report an unjustified gate failure as an error. |
+| `/spec clarify <name> [<focus>]` | Lists the spec's `[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms. With none, says so. Otherwise the agent asks up to five, one at a time, and writes each answer into SPEC.md and a dated `## Clarifications` section. |
+| `/spec converge <name>` | The agent checks every requirement against the code changed since implementation started. All met: logs `Converged` in `CONVERGENCE.md`, PLAN.md unchanged. Otherwise: appends `Converge:` tasks to PLAN.md for `/spec impl`. `/spec status <name> verified` warns unless the last check converged. |
+| `/spec checklist <name> [<focus>]` | The agent writes `specs/<name>/checklists/<focus>.md` (default `requirements.md`): questions about whether the requirements are complete, unambiguous and measurable. You tick the items; `/spec impl` refuses to start while one is unticked unless given `--ignore-checklists`. |
+| `/spec analyze <name> [--deep]` | Checks, without writing anything, that SPEC.md, PLAN.md and TASKS.md agree; findings are ranked critical, high, medium, low. `--deep` adds an agent review for contradictions and inconsistent terms. |
 
 ## `/spec govcreate <specid> <content-ref> <target-folder>`
 
@@ -136,6 +147,55 @@ Regenerates PLAN.md and TESTPLAN.md after SPEC.md edits. A spec with only a
 "existing plan" reference block, because there is nothing to preserve.
 
 ```
+/spec constitution
+```
+Creates `specs/CONSTITUTION.md` from the default articles (Library-First,
+Simplicity, Anti-Abstraction, Integration-First Testing, Constitutional
+Amendment Process) and shows it.
+
+```
+/spec constitution "Allow up to four projects when a plugin host needs them"
+```
+The agent amends the constitution and logs the change with a rationale and a
+compatibility note.
+
+```
+/spec clarify notes-sync data retention
+```
+Asks up to five questions about notes-sync's open questions, data retention
+first, and writes the answers into `specs/notes-sync/SPEC.md`.
+
+```
+/spec analyze notes-sync
+```
+Prints, for example:
+```
+## Analysis: `notes-sync`
+
+2 critical, 2 high, 1 medium, 0 low
+
+| Severity | Finding |
+|---|---|
+| critical | T-003 (Retry with backoff) cites FR-004, which SPEC.md does not define |
+| high | FR-003 has no task in PLAN.md; run /spec plan or /spec update |
+| medium | T-003 is in PLAN.md but not in TASKS.md; run /spec tasks |
+...
+```
+
+```
+/spec checklist notes-sync security
+```
+Writes `specs/notes-sync/checklists/security.md`. Until every item is ticked,
+`/spec impl notes-sync` lists the unticked items and starts nothing.
+
+```
+/spec converge notes-sync
+```
+Checks the code against every notes-sync requirement; unmet ones become
+`Converge:` tasks in PLAN.md, and the verdict is logged in
+`specs/notes-sync/CONVERGENCE.md`.
+
+```
 /spec govcreate payments-arch https://docs.provider.gov/payment-service ./payments-svc
 ```
 Crawls the provider's architecture pages and creates the `payments-arch` draft spec plus a Rust cmdline scaffold in `./payments-svc`.
@@ -163,7 +223,11 @@ Reads the local Markdown design document and creates the draft spec plus an axum
   7-column task tables keep parsing; moving the task to another status drops
   the stamp.
 - Validation failures list each problem with a pointer to the offending
-  requirement or task ID.
+  requirement or task ID. With `sdd.constitution` on, an unchecked Phase -1
+  gate whose article is in the constitution is an `[ERROR] Constitution` line.
+- `/spec analyze` prints a severity count line and a `| Severity | Finding |`
+  table, or `No issues found` when the files agree. `/spec impl` prints a
+  `[warn]` line naming the critical-finding count before it starts.
 - Spec file writes are atomic (temp file plus rename). Writing an empty
   REVIEW.md or FEEDBACK.md clears it. Task-completion heuristics only fire for
   writes inside the active spec directory.
