@@ -32,6 +32,8 @@ mod test_id_scanner;
 mod test_manager;
 #[path = "test_ms04_spec_id_validation.rs"]
 mod test_ms04_spec_id_validation;
+#[path = "test_plan_artifacts.rs"]
+mod test_plan_artifacts;
 #[path = "test_project_templates.rs"]
 mod test_project_templates;
 #[path = "test_requirement_formats.rs"]

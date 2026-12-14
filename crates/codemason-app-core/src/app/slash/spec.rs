@@ -2175,7 +2175,15 @@ impl App {
                 // FR-013, T-023: also generate quickstart.md
                 // with key validation scenarios from SPEC.md
                 let quickstart_path = specs_root.join(&spec_id).join("quickstart.md");
-                let quickstart_md = SpecCommand::build_quickstart_md(&spec_id, &title, &spec_md);
+                // `/spec plan` has the agent write a runnable quickstart; the
+                // mechanical one is only the fallback, so it never replaces it.
+                let model_written = std::fs::read_to_string(&quickstart_path) // no-error-ok: absent file means no model quickstart
+                    .is_ok_and(|existing| !SpecCommand::is_generated_quickstart(&existing));
+                let quickstart_md = if model_written {
+                    None
+                } else {
+                    SpecCommand::build_quickstart_md(&spec_id, &title, &spec_md)
+                };
                 let quickstart_written = match &quickstart_md {
                     Some(qs_md) => {
                         // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
@@ -2202,6 +2210,11 @@ impl App {
                         "spec: wrote specs/{}/TASKS.md ({} tasks) + \
                                          quickstart.md",
                         spec_id, task_count
+                    );
+                } else if model_written {
+                    self.status = format!(
+                        "spec: wrote specs/{spec_id}/TASKS.md ({task_count} tasks); \
+                         kept the plan's quickstart.md"
                     );
                 } else {
                     self.status = format!(
