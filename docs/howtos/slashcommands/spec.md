@@ -1,6 +1,6 @@
 # /spec
 
-> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|help
+> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|constitution|clarify|analyze|help
 
 ## Overview
 
@@ -36,6 +36,9 @@ reports results in the message window as a table or status block.
 /spec plan <name>            # regenerate PLAN.md
 /spec tasks <name>           # regenerate TESTPLAN.md
 /spec feedback <name>        # manage review feedback (REVIEW.md / FEEDBACK.md)
+/spec constitution [<request>]   # create, show or amend specs/CONSTITUTION.md
+/spec clarify <name> [<focus>]   # answer the spec's open questions, update SPEC.md
+/spec analyze <name> [--deep]    # read-only check that SPEC, PLAN and TASKS agree
 ```
 
 ## Subcommands
@@ -65,6 +68,10 @@ reports results in the message window as a table or status block.
 | `/spec plan <name>` | Regenerates PLAN.md only. |
 | `/spec tasks <name>` | Regenerates TESTPLAN.md only. |
 | `/spec feedback <name>` | Manages the spec's feedback loop (REVIEW.md / FEEDBACK.md). |
+| `/spec constitution` | Creates `specs/CONSTITUTION.md` from the five default articles if it is missing, then shows it. |
+| `/spec constitution <request>` | The agent amends the constitution and adds a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to the articles through Phase -1 gates, and `/spec validate` / `/spec analyze` report an unjustified gate failure as an error. |
+| `/spec clarify <name> [<focus>]` | Lists the spec's `[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms. With none, says so. Otherwise the agent asks up to five, one at a time, and writes each answer into SPEC.md and a dated `## Clarifications` section. |
+| `/spec analyze <name> [--deep]` | Checks, without writing anything, that SPEC.md, PLAN.md and TASKS.md agree; findings are ranked critical, high, medium, low. `--deep` adds an agent review for contradictions and inconsistent terms. |
 
 ## `/spec govcreate <specid> <content-ref> <target-folder>`
 
@@ -136,6 +143,42 @@ Regenerates PLAN.md and TESTPLAN.md after SPEC.md edits. A spec with only a
 "existing plan" reference block, because there is nothing to preserve.
 
 ```
+/spec constitution
+```
+Creates `specs/CONSTITUTION.md` from the default articles (Library-First,
+Simplicity, Anti-Abstraction, Integration-First Testing, Constitutional
+Amendment Process) and shows it.
+
+```
+/spec constitution "Allow up to four projects when a plugin host needs them"
+```
+The agent amends the constitution and logs the change with a rationale and a
+compatibility note.
+
+```
+/spec clarify notes-sync data retention
+```
+Asks up to five questions about notes-sync's open questions, data retention
+first, and writes the answers into `specs/notes-sync/SPEC.md`.
+
+```
+/spec analyze notes-sync
+```
+Prints, for example:
+```
+## Analysis: `notes-sync`
+
+2 critical, 2 high, 1 medium, 0 low
+
+| Severity | Finding |
+|---|---|
+| critical | T-003 (Retry with backoff) cites FR-004, which SPEC.md does not define |
+| high | FR-003 has no task in PLAN.md; run /spec plan or /spec update |
+| medium | T-003 is in PLAN.md but not in TASKS.md; run /spec tasks |
+...
+```
+
+```
 /spec govcreate payments-arch https://docs.provider.gov/payment-service ./payments-svc
 ```
 Crawls the provider's architecture pages and creates the `payments-arch` draft spec plus a Rust cmdline scaffold in `./payments-svc`.
@@ -163,7 +206,11 @@ Reads the local Markdown design document and creates the draft spec plus an axum
   7-column task tables keep parsing; moving the task to another status drops
   the stamp.
 - Validation failures list each problem with a pointer to the offending
-  requirement or task ID.
+  requirement or task ID. With `sdd.constitution` on, an unchecked Phase -1
+  gate whose article is in the constitution is an `[ERROR] Constitution` line.
+- `/spec analyze` prints a severity count line and a `| Severity | Finding |`
+  table, or `No issues found` when the files agree. `/spec impl` prints a
+  `[warn]` line naming the critical-finding count before it starts.
 - Spec file writes are atomic (temp file plus rename). Writing an empty
   REVIEW.md or FEEDBACK.md clears it. Task-completion heuristics only fire for
   writes inside the active spec directory.

@@ -76,6 +76,15 @@
   count as covered and an unknown ID inside a range is reported.
 - A constitution amendment-log row with missing cells is reported as missing
   its rationale or compatibility instead of being silently dropped.
+- The `/spec impl` critical-findings warning is now its own paragraph instead
+  of running into the next message.
+
+### Documentation
+
+- `docs/howtos/spec.md` (and its PDF) and `docs/howtos/slashcommands/spec.md`
+  document `/spec constitution`, `/spec clarify` and `/spec analyze` with a
+  worked example spec and captured command output, plus the updated SDD
+  workflow, flag, validation-category and troubleshooting tables.
 
 ## [1.0.191] - 2026-12-14
 

@@ -103,6 +103,8 @@ async fn impl_warns_on_critical_findings() {
     let text = all_messages(&app);
     assert!(text.contains("1 critical"), "{text}");
     assert!(text.contains("/spec analyze sample"), "{text}");
+    // The warning is its own paragraph, not run into the dry-run summary.
+    assert!(text.contains("This does not stop the run.\n\n"), "{text}");
     assert_eq!(app.status, "spec: sample dry-run complete");
 }
 

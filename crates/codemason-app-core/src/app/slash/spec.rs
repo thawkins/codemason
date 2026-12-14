@@ -1433,7 +1433,7 @@ impl App {
                         self.append_assistant_text(&format!(
                             "From: /spec impl\n\n[warn] `{spec_id}` has {critical} critical \
                              analysis finding(s); run `/spec analyze {spec_id}` to see them. \
-                             This does not stop the run."
+                             This does not stop the run.\n\n"
                         ));
                     }
                 }

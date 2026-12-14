@@ -56,6 +56,13 @@ compliance, and orchestrate implementation.
   frontmatter linkage.
 - **Branch-per-spec** — optionally creates a dedicated git branch
   (`spec/<specname>`) for each specification.
+- **Project constitution** — `/spec constitution` creates and amends
+  `specs/CONSTITUTION.md`; with `sdd.constitution` on, plans must answer to its
+  articles through Phase -1 gates.
+- **Guided clarification** — `/spec clarify` turns a spec's open questions into
+  a short question-and-answer session and writes the answers back.
+- **Cross-artifact analysis** — `/spec analyze` checks, without writing
+  anything, that `SPEC.md`, `PLAN.md` and `TASKS.md` agree.
 
 ### What it does not do
 
@@ -339,6 +346,11 @@ Validation checks include:
   `sdd.consistency_checks` is enabled)
 - **Phase -1 gates** — validates pre-implementation gate checkboxes (when
   `sdd.phase_minus_one_gates` is enabled)
+- **Constitution** — reports an error for each unchecked Phase -1 gate whose
+  article is in `specs/CONSTITUTION.md`, unless `PLAN.md` has a
+  `## Complexity Tracking` section, and for amendment-log rows missing a date,
+  rationale or compatibility note (when `sdd.constitution` is enabled; see
+  5.21)
 
 ```text
 /spec validate websocket
@@ -490,6 +502,30 @@ Progress is reported through the `spec_task_update` tool, which
 creates-or-updates the session tracker task for each spec task (seeded from
 the spec's `PLAN.md` entry) as the runner works through the plan.
 
+Before it starts (and in `--dry-run`), `/spec impl` runs the same checks as
+`/spec analyze` (5.23). Critical findings print a warning; they do not stop
+the run. Output for the example spec in 5.21:
+
+```text
+From: /spec impl
+
+[warn] `notes-sync` has 2 critical analysis finding(s); run `/spec analyze notes-sync` to see them. This does not stop the run.
+
+From: /spec impl --dry-run
+
+## Dry Run: notes-sync
+
+**Tasks to execute:** 3
+
+| # | ID | Title | Effort | Priority | Dependencies | Status |
+|---|----|-------|--------|----------|--------------|--------|
+| 1 | T-001 | Upload on save | M | High | - | pending |
+| 2 | T-002 | Side-by-side conflict view | M | High | T-001 | pending |
+| 3 | T-003 | Retry with backoff | S | Medium | T-001 | pending |
+
+No tasks were executed. Remove `--dry-run` to begin implementation.
+```
+
 ### 5.16 `/spec tasks <spec-id>`
 
 Generate `TASKS.md` containing an ordered task list derived from the existing
@@ -616,6 +652,306 @@ confirmation prompt.
 ```text
 /spec delete websocket --yes
 /spec delete old-feature --yes
+```
+
+### The example spec used in 5.21 to 5.23
+
+The output blocks in the next three sections were captured by running the
+commands against this small spec, with
+`"sdd": { "constitution": true, "clarification_markers": true, "phase_minus_one_gates": true }`
+in `codemason.json`. Output is shown as text rather than as screenshots, and
+is the same in the GUI message window.
+
+`specs/notes-sync/SPEC.md` (it omits the Executive Summary and other sections
+a full spec has, so `/spec validate` also reports those as missing):
+
+```markdown
+---
+status: draft
+id: notes-sync
+---
+# Specification: Notes Sync
+
+## Functional Requirements
+
+### FR-001 - Sync on save
+
+`When the user saves a note, the system shall upload it to the server.`
+
+### FR-002 - Conflict view
+
+`If two devices edit the same note, then the system shall show both versions side by side.`
+
+### FR-003 - Offline queue
+
+`While the device is offline, the system shall queue changes and keep them fast.`
+
+Synced notes are kept on the server [NEEDS CLARIFICATION: for how long?].
+```
+
+`specs/notes-sync/PLAN.md`:
+
+```markdown
+## Tasks
+
+| ID | Title | Requirement | Effort | Priority | Status | Dependencies |
+|---|---|---|---|---|---|---|
+| T-001 | Upload on save | FR-001 | M | High | Pending | - |
+| T-002 | Side-by-side conflict view | FR-002 | M | High | Pending | T-001 |
+| T-003 | Retry with backoff | FR-004 | S | Medium | Pending | T-001 |
+
+## Phase -1 Gates
+
+- [ ] **Simplicity:** adds a separate sync service
+- [x] **Anti-Abstraction:** no new layers
+- [x] **Integration-First:** tests hit a real server
+```
+
+`specs/notes-sync/TASKS.md` lists only T-001 and T-002 (it was generated
+before T-003 was added to the plan).
+
+The spec has five deliberate problems: an open clarification, a vague term
+("fast"), a requirement with no task (FR-003), a task citing a requirement
+that does not exist (FR-004), and an unchecked Simplicity gate.
+
+### 5.21 `/spec constitution [<amendment request>]`
+
+Create, show or amend the project constitution, `specs/CONSTITUTION.md`. One
+constitution governs every spec in the project. Articles are
+`## Article <n>: <Title>` headings; changes are recorded as rows of a
+`## Amendment Log` table.
+
+- **No argument:** if the file is missing, it is created from the five default
+  articles; then it is shown.
+- **With a request:** the agent amends the file. It may edit only
+  `specs/CONSTITUTION.md`, must keep the article headings and numbering, and
+  must add one amendment-log row per changed article with today's date, the
+  rationale and a backward-compatibility assessment (no empty cell). It asks
+  you first if the request is unclear or removes a principle without a reason.
+
+What the constitution changes (only with `sdd.constitution` on; the command
+says so when the flag is off):
+
+- `/spec plan` lists every article in its prompt and requires a
+  `## Phase -1 Gates` checklist in `PLAN.md` (Simplicity, Anti-Abstraction,
+  Integration-First), with a `## Complexity Tracking` section for any gate
+  the plan cannot pass.
+- `/spec validate` and `/spec analyze` report an unchecked gate as an error
+  when the constitution has the article behind it, unless `PLAN.md` has a
+  `## Complexity Tracking` section. Gates match articles by title prefix, so
+  the `Integration-First` gate is governed by `Article 4: Integration-First
+  Testing`. Deleting an article stops its gate being enforced.
+- An amendment-log row missing its date, rationale or compatibility note is
+  an error.
+
+```text
+/spec constitution
+/spec constitution "Allow up to four projects when a plugin host needs them"
+/spec constitution "Add an article: every public API change needs a migration note"
+```
+
+Output of `/spec constitution` in a project without one:
+
+```text
+From: /spec constitution
+
+Created `specs/CONSTITUTION.md` from the default articles.
+
+# Constitution
+
+Immutable architectural principles that govern generated implementations.
+These articles constrain how plans and tasks are structured.
+
+## Article 1: Library-First
+
+Depend on libraries, not frameworks. Avoid vendor lock-in. Prefer composing from small libraries over building monolithic subsystems.
+
+## Article 2: Simplicity
+
+Do the simplest thing that works. No speculative abstractions. If a senior engineer would say it is overcomplicated, simplify.
+
+## Article 3: Anti-Abstraction
+
+Abstract only when you have three concrete examples. No premature abstraction for single-use code.
+
+## Article 4: Integration-First Testing
+
+Test through public interfaces. Test the integration, not the implementation. Write tests before source files.
+
+## Article 5: Constitutional Amendment Process
+
+Amendments require a dated changelog entry and version increment. Existing articles are immutable unless amended through this process.
+
+---
+
+*Amendments require a dated changelog entry and version increment.*
+```
+
+After an amendment, the end of the file looks like this:
+
+```markdown
+## Amendment Log
+
+| Date | Article | Rationale | Compatibility |
+|------|---------|-----------|---------------|
+| 2026-12-14 | Article 2 | Plugin hosts need a separate loader process | Existing plans unaffected; new plans may cite this in Complexity Tracking |
+```
+
+How a constitution failure shows up in `/spec validate notes-sync` (the
+unchecked Simplicity gate; the missing-section lines are trimmed):
+
+```text
+  [ERROR] Constitution - Phase -1 gate 'Simplicity' is unchecked, so the plan breaks Article 2: Simplicity; justify it in a '## Complexity Tracking' section of PLAN.md or change the plan (at file)
+  [WARNING] Clarification - Unresolved clarification marker: [NEEDS CLARIFICATION: for how long?] (at line 21)
+  [WARNING] Plan - PLAN.md references unknown requirement FR-004 (at file)
+  [WARNING] Phase -1 Gate - Phase -1 gate 'Simplicity' is unchecked - must be acknowledged before implementation (FR-008) (at file)
+```
+
+To accept the exception instead of changing the plan, add to `PLAN.md`:
+
+```markdown
+## Complexity Tracking
+
+| Gate | Article | Why it is needed | Simpler alternative rejected |
+|------|---------|------------------|------------------------------|
+| Simplicity | Article 2 | Sync must survive app restarts | In-process queue loses edits on crash |
+```
+
+### 5.22 `/spec clarify <spec-id> [<focus>]`
+
+Resolve a spec's open questions by asking you about them, then write the
+answers into `SPEC.md`. Run it between `/spec specify` and `/spec plan`.
+
+1. The open questions are found in code, not by the model:
+   `[NEEDS CLARIFICATION]` markers first, then the vague terms ("fast",
+   "scalable", "some") and undefined acronyms that ambiguity detection finds,
+   each with its line number and nearest requirement.
+2. With none, the command says so and asks nothing.
+3. Otherwise the agent picks at most five, the ones that most change scope,
+   data, security or tests (questions about `<focus>` first when you give
+   one), and asks them one at a time in the question dialog. Each question
+   offers a recommended answer first and an `Other (I will type it)` option.
+4. After each answer, before the next question, the agent rewrites the
+   affected requirement so it is testable, removes its marker, and records
+   `- Q: ... -> A: ...` under `## Clarifications` / `### Session <date>`.
+5. Say stop, done or skip to end early; answers already given are kept. The
+   agent may not change the frontmatter, the status or any other file.
+
+```text
+/spec clarify notes-sync
+/spec clarify notes-sync data retention and privacy
+```
+
+Output of `/spec clarify notes-sync`:
+
+```text
+From: /spec clarify
+
+Found 2 open question(s) in `specs/notes-sync/SPEC.md`; asking up to five, one at a time.
+```
+
+The list the agent starts from (from its prompt):
+
+```text
+- line 21: [NEEDS CLARIFICATION: for how long?]
+- line 19 (FR-003): vague term "fast" - replace with a measurable criterion
+```
+
+The first question then appears in the question dialog. The wording and
+options come from the model; a typical first question:
+
+```text
+How long should synced notes be kept on the server?
+  > 1 year after the last edit (recommended)
+    Until the user deletes them
+    30 days
+    Other (I will type it)
+```
+
+After two answers (the answers here are examples), `SPEC.md` ends like this:
+
+```markdown
+### FR-003 - Offline queue
+
+`While the device is offline, the system shall queue changes and upload them within 5 seconds of reconnecting.`
+
+Synced notes are kept on the server for 1 year after their last edit.
+
+## Clarifications
+
+### Session 2026-12-14
+
+- Q: How long should synced notes be kept on the server? -> A: 1 year after the last edit
+- Q: What does "fast" mean for the offline queue? -> A: Upload within 5 seconds of reconnecting
+```
+
+On a spec with nothing to ask:
+
+```text
+From: /spec clarify
+
+No open questions in `specs/clean/SPEC.md`: no `[NEEDS CLARIFICATION]` markers, vague terms or undefined acronyms.
+```
+
+### 5.23 `/spec analyze <spec-id> [--deep]`
+
+Check that a spec's files agree with each other. `/spec validate` checks each
+file on its own terms; `/spec analyze` checks them against each other. It
+never writes a file, so it is safe to run at any time; run it before
+`/spec status <id> approved` and before `/spec impl`.
+
+| Severity | Finding |
+|----------|---------|
+| critical | A task cites a requirement ID that `SPEC.md` does not define |
+| critical | `PLAN.md` breaks a constitution article without justification (only with `sdd.constitution` on) |
+| high | A requirement has no task in `PLAN.md` |
+| high | An unresolved `[NEEDS CLARIFICATION]` marker (fix with `/spec clarify`) |
+| high | `PLAN.md` has no task table (reported alone; the coverage checks are skipped) |
+| medium | A task is in `PLAN.md` but not `TASKS.md`, or the reverse (fix with `/spec tasks`) |
+| low | A task traces to no requirement |
+
+Requirement cells may list IDs (`FR-001, FR-003`) or ranges (`FR-005-FR-009`,
+`FR-005..FR-009`, `FR-001 through FR-016`); every ID in a range counts as
+covered. Ranges wider than 1,000 IDs keep only their endpoints.
+
+`--deep` also gives the agent the three files and this report and asks for a
+review of what code cannot see: requirements and tasks that contradict each
+other, tasks that would not meet the acceptance criteria they cite, a term
+used with two meanings, and plan choices the spec rules out. The agent
+answers with a severity-ranked table and is told not to modify any file.
+
+```text
+/spec analyze notes-sync
+/spec analyze notes-sync --deep
+```
+
+Output of `/spec analyze notes-sync`:
+
+```text
+From: /spec analyze
+
+## Analysis: `notes-sync`
+
+2 critical, 2 high, 1 medium, 0 low
+
+| Severity | Finding |
+|---|---|
+| critical | Phase -1 gate 'Simplicity' is unchecked, so the plan breaks Article 2: Simplicity; justify it in a '## Complexity Tracking' section of PLAN.md or change the plan |
+| critical | T-003 (Retry with backoff) cites FR-004, which SPEC.md does not define |
+| high | SPEC.md line 21 is still undecided: [NEEDS CLARIFICATION: for how long?]; run /spec clarify |
+| high | FR-003 has no task in PLAN.md; run /spec plan or /spec update |
+| medium | T-003 is in PLAN.md but not in TASKS.md; run /spec tasks |
+```
+
+After `/spec clarify`, adding a Complexity Tracking section, re-running
+`/spec plan` and `/spec tasks`, the same command prints:
+
+```text
+From: /spec analyze
+
+## Analysis: `notes-sync`
+
+No issues found: SPEC.md, PLAN.md and TASKS.md agree.
 ```
 
 ### Spec file write semantics
@@ -825,11 +1161,17 @@ planning, allowing for review and clarification between stages.
 ### SDD workflow stages
 
 ```
+0. /spec constitution                (once per project, optional)
+       ↓
+   specs/CONSTITUTION.md: the principles every plan answers to
+       ↓
 1. /spec specify <name> <feature>
        ↓
    SPEC.md created with [NEEDS CLARIFICATION] markers
        ↓
-2. Review SPEC.md, resolve clarification markers
+2. /spec clarify <name>
+       ↓
+   Up to five questions answered; SPEC.md updated
        ↓
 3. /spec validate <name>
        ↓
@@ -838,14 +1180,19 @@ planning, allowing for review and clarification between stages.
 4. /spec plan <name> <tech-context>
        ↓
    PLAN.md created from SPEC.md + technology context
+   (with Phase -1 gates when the constitution is on)
        ↓
 5. /spec tasks <name>
        ↓
    TASKS.md + quickstart.md created
        ↓
-6. /spec status <name> approved
+6. /spec analyze <name>
        ↓
-7. /spec impl <name>
+   SPEC.md, PLAN.md and TASKS.md agree
+       ↓
+7. /spec status <name> approved
+       ↓
+8. /spec impl <name>
        ↓
    Tasks executed in dependency order
 ```
@@ -905,7 +1252,7 @@ SDD capabilities are gated by configuration flags in `codemason.json` under the
 |------|--------|
 | `clarification_markers` | Enable `[NEEDS CLARIFICATION]` marker detection in validation |
 | `quality_checklists` | Embed quality checklists in spec and plan templates |
-| `constitution` | Generate and parse `CONSTITUTION.md` architectural-principles artifact |
+| `constitution` | Bind `/spec plan` to `specs/CONSTITUTION.md` and check plans against it in `/spec validate` and `/spec analyze` (5.21). `/spec constitution` works with the flag off |
 | `phase_minus_one_gates` | Enable Phase -1 pre-implementation gate validation |
 | `branch_per_spec` | Create a git branch (`spec/<specname>`) per spec on `/spec specify` |
 | `research_artifacts` | Link research artifacts into SPEC.md frontmatter |
@@ -947,6 +1294,7 @@ SDD capabilities are gated by configuration flags in `codemason.json` under the
 | `Contradiction` | Opposing requirement claims detected |
 | `Gap` | Missing testable criteria or coverage gaps |
 | `PhaseMinusOneGate` | Pre-implementation gate checkboxes not checked |
+| `Constitution` | An unchecked gate breaks a constitution article with no Complexity Tracking entry, or an amendment-log row is incomplete (5.21) |
 
 ### Validation categories gated by SDD flags
 
@@ -1140,8 +1488,8 @@ The `sdd.feedback_loop` flag enables this feature:
 # Step 1: Specify the feature
 /spec specify websocket Add a real-time collaborative editing feature using WebSockets
 
-# Step 2: Review the generated SPEC.md, resolve [NEEDS CLARIFICATION] markers
-# (manually edit specs/websocket/SPEC.md)
+# Step 2: Answer the spec's open questions (up to five, one at a time)
+/spec clarify websocket
 
 # Step 3: Validate
 /spec validate websocket
@@ -1152,8 +1500,9 @@ The `sdd.feedback_loop` flag enables this feature:
 # Step 5: Generate task list and quickstart
 /spec tasks websocket
 
-# Step 6: Check coverage
+# Step 6: Check coverage and that SPEC.md, PLAN.md and TASKS.md agree
 /spec coverage websocket
+/spec analyze websocket
 
 # Step 7: Move through the lifecycle
 /spec status websocket in_review
@@ -1278,6 +1627,38 @@ The `sdd.feedback_loop` flag enables this feature:
 
 ---
 
+### Example 9: A constitution-governed project
+
+```text
+# Once per project: turn the constitution on in codemason.json
+#   "sdd": { "constitution": true, "phase_minus_one_gates": true }
+
+# Create the constitution and review the default articles
+/spec constitution
+
+# Adjust a principle; the agent logs the change with rationale and compatibility
+/spec constitution "Allow up to four projects when a plugin host needs them"
+
+# Plans now carry a Phase -1 Gates checklist answering to the articles
+/spec plan websocket Use tokio-tungstenite for WebSocket server, Redis for pub/sub
+
+# An unchecked gate without a Complexity Tracking entry is an error here
+/spec validate websocket
+/spec analyze websocket
+```
+
+### Example 10: Fixing what `/spec analyze` finds
+
+```text
+/spec analyze notes-sync            # 2 critical, 2 high, 1 medium (see 5.23)
+/spec clarify notes-sync            # resolves the open marker and "fast"
+# edit PLAN.md: add ## Complexity Tracking for the Simplicity gate
+/spec update notes-sync             # replans: drops FR-004, adds a task for FR-003
+/spec tasks notes-sync              # brings TASKS.md back in line with PLAN.md
+/spec analyze notes-sync            # No issues found
+/spec analyze notes-sync --deep     # optional agent review for contradictions
+```
+
 ## 17. Tips for good specs
 
 - **Use specific feature descriptions.** "Add a real-time collaborative
@@ -1339,6 +1720,13 @@ coding agent can read and track specs without slash commands:
 | `contracts/` not generated | `sdd.contracts` not enabled | Enable the flag in `codemason.json` |
 | JTBD overwrites existing file | `--force` not specified | Re-run with `--force` to overwrite |
 | Feedback not surfaced in plan | `sdd.feedback_loop` not enabled | Enable the flag in `codemason.json` |
+| `/spec constitution` says `sdd.constitution` is off | The file exists but plans and validation ignore it | Set `"sdd": { "constitution": true }` in `codemason.json` |
+| `[ERROR] Constitution - Phase -1 gate '...' is unchecked` | The plan breaks the article behind that gate | Change the plan and tick the gate, or add a `## Complexity Tracking` section to `PLAN.md` explaining the exception |
+| `CONSTITUTION.md: amendment ... is missing rationale` | An amendment-log row has an empty cell, or fewer than four cells | Fill in the date, article, rationale and compatibility columns |
+| `/spec clarify` asks nothing | No markers, vague terms or undefined acronyms were found | Nothing to do; add `[NEEDS CLARIFICATION: question]` where you want a question asked |
+| `/spec analyze`: `cites FR-NNN, which SPEC.md does not define` | The task cites a missing requirement, or the requirement heading is in a form the parser does not read | Use `### FR-001 - Title` or `### FR-001: Title` headings, or fix the task's Requirement cell |
+| `/spec analyze`: `is in PLAN.md but not in TASKS.md` | `TASKS.md` was generated before the plan changed | Run `/spec tasks <id>` |
+| `/spec impl` prints `[warn] ... critical analysis finding(s)` | `/spec analyze` finds critical problems | Run `/spec analyze <id>`; the warning does not stop the run |
 
 ---
 
