@@ -33,6 +33,6 @@ None declared.
 - **marketplace_ledger** — Marketplace-ledger editing in the global config: `add_marketplace`, `remove_marketplace`, `global_config_path`, `read_or_empty_object`, `marketplaces_array_mut`, `matches_entry`.
 - **net** — `https`-only redirect policy: `https_only_redirects`, `MAX_REDIRECT_HOPS`.
 - **scan** — Store-scan failure row: `ScanFailure`.
-- **store** — Store-directory resolution and entry checks: `StoreDirs`, `store_dirs`, `store_dirs_at`, `store_entry_is_dir`, `store_entry_dir`, `read_ledger_bytes`, `quarantine_corrupt_ledger`, `MAX_LEDGER_BYTES`.
+- **store** — Store-directory resolution and entry checks: `StoreDirs`, `store_dirs`, `store_dirs_at`, `store_entry_dir`, `read_ledger_bytes`, `quarantine_corrupt_ledger`, `MAX_LEDGER_BYTES`.
 
 _Maintained alongside `crates/codemason-surface/src/lib.rs` and `crates/codemason-surface/Cargo.toml`; update when those change._

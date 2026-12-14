@@ -41,7 +41,6 @@ Local git workspace tools — execute the `git` CLI in the agent's working direc
 - **GitOutput** (struct) — `{ stdout, stderr, success }` captured from one spawn.
 - **run_git_output** (fn) — Spawns `git` once and returns a `GitOutput`; the single spawn point for every git tool.
 - **run_git** (fn) — Runs a git command, returns `(stdout, stderr)`.
-- **run_git_or_error** (fn) — Runs a git command, returns stdout only.
 
 ## Module: github
 
