@@ -13,6 +13,9 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::constitution::Constitution;
 use crate::plan_parser::PlanParser;
@@ -201,13 +204,50 @@ pub fn format_analysis(spec_id: &str, findings: &[AnalysisFinding]) -> String {
     out
 }
 
+/// Largest requirement range expanded ID by ID; wider ranges keep only their
+/// endpoints, matching the bound used for task-dependency ranges.
+const MAX_RANGE_EXPANSION: u32 = 1_000;
+
+/// Inclusive requirement range such as `FR-005-FR-009`, `FR-005..FR-009` or
+/// `NFR-001 through NFR-003`, the separators PLAN.md files use.
+static RE_REQUIREMENT_RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(N?FR)-(\d+)\s*(?:[-\u{2013}\u{2014}]|\.{2,}|\bthrough\b|\bto\b)\s*(N?FR)-(\d+)$")
+        .expect("valid requirement range regex") // no-panic-ok: literal pattern, covered by tests
+});
+
 /// Extract the `FR-NNN` / `NFR-NNN` IDs from a task's Requirement cell.
+///
+/// Ranges are expanded so every ID inside one counts as covered and an
+/// unknown ID inside one is reported. A range wider than
+/// [`MAX_RANGE_EXPANSION`], a descending range, or one mixing `FR` and `NFR`
+/// keeps only its endpoints.
 fn requirement_refs(cell: &str) -> Vec<String> {
-    cell.split(|c: char| c == ',' || c.is_whitespace())
-        .map(str::trim)
-        .filter(|tok| is_requirement_id(tok))
-        .map(str::to_string)
-        .collect()
+    let mut ids = Vec::new();
+    for part in cell.split(',').map(str::trim) {
+        if let Some(caps) = RE_REQUIREMENT_RANGE.captures(part) {
+            let (prefix, first, last) = (&caps[1], &caps[2], &caps[4]);
+            let bounds = first.parse::<u32>().ok().zip(last.parse::<u32>().ok());
+            match bounds {
+                Some((lo, hi))
+                    if prefix == &caps[3] && lo <= hi && hi - lo < MAX_RANGE_EXPANSION =>
+                {
+                    let width = first.len();
+                    ids.extend((lo..=hi).map(|n| format!("{prefix}-{n:0width$}")));
+                }
+                _ => {
+                    ids.push(format!("{prefix}-{first}"));
+                    ids.push(format!("{}-{last}", &caps[3]));
+                }
+            }
+            continue;
+        }
+        ids.extend(
+            part.split_whitespace()
+                .filter(|tok| is_requirement_id(tok))
+                .map(str::to_string),
+        );
+    }
+    ids
 }
 
 fn is_requirement_id(tok: &str) -> bool {

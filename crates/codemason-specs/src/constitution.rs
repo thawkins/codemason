@@ -518,14 +518,21 @@ fn parse_amendments(content: &str) -> Vec<Amendment> {
 
 /// Parse a single markdown table row into an [`Amendment`].
 /// Expected format: `| date | article | rationale | compatibility |`
+///
+/// A row with fewer cells is kept, with the missing trailing fields empty, so
+/// `validate_amendments` reports the missing rationale or compatibility
+/// instead of the row vanishing unchecked.
 fn parse_amendment_row(row: &str) -> Option<Amendment> {
-    let cells: Vec<&str> = row.split('|').collect::<Vec<_>>();
+    let mut cells: Vec<&str> = row.split('|').collect::<Vec<_>>();
     // Leading/trailing empty strings from the outer pipes; a well-formed row
     // has 6 cells. When the rationale itself contains a literal `|`, extra
     // cells appear between article and compatibility - rejoin them so the
     // row is not silently mis-parsed.
-    if cells.len() < 6 {
+    if cells.len() < 3 {
         return None;
+    }
+    while cells.len() < 6 {
+        cells.insert(cells.len() - 1, "");
     }
     let date = cells[1].trim().to_string();
     let article = cells[2].trim().to_string();

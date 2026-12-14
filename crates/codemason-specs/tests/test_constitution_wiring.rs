@@ -168,3 +168,16 @@ fn test_constitution_amend_prompt_requires_log_entry() {
     assert!(prompt.contains("## Amendment Log"));
     assert!(prompt.contains("2026-12-14"));
 }
+
+#[test]
+fn test_constitution_short_amendment_row_reports_missing_compatibility() {
+    let constitution = parse_constitution(
+        "# Constitution\n\n## Article 1: Simplicity\n\nKeep it small.\n\n\
+         ## Amendment Log\n\n| Date | Article | Rationale | Compatibility |\n\
+         |---|---|---|---|\n| 2026-12-14 | Article 2 | Needed for plugins |\n",
+    );
+    let spec = spec_with_plan("");
+    let issues = constitution_issues(&spec, &constitution, &SddFlags::all_enabled());
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(issues[0].contains("compatibility"), "{}", issues[0]);
+}

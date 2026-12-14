@@ -68,6 +68,14 @@
 
 - The constitution parser, template and `sdd.constitution` flag existed but
   nothing called them, so turning the flag on did nothing.
+- Requirement headings written `### FR-001: Title` (colon) are now read as
+  requirements by `/spec validate`, `/spec coverage` and `/spec analyze`;
+  only dash separators were accepted before.
+- `/spec analyze` expands requirement ranges in a task's Requirement cell
+  (`FR-005-FR-009`, `FR-005..FR-009`, `FR-001 through FR-016`), so their IDs
+  count as covered and an unknown ID inside a range is reported.
+- A constitution amendment-log row with missing cells is reported as missing
+  its rationale or compatibility instead of being silently dropped.
 
 ## [1.0.191] - 2026-12-14
 

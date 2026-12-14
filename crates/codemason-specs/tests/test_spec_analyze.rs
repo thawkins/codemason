@@ -198,3 +198,52 @@ fn test_spec_analyze_deep_prompt_is_read_only() {
     assert!(prompt.contains("specs/auth/"), "{prompt}");
     assert!(prompt.contains("critical"), "{prompt}");
 }
+
+// -- Review fixes (PR #266) ---------------------------------------------------
+
+#[test]
+fn test_spec_analyze_colon_headings_define_requirements() {
+    // `### FR-001: Title` is the form specs/exasearch/SPEC.md uses.
+    let spec_md = SPEC_MD
+        .replace("### FR-001 - Login", "### FR-001: Login (Event-Driven)")
+        .replace("### FR-002 - Logout", "### FR-002: Logout");
+    let s = spec(&spec_md, &plan(BOTH_COVERED));
+    let findings = analyze_spec(&s, None, &Constitution::empty());
+    assert_eq!(messages(&findings), Vec::<String>::new());
+}
+
+#[test]
+fn test_spec_analyze_requirement_range_covers_every_id() {
+    // `FR-005–FR-009` is the form specs/prompts/PLAN.md uses.
+    let rows = "| T-001 | Both | FR-001\u{2013}FR-002 | S | High | Pending | - |\n";
+    let s = spec(SPEC_MD, &plan(rows));
+    let findings = analyze_spec(&s, None, &Constitution::empty());
+    assert_eq!(messages(&findings), Vec::<String>::new());
+}
+
+#[test]
+fn test_spec_analyze_range_reports_unknown_ids_inside_it() {
+    let rows = "| T-001 | All | FR-001..FR-003 | S | High | Pending | - |\n";
+    let s = spec(SPEC_MD, &plan(rows));
+    let findings = analyze_spec(&s, None, &Constitution::empty());
+    let msgs = messages(&findings);
+    assert_eq!(findings.len(), 1, "{msgs:?}");
+    assert_eq!(findings[0].severity, FindingSeverity::Critical);
+    assert!(msgs[0].contains("FR-003"), "{msgs:?}");
+}
+
+#[test]
+fn test_spec_analyze_huge_range_keeps_endpoints_only() {
+    let rows = "| T-001 | All | FR-001 through FR-9999 | S | High | Pending | - |\n";
+    let s = spec(SPEC_MD, &plan(rows));
+    let findings = analyze_spec(&s, None, &Constitution::empty());
+    let msgs = messages(&findings);
+    // FR-9999 is unknown; FR-002 is uncovered because the range was not
+    // expanded; nothing in between is reported.
+    assert_eq!(findings.len(), 2, "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("FR-9999")), "{msgs:?}");
+    assert!(
+        msgs.iter().any(|m| m.contains("FR-002 has no task")),
+        "{msgs:?}"
+    );
+}
