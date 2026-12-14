@@ -795,6 +795,8 @@ mod test_transition_task;
 mod test_trigger_condition;
 #[path = "test_trigger_runtime.rs"]
 mod test_trigger_runtime;
+#[path = "test_trigger_tool.rs"]
+mod test_trigger_tool;
 
 #[path = "test_unified_dispatch.rs"]
 mod test_unified_dispatch;

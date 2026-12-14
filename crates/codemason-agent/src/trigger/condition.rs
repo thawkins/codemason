@@ -167,7 +167,7 @@ async fn run_command_condition(
     working_dir: &Path,
     checker: &PermissionChecker,
 ) -> bool {
-    if checker.check("bash", command) != PermissionAction::Allow {
+    if checker.check("bash:execute", command) != PermissionAction::Allow {
         warn!(
             command,
             "trigger command condition is not allowed by the bash rules; treated as false"

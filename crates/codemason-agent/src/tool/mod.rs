@@ -109,6 +109,7 @@ pub mod spec_task_update;
 
 /// Cron scheduler tools (LLM-callable equivalents of `/cron` slash commands).
 pub mod cron;
+pub mod trigger;
 
 /// Metadata builder for consistent tool output metadata.
 pub mod metadata;
@@ -1897,6 +1898,7 @@ pub fn create_default_registry() -> ToolRegistry {
     registry.register(Arc::new(spec_coverage::SpecCoverageTool));
     // Cron scheduler tools
     registry.register(Arc::new(cron::CronAddTool));
+    registry.register(Arc::new(trigger::TriggerAddTool));
     registry.register(Arc::new(cron::CronRemoveTool));
     registry.register(Arc::new(cron::CronListTool));
     registry.register(Arc::new(cron::CronEnableTool));
