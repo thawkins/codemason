@@ -42,7 +42,7 @@ fn test_loop_spec_has_scope_and_has_tool_set() {
 // --- StopCondition mapping -------------------------------------------------
 
 #[test]
-fn test_stop_condition_labels_round_trip() {
+fn test_stop_condition_labels() {
     for (condition, label) in [
         (StopCondition::GoalAchieved, "completed"),
         (StopCondition::UnrecoverableError, "error"),
@@ -50,9 +50,7 @@ fn test_stop_condition_labels_round_trip() {
         (StopCondition::HumanIntervention, "interrupted"),
     ] {
         assert_eq!(condition.as_str(), label);
-        assert_eq!(StopCondition::from_str_label(label), Some(condition));
     }
-    assert_eq!(StopCondition::from_str_label("nonsense"), None);
 }
 
 #[test]

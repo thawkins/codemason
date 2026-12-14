@@ -4,7 +4,6 @@
 
 use codemason_agent::compaction::anchored_request_tokens;
 use codemason_agent::session::cache::*;
-use codemason_types::ThinkingConfig;
 
 #[test]
 fn test_cached_basic() {
@@ -19,13 +18,6 @@ fn test_cached_basic() {
 
     invalidate_all_caches();
     assert!(cached.get(current_cache_version()).is_none());
-}
-
-#[test]
-fn test_session_state_stores_thinking_config() {
-    let mut state = SessionState::new("test-session");
-    state.set_thinking(ThinkingConfig::off());
-    assert_eq!(state.thinking(), &ThinkingConfig::off());
 }
 
 #[test]

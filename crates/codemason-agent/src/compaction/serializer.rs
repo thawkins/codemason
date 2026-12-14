@@ -208,23 +208,3 @@ impl PartTextContent for MessagePart {
         }
     }
 }
-
-/// Serialise a synthetic system-update message as `[System update]: <text>`.
-///
-/// codemason's `Role` enum does not currently have a dedicated `System` variant,
-/// so callers that need to represent system-context updates in the compaction
-/// transcript can use this helper on an `Assistant` text message.
-#[must_use]
-pub fn serialize_system(message: &Message, _tool_output_max_chars: usize) -> String {
-    let text = message
-        .parts
-        .iter()
-        .map(|part| part.text_content())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if text.is_empty() {
-        String::new()
-    } else {
-        format!("[System update]: {text}")
-    }
-}

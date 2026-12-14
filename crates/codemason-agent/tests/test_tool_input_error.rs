@@ -112,32 +112,6 @@ fn every_refusal_is_an_error_by_the_status_derivation() {
     }
 }
 
-/// The `anyhow` adapter used by the in-task gate renders the same sentence the
-/// pre-dispatch gate stores, including through `{:#}` (the form the loop's
-/// error path uses).
-#[test]
-fn anyhow_adapter_preserves_the_sentence() {
-    let refusal = ToolInputError::schema_violation("read", "missing required parameter 'path'");
-    let expected = refusal.to_string();
-    let error = refusal.into_anyhow();
-
-    assert_eq!(error.to_string(), expected, "Display is unchanged");
-    assert_eq!(
-        format!("{error:#}"),
-        expected,
-        "the alternate form the tool-result path uses is unchanged"
-    );
-    // The error also survives boxing, which is how it crosses the task
-    // boundary back to the loop.
-    let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(ToolInputError::undecodable(
-        "read",
-        &ToolArgDecodeError::InvalidJson {
-            detail: "expected value".to_string(),
-        },
-    ));
-    assert!(boxed.to_string().contains("tool 'read'"));
-}
-
 /// The two refusal kinds are distinguishable by value, so a caller that needs
 /// to tell "could not decode" from "decoded but invalid" does not have to match
 /// on message text.

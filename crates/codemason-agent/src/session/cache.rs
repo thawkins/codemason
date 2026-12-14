@@ -358,27 +358,6 @@ impl SystemPromptCache {
         Some(value)
     }
 
-    /// Backwards-compatible wrapper that accepts two separate closures.
-    /// Provided so existing call sites that already pass two closures
-    /// continue to work after the API change to `get_codeindex_guidance`.
-    pub fn get_codeindex_guidance_with<F>(
-        &self,
-        code_index_active: bool,
-        compute_active: F,
-        compute_disabled: F,
-    ) -> Option<String>
-    where
-        F: FnOnce() -> String,
-    {
-        self.get_codeindex_guidance(code_index_active, |is_active| {
-            if is_active {
-                compute_active()
-            } else {
-                compute_disabled()
-            }
-        })
-    }
-
     /// Get or compute the cached team guidance section.
     pub fn get_team_guidance<F>(
         &self,
@@ -602,11 +581,6 @@ impl SessionState {
     #[must_use]
     pub fn thinking(&self) -> &ThinkingConfig {
         &self.thinking
-    }
-
-    /// Update the session's thinking configuration.
-    pub fn set_thinking(&mut self, thinking: ThinkingConfig) {
-        self.thinking = thinking;
     }
 
     /// Clear all cached state (e.g., after compression or reset).

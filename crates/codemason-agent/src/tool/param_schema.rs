@@ -135,15 +135,6 @@ fn quoted_list(names: &[&str]) -> String {
         .join(", ")
 }
 
-/// The `properties` table of a schema, for tools that want to reject an
-/// unknown *value* against a declared `enum` while naming the property.
-///
-/// Returns `None` when the schema has no `properties` table.
-#[must_use]
-pub fn declared_properties(schema: &Value) -> Option<&Map<String, Value>> {
-    schema.get("properties")?.as_object()
-}
-
 /// The prefix that introduces a machine-readable reason code in an error
 /// message: `reason_code: <message>`.
 ///

@@ -101,17 +101,6 @@ pub enum RelationType {
 }
 
 impl RelationType {
-    /// Parse from a string.
-    pub fn from_str_lossy(s: &str) -> Self {
-        match s {
-            "uses" => Self::Uses,
-            "prefers" => Self::Prefers,
-            "depends_on" => Self::DependsOn,
-            "avoids" => Self::Avoids,
-            _ => Self::RelatedTo,
-        }
-    }
-
     /// Convert to a string.
     pub fn as_str(&self) -> &'static str {
         match self {

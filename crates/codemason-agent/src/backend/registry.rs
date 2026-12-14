@@ -265,30 +265,6 @@ impl BackendRegistryEntry {
         ))
     }
 
-    /// Build a `remote` entry from a descriptor, registering it reachable when a
-    /// base URL and a key are configured (FR-030).
-    ///
-    /// Returns `None` when the descriptor is not a `remote` kind.
-    #[must_use]
-    pub fn remote_from_descriptor(descriptor: &BackendConfig) -> Option<Self> {
-        if descriptor.kind_parsed() != Some(ExecutionBackendKind::Remote) {
-            return None;
-        }
-        let backend = RemoteBackend::from_descriptor(descriptor);
-        let names = credential_names(descriptor);
-        let connection = ConnectionDescriptor::Remote {
-            url: backend.url().map(str::to_string),
-            has_api_key: backend.has_bearer_key() || !names.is_empty(),
-            credential_names: names,
-        };
-        Some(Self::new(
-            stable_id(descriptor, ExecutionBackendKind::Remote),
-            descriptor.display_name().to_string(),
-            ExecutionBackendKind::Remote,
-            connection,
-        ))
-    }
-
     /// The stable registry id.
     #[must_use]
     pub fn id(&self) -> &str {
@@ -479,22 +455,6 @@ impl BackendRegistry {
         }
     }
 
-    /// Register a remote backend by URL and key, replacing any entry with the
-    /// same id (FR-030).
-    ///
-    /// Returns the registered entry, or `None` when `descriptor` is not a
-    /// `remote` kind.
-    pub fn register_remote(&mut self, descriptor: &BackendConfig) -> Option<&BackendRegistryEntry> {
-        let entry = BackendRegistryEntry::remote_from_descriptor(descriptor)?;
-        let id = entry.id().to_string();
-        if let Some(slot) = self.get_mut(&id) {
-            *slot = entry;
-        } else {
-            self.entries.push(entry);
-        }
-        self.get(&id)
-    }
-
     /// Every registered entry, in registration order.
     #[must_use]
     pub fn entries(&self) -> &[BackendRegistryEntry] {
@@ -529,27 +489,6 @@ impl BackendRegistry {
     #[must_use]
     pub fn get_mut(&mut self, id: &str) -> Option<&mut BackendRegistryEntry> {
         self.entries.iter_mut().find(|entry| entry.id == id)
-    }
-
-    /// The id of the backend `config` resolves to as active (FR-019).
-    ///
-    /// Prefers the id of the active descriptor, then the first entry whose kind
-    /// matches the effective kind; returns `None` only when nothing matches.
-    #[must_use]
-    pub fn active_id(&self, config: &Config) -> Option<&str> {
-        if let Some(descriptor) = config.effective_backend_config() {
-            if let Some(entry) = self.get(&descriptor.id) {
-                return Some(entry.id.as_str());
-            }
-        }
-        let kind = config.effective_execution_backend();
-        if kind.is_local() {
-            return self.get(LOCAL_BACKEND_ID).map(|entry| entry.id.as_str());
-        }
-        self.entries
-            .iter()
-            .find(|entry| entry.kind == kind)
-            .map(|entry| entry.id.as_str())
     }
 
     /// Re-probe every registered backend and record its live health (FR-004,

@@ -82,17 +82,6 @@ async fn complete_missing_task_errors() {
     assert!(err.to_string().contains("task-999"), "err: {err}");
 }
 
-#[test]
-fn invalidate_task_cache_forces_reload() {
-    let (manager, _tmp, _bus) = team_manager("inval-team", "lead-1", true);
-    manager
-        .apply_to_task_list(|list| list.tasks.push(Task::new("task-001", "t1")))
-        .expect("seed");
-    manager.invalidate_task_cache();
-    let reloaded = manager.task_list().expect("reload");
-    assert_eq!(reloaded.tasks.len(), 1);
-}
-
 // -- plan gating -------------------------------------------------------------
 
 #[test]

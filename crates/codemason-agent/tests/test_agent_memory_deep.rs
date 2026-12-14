@@ -254,11 +254,6 @@ fn kg_pattern_entity_guards_and_display() {
     ] {
         assert_eq!(r.to_string(), r.as_str());
     }
-    // Unknown relation strings fall back to RelatedTo.
-    assert_eq!(
-        RelationType::from_str_lossy("totally-unknown"),
-        RelationType::RelatedTo
-    );
 }
 
 // ---------------------------------------------------------------------------

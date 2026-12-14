@@ -610,28 +610,6 @@ fn tool_definitions_cache_shares_the_allocation() {
     );
 }
 
-/// `get_codeindex_guidance_with` takes two closures of the SAME type, so the
-/// only way to call it is with a (copyable) fn item. The active branch is then
-/// selected by the `code_index_active` flag.
-fn fixed_guidance() -> String {
-    "GUIDANCE".to_string()
-}
-
-#[test]
-#[serial]
-fn codeindex_guidance_with_wrapper_dispatches_both_states() {
-    let cache = SystemPromptCache::new();
-    let active = cache
-        .get_codeindex_guidance_with(true, fixed_guidance, fixed_guidance)
-        .expect("active branch");
-    assert_eq!(active, "GUIDANCE");
-    // A state flip forces a recompute through the same closure, still Some.
-    let disabled = cache
-        .get_codeindex_guidance_with(false, fixed_guidance, fixed_guidance)
-        .expect("disabled branch");
-    assert_eq!(disabled, "GUIDANCE");
-}
-
 #[test]
 #[serial]
 fn team_guidance_caches_per_context_hash_and_invalidates() {

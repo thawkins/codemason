@@ -287,6 +287,50 @@ Progress:
   `ContextPartitionSnapshot::total_percent`, and the plugin browser's
   `active_category` / `active_marketplace` (one-line queries a dozen tests
   read).
+- `codemason-agent`: clean deletions done. Removed `serialize_system` (no
+  system role to serialise), `SystemPromptCache::get_codeindex_guidance_with`
+  (backward-compatible wrapper), `SessionState::set_thinking`,
+  `StopCondition::from_str_label`, `ToolInputError::into_anyhow`,
+  `RelationType::from_str_lossy`, `MetadataBuilder::edit_lines`,
+  `param_schema::declared_properties`, `BackendRegistry::register_remote` /
+  `active_id` and the orphaned `remote_from_descriptor` (`from_config`
+  builds remote entries from `backends`), `TeamStore::
+  initialize_existing_without_config`, `TeamManager::invalidate_task_cache`
+  (mtime invalidation already covers it), and the unused PERF-016 wrappers
+  `Mailbox::push_blocking` / `drain_unread_blocking` / `mark_read_blocking`
+  / `read_all_blocking`, `TeamStore::save_blocking` and
+  `TaskStore::update_task_blocking`. Kept as test seams or accessors that
+  mirror a used sibling: `AcpClient::is_alive`, `AutomationService::get_run`,
+  `ContainerBackend::injected_env_summary` (the secret-redaction tests read
+  it), `RemoteBackend::has_url`, `HttpMcpClient::is_disconnected`, the
+  `StructuredMemory` builders, `Coordinator::metrics_snapshot` /
+  `with_router`, `LoopTracker::stop_condition`, `SessionProcessor::
+  loop_active`, `stall_pattern_set`, `SkillRegistry::list_agent_invocable`
+  (mirrors `list_user_invocable`) and `TeamManager::approve_plan`.
+  Owner decisions open (each is built and tested but never reached from
+  production; wire it or delete it):
+  - Unwired subsystems: `trigger::dynamic::DynamicTriggerEngine` (never
+    constructed; session archive export and import pass `None`),
+    `trigger::mcp_notification::McpNotificationAdapter`,
+    `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
+    goal persistence, per the `/goal test` note), and
+    `file_ops::ConcurrentFileReader`.
+  - Hooks: `fire_turn_start_hooks`, `fire_turn_end_hooks` and
+    `fire_compaction_hooks` are never called, so hooks configured for the
+    `OnTurnStart`, `OnTurnEnd` and `OnCompaction` triggers never run.
+  - `TriggerRuntime::purge_expired` is documented as "called periodically"
+    but nothing calls it, so the trigger dedup cache only grows.
+  - Loop constraints: `LoopSpec::path_in_scope` / `path_is_read_only`
+    (FR-021, FR-022) are unused; scope and read-only paths are only stated
+    in the loop prompt, not enforced on tool calls.
+  - Prompt cache: `SessionProcessor::invalidate_system_prompt_cache` (the
+    only caller of `invalidate_all`), `invalidate_codeindex_cache` and
+    `invalidate_team_cache` are never called, and `get_agent_prompt` /
+    `get_team_guidance` never fill their caches in production.
+  - `SessionProcessor::announce_instruction_files` (#38) and
+    `history::detect_incomplete_file_task` are never called.
+  - `AgentManager::cancel_all` (cancel a parent's child tasks) and
+    `SnapshotRepo::forget_turn` (drop a turn's git ref) are never called.
 
 ## Execution order and verification
 

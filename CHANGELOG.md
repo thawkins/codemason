@@ -268,6 +268,12 @@
   category cycling, the text-UI `usage_display` status label, and
   `toolchain::is_application`. The GUI store dialogs, Context panel and
   status bar are unchanged.
+- Removed unused `codemason-agent` helpers: a compatibility wrapper on the
+  system-prompt cache, label and string parsers no caller used, the unused
+  `*_blocking` mailbox, team-store and task-store wrappers,
+  `BackendRegistry::register_remote` and `active_id` (remote backends are
+  declared in `backends`), and the partial-team recovery helper. Agent,
+  team and backend behaviour is unchanged.
 
 ### Fixed
 

@@ -521,7 +521,7 @@ async fn blocking_wrappers_round_trip() {
     let (_tmp, store) = store();
     // `add_task`/`claim_next`/`claim_specific`/`complete` are async on the store
     // themselves now (their hooks run on the mutation path), so they carry no
-    // `_blocking` twin; `read_blocking` and `update_task_blocking` remain.
+    // `_blocking` twin; `read_blocking` remains.
     store
         .add_task(Task::new("task-001", "a"))
         .await
@@ -538,12 +538,4 @@ async fn blocking_wrappers_round_trip() {
         .await
         .expect("complete");
     assert_eq!(completed.status, TaskStatus::Completed);
-
-    let updated = store
-        .update_task_blocking("task-001".to_string(), |t| {
-            t.status = TaskStatus::Cancelled;
-        })
-        .await
-        .expect("update blocking");
-    assert_eq!(updated.status, TaskStatus::Cancelled);
 }
