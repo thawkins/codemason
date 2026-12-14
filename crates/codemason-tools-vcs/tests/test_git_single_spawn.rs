@@ -126,35 +126,6 @@ fn make_ctx(dir: &Path) -> ToolContext {
     }
 }
 
-/// PERF-057: `run_git_or_error` must spawn `git` once, not twice.
-#[tokio::test]
-#[allow(clippy::await_holding_lock)]
-async fn test_run_git_or_error_spawns_once() {
-    let _lock = shim_lock();
-    // System temp dir on purpose: this test needs a directory outside any git
-    // repository or project, and target/temp is inside the workspace.
-    let tmp = tempfile::tempdir().unwrap();
-    let shim_dir = tmp.path().join("shim");
-    let log_file = tmp.path().join("spawns.log");
-    let _guard = install_shim(&shim_dir, &log_file);
-
-    let repo = tmp.path().join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    setup_git_repo(&repo);
-
-    let before = spawns_for(&log_file, &repo);
-    let out = run_git_or_error(&["status", "--porcelain"], &repo).unwrap();
-    let after = spawns_for(&log_file, &repo);
-
-    assert_eq!(
-        after - before,
-        1,
-        "run_git_or_error must spawn git exactly once (got {})",
-        after - before
-    );
-    assert!(out.is_empty() || out.contains("README.md") || out.contains('#'));
-}
-
 /// PERF-057: each git tool spawns `git` exactly once per `execute` call.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]

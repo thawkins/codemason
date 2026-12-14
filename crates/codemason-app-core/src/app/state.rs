@@ -3843,6 +3843,22 @@ pub struct App {
     /// changed, it auto-transitions to `"ready"` so the indicator reflects
     /// that the system has finished the command and is ready for input.
     pub status_set_at: Option<std::time::Instant>,
+    /// The last change alert a scheduled research update raised, until the
+    /// user dismisses it or opens its change summary.
+    pub research_alert: Option<crate::app::research_schedule::ResearchAlert>,
+    /// The Ask thread of the research item open in the viewer. Boxed so the
+    /// thread does not grow every `App` future past clippy's large-future
+    /// limit.
+    pub research_ask: Box<crate::app::research_ask::ResearchAskState>,
+    /// The research viewer's Table tab state (gap G7), boxed for the same
+    /// reason as `research_ask`.
+    pub research_extract: Box<crate::app::research_extract::ResearchExtractState>,
+    /// The plan a `--review-plan` run is waiting on, as the plan dialog
+    /// edits it (gap G5). Boxed to keep `App` futures under clippy's
+    /// large-future limit.
+    pub research_plan: Option<Box<crate::app::research_plan::PendingPlan>>,
+    /// The decision channels of the runs waiting for plan review.
+    pub research_plan_gates: crate::app::research_plan::PlanGates,
     /// Snapshot of the status value recorded in [`App::status_set_at`].
     ///
     /// The expiry only fires when the current status still matches this

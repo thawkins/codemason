@@ -630,6 +630,45 @@ async fn test_no_search_issued_after_deadline() {
     );
 }
 
+/// Fetch that returns instantly for `fast` URLs, like [`MixedFetch`], and
+/// never returns for any other.
+///
+/// The deadline tests that keep the fast page use it with a deadline of
+/// seconds rather than half a second: on a loaded machine the fast page alone
+/// took longer than 500 ms to capture, so the gatherer rightly dropped it and
+/// the test failed. A slow page that never arrives keeps "the slow fetch is
+/// dropped at the deadline" true however long the deadline is.
+struct StallingFetch {
+    fast: MixedFetch,
+}
+
+#[async_trait::async_trait]
+impl WebFetchTool for StallingFetch {
+    async fn fetch(&self, url: &str) -> anyhow::Result<WebFetchedPage> {
+        if self.fast.is_fast(url) {
+            self.fast.fetch(url).await
+        } else {
+            std::future::pending().await
+        }
+    }
+
+    async fn fetch_with_limit(
+        &self,
+        url: &str,
+        _max_bytes: usize,
+    ) -> anyhow::Result<WebFetchedPage> {
+        self.fetch(url).await
+    }
+}
+
+/// The deadline the fast-page tests use: long enough for the fast page to be
+/// captured on a loaded machine, and the slow ones never finish before it.
+const FAST_PAGE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long those tests may take: the deadline plus room for the scheduler.
+/// A pass that waited for a slow fetch would never end at all.
+const FAST_PAGE_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The deadline is a hard limit on the fetch stage too: a page fetched
 /// before it is kept, and the fetches still in flight when it elapses are
 /// dropped rather than awaited.
@@ -644,12 +683,14 @@ async fn test_fetches_in_flight_are_dropped_at_deadline() {
         delay: std::time::Duration::ZERO,
         call_times: Mutex::new(Vec::new()),
     });
-    // The slow fetches take 1.5 s, three times the 500 ms deadline.
-    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    // The slow fetches never return; only the deadline can end the pass.
+    let deadline = Instant::now() + FAST_PAGE_DEADLINE;
     let web = WebGatherer::new(
         search.clone(),
-        Arc::new(MixedFetch {
-            fast: vec!["https://fast-one.example".to_string()],
+        Arc::new(StallingFetch {
+            fast: MixedFetch {
+                fast: vec!["https://fast-one.example".to_string()],
+            },
         }),
     )
     .with_phase_deadline(Some(deadline))
@@ -663,7 +704,7 @@ async fn test_fetches_in_flight_are_dropped_at_deadline() {
     let elapsed = started.elapsed();
 
     assert!(
-        elapsed < std::time::Duration::from_millis(1400),
+        elapsed < FAST_PAGE_BOUND,
         "the pass must end at the deadline, not wait for the slow fetches; took {elapsed:?}"
     );
     let urls: Vec<String> = result
@@ -841,7 +882,7 @@ async fn test_supervisor_run_keeps_to_the_web_deadline() {
     );
 }
 
-/// A summarizer that takes 2 s per page.
+/// A summarizer that never finishes a page, so only the deadline ends it.
 struct SlowSummarizer;
 
 #[async_trait::async_trait]
@@ -851,7 +892,7 @@ impl codemason_research::PageSummarizer for SlowSummarizer {
         url: &str,
         _body: &str,
     ) -> anyhow::Result<codemason_research::PageSummary> {
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        std::future::pending::<()>().await;
         Ok(codemason_research::PageSummary {
             url: url.to_string(),
             summary: "summary".into(),
@@ -870,7 +911,7 @@ async fn test_captured_page_survives_a_summary_cut_by_the_deadline() {
         delay: std::time::Duration::ZERO,
         call_times: Mutex::new(Vec::new()),
     });
-    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    let deadline = Instant::now() + FAST_PAGE_DEADLINE;
     let web = WebGatherer::new(
         search,
         Arc::new(MixedFetch {
@@ -887,7 +928,7 @@ async fn test_captured_page_survives_a_summary_cut_by_the_deadline() {
         .expect("a deadline-truncated gather returns what it captured");
 
     assert!(
-        started.elapsed() < std::time::Duration::from_millis(1400),
+        started.elapsed() < FAST_PAGE_BOUND,
         "the pass must end at the deadline, took {:?}",
         started.elapsed()
     );

@@ -53,18 +53,22 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 // ---------------------------------------------------------------------------
 
 /// `export` and `import` were stubs; they are unknown commands until they
-/// exist, rather than commands that say they do nothing.
+/// exist, rather than commands that say they do nothing. `export` now exists
+/// (gap G2), so it is a known verb; `import` is still unknown.
 #[tokio::test]
 async fn research_export_and_import_are_unknown() {
-    for command in [
-        "/research export topic-a",
-        "/research import some/path.json",
-    ] {
-        let mut app = app_with_session("s1");
-        app.execute_slash_command(command).await;
-        let text = joined_text(&app);
-        assert!(text.contains("unknown subcommand"), "{command}: {text}");
-    }
+    let mut app = app_with_session("s1");
+    app.execute_slash_command("/research import some/path.json")
+        .await;
+    let text = joined_text(&app);
+    assert!(text.contains("unknown subcommand"), "import: {text}");
+
+    let mut app = app_with_session("s1");
+    app.execute_slash_command("/research export topic-a --format odt")
+        .await;
+    let text = joined_text(&app);
+    assert!(!text.contains("unknown subcommand"), "export: {text}");
+    assert!(text.contains("--format odt"), "export: {text}");
 }
 
 #[tokio::test]

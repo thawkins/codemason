@@ -789,7 +789,15 @@ per-project state lives in `.codemason/`. Start with
   the reader-facing sections (topic, executive summary, top 10 implications,
   open questions, concepts, findings, findings relationship diagram) and drops
   the corpus scoreboard, research brief, search-query/engine blocks, data-quality
-  sections, cross-references and references index
+  sections, cross-references and references index. Beyond a run: site filters
+  (`--site`, `--exclude-site`, `--prefer-sites`), export to PDF, DOCX, HTML,
+  BibTeX and RIS (`/research export`), scheduled updates with change alerts
+  (`/research schedule`), questions answered from an item's own sources
+  (`/research ask`), plan review before searching (`--review-plan`),
+  collections with shared instructions, pinned sources and tags
+  (`/research collection`, `--collection`, `--tag`) and extraction tables with
+  quote-checked cells (`/research extract`), each with its GUI in the Research
+  List and viewer
 - **Skills system** — loadable skill packs (bundled or custom YAML) that inject tools,
   prompts, and file context into agent sessions; also discovers the AgentSkills
   convention (`.agents/skills/` project and `~/.agents/skills/` user, a directory per

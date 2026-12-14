@@ -85,20 +85,6 @@ pub fn store_dirs(workdir: &Path, store_dir_override: Option<&Path>, leaf: &str)
 /// huge file cannot exhaust memory.
 pub const MAX_LEDGER_BYTES: u64 = 1024 * 1024;
 
-/// A store entry is a candidate directory when it is a real directory, or a
-/// symlink whose canonical target is a directory inside the store.
-///
-/// `label` names the family (`plugin`/`connector`) for the skip warning.
-///
-/// SEC-025: this returns only a `bool` and discards the canonical target, so the
-/// caller re-opens the raw (possibly symlinked) path - a check-then-use race.
-/// Prefer [`store_entry_dir`], which returns the verified canonical path, and
-/// open that instead.
-#[must_use]
-pub fn store_entry_is_dir(store: &Path, dir: &Path, label: &str) -> bool {
-    store_entry_dir(store, dir, label).is_some()
-}
-
 /// Resolve a store entry to the directory a caller should open.
 ///
 /// Returns `dir` unchanged for a real (non-symlink) directory, or the verified

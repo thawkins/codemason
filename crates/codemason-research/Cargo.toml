@@ -37,6 +37,9 @@ tokio = { workspace = true }
 regex = { workspace = true }
 # PERF-080: FxHash for short non-adversarial map keys (query, path, term).
 rustc-hash = { workspace = true }
+# `/research export`: markdown parsing (HTML/PDF/DOCX) and the DOCX zip package.
+pulldown-cmark = "0.13"
+zip = { workspace = true }
 
 [dev-dependencies]
 ctor = { workspace = true }

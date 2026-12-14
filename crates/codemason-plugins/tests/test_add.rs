@@ -573,9 +573,9 @@ fn add_error_io_preserves_the_source_chain() {
         panic!("expected AddError::Io, got {err:?}");
     };
     assert!(
-        io.message_str().contains("git clone"),
+        io.to_string().contains("git clone"),
         "the IoError must carry the git detail, got: {}",
-        io.message_str()
+        io
     );
     // The wrapped error is a real error type, so a caller can walk its source
     // rather than parse a string.
@@ -598,11 +598,7 @@ fn assert_entry_cap_refused(err: &AddError) {
     let AddError::Io(io) = err else {
         panic!("expected an entry-count refusal, got {err:?}");
     };
-    assert!(
-        io.message_str().contains("entries"),
-        "got: {}",
-        io.message_str()
-    );
+    assert!(io.to_string().contains("entries"), "got: {}", io);
 }
 
 #[test]

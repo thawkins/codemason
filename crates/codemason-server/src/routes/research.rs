@@ -17,6 +17,8 @@
 //! - `POST   /research/{name}/continue` - resume a stopped run, with an
 //!   optional follow-up `message`, in the background (R-48)
 //! - `POST   /research/{name}/cancel` - stop a live run (R-20)
+//! - `GET    /research/{name}/export?format=pdf|docx|html|bib|ris` - write
+//!   the newest report to `research/{name}/export/` and return the file
 //!
 //! All endpoints are mounted under the auth-protected router in
 //! `routes/mod.rs`.
@@ -72,6 +74,18 @@ pub fn research_routes() -> Router<AppState> {
         .route("/{name}/archive", post(archive_research))
         .route("/{name}/unarchive", post(unarchive_research))
         .route("/{name}/continue", post(continue_research))
+        .route("/{name}/export", get(export_research))
+        .route("/{name}/ask", post(ask_research))
+        .route("/{name}/move", post(move_research))
+        .route(
+            "/{name}/table",
+            get(get_research_table).post(extract_research_table),
+        )
+        .route("/_collections", get(list_collections))
+        .route(
+            "/_collections/{collection}",
+            axum::routing::put(save_collection).delete(delete_collection),
+        )
 }
 
 /// SSE event name of a research session event.
@@ -293,6 +307,394 @@ async fn archive_research(
         )
             .into_response(),
         Err(e) => research_error_response(e).into_response(),
+    }
+}
+
+/// Query parameters for `GET /research/{name}/export`.
+#[derive(Debug, Deserialize)]
+struct ExportResearchQuery {
+    /// `pdf` (default), `docx`, `html`, `bib` or `ris`.
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// The default agent's model, for the one-shot calls of Ask and extraction
+/// tables: the server has no selected model of its own.
+///
+/// # Errors
+/// A `503` response when the default agent has no model (boxed: a response
+/// is large).
+async fn default_agent_model(
+    state: &AppState,
+) -> Result<codemason_agent::research_adapter::OneShotAskModel, Box<axum::response::Response>> {
+    let cfg = state.config.read().await.clone();
+    let provider_registry = state.session_processor.provider_registry.clone();
+    let Some(model_ref) = codemason_agent::agent::resolve_agent_with_model(
+        &cfg.default_agent,
+        &cfg,
+        &provider_registry,
+    )
+    .ok()
+    .and_then(|agent| agent.model.clone()) else {
+        return Err(Box::new(
+            error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no model is configured for the default agent".to_string(),
+            )
+            .into_response(),
+        ));
+    };
+    Ok(codemason_agent::research_adapter::OneShotAskModel {
+        provider_registry,
+        storage: Some(state.storage.clone()),
+        model_ref,
+    })
+}
+
+/// Body of `POST /research/{name}/ask`.
+#[derive(Deserialize)]
+struct AskResearchRequest {
+    /// The question.
+    question: String,
+}
+
+/// Answer a question from item `name`'s own sources (gap G4), as
+/// `/research ask` does, and return the recorded turn.
+///
+/// `400` for an empty question or an item with no sources, `404` for an
+/// unknown item, `503` when no model is configured, `502` when the model call
+/// fails.
+async fn ask_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<AskResearchRequest>,
+) -> axum::response::Response {
+    let manager = ResearchManager::new(research_root(&state));
+    if let Err(e) = manager.show(&name).await {
+        return research_error_response(e).into_response();
+    }
+    if body.question.trim().is_empty() {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "a question is required".to_string(),
+        )
+        .into_response();
+    }
+    let model = match default_agent_model(&state).await {
+        Ok(model) => model,
+        Err(resp) => return *resp,
+    };
+    match codemason_research::ask::ask(manager.root(), &name, &body.question, &model).await {
+        Ok(turn) => (StatusCode::OK, Json(turn)).into_response(),
+        Err(e @ codemason_research::AskError::Model(_)) => {
+            error_response(StatusCode::BAD_GATEWAY, e.to_string()).into_response()
+        }
+        Err(e @ codemason_research::AskError::Io(_)) => {
+            internal_error_response("research ask", e).into_response()
+        }
+        Err(e) => error_response(StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+    }
+}
+
+/// Export item `name`'s newest report: `200` with the file as an attachment,
+/// `400` for an unknown format, `404` when there is no such item.
+async fn export_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<ExportResearchQuery>,
+) -> axum::response::Response {
+    let raw = query.format.as_deref().unwrap_or("pdf");
+    let Some(format) = codemason_research::ExportFormat::parse(raw) else {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            format!("unknown export format `{raw}`: expected pdf, docx, html, bib or ris"),
+        )
+        .into_response();
+    };
+    let manager = ResearchManager::new(research_root(&state));
+    let path = match codemason_research::export_item(&manager, &name, format).await {
+        Ok(path) => path,
+        Err(codemason_research::ExportError::Research(e)) => {
+            return research_error_response(e).into_response();
+        }
+        Err(e) => return internal_error_response("research export", e).into_response(),
+    };
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(e) => return internal_error_response("research export read", e).into_response(),
+    };
+    let content_type = match format {
+        codemason_research::ExportFormat::Pdf => "application/pdf",
+        codemason_research::ExportFormat::Docx => {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }
+        codemason_research::ExportFormat::Html => "text/html; charset=utf-8",
+        codemason_research::ExportFormat::Bibtex => "application/x-bibtex; charset=utf-8",
+        codemason_research::ExportFormat::Ris => "application/x-research-info-systems",
+    };
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export")
+        .to_string();
+    (
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, content_type.to_string()),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}-{file_name}\""),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+// -- Collections (gap G6) -------------------------------------------------
+
+/// The `4xx`/`5xx` for a [`CollectionError`](codemason_research::collection::CollectionError).
+fn collection_error_response(
+    err: codemason_research::collection::CollectionError,
+) -> axum::response::Response {
+    use codemason_research::collection::CollectionError;
+    let status = match &err {
+        CollectionError::InvalidName(_) => StatusCode::BAD_REQUEST,
+        CollectionError::NotFound(_) => StatusCode::NOT_FOUND,
+        CollectionError::Io(_) | CollectionError::Parse(..) => {
+            return internal_error_response("research collection", err).into_response();
+        }
+    };
+    error_response(status, err.to_string()).into_response()
+}
+
+/// The first pinned local source of `collection` that resolves outside the
+/// project root, if any. A pinned local source is read as `--from-file` by
+/// every run in the collection, so an HTTP client must not be able to pin a
+/// host file outside the project (the same boundary as `from_files`).
+fn pinned_file_outside_root(
+    collection: &codemason_research::collection::Collection,
+    root: &StdPath,
+) -> Option<String> {
+    let files: Vec<String> = collection
+        .pinned_sources
+        .iter()
+        .filter(|s| !codemason_research::collection::is_url(s))
+        .cloned()
+        .collect();
+    first_out_of_root_path(&files, root)
+}
+
+/// `GET /research/_collections`: every collection, by name.
+async fn list_collections(State(state): State<AppState>) -> axum::response::Response {
+    match codemason_research::collection::list(&research_root(&state)) {
+        Ok(collections) => (StatusCode::OK, Json(collections)).into_response(),
+        Err(e) => collection_error_response(e),
+    }
+}
+
+/// `PUT /research/_collections/{collection}`: create or replace a collection.
+/// The path names it; a `name` in the body is ignored.
+///
+/// `400` for an invalid name or a pinned file outside the project root.
+async fn save_collection(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+    Json(mut collection): Json<codemason_research::collection::Collection>,
+) -> axum::response::Response {
+    collection.name = collection_name;
+    if let Some(bad) = pinned_file_outside_root(&collection, &project_root_for(&state)) {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            format!("pinned source '{bad}' resolves outside the project root"),
+        )
+        .into_response();
+    }
+    match codemason_research::collection::save(&research_root(&state), &collection) {
+        Ok(()) => (StatusCode::OK, Json(collection)).into_response(),
+        Err(e) => collection_error_response(e),
+    }
+}
+
+/// `DELETE /research/_collections/{collection}`: delete a collection. Its
+/// items keep their `collection:` field. `404` when there is no such
+/// collection.
+async fn delete_collection(
+    State(state): State<AppState>,
+    Path(collection_name): Path<String>,
+) -> axum::response::Response {
+    match codemason_research::collection::delete(&research_root(&state), &collection_name) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "name": collection_name, "status": "deleted" })),
+        )
+            .into_response(),
+        Err(e) => collection_error_response(e),
+    }
+}
+
+/// Body of `POST /research/{name}/move`.
+#[derive(Debug, Deserialize)]
+struct MoveResearchRequest {
+    /// The collection to move into; `null` or absent takes the item out.
+    #[serde(default)]
+    collection: Option<String>,
+}
+
+/// `POST /research/{name}/move`: put item `name` in a collection, as
+/// `/research move` does.
+///
+/// `404` for an unknown item or collection, `409` while a run of the item is
+/// live (its final write would put the old collection back).
+async fn move_research(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<MoveResearchRequest>,
+) -> axum::response::Response {
+    let root = research_root(&state);
+    let collection = body.collection.filter(|c| !c.trim().is_empty());
+    if let Some(c) = &collection
+        && let Err(e) = codemason_research::collection::load(&root, c)
+    {
+        return collection_error_response(e);
+    }
+    let manager = ResearchManager::new(root);
+    let runs = state.research_runs.lock().await;
+    if runs.contains_key(&name) {
+        return live_run_conflict("move", &name);
+    }
+    let moved = manager.set_collection(&name, collection.as_deref()).await;
+    drop(runs);
+    match moved {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "name": name, "collection": collection })),
+        )
+            .into_response(),
+        Err(e) => research_error_response(e).into_response(),
+    }
+}
+
+// -- Extraction tables (gap G7) ------------------------------------------
+
+/// Query parameters for `GET /research/{name}/table`.
+#[derive(Debug, Deserialize)]
+struct TableQuery {
+    /// `json` (default) or `csv`.
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// `GET /research/{name}/table`: the item's saved extraction table, as JSON
+/// or (`?format=csv`) as a CSV attachment.
+///
+/// `400` for an unknown format, `404` for an unknown item or an item with
+/// no table yet.
+async fn get_research_table(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<TableQuery>,
+) -> axum::response::Response {
+    let csv = match query.format.as_deref().unwrap_or("json") {
+        "json" => false,
+        "csv" => true,
+        other => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                format!("unknown table format `{other}`: expected json or csv"),
+            )
+            .into_response();
+        }
+    };
+    let manager = ResearchManager::new(research_root(&state));
+    if let Err(e) = manager.show(&name).await {
+        return research_error_response(e).into_response();
+    }
+    let table = match codemason_research::extract::load_table(manager.root(), &name) {
+        Ok(Some(table)) => table,
+        Ok(None) => {
+            return error_response(
+                StatusCode::NOT_FOUND,
+                format!("research/{name} has no extraction table yet"),
+            )
+            .into_response();
+        }
+        Err(e) => return internal_error_response("research table", e).into_response(),
+    };
+    if !csv {
+        return (StatusCode::OK, Json(table)).into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/csv; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}-TABLE.csv\""),
+            ),
+        ],
+        codemason_research::extract::render_csv(&table),
+    )
+        .into_response()
+}
+
+/// Body of `POST /research/{name}/table`.
+#[derive(Debug, Deserialize)]
+struct ExtractTableRequest {
+    /// `"Name: instruction"` columns; empty re-uses the saved table's.
+    #[serde(default)]
+    columns: Vec<String>,
+}
+
+/// `POST /research/{name}/table`: extract the item's table with the default
+/// agent's model, as `/research extract` does, and return it.
+///
+/// `400` for no columns or an item with no sources, `404` for an unknown
+/// item, `503` when no model is configured. A source whose model call fails
+/// is a row with its `error` set, not a failed request.
+async fn extract_research_table(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<ExtractTableRequest>,
+) -> axum::response::Response {
+    let manager = ResearchManager::new(research_root(&state));
+    if let Err(e) = manager.show(&name).await {
+        return research_error_response(e).into_response();
+    }
+    let columns: Vec<codemason_research::extract::ExtractColumn> = body
+        .columns
+        .iter()
+        .filter_map(|c| codemason_research::extract::ExtractColumn::parse(c))
+        .collect();
+    // Checked before the model so a bad request never needs one.
+    if columns.is_empty()
+        && !matches!(
+            codemason_research::extract::load_table(manager.root(), &name),
+            Ok(Some(ref t)) if !t.columns.is_empty()
+        )
+    {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            codemason_research::extract::ExtractError::NoColumns.to_string(),
+        )
+        .into_response();
+    }
+    let model = match default_agent_model(&state).await {
+        Ok(model) => model,
+        Err(resp) => return *resp,
+    };
+    let progress = |_: usize, _: usize| {};
+    match codemason_research::extract::extract(manager.root(), &name, columns, &model, &progress)
+        .await
+    {
+        Ok((table, _csv)) => (StatusCode::OK, Json(table)).into_response(),
+        Err(e @ codemason_research::extract::ExtractError::Io(_)) => {
+            internal_error_response("research extract", e).into_response()
+        }
+        Err(e) => error_response(StatusCode::BAD_REQUEST, e.to_string()).into_response(),
     }
 }
 
@@ -873,6 +1275,23 @@ struct CreateResearchRequest {
     /// than silently disabling the filter.
     #[serde(default)]
     max_age: Option<codemason_research::AgeSpan>,
+    /// `--site` - keep web sources from these sites only (hosts or URLs; a
+    /// site also covers its subdomains).
+    #[serde(default)]
+    sites: Vec<String>,
+    /// `--exclude-site` - drop web sources from these sites.
+    #[serde(default)]
+    exclude_sites: Vec<String>,
+    /// `--prefer-sites` - favour `sites` instead of keeping only them.
+    #[serde(default)]
+    prefer_sites: bool,
+    /// `--collection` - create the item in this collection (gap G6); its
+    /// instructions, pinned sources and defaults apply to the run.
+    #[serde(default)]
+    collection: Option<String>,
+    /// `--tag` - tags for the item.
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 impl CreateResearchRequest {
@@ -1005,7 +1424,32 @@ impl CreateResearchRequest {
         if let Some(v) = &self.max_age {
             parts.push(format!("--age {v}"));
         }
+        let filter = self.domain_filter();
+        if !filter.include.is_empty() {
+            parts.push(format!("--site {}", filter.include.join(",")));
+        }
+        if !filter.exclude.is_empty() {
+            parts.push(format!("--exclude-site {}", filter.exclude.join(",")));
+        }
+        if filter.prefer {
+            parts.push("--prefer-sites".to_string());
+        }
+        if let Some(c) = &self.collection {
+            parts.push(format!("--collection {c}"));
+        }
+        for tag in &self.tags {
+            // Quoted like the other free-text fields: `--tag machine
+            // learning` would replay as the tag `machine` and add `learning`
+            // to the topic.
+            parts.push(format!("--tag {}", quote_recorded_value(tag)));
+        }
         parts.join(" ")
+    }
+
+    /// The normalised site filter the body names (`sites`, `exclude_sites`,
+    /// `prefer_sites`).
+    fn domain_filter(&self) -> codemason_research::DomainFilter {
+        codemason_research::DomainFilter::new(&self.sites, &self.exclude_sites, self.prefer_sites)
     }
 
     /// Convert this HTTP request into the shared [`ResearchRunRequest`].
@@ -1025,6 +1469,10 @@ impl CreateResearchRequest {
             // The server cannot ask a clarifying question, so a configured
             // `research.clarify` must not stop the run (PR 244 review).
             clarify: Some(false),
+            // No plan gate is attached to a server run, so it never pauses.
+            review_plan: false,
+            collection: self.collection.clone(),
+            tags: self.tags.clone(),
             iterations: self.iterations,
             output_format: self.format.clone(),
             use_local: self.use_local,
@@ -1056,6 +1504,7 @@ impl CreateResearchRequest {
             evaluate: self.evaluate,
             url_cloak: self.url_cloak,
             max_age: self.max_age.clone(),
+            domain_filter: self.domain_filter(),
             invocation: Some(self.invocation_summary()),
         }
     }
@@ -1087,7 +1536,15 @@ async fn create_research(
         .into_response();
     }
 
-    let run_req = req.to_run_request();
+    let mut run_req = req.to_run_request();
+    // The collection is merged in before the path checks below, so its
+    // pinned local files are held to the same project-root boundary.
+    if let Some(c) = &req.collection {
+        match codemason_research::collection::load(manager.root(), c) {
+            Ok(spec) => codemason_research::collection::apply_to_request(&spec, &mut run_req),
+            Err(e) => return collection_error_response(e),
+        }
+    }
     let cfg = state.config.read().await.clone();
     let config = codemason_research::build_session_config(&run_req, Some(&cfg));
 
@@ -1111,7 +1568,7 @@ async fn create_research(
     // `from_files` entry must resolve inside the project root. The research
     // layer re-checks; this boundary check keeps the 400 next to the request.
     let project_root = project_root_for(&state);
-    if let Some(bad) = first_out_of_root_path(&req.from_files, &project_root) {
+    if let Some(bad) = first_out_of_root_path(&run_req.from_files, &project_root) {
         return error_response(
             StatusCode::BAD_REQUEST,
             format!(
@@ -1351,7 +1808,7 @@ async fn update_research(
         )
         .into_response();
     };
-    let run_req = match replay_request(&recorded, &name, &item.title) {
+    let mut run_req = match replay_request(&recorded, &name, &item.title) {
         Ok(req) => req,
         Err(e) => {
             return error_response(
@@ -1361,6 +1818,13 @@ async fn update_research(
             .into_response();
         }
     };
+    // The item's current collection, so its pinned files are checked below
+    // with the recorded ones.
+    codemason_research::collection::apply_current(
+        &research_root(&state),
+        item.collection.as_deref(),
+        &mut run_req,
+    );
     // The recorded paths may come from the CLI or the TUI, so they get the
     // project-root boundary `POST /research` applies.
     if let Some(refusal) = out_of_root_refusal(

@@ -333,6 +333,19 @@ Keep low-relevance sources that would normally be filtered:
 /research create broad-scan "Emerging programming languages 2024" --use-low-relevance
 ```
 
+Restrict web sources to chosen sites (a site covers its subdomains), drop
+others, or only favour the listed sites with `--prefer-sites`:
+
+```text
+/research create tokio-io "Tokio async I/O design" --site tokio.rs,docs.rs
+/research create llm-evals "LLM evaluation methods" --exclude-site medium.com,quora.com
+/research create rust-gui "Rust GUI toolkits" --site github.com --prefer-sites
+```
+
+In restrict mode every search query is sent with a `site:` hint so the engines
+return material from those sites; with `--prefer-sites` nothing is narrowed,
+but hits from the listed sites skip the title/snippet relevance pre-filter.
+
 Customise fetch concurrency and timeouts for slow networks:
 
 ```text
@@ -453,6 +466,169 @@ default and is recorded in frontmatter so `/research update` replays it.
 ```text
 /research create vendors "Managed vector database vendors" --url-cloak
 ```
+
+### 4.6A `/research export <name> [--format <fmt>]`
+
+Writes the newest report to `research/<name>/export/RESEARCH-<date>.<ext>`:
+
+| Format | Output |
+|--------|--------|
+| `pdf` (default) | The report as a PDF: headings, paragraphs, lists and tables |
+| `docx` | A Word document with the same structure |
+| `html` | One self-contained web page with inline styles |
+| `bib` | BibTeX entries for the sources the report cites |
+| `ris` | RIS records for the sources the report cites, for Zotero, EndNote or Mendeley |
+
+```text
+/research export rust-async --format html
+```
+
+A new report gets its own dated export, so an earlier export is never
+overwritten. In the GUI, the viewer's **Export** button and the List row
+menu's **Export as ...** entries do the same.
+
+### 4.6B `/research schedule <name> <when> [--notify-always]`
+
+Re-runs the item's recorded command on a schedule, as `/research update`
+does. `<when>` is `daily`, `weekly`, `monthly` or any cron schedule such as
+`every 2d`. The schedule is a cron event named `research-<name>`, so the Cron
+dialog and `/cron` list, pause and run it like any other.
+
+After each run the new report is compared with the previous one. When
+findings changed, the summary is written to
+`research/<name>/CHANGES-<date>.md` and an alert is shown: a status line, and
+in the GUI a snackbar with **View changes**. With `--notify-always` the
+summary and alert come after every run.
+
+```text
+/research schedule rust-async weekly
+/research unschedule rust-async
+```
+
+Scheduling an item again replaces its schedule. Runs fire only while the app
+is open. In the GUI, the List row menu's **Schedule updates...** opens a form
+with Daily / Weekly / Monthly and an "Only notify when findings change" box;
+a scheduled row shows its next run under its status and offers
+**Remove schedule**.
+
+### 4.6C `/research ask <name> <question>`
+
+Answers a question from the item's own captured web sources, without
+searching again. The sources are split into passages, the passages that best
+match the question (and the last two questions) are sent to the selected
+model, and the model is told to answer only from them and cite them as `[#N]`,
+the numbers the report uses. When the passages do not cover the question the
+answer says so.
+
+```text
+/research ask rust-async which runtime had the highest throughput?
+```
+
+Every question and answer is appended to `research/<name>/ASK.jsonl`. A
+citation to a source the answer was not given is flagged with a warning rather
+than hidden. `POST /research/{name}/ask` with `{"question": "..."}` does the
+same and returns the turn as JSON.
+
+In the GUI, the research viewer has three tabs:
+
+- **Report**: the report.
+- **Sources**: each captured source by number, title and host, and whether the
+  report cites it; select one to read its captured text.
+- **Ask**: the question thread. Citations are chips that open the source in the
+  Sources tab, and **Research this further** continues the item with the
+  question as its follow-up.
+
+### 4.6D Reviewing the plan (`--review-plan`)
+
+With `--review-plan` (the Create dialog's **Review the plan before
+searching**), a run builds its search queries and stops before searching. The
+**Review the research plan** dialog shows them one per line: edit, add or
+remove lines, then press **Start research** to search exactly those queries,
+or **Cancel run** to stop the run. From the prompt:
+
+```text
+/research plan approve rust-async
+/research plan cancel rust-async
+```
+
+A plan nobody answers within 5 minutes is searched as proposed. Only
+single-pass runs are reviewed; `--depth deep`, `--iterations` and
+supervisor runs plan each round themselves and do not pause. CLI, HTTP and
+scheduled runs never pause.
+
+### 4.6E Collections (`/research collection`, `--collection`, `--tag`)
+
+A collection groups research items and gives every run created in it the
+same starting point. It is stored as `research/_collections/<name>.json`:
+
+- **Instructions** go in front of the brief of every run in the collection.
+- **Pinned sources**: each URL is fetched as a seed source and each file path
+  is read as a local source at the start of every run.
+- **Defaults**: depth, tier, mode and format for runs that set none.
+
+```text
+/research collection create science Prefer peer-reviewed sources
+/research collection show science
+/research create crispr-2025 "crispr off-target effects" --collection science --tag biology
+/research move older-item science
+/research move older-item none
+/research collection delete science
+```
+
+Deleting a collection leaves its items' `collection:` field in place, so
+recreating it gathers them again. `--tag` takes one tag or several separated
+by commas, and can be repeated.
+
+In the GUI, the Research List has a drawer on the left: **All research** and
+each collection with its item count. Choosing a collection filters the table
+and shows **Edit collection**; **+ New collection** opens the same editor
+(name, instructions, pinned sources as a list - each row has a remove
+button and the last field pins another - and the four defaults). Tags show as
+filter chips beside **Show archived**, and the row menu has **Move to
+collection...**. The Create dialog's Run group has **Collection** and
+**Tags**; a tag becomes a chip on Enter or a comma.
+
+Over HTTP, `GET /research/_collections` lists collections,
+`PUT /research/_collections/<name>` saves one (pinned files must be inside
+the project), `POST /research/<item>/move` with `{"collection": "science"}`
+(or `null`) moves an item, and `POST /research` takes `collection` and
+`tags`.
+
+### 4.6F Extraction tables (`/research extract`)
+
+An extraction table has one row per captured web source and one column per
+question. For each source the selected model gives each column a short value
+and a quote copied from the source; the quote is looked for in the source
+(case and spacing ignored), and a value whose quote is not found is kept but
+marked unverified.
+
+```text
+/research extract trial-review --column "Sample size: How many people were studied?" --column "Dose"
+/research extract trial-review --rerun
+```
+
+A column is `Name: instruction`; with no colon the name is the instruction.
+`--rerun` extracts again with the saved columns, for example after
+`/research update` captured new sources. Each extract writes:
+
+- `TABLE.json` - the columns and the table, read by the GUI and `--rerun`;
+- `TABLE-<date>.csv` - the values, one line per source;
+- `TABLE-<date>.md` - a markdown table whose rows link `[#N]` to their
+  sources, with `(unverified)` after an unverified value.
+
+In the GUI, open the report and choose the **Table** tab. Each column is a
+chip: click it to edit its name and instruction, **+ Column** adds one, and
+**Suggest columns** offers the report's own section headings. **Extract
+table** shows a progress bar while it runs. In the grid, a click on a heading
+sorts by that column, a click on a source opens it in the Sources tab,
+hovering a cell shows its quote, and an **unverified** badge marks a quote
+not found in its source. **Export CSV** writes the table to
+`research/<name>/export/TABLE-<date>.csv`, which helps when the table was
+loaded from an earlier extract.
+
+Over HTTP, `GET /research/<name>/table` returns `TABLE.json` (`?format=csv`
+for the CSV) and `POST /research/<name>/table` with `{"columns": [...]}`
+extracts with the default agent's model.
 
 ### 4.7 `/research cluster <name>`
 

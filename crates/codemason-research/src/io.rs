@@ -723,7 +723,7 @@ fn strip_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
 /// embedding them in a markdown table cell. Prevents accidental table
 /// breakage from titles or relevance notes that contain `|` or newlines
 /// (NFR-005 / NFR-006).
-fn sanitize_inline(s: &str) -> String {
+pub(crate) fn sanitize_inline(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
         match ch {

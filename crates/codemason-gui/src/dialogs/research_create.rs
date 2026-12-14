@@ -73,6 +73,7 @@ use crate::material::badge::BadgeTone;
 use crate::material::button::{ButtonKind, button};
 use crate::material::checkbox::checkbox_row;
 use crate::material::dialog::dialog_actions;
+use crate::material::editable::chip_input;
 use crate::material::list::{Disclosure, dense_item};
 use crate::material::segmented::segmented_field;
 use crate::material::select::select;
@@ -653,6 +654,15 @@ fn draw_option(
                 error,
             );
         }
+        // Short repeatable values (tags, site names) are chips: each entry is
+        // seen and removed on its own rather than kept apart by commas.
+        Kind::Lines if CHIP_FLAGS.contains(&spec.flag) => {
+            let mut values = state.lines(spec.flag);
+            let id = field_id(spec.flag);
+            if chip_input(ui, palette, id, spec.label, &mut values, Some(spec.hint)) {
+                state.set_lines(spec.flag, &values);
+            }
+        }
         Kind::Text | Kind::Lines | Kind::Integer(_) | Kind::Age => {
             let error = spec.error(state.text(spec.flag)).is_some();
             let text = state.text_mut(spec.flag);
@@ -685,6 +695,10 @@ fn draw_option(
         }
     }
 }
+
+/// The repeatable options edited as chips ([`chip_input`]); the source
+/// URLs and files stay text fields, as their values are too long for a chip.
+const CHIP_FLAGS: &[&str] = &["--tag", "--site", "--exclude-site"];
 
 /// Whether `spec` names a model (`--research-model` and its siblings).
 fn is_model_option(spec: &OptionSpec) -> bool {

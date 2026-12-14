@@ -805,3 +805,44 @@ fn test_cron_dialog_close_button_leaves_the_form_for_the_cards() {
         "the cards are what is left"
     );
 }
+
+/// Gap G3: a research schedule's card names the item it updates and offers
+/// Open report, which closes the dialog and opens the item's report.
+#[test]
+fn test_cron_dialog_research_card_opens_the_report() {
+    use codemason_gui::dialogs::cron::OPEN_REPORT;
+    let (_runtime, harness) = rig_configured(|app| {
+        app.cron_add(
+            "research-topic-a",
+            "research",
+            "every 1d",
+            "/research update topic-a",
+            true,
+        )
+        .expect("the research schedule is stored");
+        app.cron_add("nightly", "general", "every 30m", "Run the tests", true)
+            .expect("the agent run is stored");
+    });
+    let ctx = harness.ctx.clone();
+    open(&ctx, harness.state().app());
+    let mut harness = harness;
+    harness.run();
+    assert!(
+        harness
+            .query_by_label_contains("Updates research/topic-a")
+            .is_some(),
+        "the card names the item it updates"
+    );
+    assert_eq!(
+        harness.query_all_by_label(OPEN_REPORT).count(),
+        1,
+        "only the research card offers Open report"
+    );
+    harness.get_by_label(OPEN_REPORT).click();
+    harness.run();
+    assert!(!is_open(&ctx), "the dialog closes for the viewer");
+    assert_eq!(
+        harness.state().app().status,
+        "research: opening 'topic-a'..."
+    );
+}

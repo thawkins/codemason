@@ -4,6 +4,64 @@
 
 ### Added
 
+- Research site filters: `--site`, `--exclude-site` and `--prefer-sites` on
+  `/research create` and `cdmn research create` (`sites`, `exclude_sites`,
+  `prefer_sites` on `POST /research`), also on the Create dialog's Sources tab.
+  Restrict mode adds a `site:` hint to every search query; excluded hits show in
+  a `site` column of the progress table. Replayed by `/research update`.
+- `/research export <name> --format pdf|docx|html|bib|ris` (and
+  `cdmn research export`, `GET /research/{name}/export`): writes the newest
+  report to `research/<name>/export/`. BibTeX and RIS list the cited sources.
+  In the GUI: the viewer's **Export** menu and the List row menu's
+  **Export as ...** entries.
+- `/research schedule <name> <daily|weekly|monthly|every <duration>>
+  [--notify-always]` and `/research unschedule <name>`: re-run a research item
+  on the cron scheduler. Each run writes `research/<name>/CHANGES-<date>.md`
+  and raises an alert when findings changed. In the GUI: the List row menu's
+  **Schedule updates...** form, the next run under the row's status, a
+  **Research** badge on the Cron dialog card, and a **View changes** snackbar.
+- `/research ask <name> <question>` (and `POST /research/{name}/ask`): answers a
+  question from the item's own captured sources only, citing them as `[#N]`,
+  without re-running the research. Each turn is saved to
+  `research/<name>/ASK.jsonl`; a citation to a source the answer was not given
+  is flagged. In the GUI the research viewer has **Report | Sources | Ask**
+  tabs: the Ask tab is a chat thread whose citation chips open the source, with
+  **Research this further** to continue the item with the question.
+- `--review-plan` on `/research create` (the Create dialog's **Review the plan
+  before searching** switch): before any web search the run shows its search
+  queries in a **Review the research plan** dialog, where they can be edited,
+  then searched with **Start research** or dropped with **Cancel run**
+  (`/research plan approve|cancel <name>` does the same). An unanswered review
+  approves the plan after 5 minutes.
+- Research collections: `research/_collections/<name>.json` holds shared
+  instructions, pinned sources and default run settings. `/research create
+  --collection <name> [--tag ...]` puts the new item in the collection and
+  starts it with those settings; `/research collection list|show|create|delete`
+  and `/research move <name> <collection|none>` manage them. In the GUI the
+  Research List has a collection drawer with counts, tag filter chips, a
+  Collection editor and **Move to collection...** in the row menu.
+- Research extraction tables: `/research extract <name> --column "Name:
+  instruction" [--column ...]` (or `--rerun`) asks the selected model for
+  each column of every captured source, with a supporting quote that is
+  checked against the source; a quote not found marks the cell unverified.
+  Writes `TABLE.json`, `TABLE-<date>.csv` and `TABLE-<date>.md`. The
+  research viewer has a fourth tab, **Table**, with column chips, suggested
+  columns from the report's headings, progress, a sortable grid, quote
+  tooltips and **unverified** badges.
+- HTTP routes for research collections and tables: `GET /research/_collections`,
+  `PUT|DELETE /research/_collections/{collection}`,
+  `POST /research/{name}/move`, `GET|POST /research/{name}/table`, and
+  `collection` / `tags` on `POST /research`. A collection may not pin a local
+  file outside the project root.
+- The research Table tab's **Export CSV** writes the table to
+  `research/<name>/export/TABLE-<date>.csv`.
+- The research schedule form's **Custom** cadence takes a schedule expression
+  (`every 12h`, `from <time> every 7d`) and previews its next run; research
+  cards in the Cron dialog name the item and offer **Open report**.
+- Material components `chip_input` and `editable_list`
+  (`codemason_gui::material::editable`). The Create dialog's Tags and site
+  fields are chip inputs; the plan review queries and a collection's pinned
+  sources are editable lists.
 - Specs get prioritised user stories (`## User Stories`, `US1 (P1)` with an
   independent test). `/spec plan` groups tasks into Setup, Foundational, one
   phase per story and Polish, marks tasks that can run side by side with
@@ -177,9 +235,47 @@
   `delete_background_task`.
 - Removed the superseded `codemason-tools-core` edit-log helpers
   `edit_log_summary` and `clear_edit_logs`; `/editlog` is unchanged.
+- Removed `IoError::message_str` from `codemason-plugins`; its `Display`
+  output is the same text.
+- Removed the unused `store_entry_is_dir` (`codemason-surface`; use
+  `store_entry_dir`) and `run_git_or_error` (`codemason-tools-vcs`).
+- Removed unused `codemason-connectors` browser helpers left from the text
+  UI (`category_row_display`, `category_scroll_by`, `marketplace_row_display`,
+  `marketplace_scroll_by`), the duplicate `selected_category_label`, and the
+  `from_descriptors` and `to_catalogue_descriptor` wrappers. The connector
+  store dialog is unchanged.
 
 ### Fixed
 
+- Fixed: research items under concurrent use (PR 263 review). A cron
+  **Run now** or scheduled update of an item no longer runs alongside an
+  interactive run, another update, a move or a delete of it: all of them now
+  take one process-wide claim on the item. Two questions asked at once both
+  stay in the item's Ask thread (it was read, extended and replaced, so one
+  answer was lost), and two saves of one collection no longer share a
+  temporary file.
+- Fixed: research collections. An update now uses the collection the item is
+  in now (its instructions, pinned sources and defaults), not the
+  `--collection` it was created with, so a moved item is not moved back; a
+  continue keeps the item's collection. `PUT /research/{name}` checks the
+  collection's pinned files against the project root. Moving an item changes
+  only its `collection:` line, where it used to reset `sources:` to 0 and drop
+  other frontmatter keys. A tag with a space recorded by `POST /research`
+  replays as one tag.
+- Fixed: research views and tables. Ask, extraction tables and the viewer's
+  Sources tab number sources as the report cites them; in an item with local
+  sources, `web-01.md` could be cited as the wrong source. The Ask thread,
+  the table and the Sources tab no longer show another project's item of the
+  same name. An exported table CSV writes a cell that starts like a formula
+  (`=`, `+`, `-`, `@`) as text. A plan review that times out closes its
+  dialog. A bad cadence for an already scheduled item keeps the old
+  schedule. The Research List keeps the chosen tag's chip after a collection
+  switch, so the filter can be cleared.
+- Fixed: under load, a sandboxed `Bash` command that hit its timeout was
+  sometimes reported as a normal exit 137 instead of a timeout error. The
+  sandbox script judged whether its watchdog had fired by whether the watchdog
+  could still be signalled, which it can be just after it kills; it now reads
+  the watchdog's exit status.
 - Fixed: a `git` clone that `plugin add` killed (over the size cap or past
   the timeout) left the processes git had started, such as a hook or a remote
   helper, running with git's inherited handles. git now runs in its own process

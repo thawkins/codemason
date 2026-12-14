@@ -171,6 +171,29 @@ Progress:
   (superseded by `clear_edit_log_contents`, which `/editlog clear` uses).
   Kept `set_edit_log_enabled` and `check_path_within_root_cached` (mirror
   used siblings).
+- `codemason-plugins`: done. Removed `IoError::message_str` (its `Display`
+  prints the same text; tests use `to_string()`). Kept `time_remaining`
+  (reads back the deadline `rearm_deadline` arms) and
+  `FixtureStoreFetcher::with_index` (test fixture). Owner decision open:
+  - `HostApiInstall::with_config`: production never attaches plugin
+    config, so the `codemason.config.get` host call always returns
+    `undefined`. Wire plugin config through or drop the host call.
+- `codemason-surface`, `codemason-tools-vcs`, `codemason-server`: done.
+  Removed `store_entry_is_dir` (its own doc pointed callers to
+  `store_entry_dir`, which avoids the SEC-025 check-then-use race) and
+  `run_git_or_error` (the git tools moved to `run_git_output` in PERF-057;
+  the per-tool single-spawn test remains). The server item,
+  `descriptor_for`, is a test seam and stays.
+- `codemason-connectors`: done. Removed the text-UI navigator helpers
+  `category_row_display`, `category_scroll_by`, `marketplace_row_display`
+  and `marketplace_scroll_by` (the GUI store dialog builds and scrolls its
+  rows from `*_row_label`/`*_entry_count` itself), `selected_category_label`
+  (same value as `active_category`), `CategoryFilterState::from_descriptors`
+  (production uses `from_categories` with `build_categories`) and
+  `ConnectorEntry::to_catalogue_descriptor` (wrapper over `to_descriptor`).
+  Kept the fixture builders (`with_var`, `with_index`, `with_disabled`),
+  `active_category`/`active_marketplace` (read-backs the tests use), and
+  `servers_of`/`has_supported_server` (mirror used siblings).
 
 ## Execution order and verification
 

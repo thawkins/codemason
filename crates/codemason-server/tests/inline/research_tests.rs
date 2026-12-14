@@ -101,6 +101,11 @@ fn minimal_request(name: &str, papers: bool) -> CreateResearchRequest {
         evaluate: None,
         url_cloak: false,
         max_age: None,
+        sites: Vec::new(),
+        exclude_sites: Vec::new(),
+        prefer_sites: false,
+        collection: None,
+        tags: Vec::new(),
     }
 }
 
@@ -216,6 +221,26 @@ fn invocation_summary_round_trips_the_source_age_span() {
         replayed.max_age.map(|s| s.to_string()),
         Some("30d".to_string())
     );
+}
+
+/// PR 263 review: a tag with a space or a quote replays as one tag; it used
+/// to be written bare, so `machine learning` replayed as the tag `machine`
+/// with `learning` added to the topic.
+#[test]
+fn invocation_summary_round_trips_tags_with_spaces_and_quotes() {
+    let req = CreateResearchRequest {
+        tags: vec!["machine learning".into(), "say \"hi\"".into()],
+        ..minimal_request("tags-rt", false)
+    };
+    let summary = req.invocation_summary();
+    let replayed = codemason_research::ResearchRunRequest::from_invocation(&summary)
+        .expect("summary with tags must replay");
+    assert_eq!(
+        replayed.tags,
+        vec!["machine learning".to_string(), "say \"hi\"".to_string()],
+        "{summary}"
+    );
+    assert_eq!(replayed.topic, "Rust async", "{summary}");
 }
 
 #[test]

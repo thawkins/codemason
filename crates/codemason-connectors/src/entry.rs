@@ -200,15 +200,6 @@ impl ConnectorEntry {
         descriptor.validate()?;
         Ok(descriptor)
     }
-
-    /// Validate this entry as a [`ConnectorProvenance::Catalogue`] descriptor.
-    ///
-    /// # Errors
-    ///
-    /// As [`ConnectorEntry::to_descriptor`].
-    pub fn to_catalogue_descriptor(&self) -> Result<ConnectorDescriptor, ConnectorError> {
-        self.to_descriptor(ConnectorProvenance::Catalogue)
-    }
 }
 
 /// Normalise a vendor transport spelling onto the transport codemason speaks

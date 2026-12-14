@@ -2131,6 +2131,76 @@ its own `age` column. A malformed span is a usage error (exit 2), and
 `POST /research` rejects one with 422 rather than silently running unfiltered.
 The flag is recorded in frontmatter, so `/research update` replays it.
 
+Pass `--site <SITES>` to keep web sources from those sites only (comma-separated;
+a site covers its subdomains), `--exclude-site <SITES>` to drop sites, and
+`--prefer-sites` to favour the `--site` list instead of restricting to it:
+
+```text
+/research create tokio-io "Tokio async I/O design" --site tokio.rs,docs.rs
+/research create llm-evals "LLM evaluation methods" --exclude-site medium.com
+```
+
+In the GUI the same options are on the Create dialog's Advanced > Sources tab.
+
+Export a report as PDF, Word, HTML or citations (written to
+`research/<name>/export/`):
+
+```text
+/research export tokio-io --format docx
+/research export tokio-io --format bib
+```
+
+In the GUI, use the viewer's **Export** button or the List row menu's
+**Export as ...** entries.
+
+Re-run a research item on a schedule and get an alert when its findings
+change (runs while the app is open):
+
+```text
+/research schedule tokio-io weekly
+/research schedule tokio-io every 2d --notify-always
+/research unschedule tokio-io
+```
+
+In the GUI, use the List row menu's **Schedule updates...** entry.
+
+Ask a question answered only from an item's captured sources (no new
+searching):
+
+```text
+/research ask tokio-io which runtime had the highest throughput?
+```
+
+In the GUI, open the report and use its **Ask** tab.
+
+Check and edit the search queries before a run searches:
+
+```text
+/research create tokio-io "tokio io performance" --review-plan
+/research plan approve tokio-io
+```
+
+In the GUI, turn on **Review the plan before searching** in the Create
+dialog; the queries open in a dialog for editing before the search starts.
+
+Group runs in a collection with shared instructions:
+
+```text
+/research collection create rust-io Prefer benchmarks from 2024 onwards
+/research create tokio-io "tokio io performance" --collection rust-io --tag tokio
+```
+
+In the GUI, use **+ New collection** in the Research List's drawer.
+
+Turn a run's sources into a table, one row per source:
+
+```text
+/research extract tokio-io --column "Throughput: requests per second reported" --column "Runtime: which runtime"
+```
+
+In the GUI, open the report and use the **Table** tab; **Export CSV** saves
+it under the item's `export/` folder.
+
 The `--tier` flag selects the analysis depth: `light` (minimal), `full`
 (default), or `dissertation` (`full` plus a search pass for each of
 `--chapter-count N` chapters, default 5, max 12). The `--mode` flag selects the execution strategy:

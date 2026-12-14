@@ -88,7 +88,15 @@ fn format_width_sweep_detail(
     }
     // Column order for the exclusion-reason breakdown, then the fetch-failure
     // breakdown of the `fetch` column.
-    let reasons = ExclusionReason::ALL;
+    // The `site` column only appears when a site filter dropped something, so
+    // a run without `--site` / `--exclude-site` keeps its familiar table.
+    let reasons: Vec<ExclusionReason> = ExclusionReason::ALL
+        .into_iter()
+        .filter(|reason| {
+            *reason != ExclusionReason::SiteFiltered
+                || excluded_by_reason.get(reason).copied().unwrap_or(0) > 0
+        })
+        .collect();
     let kinds = FetchFailureKind::ALL;
     // A GitHub-flavoured markdown table, so the transcript draws it as a table
     // rather than as space-padded columns that only line up in a monospace font.
@@ -400,6 +408,19 @@ pub struct SessionConfig {
     /// the topic is ambiguous (FR-005, FR-017). Defaults to `false`; front-end
     /// callers opt in with `--clarify`.
     pub clarify: bool,
+    /// `--review-plan` (gap G5): hand the search queries to the session's
+    /// [`crate::plan_review::PlanGate`] before any web search, and search the
+    /// approved ones. Ignored when the session has no gate, and by iterative
+    /// and supervisor runs, which plan per round.
+    pub review_plan: bool,
+    /// How long a plan review waits before it approves the plan as proposed,
+    /// in seconds; `0` means
+    /// [`crate::plan_review::DEFAULT_REVIEW_TIMEOUT`].
+    pub review_plan_timeout_secs: u64,
+    /// The collection a new item is created in (gap G6).
+    pub collection: Option<String>,
+    /// Labels recorded on the item (gap G6).
+    pub tags: Vec<String>,
     /// Explicit research brief generated from the user's prompt. When `Some`,
     /// downstream agents use this as their mission statement instead of
     /// deriving one from the topic (FR-004 brief context).
@@ -528,6 +549,9 @@ pub struct WebConfig {
     /// is rejected as well. When `None` (the default) publication age is not
     /// filtered and undated sources are kept.
     pub max_age: Option<crate::source_age::AgeSpan>,
+    /// `--site` / `--exclude-site` / `--prefer-sites`: the site filter applied
+    /// to every search hit. The default (empty) filter admits every site.
+    pub domain_filter: crate::domain_filter::DomainFilter,
 }
 
 /// Default wall-clock budget for the entire web-gathering phase
@@ -786,6 +810,7 @@ impl Default for WebConfig {
             max_search_calls: None,
             max_queries: crate::web_gatherer::DEFAULT_MAX_QUERIES,
             max_age: None,
+            domain_filter: crate::domain_filter::DomainFilter::default(),
         }
     }
 }
@@ -1326,6 +1351,8 @@ pub struct ResearchSession {
     engine_factory: Option<AnalysisEngineFactory>,
     /// Stops [`Self::run`] when cancelled (R-20).
     cancel: Option<crate::cancel::RunCancel>,
+    /// Reviews the search plan of a `--review-plan` run (gap G5).
+    plan_gate: Option<Arc<dyn crate::plan_review::PlanGate>>,
 }
 
 /// Split a model reference into `(provider_id, model_id)`.
@@ -1419,7 +1446,16 @@ impl ResearchSession {
             provider_registry: None,
             engine_factory: None,
             cancel: None,
+            plan_gate: None,
         }
+    }
+
+    /// Let `gate` review the search plan of a run whose configuration sets
+    /// `review_plan` (gap G5).
+    #[must_use]
+    pub fn with_plan_gate(mut self, gate: Arc<dyn crate::plan_review::PlanGate>) -> Self {
+        self.plan_gate = Some(gate);
+        self
     }
 
     /// Let `cancel` stop this session's runs (R-20).
@@ -2320,6 +2356,13 @@ struct RunState {
     sources: Vec<Source>,
     /// Web queries issued so far.
     web_queries: Vec<String>,
+    /// The queries a plan review approved (gap G5): the single-pass gather
+    /// searches exactly these instead of decomposing the topic.
+    approved_queries: Option<Vec<String>>,
+    /// The item's collection and tags (gap G6), carried to the report the
+    /// run writes.
+    collection: Option<String>,
+    tags: Vec<String>,
     /// Sources excluded by the gather filters.
     excluded_count: usize,
     /// PDF sources counted by the gather phase.
@@ -2555,6 +2598,8 @@ impl ResearchSession {
         self.collect_seed_inputs(config, &observer, &mut state)
             .await?;
         let (item, stored_invocation) = self.open_research_item(name_str, config, &state).await?;
+        state.collection.clone_from(&item.collection);
+        state.tags.clone_from(&item.tags);
         let (mut router, router_observer) = Self::init_router(name_str, config, &state, &observer);
         let template_body =
             load_template(self.manager.root(), config.output.template.as_deref()).await;
@@ -2589,6 +2634,7 @@ impl ResearchSession {
             .resume_from_checkpoint(config, &observer, &mut state)
             .await
         {
+            self.review_plan(name_str, config, &mut state).await?;
             self.gather_sources(
                 &project_root,
                 config,
@@ -2785,6 +2831,9 @@ impl ResearchSession {
             effective_brief,
             sources: Vec::new(),
             web_queries: Vec::new(),
+            approved_queries: None,
+            collection: None,
+            tags: Vec::new(),
             excluded_count: 0,
             pdf_count: 0,
             youtube_count: 0,
@@ -2881,6 +2930,14 @@ impl ResearchSession {
         // so `continue`/re-runs keep the original command when the front-end
         // does not supply a fresh one.
         let stored_invocation = item.invocation.clone();
+        // A run that names a collection or tags records them; one that names
+        // none keeps what the item has (gap G6).
+        if let Some(collection) = &config.collection {
+            item.collection = Some(collection.clone());
+        }
+        if !config.tags.is_empty() {
+            item.tags.clone_from(&config.tags);
+        }
         mark_in_progress(&mut item);
         self.manager.start_gathering(name_str).await?;
         Ok((item, stored_invocation))
@@ -2969,6 +3026,69 @@ impl ResearchSession {
             }
         }
         Ok(())
+    }
+
+    /// Whether the gather phase uses the iterative engine rather than one
+    /// overlapped pass.
+    fn uses_iterative(config: &SessionConfig) -> bool {
+        (config.analysis.iterations.is_some() || config.analysis.depth == Some(Depth::Deep))
+            && config.engine_config().max_iterations > 1
+    }
+
+    /// Hand the run's search plan to the plan gate and wait for its decision
+    /// (gap G5).
+    ///
+    /// Runs only when `config.review_plan` is set, the session has a gate and
+    /// the run gathers in one pass. The plan is the web gatherer's
+    /// decomposition of the topic (the topic itself without a decomposer);
+    /// the approved queries go to `state.approved_queries`.
+    ///
+    /// # Arguments
+    /// * `name` - the research item's name.
+    /// * `config` - supplies `review_plan` and its timeout.
+    /// * `state` - its topic is planned; the approved queries are stored.
+    ///
+    /// # Returns
+    /// `Err(ResearchError::Cancelled)` when the reviewer cancels the run.
+    async fn review_plan(
+        &self,
+        name: &str,
+        config: &SessionConfig,
+        state: &mut RunState,
+    ) -> Result<()> {
+        let Some(gate) = &self.plan_gate else {
+            return Ok(());
+        };
+        if !config.review_plan || Self::uses_iterative(config) || self.web.is_none() {
+            return Ok(());
+        }
+        let queries = match self.web.as_ref().and_then(WebGatherer::decomposer) {
+            Some(decomposer) => match decomposer.decompose(&state.topic).await {
+                Ok(queries) if !queries.is_empty() => {
+                    let limit = decomposer.query_limit().unwrap_or(usize::MAX);
+                    queries.into_iter().take(limit.max(1)).collect()
+                }
+                Ok(_) => vec![state.topic.clone()],
+                Err(e) => {
+                    tracing::warn!(error = %e, "research: plan decomposition failed; planning the topic");
+                    vec![state.topic.clone()]
+                }
+            },
+            None => vec![state.topic.clone()],
+        };
+        let proposal = crate::plan_review::PlanProposal {
+            name: name.to_string(),
+            topic: state.topic.clone(),
+            queries,
+        };
+        let timeout = std::time::Duration::from_secs(config.review_plan_timeout_secs);
+        match crate::plan_review::decide(gate.as_ref(), proposal, timeout).await {
+            Some(approved) => {
+                state.approved_queries = Some(approved);
+                Ok(())
+            }
+            None => Err(ResearchError::Cancelled),
+        }
     }
 
     /// Run the gather phase: the router's decompose step, then either the
@@ -3153,6 +3273,7 @@ impl ResearchSession {
                 allow_pdf_web_sources,
                 observer,
                 web_deadline,
+                state.approved_queries.as_deref(),
                 search_budget,
             )
             .await;
@@ -4132,6 +4253,8 @@ impl ResearchSession {
         }
         item_with_sources.open_access_recovery = config.resilience.open_access_recovery;
         item_with_sources.url_cloak = config.output.url_cloak;
+        item_with_sources.collection.clone_from(&state.collection);
+        item_with_sources.tags.clone_from(&state.tags);
         item_with_sources.invocation = config.invocation.clone().or(stored_invocation);
         for s in synthesis_sources {
             item_with_sources.add_source(s.clone());
@@ -4732,6 +4855,7 @@ impl ResearchSession {
         allow_pdf_web_sources: bool,
         observer: &Arc<dyn SessionObserver>,
         web_deadline: Option<Instant>,
+        approved_queries: Option<&[String]>,
         search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
     ) -> (
         std::result::Result<crate::web_gatherer::GatherResult, crate::web_gatherer::WebGatherError>,
@@ -4785,6 +4909,12 @@ impl ResearchSession {
                 let mut web = apply_run_web_settings(web.clone(), config, allow_pdf_web_sources)
                     .with_sufficient_sources(config.engine.tier.sufficient_sources())
                     .with_phase_deadline(web_deadline);
+                // A reviewed plan is searched as approved (gap G5).
+                if let Some(queries) = approved_queries {
+                    web = web.with_decomposer(Arc::new(crate::web_gatherer::FixedQueries::new(
+                        queries.to_vec(),
+                    )));
+                }
                 if let Some(vault) = vault {
                     web = web.with_vault(vault);
                 }
@@ -5241,6 +5371,7 @@ fn apply_run_web_settings(
         .with_keep_low_relevance(config.web.use_low_relevance)
         .with_disable_scholarly(config.web.disable_scholarly)
         .with_max_age(config.web.max_age)
+        .with_domain_filter(config.web.domain_filter.clone())
         .with_allow_pdf_web_sources(allow_pdf_web_sources)
         .with_search_max_retries(config.resilience.search_max_retries)
         .with_search_retry_base_delay_ms(config.resilience.search_retry_base_delay_ms)

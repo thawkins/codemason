@@ -44,16 +44,21 @@
 //! palette and message renderer.
 
 use codemason_app_core::app::App;
+use codemason_app_core::app::research_ask::WebSourceMeta;
 use codemason_app_core::app::research_menu::{ResearchViewMeta, research_view_meta};
 use codemason_app_core::input_event::Key;
 use egui::Id;
 use egui_commonmark::CommonMarkCache;
 
 use crate::dialogs::output_view::lines;
+use crate::dialogs::research_view_tabs::{
+    SOURCES_TAB, TAB_LABELS, TABLE_TAB, TabAction, ask_tab, sources_tab,
+};
 use crate::dialogs::{material_hint, material_modal_sized, plain, send_key};
 use crate::material::button::focusable_small_button;
 use crate::material::dialog::dialog_headline_close;
 use crate::material::list::dense_item_option;
+use crate::material::tabs::primary_tabs;
 use crate::material::text_field::outlined_dense_field;
 use crate::metrics::{space, text_size};
 use crate::palette::palette_for;
@@ -83,6 +88,8 @@ pub const OPEN_DECK_LABEL: &str = "Open deck";
 pub const BUILD_DECK_LABEL: &str = "Build deck";
 /// Run the item's recorded command again, after a confirmation.
 pub const UPDATE_LABEL: &str = "Update";
+/// Open the export menu (PDF, DOCX, HTML, BibTeX, RIS).
+pub const EXPORT_LABEL: &str = "Export";
 /// The confirmation's button that runs the update.
 pub const CONFIRM_UPDATE_LABEL: &str = "Run update";
 /// The confirmation's button that goes back without running.
@@ -136,6 +143,18 @@ struct Viewer {
     find_at: usize,
     /// Whether the actions row is asking to confirm Update.
     confirm_update: bool,
+    /// The active tab: an index into
+    /// [`TAB_LABELS`](super::research_view_tabs::TAB_LABELS).
+    tab: usize,
+    /// The question being typed in the Ask tab.
+    composer: String,
+    /// The item's sources, read once per item: the item's name and each
+    /// source's metadata and text.
+    sources: Option<(String, Vec<(WebSourceMeta, String)>)>,
+    /// The `[#N]` the Sources tab shows.
+    source: Option<usize>,
+    /// The Table tab's columns and editor (gap G7).
+    table: crate::dialogs::research_table_tab::TableDraft,
 }
 
 /// An action the viewer's controls asked for, run once the dialog is drawn
@@ -146,6 +165,9 @@ enum ViewAction {
     OpenDeck(std::path::PathBuf),
     BuildDeck,
     Update,
+    Export(codemason_app_core::app::research_menu::ExportFormat),
+    /// A Sources or Ask tab action (gap G4).
+    Tab(TabAction),
 }
 
 /// The headings of `sections` that start one, with the section index, its
@@ -329,6 +351,20 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             state.find_text.clear();
             state.find_at = 0;
             state.confirm_update = false;
+            state.tab = 0;
+            state.source = None;
+            // A different report (another project's item of the same name, or
+            // a newer run) has different captured sources.
+            state.sources = None;
+        }
+    }
+    // The Ask thread and the sources belong to the open item.
+    if let Some(name) = app.research_view.as_ref().map(|view| view.name.clone()) {
+        app.research_ask_load(&name);
+        app.research_extract_load(&name);
+        if state.sources.as_ref().is_none_or(|(n, _)| *n != name) {
+            let sources = app.research_sources(&name);
+            state.sources = Some((name, sources));
         }
     }
     let mut action = None;
@@ -349,7 +385,47 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         |ui| {
             close = dialog_headline_close(ui, &palette, &title, CLOSE_VIEW);
             action = tools_rows(ui, &palette, app, &mut state);
+            primary_tabs(ui, &palette, &TAB_LABELS, &mut state.tab);
+            ui.add_space(space::SM);
             let width = ui.available_width();
+            if state.tab != 0 {
+                let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
+                ui.allocate_ui(egui::vec2(width, body), |ui| {
+                    ui.set_min_size(egui::vec2(width, body));
+                    ui.set_max_width(width);
+                    let report = app
+                        .research_view
+                        .as_ref()
+                        .map(|view| view.markdown.clone())
+                        .unwrap_or_default();
+                    let Viewer {
+                        tab,
+                        composer,
+                        sources,
+                        source,
+                        table,
+                        ..
+                    } = &mut *state;
+                    if *tab == TABLE_TAB {
+                        if let Some(asked) = crate::dialogs::research_table_tab::table_tab(
+                            ui,
+                            &palette,
+                            &app.research_extract,
+                            table,
+                        ) {
+                            action = Some(ViewAction::Tab(asked));
+                        }
+                    } else if *tab == SOURCES_TAB {
+                        let rows = sources.as_ref().map(|(_, rows)| rows.as_slice());
+                        sources_tab(ui, &palette, rows.unwrap_or_default(), &report, source);
+                    } else if let Some(asked) = ask_tab(ui, &palette, &app.research_ask, composer) {
+                        action = Some(ViewAction::Tab(asked));
+                    }
+                });
+                ui.add_space(space::LG);
+                material_hint(ui, &palette, FOOTER_HINT);
+                return;
+            }
             let body = (ui.available_height() - FOOTER_HEIGHT).max(0.0);
             ui.allocate_ui(egui::vec2(width, body), |ui| {
                 // Hold the body's full height, so the actions stay at the
@@ -452,6 +528,20 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     // Wherever the body settled is the report's position now - the wheel's, the
     // bar's or a key's - and the room it has is how far it can go, which is the
     // bound the next key pages inside.
+    // A citation chip switches to the Sources tab on that source; that is the
+    // viewer's own state, so it is settled here rather than in `run_action`.
+    if let Some(ViewAction::Tab(TabAction::ShowSource(n))) = action {
+        state.tab = SOURCES_TAB;
+        state.source = Some(n);
+        action = None;
+    }
+    // Suggestions fill the Table tab's own state.
+    if let Some(ViewAction::Tab(TabAction::SuggestColumns)) = action {
+        if let Some(name) = app.research_view.as_ref().map(|view| view.name.clone()) {
+            state.table.suggestions = Some(app.research_extract_suggestions(&name));
+        }
+        action = None;
+    }
     if let (Some((output, row)), Some(view)) = (settled, app.research_view.as_mut()) {
         let room = (output.content_size.y - output.inner_rect.height()).max(0.0);
         let max_lines = lines(room / row);
@@ -537,6 +627,27 @@ fn tools_rows(
                 if focusable_small_button(ui, palette, UPDATE_LABEL, None).clicked() {
                     state.confirm_update = true;
                 }
+                let export = focusable_small_button(ui, palette, EXPORT_LABEL, None);
+                if let Some(format) = egui::Popup::menu(&export)
+                    .frame(crate::material::menu::menu_frame(palette))
+                    .show(|ui| {
+                        codemason_app_core::app::research_menu::ExportFormat::ALL
+                            .into_iter()
+                            .find(|format| {
+                                crate::material::menu::menu_item(
+                                    ui,
+                                    palette,
+                                    None,
+                                    format.label(),
+                                    None,
+                                )
+                                .clicked()
+                            })
+                    })
+                    .and_then(|shown| shown.inner)
+                {
+                    action = Some(ViewAction::Export(format));
+                }
             }
         });
     }
@@ -617,5 +728,19 @@ fn run_action(ctx: &egui::Context, app: &mut App, action: ViewAction) {
             app.research_view = None;
             app.research_update_from_menu(&name);
         }
+        // The viewer stays open; the transcript line names the written file.
+        ViewAction::Export(format) => app.research_export_from_menu(&name, format),
+        ViewAction::Tab(TabAction::Ask(question)) => app.research_ask_from_menu(&name, &question),
+        // The run's card in the transcript shows its progress.
+        ViewAction::Tab(TabAction::ResearchFurther(question)) => {
+            app.research_view = None;
+            app.research_continue_from_menu(&name, Some(&question));
+        }
+        ViewAction::Tab(TabAction::Extract(columns)) => {
+            app.research_extract_from_menu(&name, columns);
+        }
+        ViewAction::Tab(TabAction::ExportCsv) => app.research_extract_export_csv(&name),
+        // Settled in `show`, which owns the tab state.
+        ViewAction::Tab(TabAction::ShowSource(_) | TabAction::SuggestColumns) => {}
     }
 }

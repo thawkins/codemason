@@ -34,6 +34,43 @@ use codemason_research::{
     WebSearchTool,
 };
 
+/// A model `/research ask` and `POST /research/{name}/ask` call: one
+/// [`crate::send_one_shot`] completion per question.
+pub struct OneShotAskModel {
+    /// The providers.
+    pub provider_registry: Arc<ProviderRegistry>,
+    /// Storage for usage accounting, when there is one.
+    pub storage: Option<Arc<Storage>>,
+    /// The model to ask.
+    pub model_ref: ModelRef,
+}
+
+impl std::fmt::Debug for OneShotAskModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OneShotAskModel")
+            .field("model_ref", &self.model_ref)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Answers are short; this caps one at about 1,500 words.
+const ASK_MAX_TOKENS: u32 = 2_048;
+
+#[async_trait]
+impl codemason_research::AskModel for OneShotAskModel {
+    async fn complete(&self, system: &str, prompt: &str) -> Result<String> {
+        crate::send_one_shot(
+            self.provider_registry.clone(),
+            self.storage.clone(),
+            self.model_ref.clone(),
+            Some(system.to_string()),
+            prompt.to_string(),
+            Some(ASK_MAX_TOKENS),
+        )
+        .await
+    }
+}
+
 /// Build a [`ResearchSession`] backed by the agent tool `registry`.
 ///
 /// If `websearch`/`webfetch` are present, web gathering is enabled.  If

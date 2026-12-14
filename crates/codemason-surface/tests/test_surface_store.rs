@@ -11,7 +11,7 @@
 use std::fs;
 use std::path::Path;
 
-use codemason_surface::store::{store_dirs_at, store_entry_is_dir};
+use codemason_surface::store::{store_dirs_at, store_entry_dir};
 
 fn workdir(tag: &str) -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -62,26 +62,26 @@ fn test_store_dirs_at_no_global_root_leaves_global_none() {
 }
 
 #[test]
-fn test_store_entry_is_dir_accepts_real_directory() {
+fn test_store_entry_dir_accepts_real_directory() {
     let tmp = workdir("realdir");
     let store = tmp.path().join("store");
     let entry = store.join("plugin-a");
     fs::create_dir_all(&entry).expect("mkdir entry");
-    assert!(store_entry_is_dir(&store, &entry, "plugin"));
+    assert!(store_entry_dir(&store, &entry, "plugin").is_some());
 }
 
 #[test]
-fn test_store_entry_is_dir_rejects_non_directory_file() {
+fn test_store_entry_dir_rejects_non_directory_file() {
     let tmp = workdir("file");
     let store = tmp.path().join("store");
     fs::create_dir_all(&store).expect("mkdir store");
     let file = store.join("not-a-dir.txt");
     fs::write(&file, b"x").expect("write file");
-    assert!(!store_entry_is_dir(&store, &file, "plugin"));
+    assert!(store_entry_dir(&store, &file, "plugin").is_none());
 }
 
 #[test]
-fn test_store_entry_is_dir_skips_escaping_symlink() {
+fn test_store_entry_dir_skips_escaping_symlink() {
     let tmp = workdir("escape");
     let store = tmp.path().join("store");
     let outside = tmp.path().join("outside");
@@ -91,11 +91,11 @@ fn test_store_entry_is_dir_skips_escaping_symlink() {
     if make_symlink(&outside, &link).is_err() {
         return; // platform without symlink permission: skip
     }
-    assert!(!store_entry_is_dir(&store, &link, "plugin"));
+    assert!(store_entry_dir(&store, &link, "plugin").is_none());
 }
 
 #[test]
-fn test_store_entry_is_dir_accepts_contained_symlink() {
+fn test_store_entry_dir_accepts_contained_symlink() {
     let tmp = workdir("contained");
     let store = tmp.path().join("store");
     let inside = store.join("real-plugin");
@@ -104,7 +104,7 @@ fn test_store_entry_is_dir_accepts_contained_symlink() {
     if make_symlink(&inside, &link).is_err() {
         return; // platform without symlink permission: skip
     }
-    assert!(store_entry_is_dir(&store, &link, "plugin"));
+    assert!(store_entry_dir(&store, &link, "plugin").is_some());
 }
 
 /// Create a directory symlink, returning the error so the caller can skip on

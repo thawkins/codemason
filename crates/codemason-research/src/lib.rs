@@ -44,6 +44,7 @@
 
 pub mod adaptive;
 pub mod analysis;
+pub mod ask;
 pub mod brief;
 pub mod cancel;
 pub mod chapter;
@@ -52,6 +53,7 @@ pub mod cite_checker;
 pub mod clarify;
 pub mod cli;
 pub mod cluster;
+pub mod collection;
 pub mod comparison;
 pub mod contradiction;
 pub mod corpus_critic;
@@ -62,9 +64,12 @@ pub mod deck_progress;
 pub mod diagram;
 pub mod digest;
 pub mod document;
+pub mod domain_filter;
 pub mod engine;
 pub mod entities;
 pub mod evaluation;
+pub mod export;
+pub mod extract;
 pub mod gather_log;
 pub mod io;
 pub mod item;
@@ -76,12 +81,14 @@ pub mod open_access;
 pub mod page_summarizer;
 pub mod patcher;
 pub mod plan_dep;
+pub mod plan_review;
 pub mod planner;
 mod polarity;
 pub mod provider_stats;
 pub mod readability;
 pub mod reconcile;
 pub mod research_name;
+pub mod run_claim;
 pub mod run_config;
 pub mod run_counters;
 pub mod run_manifest;
@@ -108,6 +115,7 @@ pub use analysis::{
     build_source_bodies, cap_findings_to_limit, chunk_source_bodies, merge_chunk_results,
     summarize_source_bodies, total_body_chars,
 };
+pub use ask::{AskError, AskModel, AskTurn};
 pub use brief::generate_research_brief;
 pub use cancel::RunCancel;
 pub use cite_checker::{CitationCheckResult, check_citations};
@@ -146,6 +154,7 @@ pub use document::{
     render_bibliography, render_corpa_skeleton, render_skeleton, render_supporting_file,
     truncate_body_to_bytes,
 };
+pub use domain_filter::{DomainDecision, DomainFilter};
 pub use engine::{
     Critic, CriticResult, EngineConfig, IterationResult, IterativeEngine, SimpleCritic,
 };
@@ -154,6 +163,7 @@ pub use entities::{
     extract_entities_for_competitive_analysis, infer_competitive_set,
 };
 pub use evaluation::{EvaluationScorecard, evaluate_report, render_scorecard};
+pub use export::{ExportError, ExportFormat, export_item};
 pub use io::{IndexEntry, ResearchIo, ResearchIoError, is_valid_template_name};
 pub use item::{
     DERIVED_TITLE_MAX_CHARS, ResearchItem, ResearchItemError, derive_title, derive_title_files,
@@ -186,6 +196,7 @@ pub use plan_dep::{
     ResearchDependency, ResearchDependencyError, parse_research_dependencies,
     research_dependency_names,
 };
+pub use plan_review::{PlanDecision, PlanGate, PlanProposal};
 pub use planner::{HeuristicPlanner, LlmPlanner, Planner};
 pub use provider_stats::ProviderCallStats;
 pub use readability::{

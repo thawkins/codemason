@@ -578,8 +578,12 @@ fn acceptance_10_cli_list_wording_matches_the_tui_spelling_rule() {
     // TC-024 step 5: the shared filter predicate narrows the catalogue the same
     // way for the browser and the list report.
     let catalogue = fixture_catalogue("index.json");
-    let visible = CategoryFilterState::from_descriptors(std::iter::empty(), catalogue.iter())
-        .visible(catalogue.iter());
+    let visible = CategoryFilterState::from_categories(
+        codemason_connectors::build_categories(std::iter::empty(), catalogue.iter())
+            .iter()
+            .map(String::as_str),
+    )
+    .visible(catalogue.iter());
     assert!(
         !visible.is_empty(),
         "the fixture catalogue declares at least one category"
