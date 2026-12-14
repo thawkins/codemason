@@ -2562,10 +2562,15 @@ fn test_research_view_table_tab_exports_csv() {
     harness.run();
     harness.get_by_label(EXPORT_CSV).click();
     harness.run();
+    // Joined one component at a time, as the app builds it, so the shown
+    // path matches on Windows too (a `research/table-run/export` literal
+    // keeps its forward slashes there).
     let csv = scratch
         .dir
         .dir()
-        .join("research/table-run/export")
+        .join("research")
+        .join("table-run")
+        .join("export")
         .join(format!(
             "TABLE-{}.csv",
             chrono::Utc::now().format("%Y-%m-%d")
