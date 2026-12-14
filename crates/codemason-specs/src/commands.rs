@@ -75,6 +75,8 @@ pub enum SpecCommand {
         dry_run: bool,
         /// If true, start even though `checklists/` has unticked items.
         ignore_checklists: bool,
+        /// `--parallel`: hand each group of `[P]` tasks to sub-agents.
+        parallel: bool,
     },
     /// Incrementally add requirements to an existing spec and update its plan.
     Add {
@@ -720,7 +722,7 @@ impl SpecCommand {
                 }
             }
             "impl" | "implement" => {
-                // Parse: /spec impl <specname> [--task <ID>] [--dry-run] [--ignore-checklists]
+                // Parse: /spec impl <specname> [--task <ID>] [--dry-run] [--ignore-checklists] [--parallel]
                 // Alias: /spec implement <specname> [--task <ID>] [--dry-run]
                 let trimmed = rest.trim();
                 if trimmed.is_empty() {
@@ -731,6 +733,7 @@ impl SpecCommand {
                     let mut task_id = None;
                     let mut dry_run = false;
                     let mut ignore_checklists = false;
+                    let mut parallel = false;
                     let mut i = 1;
                     while i < parts.len() {
                         match parts[i] {
@@ -746,6 +749,9 @@ impl SpecCommand {
                             "--ignore-checklists" => {
                                 ignore_checklists = true;
                             }
+                            "--parallel" => {
+                                parallel = true;
+                            }
                             _ => {}
                         }
                         i += 1;
@@ -755,6 +761,7 @@ impl SpecCommand {
                         task_id,
                         dry_run,
                         ignore_checklists,
+                        parallel,
                     }
                 }
             }
@@ -998,7 +1005,7 @@ impl SpecCommand {
                     | `/spec activate <spec-id>` | required `spec-id` | Activate a spec for context injection into agent prompts. |\n\
                     | `/spec deactivate` | none | Deactivate the currently active spec. |\n\
                     | `/spec coverage <spec-id>` | required `spec-id` | Show requirement coverage report. |\n\
-                    | `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists]` | required `spec-id`, optional flags | Implement a spec by executing its PLAN.md tasks in dependency order. Use `--task` to run a single task, `--dry-run` to preview the plan. Refuses to start while `checklists/` has unticked items unless `--ignore-checklists` is given. Alias: `/spec implement`. |\n\
+                    | `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists] [--parallel]` | required `spec-id`, optional flags | Implement a spec by executing its PLAN.md tasks in dependency order. Use `--task` to run a single task, `--dry-run` to preview the plan, `--parallel` to hand each run of `[P]` tasks in one phase to sub-agents. Refuses to start while `checklists/` has unticked items unless `--ignore-checklists` is given. Alias: `/spec implement`. |\n\
                     | `/spec converge <spec-id>` | required `spec-id` | Have the agent check every requirement against the code changed since implementation started. All met: logs `Converged` in `CONVERGENCE.md` and leaves PLAN.md unchanged. Otherwise: appends `Converge:` tasks to PLAN.md for the unmet requirements, for `/spec impl` to run. |\n\
                     | `/spec checklist <spec-id> [<focus>]` | required `spec-id`, optional focus area | Have the agent write a requirement-quality checklist to `specs/<id>/checklists/<focus>.md` (default `requirements.md`): questions about whether the requirements are complete, unambiguous and measurable. You tick the items; `/spec impl` waits for them. |\n\
                     | `/spec jtbd <spec-id> [--force] [--agent <name>]` | required `spec-id`, optional `--force` and `--agent` | Perform a Jobs-To-Be-Done analysis of `specs/<spec-id>/SPEC.md` and write `specs/<spec-id>/JTBD.md`. Use `--force` to overwrite an existing file, `--agent <name>` to dispatch to a specific agent. |\n\

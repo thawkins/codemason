@@ -103,6 +103,7 @@ fn test_spec_checklist_impl_ignore_flag_parses() {
             task_id: None,
             dry_run: true,
             ignore_checklists: true,
+            parallel: false,
         }
     );
 }

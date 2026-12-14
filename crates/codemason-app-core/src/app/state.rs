@@ -4814,10 +4814,14 @@ impl SpecImplState {
                     .map(|task| task.title.clone())
                     .unwrap_or_default();
                 let rank = index + 1;
-                let state = match rank.cmp(&self.current_rank) {
-                    std::cmp::Ordering::Less => SpecTaskState::Done,
-                    std::cmp::Ordering::Equal => SpecTaskState::Current,
-                    std::cmp::Ordering::Greater => SpecTaskState::Pending,
+                // A `--parallel` group runs several ranks at once.
+                let last = self.current_rank + self.runner.group_len(self.current_rank).max(1) - 1;
+                let state = if rank < self.current_rank {
+                    SpecTaskState::Done
+                } else if rank <= last {
+                    SpecTaskState::Current
+                } else {
+                    SpecTaskState::Pending
                 };
                 crate::message_blocks::SpecTaskRow {
                     id: id.clone(),

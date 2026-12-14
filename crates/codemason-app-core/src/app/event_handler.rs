@@ -4407,6 +4407,7 @@ impl App {
         prompt: String,
         spec_id: &str,
         rank: usize,
+        last: usize,
         total: usize,
     ) {
         let session_id = self.session.session_id.clone().unwrap_or_default();
@@ -4423,7 +4424,11 @@ impl App {
         let flag = Arc::new(AtomicBool::new(false));
         self.session.cancel_flag = Some(flag.clone());
         self.session.is_processing = true;
-        self.status = format!("spec: implementing {spec_id} - task {rank}/{total}");
+        self.status = if last > rank {
+            format!("spec: implementing {spec_id} - tasks {rank}-{last}/{total} in parallel")
+        } else {
+            format!("spec: implementing {spec_id} - task {rank}/{total}")
+        };
 
         let event_bus = self.event_bus.clone();
         let sid = session_id;
@@ -4474,17 +4479,30 @@ impl App {
             }
         };
 
-        let current_task_id = state
-            .task_ids
-            .get(state.current_rank.saturating_sub(1))
-            .cloned()
-            .unwrap_or_default();
-        let task_status = spec
-            .tasks
+        // With `--parallel` the turn that just ended ran a group of `[P]`
+        // tasks (ranks `current_rank..=last_rank`); otherwise the group is the
+        // one task. The runner is a snapshot, so this is the group dispatched.
+        let last_rank = state.current_rank + state.runner.group_len(state.current_rank).max(1) - 1;
+        let status_of = |task_id: &str| {
+            spec.tasks
+                .iter()
+                .find(|t| t.id == task_id)
+                .map(|t| t.status)
+                .unwrap_or(codemason_specs::spec::TaskStatus::Pending)
+        };
+        let group_ids: Vec<String> = (state.current_rank..=last_rank)
+            .filter_map(|rank| state.task_ids.get(rank.saturating_sub(1)).cloned())
+            .collect();
+        let blocked = group_ids
             .iter()
-            .find(|t| t.id == current_task_id)
-            .map(|t| t.status)
-            .unwrap_or(codemason_specs::spec::TaskStatus::Pending);
+            .find(|id| status_of(id) == codemason_specs::spec::TaskStatus::Blocked)
+            .cloned();
+        let unfinished: Vec<String> = group_ids
+            .iter()
+            .filter(|id| status_of(id) != codemason_specs::spec::TaskStatus::Completed)
+            .cloned()
+            .collect();
+        let current_task_id = group_ids.last().cloned().unwrap_or_default();
 
         // Only `Blocked` stops the run - the agent explicitly signalled it
         // cannot proceed. For `Pending` or `InProgress` (the agent finished
@@ -4492,7 +4510,7 @@ impl App {
         // as `Completed` and continue to the next task. This is the common
         // case: agents implement the task, end their turn (often via
         // `agent_complete`), but don't update the spec task status.
-        if task_status == codemason_specs::spec::TaskStatus::Blocked {
+        if let Some(current_task_id) = blocked {
             let anchor = self.session.spec_anchor.take();
             self.session.spec_impl_state = None;
             self.session.spec_settled = Some(crate::app::SettledSpec {
@@ -4515,14 +4533,14 @@ impl App {
         // If the agent didn't mark the task as completed itself, do it now
         // so the PLAN.md reflects reality and the run can continue.
         let mut spec = spec;
-        if task_status != codemason_specs::spec::TaskStatus::Completed
-            && !self.auto_complete_spec_task(&mgr, &rt, &mut spec, &current_task_id)
-        {
-            return;
+        for task_id in &unfinished {
+            if !self.auto_complete_spec_task(&mgr, &rt, &mut spec, task_id) {
+                return;
+            }
         }
 
         // Task completed - advance to the next task or finish the run.
-        let next_rank = state.current_rank + 1;
+        let next_rank = last_rank + 1;
         if next_rank > state.total {
             self.finish_spec_impl(&state, &mgr, &rt, spec);
             return;
@@ -4559,10 +4577,11 @@ impl App {
             LogLevel::Info,
             format!(
                 "spec impl: task {} completed ({}/{}), next {}",
-                current_task_id, state.current_rank, state.total, next_task_id,
+                current_task_id, last_rank, state.total, next_task_id,
             ),
         );
-        self.dispatch_spec_impl_task(prompt, &state.spec_id, next_rank, state.total);
+        let next_last = next_rank + state.runner.group_len(next_rank).max(1) - 1;
+        self.dispatch_spec_impl_task(prompt, &state.spec_id, next_rank, next_last, state.total);
     }
 
     /// Marks `current_task_id` `Completed` in `spec` for an agent that ended

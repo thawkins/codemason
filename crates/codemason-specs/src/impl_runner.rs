@@ -31,6 +31,9 @@ pub struct ImplOptions {
     /// (FR-019). `None` runs every check, matching
     /// [`crate::manager::SpecManager::transition`].
     pub sdd_flags: Option<crate::validate::SddFlags>,
+    /// `--parallel`: dispatch consecutive `[P]` tasks of one phase as one
+    /// group that the agent hands to sub-agents ([`SpecImplRunner::group_len`]).
+    pub parallel: bool,
 }
 
 impl ImplOptions {
@@ -51,6 +54,13 @@ impl ImplOptions {
     #[must_use]
     pub const fn with_dry_run(mut self) -> Self {
         self.dry_run = true;
+        self
+    }
+
+    /// Enable `--parallel` mode.
+    #[must_use]
+    pub const fn with_parallel(mut self) -> Self {
+        self.parallel = true;
         self
     }
 
@@ -261,12 +271,84 @@ impl SpecImplRunner {
         let total = self.execution_order.len();
         let idx = *self.execution_order.get(rank.checked_sub(1)?)?;
         let task = &self.tasks[idx];
+        let len = self.group_len(rank);
+        if len > 1 {
+            let group: Vec<&PlanTask> = self.execution_order[rank - 1..rank - 1 + len]
+                .iter()
+                .map(|&i| &self.tasks[i])
+                .collect();
+            return Some(self.build_group_prompt(&group, rank, total));
+        }
         Some(Self::build_single_task_prompt(
             task,
             &self.spec_name,
             rank,
             total,
         ))
+    }
+
+    /// How many tasks, starting at 1-based `rank` of the execution order, are
+    /// dispatched together.
+    ///
+    /// With `--parallel`, a `[P]` task ([`PlanTask::is_parallel`]) starts a
+    /// group that takes the following `[P]` tasks of the same phase
+    /// (milestone) that depend on no task already in the group. Otherwise,
+    /// and for any task outside such a run, the group is the task alone.
+    /// Returns 0 when `rank` is out of range.
+    #[must_use]
+    pub fn group_len(&self, rank: usize) -> usize {
+        let Some(start) = rank.checked_sub(1) else {
+            return 0;
+        };
+        let Some(&first) = self.execution_order.get(start) else {
+            return 0;
+        };
+        let first = &self.tasks[first];
+        if !self.options.parallel || !first.is_parallel() {
+            return 1;
+        }
+        let mut ids: Vec<&str> = vec![first.id.as_str()];
+        for &i in &self.execution_order[start + 1..] {
+            let task = &self.tasks[i];
+            let joins = task.is_parallel()
+                && task.milestone == first.milestone
+                && !task.dependencies.iter().any(|d| ids.contains(&d.as_str()));
+            if !joins {
+                break;
+            }
+            ids.push(task.id.as_str());
+        }
+        ids.len()
+    }
+
+    /// Build the prompt for a group of `[P]` tasks: the agent starts one
+    /// background sub-agent per task and waits for all of them, and each
+    /// sub-agent receives the same text a sequential run would send.
+    fn build_group_prompt(&self, group: &[&PlanTask], rank: usize, total: usize) -> String {
+        let last = rank + group.len() - 1;
+        let ids: Vec<&str> = group.iter().map(|t| t.id.as_str()).collect();
+        let mut prompt = format!(
+            "Implement tasks {} of spec **{}** in parallel (tasks {rank}-{last} of {total} \
+             in the implementation plan). The plan marks them `[P]`: they edit no file in \
+             common and none depends on another.\n\n\
+             Do not implement them yourself. For each task below, call `new_agent` with \
+             `background=true` and the task's section as its task, then call \
+             `wait_agents` until every sub-agent has finished. Then check each task with \
+             `spec_task_update`: mark `completed` any task its sub-agent finished but did \
+             not mark, and `blocked` any task its sub-agent could not finish.\n",
+            ids.join(", "),
+            self.spec_name,
+        );
+        for (offset, task) in group.iter().enumerate() {
+            prompt.push_str(&format!("\n---\n\n### Sub-agent task: {}\n\n", task.id));
+            prompt.push_str(&Self::build_single_task_prompt(
+                task,
+                &self.spec_name,
+                rank + offset,
+                total,
+            ));
+        }
+        prompt
     }
 
     /// Build the prompt for a single task (FR-021), with a header noting the

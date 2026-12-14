@@ -127,9 +127,17 @@ impl App {
                 task_id,
                 dry_run,
                 ignore_checklists,
+                parallel,
             } => {
                 if self
-                    .spec_impl(&spec_manager, spec_id, task_id, dry_run, ignore_checklists)
+                    .spec_impl(
+                        &spec_manager,
+                        spec_id,
+                        task_id,
+                        dry_run,
+                        ignore_checklists,
+                        parallel,
+                    )
                     .await
                     .is_break()
                 {
@@ -409,7 +417,14 @@ impl App {
         // by the `/spec impl` arm itself.
         // INTENTIONAL: the arm reports every outcome, so the value is dropped.
         let _ = self
-            .spec_impl(&manager, spec_id.trim().to_string(), None, false, false)
+            .spec_impl(
+                &manager,
+                spec_id.trim().to_string(),
+                None,
+                false,
+                false,
+                false,
+            )
             .await;
     }
 
@@ -1370,6 +1385,7 @@ impl App {
         task_id: Option<String>,
         dry_run: bool,
         ignore_checklists: bool,
+        parallel: bool,
     ) -> std::ops::ControlFlow<()> {
         use codemason_specs::SddFlags;
 
@@ -1455,6 +1471,9 @@ impl App {
         }
         if dry_run {
             opts = opts.with_dry_run();
+        }
+        if parallel {
+            opts = opts.with_parallel();
         }
         // FR-019: gate the in_progress transition checks with
         // the configured SDD flags, as `/spec status` does.
@@ -1611,7 +1630,8 @@ impl App {
 
                             // Dispatch the first task's prompt.
                             if let Some(prompt) = runner.task_prompt(1) {
-                                self.dispatch_spec_impl_task(prompt, &spec_id, 1, total);
+                                let last = runner.group_len(1).max(1);
+                                self.dispatch_spec_impl_task(prompt, &spec_id, 1, last, total);
                             }
                         }
                     }
