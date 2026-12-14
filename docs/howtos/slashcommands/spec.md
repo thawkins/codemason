@@ -29,12 +29,12 @@ reports results in the message window as a table or status block.
 /spec activate <name>        # mark a spec as the active spec
 /spec deactivate             # clear the active spec
 /spec coverage <name>        # requirement-to-task coverage report
-/spec impl|implement <name> [--task <ID>] [--dry-run]
+/spec impl|implement <name> [--task <ID>] [--dry-run] [--parallel]
 /spec jtbd <name> [--force] [--agent <name>]
 /spec update <name>          # regenerate PLAN.md / TESTPLAN.md from SPEC.md
 /spec specify <name>         # edit or regenerate the SPEC.md body
 /spec plan <name>            # regenerate PLAN.md
-/spec tasks <name>           # regenerate TESTPLAN.md
+/spec tasks <name>           # regenerate TASKS.md (and a fallback quickstart.md)
 /spec feedback <name>        # manage review feedback (REVIEW.md / FEEDBACK.md)
 /spec constitution [<request>]   # create, show or amend specs/CONSTITUTION.md
 /spec clarify <name> [<focus>]   # answer the spec's open questions, update SPEC.md
@@ -62,13 +62,13 @@ reports results in the message window as a table or status block.
 | `/spec activate <name>` | Sets the active spec used by /spec update, /spec tasks, and spec task tools. |
 | `/spec deactivate` | Clears the active spec. |
 | `/spec coverage <name>` | Renders the `[ok]`/`[wait]`/`[sync]`/`[stop]` coverage report linking requirements to completed tasks. |
-| `/spec impl <name>` | Marks the spec as implementing; creates-or-updates session tracker tasks seeded from PLAN.md. `--task <ID>` targets one task, `--dry-run` previews without writing. |
+| `/spec impl <name>` | Marks the spec as implementing; creates-or-updates session tracker tasks seeded from PLAN.md. `--task <ID>` targets one task, `--dry-run` previews without writing, `--parallel` hands each group of `[P]` tasks in one phase to background sub-agents. |
 | `/spec implement <name>` | Alias of `/spec impl`, same flags. |
 | `/spec jtbd <name>` | Performs a Jobs-To-Be-Done analysis on the spec. `--force` overwrites prior analysis; `--agent <name>` runs the analysis through a specific agent. |
 | `/spec update <name>` | Regenerates PLAN.md and TESTPLAN.md from an edited SPEC.md. |
 | `/spec specify <name>` | Regenerates or edits the SPEC.md content itself. |
-| `/spec plan <name>` | Regenerates PLAN.md only. |
-| `/spec tasks <name>` | Regenerates TESTPLAN.md only. |
+| `/spec plan <name>` | Regenerates PLAN.md (tasks grouped into Setup, Foundational, one phase per user story, Polish, with `[P]` markers), plus `research.md` and a runnable `quickstart.md`. Follows `specs/.templates/plan.md` when present. |
+| `/spec tasks <name>` | Regenerates TASKS.md (with a per-phase checklist when PLAN.md has milestones). Writes `quickstart.md` only when it is missing or its own earlier output. |
 | `/spec feedback <name>` | Manages the spec's feedback loop (REVIEW.md / FEEDBACK.md). |
 | `/spec constitution` | Creates `specs/CONSTITUTION.md` from the five default articles if it is missing, then shows it. |
 | `/spec constitution <request>` | The agent amends the constitution and adds a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to the articles through Phase -1 gates, and `/spec validate` / `/spec analyze` report an unjustified gate failure as an error. |

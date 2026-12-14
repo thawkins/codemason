@@ -158,7 +158,7 @@ convergence tasks are `Converge:` rows appended to that table, not a separate
 cover the prompt's rules, the next task ID, the log parsing and that the
 appended rows parse as runnable tasks, not a live model run.
 
-### Phase 6 - Second tier (G6 to G8). About 3 to 4 days, can be split.
+### Phase 6 - Second tier (G6 to G8). Done 2026-12-14.
 
 1. G6: add a `## User Stories` section (priority P1..Pn, independent test) to
    the SPEC template; `/spec tasks` groups tasks into Setup, Foundational, one
@@ -169,6 +169,14 @@ appended rows parse as runnable tasks, not a live model run.
    version as fallback.
 3. G8: load templates from `specs/.templates/<name>.md` when present, falling
    back to the built-in constants.
+
+As built: the built-in SPEC/PLAN templates are not used to write files (the
+agent writes them from prompts), so a project template is added to the
+generation prompt as the structure to follow, and the constitution template
+replaces the default articles. Story phases reuse the existing
+`## Milestones` section (bullets by task ID). `--parallel` keeps one driver
+turn per group: the agent starts the sub-agents and waits, and the driver
+checks every task of the group when the turn ends.
 
 ## 4. Order and effort
 

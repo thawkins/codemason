@@ -4,6 +4,19 @@
 
 ### Added
 
+- Specs get prioritised user stories (`## User Stories`, `US1 (P1)` with an
+  independent test). `/spec plan` groups tasks into Setup, Foundational, one
+  phase per story and Polish, marks tasks that can run side by side with
+  `[P]`, and `TASKS.md` lists the tasks by phase.
+- `/spec impl --parallel`: each group of `[P]` tasks in one phase runs as
+  background sub-agents in one turn; the run moves on when the whole group is
+  done and stops if any task in it is blocked.
+- `/spec plan` also writes `research.md` (decision, alternatives, rationale)
+  and a runnable `quickstart.md`; `/spec tasks` keeps that file and writes
+  its mechanical quickstart only when none exists.
+- Project templates: `specs/.templates/{spec,plan,testplan,constitution}.md`
+  set the layout the agent follows for generated files; a constitution
+  template replaces the default articles.
 - `/spec converge <spec-id>`: the agent checks every requirement against the
   code changed since implementation started. When all are met PLAN.md is left
   unchanged; otherwise `Converge:` tasks are appended to its task table for the
@@ -79,6 +92,10 @@
 - GitHub Enterprise's `has_hooks` merge state counts as mergeable.
 
 ### Fixed
+
+- PLAN.md status cells written as `Completed` or `Blocked` were read as
+  pending, so `/spec impl` could re-run finished or blocked tasks; the cell is
+  now read without regard to case.
 
 - Specs written in older requirement styles (`**FR-001** - ...`,
   `FR-001: ...`, `### FR-001 (Ubiquitous)` with a plain or quoted paragraph,

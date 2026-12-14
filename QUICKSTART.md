@@ -1977,8 +1977,16 @@ technology context as guidance. Production feedback notes from `FEEDBACK.md`
 are automatically surfaced in the plan prompt when the `sdd.feedback_loop`
 config flag is enabled.
 
+The plan groups tasks into phases (Setup, Foundational, one per user story in
+`SPEC.md`, Polish), marks tasks that can run side by side with `[P]`, and
+comes with `research.md` (decisions and the alternatives rejected) and a
+runnable `quickstart.md`. `/spec impl <spec-id> --parallel` hands each group
+of `[P]` tasks to sub-agents. To impose your own section layout, put
+`spec.md`, `plan.md`, `testplan.md` or `constitution.md` in `specs/.templates/`.
+
 `/spec tasks <spec-id>` generates `specs/<spec-id>/TASKS.md` (an ordered task
-list derived from `PLAN.md`) and `specs/<spec-id>/quickstart.md` (key
+list derived from `PLAN.md`, with a per-phase checklist) and, unless
+`/spec plan` already wrote one, `specs/<spec-id>/quickstart.md` (key
 validation scenarios derived from `SPEC.md` acceptance criteria). Both are
 deterministic extractions — no LLM call required.
 

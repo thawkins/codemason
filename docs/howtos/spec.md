@@ -285,6 +285,23 @@ to the SPEC.md body.
 /spec create data-export Add CSV and JSON export for all list views --from-research export-format-study
 ```
 
+`SPEC.md` starts with a `## User Stories` section: one story per heading,
+numbered in priority order, each a usable increment on its own. `/spec plan`
+turns each story into a phase of tasks (see 5.4).
+
+```markdown
+## User Stories
+
+### US1 (P1) - Edit offline
+
+As a field engineer, I want my notes saved while offline, so that a dead
+spot does not lose my work.
+
+**Requirements:** FR-001, FR-003
+**Independent test:** Turn off the network, edit a note, reconnect; the edit
+reaches the server.
+```
+
 ### 5.3 `/spec specify <specname> <feature> [--from-research <name>]`
 
 Create a `SPEC.md` only — no `PLAN.md` or `TESTPLAN.md`. This separates the
@@ -303,6 +320,8 @@ creates a `spec/<specname>` git branch.
 /spec specify auth-v2 Implement OAuth2 with PKCE --from-research oauth-study
 ```
 
+The spec includes the same `## User Stories` section as `/spec create` (5.2).
+
 ### 5.4 `/spec plan <spec-id> <tech-context>`
 
 Generate or regenerate `PLAN.md` from an existing `SPEC.md` using the
@@ -317,6 +336,24 @@ When `sdd.data_model` is enabled, the prompt also instructs the agent to
 generate an optional `data-model.md` artifact. When `sdd.contracts` is
 enabled, it instructs the agent to generate an optional `contracts/`
 directory. When `FEEDBACK.md` exists, its notes are surfaced in the prompt.
+
+The plan also gets:
+
+- a `## Milestones` section that groups every task into phases: `### Setup`,
+  `### Foundational`, one `### US1 (P1) - <title>` per user story, then
+  `### Polish`, each listing its tasks by ID (`- T-004`);
+- a `[P]` prefix on a task title when the task can run in parallel with the
+  other `[P]` tasks of its phase (no shared file, no dependency between them),
+  which `/spec impl --parallel` uses (5.15).
+
+Next to `PLAN.md` the agent writes two more files:
+
+- `research.md`: one section per key technical decision, each with
+  **Decision**, **Alternatives considered** (and why each was rejected) and
+  **Rationale**.
+- `quickstart.md`: the shortest runnable path to see the feature work: setup
+  commands, then numbered steps with the exact command or UI action and the
+  expected result. `/spec tasks` keeps this file (5.16).
 
 ```text
 /spec plan websocket Use tokio-tungstenite for WebSocket server, Redis for pub/sub
@@ -508,7 +545,7 @@ always agree on format) contains:
 /spec coverage websocket
 ```
 
-### 5.15 `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists]`
+### 5.15 `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists] [--parallel]`
 
 Implement a spec by executing its `PLAN.md` tasks in dependency order. The
 runner reads the plan, resolves dependency order, and constructs per-task
@@ -521,6 +558,11 @@ Flags:
 - `--dry-run` — display the execution plan without actually running tasks
 - `--ignore-checklists` — start even though `checklists/` has unticked items
   (see 5.24)
+- `--parallel` — run each group of `[P]` tasks in one phase at the same time:
+  the agent starts one background sub-agent per task (`new_agent`), waits for
+  all of them (`wait_agents`), and the run moves on once the whole group is
+  done. A blocked task in the group stops the run. Tasks without `[P]` still
+  run one at a time.
 
 Alias: `/spec implement`
 
@@ -529,6 +571,7 @@ Alias: `/spec implement`
 /spec impl websocket --dry-run             # preview the execution plan
 /spec impl websocket --task T-003          # implement only T-003 and its deps
 /spec impl websocket --ignore-checklists   # start despite unticked checklist items
+/spec impl websocket --parallel            # hand [P] task groups to sub-agents
 /spec implement auth-v2                    # alias
 ```
 
@@ -565,6 +608,35 @@ No tasks were executed. Remove `--dry-run` to begin implementation.
 Generate `TASKS.md` containing an ordered task list derived from the existing
 `PLAN.md`, plus `quickstart.md` with key validation scenarios derived from
 `SPEC.md` requirements.
+
+`quickstart.md` is only a fallback: when the file exists and was written by
+`/spec plan` (5.4), `/spec tasks` keeps it and says so in the status line. It
+rewrites only a missing file or its own earlier output.
+
+When `PLAN.md` has a `## Milestones` section, `TASKS.md` also lists the tasks
+by phase, ticked when completed. Output for a plan with a Setup task, two `[P]`
+tasks for one story, a Polish task and one task in no phase:
+
+```markdown
+## Phases
+
+### Setup
+
+- [x] T-001 Create the crate
+
+### US1 (P1) - Sign in
+
+- [ ] T-002 [P] Login form (FR-001)
+- [ ] T-003 [P] Session store (FR-002)
+
+### Polish
+
+- [ ] T-004 Docs pass
+
+### Other tasks
+
+- [ ] T-005 Stray task (FR-003)
+```
 
 ```text
 /spec tasks websocket
@@ -1129,6 +1201,32 @@ From: /spec status
 [warn] `notes-sync` has never been checked for convergence; run `/spec converge notes-sync` to check the code against the spec.
 ```
 
+### Project templates (`specs/.templates/`)
+
+A project can set its own layout for generated files. Put a Markdown file in
+`specs/.templates/`:
+
+| File | Used by |
+|------|---------|
+| `spec.md` | `/spec create`, `/spec specify` (SPEC.md) |
+| `plan.md` | `/spec create`, `/spec plan`, `/spec update` (PLAN.md) |
+| `testplan.md` | `/spec create`, `/spec update` (TESTPLAN.md) |
+| `constitution.md` | `/spec constitution`, when it creates `CONSTITUTION.md` |
+
+The agent writes spec files, so a template is added to the generation prompt
+as the structure to follow: its headings and section order, with its
+guidance text replaced by real content. Where the template conflicts with the
+fixed rules (frontmatter, `FR-NNN` IDs, the task table's columns), the rules
+win, because `/spec validate` and `/spec impl` read them. A constitution
+template is copied as-is. A missing or blank template uses the built-in
+layout, and `.templates` is never listed as a spec.
+
+```text
+mkdir -p specs/.templates
+printf '## Risks And Mitigations\n\n<one row per risk>\n' > specs/.templates/spec.md
+/spec specify notes Sync notes between devices
+```
+
 ### Spec file write semantics
 
 All spec files are written atomically: content is written to a uniquely named
@@ -1223,11 +1321,11 @@ The `PLAN.md` task table uses these columns:
 | Column | Description |
 |--------|-------------|
 | ID | Task identifier (T-001, T-002, ...) |
-| Title | Human-readable task title |
+| Title | Human-readable task title; a leading `[P]` marks it safe to run in parallel within its phase |
 | Requirement | Linked requirement IDs (FR-007, NFR-003, ...) |
 | Effort | Size estimate: S, M, or L |
 | Priority | Critical, High, Medium, or Low |
-| Status | Task status: Pending, in_progress, completed, or blocked (initially Pending) |
+| Status | Task status: Pending, in_progress, completed, or blocked (initially Pending; read without regard to case) |
 | Dependencies | Task IDs that must complete first (an inclusive range such as `T-001–T-014` expands to every spanned ID) |
 
 ### Dependency ordering

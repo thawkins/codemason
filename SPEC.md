@@ -3964,6 +3964,7 @@ event plumbing):
 ```text
 specs/
 ├── CONSTITUTION.md      # Optional: project constitution shared by every spec (10.11)
+├── .templates/          # Optional: project layouts for spec/plan/testplan/constitution (10.8d)
 └── testspec/
     ├── SPEC.md          # EARS requirements and status (required)
     ├── PLAN.md          # Implementation tasks and Phase -1 gates
@@ -3971,7 +3972,8 @@ specs/
     ├── TESTPLAN.md      # Manual test-plan with TC-NNN test cases
     ├── data-model.md    # Optional: data-model artifact (gated by sdd.data_model)
     ├── contracts/       # Optional: API contracts directory (gated by sdd.contracts)
-    ├── quickstart.md    # Key validation scenarios derived from SPEC.md
+    ├── research.md      # Decisions, alternatives and rationale (written by /spec plan)
+    ├── quickstart.md    # Runnable validation steps (/spec plan); mechanical fallback from /spec tasks
     ├── checklists/      # Optional: requirement-quality checklists /spec impl waits for (10.8b)
     ├── CONVERGENCE.md   # Optional: /spec converge verdict log, last row wins (10.8c)
     ├── FEEDBACK.md      # Optional: production feedback notes
@@ -4010,8 +4012,8 @@ graph LR
 |---------|---------|
 | `/spec create <name> <title> [--from-research <name>] [--folder <path>]` | Create a new spec (SPEC.md + PLAN.md + TESTPLAN.md). `--folder` targets another project's `specs/` root (used by `/spec reverse --folder` chaining) |
 | `/spec specify <name> <feature> [--from-research <name>]` | Generate SPEC.md only (EARS spec with `[NEEDS CLARIFICATION]` markers); optionally creates a git branch when `sdd.branch_per_spec` is enabled |
-| `/spec plan <name> <tech-context>` | Generate or regenerate PLAN.md from existing SPEC.md using technology context as guidance |
-| `/spec tasks <name>` | Generate TASKS.md (ordered task list from PLAN.md) and quickstart.md (validation scenarios from SPEC.md) |
+| `/spec plan <name> <tech-context>` | Generate or regenerate PLAN.md from existing SPEC.md using technology context as guidance, with phased milestones and `[P]` markers (10.8d), plus `research.md` and `quickstart.md` |
+| `/spec tasks <name>` | Generate TASKS.md (ordered task list from PLAN.md, plus a per-phase checklist when PLAN.md has milestones) and, unless `/spec plan` wrote one, quickstart.md (validation scenarios from SPEC.md) |
 | `/spec update <specname>` | Re-read `SPEC.md` and regenerate `PLAN.md` + `TESTPLAN.md` (preserves unchanged task IDs) |
 | `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
@@ -4147,6 +4149,38 @@ implementation (`codemason_specs::converge`).
   there is none (warn only, by decision).
 - A `/spec impl` run that completes every task ends its settled record with
   the `/spec converge` next step.
+
+### 10.8d User Stories, Phases, Parallel Tasks and Project Templates
+
+- **User stories.** The create and specify prompts ask for `## User Stories`:
+  `### US<n> (P<n>) - <title>` in priority order, an as-a/I-want/so-that line,
+  `**Requirements:**` and `**Independent test:**`.
+- **Phases.** The plan prompt asks for `## Milestones` with `### Setup`,
+  `### Foundational`, one heading per user story and `### Polish`, each
+  listing its tasks by ID. Milestone bullets match a task by a leading ID
+  (digit boundary: `T-001` does not match `T-0010`) or by title text.
+  `TASKS.md` adds a `## Phases` checklist when any task has a milestone.
+- **`[P]` tasks.** A title starting `[P]` (`PlanTask::is_parallel`) may run in
+  parallel within its phase. With `/spec impl --parallel`,
+  `SpecImplRunner::group_len` groups a `[P]` task with the following `[P]`
+  tasks of the same milestone that depend on nothing already in the group;
+  the group's prompt has the agent start one background `new_agent` per task
+  and `wait_agents`. The driver derives the group from its runner snapshot:
+  when the turn ends it stops on any blocked group task, auto-completes the
+  rest and advances past the group. Without the flag every group is one task.
+- **Plan artifacts.** The plan prompt also asks for `research.md` (Decision,
+  Alternatives considered, Rationale per decision) and a runnable
+  `quickstart.md`. `/spec tasks` keeps a quickstart without its own footer
+  (`SpecCommand::is_generated_quickstart`).
+- **Project templates.** `templates::project_template(specs_root, name)` reads
+  `specs/.templates/<name>.md` for `spec`, `plan`, `testplan` and
+  `constitution`; other names, missing and blank files give `None`. The spec,
+  plan and test-plan templates are appended to the create, specify, plan and
+  update prompts (`build_template_instruction`; the prompt's own rules win on
+  conflict). The constitution template replaces the default articles when
+  `/spec constitution` creates the file.
+- **Status cells** in the task table are read without regard to case
+  (`Completed`, `Blocked`).
 
 ### 10.9 Clarification Markers
 
