@@ -9,6 +9,7 @@
 #![deny(unsafe_code)]
 
 pub mod analyze;
+pub mod checklist;
 pub mod commands;
 pub mod constitution;
 /// Typed errors for the spec management system.

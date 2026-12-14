@@ -63,6 +63,8 @@ compliance, and orchestrate implementation.
   a short question-and-answer session and writes the answers back.
 - **Cross-artifact analysis** — `/spec analyze` checks, without writing
   anything, that `SPEC.md`, `PLAN.md` and `TASKS.md` agree.
+- **Requirement checklists** — `/spec checklist` writes questions about the
+  quality of the requirements; `/spec impl` waits until you tick them all.
 
 ### What it does not do
 
@@ -504,7 +506,7 @@ always agree on format) contains:
 /spec coverage websocket
 ```
 
-### 5.15 `/spec impl <spec-id> [--task <ID>] [--dry-run]`
+### 5.15 `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists]`
 
 Implement a spec by executing its `PLAN.md` tasks in dependency order. The
 runner reads the plan, resolves dependency order, and constructs per-task
@@ -515,6 +517,8 @@ Flags:
 - `--task <ID>` — execute only the specified task and its transitive
   dependencies
 - `--dry-run` — display the execution plan without actually running tasks
+- `--ignore-checklists` — start even though `checklists/` has unticked items
+  (see 5.24)
 
 Alias: `/spec implement`
 
@@ -522,6 +526,7 @@ Alias: `/spec implement`
 /spec impl websocket                       # implement all tasks in order
 /spec impl websocket --dry-run             # preview the execution plan
 /spec impl websocket --task T-003          # implement only T-003 and its deps
+/spec impl websocket --ignore-checklists   # start despite unticked checklist items
 /spec implement auth-v2                    # alias
 ```
 
@@ -982,6 +987,81 @@ From: /spec analyze
 No issues found: SPEC.md, PLAN.md and TASKS.md agree.
 ```
 
+### 5.24 `/spec checklist <spec-id> [<focus>]`
+
+Write a requirement-quality checklist: "unit tests for the requirements".
+Each item asks whether `SPEC.md` is complete, unambiguous, consistent and
+measurable ("Is the session timeout quantified?"), never whether the code
+works. You tick the items; `/spec impl` will not start until every item in
+`specs/<id>/checklists/` is ticked.
+
+- The file is `specs/<id>/checklists/<focus>.md`: the focus is lower-cased
+  and every run of other characters becomes one `-` (`Security & Auth` gives
+  `security-auth.md`). With no focus it is `requirements.md`.
+- The agent reads `SPEC.md` and `PLAN.md` and writes 8 to 20 items, grouped
+  by quality dimension, each one `- [ ] CHK001 <question> [<dimension>, Spec FR-NNN]`
+  or `[Gap]` when the spec says nothing.
+- Run it again on the same focus to extend the file: existing items, ticked or
+  not, are kept with their IDs and wording.
+- The agent may not tick an item, and may not change `SPEC.md`, `PLAN.md` or
+  any other file. Implementation prompts also forbid editing `checklists/`.
+
+```text
+/spec checklist notes-sync
+/spec checklist notes-sync security
+/spec checklist notes-sync "Security & Auth"
+```
+
+Output of `/spec checklist notes-sync security`:
+
+```text
+From: /spec checklist
+
+Writing `specs/notes-sync/checklists/security.md`. Tick each item yourself once SPEC.md satisfies it; `/spec impl` waits until every item is ticked.
+```
+
+A checklist the agent writes looks like this (the wording comes from the
+model):
+
+```markdown
+# Security checklist: Notes Sync
+
+## Completeness
+
+- [ ] CHK001 Is authentication required for every upload in FR-001? [Completeness, Spec FR-001]
+- [ ] CHK002 Is it specified who may see the other device's version in FR-002? [Completeness, Spec FR-002]
+
+## Measurability
+
+- [ ] CHK003 Is the retention period for synced notes stated as a number? [Measurability, Gap]
+```
+
+How `/spec impl` uses checklists:
+
+| Situation | What happens |
+|-----------|--------------|
+| Every item ticked, or no `checklists/` directory | The run starts |
+| An item unticked | Refuses, lists each item with its file and line, and starts nothing |
+| An item unticked, `--ignore-checklists` | Prints a `[warn]` line and starts |
+| An item unticked, `--dry-run` | Prints a `[warn]` line and shows the plan |
+| `sdd.quality_checklists` on and no `checklists/` directory | The first real run writes `checklists/requirements.md` (five standard items) and waits for it |
+
+`/spec impl notes-sync` with two unticked items:
+
+```text
+From: /spec impl
+
+`notes-sync` has 2 unticked checklist item(s); implementation has not started.
+
+- checklists/security.md:5 CHK001 Is authentication required for every upload in FR-001? [Completeness, Spec FR-001]
+- checklists/security.md:10 CHK003 Is the retention period for synced notes stated as a number? [Measurability, Gap]
+
+Tick each item in `specs/notes-sync/checklists/` once SPEC.md satisfies it, or run `/spec impl notes-sync --ignore-checklists` to start anyway.
+```
+
+To tick an item, change `- [ ]` to `- [x]` in the file. Fix `SPEC.md` first
+when the item points at a real gap (`/spec clarify` helps).
+
 ### Spec file write semantics
 
 All spec files are written atomically: content is written to a uniquely named
@@ -1218,9 +1298,13 @@ planning, allowing for review and clarification between stages.
        ↓
    SPEC.md, PLAN.md and TASKS.md agree
        ↓
-7. /spec status <name> approved
+7. /spec checklist <name> [<focus>]  (optional)
        ↓
-8. /spec impl <name>
+   You tick every item once SPEC.md satisfies it
+       ↓
+8. /spec status <name> approved
+       ↓
+9. /spec impl <name>
        ↓
    Tasks executed in dependency order
 ```
@@ -1279,7 +1363,7 @@ SDD capabilities are gated by configuration flags in `codemason.json` under the
 | Flag | Effect |
 |------|--------|
 | `clarification_markers` | Enable `[NEEDS CLARIFICATION]` marker detection in validation |
-| `quality_checklists` | Embed quality checklists in spec and plan templates |
+| `quality_checklists` | The first real `/spec impl` of a spec with no `checklists/` directory writes `checklists/requirements.md` and waits for its five items to be ticked (5.24). `/spec checklist` and the impl gate work with the flag off |
 | `constitution` | Bind `/spec plan` to `specs/CONSTITUTION.md` and check plans against it in `/spec validate` and `/spec analyze` (5.21). `/spec constitution` works with the flag off |
 | `phase_minus_one_gates` | Enable Phase -1 pre-implementation gate validation |
 | `branch_per_spec` | Create a git branch (`spec/<specname>`) per spec on `/spec specify` |
@@ -1532,6 +1616,10 @@ The `sdd.feedback_loop` flag enables this feature:
 /spec coverage websocket
 /spec analyze websocket
 
+# Step 6b: Write a security checklist, then tick its items in
+# specs/websocket/checklists/security.md once SPEC.md satisfies them
+/spec checklist websocket security
+
 # Step 7: Move through the lifecycle
 /spec status websocket in_review
 /spec status websocket approved
@@ -1755,6 +1843,8 @@ coding agent can read and track specs without slash commands:
 | `/spec analyze`: `cites FR-NNN, which SPEC.md does not define` | The task cites a missing requirement, or the requirement is written in a form the parser does not read (section 4 lists the forms it reads) | Add the requirement, or fix the task's Requirement cell |
 | `PLAN.md has no '## Phase -1 Gates' section` | The plan predates the constitution | Run `/spec plan <id>` to replan against it; until then this is one warning, not an error per gate |
 | `/spec analyze`: `is in PLAN.md but not in TASKS.md` | `TASKS.md` was generated before the plan changed | Run `/spec tasks <id>` |
+| `/spec impl` says `has N unticked checklist item(s); implementation has not started` | An item in `specs/<id>/checklists/` is still `- [ ]` | Tick it (`- [x]`) once SPEC.md satisfies it, or run with `--ignore-checklists` |
+| `checklists/requirements.md` appeared after `/spec impl` | `sdd.quality_checklists` is on and the spec had no checklists | Review and tick its five items, then run `/spec impl` again |
 | `/spec impl` prints `[warn] ... critical analysis finding(s)` | `/spec analyze` finds critical problems | Run `/spec analyze <id>`; the warning does not stop the run |
 
 ---

@@ -300,6 +300,7 @@ impl SpecImplRunner {
             spec = spec_name,
             id = task.id,
         ));
+        prompt.push_str(&checklist_rule(spec_name));
         prompt
     }
 
@@ -404,6 +405,7 @@ impl SpecImplRunner {
             prompt.push('\n');
         }
 
+        prompt.push_str(&checklist_rule(&self.spec_name));
         prompt.push_str(&format!(
             "\n### Completion\n\n\
              When ALL tasks are complete, use `spec_task_update` to mark the spec \
@@ -833,3 +835,12 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/inline/impl_runner_milestone_tests.rs"]
 mod milestone_tests;
+
+/// The rule every implementation prompt carries: checklists are the user's
+/// sign-off on the requirements, so the implementing agent must not tick them.
+fn checklist_rule(spec_name: &str) -> String {
+    format!(
+        "\nDo NOT edit anything under `specs/{spec_name}/checklists/`: only the user \
+         ticks checklist items.\n"
+    )
+}

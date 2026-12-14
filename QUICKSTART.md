@@ -1949,6 +1949,7 @@ as one `gather+analysis` stage.
 /spec plan async-await "Rust 2024 edition, tokio runtime"
 /spec tasks async-await
 /spec analyze async-await
+/spec checklist async-await security
 /spec feedback async-await "Users report panics on drop"
 /spec constitution
 /spec constitution "Allow up to four projects for plugin hosts"
@@ -1986,6 +1987,13 @@ requirements, `TASKS.md` drift, open clarifications and constitution
 violations, ranked critical to low. It never changes a file. Run it before
 `/spec impl`, which warns when critical findings remain. `--deep` adds an
 agent review for contradictions and inconsistent terms.
+
+`/spec checklist <spec-id> [<focus>]` has the agent write a
+requirement-quality checklist to `specs/<spec-id>/checklists/<focus>.md`
+(default `requirements.md`). You tick its items once `SPEC.md` satisfies
+them; `/spec impl` refuses to start while any item is unticked unless given
+`--ignore-checklists`. With `sdd.quality_checklists` on, the first
+`/spec impl` seeds `checklists/requirements.md`.
 
 `/spec feedback <spec-id> <note>` appends a production feedback note to
 `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during
@@ -2330,6 +2338,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/spec feedback <name> <note>` | Append a production feedback note to FEEDBACK.md |
 | `/spec analyze <name> [--deep]` | Check SPEC.md, PLAN.md and TASKS.md agree (read-only) |
 | `/spec clarify <name> [<focus>]` | Ask up to five questions and write the answers into SPEC.md |
+| `/spec checklist <name> [<focus>]` | Write a requirement-quality checklist; `/spec impl` waits until you tick it |
 | `/spec constitution [<request>]` | Create, show or amend specs/CONSTITUTION.md |
 | `/spec jtbd <name> [--force] [--agent <name>]` | Perform JTBD analysis on an existing spec |
 | `/spec list \|search \|show \|validate \|status \|task` | Spec lifecycle commands |

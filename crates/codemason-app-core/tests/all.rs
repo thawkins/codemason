@@ -601,6 +601,8 @@ mod test_slash_session;
 mod test_slash_spec;
 #[path = "test_slash_spec_analyze.rs"]
 mod test_slash_spec_analyze;
+#[path = "test_slash_spec_checklist.rs"]
+mod test_slash_spec_checklist;
 #[path = "test_slash_spec_deep.rs"]
 mod test_slash_spec_deep;
 #[path = "test_slash_spec_deep2.rs"]

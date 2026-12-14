@@ -3972,6 +3972,7 @@ specs/
     ├── data-model.md    # Optional: data-model artifact (gated by sdd.data_model)
     ├── contracts/       # Optional: API contracts directory (gated by sdd.contracts)
     ├── quickstart.md    # Key validation scenarios derived from SPEC.md
+    ├── checklists/      # Optional: requirement-quality checklists /spec impl waits for (10.8b)
     ├── FEEDBACK.md      # Optional: production feedback notes
     ├── JTBD.md          # Optional: Jobs-To-Be-Done analysis
     └── REPORT.md        # Optional audit/completion report
@@ -4014,6 +4015,7 @@ graph LR
 | `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
 | `/spec analyze <spec-id> [--deep]` | Read-only check that `SPEC.md`, `PLAN.md` and `TASKS.md` agree, ranked critical to low (10.8a) |
+| `/spec checklist <spec-id> [<focus>]` | Have the agent write a requirement-quality checklist to `checklists/<focus>.md`; `/spec impl` waits for every item to be ticked (10.8b) |
 | `/spec clarify <spec-id> [<focus>]` | Ask up to five questions about the spec's open questions and write the answers into `SPEC.md` (10.9) |
 | `/spec constitution [<amendment request>]` | Create `specs/CONSTITUTION.md` from the default articles if missing and show it; with a request, the agent amends it and logs the change (10.11) |
 | `/spec impl <id>` / `/spec implement <id>` | Transition spec to `in_progress` and generate plan |
@@ -4049,6 +4051,7 @@ opt-in Spec-Driven Development capabilities:
 | `contracts` | `false` | Generate `contracts/` directory during `/spec plan` |
 | `feedback_loop` | `false` | Surface `FEEDBACK.md` notes during `/spec plan` regeneration |
 | `constitution` | `false` | Bind `/spec plan` to `specs/CONSTITUTION.md` and check it in `/spec validate` (10.11) |
+| `quality_checklists` | `false` | The first real `/spec impl` of a spec with no `checklists/` directory seeds `checklists/requirements.md` and waits for it (10.8b) |
 
 ### 10.8 Consistency Validation
 
@@ -4098,6 +4101,27 @@ wrapped lines joined. Mentions (prose, ranges, traceability rows, code fences)
 are not definitions, and the first definition of an ID wins. Against the
 repository's 63 specs this turns 36 specs that parsed no requirements into 1
 (whose IDs are `FR-M1-001`, outside the `FR-NNN` scheme).
+
+### 10.8b Requirement-Quality Checklists
+
+A checklist (`specs/<id>/checklists/*.md`, `codemason_specs::checklist`) tests
+the written requirements, not the code: each `- [ ]` item asks whether
+`SPEC.md` is complete, unambiguous, consistent, measurable and covers its edge
+cases. Items inside code fences are ignored; `[x]`/`[X]` is ticked.
+
+- `/spec checklist <spec-id> [<focus>]` has the agent write
+  `checklists/<slug>.md` (the focus lower-cased, other characters collapsed to
+  `-`; `requirements.md` with no focus), keeping any existing items. The agent
+  may not tick items or touch any other file.
+- `/spec impl` reads every `checklists/*.md` in name order. With an unticked
+  item it lists each one (file, line, text) and starts nothing;
+  `--ignore-checklists` starts with a warning, and `--dry-run` only warns.
+- Only the user ticks items: implementation prompts forbid edits under
+  `checklists/`.
+- With `sdd.quality_checklists` on, the first real `/spec impl` of a spec that
+  has no `checklists/` directory writes the default `requirements.md` (five
+  items) and so waits for it. This replaces the unused template-embedded
+  `## Quality Checklist` sections as the flag's effect.
 
 ### 10.9 Clarification Markers
 

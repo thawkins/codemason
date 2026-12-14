@@ -204,6 +204,7 @@ fn parse_impl_basic() {
             spec_id: "myspec".to_string(),
             task_id: None,
             dry_run: false,
+            ignore_checklists: false,
         }
     );
 }
@@ -216,6 +217,7 @@ fn parse_impl_with_task() {
             spec_id: "myspec".to_string(),
             task_id: Some("T-003".to_string()),
             dry_run: false,
+            ignore_checklists: false,
         }
     );
 }
@@ -228,6 +230,7 @@ fn parse_impl_dry_run() {
             spec_id: "myspec".to_string(),
             task_id: None,
             dry_run: true,
+            ignore_checklists: false,
         }
     );
 }
@@ -240,6 +243,7 @@ fn parse_impl_all_options() {
             spec_id: "myspec".to_string(),
             task_id: Some("T-005".to_string()),
             dry_run: true,
+            ignore_checklists: false,
         }
     );
 }
@@ -260,6 +264,7 @@ fn parse_implement_basic() {
             spec_id: "myspec".to_string(),
             task_id: None,
             dry_run: false,
+            ignore_checklists: false,
         }
     );
 }
@@ -272,6 +277,7 @@ fn parse_implement_with_task() {
             spec_id: "myspec".to_string(),
             task_id: Some("T-003".to_string()),
             dry_run: false,
+            ignore_checklists: false,
         }
     );
 }
@@ -284,6 +290,7 @@ fn parse_implement_dry_run() {
             spec_id: "myspec".to_string(),
             task_id: None,
             dry_run: true,
+            ignore_checklists: false,
         }
     );
 }

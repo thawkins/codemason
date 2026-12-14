@@ -4,6 +4,14 @@
 
 ### Added
 
+- `/spec checklist <spec-id> [<focus>]`: the agent writes a requirement-quality
+  checklist to `specs/<id>/checklists/<focus>.md`. `/spec impl` refuses to
+  start while any item is unticked (listing each one), `--ignore-checklists`
+  starts anyway with a warning, and `--dry-run` only warns. Implementation
+  prompts forbid editing `checklists/`, so only the user ticks items.
+- `sdd.quality_checklists` now has an effect: the first real `/spec impl` of a
+  spec with no `checklists/` directory seeds `checklists/requirements.md` and
+  waits for it. Before, the flag only fed template sections nothing used.
 - `/spec analyze <spec-id> [--deep]` checks that `SPEC.md`, `PLAN.md` and
   `TASKS.md` agree and ranks what it finds critical to low: tasks citing a
   requirement `SPEC.md` does not define, constitution violations, requirements

@@ -1,6 +1,6 @@
 # /spec
 
-> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|constitution|clarify|analyze|help
+> Specification management: /spec create|add|delete|list|search|validate|status|task|govcreate|constitution|clarify|analyze|checklist|help
 
 ## Overview
 
@@ -39,6 +39,7 @@ reports results in the message window as a table or status block.
 /spec constitution [<request>]   # create, show or amend specs/CONSTITUTION.md
 /spec clarify <name> [<focus>]   # answer the spec's open questions, update SPEC.md
 /spec analyze <name> [--deep]    # read-only check that SPEC, PLAN and TASKS agree
+/spec checklist <name> [<focus>] # write a requirement-quality checklist you tick
 ```
 
 ## Subcommands
@@ -71,6 +72,7 @@ reports results in the message window as a table or status block.
 | `/spec constitution` | Creates `specs/CONSTITUTION.md` from the five default articles if it is missing, then shows it. |
 | `/spec constitution <request>` | The agent amends the constitution and adds a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to the articles through Phase -1 gates, and `/spec validate` / `/spec analyze` report an unjustified gate failure as an error. |
 | `/spec clarify <name> [<focus>]` | Lists the spec's `[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms. With none, says so. Otherwise the agent asks up to five, one at a time, and writes each answer into SPEC.md and a dated `## Clarifications` section. |
+| `/spec checklist <name> [<focus>]` | The agent writes `specs/<name>/checklists/<focus>.md` (default `requirements.md`): questions about whether the requirements are complete, unambiguous and measurable. You tick the items; `/spec impl` refuses to start while one is unticked unless given `--ignore-checklists`. |
 | `/spec analyze <name> [--deep]` | Checks, without writing anything, that SPEC.md, PLAN.md and TASKS.md agree; findings are ranked critical, high, medium, low. `--deep` adds an agent review for contradictions and inconsistent terms. |
 
 ## `/spec govcreate <specid> <content-ref> <target-folder>`
@@ -177,6 +179,12 @@ Prints, for example:
 | medium | T-003 is in PLAN.md but not in TASKS.md; run /spec tasks |
 ...
 ```
+
+```
+/spec checklist notes-sync security
+```
+Writes `specs/notes-sync/checklists/security.md`. Until every item is ticked,
+`/spec impl notes-sync` lists the unticked items and starts nothing.
 
 ```
 /spec govcreate payments-arch https://docs.provider.gov/payment-service ./payments-svc

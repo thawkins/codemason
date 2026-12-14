@@ -116,7 +116,7 @@ stored result, so nothing has to be persisted.
 Done when: a fixture with a requirement that has no task and a task with a
 dangling requirement ID reports both, and writes nothing.
 
-### Phase 4 - Checklists that gate implementation (G5). About 1.5 days.
+### Phase 4 - Checklists that gate implementation (G5). Done 2026-12-14.
 
 1. `/spec checklist <id> [focus]` injects a prompt that writes
    `specs/<id>/checklists/<focus>.md`: questions about the *requirements*
@@ -128,6 +128,12 @@ dangling requirement ID reports both, and writes nothing.
 
 Done when: impl stops on an unchecked item and proceeds after the user
 confirms.
+
+As built: "the user confirms" is ticking the items or re-running with
+`--ignore-checklists` (a slash command cannot pause for a yes/no). Specs are
+created by the agent, so the default `requirements.md` is seeded by the first
+real `/spec impl` when `sdd.quality_checklists` is on; the template sections
+the flag used to name are left as they were (only tests call them).
 
 ### Phase 5 - `/spec converge <id>` (G4). About 2 days.
 

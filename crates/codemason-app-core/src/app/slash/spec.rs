@@ -126,9 +126,10 @@ impl App {
                 spec_id,
                 task_id,
                 dry_run,
+                ignore_checklists,
             } => {
                 if self
-                    .spec_impl(&spec_manager, spec_id, task_id, dry_run)
+                    .spec_impl(&spec_manager, spec_id, task_id, dry_run, ignore_checklists)
                     .await
                     .is_break()
                 {
@@ -151,6 +152,7 @@ impl App {
                     || sub == "plan"
                     || sub == "tasks"
                     || sub == "feedback"
+                    || sub == "checklist"
                     || sub == "clarify"
                     || sub == "analyze"
                     || sub == "govcreate"
@@ -236,6 +238,15 @@ impl App {
             SpecCommand::Analyze { spec_id, deep } => {
                 if self
                     .spec_analyze(&spec_manager, spec_id, deep)
+                    .await
+                    .is_break()
+                {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Checklist { spec_id, focus } => {
+                if self
+                    .spec_checklist(&spec_manager, spec_id, focus)
                     .await
                     .is_break()
                 {
@@ -392,7 +403,7 @@ impl App {
         // by the `/spec impl` arm itself.
         // INTENTIONAL: the arm reports every outcome, so the value is dropped.
         let _ = self
-            .spec_impl(&manager, spec_id.trim().to_string(), None, false)
+            .spec_impl(&manager, spec_id.trim().to_string(), None, false, false)
             .await;
     }
 
@@ -1319,6 +1330,7 @@ impl App {
         spec_id: String,
         task_id: Option<String>,
         dry_run: bool,
+        ignore_checklists: bool,
     ) -> std::ops::ControlFlow<()> {
         use codemason_specs::SddFlags;
 
@@ -1441,6 +1453,47 @@ impl App {
                     crate::app::LogLevel::Warn,
                     format!("spec impl: analysis skipped: {e}"),
                 ),
+            }
+        }
+
+        // Requirement-quality checklists gate the run: only the user ticks
+        // items, so an unticked one means the requirements are not signed off.
+        if let Some(spec) = &read_spec {
+            let spec_dir = mgr.root().join(&spec_id);
+            let seed = sdd_cfg.quality_checklists && !dry_run;
+            match spec_checklist_items(&spec_dir, &spec.title, seed) {
+                Ok(items) if items.is_empty() => {}
+                Ok(items) if dry_run || ignore_checklists => {
+                    let why = if dry_run {
+                        "a real run will wait for them"
+                    } else {
+                        "starting anyway (--ignore-checklists)"
+                    };
+                    self.append_assistant_text(&format!(
+                        "From: /spec impl\n\n[warn] `{spec_id}` has {} unticked checklist \
+                         item(s) in `specs/{spec_id}/checklists/`; {why}.\n\n",
+                        items.len()
+                    ));
+                }
+                Ok(items) => {
+                    self.append_assistant_text(&format!(
+                        "From: /spec impl\n\n{}",
+                        codemason_specs::checklist::format_blocking_items(&spec_id, &items)
+                    ));
+                    self.status = format!(
+                        "spec: {spec_id} waits for {} checklist item(s)",
+                        items.len()
+                    );
+                    return std::ops::ControlFlow::Break(());
+                }
+                Err(e) => {
+                    self.append_assistant_text(&format!(
+                        "From: /spec impl\n\n**Error:** cannot read \
+                         `specs/{spec_id}/checklists/`: {e}"
+                    ));
+                    self.status = format!("spec: {spec_id} checklists unreadable");
+                    return std::ops::ControlFlow::Break(());
+                }
             }
         }
 
@@ -2324,6 +2377,114 @@ impl App {
         std::ops::ControlFlow::Continue(())
     }
 
+    /// Run the `/spec` `SpecCommand::Checklist` arm.
+    ///
+    /// Hands SPEC.md, PLAN.md and any existing checklist of the same name to
+    /// the agent, which writes `specs/<id>/checklists/<focus>.md` with every
+    /// item unticked.
+    ///
+    /// Returns `Break` when the spec cannot be read or the focus has no
+    /// usable name, so `slash_spec` forwards it to the dispatcher.
+    async fn spec_checklist(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+        focus: Option<String>,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+        use codemason_specs::checklist::{CHECKLISTS_DIR, checklist_file_name};
+
+        let Some(sid) = self.spec_id_or_report("checklist", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let Some(file_name) = checklist_file_name(focus.as_deref()) else {
+            self.append_assistant_text(
+                "From: /spec checklist\n\n**Error:** the focus needs at least one letter \
+                 or digit, e.g. `/spec checklist <spec-id> security`.",
+            );
+            self.status = "spec: checklist focus has no usable name".to_string();
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let path = mgr
+            .root()
+            .join(&spec_id)
+            .join(CHECKLISTS_DIR)
+            .join(&file_name);
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let result: Result<(String, String, Option<String>), String> =
+            tokio::task::block_in_place(|| {
+                rt.block_on(async {
+                    let spec = match mgr.read_spec(&sid).await {
+                        Ok(s) => s,
+                        Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
+                    };
+                    if spec.status == codemason_specs::spec::SpecStatus::Archived {
+                        return Err(format!(
+                            "spec: '{spec_id}' is archived and cannot be updated"
+                        ));
+                    }
+                    // A missing file is the normal case: the agent creates it.
+                    let existing = tokio::fs::read_to_string(&path).await.ok(); // no-error-ok: absent file means a new checklist
+                    Ok((spec.spec_md, spec.plan_md, existing))
+                })
+            });
+        let (spec_md, plan_md, existing) = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec checklist\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let verb = if existing.is_some() {
+            "Extending"
+        } else {
+            "Writing"
+        };
+        self.append_assistant_text(&format!(
+            "From: /spec checklist\n\n{verb} `specs/{spec_id}/{CHECKLISTS_DIR}/{file_name}`. \
+             Tick each item yourself once SPEC.md satisfies it; `/spec impl` waits \
+             until every item is ticked."
+        ));
+        let prompt = SpecCommand::build_checklist_prompt(
+            &spec_id,
+            &spec_md,
+            &plan_md,
+            &file_name,
+            focus.as_deref(),
+            existing.as_deref(),
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: writing checklist for {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: checklist failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec checklist failed: {e}"),
+                });
+            }
+        });
+        std::ops::ControlFlow::Continue(())
+    }
+
     /// Run the `/spec` `SpecCommand::Clarify` arm.
     ///
     /// Finds the spec's open questions in code; with none it reports that and
@@ -2528,4 +2689,28 @@ async fn spec_not_found(mgr: &SpecManager, spec_id: &str) -> String {
         available.join("\n")
     };
     format!("Spec `{spec_id}` not found.\n\nAvailable specs:\n{avail_str}")
+}
+
+/// Unticked checklist items for the spec in `spec_dir`. With `seed`, a spec
+/// that has no `checklists/` directory first gets the default
+/// `checklists/requirements.md` (the `sdd.quality_checklists` flag), so its
+/// first implementation run waits for the requirements to be signed off.
+fn spec_checklist_items(
+    spec_dir: &std::path::Path,
+    title: &str,
+    seed: bool,
+) -> Result<Vec<codemason_specs::checklist::ChecklistItem>, codemason_specs::SpecError> {
+    use codemason_specs::checklist::{
+        CHECKLISTS_DIR, default_requirements_checklist, load_unchecked,
+    };
+
+    let dir = spec_dir.join(CHECKLISTS_DIR);
+    if seed && !dir.exists() {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("requirements.md"),
+            default_requirements_checklist(title),
+        )?;
+    }
+    load_unchecked(spec_dir)
 }

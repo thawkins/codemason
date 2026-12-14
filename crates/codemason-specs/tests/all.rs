@@ -40,6 +40,8 @@ mod test_slash_spec;
 mod test_spec;
 #[path = "test_spec_analyze.rs"]
 mod test_spec_analyze;
+#[path = "test_spec_checklist.rs"]
+mod test_spec_checklist;
 #[path = "test_spec_clarify.rs"]
 mod test_spec_clarify;
 #[path = "test_spec_commands.rs"]

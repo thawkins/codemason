@@ -73,6 +73,8 @@ pub enum SpecCommand {
         task_id: Option<String>,
         /// If true, display execution plan without actually running tasks.
         dry_run: bool,
+        /// If true, start even though `checklists/` has unticked items.
+        ignore_checklists: bool,
     },
     /// Incrementally add requirements to an existing spec and update its plan.
     Add {
@@ -157,6 +159,14 @@ pub enum SpecCommand {
         spec_id: String,
         /// Also ask the agent for a read-only review of conflicts and drift.
         deep: bool,
+    },
+    /// `/spec checklist <spec-id> [focus]`: have the agent write a
+    /// requirement-quality checklist to `specs/<id>/checklists/<focus>.md`.
+    Checklist {
+        /// Spec identifier (directory name under `specs/`).
+        spec_id: String,
+        /// Optional area the checklist covers (e.g. "security").
+        focus: Option<String>,
     },
     /// `/spec clarify <spec-id> [focus]`: ask the user about the spec's open
     /// questions and write the answers back into `SPEC.md`.
@@ -585,6 +595,7 @@ const USAGE_SUBCOMMANDS: &[&str] = &[
     "plan",
     "tasks",
     "feedback",
+    "checklist",
     "clarify",
     "analyze",
     "govcreate",
@@ -697,7 +708,7 @@ impl SpecCommand {
                 }
             }
             "impl" | "implement" => {
-                // Parse: /spec impl <specname> [--task <ID>] [--dry-run]
+                // Parse: /spec impl <specname> [--task <ID>] [--dry-run] [--ignore-checklists]
                 // Alias: /spec implement <specname> [--task <ID>] [--dry-run]
                 let trimmed = rest.trim();
                 if trimmed.is_empty() {
@@ -707,6 +718,7 @@ impl SpecCommand {
                     let spec_id = parts[0].to_string();
                     let mut task_id = None;
                     let mut dry_run = false;
+                    let mut ignore_checklists = false;
                     let mut i = 1;
                     while i < parts.len() {
                         match parts[i] {
@@ -719,6 +731,9 @@ impl SpecCommand {
                             "--dry-run" => {
                                 dry_run = true;
                             }
+                            "--ignore-checklists" => {
+                                ignore_checklists = true;
+                            }
                             _ => {}
                         }
                         i += 1;
@@ -727,6 +742,7 @@ impl SpecCommand {
                         spec_id,
                         task_id,
                         dry_run,
+                        ignore_checklists,
                     }
                 }
             }
@@ -865,6 +881,20 @@ impl SpecCommand {
                     }
                 }
             }
+            "checklist" => {
+                let (spec_id, focus) = rest
+                    .trim()
+                    .split_once(char::is_whitespace)
+                    .map_or((rest.trim(), ""), |(s, f)| (s, f.trim()));
+                if crate::spec::SpecId::new(spec_id).is_none() {
+                    Self::Unknown("checklist".to_string())
+                } else {
+                    Self::Checklist {
+                        spec_id: spec_id.to_string(),
+                        focus: (!focus.is_empty()).then(|| focus.to_string()),
+                    }
+                }
+            }
             "clarify" => {
                 let (spec_id, focus) = rest
                     .trim()
@@ -946,7 +976,8 @@ impl SpecCommand {
                     | `/spec activate <spec-id>` | required `spec-id` | Activate a spec for context injection into agent prompts. |\n\
                     | `/spec deactivate` | none | Deactivate the currently active spec. |\n\
                     | `/spec coverage <spec-id>` | required `spec-id` | Show requirement coverage report. |\n\
-                    | `/spec impl <spec-id> [--task <ID>] [--dry-run]` | required `spec-id`, optional flags | Implement a spec by executing its PLAN.md tasks in dependency order. Use `--task` to run a single task, `--dry-run` to preview the plan. Alias: `/spec implement`. |\n\
+                    | `/spec impl <spec-id> [--task <ID>] [--dry-run] [--ignore-checklists]` | required `spec-id`, optional flags | Implement a spec by executing its PLAN.md tasks in dependency order. Use `--task` to run a single task, `--dry-run` to preview the plan. Refuses to start while `checklists/` has unticked items unless `--ignore-checklists` is given. Alias: `/spec implement`. |\n\
+                    | `/spec checklist <spec-id> [<focus>]` | required `spec-id`, optional focus area | Have the agent write a requirement-quality checklist to `specs/<id>/checklists/<focus>.md` (default `requirements.md`): questions about whether the requirements are complete, unambiguous and measurable. You tick the items; `/spec impl` waits for them. |\n\
                     | `/spec jtbd <spec-id> [--force] [--agent <name>]` | required `spec-id`, optional `--force` and `--agent` | Perform a Jobs-To-Be-Done analysis of `specs/<spec-id>/SPEC.md` and write `specs/<spec-id>/JTBD.md`. Use `--force` to overwrite an existing file, `--agent <name>` to dispatch to a specific agent. |\n\
                     | `/spec update <spec-id>` | required `spec-id` | Re-read the existing `SPEC.md` and regenerate `PLAN.md` and `TESTPLAN.md` from its current content. |\n\
                     | `/spec specify <specname> <feature description> [--from-research <name>]` | required `specname` + `feature description`, optional `--from-research` | Generate `specs/<specname>/SPEC.md` only (EARS spec with requirements and `[NEEDS CLARIFICATION]` markers). Does NOT generate PLAN.md - use `/spec plan` after clarification. When `sdd.branch_per_spec` is enabled, also creates a `spec/<specname>` git branch. `--from-research` links the spec to a research artifact via YAML frontmatter. |\n\
@@ -1422,6 +1453,57 @@ Do NOT modify any file. Do not call Write, Edit or any other tool that changes f
     }
 
     // -- Clarify helpers (SPECKITGAP Phase 2) --
+
+    /// Build the `/spec checklist` prompt: the agent writes a
+    /// requirement-quality checklist and must not tick any item.
+    ///
+    /// # Arguments
+    /// * `spec_id` - Spec identifier.
+    /// * `spec_md` / `plan_md` - Current SPEC.md and PLAN.md content.
+    /// * `file_name` - File inside `checklists/`, from
+    ///   [`crate::checklist::checklist_file_name`].
+    /// * `focus` - Optional area the checklist covers.
+    /// * `existing` - The file's content when it already exists.
+    #[must_use]
+    pub fn build_checklist_prompt(
+        spec_id: &str,
+        spec_md: &str,
+        plan_md: &str,
+        file_name: &str,
+        focus: Option<&str>,
+        existing: Option<&str>,
+    ) -> String {
+        let focus_line = focus.map_or(String::new(), |f| {
+            format!("**Focus:** the checklist covers {f}.\n\n")
+        });
+        let existing_block = existing.map_or(String::new(), |e| {
+            format!(
+                "**The file already exists.** Keep every existing item, ticked or not, \
+                 with its ID and wording; only add new items after them, continuing \
+                 the CHK numbering.\n\n{e}\n\n"
+            )
+        });
+        format!(
+            r"Write a requirement-quality checklist to `specs/{spec_id}/checklists/{file_name}`.
+
+{focus_line}{existing_block}**Current SPEC.md:**
+
+{spec_md}
+
+**Current PLAN.md:**
+
+{plan_md}
+
+Rules:
+
+1. Each item tests the written requirements, not whether the code works: is a requirement complete, unambiguous, consistent with the others, measurable, and does it cover error and edge cases? Ask 'Is the session timeout quantified?', never 'Does the login page work?'.
+2. Write 8 to 20 items as Markdown task-list lines: `- [ ] CHK001 <question> [<quality dimension>, Spec FR-NNN]`. Cite the requirement an item is about, or `[Gap]` when the spec has nothing on it.
+3. Group items under `## ` headings by quality dimension (Completeness, Clarity, Consistency, Measurability, Coverage).
+4. Do NOT tick any item: every new item starts `- [ ]`. Only the user ticks items, after checking SPEC.md.
+5. Create `specs/{spec_id}/checklists/` if it does not exist. Do NOT modify SPEC.md, PLAN.md or any other file.
+6. Finish with a short summary: the file written, the item count, and the items that point at a gap."
+        )
+    }
 
     /// Build the agent prompt for `/spec clarify`.
     ///
