@@ -69,14 +69,8 @@ async fn test_session_archive_project_export_records_project_remote_and_branch()
         .expect("message");
     let archive = base.join("session.tar.gz");
 
-    export_session_archive(
-        &m.storage,
-        None,
-        &session.id,
-        &archive,
-        &ArchiveConfig::default(),
-    )
-    .expect("export");
+    export_session_archive(&m.storage, &session.id, &archive, &ArchiveConfig::default())
+        .expect("export");
 
     let manifest = read_manifest(&archive, &base.join("extracted"));
     let archived = manifest.project.expect("the manifest records the project");
@@ -89,7 +83,6 @@ async fn test_session_archive_project_export_records_project_remote_and_branch()
     // that is the working directory), not to the archived project.
     let result = import_session_archive(
         &m.storage,
-        None,
         &archive,
         &ImportConfig {
             verify_checksums: true,

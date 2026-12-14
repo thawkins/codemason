@@ -394,7 +394,6 @@ impl App {
             research_live_runs: std::sync::Arc::default(),
             research_cancels: std::sync::Arc::default(),
             research_runs_launched: std::sync::atomic::AtomicU64::new(0),
-            trigger_runtime: None,
         }; // end Self { ... }
         app.log_startup_warnings(theme_warnings, t0, agent_diag_logs);
         app.run_post_init();

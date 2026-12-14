@@ -46,22 +46,3 @@ fn test_parse_empty_condition_fails() {
 fn test_parse_empty_action_fails() {
     assert!(parse_trigger_request("when something, ").is_err());
 }
-
-#[test]
-fn test_simple_evaluator_matches() {
-    let eval = SimpleConditionEvaluator::new();
-    eval.add_matching("file exists");
-    assert!(eval.matches("file exists"));
-    assert!(!eval.matches("file does not exist"));
-}
-
-#[tokio::test]
-async fn test_noop_dispatcher_records() {
-    let dispatcher = NoopActionDispatcher::new();
-    dispatcher.dispatch("run tests", false).await.unwrap();
-    dispatcher.dispatch("deploy", true).await.unwrap();
-    assert_eq!(dispatcher.count(), 2);
-    let dispatched = dispatcher.dispatched();
-    assert_eq!(dispatched[0], ("run tests".to_string(), false));
-    assert_eq!(dispatched[1], ("deploy".to_string(), true));
-}

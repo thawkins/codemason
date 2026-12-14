@@ -2423,7 +2423,7 @@ fn run_session_export(
     };
 
     let output_path = Path::new(&output);
-    match export_session_archive(&storage, None, &id, output_path, &config) {
+    match export_session_archive(&storage, &id, output_path, &config) {
         Ok(archive_path) => {
             writeln!(
                 std::io::stdout(),
@@ -2458,7 +2458,7 @@ async fn run_session_import(storage: &Arc<Storage>, file: String) -> Result<()> 
         restore_loop_state: true,
     };
 
-    match import_session_archive(&storage, None, archive_path, &config).await {
+    match import_session_archive(&storage, archive_path, &config).await {
         Ok(result) => {
             writeln!(
                 std::io::stdout(),

@@ -699,6 +699,8 @@ mod test_text_selection;
 mod test_theme_command;
 #[path = "test_trigger_poller.rs"]
 mod test_trigger_poller;
+#[path = "test_triggers_slash.rs"]
+mod test_triggers_slash;
 
 #[path = "test_theme_editor.rs"]
 mod test_theme_editor;

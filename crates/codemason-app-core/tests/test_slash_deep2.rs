@@ -20,7 +20,6 @@
 #![cfg(test)]
 #![allow(clippy::await_holding_lock)]
 
-use codemason_agent::trigger::TriggerRuntime;
 use codemason_app_core::app::App;
 use codemason_storage::activity_log::ActivityLog;
 use codemason_types::trigger::TriggerRule;
@@ -420,12 +419,18 @@ async fn alog_delete_unknown_run_reports_not_found() {
 // /triggers list / enable / disable / status / remove (populated)
 // ---------------------------------------------------------------------------
 
-/// Install a runtime carrying one rule, returning the rule id.
+/// Store one rule for the app's current session, returning the rule id.
 fn install_rule(app: &mut App) -> String {
-    let runtime = TriggerRuntime::default();
-    let id = runtime.add_rule(TriggerRule::new("when build.done exists", "run cargo test"));
-    app.trigger_runtime = Some(runtime);
-    id.as_str().to_string()
+    let rule = TriggerRule::new("when build.done exists", "run cargo test");
+    let session_id = app
+        .session
+        .session_id
+        .get_or_insert_with(|| "trigger-test".to_string())
+        .clone();
+    app.storage
+        .insert_trigger_rule(&session_id, &rule)
+        .expect("store the trigger rule");
+    rule.id.as_str().to_string()
 }
 
 #[tokio::test]

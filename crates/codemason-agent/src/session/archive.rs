@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::message;
-use crate::trigger::dynamic::DynamicTriggerEngine;
 use codemason_storage::storage::{CronEventRow, Storage};
 use codemason_types::cron::{CronEvent, parse_schedule};
 use codemason_types::trigger::TriggerRule;
@@ -132,7 +131,6 @@ impl Default for ArchiveConfig {
 /// # Arguments
 ///
 /// * `storage` - Storage backend to read messages and cron jobs
-/// * `trigger_engine` - Optional trigger engine to export trigger rules
 /// * `session_id` - ID of the session to export
 /// * `output_path` - Path where the archive file will be written
 /// * `config` - Export configuration options
@@ -156,7 +154,6 @@ impl Default for ArchiveConfig {
 /// let config = ArchiveConfig::default();
 /// export_session_archive(
 ///     &storage,
-///     None,
 ///     "session-id",
 ///     Path::new("/path/to/archive.tar.gz"),
 ///     &config,
@@ -164,7 +161,6 @@ impl Default for ArchiveConfig {
 /// ```
 pub fn export_session_archive(
     storage: &Storage,
-    trigger_engine: Option<&DynamicTriggerEngine>,
     session_id: &str,
     output_path: &Path,
     config: &ArchiveConfig,
@@ -182,7 +178,12 @@ pub fn export_session_archive(
 
     // Get trigger rules if enabled
     let triggers: Vec<TriggerRule> = if config.include_triggers {
-        trigger_engine.map(|te| te.list_rules()).unwrap_or_default()
+        storage
+            .list_trigger_rules_for(session_id)
+            .context("Failed to read trigger rules")?
+            .into_iter()
+            .map(|row| row.rule)
+            .collect()
     } else {
         Vec::new()
     };
@@ -425,7 +426,6 @@ pub struct ImportResult {
 /// # Arguments
 ///
 /// * `storage` - Storage backend to write messages and cron jobs
-/// * `trigger_engine` - Optional trigger engine to import trigger rules
 /// * `archive_path` - Path to the archive file to import
 /// * `config` - Import configuration options
 ///
@@ -452,14 +452,13 @@ pub struct ImportResult {
 ///     activate_triggers: false,
 ///     ..Default::default()
 /// };
-/// let result = import_session_archive(&storage, None, Path::new("session.tar.gz"), &config).await?;
+/// let result = import_session_archive(&storage, Path::new("session.tar.gz"), &config).await?;
 /// println!("Imported {} messages", result.messages_imported);
 /// # Ok(())
 /// # }
 /// ```
 pub async fn import_session_archive(
     storage: &Arc<Storage>,
-    trigger_engine: Option<&DynamicTriggerEngine>,
     archive_path: &Path,
     config: &ImportConfig,
 ) -> Result<ImportResult> {
@@ -614,15 +613,16 @@ pub async fn import_session_archive(
     }
 
     // Import the trigger rules parsed above.
+    // Each rule gets a fresh id (importing one archive twice must not
+    // collide) and stays off unless `activate_triggers` asks for it.
     let mut triggers_imported = 0;
-    if let Some(engine) = trigger_engine {
-        for trigger in triggers {
-            // add_rule unconditionally consumes the rule and reports
-            // the assigned id, so every presented rule counts.
-            // INTENTIONAL: trigger runtime is optional; its absence is not fatal
-            let _ = engine.runtime().add_rule(trigger);
-            triggers_imported += 1;
-        }
+    for mut trigger in triggers {
+        trigger.id = codemason_types::trigger::TriggerRuleId::new();
+        trigger.enabled = trigger.enabled && config.activate_triggers;
+        storage
+            .insert_trigger_rule(&session_id, &trigger)
+            .context("Failed to store an imported trigger rule")?;
+        triggers_imported += 1;
     }
 
     // Import the cron jobs validated above.

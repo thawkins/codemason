@@ -4646,7 +4646,7 @@ impl App {
                 Some("[on|off|status|tiers|weights|boundaries|test|reload|help]".to_string())
             }
             "config" => Some("[show|save|list|help]".to_string()),
-            "triggers" => Some("[list|enable|disable|remove|status|help]".to_string()),
+            "triggers" => Some("[add|list|enable|disable|remove|status|help]".to_string()),
             "websearch" => Some("[show|help]".to_string()),
             "init" => Some("[config|help]".to_string()),
             "thinking" => Some("[auto|off|low|medium|high]".to_string()),

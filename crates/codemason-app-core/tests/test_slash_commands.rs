@@ -3673,6 +3673,19 @@ async fn test_slash_memory_no_args_shows_usage() {
 }
 // -- /triggers slash command tests -------------------------------------
 
+/// Store `rule` for the app's current session (opening a session id when
+/// there is none), as the `trigger_add` tool or `/triggers add` would.
+fn install_trigger_rule(app: &mut App, rule: &codemason_types::trigger::TriggerRule) {
+    let session_id = app
+        .session
+        .session_id
+        .get_or_insert_with(|| "trigger-test".to_string())
+        .clone();
+    app.storage
+        .insert_trigger_rule(&session_id, rule)
+        .expect("store the trigger rule");
+}
+
 #[tokio::test]
 async fn test_triggers_list_empty() {
     let mut app = make_app();
@@ -3688,14 +3701,12 @@ async fn test_triggers_list_empty() {
 #[tokio::test]
 async fn test_triggers_list_with_rules() {
     let mut app = make_app();
-    let runtime = codemason_agent::trigger::TriggerRuntime::default();
     let rule = codemason_types::trigger::TriggerRule::new(
         "when $HOME/build.done exists",
         "run cargo test",
     );
     let rule_id = rule.id.as_str().to_string();
-    runtime.add_rule(rule);
-    app.trigger_runtime = Some(runtime);
+    install_trigger_rule(&mut app, &rule);
 
     app.execute_slash_command("/triggers list").await;
     let text = app.session.messages.last().unwrap().text_content();
@@ -3728,12 +3739,10 @@ async fn test_triggers_no_subcommand_defaults_to_list() {
 #[tokio::test]
 async fn test_triggers_enable_existing_rule() {
     let mut app = make_app();
-    let runtime = codemason_agent::trigger::TriggerRuntime::default();
-    let rule = codemason_types::trigger::TriggerRule::new("cond-a", "act-a");
+    let mut rule = codemason_types::trigger::TriggerRule::new("cond-a", "act-a");
+    rule.enabled = false;
     let rule_id = rule.id.as_str().to_string();
-    runtime.add_rule(rule);
-    runtime.disable_rule(&rule_id);
-    app.trigger_runtime = Some(runtime);
+    install_trigger_rule(&mut app, &rule);
 
     app.execute_slash_command(&format!("/triggers enable {rule_id}"))
         .await;
@@ -3770,11 +3779,9 @@ async fn test_triggers_enable_no_id() {
 #[tokio::test]
 async fn test_triggers_disable_existing_rule() {
     let mut app = make_app();
-    let runtime = codemason_agent::trigger::TriggerRuntime::default();
     let rule = codemason_types::trigger::TriggerRule::new("cond-b", "act-b");
     let rule_id = rule.id.as_str().to_string();
-    runtime.add_rule(rule);
-    app.trigger_runtime = Some(runtime);
+    install_trigger_rule(&mut app, &rule);
 
     app.execute_slash_command(&format!("/triggers disable {rule_id}"))
         .await;
@@ -3799,19 +3806,17 @@ async fn test_triggers_disable_not_found() {
 #[tokio::test]
 async fn test_triggers_remove_existing_rule() {
     let mut app = make_app();
-    app.trigger_runtime = Some(codemason_agent::trigger::TriggerRuntime::default());
-    let runtime = codemason_agent::trigger::TriggerRuntime::default();
     let rule = codemason_types::trigger::TriggerRule::new("cond-c", "act-c");
     let rule_id = rule.id.as_str().to_string();
-    runtime.add_rule(rule);
-    app.trigger_runtime = Some(runtime);
+    install_trigger_rule(&mut app, &rule);
 
     app.execute_slash_command(&format!("/triggers remove {rule_id}"))
         .await;
     let text = app.session.messages.last().unwrap().text_content();
     assert!(text.contains("removed"), "remove should confirm: {text}");
     assert_eq!(app.status, "triggers: removed");
-    assert_eq!(app.trigger_runtime.as_ref().unwrap().rule_count(), 0);
+    let session_id = app.session.session_id.clone().expect("session");
+    assert_eq!(app.storage.count_trigger_rules_for(&session_id).unwrap(), 0);
 }
 
 #[tokio::test]
@@ -3858,14 +3863,14 @@ async fn test_triggers_status_empty() {
 #[tokio::test]
 async fn test_triggers_status_with_rules() {
     let mut app = make_app();
-    let runtime = codemason_agent::trigger::TriggerRuntime::default();
-    runtime.add_rule(codemason_types::trigger::TriggerRule::new(
-        "cond-1", "act-1",
-    ));
-    runtime.add_rule(codemason_types::trigger::TriggerRule::new(
-        "cond-2", "act-2",
-    ));
-    app.trigger_runtime = Some(runtime);
+    install_trigger_rule(
+        &mut app,
+        &codemason_types::trigger::TriggerRule::new("cond-1", "act-1"),
+    );
+    install_trigger_rule(
+        &mut app,
+        &codemason_types::trigger::TriggerRule::new("cond-2", "act-2"),
+    );
 
     app.execute_slash_command("/triggers status").await;
     let text = app.session.messages.last().unwrap().text_content();

@@ -1057,7 +1057,9 @@ impl App {
                 "reload",
             ],
             "config" => &["show", "save", "list", "help"],
-            "triggers" => &["list", "enable", "disable", "remove", "status", "help"],
+            "triggers" => &[
+                "add", "list", "enable", "disable", "remove", "status", "help",
+            ],
             // One table, shared with the parser's tests (R-46).
             "research" => {
                 return codemason_research::cli::VERBS
@@ -10534,17 +10536,20 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
 
     // -- /triggers slash-command handler (spec piegap T-004) -------------
 
-    /// Handle the `/triggers` slash-command family (FR-002, FR-003).
+    /// Handle the `/triggers` slash-command family (FR-002).
     ///
-    /// Sub-commands:
+    /// Rules are stored per session (`trigger_rules`) and fired by the
+    /// background poller (`trigger_poller`); these commands manage the
+    /// current session's rules.
     ///
     /// | Sub-command | Description |
     /// |---|---|
-    /// | `/triggers list` | Show all registered trigger rules |
+    /// | `/triggers add [--repeat] [--promote] <request>` | Create a rule |
+    /// | `/triggers list` | Show this session's trigger rules |
     /// | `/triggers enable <rule_id>` | Enable a disabled trigger rule |
     /// | `/triggers disable <rule_id>` | Disable an active trigger rule |
     /// | `/triggers remove <rule_id>` | Remove a trigger rule |
-    /// | `/triggers status` | Show trigger runtime status (dedup, cycles) |
+    /// | `/triggers status` | Show rule counts and the poll settings |
     /// | `/triggers help` | Show usage |
     fn handle_triggers_command(&mut self, args: &str) {
         let sub = args.split_whitespace().next().unwrap_or("").to_lowercase();
@@ -10555,6 +10560,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
 
         match sub.as_str() {
             "list" | "" => self.handle_triggers_list(),
+            "add" => self.handle_triggers_add(rest),
             "enable" => self.handle_triggers_set_enabled(rest, true),
             "disable" => self.handle_triggers_set_enabled(rest, false),
             "remove" => self.handle_triggers_remove(rest),
@@ -10569,31 +10575,129 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
     }
 
-    /// Ensure the trigger runtime is initialised. Returns `true` if the
-    /// runtime is available (either already initialised or just created).
-    fn ensure_trigger_runtime(&mut self) -> bool {
-        if self.trigger_runtime.is_some() {
-            return true;
+    /// The current session's stored trigger rules; empty when there is no
+    /// session or the rules cannot be read (logged).
+    fn current_trigger_rules(&mut self) -> Vec<codemason_storage::TriggerRuleRow> {
+        let Some(session_id) = self.session.session_id.clone() else {
+            return Vec::new();
+        };
+        match self.storage.list_trigger_rules_for(&session_id) {
+            Ok(rows) => rows,
+            Err(e) => {
+                self.push_log_no_agent(LogLevel::Warn, format!("triggers: cannot read rules: {e}"));
+                Vec::new()
+            }
         }
-        self.trigger_runtime = Some(codemason_agent::trigger::TriggerRuntime::default());
-        true
     }
 
-    /// Handle `/triggers list` - display all registered trigger rules.
-    fn handle_triggers_list(&mut self) {
-        if !self.ensure_trigger_runtime() {
+    /// The effective config for the current session's directory, which is
+    /// where the trigger opt-in is read.
+    fn trigger_config(&self) -> std::sync::Arc<codemason_config::Config> {
+        self.session_processor.load_config_for(&self.cwd_path)
+    }
+
+    /// Handle `/triggers add [--repeat] [--promote] when <condition>, <prompt>`.
+    ///
+    /// The user typing the command is the approval, so no permission prompt
+    /// follows; the same validation as the `trigger_add` tool applies.
+    fn handle_triggers_add(&mut self, rest: &str) {
+        let mut repeat = false;
+        let mut promote = false;
+        let request = rest
+            .split_whitespace()
+            .filter(|word| match *word {
+                "--repeat" => {
+                    repeat = true;
+                    false
+                }
+                "--promote" => {
+                    promote = true;
+                    false
+                }
+                _ => true,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        if request.is_empty() {
+            self.append_assistant_text(
+                "From: /triggers add\n\nUsage: `/triggers add [--repeat] [--promote] \
+                 when <path> exists|<path> changes|command <cmd> succeeds, <prompt>`",
+            );
+            self.status = "triggers: add usage".to_string();
             return;
         }
-        let Some(runtime) = self.trigger_runtime.as_ref() else {
+        let Some(session_id) = self.session.session_id.clone() else {
+            self.append_assistant_text("From: /triggers add\n[warn] No active session.");
+            self.status = "triggers: add refused".to_string();
             return;
         };
-        let rules = runtime.list_rules();
+        let config = self.trigger_config();
+        let validated = codemason_agent::tool::trigger::validate_trigger_request(
+            &request,
+            repeat,
+            promote,
+            &config,
+            &self.session_processor.permission_checker.read(),
+        );
+        let rule = match validated {
+            Ok(rule) => rule,
+            Err(e) => {
+                self.append_assistant_text(&format!("From: /triggers add\n[warn] {e}"));
+                self.status = "triggers: add refused".to_string();
+                return;
+            }
+        };
+        let max = config.trigger.max_rules;
+        let stored = self
+            .storage
+            .count_trigger_rules_for(&session_id)
+            .and_then(|count| {
+                if count >= max {
+                    anyhow::bail!(
+                        "this session already has the maximum of {max} trigger rules \
+                         (trigger.max_rules)"
+                    );
+                }
+                self.storage.insert_trigger_rule(&session_id, &rule)
+            });
+        if let Err(e) = stored {
+            self.append_assistant_text(&format!("From: /triggers add\n[warn] {e}"));
+            self.status = "triggers: add refused".to_string();
+            return;
+        }
+        let mode = if rule.fire_once {
+            "once"
+        } else {
+            "on every change"
+        };
+        self.append_assistant_text(&format!(
+            "From: /triggers add\n[ok] Rule `{}` added: when {}, {} (fires {mode}).",
+            rule.id, rule.condition, rule.action
+        ));
+        self.push_log_no_agent(LogLevel::Info, format!("triggers: rule {} added", rule.id));
+        self.status = "triggers: added".to_string();
+    }
+
+    /// Handle `/triggers list` - display the current session's trigger rules.
+    fn handle_triggers_list(&mut self) {
+        let rules: Vec<_> = self
+            .current_trigger_rules()
+            .into_iter()
+            .map(|row| row.rule)
+            .collect();
         if rules.is_empty() {
-            self.append_assistant_text(
+            let mut text = String::from(
                 "From: /triggers list\n\n[i]  No trigger rules registered.\n\n\
-                 Trigger rules are created by asking the agent in natural language,\n\
-                 e.g. \"when $HOME/build.done exists, run cargo test\".",
+                 Create one with `/triggers add when <condition>, <prompt>` or by asking\n\
+                 the agent, e.g. \"when build.done exists, run cargo test\".",
             );
+            if !codemason_agent::tool::trigger::triggers_enabled(&self.trigger_config()) {
+                text.push_str(
+                    "\n\nTrigger rules are off. Turn them on with \
+                     `\"piegap\": { \"triggers\": true }` in codemason.json.",
+                );
+            }
+            self.append_assistant_text(&text);
             self.status = "triggers: list empty".to_string();
             return;
         }
@@ -10639,16 +10743,12 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.status = format!("triggers: {action} usage");
             return;
         }
-        if !self.ensure_trigger_runtime() {
-            return;
-        }
-        let Some(runtime) = self.trigger_runtime.as_ref() else {
-            return;
-        };
-        let found = if enabled {
-            runtime.enable_rule(rule_id)
-        } else {
-            runtime.disable_rule(rule_id)
+        let found = match self.storage.set_trigger_rule_enabled(rule_id, enabled) {
+            Ok(found) => found,
+            Err(e) => {
+                self.push_log_no_agent(LogLevel::Warn, format!("triggers: {e}"));
+                false
+            }
         };
         if found {
             let mark = if enabled { "[ok]" } else { "[pause]" };
@@ -10681,13 +10781,14 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             self.status = "triggers: remove usage".to_string();
             return;
         }
-        if !self.ensure_trigger_runtime() {
-            return;
-        }
-        let Some(runtime) = self.trigger_runtime.as_ref() else {
-            return;
+        let removed = match self.storage.delete_trigger_rule(rule_id) {
+            Ok(removed) => removed,
+            Err(e) => {
+                self.push_log_no_agent(LogLevel::Warn, format!("triggers: {e}"));
+                false
+            }
         };
-        if runtime.remove_rule(rule_id) {
+        if removed {
             self.append_assistant_text(&format!(
                 "From: /triggers remove\n[clr] Rule `{}` removed.",
                 rule_id
@@ -10706,32 +10807,25 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         }
     }
 
-    /// Handle `/triggers status` - show runtime stats.
+    /// Handle `/triggers status` - rule counts and the poll settings.
     fn handle_triggers_status(&mut self) {
-        if !self.ensure_trigger_runtime() {
-            return;
-        }
-        let Some(runtime) = self.trigger_runtime.as_ref() else {
-            return;
+        let rules: Vec<_> = self
+            .current_trigger_rules()
+            .into_iter()
+            .map(|row| row.rule)
+            .collect();
+        let count = |wanted: codemason_types::trigger::TriggerRuleStatus| {
+            rules.iter().filter(|r| r.status() == wanted).count()
         };
-        let rule_count = runtime.rule_count();
-        let dedup_size = runtime.dedup_cache_size();
-        let cycle_size = runtime.cycle_tracker_size();
-        let active = runtime
-            .list_rules()
-            .iter()
-            .filter(|r| r.status() == codemason_types::trigger::TriggerRuleStatus::Active)
-            .count();
-        let disabled = runtime
-            .list_rules()
-            .iter()
-            .filter(|r| r.status() == codemason_types::trigger::TriggerRuleStatus::Disabled)
-            .count();
-        let fired = runtime
-            .list_rules()
-            .iter()
-            .filter(|r| r.status() == codemason_types::trigger::TriggerRuleStatus::Fired)
-            .count();
+        let active = count(codemason_types::trigger::TriggerRuleStatus::Active);
+        let disabled = count(codemason_types::trigger::TriggerRuleStatus::Disabled);
+        let fired = count(codemason_types::trigger::TriggerRuleStatus::Fired);
+        let config = self.trigger_config();
+        let enabled = if codemason_agent::tool::trigger::triggers_enabled(&config) {
+            "yes"
+        } else {
+            "no (set `\"piegap\": { \"triggers\": true }`)"
+        };
         self.append_assistant_text(&format!(
             "From: /triggers status\n\n\
              ## Trigger Runtime Status\n\n\
@@ -10741,18 +10835,16 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              | Active | {} |\n\
              | Disabled | {} |\n\
              | Fired (one-shot) | {} |\n\
-             | Dedup cache entries | {} |\n\
-             | Cycle trackers | {} |\n\
-             | Dedup window | {}s |\n\
-             | Max cycles | {} |",
-            rule_count,
+             | Triggers enabled | {} |\n\
+             | Poll interval | {}s |\n\
+             | Max rules per session | {} |",
+            rules.len(),
             active,
             disabled,
             fired,
-            dedup_size,
-            cycle_size,
-            runtime.config.dedup_window.as_secs(),
-            runtime.config.max_cycles,
+            enabled,
+            config.trigger.poll_interval().as_secs(),
+            config.trigger.max_rules,
         ));
         self.status = "triggers: status".to_string();
     }
@@ -10764,17 +10856,21 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
              ## /triggers - Manage trigger rules\n\n\
              | Sub-command | Usage | Description |\n\
              |---|---|---|\n\
-             | `list` | `/triggers list` | Show all registered trigger rules |\n\
+             | `add` | `/triggers add [--repeat] [--promote] when <condition>, <prompt>` | Create a rule |\n\
+             | `list` | `/triggers list` | Show this session's trigger rules |\n\
              | `enable` | `/triggers enable <rule_id>` | Enable a disabled rule |\n\
              | `disable` | `/triggers disable <rule_id>` | Disable an active rule |\n\
              | `remove` | `/triggers remove <rule_id>` | Remove a rule permanently |\n\
-             | `status` | `/triggers status` | Show runtime stats (dedup, cycles) |\n\
+             | `status` | `/triggers status` | Show rule counts and poll settings |\n\
              | `help` | `/triggers help` | Show this help |\n\n\
-             **Creating trigger rules:**\n\n\
-             Trigger rules are created by asking the agent in natural language,\n\
-             e.g. \"when $HOME/build.done exists, run cargo test\".\n\n\
-             Rules are fire-once by default. Use `repeating` for continuous monitoring.\n\
-             Rule output does not interrupt the main chat unless `promote_to_chat` is set.",
+             **Conditions** (checked about every 30 seconds, no model call):\n\n\
+             - `<path> exists`\n\
+             - `<path> changes`\n\
+             - `command <cmd> succeeds` (the command must already be allowed by your bash rules)\n\n\
+             When the condition becomes true, the prompt runs as a background agent and a\n\
+             notice appears here. Rules fire once unless added with `--repeat`; `--promote`\n\
+             also shows the run's reply. Trigger rules are off until you set\n\
+             `\"piegap\": { \"triggers\": true }` in codemason.json.",
         );
         self.status = "triggers: help".to_string();
     }
