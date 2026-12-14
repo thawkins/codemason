@@ -136,13 +136,27 @@ fn row_of(app: &App, label: &str) -> usize {
         .unwrap_or_else(|| panic!("no navigator row for `{label}`"))
 }
 
+/// Move the category cursor back to the `ALL` row (row `0`) with the real
+/// keyboard path.
+///
+/// `Up` clamps at the top of the navigator, so one press per row always lands on
+/// `ALL` and applies it. The panel has no letter "clear" key: `c` is a
+/// search-field character, and the dialog's Clear button resets the filters.
+async fn reset_to_all(app: &mut App) {
+    for _ in 0..browser(app).category_row_count() {
+        handle_key(app, key(KeyCode::Up)).await;
+    }
+    assert_eq!(browser(app).active_category(), "ALL");
+    assert_eq!(browser(app).category_cursor_row(), 0);
+}
+
 /// Focus the navigator, reset to `ALL`, and move the category cursor onto
 /// `label` using the real keyboard path.
 async fn select_category(app: &mut App, label: &str) {
     if !app.plugin_store_nav_focused() {
         handle_key(app, key(KeyCode::Tab)).await;
     }
-    handle_key(app, key(KeyCode::Char('c'))).await; // reset to ALL
+    reset_to_all(app).await;
     let target = row_of(app, label);
     for _ in 0..target {
         handle_key(app, key(KeyCode::Down)).await;

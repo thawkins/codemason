@@ -5,7 +5,7 @@
 //! [`dialog_size`] is the size rule (85% of the window, at least 960 x 600,
 //! never past the window). [`draw`] lays out one [`StoreSnapshot`]: the
 //! header (title, the Codex | Claude switcher when the snapshot is a plugin
-//! store, the search field showing the live query, close), the body at a
+//! store, the search field showing the live query, Clear, close), the body at a
 //! fixed height with its own scroll area per column, and the footer (the
 //! shown count and the search on the left, the last install result and
 //! Refresh on the right). The focused pane carries a 2-point `primary`
@@ -22,16 +22,18 @@ use egui::{
 
 use super::snapshot::{FilterRow, ListState, Pane, RowSnapshot, StoreSnapshot};
 use super::{
-    CATEGORIES_LABEL, CLEAR_SEARCH, CLOSE, Click, DETAILS_LABEL, INSTALL, INSTALLED, KIND_OPTIONS,
-    MARKETPLACES_LABEL, PANES_TOOLTIP, REFRESH, RESULTS_LABEL, RETRY, SEARCH_TOOLTIP, UNINSTALL,
+    CATEGORIES_LABEL, CLEAR, CLEAR_TOOLTIP, CLOSE, Click, DETAILS_LABEL, INSTALL, INSTALLED,
+    KIND_OPTIONS, MARKETPLACES_LABEL, PANES_TOOLTIP, REFRESH, RESULTS_LABEL, RETRY, SEARCH_TOOLTIP,
+    UNINSTALL,
 };
 use crate::dialogs::material_modal_sized;
 use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
+use crate::material::chip::{ChipKind, chip_dense, chip_dense_width};
 use crate::material::dialog::HEADLINE_SIZE;
 use crate::material::feedback::{linear_progress, plain_tooltip};
-use crate::material::icon_button::{IconButtonKind, icon_button, icon_button_dense};
+use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::list::{AvatarItem, avatar_list_item};
 use crate::material::segmented::{SegmentMark, segmented_buttons_with};
 use crate::material::sheet::drawer_item_with_count;
@@ -193,7 +195,7 @@ const fn kind_at(index: usize) -> StoreKind {
     }
 }
 
-/// The header bar: title, switcher, search field, clear search and close.
+/// The header bar: title, switcher, search field, Clear and close.
 fn header(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -227,16 +229,14 @@ fn header(
                     *click = Some(Click::SwitchKind(kind_at(selected)));
                 }
             }
-            let clear_width = if snap.query.is_empty() {
-                0.0
-            } else {
-                crate::material::icon_button::DENSE_SIZE + GAP
-            };
-            let search_width = (ui.available_width()
-                - crate::material::icon_button::SIZE
-                - clear_width
-                - TWO_GAPS)
-                .clamp(0.0, SEARCH_WIDTH);
+            // The room the Clear button at the field's right end takes: the
+            // field is laid out the row's width less it, so the button is never
+            // pushed out of the row.
+            let clear_room =
+                chip_dense_width(ui, ChipKind::Assist, None, CLEAR) + ui.spacing().item_spacing.x;
+            let search_width =
+                (ui.available_width() - crate::material::icon_button::SIZE - clear_room - TWO_GAPS)
+                    .clamp(0.0, SEARCH_WIDTH);
             let search = ui
                 .allocate_ui(Vec2::new(search_width, HEADER_HEIGHT), |ui| {
                     // An editable value: typing reaches the App's own query
@@ -259,18 +259,18 @@ fn header(
                 })
                 .inner;
             plain_tooltip(search, palette, SEARCH_TOOLTIP);
-            if !snap.query.is_empty()
-                && icon_button_dense(
-                    ui,
-                    palette,
-                    IconButtonKind::Standard,
-                    Icon::Cross,
-                    CLEAR_SEARCH,
-                    None,
-                )
-                .clicked()
-            {
-                *click = Some(Click::ClearSearch);
+            // The panel's Clear, at the field's right end as the prompt's is: the
+            // search query and both navigator filters go back to `ALL`. It is
+            // drawn whether or not there is anything to clear, so the field keeps
+            // its width as the query is typed. A dense chip is click-only, so it
+            // never takes Enter from the results.
+            let clear = plain_tooltip(
+                chip_dense(ui, palette, ChipKind::Assist, None, CLEAR),
+                palette,
+                CLEAR_TOOLTIP,
+            );
+            if clear.clicked() {
+                *click = Some(Click::Clear);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(

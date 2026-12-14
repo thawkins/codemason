@@ -276,31 +276,26 @@ fn query_editing_removes_one_whole_unicode_character() {
 }
 
 #[tokio::test]
-async fn edit_or_close_edits_a_non_empty_query_and_only_dismisses_on_empty() {
+async fn backspace_on_an_empty_query_edits_nothing_and_keeps_the_panel_open() {
     let mut app = support::make_app();
     app.open_plugin_store(StoreKind::Codex, "", false);
     handle_key(&mut app, key(KeyCode::Char('a'))).await;
-
-    assert!(
-        app.plugin_store_edit_or_close(),
-        "edits the non-empty query"
+    handle_key(&mut app, key(KeyCode::Backspace)).await;
+    assert_eq!(
+        app.plugin_store.as_ref().expect("panel").query,
+        "",
+        "the typed character was removed"
     );
-    assert!(app.plugin_store.is_some(), "panel stays open (FR-009)");
-    assert_eq!(app.plugin_store.as_ref().expect("panel").query, "");
 
-    assert!(
-        !app.plugin_store_edit_or_close(),
-        "an empty query dismisses the panel"
+    // A second `Backspace` has nothing to remove. It leaves the query empty and the
+    // panel open: `Backspace` is an editing key, and only `Esc` dismisses the panel
+    // (FR-009, FR-012).
+    handle_key(&mut app, key(KeyCode::Backspace)).await;
+
+    assert_eq!(
+        app.plugin_store.as_ref().expect("panel stays open").query,
+        ""
     );
-    assert!(app.plugin_store.is_none(), "panel dismissed (FR-012)");
-}
-
-#[test]
-fn edit_or_close_is_a_noop_without_a_panel() {
-    let mut app = support::make_app();
-
-    assert!(!app.plugin_store_edit_or_close());
-    assert!(app.plugin_store.is_none());
 }
 
 // -- State transitions (FR-008, FR-012) ---------------------------------------

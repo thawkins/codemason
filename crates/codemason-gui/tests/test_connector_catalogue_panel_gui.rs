@@ -138,24 +138,24 @@ fn a_launch_category_the_catalogue_lacks_is_refused_instead_of_emptying_the_pane
 }
 
 #[tokio::test]
-async fn c_clears_the_category_filter_back_to_all() {
+async fn the_clear_button_action_restores_the_all_category() {
     let mut app = open_with_category(sample(), CategoryFilter::parse("developer"));
-    // With `developer` active the panel shows only the matching row; `c` is the
-    // navigator's clear key: it restores the unfiltered `ALL` view rather than
-    // stepping to the next category (the navigator rows do the stepping).
+    // With `developer` active the panel shows only the matching row. The dialog's
+    // Clear button (right of the search field) restores the unfiltered `ALL` view;
+    // the navigator rows do the stepping, and no letter key clears it (`c` is a
+    // search-field character).
     {
         let browser = app.connector_store.as_ref().expect("panel open");
         assert_eq!(browser.active_category(), "developer");
     }
-    crate::term_events::handle_key(&mut app, key(KeyCode::Char('c'))).await;
-    let browser = app.connector_store.as_ref().expect("panel open");
+    app.connector_catalogue_clear_category();
+    let browser = app.connector_store.as_ref().expect("the panel stays open");
     assert_eq!(
         browser.active_category(),
         "ALL",
-        "`c` clears the active category back to ALL"
+        "Clear puts the active category back to ALL"
     );
     render_effects(&mut app, 100, 30);
-    crate::frame::publish(&mut app);
     crate::frame::publish(&mut app);
 }
 

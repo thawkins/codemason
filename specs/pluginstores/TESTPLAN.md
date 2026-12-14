@@ -695,8 +695,9 @@ marketplace), or the offline fixture index.
    marketplace while the category filter is untouched.
 4. With a category selected as well, confirm the result list shows only entries matching
    the query, the category, and the marketplace together.
-5. Press `c` while the marketplace navigator is focused and confirm the marketplace filter
-   resets to `ALL` while the category filter is left as it was.
+5. Type a `c` into the search field while the marketplace navigator is focused, and
+   confirm it is typed rather than treated as a command; then press the **Clear** button
+   right of the search field.
 6. Left-click a marketplace row and confirm it is selected, applied, and focused.
 7. Wheel over the marketplace navigator and confirm its viewport scrolls without changing
    the active marketplace.
@@ -709,7 +710,8 @@ marketplace), or the offline fixture index.
   keypress (steps 2-3).
 - The three filters compose: an entry is shown only when it matches the query, the active
   category, and the active marketplace (step 4).
-- `c` clears the focused navigator's filter to `ALL` (step 5); a click selects, applies,
+- `c` is an ordinary search-field character (step 5); the **Clear** button empties the
+  query and puts both navigators back to `ALL` (step 5); a click selects, applies,
   and focuses a marketplace row, and a wheel scrolls without changing the filter (steps
   6-7).
 - The title names the active marketplace; an entry with a blank marketplace appears only

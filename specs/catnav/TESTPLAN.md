@@ -196,18 +196,18 @@ typed; the navigator is reachable (follow the focus key named in the footer).
 2. Read the result list and confirm every visible entry declares `category: "Database"`.
 3. Move the cursor to `ALL`.
 4. Read the result list.
-5. Move the cursor to a category, then press the clear-category key named in the footer
-   (`c` by default).
+5. Move the cursor to a category, then press the **Clear** button right of the search
+   field (no key clears a navigator filter: `c` is a search-field character).
 6. Read the navigator cursor and the result list.
 
 **Test data:** `Tab`, `Down`/`Up` to `Database`, read; move to `ALL`, read; move to
-`Web`, press `c`.
+`Web`, press **Clear**.
 
 **Expected results:**
 - Step 2 only `codex-db` (category `Database`) is shown (FR-001, FR-014).
 - Step 3 under `ALL` every entry is shown again, including `codex-uncat`, the entry with
   no category (FR-003, FR-018).
-- Step 5 the clear-category key sets the active category to `ALL` and re-derives the
+- Step 5 the **Clear** button sets the active category to `ALL` and re-derives the
   visible set (FR-015).
 - Step 6 the navigator cursor is back on `ALL` and the full list is shown.
 

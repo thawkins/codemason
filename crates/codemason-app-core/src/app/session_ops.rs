@@ -2892,31 +2892,6 @@ impl App {
         self.plugin_store_view = None;
     }
 
-    /// Handle `Backspace` while the plugin-store panel is open (spec
-    /// `pluginstores` FR-009).
-    ///
-    /// Removes the character before the search field's caret and returns `true`
-    /// while the query is non-empty; when it is already empty, dismisses the
-    /// panel (FR-012) and returns `false`. A query whose caret sits at its start
-    /// is left alone: `Backspace` there has nothing to remove, and the query is
-    /// not empty, so the panel stays open.
-    ///
-    /// `Esc` does not come here: it is the dismiss key and drains the query from
-    /// its end ([`Self::plugin_store_esc_or_close`]), so repeated presses still
-    /// close the panel whatever the caret was left at.
-    pub fn plugin_store_edit_or_close(&mut self) -> bool {
-        let Some(browser) = self.plugin_store.as_mut() else {
-            return false;
-        };
-        if !browser.query.is_empty() {
-            browser.backspace();
-            true
-        } else {
-            self.close_plugin_store();
-            false
-        }
-    }
-
     /// Handle `Esc` while the plugin-store panel is open (spec `pluginstores`
     /// FR-009, FR-012).
     ///
@@ -3479,30 +3454,6 @@ impl App {
             browser.last_install = Some(result.notice);
         }
         self.append_assistant_text(&result.report);
-    }
-
-    /// Handle `Backspace` while the connector-catalogue panel is open.
-    ///
-    /// Removes the character before the search field's caret and returns `true`
-    /// while the query is non-empty; when it is already empty, dismisses the
-    /// panel and returns `false`. A query whose caret sits at its start is left
-    /// alone, so `Backspace` there never closes the panel out from under a
-    /// non-empty search.
-    ///
-    /// `Esc` does not come here: it is the dismiss key and drains the query from
-    /// its end ([`Self::connector_catalogue_esc_or_close`]), so repeated presses
-    /// still close the panel whatever the caret was left at.
-    pub fn connector_catalogue_edit_or_close(&mut self) -> bool {
-        let Some(browser) = self.connector_store.as_mut() else {
-            return false;
-        };
-        if !browser.query.is_empty() {
-            browser.backspace();
-            true
-        } else {
-            self.close_connector_catalogue();
-            false
-        }
     }
 
     /// Handle `Esc` while the connector-catalogue panel is open.
