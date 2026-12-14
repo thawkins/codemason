@@ -420,11 +420,7 @@ fn add_git_source_times_out_on_a_remote_that_never_answers() {
     let AddError::Io(io) = &err else {
         panic!("expected AddError::Io, got {err:?}");
     };
-    assert!(
-        io.message_str().contains("timed out"),
-        "got: {}",
-        io.message_str()
-    );
+    assert!(io.to_string().contains("timed out"), "got: {}", io);
     assert!(
         elapsed < std::time::Duration::from_secs(20),
         "the clone must be killed at the timeout, took {elapsed:?}"
