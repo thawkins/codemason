@@ -501,13 +501,29 @@ impl App {
         // project's `specs/` root (used by `/spec reverse
         // --folder` chaining); otherwise the invoking directory
         // is used, as before.
+        let templates_root = folder.as_ref().map_or_else(
+            || self.cwd_path.join("specs"),
+            |target| std::path::Path::new(target).join("specs"),
+        );
+        let overrides = template_overrides(
+            &templates_root,
+            &specname,
+            &[
+                ("spec", "SPEC.md"),
+                ("plan", "PLAN.md"),
+                ("testplan", "TESTPLAN.md"),
+            ],
+        );
         let task = match folder {
             Some(target) => format!(
-                "{}\n\nWrite the spec directory under `{target}/specs/` \
+                "{}{overrides}\n\nWrite the spec directory under `{target}/specs/` \
                                  (absolute path), not the current directory.",
                 SpecCommand::build_create_prompt(&specname, &feature, from_research.as_deref(),)
             ),
-            None => SpecCommand::build_create_prompt(&specname, &feature, from_research.as_deref()),
+            None => format!(
+                "{}{overrides}",
+                SpecCommand::build_create_prompt(&specname, &feature, from_research.as_deref())
+            ),
         };
         let msg = Message::user_text(&sid, &task);
         self.session.messages.push(msg);
@@ -1833,7 +1849,12 @@ impl App {
         let agent = self.select_general_agent();
 
         // FR-008/FR-011: build prompt with plan_md for status preservation
-        let prompt = SpecCommand::build_update_prompt(&spec_id, &plan_md);
+        let mut prompt = SpecCommand::build_update_prompt(&spec_id, &plan_md);
+        prompt.push_str(&template_overrides(
+            &self.cwd_path.join("specs"),
+            &spec_id,
+            &[("plan", "PLAN.md"), ("testplan", "TESTPLAN.md")],
+        ));
         let sid = self.session.session_id.clone().unwrap_or_default();
         let msg = Message::user_text(&sid, &prompt);
         self.session.messages.push(msg);
@@ -1889,7 +1910,13 @@ impl App {
 
         let agent = self.select_general_agent();
 
-        let task = SpecCommand::build_specify_prompt(&specname, &feature, from_research.as_deref());
+        let mut task =
+            SpecCommand::build_specify_prompt(&specname, &feature, from_research.as_deref());
+        task.push_str(&template_overrides(
+            &self.cwd_path.join("specs"),
+            &specname,
+            &[("spec", "SPEC.md")],
+        ));
         let msg = Message::user_text(&sid, &task);
         self.session.messages.push(msg);
 
@@ -2001,6 +2028,11 @@ impl App {
             contracts_enabled,
             feedback_md,
         );
+        prompt.push_str(&template_overrides(
+            &self.cwd_path.join("specs"),
+            &spec_id,
+            &[("plan", "PLAN.md")],
+        ));
         // The constitution binds the plan through its Phase -1 gates, which
         // `/spec validate` then checks against the same articles.
         if sdd_cfg.constitution {
@@ -2713,7 +2745,12 @@ impl App {
                 match tokio::fs::read_to_string(&path).await {
                     Ok(content) => Ok((content, false)),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        let content = ConstitutionTemplate::generate();
+                        // A project override replaces the default articles.
+                        let content = codemason_specs::templates::project_template(
+                            &specs_root,
+                            "constitution",
+                        )
+                        .unwrap_or_else(ConstitutionTemplate::generate);
                         tokio::fs::create_dir_all(&specs_root)
                             .await
                             .map_err(|e| e.to_string())?;
@@ -2827,4 +2864,25 @@ fn spec_checklist_items(
         )?;
     }
     load_unchecked(spec_dir)
+}
+
+/// The template instructions for the project overrides that exist among
+/// `files` (`(template name, file name)` pairs), for appending to a
+/// generation prompt; empty when the project overrides none of them.
+fn template_overrides(
+    specs_root: &std::path::Path,
+    spec_id: &str,
+    files: &[(&str, &str)],
+) -> String {
+    files
+        .iter()
+        .filter_map(|(name, file)| {
+            codemason_specs::templates::project_template(specs_root, name).map(|t| {
+                codemason_specs::SpecCommand::build_template_instruction(
+                    &format!("specs/{spec_id}/{file}"),
+                    &t,
+                )
+            })
+        })
+        .collect()
 }

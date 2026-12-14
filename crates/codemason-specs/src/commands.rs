@@ -1472,6 +1472,29 @@ Do NOT modify any file. Do not call Write, Edit or any other tool that changes f
 
     // -- Clarify helpers (SPECKITGAP Phase 2) --
 
+    /// Build the instruction appended to a generation prompt when the project
+    /// overrides a template (`specs/.templates/<name>.md`, see
+    /// [`crate::templates::project_template`]).
+    ///
+    /// The template sets headings and section order; the prompt's own rules
+    /// (requirement numbering, the task table's columns, frontmatter) still
+    /// apply, because validation and `/spec impl` parse them.
+    ///
+    /// # Arguments
+    /// * `file` - The file the template is for, e.g. `specs/auth/SPEC.md`.
+    /// * `template` - The template's Markdown.
+    #[must_use]
+    pub fn build_template_instruction(file: &str, template: &str) -> String {
+        format!(
+            "\n\n**Project template for `{file}`.** Follow its headings and section \
+             order, replacing its guidance text with real content. Where it conflicts \
+             with the rules above (frontmatter, requirement IDs, the task table's \
+             columns), the rules above win, because validation and `/spec impl` \
+             parse them.\n\n```markdown\n{}\n```\n",
+            template.trim_end()
+        )
+    }
+
     /// Build the `/spec converge` prompt: the agent checks every requirement
     /// against the code and records the verdict.
     ///
