@@ -988,3 +988,58 @@ async fn container_bash_timeout_kills_the_in_sandbox_command() {
         "timeout error must name the timeout and keep partial output: {error}"
     );
 }
+
+/// Whether the host has `setsid`, which the watchdog script runs.
+fn host_has_setsid() -> bool {
+    std::process::Command::new("sh")
+        .args(["-c", "command -v setsid"])
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// The watchdog script reports a timeout as a timeout even when many run at
+/// once. It used to decide from whether the watchdog was still alive, which
+/// right after its `kill` it can be, so under load some timeouts came back as
+/// the command's own exit 137. Run on the host shell, so no container is
+/// needed.
+#[test]
+fn test_sandbox_timeout_script_reports_every_timeout_under_load() {
+    use codemason_agent::backend::container::{SANDBOX_TIMEOUT_EXIT, sandbox_timeout_script};
+    if !host_has_setsid() {
+        eprintln!("skipping: no setsid on PATH");
+        return;
+    }
+    let script = sandbox_timeout_script("sleep 300", 1);
+    // Every run is spawned before any is waited on: running them at once is
+    // the load that exposes the race, so the collect is the point.
+    #[allow(clippy::needless_collect)]
+    let runs: Vec<_> = (0..200)
+        .map(|_| {
+            std::process::Command::new("sh")
+                .args(["-c", &script])
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn sh")
+        })
+        .collect();
+    let codes: Vec<Option<i32>> = runs
+        .into_iter()
+        .map(|child| child.wait_with_output().expect("wait").status.code())
+        .collect();
+    let wrong: Vec<_> = codes
+        .iter()
+        .filter(|code| **code != Some(SANDBOX_TIMEOUT_EXIT))
+        .collect();
+    assert!(wrong.is_empty(), "timeouts not reported as such: {wrong:?}");
+
+    let quick = sandbox_timeout_script("exit 3", 5);
+    let status = std::process::Command::new("sh")
+        .args(["-c", &quick])
+        .status()
+        .expect("run sh");
+    assert_eq!(
+        status.code(),
+        Some(3),
+        "a command that ends keeps its status"
+    );
+}

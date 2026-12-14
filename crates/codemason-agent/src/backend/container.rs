@@ -694,7 +694,8 @@ impl ContainerBackend {
 
 /// Exit status the sandbox watchdog script reports when it killed the command
 /// (the same value GNU `timeout` uses).
-const SANDBOX_TIMEOUT_EXIT: i32 = 124;
+#[doc(hidden)]
+pub const SANDBOX_TIMEOUT_EXIT: i32 = 124;
 
 /// Extra seconds the host-side `exec` deadline allows beyond the `Bash`
 /// timeout, so the in-sandbox watchdog fires first.
@@ -708,12 +709,23 @@ const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
 /// so the command runs in its own session via `setsid` and a watchdog kills
 /// that whole process group. The script exits [`SANDBOX_TIMEOUT_EXIT`] when
 /// the watchdog fired, otherwise with the command's own status.
-fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
+///
+/// Whether the watchdog fired is read from a marker file it writes *before*
+/// it kills, not from whether it is still alive: right after its `kill` the
+/// watchdog shell can still be running, so "I could kill the watchdog" does
+/// not mean "it never fired", and under load a real timeout was reported as
+/// the command's own exit 137 (about 1 run in 25 of 300 concurrent ones).
+#[doc(hidden)]
+#[must_use]
+pub fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
     format!(
-        "setsid sh -lc {inner} & c=$!; \
-         setsid sh -c \"sleep {timeout_secs}; kill -KILL -$c\" 2>/dev/null & w=$!; \
-         wait $c; rc=$?; \
-         if kill -KILL -$w 2>/dev/null; then exit $rc; fi; exit {SANDBOX_TIMEOUT_EXIT}",
+        "f=$(mktemp) || exit 125; \
+         setsid sh -lc {inner} & c=$!; \
+         setsid sh -c \"sleep {timeout_secs}; echo fired > $f; kill -KILL -$c\" \
+         2>/dev/null & w=$!; \
+         wait $c; rc=$?; kill -KILL -$w 2>/dev/null; \
+         if [ -s \"$f\" ]; then rm -f \"$f\"; exit {SANDBOX_TIMEOUT_EXIT}; fi; \
+         rm -f \"$f\"; exit $rc",
         inner = sq(inner)
     )
 }
