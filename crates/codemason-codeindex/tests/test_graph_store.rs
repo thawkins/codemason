@@ -249,9 +249,6 @@ fn test_upsert_and_query_community() {
 
     assert_eq!(store.community_count().unwrap(), 1);
 
-    let members = store.query_community_members(1).unwrap();
-    assert_eq!(members.len(), 2);
-
     let all = store.query_all_communities().unwrap();
     assert_eq!(all.len(), 2);
     assert!(all.iter().all(|(_, c, _)| *c == 1));
@@ -382,7 +379,10 @@ fn test_existing_tables_unchanged() {
     store
         .set_file_deps(file_id, &[("b.rs".to_string(), "imports".to_string())])
         .unwrap();
-    assert_ne!(store.get_dependents("b.rs").unwrap(), [] as [i64; 0]);
+    assert_eq!(
+        store.get_file_deps(file_id).unwrap(),
+        [("b.rs".to_string(), "imports".to_string())]
+    );
 }
 // -- edge_count_by_kind / graph_node_count (graph status helpers) -------------
 

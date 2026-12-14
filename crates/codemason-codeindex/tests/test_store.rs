@@ -306,10 +306,6 @@ fn test_upsert_and_query_imports() {
     let got = store.get_file_imports(file_id).unwrap();
     assert_eq!(got.len(), 2);
     assert_eq!(got[0].imported_name, "HashMap");
-
-    let searched = store.query_imports("Hash").unwrap();
-    assert_eq!(searched.len(), 1);
-    assert_eq!(searched[0].imported_name, "HashMap");
 }
 
 #[test]
@@ -360,12 +356,7 @@ fn test_file_deps() {
 
     store.set_file_deps(file_id, &deps).unwrap();
 
-    let dependents = store.get_dependents("src/config.rs").unwrap();
-    assert_eq!(dependents.len(), 1);
-    assert_eq!(dependents[0], file_id);
-
-    let no_deps = store.get_dependents("nonexistent.rs").unwrap();
-    assert_eq!(no_deps, [] as [i64; 0]);
+    assert_eq!(store.get_file_deps(file_id).unwrap(), deps);
 }
 
 #[test]

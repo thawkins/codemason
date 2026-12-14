@@ -73,13 +73,13 @@ Dev-dependencies: tempfile, tokio (full+test-util), criterion.
 
 ### Module: store
 
-- **IndexStore** (struct) — SQLite-backed store; methods: `open`, `open_in_memory`, `upsert_file`, `get_file`, `list_files`, `delete_file`, `file_count`, `total_bytes`, `language_counts`, `get_stale_files`, `apply_diff`, `upsert_symbols`, `query_symbols`, `symbol_count`, `upsert_imports`, `query_imports`, `upsert_refs`, `find_references`, `set_file_deps`, `get_dependents`, `get_file_deps`, `schema_version`, `get_stats`, `upsert_edge_typed`, `edge_count`, `edge_count_by_kind`, `graph_node_count`, `community_count`, `delete_edges_for_symbols`.
+- **IndexStore** (struct) — SQLite-backed store; methods: `open`, `open_in_memory`, `upsert_file`, `get_file`, `list_files`, `delete_file`, `file_count`, `total_bytes`, `language_counts`, `get_stale_files`, `apply_diff`, `upsert_symbols`, `query_symbols`, `symbol_count`, `upsert_imports`, `upsert_refs`, `find_references`, `set_file_deps`, `get_file_deps`, `schema_version`, `get_stats`, `upsert_edge_typed`, `edge_count`, `edge_count_by_kind`, `graph_node_count`, `community_count`, `delete_edges_for_symbols`.
 
 ### Module: parser
 
 - **ParsedFile** (struct) — Output of parsing a single file.
 - **LanguageParser** (trait) — Language-specific parser; methods: `language_id`, `parse`.
-- **ParserRegistry** (struct) — Registry of language parsers; methods: `new`, `get`, `supported_languages`, `parse`.
+- **ParserRegistry** (struct) — Registry of language parsers; methods: `new`, `get`, `parse`.
 - Language parser submodules: `rust`, `python`, `typescript`, `go`, `c_cpp`, `java`, `hcl`, `openscad`, `cmake`, `gradle`, `gradle_kts`, `maven`, `util`.
 
 ### Module: search
@@ -106,6 +106,6 @@ Dev-dependencies: tempfile, tokio (full+test-util), criterion.
 
 ### Module: graph
 
-- **SymbolGraph** (struct) — Graph query/build interface; methods: `new`, `build`, `build_for_language`, `explain`, `path`, `communities`, `godnodes`, `export_json`, `export_report`, `edge_count`, `edge_count_by_confidence`, `all_edges`.
+- **SymbolGraph** (struct) — Graph query/build interface; methods: `new`, `build`, `explain`, `path`, `communities`, `godnodes`, `export_json`, `export_report`, `edge_count`, `edge_count_by_confidence`, `all_edges`.
 - **ExplainResult** / **Connection** / **PathResult** / **GodNode** / **CommunityInfo** / **BuildResult** (structs) — Graph query results.
 - Submodules: `edges`, `resolve`, `traverse`, `communities`, `export`.
