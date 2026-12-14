@@ -91,6 +91,8 @@
   `delete_background_task`.
 - Removed the superseded `codemason-tools-core` edit-log helpers
   `edit_log_summary` and `clear_edit_logs`; `/editlog` is unchanged.
+- Removed `IoError::message_str` from `codemason-plugins`; its `Display`
+  output is the same text.
 
 ### Fixed
 

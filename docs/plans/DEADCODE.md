@@ -171,6 +171,13 @@ Progress:
   (superseded by `clear_edit_log_contents`, which `/editlog clear` uses).
   Kept `set_edit_log_enabled` and `check_path_within_root_cached` (mirror
   used siblings).
+- `codemason-plugins`: done. Removed `IoError::message_str` (its `Display`
+  prints the same text; tests use `to_string()`). Kept `time_remaining`
+  (reads back the deadline `rearm_deadline` arms) and
+  `FixtureStoreFetcher::with_index` (test fixture). Owner decision open:
+  - `HostApiInstall::with_config`: production never attaches plugin
+    config, so the `codemason.config.get` host call always returns
+    `undefined`. Wire plugin config through or drop the host call.
 
 ## Execution order and verification
 
