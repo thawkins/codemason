@@ -3961,6 +3961,7 @@ graph LR
 | `/spec update <specname>` | Re-read `SPEC.md` and regenerate `PLAN.md` + `TESTPLAN.md` (preserves unchanged task IDs) |
 | `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
+| `/spec clarify <spec-id> [<focus>]` | Ask up to five questions about the spec's open questions and write the answers into `SPEC.md` (10.9) |
 | `/spec constitution [<amendment request>]` | Create `specs/CONSTITUTION.md` from the default articles if missing and show it; with a request, the agent amends it and logs the change (10.11) |
 | `/spec impl <id>` / `/spec implement <id>` | Transition spec to `in_progress` and generate plan |
 | `/spec jtbd <specname> [--force] [--agent <name>]` | Perform JTBD analysis and write `JTBD.md` in the spec folder |
@@ -4016,6 +4017,17 @@ During `/spec specify`, the LLM is instructed to insert
 `[NEEDS CLARIFICATION]` markers for ambiguous or underspecified requirements.
 These markers are detected during validation and block the `approved` status
 transition until resolved.
+
+`/spec clarify <spec-id> [<focus>]` resolves them. It lists the open
+questions in code (`clarify_findings`): the markers first, then the vague
+terms and undefined acronyms that ambiguity detection finds, each with its line
+number. With none it says so and asks nothing. Otherwise the agent picks at
+most five by impact (preferring the focus area when given), asks them one at a
+time with `AskUserQuestion` (a recommended option first, plus an "Other"
+option for a typed answer), and after each answer edits `SPEC.md`: it rewrites
+the requirement so it is testable, removes the marker, and records
+`- Q: ... -> A: ...` under `## Clarifications` / `### Session <date>`. It may
+not change the frontmatter, the status or any other file.
 
 ### 10.10 Production Feedback Loop
 

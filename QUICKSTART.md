@@ -1944,6 +1944,7 @@ as one `gather+analysis` stage.
 /research create llm-pricing "Current frontier model pricing" --age 30d
 /spec create async-await Add async/await ergonomics --from-research rust-async
 /spec specify async-await Add async/await ergonomics --from-research rust-async
+/spec clarify async-await
 /spec plan async-await "Rust 2024 edition, tokio runtime"
 /spec tasks async-await
 /spec feedback async-await "Users report panics on drop"
@@ -1959,6 +1960,12 @@ markers. It does NOT generate `PLAN.md`; use `/spec plan` after clarification.
 When `sdd.branch_per_spec` is enabled, it also creates a `spec/<specname>` git
 branch. `--from-research` links the spec to a research artifact via YAML
 frontmatter and adds a `## Related Research` section to the SPEC.md body.
+
+`/spec clarify <spec-id> [<focus>]` resolves the spec's
+`[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms: the agent
+asks up to five questions one at a time and writes each answer into
+`SPEC.md`, under a dated `## Clarifications` section. Run it between
+`/spec specify` and `/spec plan`.
 
 `/spec plan <spec-id> <tech-context>` generates (or regenerates)
 `specs/<spec-id>/PLAN.md` from the existing `SPEC.md` using the provided
@@ -2312,6 +2319,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/spec update <name>` | Regenerate PLAN.md and TESTPLAN.md from an edited SPEC.md |
 | `/spec add <name> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <name> <note>` | Append a production feedback note to FEEDBACK.md |
+| `/spec clarify <name> [<focus>]` | Ask up to five questions and write the answers into SPEC.md |
 | `/spec constitution [<request>]` | Create, show or amend specs/CONSTITUTION.md |
 | `/spec jtbd <name> [--force] [--agent <name>]` | Perform JTBD analysis on an existing spec |
 | `/spec list \|search \|show \|validate \|status \|task` | Spec lifecycle commands |

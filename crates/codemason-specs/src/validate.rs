@@ -722,6 +722,31 @@ impl fmt::Display for AmbiguityKind {
     }
 }
 
+/// List the open questions in a SPEC.md for `/spec clarify`, one line each.
+///
+/// `[NEEDS CLARIFICATION]` markers come first because the author flagged them
+/// on purpose and they block approval; the vague terms and undefined acronyms
+/// that [`detect_ambiguity`] finds follow. Each line names the 1-based line
+/// number and, for ambiguity, the nearest requirement ID, so the agent can
+/// find the text it must rewrite.
+#[must_use]
+pub fn clarify_findings(spec_md: &str) -> Vec<String> {
+    let markers = detect_clarification_markers(spec_md)
+        .into_iter()
+        .map(|m| format!("line {}: [NEEDS CLARIFICATION: {}]", m.line, m.question));
+    let ambiguity = detect_ambiguity(spec_md).into_iter().map(|a| {
+        let req = a
+            .requirement_id
+            .map(|id| format!(" ({id})"))
+            .unwrap_or_default();
+        format!(
+            "line {}{req}: {} \"{}\" - {}",
+            a.line, a.kind, a.term, a.suggestion
+        )
+    });
+    markers.chain(ambiguity).collect()
+}
+
 /// A single ambiguity issue detected in a SPEC.md (FR-015, T-026).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmbiguityIssue {

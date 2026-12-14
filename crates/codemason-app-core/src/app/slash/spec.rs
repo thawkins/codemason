@@ -151,6 +151,7 @@ impl App {
                     || sub == "plan"
                     || sub == "tasks"
                     || sub == "feedback"
+                    || sub == "clarify"
                     || sub == "govcreate"
                     || sub == "reverse" =>
             {
@@ -228,6 +229,15 @@ impl App {
             }
             SpecCommand::Tasks { spec_id } => {
                 if self.spec_tasks(&spec_manager, spec_id).await.is_break() {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+            SpecCommand::Clarify { spec_id, focus } => {
+                if self
+                    .spec_clarify(&spec_manager, spec_id, focus)
+                    .await
+                    .is_break()
+                {
                     return std::ops::ControlFlow::Break(());
                 }
             }
@@ -2162,6 +2172,102 @@ impl App {
                 ));
             }
         }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the `/spec` `SpecCommand::Clarify` arm.
+    ///
+    /// Finds the spec's open questions in code; with none it reports that and
+    /// asks nothing, otherwise it hands the list to the agent, which asks the
+    /// user up to five of them and writes each answer into `SPEC.md`.
+    ///
+    /// Returns `Break` when the spec cannot be read, so `slash_spec`
+    /// forwards it to the dispatcher.
+    async fn spec_clarify(
+        &mut self,
+        spec_manager: &(impl Fn() -> SpecManager + Sync),
+        spec_id: String,
+        focus: Option<String>,
+    ) -> std::ops::ControlFlow<()> {
+        use codemason_specs::SpecCommand;
+
+        let Some(sid) = self.spec_id_or_report("clarify", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
+        };
+        let mgr = spec_manager();
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let result: Result<String, String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                let spec = match mgr.read_spec(&sid).await {
+                    Ok(s) => s,
+                    Err(_e) => return Err(spec_not_found(&mgr, &spec_id).await),
+                };
+                if spec.status == codemason_specs::spec::SpecStatus::Archived {
+                    return Err(format!(
+                        "spec: '{spec_id}' is archived and cannot be updated"
+                    ));
+                }
+                Ok(spec.spec_md)
+            })
+        });
+        let spec_md = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: {e}");
+                self.append_assistant_text(&format!("From: /spec clarify\n\n**Error:** {e}"));
+                return std::ops::ControlFlow::Break(());
+            }
+        };
+
+        let findings = codemason_specs::clarify_findings(&spec_md);
+        if findings.is_empty() {
+            self.append_assistant_text(&format!(
+                "From: /spec clarify\n\nNo open questions in `specs/{spec_id}/SPEC.md`: \
+                 no `[NEEDS CLARIFICATION]` markers, vague terms or undefined acronyms."
+            ));
+            self.status = format!("spec: {spec_id} has no open questions");
+            return std::ops::ControlFlow::Continue(());
+        }
+
+        self.append_assistant_text(&format!(
+            "From: /spec clarify\n\nFound {} open question(s) in `specs/{spec_id}/SPEC.md`; \
+             asking up to five, one at a time.",
+            findings.len()
+        ));
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let prompt = SpecCommand::build_clarify_prompt(
+            &spec_id,
+            &spec_md,
+            &findings,
+            focus.as_deref(),
+            &today,
+        );
+        let sid_msg = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid_msg, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = format!("spec: clarifying {spec_id}");
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor
+                .process_message(&sid_msg, &prompt, &agent, flag)
+                .await
+            {
+                tracing::warn!(error = %e, "spec: clarify failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid_msg,
+                    error: format!("spec clarify failed: {e}"),
+                });
+            }
+        });
         std::ops::ControlFlow::Continue(())
     }
 

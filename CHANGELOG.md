@@ -4,6 +4,10 @@
 
 ### Added
 
+- `/spec clarify <spec-id> [<focus>]` lists the spec's `[NEEDS CLARIFICATION]`
+  markers, vague terms and undefined acronyms; when there are any, the agent
+  asks up to five of them one at a time and writes each answer into
+  `SPEC.md` (the requirement and a dated `## Clarifications` section).
 - `/spec constitution [<amendment request>]` creates `specs/CONSTITUTION.md`
   from the default articles when it is missing and shows it; with a request
   the agent amends it and logs a dated row with rationale and compatibility.

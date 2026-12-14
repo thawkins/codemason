@@ -36,6 +36,8 @@ mod test_ms04_spec_id_validation;
 mod test_slash_spec;
 #[path = "test_spec.rs"]
 mod test_spec;
+#[path = "test_spec_clarify.rs"]
+mod test_spec_clarify;
 #[path = "test_spec_commands.rs"]
 mod test_spec_commands;
 #[path = "test_spec_impl.rs"]

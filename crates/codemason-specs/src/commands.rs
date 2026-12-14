@@ -150,6 +150,14 @@ pub enum SpecCommand {
         /// Free-text feedback note (production metric, incident, user report).
         note: String,
     },
+    /// `/spec clarify <spec-id> [focus]`: ask the user about the spec's open
+    /// questions and write the answers back into `SPEC.md`.
+    Clarify {
+        /// Spec identifier (directory name under `specs/`).
+        spec_id: String,
+        /// Optional area to prioritise (e.g. "security").
+        focus: Option<String>,
+    },
     /// `/spec constitution [request]`: create `specs/CONSTITUTION.md` from
     /// the default template when it is missing, then show it (no request) or
     /// ask the agent to amend it (with a request).
@@ -569,6 +577,7 @@ const USAGE_SUBCOMMANDS: &[&str] = &[
     "plan",
     "tasks",
     "feedback",
+    "clarify",
     "govcreate",
     "reverse",
 ];
@@ -833,6 +842,20 @@ impl SpecCommand {
                     }
                 }
             }
+            "clarify" => {
+                let (spec_id, focus) = rest
+                    .trim()
+                    .split_once(char::is_whitespace)
+                    .map_or((rest.trim(), ""), |(s, f)| (s, f.trim()));
+                if crate::spec::SpecId::new(spec_id).is_none() {
+                    Self::Unknown("clarify".to_string())
+                } else {
+                    Self::Clarify {
+                        spec_id: spec_id.to_string(),
+                        focus: (!focus.is_empty()).then(|| focus.to_string()),
+                    }
+                }
+            }
             "constitution" => {
                 let request = rest.trim();
                 Self::Constitution {
@@ -906,6 +929,7 @@ impl SpecCommand {
                     | `/spec specify <specname> <feature description> [--from-research <name>]` | required `specname` + `feature description`, optional `--from-research` | Generate `specs/<specname>/SPEC.md` only (EARS spec with requirements and `[NEEDS CLARIFICATION]` markers). Does NOT generate PLAN.md - use `/spec plan` after clarification. When `sdd.branch_per_spec` is enabled, also creates a `spec/<specname>` git branch. `--from-research` links the spec to a research artifact via YAML frontmatter. |\n\
                     | `/spec plan <spec-id> <tech-context>` | required `spec-id` + `tech-context` | Generate (or regenerate) `specs/<spec-id>/PLAN.md` from the existing `SPEC.md` using the provided technology context as guidance. Coexists with `/spec update` which regenerates from an edited `SPEC.md` without tech context. |\n\
                     | `/spec tasks <spec-id>` | required `spec-id` | Generate `specs/<spec-id>/TASKS.md` containing an ordered task list derived from the existing `PLAN.md`, plus `specs/<spec-id>/quickstart.md` with key validation scenarios derived from `SPEC.md`. |\n\
+                    | `/spec clarify <spec-id> [<focus>]` | required `spec-id`, optional focus area | Ask up to five questions about the spec's `[NEEDS CLARIFICATION]` markers, vague terms and undefined acronyms, one at a time, and write each answer into `SPEC.md` and its dated `## Clarifications` section. Reports \"no open questions\" and asks nothing when there are none. |\n\
                     | `/spec constitution [<amendment request>]` | optional amendment request | Create `specs/CONSTITUTION.md` from the default articles when it is missing and show it; with a request, the agent amends it and records a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to its articles and `/spec validate` reports unjustified gate failures as errors. |\n\
                     | `/spec feedback <spec-id> <note>` | required `spec-id` + `note` | Append a production feedback note to `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during `/spec plan` regeneration. |\n\
                     Example: `/spec create websocket Add a real-time collaborative editing feature using WebSockets --from-research realtime-collab`"
@@ -1314,6 +1338,57 @@ Write `specs/{spec_id}/PLAN.md` with:
 Do NOT modify `SPEC.md` or any other file. Only write `specs/{spec_id}/PLAN.md`.{data_model_instruction}{contracts_instruction}{feedback_instruction}
 
 Use the `Write` tool to create the file. Ensure the plan is clear, actionable, and complete."
+        )
+    }
+
+    // -- Clarify helpers (SPECKITGAP Phase 2) --
+
+    /// Build the agent prompt for `/spec clarify`.
+    ///
+    /// The open questions are found in code ([`crate::validate::clarify_findings`])
+    /// so the agent starts from a fixed list; it chooses at most five by impact,
+    /// asks them one at a time through `AskUserQuestion`, and records each answer
+    /// as soon as it arrives, so an interrupted session keeps what was answered.
+    ///
+    /// # Arguments
+    ///
+    /// * `spec_id` - The spec identifier (directory name under `specs/`).
+    /// * `spec_md` - The current `SPEC.md` content.
+    /// * `findings` - The open questions, one per line.
+    /// * `focus` - Optional area to prioritise.
+    /// * `today` - Today's date as `YYYY-MM-DD`, used for the session heading.
+    #[must_use]
+    pub fn build_clarify_prompt(
+        spec_id: &str,
+        spec_md: &str,
+        findings: &[String],
+        focus: Option<&str>,
+        today: &str,
+    ) -> String {
+        let focus_line = focus.map_or(String::new(), |f| {
+            format!("**Focus:** prefer questions about {f}.\n\n")
+        });
+        let list: String = findings.iter().map(|f| format!("- {f}\n")).collect();
+        format!(
+            r"Clarify the specification `specs/{spec_id}/SPEC.md` with the user.
+
+{focus_line}**Open questions found in SPEC.md:**
+
+{list}
+**Current SPEC.md:**
+
+{spec_md}
+
+Rules:
+
+1. Pick at most 5 questions, the ones whose answers most change scope, data, security, or acceptance tests. Merge findings that share one answer. Skip findings that are not real ambiguity (for example a vague word in prose outside a requirement).
+2. Ask ONE question at a time with the `AskUserQuestion` tool. Give 2 to 4 short `options`, put your recommended answer first and mark it `(recommended)`, and add a last option `Other (I will type it)`. If the user picks that option, ask the same question again without options to get their own answer.
+3. After EACH answer, before asking the next question, edit SPEC.md:
+   - rewrite the affected requirement so it is specific and testable, and remove its `[NEEDS CLARIFICATION]` marker;
+   - add the question and answer as `- Q: <question> -> A: <answer>` under a `### Session {today}` heading inside a `## Clarifications` section (create the section before `## Glossary`, or at the end if there is none; reuse today's session heading if it exists).
+4. If the user says stop, done, or skip, stop asking and keep what was already written.
+5. Do NOT change the frontmatter or status, and do NOT modify any other file. Use the `Edit` tool on `specs/{spec_id}/SPEC.md` only.
+6. Finish with a short summary: the questions answered and any open questions left."
         )
     }
 

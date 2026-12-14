@@ -84,7 +84,7 @@ Done when: a spec whose PLAN.md violates an article without a Complexity
 Tracking entry fails `/spec validate`, and the test proves it fails without
 the wiring.
 
-### Phase 2 - `/spec clarify <id> [focus]` (G2). About 1 day.
+### Phase 2 - `/spec clarify <id> [focus]` (G2). Done 2026-12-14.
 
 1. Collect the `[NEEDS CLARIFICATION]` markers and the ambiguity issues from
    `detect_ambiguity`; if none, say so and stop.
