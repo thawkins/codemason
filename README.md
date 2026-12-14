@@ -724,7 +724,13 @@ per-project state lives in `.codemason/`. Start with
   flag followed by another option, and an empty `--status=` rather than
   silently listing everything; `/spec status` reports the transition it
   performed; deleting the active spec deactivates it and `/spec deactivate`
-  invalidates the cached prompt section. `/spec jtbd` performs
+  invalidates the cached prompt section. `/spec constitution` creates, shows
+  or amends the project constitution (`specs/CONSTITUTION.md`), which
+  `/spec plan` and `/spec validate` enforce through the Phase -1 gates when
+  `sdd.constitution` is on; `/spec clarify` asks up to five questions about a
+  spec's open questions and writes the answers into `SPEC.md`; `/spec analyze`
+  checks, without writing anything, that `SPEC.md`, `PLAN.md` and `TASKS.md`
+  agree, and `/spec impl` warns when it finds critical problems. `/spec jtbd` performs
   Jobs-To-Be-Done analysis on existing specs; `/spec update` regenerates
   `PLAN.md` and `TESTPLAN.md` from an edited `SPEC.md`; `/spec create` also emits a
   manual `TESTPLAN.md` test-plan artifact; `/spec govcreate` turns a system
