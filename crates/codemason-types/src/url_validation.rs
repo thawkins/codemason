@@ -13,17 +13,6 @@
 
 use std::net::IpAddr;
 
-/// A URL scheme an instance base URL may use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstanceScheme {
-    /// `https://` - the only scheme that keeps the token confidential. Required
-    /// for any host other than loopback.
-    Https,
-    /// `http://` - accepted only for a loopback host, where the traffic never
-    /// leaves the machine (a locally-run GitLab container).
-    HttpLoopback,
-}
-
 /// The reason an instance URL was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstanceUrlError {
@@ -127,17 +116,6 @@ pub fn validate_instance_url(raw: &str) -> Result<String, InstanceUrlError> {
     normalised.set_query(None);
     normalised.set_fragment(None);
     Ok(normalised.as_str().trim_end_matches('/').to_string())
-}
-
-/// Classify the scheme of a validated instance URL (for callers that want to
-/// report `http://` explicitly).
-#[must_use]
-pub fn instance_scheme(validated: &str) -> InstanceScheme {
-    if validated.starts_with("http://") {
-        InstanceScheme::HttpLoopback
-    } else {
-        InstanceScheme::Https
-    }
 }
 
 /// Return `true` when `host` names the local machine.

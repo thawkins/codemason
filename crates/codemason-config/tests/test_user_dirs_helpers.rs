@@ -77,10 +77,6 @@ fn test_global_state_and_subdirectory_helpers() {
         user_dirs::global_state_dir().as_deref(),
         Some(root.as_path())
     );
-    assert_eq!(
-        user_dirs::global_instructions_dir().as_deref(),
-        Some(root.as_path())
-    );
 
     assert_child(&root, &user_dirs::global_memory_dir(), "memory");
     assert_child(&root, &user_dirs::global_agents_dir(), "agents");

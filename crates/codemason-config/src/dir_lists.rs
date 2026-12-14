@@ -316,20 +316,6 @@ pub fn get_compiled_denylist() -> Arc<GlobSet> {
     }
 }
 
-/// Invalidate both compiled caches so the next call re-reads the in-memory
-/// source patterns.  Call this after mutating the allowlist or denylist.
-pub fn invalidate_compiled_caches() {
-    // Recompile from the current in-memory pattern lists. A poisoned lock is
-    // the only failure mode; log it so a permanently stale glob cache is
-    // diagnosable rather than invisible.
-    if let Err(e) = recompile_allowlist() {
-        tracing::warn!(error = %e, "allowlist recompile failed");
-    }
-    if let Err(e) = recompile_denylist() {
-        tracing::warn!(error = %e, "denylist recompile failed");
-    }
-}
-
 // -- Write accessors -----------------------------------------------------------
 
 /// Scope for config persistence: project-local or user-global (shared with

@@ -116,6 +116,57 @@ test and delete the item; if the item is a test seam (`*_for_tests`,
 the list with the scan script (below) before starting; do this one crate per
 PR.
 
+Rescan on 2026-12-14: 330 items, 92 of them test seams (kept), 238
+candidates. Rules applied, in addition to the above: keep accessors that
+mirror a used sibling (e.g. `is_one_shot` beside `is_repeating`) and
+guard-test helpers; ask the owner before deleting a spec'd feature that was
+never wired.
+
+Progress:
+
+- `codemason-types`: done. Removed `html_to_plain_text`/`decode_entities`
+  (served the removed browser module) and `instance_scheme`/`InstanceScheme`.
+  Kept `clear_secret_registry` (seam), `is_rename_spelling` (guard helper),
+  `is_one_shot`, `initial_next_due`.
+- Activity-log resume/rollback API (types + storage): removed on the owner's
+  decision (2026-12-14): `Projection` and its row types, `RollbackResult`,
+  `ResumeResult`, the consistency validator, and `ActivityLog`'s replay,
+  rollback, resume, branch and checkpoint/interruption helpers. The
+  `EventKind` schema and `run_status` are unchanged.
+- `codemason-config`: done. Removed `acp_enabled`, `enabled_acp_agents`,
+  `resolve_acp_agent` (superseded by `acp_agent_for`, which never falls back
+  to `default_agent`), both `stores_mut`, `invalidate_compiled_caches` and
+  `global_instructions_dir`. Kept `is_denied`, `is_inject_and_run`.
+  Owner decisions open:
+  - `has_unknown_execution_backend`: meant to let a caller warn about a
+    mistyped `execution_backend`; nothing shows that warning. Wire it up or
+    delete it.
+  - `automation_enabled`: SPEC.md and `docs/howtos/config.md` say automation
+    is off unless an `automation` block sets `enabled: true`, and this
+    function implements that. Production ignores it: `automation_config()`
+    defaults the switch to on (`automation.rs`). Harmless today (no block
+    means no automations), but spec and code disagree; decide which is right
+    before deleting the function.
+- `codemason-storage`: done. Removed `ActivityLog::next_seq`,
+  `find_tool_call_pair` and `find_by_id` (query helpers nothing reads; tests
+  use `read_run`/`last_seq`), and the background-task writers
+  `append_background_task_output`, `set_background_task_output` and
+  `delete_background_task` (superseded by
+  `set_background_task_output_and_status` and `cleanup_background_tasks`).
+  Kept: `has_reader` (PERF-069 observation), `get_event`, `count_memories`
+  and `list_all_memories` (cross-project read-backs the agent tests rely on),
+  `get_project_by_worktree` and `set_session_checkout` (mirror used
+  siblings), and `set_autofix_paused` (test setup: production pauses
+  through `pause_autofix_if_current` from the watcher, FR-19, and
+  `set_session_autofix` clears the pause). Owner decisions open, each a
+  spec'd feature never wired:
+  - `ActivityLog::record_permission_decision`: permission decisions are
+    never written to the activity log.
+  - `ActivityLog::expire_runs_older_than` and `run_last_activity`: activity
+    runs are never expired (FR-016 retention).
+  - `delete_initiative`: initiatives can be created and updated but never
+    deleted.
+
 ## Execution order and verification
 
 1. Phase 1 - in a separate pull request.

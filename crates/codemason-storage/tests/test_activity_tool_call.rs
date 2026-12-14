@@ -4,10 +4,6 @@
 //! FR-004: "When a tool call completes, the system shall record both the tool
 //! invocation and its result as ordered events, linked by a shared tool-call
 //! identifier, before the next model invocation reads the result."
-//!
-//! NOTE: This file was accidentally overwritten during T-006 and is restored
-//! here so the T-005 record_tool_call / record_tool_result /
-//! find_tool_call_pair methods retain their dedicated test coverage.
 
 #![forbid(unsafe_code)]
 
@@ -90,9 +86,10 @@ fn tool_call_and_result_are_linked_by_shared_id() {
     log.record_tool_result(&run, "link-1", "read", true, "content")
         .expect("result");
 
-    let (call, result) = log.find_tool_call_pair(&run, "link-1").expect("find");
-    let call = call.expect("call exists");
-    let result = result.expect("result exists");
+    let events = log.read_run(&run).expect("read");
+    let [call, result] = events.as_slice() else {
+        panic!("expected two events, got {}", events.len());
+    };
     assert!(call.seq < result.seq);
     let call_id = match &call.kind {
         EventKind::ToolCall { tool_call_id, .. } => tool_call_id.clone(),
@@ -103,27 +100,6 @@ fn tool_call_and_result_are_linked_by_shared_id() {
         _ => unreachable!(),
     };
     assert_eq!(call_id, result_id, "linked by shared tool_call_id");
-}
-
-#[test]
-fn find_tool_call_pair_returns_call_only_before_result() {
-    // FR-004: before the result is recorded, only the invocation is found.
-    let log = ActivityLog::open_in_memory().expect("open");
-    let run = RunId::from("run-1");
-    log.record_tool_call(&run, "half", "read", "{}")
-        .expect("call");
-    let (call, result) = log.find_tool_call_pair(&run, "half").expect("find");
-    assert!(call.is_some());
-    assert!(result.is_none());
-}
-
-#[test]
-fn find_tool_call_pair_returns_none_none_for_unknown_id() {
-    let log = ActivityLog::open_in_memory().expect("open");
-    let run = RunId::from("run-1");
-    let (call, result) = log.find_tool_call_pair(&run, "nope").expect("find");
-    assert!(call.is_none());
-    assert!(result.is_none());
 }
 
 #[test]
@@ -170,14 +146,6 @@ fn multiple_tool_calls_each_get_distinct_sequence_numbers() {
     assert_eq!(r1.seq, 1);
     assert_eq!(c2.seq, 2);
     assert_eq!(r2.seq, 3);
-
-    // Each pair resolves independently.
-    let (call1, res1) = log.find_tool_call_pair(&run, "c1").expect("find");
-    let (call2, res2) = log.find_tool_call_pair(&run, "c2").expect("find");
-    assert_eq!(call1.unwrap().seq, 0);
-    assert_eq!(res1.unwrap().seq, 1);
-    assert_eq!(call2.unwrap().seq, 2);
-    assert_eq!(res2.unwrap().seq, 3);
 }
 
 #[test]

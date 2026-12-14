@@ -129,7 +129,6 @@ fn record_model_message_failure_does_not_advance_state() {
     let run = RunId::from("run-1");
     log.record_model_message(&run, "user", "first", None)
         .expect("record");
-    assert_eq!(log.next_seq(&run).unwrap(), 1);
     assert_eq!(log.last_seq(&run).unwrap(), Some(0));
     assert_eq!(log.count(&run).unwrap(), 1);
 }

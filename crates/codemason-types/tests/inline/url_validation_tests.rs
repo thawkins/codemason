@@ -85,12 +85,3 @@ fn test_query_and_fragment_are_rejected_from_the_base() {
         "https://gitlab.example.com/base"
     );
 }
-
-#[test]
-fn test_instance_scheme_classification() {
-    assert_eq!(instance_scheme("https://gitlab.com"), InstanceScheme::Https);
-    assert_eq!(
-        instance_scheme("http://localhost:8080"),
-        InstanceScheme::HttpLoopback
-    );
-}

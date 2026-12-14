@@ -12,10 +12,6 @@ mod target_temp;
 #[allow(unused_imports)]
 pub use target_temp::{test_temp_dir, test_temp_root};
 
-#[path = "test_activity_branch.rs"]
-mod test_activity_branch;
-#[path = "test_activity_checkpoint.rs"]
-mod test_activity_checkpoint;
 #[path = "test_activity_concurrent.rs"]
 mod test_activity_concurrent;
 #[path = "test_activity_event_id.rs"]
@@ -32,16 +28,10 @@ mod test_activity_model_step;
 mod test_activity_mutation_rejected;
 #[path = "test_activity_permission_decision.rs"]
 mod test_activity_permission_decision;
-#[path = "test_activity_pruning.rs"]
-mod test_activity_pruning;
-#[path = "test_activity_replay.rs"]
-mod test_activity_replay;
 #[path = "test_activity_resume.rs"]
 mod test_activity_resume;
 #[path = "test_activity_retention.rs"]
 mod test_activity_retention;
-#[path = "test_activity_rollback.rs"]
-mod test_activity_rollback;
 #[path = "test_activity_termination.rs"]
 mod test_activity_termination;
 #[path = "test_activity_tool_call.rs"]

@@ -208,15 +208,3 @@ pub fn global_gitlab_token_path() -> Option<PathBuf> {
 pub fn global_gitlab_config_path() -> Option<PathBuf> {
     global_state_dir().map(|d| d.join("gitlab_config.json"))
 }
-
-/// Return the AGENTS.md global instruction file directory.
-///
-/// This is the directory that `collect_agents_md_content_with_discovery`
-/// resolves as "the global directory" for `AGENTS.md` / `CLAUDE.md` /
-/// `INSTRUCTIONS.md` files when the project root has no instruction file.
-/// The resolved path is used for discovery only - actual loading is
-/// per-file inside the walker.
-#[must_use]
-pub fn global_instructions_dir() -> Option<PathBuf> {
-    global_state_dir()
-}

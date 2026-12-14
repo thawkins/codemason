@@ -170,13 +170,6 @@ impl ConnectorsConfig {
         self.stores.clone().unwrap_or_default()
     }
 
-    /// Ensure a `stores` block is present (for mutation) and return it mutably,
-    /// creating the compiled-default block when the section is absent.
-    pub fn stores_mut(&mut self) -> &mut ConnectorStoresConfig {
-        self.stores
-            .get_or_insert_with(ConnectorStoresConfig::default)
-    }
-
     /// The configured URL for the named catalogue, if any (FR-024). A `None` or
     /// empty value means the compiled default endpoint applies.
     #[must_use]

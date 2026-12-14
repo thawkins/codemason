@@ -292,13 +292,12 @@ fn test_add_and_remove_allowed_roots_round_trip() {
 
 #[test]
 #[serial_test::serial]
-fn test_invalidate_compiled_caches_rebuilds_from_memory() {
+fn test_add_allowlist_recompiles_from_memory() {
     let _sandbox = Sandbox::new();
     let pattern = "zz_invalidate_probe/**";
 
+    // `add_allowlist` recompiles from the in-memory pattern list.
     dir_lists::add_allowlist(pattern, Scope::Project).expect("add allowlist");
-    // Wipe then rebuild: the recompile reads the in-memory pattern list.
-    dir_lists::invalidate_compiled_caches();
     assert!(dir_lists::get_compiled_allowlist().is_match("zz_invalidate_probe/a.rs"));
     assert!(dir_lists::get_allowlist().iter().any(|e| e == pattern));
 

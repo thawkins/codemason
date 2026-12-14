@@ -1906,8 +1906,7 @@ impl App {
     /// `config`, `list`, `status`) only call read-only `ActivityLog` methods
     /// (`journal_mode`, `list_runs`, `count`, `run_status`, `read_run`).
     /// None of them invoke `append`, `append_new`, `record_*`, `expire_run`,
-    /// `archive_run`, `try_delete_event`, `try_update_event`,
-    /// `branch_from_checkpoint`, or `resume_run`.  The only non-`SELECT`
+    /// `archive_run`, `try_delete_event`, or `try_update_event`.  The only non-`SELECT`
     /// SQL executed is the idempotent schema setup inside `ActivityLog::open`
     /// (`CREATE TABLE IF NOT EXISTS`, `PRAGMA journal_mode=WAL`), which does
     /// not insert, update, delete, or archive any activity events.
