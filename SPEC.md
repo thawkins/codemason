@@ -3911,12 +3911,12 @@ event plumbing):
 
 ```text
 specs/
+├── CONSTITUTION.md      # Optional: project constitution shared by every spec (10.11)
 └── testspec/
     ├── SPEC.md          # EARS requirements and status (required)
     ├── PLAN.md          # Implementation tasks and Phase -1 gates
     ├── TASKS.md         # Ordered task list extracted from PLAN.md
     ├── TESTPLAN.md      # Manual test-plan with TC-NNN test cases
-    ├── CONSTITUTION.md  # Optional: project constitution with nine articles
     ├── data-model.md    # Optional: data-model artifact (gated by sdd.data_model)
     ├── contracts/       # Optional: API contracts directory (gated by sdd.contracts)
     ├── quickstart.md    # Key validation scenarios derived from SPEC.md
@@ -3961,6 +3961,7 @@ graph LR
 | `/spec update <specname>` | Re-read `SPEC.md` and regenerate `PLAN.md` + `TESTPLAN.md` (preserves unchanged task IDs) |
 | `/spec add <id> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <spec-id> <note>` | Append a production feedback note to `FEEDBACK.md` |
+| `/spec constitution [<amendment request>]` | Create `specs/CONSTITUTION.md` from the default articles if missing and show it; with a request, the agent amends it and logs the change (10.11) |
 | `/spec impl <id>` / `/spec implement <id>` | Transition spec to `in_progress` and generate plan |
 | `/spec jtbd <specname> [--force] [--agent <name>]` | Perform JTBD analysis and write `JTBD.md` in the spec folder |
 | `/spec list [--status <status>] [--prefix <prefix>] [--archived]` | List specs with optional filtering; `--status=<s>` is accepted too, and an unknown status or flag, a flag followed by another option, or an empty `--status=` is an error instead of a full listing |
@@ -3993,6 +3994,7 @@ opt-in Spec-Driven Development capabilities:
 | `data_model` | `false` | Generate `data-model.md` during `/spec plan` |
 | `contracts` | `false` | Generate `contracts/` directory during `/spec plan` |
 | `feedback_loop` | `false` | Surface `FEEDBACK.md` notes during `/spec plan` regeneration |
+| `constitution` | `false` | Bind `/spec plan` to `specs/CONSTITUTION.md` and check it in `/spec validate` (10.11) |
 
 ### 10.8 Consistency Validation
 
@@ -4144,10 +4146,25 @@ card or the record for one run, never both.
 
 ### 10.11 Constitutional Amendment Process
 
-When a spec directory contains a `CONSTITUTION.md`, amendments require
-explicit rationale documentation, a backwards-compatibility assessment, and
-a dated changelog entry within the file. The constitution parser validates
-the nine-article structure and the amendment process.
+The project constitution is one file, `specs/CONSTITUTION.md`, shared by
+every spec. Articles are `## Article <n>: <Title>` headings; amendments are
+rows of a `## Amendment Log` table (date, article, rationale, compatibility).
+
+- `/spec constitution` creates the file from the five default articles
+  (Library-First, Simplicity, Anti-Abstraction, Integration-First Testing,
+  Constitutional Amendment Process) when it is missing, then shows it.
+  `/spec constitution <request>` hands the change to the agent, which may edit
+  only that file and must add a log row with no empty cell.
+- With `sdd.constitution` on, `/spec plan` appends every article to its prompt
+  and requires a `## Phase -1 Gates` checklist (Simplicity, Anti-Abstraction,
+  Integration-First), with a `## Complexity Tracking` section for any gate the
+  plan cannot pass.
+- With `sdd.constitution` on, `/spec validate` reports a `Constitution` error
+  for each unchecked gate whose article (matched by title prefix, so
+  "Integration-First" governs "Integration-First Testing") is in the
+  constitution, unless PLAN.md has a `## Complexity Tracking` section. A gate
+  whose article was removed is not enforced. A log row missing its date,
+  rationale or compatibility is an error. No `CONSTITUTION.md` adds no checks.
 
 ### 10.12 Project Scaffolding (`/new`)
 

@@ -1947,6 +1947,8 @@ as one `gather+analysis` stage.
 /spec plan async-await "Rust 2024 edition, tokio runtime"
 /spec tasks async-await
 /spec feedback async-await "Users report panics on drop"
+/spec constitution
+/spec constitution "Allow up to four projects for plugin hosts"
 /spec jtbd async-await
 /spec update async-await
 ```
@@ -1972,6 +1974,13 @@ deterministic extractions — no LLM call required.
 `/spec feedback <spec-id> <note>` appends a production feedback note to
 `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during
 `/spec plan` regeneration so real-world issues inform plan updates.
+
+`/spec constitution [<request>]` creates `specs/CONSTITUTION.md` from the
+default articles if it is missing and shows it; with a request, the agent
+amends it and records a dated `## Amendment Log` row. Turn on
+`sdd.constitution` in `codemason.json` to make `/spec plan` answer to the
+articles through its `## Phase -1 Gates` checklist and `/spec validate` report
+unjustified gate failures as errors.
 
 `/spec update <specname>` re-reads the existing `specs/<specname>/SPEC.md`
 and regenerates `PLAN.md` and `TESTPLAN.md` to match the current requirements.
@@ -2303,6 +2312,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/spec update <name>` | Regenerate PLAN.md and TESTPLAN.md from an edited SPEC.md |
 | `/spec add <name> <requirement>` | Add an incremental requirement to an existing spec |
 | `/spec feedback <name> <note>` | Append a production feedback note to FEEDBACK.md |
+| `/spec constitution [<request>]` | Create, show or amend specs/CONSTITUTION.md |
 | `/spec jtbd <name> [--force] [--agent <name>]` | Perform JTBD analysis on an existing spec |
 | `/spec list \|search \|show \|validate \|status \|task` | Spec lifecycle commands |
 | `/new --language <lang> --type <type> [--stack <name>] [--github\|--gitlab]` | Scaffold a new project in the current directory (46 canonical languages spanning the codeindex scanner set, from rust/python to json/sql/cmake; library/cmdline/tui/gui/webapp; optional GitHub/GitLab hosting + push) |

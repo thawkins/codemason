@@ -47,5 +47,5 @@ pub use validate::{
     ContradictionKind, GapIssue, GapKind, Issue, Report, SddFlags, Severity, detect_ambiguity,
     detect_clarification_markers, detect_contradictions, detect_ears_template, detect_gaps,
     parse_requirements, validate, validate_clarifications, validate_consistency,
-    validate_with_flags,
+    validate_constitution, validate_with_constitution, validate_with_flags,
 };

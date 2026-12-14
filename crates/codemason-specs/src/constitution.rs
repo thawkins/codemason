@@ -110,6 +110,36 @@ impl Constitution {
         specs_root.join("CONSTITUTION.md")
     }
 
+    /// Load `CONSTITUTION.md` from the specs root.
+    ///
+    /// A missing file is not an error: it yields [`Constitution::empty`], so
+    /// projects without a constitution keep their current behaviour (FR-018).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SpecError::Io`] when the file exists but cannot be read.
+    pub fn load(specs_root: &Path) -> Result<Self, SpecError> {
+        match std::fs::read_to_string(Self::path(specs_root)) {
+            Ok(content) => Ok(parse_constitution(&content)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::empty()),
+            Err(e) => Err(SpecError::Io(e)),
+        }
+    }
+
+    /// Find the article that governs a Phase -1 gate.
+    ///
+    /// Gate names are shorter than article titles ("Integration-First" governs
+    /// "Integration-First Testing"), so the match is a case-insensitive title
+    /// prefix. Returns `None` when the constitution has no such article, which
+    /// means the project has not adopted that principle.
+    #[must_use]
+    pub fn article_for_gate(&self, gate: &str) -> Option<&Article> {
+        let gate = gate.to_ascii_lowercase();
+        self.articles
+            .iter()
+            .find(|a| a.title.to_ascii_lowercase().starts_with(&gate))
+    }
+
     /// Apply a constitutional amendment, returning updated markdown (FR-016).
     ///
     /// Validates that the amendment request has:

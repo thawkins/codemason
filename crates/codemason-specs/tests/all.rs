@@ -16,6 +16,8 @@ pub use target_temp::{test_temp_dir, test_temp_root};
 mod test_backward_compat;
 #[path = "test_clarification_code_spans.rs"]
 mod test_clarification_code_spans;
+#[path = "test_constitution_wiring.rs"]
+mod test_constitution_wiring;
 #[path = "test_git_branch.rs"]
 mod test_git_branch;
 #[path = "test_govcreate_authoring.rs"]

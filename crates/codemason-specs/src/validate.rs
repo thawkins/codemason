@@ -10,6 +10,7 @@
 //! [`validate_with_flags`]. When a flag is `false`, the corresponding
 //! SDD-specific check is skipped so existing workflows are not disrupted.
 
+use crate::constitution::Constitution;
 use crate::plan_parser::PlanParser;
 use crate::spec::{EarsTemplate, Spec, SpecStatus};
 use regex::Regex;
@@ -219,6 +220,9 @@ pub enum Category {
     Gap,
     /// Phase -1 pre-implementation gate not checked (FR-008).
     PhaseMinusOneGate,
+    /// Plan breaks a `CONSTITUTION.md` article without justification, or the
+    /// constitution's amendment log is incomplete.
+    Constitution,
 }
 
 impl fmt::Display for Category {
@@ -235,6 +239,7 @@ impl fmt::Display for Category {
             Self::Contradiction => write!(f, "Contradiction"),
             Self::Gap => write!(f, "Gap"),
             Self::PhaseMinusOneGate => write!(f, "Phase -1 Gate"),
+            Self::Constitution => write!(f, "Constitution"),
         }
     }
 }
@@ -1427,6 +1432,21 @@ pub fn validate(spec: &Spec) -> Report {
 /// preserving existing workflows for users who have not opted in.
 #[must_use]
 pub fn validate_with_flags(spec: &Spec, flags: &SddFlags) -> Report {
+    validate_with_constitution(spec, flags, &Constitution::empty())
+}
+
+/// Validate a spec against the project constitution as well as the flags.
+///
+/// Runs every check [`validate_with_flags`] runs and, when
+/// `flags.constitution` is set, [`validate_constitution`]. An empty
+/// constitution (no `CONSTITUTION.md`) adds nothing, so the result equals
+/// [`validate_with_flags`].
+#[must_use]
+pub fn validate_with_constitution(
+    spec: &Spec,
+    flags: &SddFlags,
+    constitution: &Constitution,
+) -> Report {
     let mut report = Report::new();
 
     // Core checks - always run.
@@ -1443,6 +1463,9 @@ pub fn validate_with_flags(spec: &Spec, flags: &SddFlags) -> Report {
     }
     if flags.phase_minus_one_gates {
         validate_phase_minus_one_gates(spec, &mut report);
+    }
+    if flags.constitution {
+        validate_constitution(spec, constitution, &mut report);
     }
 
     report.sort();
@@ -1832,6 +1855,50 @@ pub fn validate_phase_minus_one_gates(spec: &Spec, report: &mut Report) {
                  acknowledged before implementation (FR-008)"
             ),
         ));
+    }
+}
+
+/// Check PLAN.md against the project constitution.
+///
+/// The Phase -1 gates are where a plan answers to the constitution: a gate
+/// left unchecked means the plan breaks the principle behind it. That is an
+/// error only when the constitution actually carries the governing article
+/// (a project that dropped the article has not adopted the principle) and
+/// PLAN.md has no `## Complexity Tracking` section justifying the exception.
+/// Incomplete amendment-log entries are reported as errors too, because an
+/// amendment without rationale or compatibility notes is not a valid change
+/// of the rules.
+pub fn validate_constitution(spec: &Spec, constitution: &Constitution, report: &mut Report) {
+    if constitution.is_empty() {
+        return;
+    }
+    for issue in constitution.validate_amendments() {
+        report.add(Issue::new(
+            Severity::Error,
+            Category::Constitution,
+            format!("CONSTITUTION.md: {}", issue.message),
+        ));
+    }
+    if spec.plan_md.trim().is_empty() {
+        return;
+    }
+    let gates = PlanParser::parse_phase_minus_one_gates(&spec.plan_md);
+    if gates.has_complexity_tracking {
+        return;
+    }
+    for gate_name in gates.unchecked_required_gates() {
+        if let Some(article) = constitution.article_for_gate(gate_name) {
+            report.add(Issue::new(
+                Severity::Error,
+                Category::Constitution,
+                format!(
+                    "Phase -1 gate '{gate_name}' is unchecked, so the plan breaks \
+                     Article {}: {}; justify it in a '## Complexity Tracking' section \
+                     of PLAN.md or change the plan",
+                    article.number, article.title
+                ),
+            ));
+        }
     }
 }
 

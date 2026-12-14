@@ -150,6 +150,13 @@ pub enum SpecCommand {
         /// Free-text feedback note (production metric, incident, user report).
         note: String,
     },
+    /// `/spec constitution [request]`: create `specs/CONSTITUTION.md` from
+    /// the default template when it is missing, then show it (no request) or
+    /// ask the agent to amend it (with a request).
+    Constitution {
+        /// Free-text amendment request; `None` shows the constitution.
+        request: Option<String>,
+    },
 
     /// Create a project from a system architecture document (URL or local
     /// file/folder): acquire the referenced content, extract the architecture
@@ -826,6 +833,12 @@ impl SpecCommand {
                     }
                 }
             }
+            "constitution" => {
+                let request = rest.trim();
+                Self::Constitution {
+                    request: (!request.is_empty()).then(|| request.to_string()),
+                }
+            }
             "govcreate" => parse_govcreate(rest),
             "reverse" => parse_reverse(rest),
             // A `/spec reverse` invocation whose *first* token after `reverse`
@@ -893,6 +906,7 @@ impl SpecCommand {
                     | `/spec specify <specname> <feature description> [--from-research <name>]` | required `specname` + `feature description`, optional `--from-research` | Generate `specs/<specname>/SPEC.md` only (EARS spec with requirements and `[NEEDS CLARIFICATION]` markers). Does NOT generate PLAN.md - use `/spec plan` after clarification. When `sdd.branch_per_spec` is enabled, also creates a `spec/<specname>` git branch. `--from-research` links the spec to a research artifact via YAML frontmatter. |\n\
                     | `/spec plan <spec-id> <tech-context>` | required `spec-id` + `tech-context` | Generate (or regenerate) `specs/<spec-id>/PLAN.md` from the existing `SPEC.md` using the provided technology context as guidance. Coexists with `/spec update` which regenerates from an edited `SPEC.md` without tech context. |\n\
                     | `/spec tasks <spec-id>` | required `spec-id` | Generate `specs/<spec-id>/TASKS.md` containing an ordered task list derived from the existing `PLAN.md`, plus `specs/<spec-id>/quickstart.md` with key validation scenarios derived from `SPEC.md`. |\n\
+                    | `/spec constitution [<amendment request>]` | optional amendment request | Create `specs/CONSTITUTION.md` from the default articles when it is missing and show it; with a request, the agent amends it and records a dated `## Amendment Log` row with rationale and compatibility. With `sdd.constitution` on, `/spec plan` must answer to its articles and `/spec validate` reports unjustified gate failures as errors. |\n\
                     | `/spec feedback <spec-id> <note>` | required `spec-id` + `note` | Append a production feedback note to `specs/<spec-id>/FEEDBACK.md`. Notes are advisory and surfaced during `/spec plan` regeneration. |\n\
                     Example: `/spec create websocket Add a real-time collaborative editing feature using WebSockets --from-research realtime-collab`"
     }
@@ -1300,6 +1314,78 @@ Write `specs/{spec_id}/PLAN.md` with:
 Do NOT modify `SPEC.md` or any other file. Only write `specs/{spec_id}/PLAN.md`.{data_model_instruction}{contracts_instruction}{feedback_instruction}
 
 Use the `Write` tool to create the file. Ensure the plan is clear, actionable, and complete."
+        )
+    }
+
+    // -- Constitution helpers (SPECKITGAP Phase 1) --
+
+    /// Build the `/spec plan` prompt instruction that binds the plan to the
+    /// project constitution.
+    ///
+    /// Lists every article and asks for the `## Phase -1 Gates` checklist that
+    /// `/spec validate` checks, plus a `## Complexity Tracking` section for
+    /// any gate the plan cannot pass. Returns an empty string for an empty
+    /// constitution, so the prompt is unchanged when none exists.
+    ///
+    /// # Arguments
+    ///
+    /// * `constitution` - The parsed `specs/CONSTITUTION.md`.
+    #[must_use]
+    pub fn build_constitution_instruction(
+        constitution: &crate::constitution::Constitution,
+    ) -> String {
+        if constitution.is_empty() {
+            return String::new();
+        }
+        let mut articles = String::new();
+        for article in &constitution.articles {
+            articles.push_str(&format!(
+                "\n### Article {}: {}\n\n{}\n",
+                article.number, article.title, article.body
+            ));
+        }
+        format!(
+            "\n\nThe project constitution (`specs/CONSTITUTION.md`) governs this plan. \
+             Its articles are:\n{articles}\n\
+             PLAN.md MUST also contain a `## Phase -1 Gates` section with one checkbox \
+             per gate, checked (`- [x]`) only when the plan honours the article behind it:\n\
+             \n- [ ] **Simplicity:** <how the plan stays simple>\n\
+             - [ ] **Anti-Abstraction:** <how the plan avoids premature abstraction>\n\
+             - [ ] **Integration-First:** <how the plan tests through real interfaces>\n\
+             \nIf the plan must break an article, leave that gate unchecked and add a \
+             `## Complexity Tracking` section naming the gate, the article, why the \
+             exception is needed, and the simpler alternative that was rejected."
+        )
+    }
+
+    /// Build the agent prompt for `/spec constitution <request>`.
+    ///
+    /// The agent edits `specs/CONSTITUTION.md` only, keeps the
+    /// `## Article N: Title` headings `parse_constitution` reads, and appends
+    /// an amendment-log row so the change is dated and justified (FR-016).
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - What the user wants changed.
+    /// * `current` - The current `CONSTITUTION.md` content.
+    /// * `today` - Today's date as `YYYY-MM-DD`, used for the log row.
+    #[must_use]
+    pub fn build_constitution_amend_prompt(request: &str, current: &str, today: &str) -> String {
+        format!(
+            r"Amend the project constitution at `specs/CONSTITUTION.md`.
+
+**Requested change:** {request}
+
+**Current CONSTITUTION.md:**
+
+{current}
+
+Rules:
+
+1. Keep every article heading in the form `## Article <n>: <Title>`; number new articles after the last one. Do not renumber existing articles.
+2. Append one row per changed or added article to the `## Amendment Log` table (create the section with the header `| Date | Article | Rationale | Compatibility |` if it is missing). Use the date {today}, name the article as `Article <n>`, state the rationale, and assess backward compatibility for existing specs and plans. No cell may be empty.
+3. If the request is unclear or would remove a principle without a reason, ask the user before editing.
+4. Do NOT modify any other file. Use the `Edit` or `Write` tool on `specs/CONSTITUTION.md` only."
         )
     }
 

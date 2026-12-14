@@ -231,6 +231,9 @@ impl App {
                     return std::ops::ControlFlow::Break(());
                 }
             }
+            SpecCommand::Constitution { request } => {
+                self.spec_constitution(request).await;
+            }
             SpecCommand::Feedback { spec_id, note } => {
                 if self
                     .spec_feedback(&spec_manager, spec_id, note)
@@ -666,7 +669,7 @@ impl App {
         spec_id: Option<String>,
     ) {
         use codemason_specs::SddFlags;
-        use codemason_specs::validate_with_flags;
+        use codemason_specs::validate_with_constitution;
 
         // FR-019: Build SDD flags from loaded config so
         // SDD-specific checks are opt-in.
@@ -709,9 +712,16 @@ impl App {
                 if specs.is_empty() {
                     return Ok("No specs found.".to_string());
                 }
+                // A missing CONSTITUTION.md loads as empty and adds no checks.
+                let constitution = if flags.constitution {
+                    codemason_specs::Constitution::load(mgr.root())
+                        .map_err(|e| format!("failed to read CONSTITUTION.md: {e}"))?
+                } else {
+                    codemason_specs::Constitution::empty()
+                };
                 let mut lines = vec!["From: /spec validate".to_string()];
                 for spec in &specs {
-                    let report = validate_with_flags(spec, &flags);
+                    let report = validate_with_constitution(spec, &flags, &constitution);
                     lines.push(format!("\n## Validation: `{}`", spec.id));
                     lines.push(report.format(spec.id.as_str()));
                 }
@@ -1869,7 +1879,7 @@ impl App {
 
         let agent = self.select_general_agent();
 
-        let prompt = SpecCommand::build_plan_prompt(
+        let mut prompt = SpecCommand::build_plan_prompt(
             &spec_id,
             &tech_context,
             &spec_md,
@@ -1878,6 +1888,21 @@ impl App {
             contracts_enabled,
             feedback_md,
         );
+        // The constitution binds the plan through its Phase -1 gates, which
+        // `/spec validate` then checks against the same articles.
+        if sdd_cfg.constitution {
+            match codemason_specs::Constitution::load(&self.cwd_path.join("specs")) {
+                Ok(constitution) => {
+                    prompt.push_str(&SpecCommand::build_constitution_instruction(&constitution));
+                }
+                Err(e) => {
+                    self.push_log_no_agent(
+                        crate::app::LogLevel::Warn,
+                        format!("spec plan: CONSTITUTION.md not read, plan is unconstrained: {e}"),
+                    );
+                }
+            }
+        }
         let sid_msg = self.session.session_id.clone().unwrap_or_default();
         let msg = Message::user_text(&sid_msg, &prompt);
         self.session.messages.push(msg);
@@ -2138,6 +2163,97 @@ impl App {
             }
         }
         std::ops::ControlFlow::Continue(())
+    }
+
+    /// Run the `/spec` `SpecCommand::Constitution` arm.
+    ///
+    /// Creates `specs/CONSTITUTION.md` from the default articles when it is
+    /// missing. Without a request it shows the file; with one it hands the
+    /// amendment to the agent, which must log it with rationale and
+    /// compatibility (FR-016).
+    async fn spec_constitution(&mut self, request: Option<String>) {
+        use codemason_specs::{Constitution, ConstitutionTemplate, SpecCommand};
+
+        let specs_root = self.cwd_path.join("specs");
+        let path = Constitution::path(&specs_root);
+        let rt = tokio::runtime::Handle::current();
+        // reason: FUNC-015 nested-runtime bridge; converting to async is tracked in ANTIPAT M6.1
+        let loaded: Result<(String, bool), String> = tokio::task::block_in_place(|| {
+            rt.block_on(async {
+                match tokio::fs::read_to_string(&path).await {
+                    Ok(content) => Ok((content, false)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        let content = ConstitutionTemplate::generate();
+                        tokio::fs::create_dir_all(&specs_root)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        codemason_specs::io::SpecIo::atomic_write(&path, &content)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok((content, true))
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            })
+        });
+        let (content, created) = match loaded {
+            Ok(v) => v,
+            Err(e) => {
+                self.status = format!("spec: constitution: {e}");
+                self.append_assistant_text(&format!(
+                    "From: /spec constitution\n\n**Error:** cannot read or create \
+                     `specs/CONSTITUTION.md`: {e}"
+                ));
+                return;
+            }
+        };
+
+        let enabled = codemason_agent::Config::load_for(&self.cwd_path)
+            .unwrap_or_default()
+            .sdd
+            .constitution;
+        let mut header = String::from("From: /spec constitution\n\n");
+        if created {
+            header.push_str("Created `specs/CONSTITUTION.md` from the default articles.\n\n");
+        }
+        if !enabled {
+            header.push_str(
+                "Note: `sdd.constitution` is off in `codemason.json`, so `/spec plan` and \
+                 `/spec validate` ignore the constitution until you turn it on.\n\n",
+            );
+        }
+
+        let Some(request) = request else {
+            self.append_assistant_text(&format!("{header}{content}"));
+            self.status = "spec: constitution".to_string();
+            return;
+        };
+
+        self.append_assistant_text(&format!("{header}Amending the constitution: {request}"));
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let prompt = SpecCommand::build_constitution_amend_prompt(&request, &content, &today);
+        let sid = self.session.session_id.clone().unwrap_or_default();
+        self.session
+            .messages
+            .push(Message::user_text(&sid, &prompt));
+
+        let agent = self.select_general_agent();
+        let processor = self.session_processor.clone();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.session.cancel_flag = Some(flag.clone());
+        self.session.is_processing = true;
+        self.status = "spec: amending constitution".to_string();
+
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            if let Err(e) = processor.process_message(&sid, &prompt, &agent, flag).await {
+                tracing::warn!(error = %e, "spec: constitution amendment failed");
+                event_bus.publish(codemason_agent::event::Event::AgentError {
+                    session_id: sid,
+                    error: format!("spec constitution amendment failed: {e}"),
+                });
+            }
+        });
     }
 }
 

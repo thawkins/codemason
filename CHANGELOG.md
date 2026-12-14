@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/spec constitution [<amendment request>]` creates `specs/CONSTITUTION.md`
+  from the default articles when it is missing and shows it; with a request
+  the agent amends it and logs a dated row with rationale and compatibility.
+- With `sdd.constitution` on, `/spec plan` lists the constitution's articles
+  in its prompt and asks for the `## Phase -1 Gates` checklist, and
+  `/spec validate` reports an unchecked gate as an error when the
+  constitution carries the matching article and PLAN.md has no
+  `## Complexity Tracking` section. Incomplete amendment-log rows are errors
+  too.
+
+### Fixed
+
+- The constitution parser, template and `sdd.constitution` flag existed but
+  nothing called them, so turning the flag on did nothing.
+
 ## [1.0.191] - 2026-12-14
 
 ### Changed
