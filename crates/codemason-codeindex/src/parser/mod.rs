@@ -153,15 +153,6 @@ impl ParserRegistry {
         self.parsers.get(language).cloned()
     }
 
-    /// List all supported language ids.
-    #[must_use]
-    pub fn supported_languages(&self) -> Vec<&str> {
-        self.parsers
-            .keys()
-            .map(std::string::String::as_str)
-            .collect()
-    }
-
     /// Parse a file given its source code and detected language.
     ///
     /// Returns `None` if no parser is registered for the language.

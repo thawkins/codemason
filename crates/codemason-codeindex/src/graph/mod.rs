@@ -158,12 +158,6 @@ impl<'a> SymbolGraph<'a> {
         edges::derive_and_store(self.store, None)
     }
 
-    /// Build the graph restricted to symbols from a single language.
-    ///
-    pub fn build_for_language(&self, language: &str) -> Result<BuildResult> {
-        edges::derive_and_store_for_language(self.store, language)
-    }
-
     // -- Queries ----------------------------------------------------------
 
     /// Explain a symbol: show its node metadata and connections.

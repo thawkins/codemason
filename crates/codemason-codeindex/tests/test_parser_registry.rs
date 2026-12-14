@@ -15,16 +15,11 @@ fn test_registry_has_rust() {
 }
 
 #[test]
-fn test_supported_languages() {
+fn test_registry_has_build_file_parsers() {
     let reg = ParserRegistry::new();
-    let langs = reg.supported_languages();
-    assert!(langs.contains(&"rust"));
-    assert!(langs.contains(&"openscad"));
-    assert!(langs.contains(&"terraform"));
-    assert!(langs.contains(&"cmake"));
-    assert!(langs.contains(&"gradle"));
-    assert!(langs.contains(&"gradle_kts"));
-    assert!(langs.contains(&"maven"));
+    for lang in ["cmake", "gradle", "gradle_kts", "maven"] {
+        assert!(reg.get(lang).is_some(), "missing parser for {lang}");
+    }
 }
 
 #[test]

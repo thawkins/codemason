@@ -996,30 +996,6 @@ impl IndexStore {
         collect_bounded_rows(rows, "imports")
     }
 
-    /// Search imports by imported name.
-    pub fn query_imports(&self, name_substring: &str) -> Result<Vec<ImportEntry>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT file_id, imported_name, source_module, alias, line, kind
-             FROM imports
-             WHERE imported_name LIKE '%' || ?1 || '%' COLLATE NOCASE
-             ORDER BY imported_name",
-        )?;
-
-        let rows = stmt.query_map([name_substring], |row| {
-            let owning_file: i64 = row.get(0)?;
-            Ok(ImportEntry {
-                file_id: owning_file,
-                imported_name: row.get(1)?,
-                source_module: read_source_module(row, owning_file)?,
-                alias: row.get(3)?,
-                line: row.get::<_, i64>(4)? as u32,
-                kind: row.get(5)?,
-            })
-        })?;
-
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
-    }
-
     // -- Symbol Ref CRUD -----------------------------------------------------
 
     /// Insert symbol references for a file, replacing existing ones.
@@ -1170,15 +1146,6 @@ impl IndexStore {
         }
 
         Ok(())
-    }
-
-    /// Get the file IDs of files that depend on the given path.
-    pub fn get_dependents(&self, target_path: &str) -> Result<Vec<i64>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT DISTINCT source_file_id FROM file_deps WHERE target_path = ?1")?;
-        let rows = stmt.query_map([target_path], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Get the dependencies of a source file as `(target_path, kind)` pairs.
@@ -1508,17 +1475,6 @@ impl IndexStore {
             ))
         })?;
         collect_bounded_rows(rows, "communities")
-    }
-
-    /// Return all symbols in a given community as `(sym_id, label)`.
-    pub fn query_community_members(&self, community: i64) -> Result<Vec<(i64, Option<String>)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT sym_id, label FROM communities WHERE community = ?1")?;
-        let rows = stmt.query_map([community], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     // -- Aggregate stats -----------------------------------------------------

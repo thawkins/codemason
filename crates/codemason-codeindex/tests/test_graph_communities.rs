@@ -5,7 +5,7 @@
 
 use chrono::Utc;
 use codemason_codeindex::graph::SymbolGraph;
-use codemason_codeindex::graph::communities::{detect_communities, list_communities};
+use codemason_codeindex::graph::communities::detect_communities;
 use codemason_codeindex::store::IndexStore;
 use codemason_codeindex::types::{
     Confidence, EdgeKind, FileEntry, GraphEdge, Symbol, SymbolKind, Visibility,
@@ -249,46 +249,6 @@ fn test_detect_communities_sorted_by_size_descending() {
         communities[0].member_count >= communities[1].member_count,
         "communities should be sorted by size descending"
     );
-}
-
-// -- list_communities ----------------------------------------------------
-
-#[test]
-fn test_list_empty_when_no_detection() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let communities = list_communities(&store).unwrap();
-    assert!(communities.is_empty());
-}
-
-#[test]
-fn test_list_returns_persisted_communities() {
-    let (store, _a1, _b1) = build_two_cliques();
-    detect_communities(&store).unwrap();
-
-    let communities = list_communities(&store).unwrap();
-    assert_eq!(communities.len(), 2);
-    let total: usize = communities.iter().map(|c| c.member_count).sum();
-    assert_eq!(total, 6);
-}
-
-#[test]
-fn test_list_returns_labels() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let file_id = store.upsert_file(&make_entry("a.rs", "h1")).unwrap();
-    let symbols = vec![
-        make_symbol("hub", SymbolKind::Function, file_id, 1, 2),
-        make_symbol("sat", SymbolKind::Function, file_id, 3, 4),
-    ];
-    store.upsert_symbols(file_id, &symbols).unwrap();
-    let stored = store.get_file_symbols(file_id).unwrap();
-    let hub = stored.iter().find(|s| s.name == "hub").unwrap().id;
-    let sat = stored.iter().find(|s| s.name == "sat").unwrap().id;
-    add_edge(&store, hub, sat, EdgeKind::Calls);
-
-    detect_communities(&store).unwrap();
-    let communities = list_communities(&store).unwrap();
-    assert_eq!(communities.len(), 1);
-    assert!(communities[0].label.is_some());
 }
 
 // -- SymbolGraph::communities ---------------------------------------------

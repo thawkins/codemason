@@ -164,6 +164,11 @@
   store dialog is unchanged.
 - Removed the unused `codemason-llm` helpers `Tier::from_str_insensitive`
   and `ToolCallAccumulator::deferred_count`.
+- Removed unused `codemason-codeindex` helpers: `list_communities`,
+  `SymbolGraph::build_for_language` (and the `derive_and_store_for_language`
+  it wrapped), `ParserRegistry::supported_languages`, and the
+  `IndexStore` queries `query_imports`, `get_dependents` and
+  `query_community_members`. Indexing and graph output are unchanged.
 
 ### Fixed
 

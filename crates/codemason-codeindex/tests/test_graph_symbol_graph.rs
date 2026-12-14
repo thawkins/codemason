@@ -257,14 +257,6 @@ fn test_build_returns_result() {
 }
 
 #[test]
-fn test_build_for_language_returns_result() {
-    let store = IndexStore::open_in_memory().unwrap();
-    let graph = SymbolGraph::new(&store);
-    let result = graph.build_for_language("rust").unwrap();
-    assert_eq!(result.edges_total, 0);
-}
-
-#[test]
 fn test_explain_returns_none_for_unknown() {
     let store = IndexStore::open_in_memory().unwrap();
     let graph = SymbolGraph::new(&store);

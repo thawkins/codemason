@@ -206,6 +206,23 @@ Progress:
     id. (A vendor suffix such as `grok-3@xai` already resolves: the registry's
     `find_model_in_list` strips it.) Wire the aliases into xAI model
     resolution or delete them.
+- `codemason-codeindex`: done. Removed `list_communities` (production runs
+  `detect_communities`; export and traverse read the table directly),
+  `SymbolGraph::build_for_language` with the `derive_and_store_for_language`
+  it wrapped (the indexer runs the split phases via
+  `derive_edges_from_inputs_for_language`), `ParserRegistry::supported_languages`,
+  and `IndexStore::query_imports`, `get_dependents` and
+  `query_community_members`. Tests now use `get_file_deps`,
+  `query_all_communities` and `ParserRegistry::get`. Kept the five
+  `lib.rs` `*_for_test` seams, `get_file_deps` (read-only verification
+  accessor, T-030) and `upsert_edge_typed` (graph test fixture). Owner
+  decision open:
+  - `graph::resolve` (`resolve_symbol`, `resolve_all_symbols`,
+    `is_definition_kind`): the ranked resolver from FR-001 (same file, then
+    same module, language and visibility). Edge derivation does not use it:
+    `derive_ref_edges` links a reference to the first
+    `MAX_CANDIDATES_PER_REF` same-name symbols in database order, unranked.
+    Wire the ranking into edge derivation or delete the module.
 
 ## Execution order and verification
 

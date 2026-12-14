@@ -469,8 +469,7 @@ pub fn derive_edges_from_inputs(
 /// Derive the full edge set restricted to a single language - pure in-memory.
 ///
 /// Like [`derive_edges_from_inputs`] but only emits edges whose source and
-/// target symbols live in files of `language` (mirrors the former
-/// `derive_and_store_for_language` filter).
+/// target symbols live in files of `language`.
 pub fn derive_edges_from_inputs_for_language(
     inputs: &GraphInputs,
     language: &str,
@@ -643,25 +642,6 @@ pub fn derive_and_store(
         "derive_and_store: {} edges in {}ms",
         result.edges_total, result.elapsed_ms
     );
-
-    Ok(result)
-}
-
-/// Rebuild the semantic edge graph restricted to files of a single language.
-///
-/// Loads a [`GraphInputs`] snapshot, derives edges in memory for files whose
-/// detected language matches, then persists in a single transaction.  Like
-/// [`derive_and_store`], the CPU-heavy derivation needs no store access;
-/// callers that want maximum concurrency should use the split phases
-/// directly (FR-026).
-pub fn derive_and_store_for_language(store: &IndexStore, language: &str) -> Result<BuildResult> {
-    let start = std::time::Instant::now();
-
-    let inputs = load_graph_inputs(store)?;
-
-    let all_edges = derive_edges_from_inputs_for_language(&inputs, language, None);
-    let mut result = persist_edges(store, &all_edges)?;
-    result.elapsed_ms = start.elapsed().as_millis() as u64;
 
     Ok(result)
 }
