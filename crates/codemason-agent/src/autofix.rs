@@ -1081,6 +1081,39 @@ struct GithubCi {
     reported: bool,
     /// Whether all three lists were read to their end.
     complete: bool,
+    /// When the earliest failure in `failed` was reported (a check run's
+    /// `completed_at`, a suite's or status's `updated_at`); `None` when there
+    /// is no failure or none carries a readable time.
+    first_failed_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// How long a CI failure waits for the commit's other checks to finish
+/// before it wakes the session anyway.
+///
+/// A failure waits while anything is still running so that the session is
+/// woken once, with every failed job, rather than once per job as each one
+/// fails - which spent an attempt per job on one commit and paused Auto-fix
+/// while the agent was already fixing it. The wait is bounded so a check that
+/// never finishes (a runner that went away) cannot hold a real failure back.
+const CI_SETTLE_MAX: chrono::Duration = chrono::Duration::minutes(10);
+
+/// Whether CI failures should wait for the checks still running: true while
+/// anything is in flight and the earliest failure is younger than
+/// [`CI_SETTLE_MAX`]. A failure whose time is unreadable does not wait, so a
+/// response without timestamps behaves as before.
+fn ci_settling(ci: &GithubCi, now: chrono::DateTime<chrono::Utc>) -> bool {
+    ci.in_flight > 0
+        && ci
+            .first_failed_at
+            .is_some_and(|at| now.signed_duration_since(at) < CI_SETTLE_MAX)
+}
+
+/// The RFC 3339 time in `value`, if it is one.
+fn forge_time(value: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    value
+        .as_str()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&chrono::Utc))
 }
 
 /// Whether `pull` has gone unchanged for longer than [`NO_CI_GRACE`]. A push
@@ -1091,6 +1124,71 @@ fn github_pull_quiet(pull: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
         .as_str()
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .is_some_and(|at| now.signed_duration_since(at) > NO_CI_GRACE)
+}
+
+/// How long a check may stay pending after the last push before the watcher
+/// says it looks stuck (a queued run whose runner is offline never finishes,
+/// and holds readiness for good).
+const CI_STUCK: chrono::Duration = chrono::Duration::hours(1);
+
+/// Whether `pull`'s last update - which a push bounds - is older than
+/// [`CI_STUCK`]. A missing or unreadable time is not.
+fn github_pull_idle_past_stuck(pull: &Value, now: chrono::DateTime<chrono::Utc>) -> bool {
+    forge_time(&pull["updated_at"]).is_some_and(|at| now.signed_duration_since(at) > CI_STUCK)
+}
+
+/// Why GitHub will not merge `pull` although this poll found nothing for the
+/// agent to fix, from its `draft` flag and `mergeable_state`; `None` for a
+/// state that is mergeable, a conflict (woken for separately) or not yet
+/// computed.
+fn github_blocked_reason(pull: &Value) -> Option<&'static str> {
+    if pull["draft"] == Value::Bool(true) {
+        return Some("it is a draft");
+    }
+    match pull["mergeable_state"].as_str() {
+        Some("behind") => Some(
+            "the branch is behind its base, which must be up to date to merge: \
+             merge the base branch in",
+        ),
+        Some("blocked") => Some(
+            "GitHub blocks the merge: a required review, required check or \
+             branch rule is not met",
+        ),
+        Some("unstable") => Some("GitHub reports a check that is not passing"),
+        _ => None,
+    }
+}
+
+/// Why GitLab will not merge `mr` although this poll found nothing for the
+/// agent to fix, from its `detailed_merge_status`; `None` for a status that is
+/// mergeable, transient (still being checked, CI still running), or covered
+/// by another trigger (a conflict, an unresolved discussion).
+fn gitlab_blocked_reason(mr: &Value) -> Option<String> {
+    if mr["draft"] == Value::Bool(true) || mr["work_in_progress"] == Value::Bool(true) {
+        return Some("it is a draft".to_string());
+    }
+    let status = mr["detailed_merge_status"].as_str()?;
+    let reason = match status {
+        "mergeable"
+        | "checking"
+        | "unchecked"
+        | "preparing"
+        | "approvals_syncing"
+        | "ci_still_running"
+        | "ci_must_pass"
+        | "conflict"
+        | "discussions_not_resolved" => {
+            return None;
+        }
+        "need_rebase" => "the branch must be rebased onto its target",
+        "not_approved" => "it needs approval",
+        "requested_changes" => "a reviewer requested changes",
+        "draft_status" => "it is a draft",
+        "blocked_status" => "it is blocked by another merge request",
+        "external_status_checks" => "an external status check has not passed",
+        other => return Some(format!("GitLab reports `{other}`")),
+    };
+    Some(reason.to_string())
 }
 
 async fn github_snapshot(
@@ -1130,14 +1228,23 @@ async fn github_snapshot(
     // repository with no CI is reported late rather than never.
     let ci_reported = ci.reported || github_pull_quiet(&pull, chrono::Utc::now());
     let ci_complete = ci.complete;
-    push_kind(&mut items, TriggerKind::Ci, ci.failed);
+    // Failures wait for the rest of CI (see `CI_SETTLE_MAX`); readiness above
+    // still sees them, so a request with a failure is never ready meanwhile.
+    if !ci_settling(&ci, chrono::Utc::now()) {
+        push_kind(&mut items, TriggerKind::Ci, ci.failed);
+    }
 
     // The forge's own verdict. A request it reports as behind, blocked or
     // unstable is not ready even with nothing in the item lists: GitHub's
     // `mergeable_state` is the authoritative answer and `mergeable` is null
     // while it is still being computed.
+    // `has_hooks` is GitHub Enterprise's `clean` for a repository with
+    // pre-receive hooks: mergeable, per GitHub's documentation.
     let forge_mergeable = pull["mergeable"] == Value::Bool(true)
-        && pull["mergeable_state"] == "clean"
+        && matches!(
+            pull["mergeable_state"].as_str(),
+            Some("clean" | "has_hooks")
+        )
         && pull["draft"] != Value::Bool(true);
     // The conflict trigger reads the same predicate the sidebar's red badge
     // does, so a request that cannot land is both drawn red and woken for.
@@ -1256,6 +1363,21 @@ async fn github_snapshot(
             "an open review thread is unresolved".to_string()
         });
     }
+    // The forge's own refusal, when there is nothing else outstanding for the
+    // agent: behind a base that must be up to date, blocked by a rule, a
+    // draft. Without this the request sat unmerged with no word of why.
+    let nothing_to_fix =
+        !conflicted && !ci_failed && review_outstanding == 0 && changes_requested == 0;
+    if !ready && snap.not_ready_reason.is_none() && nothing_to_fix {
+        if !forge_mergeable && ci_in_flight == 0 {
+            snap.not_ready_reason = github_blocked_reason(&pull).map(str::to_string);
+        } else if ci_in_flight > 0 && github_pull_idle_past_stuck(&pull, chrono::Utc::now()) {
+            snap.not_ready_reason = Some(format!(
+                "{ci_in_flight} check(s) still pending over an hour after the last push \
+                 (is a CI runner offline?)"
+            ));
+        }
+    }
     Ok(snap)
 }
 
@@ -1279,6 +1401,12 @@ async fn github_ci(
     // CI: failed check runs and failed commit statuses for the head commit.
     let mut failed = Vec::new();
     let mut in_flight = 0usize;
+    let mut first_failed_at: Option<chrono::DateTime<chrono::Utc>> = None;
+    let mut note_failure = |at: Option<chrono::DateTime<chrono::Utc>>| {
+        if let Some(at) = at {
+            first_failed_at = Some(first_failed_at.map_or(at, |first| first.min(at)));
+        }
+    };
     let (runs, runs_complete) = github_list_complete(
         client,
         &format!("/repos/{repo}/commits/{head_sha}/check-runs?filter=latest"),
@@ -1299,6 +1427,7 @@ async fn github_ci(
             continue;
         };
         let name = run["name"].as_str().unwrap_or("check");
+        note_failure(forge_time(&run["completed_at"]));
         failed.push(TriggerItem {
             id: format!("check:{id}"),
             text: format!("- job `{name}`"),
@@ -1337,6 +1466,7 @@ async fn github_ci(
             .as_str()
             .or_else(|| suite["app"]["slug"].as_str())
             .unwrap_or("CI");
+        note_failure(forge_time(&suite["updated_at"]));
         failed.push(TriggerItem::new(
             format!("suite:{id}"),
             format!("- {app} has a workflow that failed to start (no job ran)"),
@@ -1365,6 +1495,7 @@ async fn github_ci(
             continue;
         };
         let detail = entry["description"].as_str().unwrap_or_default();
+        note_failure(forge_time(&entry["updated_at"]));
         failed.push(TriggerItem::new(
             format!("status:{id}"),
             format!("- status `{context}`: {detail}"),
@@ -1378,6 +1509,7 @@ async fn github_ci(
         in_flight,
         reported,
         complete: runs_complete && suites_complete && statuses_complete,
+        first_failed_at,
     })
 }
 
@@ -1683,6 +1815,15 @@ async fn gitlab_snapshot(
             "the head pipeline is for a different commit".to_string()
         });
     }
+    // GitLab's own refusal, with nothing for the agent to fix.
+    if !ready
+        && snap.not_ready_reason.is_none()
+        && !forge_mergeable
+        && !conflicted
+        && unresolved_resolvable == 0
+    {
+        snap.not_ready_reason = gitlab_blocked_reason(&mr);
+    }
     Ok(snap)
 }
 
@@ -1782,10 +1923,23 @@ pub async fn merge_request(
             if !still_armed() {
                 return Ok(MergeOutcome::Cancelled);
             }
-            let answer = client
+            let answer = match client
                 .put(&format!("/repos/{repo}/pulls/{number}/merge"), &body)
                 .await
-                .map_err(|e| FetchError::from_api(&e))?;
+            {
+                Ok(answer) => answer,
+                // A branch that must merge through a merge queue refuses a
+                // direct merge (405, "Changes must be made through the merge
+                // queue"); the queue is the way in.
+                Err(e)
+                    if format!("{e:#}")
+                        .to_ascii_lowercase()
+                        .contains("merge queue") =>
+                {
+                    return github_enqueue(client, repo, number, &snap.head_sha, still_armed).await;
+                }
+                Err(e) => return Err(FetchError::from_api(&e)),
+            };
             // A 200 is not a merge. GitHub answers `{"merged": false,
             // "message": "Merge conflict"}` with that status, so the body is
             // the verdict and a non-true `merged` must never reach the branch
@@ -1845,17 +1999,91 @@ pub async fn merge_request(
     }
 }
 
+/// Adds pull request `number` of `repo` to its base branch's merge queue,
+/// pinned to `head_sha` so a commit nobody checked is never queued.
+///
+/// GraphQL is the only API for it, and it takes the pull request's node id,
+/// so that is read first. Branch clean-up is left to the queue's merge.
+///
+/// `still_armed` is asked again after that lookup, right before the mutation:
+/// the refused merge and the lookup are two round trips in which Auto-merge
+/// can be switched off, Auto-fix paused or the session rebound, and a queued
+/// request merges later with nobody asking again.
+///
+/// # Errors
+///
+/// Returns the forge's failure as a [`FetchError`].
+async fn github_enqueue(
+    client: &codemason_tools_vcs::github::client::GitHubClient,
+    repo: &str,
+    number: u64,
+    head_sha: &str,
+    still_armed: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<MergeOutcome, FetchError> {
+    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+    let found = client
+        .graphql(
+            "query AutofixPullId($owner: String!, $name: String!, $number: Int!) { \
+             repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }",
+            &serde_json::json!({ "owner": owner, "name": name, "number": number }),
+        )
+        .await
+        .map_err(|e| FetchError::from_api(&e))?;
+    let Some(id) = found["data"]["repository"]["pullRequest"]["id"].as_str() else {
+        return Err(FetchError::Malformed {
+            path: "graphql pullRequest.id".to_string(),
+        });
+    };
+    if !still_armed() {
+        return Ok(MergeOutcome::Cancelled);
+    }
+    let queued = client
+        .graphql(
+            "mutation AutofixEnqueue($id: ID!, $sha: GitObjectID!) { \
+             enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha }) { \
+             mergeQueueEntry { position } } }",
+            &serde_json::json!({ "id": id, "sha": head_sha }),
+        )
+        .await
+        .map_err(|e| FetchError::from_api(&e))?;
+    Ok(MergeOutcome::Queued(
+        queued["data"]["enqueuePullRequest"]["mergeQueueEntry"]["position"].as_u64(),
+    ))
+}
+
 /// What [`merge_request`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeOutcome {
     /// Merged; the note says what clean-up failed, if any.
     Merged(Option<String>),
+    /// Not merged yet: the branch requires a merge queue and the request was
+    /// added to it, at the given position when the forge said. The queue
+    /// merges it once its own checks pass.
+    Queued(Option<u64>),
     /// Not merged: the binding stopped asking for it before the merge call.
     Cancelled,
     /// Not merged, and the forge said why: the request was refused, or it
     /// answered successfully without merging. The claim is withdrawn so a
     /// later poll can try again once the cause is fixed.
     Failed(String),
+}
+
+/// How long a refused merge of one commit waits before it is asked again.
+///
+/// A refusal (a branch rule, a disallowed method, a check GitHub still wants)
+/// is usually the forge's standing answer for that commit, so asking every
+/// poll only spent calls; a new commit is tried at once. The wait is finite
+/// because a refusal can also clear on its own - an approval arrives, a
+/// setting is changed - without a new commit.
+const MERGE_REFUSAL_COOLDOWN: Duration = Duration::from_mins(30);
+
+/// Whether a failed merge call's error `text` is the forge refusing the merge
+/// (405 not allowed, 406 not mergeable, 409 head moved, 422 unprocessable)
+/// rather than failing to answer.
+fn is_merge_refusal(text: &str) -> bool {
+    [" 405 ", " 406 ", " 409 ", " 422 "]
+        .iter()
+        .any(|status| text.contains(status))
 }
 
 /// The item id of the auto-merge claim, recorded under [`READY_KIND`] beside
@@ -1934,6 +2162,42 @@ impl Drop for ClaimLease {
     }
 }
 
+/// Keeps the watcher's poll lease ([`LEASE_KEY`]) renewed while a tick runs,
+/// and stops renewing it when dropped.
+///
+/// [`ClaimLease`] does the same for a merge claim, for the same reason: the
+/// work under the lease can outlast the lease.
+struct LeaseKeeper(tokio::task::JoinHandle<()>);
+
+impl LeaseKeeper {
+    /// Renews the lease every `ttl / 3` until dropped, or until another
+    /// watcher holds it.
+    fn hold(storage: Arc<Storage>, holder: String, rank: u8, ttl: Duration) -> Self {
+        let every = (ttl / 3).max(Duration::from_millis(1));
+        Self(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(every);
+            // The tick just took the lease; the first renewal is due later.
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                match storage.try_take_lease(LEASE_KEY, &holder, rank, ttl) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) => {
+                        tracing::warn!(error = %e, "autofix: could not renew the poll lease");
+                    }
+                }
+            }
+        }))
+    }
+}
+
+impl Drop for LeaseKeeper {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The message of a panic payload, for a log line and the heartbeat.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     let text = payload
@@ -1967,6 +2231,20 @@ fn default_tick_budget(poll_secs: u64) -> Duration {
 
 /// Settings key of the watcher heartbeat ([`WatcherHeartbeat`]).
 pub const HEARTBEAT_KEY: &str = "autofix.watcher";
+
+/// The settings key of the lease that lets one watcher per database poll (see
+/// [`Storage::try_take_lease`]).
+///
+/// The GUI, `cdmn serve` and every `cdmn run` start a watcher. Without the
+/// lease each polled every binding - multiplying API use - and whichever
+/// recorded a wake-up first published it on its own bus, so a headless run
+/// could take another session's corrective turn.
+pub const LEASE_KEY: &str = "autofix.watcher.lease";
+/// Lease rank of a watcher with no window (`cdmn serve`, `cdmn run`).
+pub const LEASE_RANK_HEADLESS: u8 = 0;
+/// Lease rank of a watcher with a window, which takes the lease from a
+/// headless one (see [`AutofixWatcher::interactive`]).
+pub const LEASE_RANK_INTERACTIVE: u8 = 1;
 /// Most poll problems kept in the heartbeat.
 const MAX_PROBLEMS: usize = 10;
 
@@ -2075,6 +2353,10 @@ pub struct AutofixWatcher {
     /// Consecutive failed polls per binding, so a forge that is down or
     /// refusing the poll is not asked again every period.
     backoff: Mutex<HashMap<String, PollBackoff>>,
+    /// When each `(session, head commit)` last had its merge refused, so a
+    /// refusal waits out [`MERGE_REFUSAL_COOLDOWN`] instead of being asked
+    /// again every poll.
+    merge_refused: Mutex<HashMap<(String, String), std::time::Instant>>,
     /// Session id of the first binding the last tick deferred for lack of
     /// budget; the next tick starts there. The watch list is always read in
     /// session-id order, so restarting every tick at its head would defer the
@@ -2083,6 +2365,21 @@ pub struct AutofixWatcher {
     wake: Arc<Notify>,
     polling: Arc<AtomicBool>,
     started_at: String,
+    /// This watcher's id in the poll lease ([`LEASE_KEY`]).
+    lease_holder: String,
+    /// This watcher's precedence for the lease: [`LEASE_RANK_INTERACTIVE`] for
+    /// a front end with a window, [`LEASE_RANK_HEADLESS`] otherwise.
+    lease_rank: u8,
+}
+
+impl Drop for AutofixWatcher {
+    /// Lets go of the poll lease, so another watcher on the database takes
+    /// over at its next tick rather than when the lease expires.
+    fn drop(&mut self) {
+        if let Err(e) = self.storage.release_lease(LEASE_KEY, &self.lease_holder) {
+            tracing::debug!(error = %e, "autofix: could not release the poll lease");
+        }
+    }
 }
 
 impl std::fmt::Debug for AutofixWatcher {
@@ -2123,11 +2420,29 @@ impl AutofixWatcher {
             wake_on_green: config.wake_on_green(),
             tick_budget: default_tick_budget(config.poll_secs()),
             backoff: Mutex::new(HashMap::new()),
+            merge_refused: Mutex::new(HashMap::new()),
             resume_from: Mutex::new(None),
             wake: Arc::new(Notify::new()),
             polling: Arc::new(AtomicBool::new(false)),
             started_at: chrono::Utc::now().to_rfc3339(),
+            lease_holder: uuid::Uuid::new_v4().to_string(),
+            lease_rank: LEASE_RANK_HEADLESS,
         }
+    }
+
+    /// Gives this watcher the interactive front end's precedence for the poll
+    /// lease ([`LEASE_RANK_INTERACTIVE`]): it takes the lease from a headless
+    /// watcher at its next tick, and a headless one cannot take it back while
+    /// it is live.
+    ///
+    /// The lease decides which process's bus a wake-up is published on. A
+    /// window can open any session and show its notices; a headless consumer
+    /// has no window and runs every turn as its default agent. So when both
+    /// run, the window is the one that should hear about every request.
+    #[must_use]
+    pub fn interactive(mut self) -> Self {
+        self.lease_rank = LEASE_RANK_INTERACTIVE;
+        self
     }
 
     /// Sets how long one tick may run before the bindings it has not reached
@@ -2212,7 +2527,20 @@ impl AutofixWatcher {
     ///
     /// The events published, in order (for tests and logging).
     pub async fn tick(&self) -> Vec<Event> {
+        if !self.hold_lease() {
+            return Vec::new();
+        }
         let _scanning = self.scanning();
+        // The budget is checked between bindings, so one binding's paginated
+        // reads can run past the lease. The keeper renews it while the tick
+        // runs; `poll_all` asks [`Self::hold_lease`] again before each binding
+        // and stops once another watcher has taken over.
+        let _keeper = LeaseKeeper::hold(
+            Arc::clone(&self.storage),
+            self.lease_holder.clone(),
+            self.lease_rank,
+            self.lease_ttl(),
+        );
         let polled = std::panic::AssertUnwindSafe(self.poll_all())
             .catch_unwind()
             .await;
@@ -2225,6 +2553,37 @@ impl AutofixWatcher {
                 Vec::new()
             }
         }
+    }
+
+    /// Takes or renews the poll lease ([`LEASE_KEY`]); false when another
+    /// watcher on this database holds it.
+    ///
+    /// The lease outlives a tick that runs to its budget and the wait after
+    /// it, with a period to spare, so a live holder never loses it between
+    /// ticks. A database error does not stop polling: one watcher too many is
+    /// the state before the lease existed, and none at all is worse.
+    fn hold_lease(&self) -> bool {
+        let ttl = self.lease_ttl();
+        match self
+            .storage
+            .try_take_lease(LEASE_KEY, &self.lease_holder, self.lease_rank, ttl)
+        {
+            Ok(held) => {
+                if !held {
+                    tracing::trace!("autofix: another watcher holds the poll lease");
+                }
+                held
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "autofix: could not read the poll lease; polling anyway");
+                true
+            }
+        }
+    }
+
+    /// How long a taken or renewed lease lasts.
+    fn lease_ttl(&self) -> Duration {
+        self.poll * 2 + self.tick_budget
     }
 
     /// Marks a tick as running for as long as the guard lives, including when
@@ -2269,7 +2628,15 @@ impl AutofixWatcher {
             .and_then(|id| bindings.iter().position(|b| b.session_id >= id))
             .unwrap_or(0);
         let mut first_deferred: Option<String> = None;
+        let mut lease_lost = false;
         for binding in bindings[start..].iter().chain(&bindings[..start]) {
+            // Another watcher took the lease during this tick (one with a
+            // window outranks a headless one): it polls from now on, and
+            // carrying on here would publish the same wake-ups twice.
+            if lease_lost || !self.hold_lease() {
+                lease_lost = true;
+                continue;
+            }
             if tokio::time::Instant::now() >= deadline {
                 skipped += 1;
                 if first_deferred.is_none() {
@@ -2301,6 +2668,10 @@ impl AutofixWatcher {
             .resume_from
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = first_deferred;
+        if lease_lost {
+            tracing::info!("autofix: another watcher took the poll lease mid-tick; stopping");
+            return published;
+        }
         if skipped > 0 {
             problems.push(format!(
                 "{skipped} binding(s) not polled: the tick's budget of {}s ran out",
@@ -2631,6 +3002,16 @@ impl AutofixWatcher {
         if !armed() {
             return None;
         }
+        let refusal_key = (binding.session_id.clone(), snap.head_sha.clone());
+        let refused_recently = self
+            .merge_refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&refusal_key)
+            .is_some_and(|at| at.elapsed() < MERGE_REFUSAL_COOLDOWN);
+        if refused_recently {
+            return None;
+        }
         // A claim left behind by a process that died between the claim and its
         // withdrawal would retire this commit for ever. Withdraw it before
         // claiming, so the poll gets a fair attempt at the head commit.
@@ -2680,9 +3061,34 @@ impl AutofixWatcher {
         // a rebind clears the history, so by now another watcher can hold a
         // claim for the same commit under the same ids, and removing that one
         // would let a third poll merge while the second is still in flight.
-        let merged = matches!(outcome, Ok(MergeOutcome::Merged(_)));
-        if !merged {
+        // A queued request keeps its claim too: the queue now owns the merge,
+        // and asking again would only be refused as already queued.
+        let settled = matches!(
+            outcome,
+            Ok(MergeOutcome::Merged(_) | MergeOutcome::Queued(_))
+        );
+        if settled {
+            // The claim now records a merge the forge owns. Nobody renews it
+            // from here on, so it is settled rather than left for the
+            // stale-claim sweep, which would otherwise withdraw a queued
+            // request's claim after one poll and ask the forge again.
+            if let Err(e) = self.storage.settle_autofix_claim(&claim) {
+                tracing::warn!(error = %e, session_id, "autofix: could not settle the merge claim");
+            }
+        } else {
             self.withdraw_claim(&claim, session_id);
+        }
+        let refused = match &outcome {
+            Ok(MergeOutcome::Failed(_)) => true,
+            Err(FetchError::Other(text)) => is_merge_refusal(text),
+            Ok(MergeOutcome::Merged(_) | MergeOutcome::Queued(_) | MergeOutcome::Cancelled)
+            | Err(FetchError::RateLimited { .. } | FetchError::Malformed { .. }) => false,
+        };
+        if refused {
+            self.merge_refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(refusal_key, std::time::Instant::now());
         }
         let (kind, summary) = match outcome {
             Ok(MergeOutcome::Cancelled) => {
@@ -2693,6 +3099,17 @@ impl AutofixWatcher {
             Ok(MergeOutcome::Merged(Some(note))) => {
                 ("merged", format!("{request} merged by auto-merge; {note}"))
             }
+            Ok(MergeOutcome::Queued(position)) => (
+                "merge_queued",
+                match position {
+                    Some(position) => {
+                        format!(
+                            "{request} added to the merge queue by auto-merge (position {position})"
+                        )
+                    }
+                    None => format!("{request} added to the merge queue by auto-merge"),
+                },
+            ),
             Ok(MergeOutcome::Failed(reason)) => {
                 // The claim is gone, so the next poll tries the forge again;
                 // the *notice* is recorded once per commit, through the same

@@ -34,6 +34,12 @@ use crate::autofix_panel::AutofixMode;
 /// (tens of seconds), so a slower read than the housekeeping pass is plenty.
 pub const AUTOFIX_PANEL_REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How often the same read runs while the panel is hidden, when only the
+/// status bar's Auto-fix line uses it. The watcher records at most once a poll
+/// (30 s at the shortest), and every key that changes a binding here asks for
+/// a read at once, so a slower cadence loses nothing the bar shows.
+pub const AUTOFIX_STATUS_REFRESH: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// What `/autofix bind` should look the request up by, decided on the thread
 /// that took the key.
 ///
@@ -59,6 +65,7 @@ pub(crate) const AUTOFIX_HELP: &str = "## /autofix - Pull/merge request binding\
 | `/autofix bind <number or URL>` | Bind that PR/MR (`12`, `#12`, `!12` or its web URL) |\n\
 | `/autofix unbind` | Remove the binding |\n\
 | `/autofix on` / `/autofix off` | Turn Auto-fix on or off: wake this session when CI fails, the PR/MR conflicts, or a reviewer comments |\n\
+| `/autofix merge on` / `/autofix merge off` | Turn Auto-merge on or off: merge the PR/MR once checks are green, it has no conflicts and every review thread is resolved (turning it on also turns Auto-fix on) |\n\
 | `/autofix help` | Show this help |\n\n\
 A PR or MR the agent opens with `github_create_pr` / `gitlab_create_mr`, or with \
 `gh pr create` / `glab mr create` in a shell, is bound automatically. \
@@ -656,6 +663,14 @@ impl App {
                 self.autofix_session_id()
                     .and_then(|id| self.set_session_autofix(&id, sub == "on"))
             }),
+            "merge" => match rest {
+                "on" | "off" => self
+                    .autofix_session_id()
+                    .and_then(|id| self.set_session_automerge(&id, rest == "on")),
+                _ => Err(format!(
+                    "`/autofix merge` takes `on` or `off` (got `{rest}`): /autofix merge on"
+                )),
+            },
             // Its own argument is not part of the command: `/autofix help me`
             // asks for help with `me`, and gets the help text.
             "help" => Ok(AUTOFIX_HELP.to_string()),
@@ -1100,7 +1115,11 @@ impl App {
             Arc::clone(&self.event_bus),
             Arc::new(move |remote| counts.source_for(remote)),
             &config,
-        );
+        )
+        // A window takes the poll lease from `cdmn serve` or `cdmn run`, so the
+        // wake-ups for the sessions it can open are published where it hears
+        // them.
+        .interactive();
         self.autofix_wake = Some(watcher.wake_handle());
         self.autofix_polling = Some(watcher.polling_handle());
         // Runs for the life of the process.
@@ -1214,6 +1233,17 @@ impl App {
         Ok(format!("Auto-fix on for {}.{note}", label_of(&request)))
     }
 
+    /// Turns Auto-fix back on for the request session `id` is bound to (the
+    /// Auto-fix panel card's *Resume Auto-fix*), as `/autofix on` does, and
+    /// puts the outcome on the status line.
+    pub fn resume_autofix(&mut self, id: &str) {
+        self.status = match self.set_session_autofix(id, true) {
+            Ok(message) => message,
+            Err(message) => format!("autofix: {message}"),
+        };
+        self.sidebar.dirty = true;
+    }
+
     /// Flips Auto-fix for the request session `id` is bound to (menu
     /// `Auto-fix: on/off`). A paused binding is turned back on, as
     /// `/autofix on` does: it is waiting on the user, and the menu row offers
@@ -1250,6 +1280,17 @@ impl App {
             .session_autofix(&request.session_id)
             .map_err(|e| e.to_string())?
             .is_some_and(|state| state.automerge);
+        self.set_session_automerge(id, on)
+    }
+
+    /// Turns Auto-merge on or off for the request session `id` is bound to
+    /// (`/autofix merge on|off`); see [`App::toggle_session_automerge`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the session is not bound or a write fails.
+    pub(crate) fn set_session_automerge(&mut self, id: &str, on: bool) -> Result<String, String> {
+        let request = self.session_request_of(id)?.ok_or(NOT_BOUND)?;
         let storage = Arc::clone(&self.storage);
         self.write_bound_setting(&request, |sid| storage.set_session_automerge(sid, on))?;
         self.autofix_panel_read_at = None;
@@ -1524,8 +1565,9 @@ impl App {
     /// thread reads them ([`crate::autofix_panel::read_panel`]) and leaves the
     /// result in [`App::autofix_panel_read`]; this pass moves a finished read
     /// into [`App::autofix_panel`] and starts the next one once every
-    /// [`AUTOFIX_PANEL_REFRESH`]. Called from the housekeeping pass, one read at
-    /// a time.
+    /// [`AUTOFIX_PANEL_REFRESH`] while the panel is shown, and every
+    /// [`AUTOFIX_STATUS_REFRESH`] while it is hidden. Called from the
+    /// housekeeping pass, one read at a time.
     ///
     /// It runs whether or not the panel is shown: the status bar reads the
     /// same view for the focused session ([`App::autofix_status_line`]), and a
@@ -1533,9 +1575,14 @@ impl App {
     /// has no wake-up to report.
     pub fn refresh_autofix_panel(&mut self) {
         self.apply_autofix_panel_read();
+        let interval = if self.show_autofix_panel {
+            AUTOFIX_PANEL_REFRESH
+        } else {
+            AUTOFIX_STATUS_REFRESH
+        };
         let due = self
             .autofix_panel_read_at
-            .is_none_or(|at| at.elapsed() >= AUTOFIX_PANEL_REFRESH);
+            .is_none_or(|at| at.elapsed() >= interval);
         // One read at a time: a second would only race the first into the slot,
         // and the state it describes is already on its way.
         if !due || self.autofix_panel_reading() {

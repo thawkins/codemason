@@ -1419,6 +1419,7 @@ or someone else comments - a review comment, a
 /autofix on              # turn Auto-fix on for an existing binding
 /autofix status          # binding, last poll, last trigger, attempts
 /autofix off             # stop
+/autofix merge on        # merge it once it is ready (also turns Auto-fix on)
 /autofix unbind          # forget the PR/MR
 ```
 

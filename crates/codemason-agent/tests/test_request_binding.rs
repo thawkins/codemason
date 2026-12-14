@@ -317,6 +317,72 @@ fn test_request_binding_enterprise_host_uses_only_enterprise_token() {
     assert!(other_host.is_none(), "an unconfigured host gets no client");
 }
 
+#[test]
+fn test_request_binding_github_clients_share_one_etag_cache() {
+    // `source_for` builds a new client per call; the Auto-fix watcher calls it
+    // per request per poll. The conditional-GET cache lives on the service, so
+    // a client built for the next poll sends the ETag the last one saw.
+    let _env = crate::global_env_lock();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let server = runtime.block_on(MockServer::start());
+    runtime.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/app/pulls/7"))
+            .and(header("if-none-match", "\"e1\""))
+            .respond_with(ResponseTemplate::new(304))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/acme/app/pulls/7"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("etag", "\"e1\"")
+                    .set_body_json(json!({ "number": 7 })),
+            )
+            .with_priority(2)
+            .mount(&server)
+            .await;
+    });
+    let storage = std::sync::Arc::new(Storage::open_in_memory().expect("storage"));
+    let events = std::sync::Arc::new(codemason_agent::event::EventBus::default());
+    let service = PullRequestCounts::new(storage, events).with_github_hosts(vec![GitHubHost {
+        host: "github.example.com".to_string(),
+        api_url: server.uri(),
+    }]);
+    let enterprise = remote(RemoteKind::GitHub, "github.example.com", "acme/app");
+    let saved = std::env::var("GITHUB_ENTERPRISE_TOKEN").ok();
+    unsafe { std::env::set_var("GITHUB_ENTERPRISE_TOKEN", "ghe-test") };
+    let first = service.source_for(&enterprise);
+    let second = service.source_for(&enterprise);
+    match saved {
+        Some(v) => unsafe { std::env::set_var("GITHUB_ENTERPRISE_TOKEN", v) },
+        None => unsafe { std::env::remove_var("GITHUB_ENTERPRISE_TOKEN") },
+    }
+    let (Some(RequestSource::GitHub(first)), Some(RequestSource::GitHub(second))) = (first, second)
+    else {
+        panic!("an enterprise host with a token gets GitHub clients");
+    };
+    runtime.block_on(async {
+        first.get("/repos/acme/app/pulls/7").await.expect("first");
+        second.get("/repos/acme/app/pulls/7").await.expect("second");
+    });
+    let requests = runtime
+        .block_on(server.received_requests())
+        .expect("recorded");
+    assert_eq!(
+        requests[1]
+            .headers
+            .get("if-none-match")
+            .and_then(|v| v.to_str().ok()),
+        Some("\"e1\""),
+        "the second client reuses the first one's ETag"
+    );
+}
+
 /// An open GitHub pull request at head `sha` whose check runs and commit
 /// statuses are all green, served by `server`.
 async fn mount_open_pull_with_green_checks(server: &MockServer, sha: &str) {
