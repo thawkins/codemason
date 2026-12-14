@@ -2807,9 +2807,29 @@ impl SessionProcessor {
         // aborts the run before any tool executes.
         self.interrupt_safe_point(env, state).await?;
 
-        // Tool dispatch phase
-        self.run_tool_phase(env, state, step, &mut llm_result)
-            .await?;
+        // Tool dispatch phase. A phase that ends the loop because the agent
+        // completed or switched still finished its step, so it fires
+        // `on_turn_end`; a watchdog abort, a loop-failure stop, an error or
+        // a cancel (which can cut the phase short yet still continue) does
+        // not.
+        let phase = self.run_tool_phase(env, state, step, &mut llm_result).await;
+        let step_completed = !env.interrupt_requested()
+            && !state.watchdog_timed_out
+            && match &phase {
+                std::ops::ControlFlow::Continue(()) => true,
+                std::ops::ControlFlow::Break(StepExit::Break) => {
+                    state.agent_switch_requested || state.agent_complete_requested
+                }
+                std::ops::ControlFlow::Break(StepExit::Continue | StepExit::Return(_)) => false,
+            };
+        if step_completed && phase.is_break() {
+            crate::hooks::fire_turn_end_hooks(
+                &env.turn.parsed_hook_configs,
+                &env.turn.working_dir,
+                step,
+            );
+        }
+        phase?;
 
         // Real work ends a stall streak: only a model that narrates
         // repeatedly WITHOUT acting is bounded. Without this reset one
@@ -2818,11 +2838,13 @@ impl SessionProcessor {
         state.consecutive_stall_nudges = 0;
 
         self.inject_background_and_save(env, state).await;
-        crate::hooks::fire_turn_end_hooks(
-            &env.turn.parsed_hook_configs,
-            &env.turn.working_dir,
-            step,
-        );
+        if step_completed {
+            crate::hooks::fire_turn_end_hooks(
+                &env.turn.parsed_hook_configs,
+                &env.turn.working_dir,
+                step,
+            );
+        }
         std::ops::ControlFlow::Continue(())
     }
 
@@ -3093,6 +3115,16 @@ impl SessionProcessor {
                     );
                     state.chat_messages = Arc::new(new_chat);
                     state.compressed_this_turn = true;
+                    // Fired only now that the compacted history is stored
+                    // and is what this turn sends, so a hook never observes
+                    // the old history.
+                    crate::hooks::fire_compaction_hooks(
+                        &turn.parsed_hook_configs,
+                        &turn.working_dir,
+                        "auto",
+                        outcome.original_tokens,
+                        outcome.compressed_tokens,
+                    );
                     // The history was replaced: no provider count describes
                     // it yet, so drop the anchor *and* the count. The
                     // outcome's `compressed_tokens` is a local estimate of
@@ -4010,13 +4042,6 @@ impl SessionProcessor {
         .await;
         match compact_result {
             Ok(outcome) => {
-                crate::hooks::fire_compaction_hooks(
-                    &turn.parsed_hook_configs,
-                    &turn.working_dir,
-                    "auto",
-                    outcome.original_tokens,
-                    outcome.compressed_tokens,
-                );
                 self.store_pre_send_compaction(
                     session_id,
                     &outcome.compaction_message,

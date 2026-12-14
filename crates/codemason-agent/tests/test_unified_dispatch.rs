@@ -1589,3 +1589,63 @@ async fn test_turn_hooks_fire_for_every_step_with_the_turn_number() -> Result<()
     );
     Ok(())
 }
+
+/// A step whose tool phase ends the loop by switching agent still completed,
+/// so it fires `on_turn_end` as well as `on_turn_start`.
+#[tokio::test]
+async fn test_turn_end_hook_fires_when_an_agent_switch_ends_the_loop() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let marker_dir = crate::test_temp_dir().expect("marker dir");
+    let log = marker_dir.path().join("turn-hooks.log");
+    // Forward slashes: hooks run in a POSIX shell, which reads a Windows `\`
+    // as an escape and would write a different path.
+    let log_path = log.display().to_string().replace('\\', "/");
+    let config = serde_json::json!({
+        "hooks": [
+            {
+                "trigger": "on_turn_start",
+                "command": format!("echo \"start $CODEMASON_TURN_NUMBER\" >> '{log_path}'"),
+                "timeout_secs": 5,
+            },
+            {
+                "trigger": "on_turn_end",
+                "command": format!("echo \"end $CODEMASON_TURN_NUMBER\" >> '{log_path}'"),
+                "timeout_secs": 5,
+            },
+        ]
+    })
+    .to_string();
+    let harness = make_processor(
+        event_bus,
+        vec![ScriptedReply::ToolCall {
+            name: "EnterPlanMode".to_string(),
+            args: r#"{"task": "design the parser"}"#.to_string(),
+        }],
+        Vec::new(),
+        true,
+        &config,
+    )?;
+    let session = harness
+        .processor
+        .session_manager
+        .create_session(harness.working_dir.clone())
+        .expect("session created");
+
+    harness
+        .processor
+        .process_message(
+            &session.id,
+            "plan it",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("the turn succeeds");
+
+    assert_eq!(
+        wait_for_hook_lines(&log, 2).await,
+        ["end 1", "start 1"],
+        "the switching step fires on_turn_start and on_turn_end"
+    );
+    Ok(())
+}
