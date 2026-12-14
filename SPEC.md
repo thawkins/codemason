@@ -4077,6 +4077,7 @@ command writes nothing). Findings, most severe first:
 | high | A requirement has no task in PLAN.md |
 | high | An unresolved `[NEEDS CLARIFICATION]` marker (fix with `/spec clarify`) |
 | high | PLAN.md has no task table (reported alone; the coverage checks are skipped) |
+| high | PLAN.md has no `## Phase -1 Gates` section, so it predates the constitution (only with `sdd.constitution` on; `/spec validate` reports it as one warning) |
 | medium | A task is in PLAN.md but not TASKS.md, or the reverse (fix with `/spec tasks`) |
 | low | A task traces to no requirement |
 
@@ -4087,6 +4088,16 @@ with two meanings, and plan choices the spec rules out.
 
 `/spec impl` (including `--dry-run`) runs the same analysis and prints a
 warning naming the critical-finding count; it does not stop the run.
+
+Requirement IDs come from `validate::parse_requirements`, which reads the
+canonical `### FR-001 - Title` + backtick sentence and the styles older specs
+use: a heading followed by a plain or blockquoted "shall" paragraph, a bold or
+plain ID followed by a separator or an EARS-type parenthetical, a list item,
+and a table row whose text cell contains "shall". Bold markers are removed and
+wrapped lines joined. Mentions (prose, ranges, traceability rows, code fences)
+are not definitions, and the first definition of an ID wins. Against the
+repository's 63 specs this turns 36 specs that parsed no requirements into 1
+(whose IDs are `FR-M1-001`, outside the `FR-NNN` scheme).
 
 ### 10.9 Clarification Markers
 

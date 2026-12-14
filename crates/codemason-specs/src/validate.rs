@@ -147,6 +147,18 @@ static RE_SECTION_HEADER: LazyLock<Regex> = LazyLock::new(|| static_regex(r"^(#{
 static RE_INLINE_REQUIREMENT: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^(FR|NFR)-(\d+)\.\s+(.*)$"));
 
+/// A requirement defined at the start of a line in one of the looser styles
+/// older specs use: `**FR-001** - text`, `FR-001: text`, `- **FR-001** text`,
+/// `**FR-001 (Ubiquitous)**`, `FR-001 (ubiquitous) - text`, `### FR-001`.
+/// Groups: 1 heading hashes, 2 opening bold, 3 prefix, 4 number, 5 rest.
+static RE_LOOSE_REQUIREMENT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^\s*(?:[-*]\s+)?(#{2,4}\s+)?(\*\*)?(FR|NFR)-(\d+)\b(.*)$"));
+
+/// A requirement defined as a table row: `| NFR-004 | The ledger shall ... |`.
+/// Groups: 1 prefix, 2 number, 3 the text cell.
+static RE_TABLE_REQUIREMENT: LazyLock<Regex> =
+    LazyLock::new(|| static_regex(r"^\|\s*(FR|NFR)-(\d+)\s*\|([^|]*)\|"));
+
 static RE_REQUIREMENT_HEADER: LazyLock<Regex> =
     LazyLock::new(|| static_regex(r"^(#{2,3})\s+(FR|NFR)-(\d+)\s*[:\u{2013}\u{2014}-]\s*(.*)$"));
 
@@ -1358,11 +1370,15 @@ pub struct ParsedRequirement {
 /// Extracts FR-### and NFR-### headers and the first backtick-enclosed
 /// text block following each header.
 pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
-    let mut reqs = Vec::new();
+    let mut reqs: Vec<ParsedRequirement> = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
     let mut i = 0;
+    let mut in_fence = false;
 
     while i < lines.len() {
+        if lines[i].trim_start().starts_with("```") {
+            in_fence = !in_fence;
+        }
         if let Some(caps) = RE_REQUIREMENT_HEADER.captures(lines[i]) {
             let id = format!("{}-{}", &caps[2], &caps[3]);
             let title = caps[4].trim().to_string();
@@ -1371,10 +1387,12 @@ pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
             // Look for the first backtick-enclosed text after this header
             let mut ears_text = String::new();
             let mut ears_line = 0;
+            // Older specs write the requirement as a plain paragraph instead.
+            let mut first_paragraph: Option<usize> = None;
             let mut j = i + 1;
             while j < lines.len() {
                 let line = lines[j];
-                if RE_REQUIREMENT_HEADER.is_match(line) || line.starts_with("## ") {
+                if RE_REQUIREMENT_HEADER.is_match(line) || line.starts_with('#') {
                     break;
                 }
                 if line.starts_with('`') && line.ends_with('`') {
@@ -1382,7 +1400,26 @@ pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
                     ears_line = j + 1;
                     break;
                 }
+                let t = line.trim();
+                if first_paragraph.is_none()
+                    && !t.is_empty()
+                    && !t.starts_with(['|', '-', '*'])
+                    && !t.starts_with("```")
+                {
+                    first_paragraph = Some(j);
+                }
                 j += 1;
+            }
+            // Only a paragraph that states a requirement counts; prose such as
+            // a rationale line stays "no EARS text".
+            if ears_text.is_empty()
+                && let Some(p) = first_paragraph
+            {
+                let text = continuation(&lines, p, lines[p].trim());
+                if text.to_lowercase().contains("shall") {
+                    ears_text = text;
+                    ears_line = p + 1;
+                }
             }
 
             reqs.push(ParsedRequirement {
@@ -1411,11 +1448,149 @@ pub fn parse_requirements(content: &str) -> Vec<ParsedRequirement> {
                 ears_text,
                 ears_line: i + 1,
             });
+        } else if !in_fence
+            && let Some(req) =
+                parse_loose_requirement(&lines, i).or_else(|| parse_table_requirement(&lines, i))
+            && !reqs.iter().any(|r| r.id == req.id)
+        {
+            // A later mention in a looser style (a traceability line, say)
+            // never redefines a requirement: the first definition wins.
+            reqs.push(req);
         }
         i += 1;
     }
 
     reqs
+}
+
+/// Parse a requirement written in one of the looser legacy styles at line `i`.
+///
+/// Older specs define requirements without the canonical
+/// `### FR-001 - Title` + backtick-text layout. A line counts as a definition
+/// only when the ID opens it and is either marked (bold or a heading) or
+/// followed by a separator (`:`, a dash, `(`), so prose and range references
+/// such as `FR-001 and FR-002 ...` or `FR-001-FR-003` are not definitions.
+/// The requirement text is the rest of the line plus its continuation lines,
+/// or, when the line holds only an ID and a label, the next paragraph; bold
+/// markers are removed so the EARS checks see `shall`.
+fn parse_loose_requirement(lines: &[&str], i: usize) -> Option<ParsedRequirement> {
+    let caps = RE_LOOSE_REQUIREMENT.captures(lines[i])?;
+    let heading = caps.get(1).is_some();
+    let marked = heading || caps.get(2).is_some();
+    let rest = caps[5].replace("**", "");
+    let rest = rest.trim();
+    let starts_with_separator = rest
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, ':' | '-' | '\u{2013}' | '\u{2014}' | '(' | '.'));
+    if !(marked || starts_with_separator) {
+        return None;
+    }
+    let after_sep = rest.trim_start_matches([':', '-', '\u{2013}', '\u{2014}', '.', ' ']);
+    if after_sep.starts_with("FR-") || after_sep.starts_with("NFR-") {
+        return None; // a range such as FR-001-FR-003, not a definition
+    }
+    let id = format!("{}-{}", &caps[3], &caps[4]);
+    let label = strip_label(rest);
+
+    let (ears_text, ears_line) = if !heading && !label.is_empty() {
+        (continuation(lines, i, label), i + 1)
+    } else {
+        // A heading, or only an ID and a label: the text is the next paragraph.
+        let next = (i + 1..lines.len()).find(|&j| !lines[j].trim().is_empty());
+        match next {
+            Some(j)
+                if !lines[j].trim_start().starts_with('#')
+                    && !RE_LOOSE_REQUIREMENT.is_match(lines[j]) =>
+            {
+                let text = continuation(lines, j, lines[j].trim());
+                (text.trim_matches('`').to_string(), j + 1)
+            }
+            _ => (String::new(), 0),
+        }
+    };
+    let title = if heading && !label.is_empty() {
+        label.to_string()
+    } else if ears_text.len() > TITLE_PREVIEW_LEN {
+        format!(
+            "{ears_text:.width$}...",
+            width = TITLE_PREVIEW_TRUNCATED_LEN
+        )
+    } else {
+        ears_text.clone()
+    };
+    Some(ParsedRequirement {
+        id,
+        title,
+        header_line: i + 1,
+        ears_text,
+        ears_line,
+    })
+}
+
+/// Parse a requirement defined as a table row at line `i`. Only a row whose
+/// text cell states a requirement ("shall") counts, so traceability rows such
+/// as `| FR-001 | T-001 |` are not definitions.
+fn parse_table_requirement(lines: &[&str], i: usize) -> Option<ParsedRequirement> {
+    let caps = RE_TABLE_REQUIREMENT.captures(lines[i])?;
+    let ears_text = caps[3].replace("**", "").trim().to_string();
+    if !ears_text.to_lowercase().contains("shall") {
+        return None;
+    }
+    let title = if ears_text.len() > TITLE_PREVIEW_LEN {
+        format!(
+            "{ears_text:.width$}...",
+            width = TITLE_PREVIEW_TRUNCATED_LEN
+        )
+    } else {
+        ears_text.clone()
+    };
+    Some(ParsedRequirement {
+        id: format!("{}-{}", &caps[1], &caps[2]),
+        title,
+        header_line: i + 1,
+        ears_text,
+        ears_line: i + 1,
+    })
+}
+
+/// Drop the separators and an EARS-type parenthetical such as `(Ubiquitous)`
+/// from the text after a requirement ID.
+fn strip_label(rest: &str) -> &str {
+    let mut s = rest.trim_start_matches([':', '-', '\u{2013}', '\u{2014}', '.', ' ']);
+    if s.starts_with('(')
+        && let Some(close) = s.find(')')
+    {
+        s = &s[close + 1..];
+    }
+    s.trim_start_matches([':', '-', '\u{2013}', '\u{2014}', '.', ' '])
+        .trim()
+}
+
+/// Join `first` with the lines after `start` up to a blank line, a heading, a
+/// table row, a fence, a list item or another requirement definition, with
+/// blockquote and bold markers removed and whitespace collapsed.
+fn continuation(lines: &[&str], start: usize, first: &str) -> String {
+    let mut parts = vec![first.trim_start_matches('>').replace("**", "")];
+    for line in lines.iter().skip(start + 1) {
+        let t = line.trim().trim_start_matches('>').trim();
+        if t.is_empty()
+            || t.starts_with('#')
+            || t.starts_with('|')
+            || t.starts_with("```")
+            || t.starts_with("- ")
+            || t.starts_with("* ")
+            || RE_LOOSE_REQUIREMENT.is_match(line)
+        {
+            break;
+        }
+        parts.push(t.replace("**", ""));
+    }
+    parts
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 /// Extract required section headers from a SPEC.md.
 pub fn extract_sections(content: &str) -> Vec<(usize, String, usize)> {
@@ -1908,6 +2083,18 @@ pub fn validate_constitution(spec: &Spec, constitution: &Constitution, report: &
         return;
     }
     let gates = PlanParser::parse_phase_minus_one_gates(&spec.plan_md);
+    if gates.is_empty() {
+        // No gates section at all: the plan was written before the
+        // constitution existed, not against it. One warning to replan, not
+        // an error per gate.
+        report.add(Issue::new(
+            Severity::Warning,
+            Category::Constitution,
+            "PLAN.md has no '## Phase -1 Gates' section (it predates the constitution); \
+             run /spec plan to check the plan against the constitution",
+        ));
+        return;
+    }
     if gates.has_complexity_tracking {
         return;
     }

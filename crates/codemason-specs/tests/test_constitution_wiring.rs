@@ -181,3 +181,27 @@ fn test_constitution_short_amendment_row_reports_missing_compatibility() {
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert!(issues[0].contains("compatibility"), "{}", issues[0]);
 }
+
+#[test]
+fn test_constitution_plan_without_gates_section_is_one_legacy_warning() {
+    // 62 of the repository's 63 plans predate Phase -1 gates.
+    let constitution = parse_constitution(&ConstitutionTemplate::generate());
+    let plan = "## Tasks\n\n\
+                | ID | Title | Requirement | Effort | Priority | Status | Dependencies |\n\
+                |----|-------|-------------|--------|----------|--------|--------------|\n\
+                | T-001 | Do it | FR-001 | S | High | Pending | - |\n";
+    let spec = spec_with_plan(plan);
+    let report = validate_with_constitution(&spec, &SddFlags::all_enabled(), &constitution);
+    let issues: Vec<_> = report
+        .issues
+        .iter()
+        .filter(|i| i.category == Category::Constitution)
+        .collect();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].severity, Severity::Warning);
+    assert!(
+        issues[0].message.contains("/spec plan"),
+        "{}",
+        issues[0].message
+    );
+}

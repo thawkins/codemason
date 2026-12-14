@@ -66,6 +66,14 @@
 
 ### Fixed
 
+- Specs written in older requirement styles (`**FR-001** - ...`,
+  `FR-001: ...`, `### FR-001 (Ubiquitous)` with a plain or quoted paragraph,
+  list items, table rows) now parse. 36 of the 63 specs in this repository
+  parsed no requirements, so `/spec analyze` reported up to 95 false critical
+  findings per spec and validation reported every requirement as missing its
+  EARS text; across all 63 specs 2 critical findings remain, both genuine.
+- A PLAN.md with no Phase -1 Gates section (62 of 63 existing plans) is now one
+  constitution warning asking to replan, instead of an error per gate.
 - The constitution parser, template and `sdd.constitution` flag existed but
   nothing called them, so turning the flag on did nothing.
 - Requirement headings written `### FR-001: Title` (colon) are now read as

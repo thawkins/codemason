@@ -185,6 +185,33 @@ Each spec should use at least one of each template type. Requirements are
 numbered as `FR-001`, `FR-002`, etc. (functional requirements) or
 `NFR-001`, `NFR-002`, etc. (non-functional requirements).
 
+### Requirement formats codemason reads
+
+New specs use a heading with the sentence in backticks:
+
+```markdown
+### FR-001 - Sync on save
+
+`When the user saves a note, the system shall upload it to the server.`
+```
+
+Validation, coverage and `/spec analyze` also read the styles older specs use,
+so they need no rewrite:
+
+| Style | Example |
+|-------|---------|
+| Heading, plain or quoted paragraph | `### FR-001 (Ubiquitous)` then `The system **shall** ...` or `> When ..., the system shall ...` |
+| Bold ID with a separator | `**FR-001** - The system shall ...`, `**FR-001** — ...` |
+| Bold ID with an EARS type | `**FR-001 (Ubiquitous)** The system shall ...`, or the text on the next line |
+| Plain ID with a separator | `FR-001: The system **shall** ...`, `FR-001 (ubiquitous) — ...` |
+| List item | `- **FR-001** The system shall ...` |
+| Table row | `\| NFR-004 \| The ledger shall be append-only. \|` |
+
+Bold markers are dropped and wrapped lines joined, so the EARS checks see the
+whole sentence. A line that only mentions an ID (`FR-001 and FR-002 share a
+cache`, `FR-001-FR-003`, a traceability row with no "shall") is not a
+definition, and the first definition of an ID wins.
+
 ### Example SPEC.md structure
 
 ```markdown
@@ -907,6 +934,7 @@ never writes a file, so it is safe to run at any time; run it before
 | high | A requirement has no task in `PLAN.md` |
 | high | An unresolved `[NEEDS CLARIFICATION]` marker (fix with `/spec clarify`) |
 | high | `PLAN.md` has no task table (reported alone; the coverage checks are skipped) |
+| high | `PLAN.md` has no `## Phase -1 Gates` section, so it predates the constitution (only with `sdd.constitution` on; run `/spec plan`) |
 | medium | A task is in `PLAN.md` but not `TASKS.md`, or the reverse (fix with `/spec tasks`) |
 | low | A task traces to no requirement |
 
@@ -1724,7 +1752,8 @@ coding agent can read and track specs without slash commands:
 | `[ERROR] Constitution - Phase -1 gate '...' is unchecked` | The plan breaks the article behind that gate | Change the plan and tick the gate, or add a `## Complexity Tracking` section to `PLAN.md` explaining the exception |
 | `CONSTITUTION.md: amendment ... is missing rationale` | An amendment-log row has an empty cell, or fewer than four cells | Fill in the date, article, rationale and compatibility columns |
 | `/spec clarify` asks nothing | No markers, vague terms or undefined acronyms were found | Nothing to do; add `[NEEDS CLARIFICATION: question]` where you want a question asked |
-| `/spec analyze`: `cites FR-NNN, which SPEC.md does not define` | The task cites a missing requirement, or the requirement heading is in a form the parser does not read | Use `### FR-001 - Title` or `### FR-001: Title` headings, or fix the task's Requirement cell |
+| `/spec analyze`: `cites FR-NNN, which SPEC.md does not define` | The task cites a missing requirement, or the requirement is written in a form the parser does not read (section 4 lists the forms it reads) | Add the requirement, or fix the task's Requirement cell |
+| `PLAN.md has no '## Phase -1 Gates' section` | The plan predates the constitution | Run `/spec plan <id>` to replan against it; until then this is one warning, not an error per gate |
 | `/spec analyze`: `is in PLAN.md but not in TASKS.md` | `TASKS.md` was generated before the plan changed | Run `/spec tasks <id>` |
 | `/spec impl` prints `[warn] ... critical analysis finding(s)` | `/spec analyze` finds critical problems | Run `/spec analyze <id>`; the warning does not stop the run |
 

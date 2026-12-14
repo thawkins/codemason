@@ -21,7 +21,8 @@ use crate::constitution::Constitution;
 use crate::plan_parser::PlanParser;
 use crate::spec::Spec;
 use crate::validate::{
-    Category, Report, detect_clarification_markers, parse_requirements, validate_constitution,
+    Category, Report, Severity, detect_clarification_markers, parse_requirements,
+    validate_constitution,
 };
 
 /// How much a finding matters, most severe first.
@@ -93,7 +94,15 @@ pub fn analyze_spec(
             .issues
             .into_iter()
             .filter(|i| i.category == Category::Constitution)
-            .map(|i| AnalysisFinding::new(FindingSeverity::Critical, i.message)),
+            .map(|i| {
+                // A broken article is critical; a plan that predates the
+                // constitution (a warning) only needs replanning.
+                let severity = match i.severity {
+                    Severity::Error => FindingSeverity::Critical,
+                    Severity::Warning | Severity::Info => FindingSeverity::High,
+                };
+                AnalysisFinding::new(severity, i.message)
+            }),
     );
 
     findings.extend(detect_clarification_markers(&spec.spec_md).into_iter().map(|m| {

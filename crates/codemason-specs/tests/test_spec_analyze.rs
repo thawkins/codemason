@@ -247,3 +247,14 @@ fn test_spec_analyze_huge_range_keeps_endpoints_only() {
         "{msgs:?}"
     );
 }
+
+#[test]
+fn test_spec_analyze_plan_without_gates_is_high_not_critical() {
+    let s = spec(SPEC_MD, &plan(BOTH_COVERED));
+    let constitution = parse_constitution(&ConstitutionTemplate::generate());
+    let findings = analyze_spec(&s, None, &constitution);
+    let msgs = messages(&findings);
+    assert_eq!(findings.len(), 1, "{msgs:?}");
+    assert_eq!(findings[0].severity, FindingSeverity::High);
+    assert!(msgs[0].contains("/spec plan"), "{msgs:?}");
+}
