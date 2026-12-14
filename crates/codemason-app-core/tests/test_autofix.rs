@@ -231,6 +231,25 @@ async fn test_autofix_status_does_not_read_the_checked_out_branch_itself() {
 }
 
 #[tokio::test]
+async fn test_autofix_on_and_off_mark_the_panel_stale() {
+    // The panel re-reads its rows every couple of seconds; `/autofix on|off`
+    // changes them, so it must ask for a re-read now, as the Auto-merge toggle
+    // does, rather than show the old state until the next periodic read.
+    let (mut app, id) = app_with_session().await;
+    app.storage
+        .set_session_request(&binding(&id))
+        .expect("bind");
+    for command in ["/autofix on", "/autofix off"] {
+        app.autofix_panel_read_at = Some(std::time::Instant::now());
+        app.execute_slash_command(command).await;
+        assert!(
+            app.autofix_panel_read_at.is_none(),
+            "{command} leaves the panel's last read current"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_autofix_trigger_after_autofix_off_is_dropped() {
     let (mut app, id) = app_with_session().await;
     watch(&app, &id);
@@ -578,6 +597,47 @@ async fn test_autofix_on_off_and_status() {
             .expect("bound")
             .enabled
     );
+}
+
+#[tokio::test]
+async fn test_autofix_merge_on_and_off() {
+    // Auto-merge had a menu entry and no command, and the help said merging
+    // needs Auto-merge on without saying how to turn it on.
+    let (mut app, id) = app_with_session().await;
+    app.storage
+        .set_session_request(&github_binding(&id))
+        .expect("bind");
+    let automerge = |app: &App| {
+        app.storage
+            .session_autofix(&id)
+            .expect("read")
+            .expect("bound")
+            .automerge
+    };
+
+    app.execute_slash_command("/autofix merge on").await;
+    assert!(
+        last_message(&app).contains("Auto-merge on for PR #12"),
+        "{}",
+        last_message(&app)
+    );
+    assert!(automerge(&app));
+    // `on` twice is still on: the command sets, the menu entry toggles.
+    app.execute_slash_command("/autofix merge on").await;
+    assert!(automerge(&app));
+
+    app.execute_slash_command("/autofix merge off").await;
+    assert!(last_message(&app).contains("Auto-merge off for PR #12"));
+    assert!(!automerge(&app));
+
+    app.execute_slash_command("/autofix merge sideways").await;
+    assert!(
+        last_message(&app).contains("[err]") && last_message(&app).contains("merge on"),
+        "{}",
+        last_message(&app)
+    );
+    app.execute_slash_command("/autofix help").await;
+    assert!(last_message(&app).contains("/autofix merge on"));
 }
 
 #[tokio::test]

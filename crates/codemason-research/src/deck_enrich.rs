@@ -50,7 +50,7 @@
 //! `std::collections` for the term sets. Nothing here reads a file, the
 //! configuration or the database.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -931,22 +931,3 @@ const STOPWORDS: &[&str] = &[
     "must", "should", "could", "would", "about", "across", "after", "before", "between", "because",
     "been", "being", "does", "doing", "had", "how", "than", "very", "just", "make", "made",
 ];
-
-/// Every distinct identity key the enrichment references, for diagnostics.
-///
-/// It is used by the orchestration layer's log line and by tests that assert no
-/// key was invented.
-#[must_use]
-pub fn referenced_keys(enrichment: &DeckEnrichment) -> BTreeSet<&str> {
-    let mut keys = BTreeSet::new();
-    for key in enrichment.summaries.keys() {
-        keys.insert(key.as_str());
-    }
-    for (key, findings) in &enrichment.concept_findings {
-        keys.insert(key.as_str());
-        for finding in findings {
-            keys.insert(finding.as_str());
-        }
-    }
-    keys
-}

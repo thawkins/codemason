@@ -59,6 +59,8 @@ pub struct ResearchRunRequest {
     pub depth: Option<String>,
     /// `--tier light|full|dissertation`.
     pub tier: Option<String>,
+    /// `--chapter-count N`: chapters a dissertation run partitions into.
+    pub chapter_count: Option<usize>,
     /// `--iterations N` override.
     pub iterations: Option<u32>,
     /// `--format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter`.
@@ -276,6 +278,7 @@ impl ResearchRunRequest {
                 iterations,
                 depth,
                 tier,
+                chapter_count,
                 mode,
                 summarization_model,
                 research_model,
@@ -328,6 +331,7 @@ impl ResearchRunRequest {
                     template,
                     depth,
                     tier,
+                    chapter_count,
                     iterations,
                     output_format: format,
                     use_local,
@@ -642,6 +646,9 @@ pub fn build_session_config(
         engine: RunEngineConfig {
             tier,
             mode,
+            chapter_count: req
+                .chapter_count
+                .unwrap_or(crate::chapter::DEFAULT_CHAPTER_COUNT),
             // Precedence: `--max-concurrent-research-units`, then the configured
             // `research.supervisor.max_concurrent_research_units`, then the
             // built-in default.

@@ -62,6 +62,52 @@
   (`codemason_gui::material::editable`). The Create dialog's Tags and site
   fields are chip inputs; the plan review queries and a collection's pinned
   sources are editable lists.
+- `/autofix merge on|off` turns Auto-merge on or off. Previously it could be
+  switched only from the session menu.
+- The Auto-fix panel's card menu offers **Open session**, and **Resume
+  Auto-fix** on a paused request, as well as **Remove**.
+- Auto-merge adds a pull request to the merge queue (GraphQL
+  `enqueuePullRequest`, pinned to the polled head commit) when its branch
+  refuses a direct merge because a merge queue is required. Auto-merge is checked
+  again just before the request is queued, and a queued request is not
+  queued again later.
+- The Auto-fix watcher says why a request it cannot report ready is held:
+  GitHub `behind`, `blocked` or `unstable`, a GitLab status such as
+  `need_rebase` or `not_approved`, a draft, or a check still pending more than
+  an hour after the last push.
+
+### Changed
+
+- Auto-fix's GitHub reads are conditional (`If-None-Match` with a shared ETag
+  cache). GitHub does not count a `304 Not Modified` against the rate limit,
+  so an unchanged pull request no longer costs any rate limit per poll.
+- A CI failure waits until the commit's other checks finish (at most 10
+  minutes), then wakes the session once with every failed job, instead of
+  once per job as each failed.
+- Only one Auto-fix watcher per database polls, through a lease row in the
+  settings table. The GUI, `cdmn serve` and `cdmn run` no longer each poll
+  every request, and a headless run no longer takes another session's
+  wake-up. A watcher with a window (GUI, TUI) takes the lease from a headless
+  one, so the window hears every wake-up while both run. The lease is renewed
+  while a long poll runs, and a watcher that loses it mid-poll stops there.
+- A refused auto-merge (405/406/409/422, or a 200 that did not merge) waits
+  30 minutes before the same commit is tried again, instead of being retried
+  every poll. A transient failure is still retried on the next poll.
+- While the Auto-fix panel is hidden, its read runs every 15 s instead of
+  every 2 s; each request's attempt counts are now read in one query.
+- GitHub Enterprise's `has_hooks` merge state counts as mergeable.
+
+## [1.0.191] - 2026-12-14
+
+### Changed
+
+- Internal simplification, no behavior change (about 3,500 fewer lines):
+  shared test fixtures for the agent `SessionProcessor` and scripted LLM
+  mock, file-level research test mocks, a `symbol_at` base for codeindex
+  parser symbols, one row mapper per codeindex store type,
+  `ModelInfo::catalog` for the built-in provider model lists, static
+  `/command` suggestion lists, and shared `/spec` invalid-ID and not-found
+  reports.
 
 ### Removed
 
@@ -79,14 +125,82 @@
 - Config: a `telemetry` block, `experimental.open_telemetry` and
   `agent_perf.profiling` are no longer read; an older config that still has
   them loads unchanged.
+- Removed dead code found by the scan in `docs/plans/DEADCODE.md`: 26 `pub`
+  items with no caller in the workspace (and the then-empty
+  `codemason-app-core::input_prompt` module), the superseded
+  `refusal_outcome` module, `finalize_assistant_message` and the agent-loop
+  fields only it read, unused masterfetch constants, and 13
+  `#[allow(dead_code)]` attributes that no longer suppressed anything. No
+  behaviour change.
+- Removed the activity log's resume/rollback API, which nothing outside the
+  tests used: run replay into a `Projection`, `resume_run`, rollback to a
+  sequence or checkpoint, `branch_from_checkpoint`, and the checkpoint and
+  interruption recorders that fed them. Recording events, `/alog` and the
+  JSON Lines export are unchanged, and existing logs still load. Also
+  removed the unused `html_to_plain_text`, `decode_entities` and
+  `instance_scheme` helpers from `codemason-types`.
+- Removed unused `codemason-config` helpers: `acp_enabled`,
+  `enabled_acp_agents`, `resolve_acp_agent`, the `stores_mut` accessors,
+  `invalidate_compiled_caches` and `global_instructions_dir`. ACP routing is
+  unchanged: it never used them.
+- Removed unused `codemason-storage` helpers: the activity-log queries
+  `next_seq`, `find_tool_call_pair` and `find_by_id`, and the background-task
+  writers `append_background_task_output`, `set_background_task_output` and
+  `delete_background_task`.
+- Removed the superseded `codemason-tools-core` edit-log helpers
+  `edit_log_summary` and `clear_edit_logs`; `/editlog` is unchanged.
 
 ### Fixed
 
 - Fixed: under load, a sandboxed `Bash` command that hit its timeout was
   sometimes reported as a normal exit 137 instead of a timeout error. The
   sandbox script judged whether its watchdog had fired by whether the watchdog
-  was still alive, which it can be just after it kills; the watchdog now
-  writes a marker before it kills.
+  could still be signalled, which it can be just after it kills; it now reads
+  the watchdog's exit status.
+- Fixed: a `git` clone that `plugin add` killed (over the size cap or past
+  the timeout) left the processes git had started, such as a hook or a remote
+  helper, running with git's inherited handles. git now runs in its own process
+  group and the kill ends its whole tree (`taskkill /T` on Windows), which also
+  clears the nextest leak report for
+  `add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run` on Windows.
+- Chapter partitioning clamps to 12 chapters, but its fallback had only 8
+  dimensions, so a short topic could get at most 8; it now has 12.
+- Research gap-fill now keeps to the run's limits. It ignored
+  `--max-search-calls`, and it fetched every hit of every gap query before
+  keeping at most its budget. It also left its excluded pages out of the
+  run's excluded count. The main, iterative, chapter and gap-fill passes now
+  draw from one run-wide search budget.
+- Fixed: the empty Auto-fix panel offered `/autofix on`, which fails in a
+  session with no bound request - the usual case for an empty panel. It now
+  offers `/autofix bind`, or `/autofix on` for a bound session whose Auto-fix
+  is off.
+- Fixed: Auto-merge read "on" in the session menu and on a paused card while
+  Auto-fix was off or paused, although it can merge only while Auto-fix runs.
+  The menu now says `Auto-merge: on (held until Auto-fix runs)` and the card
+  `auto-merge held`.
+- Fixed: the Auto-fix tab count left out paused requests, the ones waiting on
+  the user.
+- Fixed: after `/autofix on|off` the Auto-fix panel kept showing the old state
+  until its next periodic read; it is now re-read at once.
+- Fixed: a wake-up history or attempt count the panel could not read was shown
+  as `No wake-ups yet` and zero attempts; the card now says
+  `Wake-up history could not be read`.
+- Fixed: Auto-fix could wake a session without end when the agent pushed a
+  new commit on every wake-up. The attempt cap counts wake-ups per head commit,
+  so each push restarted it and "CI red, push, CI red" never paused. A new
+  per-request cap, `vcs.autofix.max_total_attempts` (default 10), counts
+  wake-ups across all commits since Auto-fix was last turned on and pauses the
+  binding when reached.
+- Fixed: when an Auto-fix tick ran out of its time budget, the bindings at the
+  end of the watch list were deferred on every tick and never polled, because
+  each tick restarted at the head of a list always read in the same order. The
+  next tick now starts at the first binding the last one deferred.
+- Fixed: the `codemason-gui` `test_startup` tests intermittently aborted on
+  Windows with `0xc0000409` after passing. Their scratch project lies inside
+  the repository, so each launch indexed the whole checkout into its
+  `.codemason/codeindex` on a detached reindex thread still running at
+  process exit. The scratch project now turns the code index off, and the
+  tests assert no index was opened.
 - Fixed: 38 defects found by a bug hunt of the agent session loop,
   permissions, execution backends, Auto-fix and the LLM providers. Each fix
   has a test that fails without it.
@@ -258,6 +372,12 @@
 
 ### Added
 
+- `--chapter-count N` for `--tier dissertation` research runs (FR-013), on
+  `/research create`, `cdmn research create`, the create dialog and
+  `POST /research`. The dissertation tier's `chapter_partition` step now runs
+  instead of being skipped as a stub: it splits the topic into N chapters
+  (default 5, max 12) and searches each chapter's queries after the main
+  gather. Before this the partitioner existed but was never compiled.
 - Added: the research plan's Phase 7 checks each success measure with a test
   or a recorded measurement. A standard run is 63% faster than before Phase 1
   but makes 10% more LLM calls; follow-ups R-58 and R-59 are in
@@ -428,6 +548,11 @@
   under `cargo nextest`, which gives each test its own. `STATS.md` takes the
   new figures, and its crate table drops `codemason-telemetry` - the workspace
   is 18 crates plus the root `codemason` binary package.
+- Changed (docs): `STATS.md` holds statistics only. Its 1,386-line changelog
+  preamble and its per-release generation history are gone, replaced by a
+  pointer to [`CHANGELOG.md`](CHANGELOG.md) for release notes and
+  [`docs/BUILDSTATS.md`](docs/BUILDSTATS.md) for build, test and coverage
+  costs; every metrics section is unchanged.
 
 ## [1.0.190] - 2026-12-11
 

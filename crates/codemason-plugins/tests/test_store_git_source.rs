@@ -511,27 +511,37 @@ fn add_refuses_an_unsafe_subpath_instead_of_installing_the_whole_repo() {
 
 /// RS-04: the size cap is enforced while git runs, not only after it exits.
 /// A `post-checkout` hook (injected through `GIT_CONFIG_*` command-line config)
-/// stalls the clone after the oversized tree is on disk; without an in-flight
-/// size poll the install would only fail at the timeout, as an I/O error.
+/// grows the checked-out tree past the cap and then stalls the clone; without
+/// an in-flight size poll the install would only fail at the timeout, as an
+/// I/O error.
 #[test]
 fn add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run() {
     set_test_git_limits();
     let _env = crate::global_env_lock();
     let root = temp_dir("git-stall");
     let (url, remote) = remote_with_plugin(&root, ".", "Stall");
-    std::fs::write(remote.join("blob.bin"), vec![b'x'; 8192]).expect("blob");
     // Only a clone of this repository stalls; any other clone running in the
     // same process meanwhile runs the hook as a no-op.
     std::fs::write(remote.join("RS04_STALL"), "").expect("marker");
     git(&remote, &["add", "-A"]);
-    git(&remote, &["commit", "-q", "-m", "blob"]);
+    git(&remote, &["commit", "-q", "-m", "stall"]);
 
     let hooks = root.join("hooks");
     std::fs::create_dir_all(&hooks).expect("hooks dir");
     let hook = hooks.join("post-checkout");
+    // The committed repository stays under the cap, so git cannot be killed
+    // before the hook runs. The hook records its pid first, then writes the
+    // oversized file and becomes the `sleep`: the size poll kills the clone
+    // only once the pid is known, and the test can check the kill reached
+    // git's descendants too.
+    let pid_file = root.join("hook.pid");
+    let pid_path = pid_file.to_string_lossy().replace('\\', "/");
     std::fs::write(
         &hook,
-        "#!/bin/sh\nif [ -f RS04_STALL ]; then sleep 10; fi\nexit 0\n",
+        format!(
+            "#!/bin/sh\nif [ -f RS04_STALL ]; then echo $$ > '{pid_path}'; \
+             printf '%8192s' x > blob.bin; exec sleep 10; fi\nexit 0\n"
+        ),
     )
     .expect("hook");
     #[cfg(unix)]
@@ -566,4 +576,25 @@ fn add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run() {
         elapsed < TEST_GIT_TIMEOUT,
         "the clone must be killed before the timeout, took {elapsed:?}"
     );
+    // Killing only `git` left the hook's `sleep` running with git's inherited
+    // handles (on Windows, the test process's own stdout and stderr too, which
+    // nextest reported as a leak). The whole tree must be gone.
+    #[cfg(target_os = "linux")]
+    {
+        let pid = std::fs::read_to_string(&pid_file).expect("the stalling hook ran");
+        let stat = PathBuf::from(format!("/proc/{}/stat", pid.trim()));
+        let alive = || {
+            std::fs::read_to_string(&stat).is_ok_and(|s| {
+                // The state follows the parenthesised command name; a zombie
+                // (`Z`) is dead and only waiting to be reaped.
+                s.rsplit_once(") ")
+                    .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+            })
+        };
+        let gone_by = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while alive() && std::time::Instant::now() < gone_by {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!alive(), "the clone's hook process outlived the killed git");
+    }
 }

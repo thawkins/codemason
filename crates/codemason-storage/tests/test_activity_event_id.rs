@@ -38,29 +38,6 @@ fn get_event_reads_back_committed_event_with_unchanged_id() {
 }
 
 #[test]
-fn find_by_id_reads_back_committed_event() {
-    // FR-002: an event can be retrieved by its immutable id alone.
-    let log = ActivityLog::open_in_memory().expect("open");
-    let run = RunId::from("run-1");
-    let appended = log.append_new(&run, lifecycle("by-id")).expect("append");
-
-    let got = log
-        .find_by_id(&appended.id)
-        .expect("read")
-        .expect("event exists");
-    assert_eq!(got.id, appended.id);
-    assert_eq!(got.run_id, run);
-    assert_eq!(got.seq, appended.seq);
-}
-
-#[test]
-fn find_by_id_returns_none_for_unknown_id() {
-    let log = ActivityLog::open_in_memory().expect("open");
-    let unknown = EventId::from("never-committed");
-    assert!(log.find_by_id(&unknown).expect("read").is_none());
-}
-
-#[test]
 fn get_event_returns_none_for_missing_seq() {
     let log = ActivityLog::open_in_memory().expect("open");
     let run = RunId::from("run-1");
@@ -138,10 +115,8 @@ fn event_ids_are_globally_unique_across_runs() {
     let a = log.append_new(&run_a, lifecycle("a")).expect("append");
     let b = log.append_new(&run_b, lifecycle("b")).expect("append");
     assert_ne!(a.id, b.id, "ids are globally unique");
-
-    // find_by_id resolves each unambiguously.
-    assert_eq!(log.find_by_id(&a.id).unwrap().unwrap().run_id, run_a);
-    assert_eq!(log.find_by_id(&b.id).unwrap().unwrap().run_id, run_b);
+    assert_eq!(log.read_run(&run_a).unwrap()[0].id, a.id);
+    assert_eq!(log.read_run(&run_b).unwrap()[0].id, b.id);
 }
 
 #[test]

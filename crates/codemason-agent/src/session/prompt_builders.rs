@@ -190,7 +190,6 @@ pub fn build_codeindex_guidance_section_disabled() -> String {
 ///
 /// Injected into every session's system prompt so the model always knows the exact tool names
 /// available. This prevents hallucinated tool names (e.g. calling "search" instead of "Grep").
-#[allow(dead_code)]
 pub fn build_tool_reference_section(registry: &crate::tool::ToolRegistry) -> String {
     build_tool_reference_from_defs(&registry.definitions())
 }

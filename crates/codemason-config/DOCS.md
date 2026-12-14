@@ -86,7 +86,7 @@ allowlists, and feature toggles for codemason. Loaded with layered precedence
 - **DirLists** (struct) — In-memory snapshot of merged directory allowlist/denylist.
 - **CompiledDirLists** (struct) — Compiled glob patterns with `is_allowed` / `is_denied`.
 - **Scope** (enum) — Config file target (Project, Global).
-- **load_from_config** / **get_allowlist** / **get_denylist** / **get_compiled_allowlist** / **get_compiled_denylist** / **invalidate_compiled_caches** (fns) — Access/query/invalidate.
+- **load_from_config** / **get_allowlist** / **get_denylist** / **get_compiled_allowlist** / **get_compiled_denylist** (fns) — Access/query.
 - **add_allowlist** / **remove_allowlist** / **add_denylist** / **remove_denylist** (fns) — Mutate and persist.
 
 ### Module: edit_log

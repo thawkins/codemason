@@ -1822,7 +1822,8 @@ provider entry (`thinking`, `env`, `models`) still merges.
       ]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": true
+      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 10,
+      "default_on": true, "wake_on_green": true
     }
   }
 }
@@ -2941,8 +2942,22 @@ session's first binding unless `vcs.autofix.default_on` is set to `false`.
 A session that already had a binding keeps its own Auto-fix setting, so a
 rebind never re-enables it behind the user's back. One watcher task started
 with the GUI polls each bound, open request every `vcs.autofix.poll_secs`
-(default 60, minimum 30) and at once after `/autofix on`. A poll reads the
-request's state and head commit and:
+(default 60, minimum 30) and at once after `/autofix on`. `cdmn serve` and
+`cdmn run` start a watcher too, but only one watcher per database polls: each
+tick first takes or renews a lease (`autofix.watcher.lease` in `settings`,
+holder id, rank and expiry, written in one IMMEDIATE transaction by
+`Storage::try_take_lease`). The lease lasts two poll periods plus the tick
+budget, and a dropped watcher releases it so another takes over on its next
+tick. A watcher with a window (`AutofixWatcher::interactive`, rank 1) takes a
+live lease from a headless one (rank 0), because the window can open any
+session and show its notices. While a tick runs, `LeaseKeeper` renews the
+lease every third of its lifetime, and the tick checks it again before each
+binding, stopping once another watcher holds it. A watcher that cannot read the lease polls anyway. GitHub reads go
+through one `EtagCache` per `PullRequestCounts`: a `GET` sends the last ETag
+seen for that URL and token as `If-None-Match`, and a `304` is answered from the
+cached body, which GitHub does not count against the rate limit. Entries are
+keyed by a token fingerprint, and the cache is emptied when it reaches 1024
+entries. A poll reads the request's state and head commit and:
 
 - CI: GitHub check runs that concluded `failure` or `timed_out`, check
   **suites** that concluded `startup_failure` (a workflow that never started a
@@ -2955,7 +2970,11 @@ request's state and head commit and:
   pipeline (jobs allowed to fail are skipped), with the tail of the job log.
   A log is downloaded only for a job that is about to wake the session, only
   its last 4 MiB are kept, and credentials are redacted (`redact_secrets`)
-  before it reaches the prompt.
+  before it reaches the prompt. On GitHub a failure waits while any check run,
+  suite or status on the commit is still in flight, so the session is woken
+  once with every failed job instead of once per job. The wait ends 10 minutes
+  after the earliest failure (`CI_SETTLE_MAX`), so a check that never finishes
+  cannot hold it back; a failure with no readable time does not wait.
 - Conflicts: GitHub `mergeable == false` or `mergeable_state == dirty`;
   GitLab `detailed_merge_status == conflict` or `has_conflicts`.
 - Review: GitHub inline review comments, review bodies and the pull
@@ -2968,6 +2987,16 @@ request's state and head commit and:
   `/user`), review comments are skipped and CI and conflicts still fire.
   The token's user is read once per poll for each forge host, not once per
   request, because every request on a host is polled with that host's token.
+- Not ready, nothing to fix: a request the forge will not merge although no
+  item is outstanding is reported in the heartbeat's problems as
+  `cannot report ready - <reason>`. On GitHub that covers a draft and the
+  `mergeable_state` values `behind`, `blocked` and `unstable`; `has_hooks` (GitHub
+  Enterprise) counts as mergeable. On GitLab it covers the
+  `detailed_merge_status` values that are not transient or covered by
+  another trigger (for example `need_rebase`, `not_approved`,
+  `requested_changes`, `blocked_status`, `external_status_checks`). A check
+  still pending more than an hour after the request's last update
+  (`CI_STUCK`) is reported the same way.
 
 A rate limit, on the request, on a job-log read or on an auto-merge call,
 also stops the poll asking
@@ -3110,12 +3139,39 @@ for good: a later poll would claim nothing and never merge while the request
 still reported "ready to merge". The ready notice itself is left in place, so a
 re-armed merge does not publish it again. The result is a prompt-less `merged`
 or `automerge_failed`
-notice; a refused merge carries the forge's redacted reason and is not retried
-on later polls of the same commit. Turning Auto-merge on also turns
+notice; a refused merge carries the forge's redacted reason and is announced
+once per commit. A refusal (a `200` that did not merge, or a 405, 406, 409 or
+422 answer) is not asked again for that commit for 30 minutes
+(`MERGE_REFUSAL_COOLDOWN`, held per watcher process); a transient failure (5xx,
+timeout) is retried on the next poll. A GitHub 405 that names the merge queue
+adds the request to the queue instead (GraphQL `enqueuePullRequest` with
+`expectedHeadOid` set to the polled head commit). Auto-merge is checked again
+after the node-id lookup, right before the mutation. A merged or queued claim
+is settled (`Storage::settle_autofix_claim` clears its token), so the
+stale-claim sweep never withdraws it, and a prompt-less `merge_queued` notice
+is published once. **Merge it** reports the
+same outcome. Turning Auto-merge on also turns
 Auto-fix on (only a watched binding gets a ready verdict) and wakes the
 watcher; turning it off leaves Auto-fix as it is. The Auto-fix panel card of a
 request with Auto-merge on leads its second line with `auto-merge on`, and
-`autofix_status` reports `automerge`.
+`autofix_status` reports `automerge`. Auto-merge acts only on a running
+binding's ready verdict, so while Auto-fix is paused the card says
+`auto-merge held` instead, and the session menu row reads
+`Auto-merge: on (held until Auto-fix runs)` while Auto-fix is off or paused.
+The panel's tab counts watched and paused requests (`Auto-fix (2)`). Its empty
+state offers `/autofix bind` for a session with no bound request and
+`/autofix on` for a bound session whose Auto-fix is off. A request whose
+wake-ups or attempt counts could not be read says
+`Wake-up history could not be read` instead of `No wake-ups yet` and shows no
+counts. `/autofix on|off` clears `autofix_panel_read_at`, so the panel is
+re-read at once. The panel is re-read every 2 s while it is shown and every
+15 s while it is hidden (the status bar's Auto-fix line reads the same view);
+each request's attempt counts are one grouped query
+(`Storage::autofix_attempts_by_kind`). A card's right-click menu (or
+`Shift+F10`) offers **Open session**, **Resume Auto-fix** on a paused request
+(a switched-off one has no card) (`App::resume_autofix`, the same as `/autofix on`), and
+**Remove**. `/autofix merge on|off` sets Auto-merge, as the session menu's
+`Auto-merge` row toggles it.
 
 
 Each new item is stored in `autofix_events` once it has woken the session, so a
@@ -3200,6 +3256,21 @@ spending them. The pause notice names the kind that tripped it
 tripped the cap are recorded before the pause, so resuming with `/autofix on`
 does not re-wake the session about the unchanged commit - only genuinely new
 work at that commit, or a new commit, does.
+The per-commit count restarts on every push, so it alone cannot stop an agent
+that pushes on each wake-up ("CI red, push, CI red" for ever). A second cap,
+`vcs.autofix.max_total_attempts` (default 10), counts the request's wake-ups of
+every kind across all its commits since Auto-fix was last turned on (ready
+notices are not wake-ups and do not count); reaching it pauses the binding the
+same way (`PR #12 auto-fix paused: 10 wake-ups since it was turned on; needs you`
+when only this cap tripped), and `/autofix on` restarts it too. It is a counter on
+the binding (`autofix_wakeups`), not a count of `autofix_events`, so the history
+prune cannot lower it; it is checked again inside the recording transaction, so
+two watchers cannot both spend the last attempt. A poll that has already woken
+the session does not pause it for a later kind in the same poll: the pause
+waits for the next poll, so the wake-up just sent is not dropped.
+A tick that runs out of its budget defers the bindings it has not reached, and
+the next tick starts at the first one it deferred, so a slow forge cannot keep
+the same requests at the end of the watch list unpolled tick after tick.
 A poll that cannot read the forge (a 5xx, a rate limit) backs the binding off
 instead of asking again next period: the wait doubles per consecutive failure
 up to an hour, or is the forge's own `Retry-After`/`x-ratelimit-reset` when it
@@ -4649,7 +4720,7 @@ The `--tier` flag selects the depth of analysis:
 |---|---|
 | `light` | Minimal analysis — web gathering + mechanical digest only. |
 | `full` | Full analysis pipeline — contradiction graph, loci analysis, reconcile, corpus critic, synthesis, QA (default). |
-| `dissertation` | Extended pipeline — includes depth investigations, source tensions, evidence digest, and width sweeps. |
+| `dissertation` | `full` plus chapter partitioning: the topic is split into `--chapter-count N` chapters (default 5, max 12) and each chapter's queries are searched after the main gather (FR-013). |
 
 ### 11.9 HTTP Research API
 

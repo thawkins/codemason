@@ -146,58 +146,6 @@ pub fn log_edit_operation_ex(working_dir: &Path, file_path: &Path, extras: Entry
     }
 }
 
-/// Summarise the edit log for the given working directory.
-///
-/// Returns `(count, success_count, fail_count, percentage_success)`. If no
-/// log files exist or cannot be parsed, the counts are zero.
-#[must_use]
-pub fn edit_log_summary(working_dir: &Path) -> (usize, usize, usize, f64) {
-    let log_dir = log_dir(working_dir);
-    if !log_dir.exists() {
-        return (0, 0, 0, 0.0);
-    }
-
-    let mut total = 0usize;
-    let mut success = 0usize;
-
-    let entries = match std::fs::read_dir(&log_dir) {
-        Ok(e) => e,
-        Err(_) => return (0, 0, 0, 0.0),
-    };
-
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if !(name_str.starts_with("edits-") && name_str.ends_with(".jsonl")) {
-            continue;
-        }
-        let content = match std::fs::read_to_string(entry.path()) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        for line in content.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Ok(value) = serde_json::from_str::<Value>(line) {
-                total += 1;
-                if value.get("outcome").and_then(|v| v.as_str()) == Some("success") {
-                    success += 1;
-                }
-            }
-        }
-    }
-
-    let fail = total.saturating_sub(success);
-    let pct = if total == 0 {
-        0.0
-    } else {
-        (success as f64 / total as f64) * 100.0
-    };
-
-    (total, success, fail, pct)
-}
-
 /// Characteristic of an `old_str` that is suspected to increase the chance of
 /// an exact-match edit failure.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -611,32 +559,6 @@ pub fn edit_log_stats(working_dir: &Path) -> Option<EditLogStats> {
     }
 
     Some(stats)
-}
-
-/// Delete all edit-log files in the working directory's `log/` subdirectory.
-///
-/// Returns the number of files removed. The `log/` directory itself is left
-/// intact; only matching `edits-*.jsonl` files are deleted.
-pub fn clear_edit_logs(working_dir: &Path) -> usize {
-    let log_dir = log_dir(working_dir);
-    if !log_dir.exists() {
-        return 0;
-    }
-
-    let mut removed = 0usize;
-    if let Ok(entries) = std::fs::read_dir(&log_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            if name_str.starts_with("edits-")
-                && name_str.ends_with(".jsonl")
-                && std::fs::remove_file(entry.path()).is_ok()
-            {
-                removed += 1;
-            }
-        }
-    }
-    removed
 }
 
 /// Empty the contents of every edit-log file without deleting the files.

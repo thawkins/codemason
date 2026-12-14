@@ -50,15 +50,14 @@ tool crates.
 
 ### Module: activity_log
 
-Activity-log event sourcing for sessions/runs — immutable, self-describing
-execution facts appended before being projected into user-facing state.
+Activity-log event store for sessions/runs — immutable, self-describing
+execution facts, read back by `/alog` and the JSON Lines export.
 
 - **ActivityLog** (struct) — Append-only event log store.
   - `append(event)` — Append an activity event.
-  - `read_run(run_id)` — Read all events for a run; `read_run_upto` stops at a sequence number.
+  - `read_run(run_id)` — Read all events for a run.
   - `last_seq(run_id)` — Get the latest sequence number for a run.
-  - `rollback_to_seq` / `rollback_to_checkpoint` — Roll a run back.
-  - `resume_run` / `replay_run` — Resume or replay a run from its events.
+  - `run_status(run_id)` — The run's status, from its latest termination event.
 - **AppendError** (enum) — Error returned when an append is rejected.
-- `ActivityEvent`, `RunStatus`, `Projection`, `ResumeResult`, `RollbackResult` are defined in
+- `ActivityEvent` and `RunStatus` are defined in
   `codemason_types::activity` (not re-exported by this crate).

@@ -100,12 +100,6 @@ impl PluginCommandAdapter {
     pub fn prompt(&self) -> Option<&str> {
         self.def.prompt()
     }
-
-    /// Whether this command dispatches into the plugin's JavaScript sandbox.
-    #[must_use]
-    pub fn is_inline(&self) -> bool {
-        self.def.source == crate::manifest::CommandSource::Inline
-    }
 }
 
 impl PluginManager {

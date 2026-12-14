@@ -105,6 +105,33 @@ fn test_autofix_panel_refresh_does_not_query_on_the_calling_thread() {
 }
 
 #[test]
+fn test_autofix_panel_hidden_is_read_at_the_slower_status_cadence() {
+    // The read ran every two seconds for the life of the app, panel shown or
+    // not. Hidden, only the status bar needs it, and a slower cadence serves
+    // that; shown, the pane keeps its two-second refresh.
+    let mut app = app_watching_one_request();
+    let three_seconds_ago = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(3))
+        .expect("the clock is past three seconds");
+
+    assert!(!app.show_autofix_panel);
+    app.autofix_panel_read_at = Some(three_seconds_ago);
+    app.refresh_autofix_panel();
+    assert!(
+        !app.autofix_panel_reading(),
+        "a hidden panel is not re-read after two seconds"
+    );
+
+    app.show_autofix_panel = true;
+    app.refresh_autofix_panel();
+    assert!(
+        app.autofix_panel_reading(),
+        "a shown panel is re-read after two seconds"
+    );
+    support::wait_for_autofix_panel_read(&mut app);
+}
+
+#[test]
 fn test_autofix_panel_reading_counts_as_pending_work() {
     // A landed read is applied by the housekeeping pass, and nothing wakes the
     // window for it. Without this the pane would draw the state from before the
@@ -131,4 +158,27 @@ fn test_autofix_panel_reading_counts_as_pending_work() {
         "the read is applied, so the window may sleep again: {} rows",
         app.autofix_panel.rows.len()
     );
+}
+
+#[test]
+fn test_autofix_panel_read_marks_an_unreadable_history_instead_of_an_empty_one() {
+    // A wake-up read that failed was drawn as "No wake-ups yet", and a count
+    // that failed as zero attempts: facts the panel did not have. The row now
+    // says its history could not be read.
+    use codemason_app_core::autofix_panel::{
+        AutofixWatcherView, HISTORY_UNREADABLE, NO_WAKEUPS, read_panel,
+    };
+    let app = app_watching_one_request();
+    app.storage
+        .conn_lock_for_test()
+        .expect("connection")
+        .execute_batch("DROP TABLE autofix_events;")
+        .expect("drop the wake-up history");
+
+    let read = read_panel(&app.storage, AutofixWatcherView::default());
+    assert_eq!(read.view.rows.len(), 1, "the binding itself was read");
+    assert!(read.view.rows[0].history_unreadable);
+    let lines = read.view.text_lines(chrono::Utc::now());
+    assert!(lines.iter().any(|l| l == HISTORY_UNREADABLE), "{lines:?}");
+    assert!(!lines.iter().any(|l| l == NO_WAKEUPS), "{lines:?}");
 }

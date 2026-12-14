@@ -1,8 +1,7 @@
 //! Isolation coverage for the background-task CRUD and retention cleanup
 //! (`create_background_task`, `get_background_task`, `list_background_tasks`,
-//! `update_background_task_status`, `append_background_task_output`,
-//! `set_background_task_output`, `set_background_task_output_and_status`,
-//! `delete_background_task`, `cleanup_background_tasks`).
+//! `update_background_task_status`, `set_background_task_output_and_status`,
+//! `cleanup_background_tasks`).
 
 use codemason_storage::storage::{BackgroundTaskRow, Storage};
 
@@ -115,31 +114,6 @@ fn status_and_output_updates() {
     assert_eq!(t.exit_code, Some(0));
     assert_eq!(t.completed_at.as_deref(), Some("2024-01-01T00:00:00+00:00"));
 
-    storage
-        .append_background_task_output("t1", "line1\n", "err1\n", "{\"p\":1}")
-        .expect("append");
-    storage
-        .append_background_task_output("t1", "line2\n", "err2\n", "{\"p\":2}")
-        .expect("append again");
-    let t = storage
-        .get_background_task("t1")
-        .expect("get")
-        .expect("row");
-    assert_eq!(t.stdout, "line1\nline2\n", "appends concatenate");
-    assert_eq!(t.stderr, "err1\nerr2\n");
-    assert_eq!(t.progress_json, "{\"p\":2}");
-
-    // set_* replaces rather than appends.
-    storage
-        .set_background_task_output("t1", "fresh out", "fresh err", "{}")
-        .expect("set output");
-    let t = storage
-        .get_background_task("t1")
-        .expect("get")
-        .expect("row");
-    assert_eq!(t.stdout, "fresh out");
-    assert_eq!(t.stderr, "fresh err");
-
     // Combined output+status writer.
     storage
         .set_background_task_output_and_status(
@@ -160,16 +134,6 @@ fn status_and_output_updates() {
     assert_eq!(t.exit_code, Some(1));
     assert_eq!(t.stdout, "final out");
     assert_eq!(t.progress_json, "{\"done\":true}");
-}
-
-#[test]
-fn delete_background_task_removes_row() {
-    let storage = with_sessions(&["s1"]);
-    storage
-        .create_background_task(&row("t1", "s1", "completed"))
-        .expect("create");
-    storage.delete_background_task("t1").expect("delete");
-    assert!(storage.get_background_task("t1").expect("get").is_none());
 }
 
 #[test]

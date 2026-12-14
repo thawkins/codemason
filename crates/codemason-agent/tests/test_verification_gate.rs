@@ -8,6 +8,9 @@
 //! The mock provider scripts text-only replies so the gate is the only thing
 //! that decides when the loop stops.
 
+#[path = "support/processor_fixture.rs"]
+mod processor_fixture;
+
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -23,7 +26,7 @@ use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::loop_state::{LoopSpec, StopCondition};
-use codemason_agent::session::processor::{CachedConfig, SessionProcessor};
+use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool;
 use codemason_config::{Capabilities, Config as CodemasonConfig, Cost};
@@ -175,52 +178,14 @@ fn make_processor(
     let loop_json = serde_json::to_string(&LoopConfig::default()).expect("serialisable");
     let config: CodemasonConfig =
         serde_json::from_str(&format!(r#"{{"loop":{loop_json}}}"#)).expect("valid config JSON");
-    let processor = SessionProcessor {
+    let processor = processor_fixture::processor(
         session_manager,
-        provider_registry: Arc::new(provider_registry),
-        tool_registry: Arc::new(tool::create_default_registry()),
-        permission_checker: Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+        Arc::new(provider_registry),
+        Arc::new(tool::create_default_registry()),
+        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
         event_bus,
-        agent_manager: std::sync::OnceLock::new(),
-        team_managers: Default::default(),
-        mcp_client: std::sync::OnceLock::new(),
-        connector_session: tokio::sync::RwLock::new(None),
-        connector_statuses: tokio::sync::RwLock::new(None),
-        code_index: std::sync::OnceLock::new(),
-        project_code_indexes: Default::default(),
-        project_tool_registries: Default::default(),
-        active_spec: tokio::sync::RwLock::new(None),
-        spec_manager: std::sync::OnceLock::new(),
-        cached_tool_definitions: parking_lot::RwLock::new(None),
-        cached_tool_names: parking_lot::RwLock::new(None),
-        cached_tool_definition_bytes: parking_lot::RwLock::new(None),
-        llm_client_cache: parking_lot::RwLock::new(HashMap::new()),
-        cached_config: parking_lot::Mutex::new(Some(CachedConfig {
-            config: Arc::new(config),
-            file_mtimes: Vec::new(),
-            env_overrides_present: false,
-        })),
-        team_context_cache: Arc::new(parking_lot::RwLock::new(HashMap::new())),
-        tool_repeat_guard: std::sync::Arc::new(parking_lot::Mutex::new(
-            std::collections::HashMap::new(),
-        )),
-        extraction_engine: std::sync::OnceLock::new(),
-        stream_config: codemason_agent::StreamConfig::default(),
-        auto_approve: false,
-        system_prompt_cache: parking_lot::RwLock::new(None),
-        skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        bg_service: std::sync::OnceLock::new(),
-        activity_log: std::sync::OnceLock::new(),
-        activity_log_tx: tokio::sync::Mutex::new(None),
-        skill_registry_cache: parking_lot::Mutex::new(None),
-        active_loops: tokio::sync::RwLock::new(HashMap::new()),
-        active_loop_specs: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        active_loop_interrupts: parking_lot::RwLock::new(std::collections::HashMap::new()),
-        active_loop_captures: tokio::sync::RwLock::new(std::collections::HashMap::new()),
-        last_message_end_reason: std::sync::RwLock::new(std::collections::HashMap::new()),
-        pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
-    };
+        Some(config),
+    );
     let tmp = crate::test_temp_dir().expect("tempdir");
     let path = tmp.path().to_path_buf();
     Ok((processor, path, captured, tmp))

@@ -26,7 +26,6 @@ pub mod geometry;
 pub mod input;
 pub mod input_event;
 pub mod input_field;
-pub mod input_prompt;
 pub mod line_wrap;
 pub mod log_channel;
 pub mod markdown;

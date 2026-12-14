@@ -322,12 +322,6 @@ impl ParsedReport {
             .find(|section| section.element == element)
             .map_or(&[], |section| section.items.as_slice())
     }
-
-    /// Whether the report carried at least one recognised section.
-    #[must_use]
-    pub fn has_recognised_section(&self) -> bool {
-        !self.sections.is_empty()
-    }
 }
 
 /// Why a report text could not be parsed into a deck-consumable report.
@@ -1219,16 +1213,6 @@ impl DeckRenderOptions {
     pub fn with_enrichment(mut self, enrichment: crate::deck_enrich::DeckEnrichment) -> Self {
         self.enrichment = enrichment;
         self
-    }
-
-    /// The findings a concept slide can list, in the order they are ranked.
-    ///
-    /// The renderer holds no report of its own, so the newer report's finding
-    /// items are carried here; the concept-to-findings mapping is the one
-    /// [`crate::deck_enrich::DeckEnrichment::findings_for`] supplies.
-    #[must_use]
-    pub fn enrichment_findings(&self) -> Vec<DeckItem> {
-        self.findings.clone()
     }
 
     /// The same options carrying the newer report's finding items, so a concept
@@ -2482,14 +2466,6 @@ impl ReportSeries {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.reports.is_empty()
-    }
-
-    /// Whether `stamp` names a dated report in this series.
-    #[must_use]
-    pub fn contains_stamp(&self, stamp: &str) -> bool {
-        self.reports
-            .iter()
-            .any(|report| report.stamp.as_deref() == Some(stamp))
     }
 
     /// Select the report pair a deck run renders.

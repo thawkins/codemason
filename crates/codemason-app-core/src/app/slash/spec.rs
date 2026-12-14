@@ -411,6 +411,33 @@ impl App {
         true
     }
 
+    /// Parse `spec_id`, reporting it as invalid when it is not a spec ID.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - the `/spec` subcommand, as the report's `From:` line
+    ///   names it (e.g. `"plan"`).
+    /// * `spec_id` - the ID the user typed.
+    ///
+    /// # Returns
+    ///
+    /// The parsed ID, or `None` after the error was shown (FR-008).
+    fn spec_id_or_report(
+        &mut self,
+        command: &str,
+        spec_id: &str,
+    ) -> Option<codemason_specs::spec::SpecId> {
+        let id = codemason_specs::spec::SpecId::new(spec_id);
+        if id.is_none() {
+            self.status = format!("spec: invalid spec ID: {spec_id}");
+            self.append_assistant_text(&format!(
+                "From: /spec {command}\n\n**Error:** Invalid spec ID `{spec_id}`. Spec IDs \
+                 must be alphanumeric with hyphens or underscores only."
+            ));
+        }
+        id
+    }
+
     /// Run the `/spec` `SpecCommand::Create` arm.
     async fn spec_create(
         &mut self,
@@ -479,18 +506,8 @@ impl App {
         let specs_root = working_dir.join("specs");
 
         // FR-008: validate spec ID format
-        let id = match codemason_specs::spec::SpecId::new(&spec_id) {
-            Some(id) => id,
-            None => {
-                self.status = format!("spec: invalid spec ID: {}", spec_id);
-                self.append_assistant_text(&format!(
-                    "From: /spec jtbd\n\n**Error:** Invalid spec ID \
-                                     `{}`. Spec IDs must be alphanumeric with hyphens or \
-                                     underscores only.",
-                    spec_id
-                ));
-                return std::ops::ControlFlow::Break(());
-            }
+        let Some(id) = self.spec_id_or_report("jtbd", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
         };
 
         let spec_dir = specs_root.join(id.as_str());
@@ -1640,18 +1657,8 @@ impl App {
         use codemason_specs::SpecCommand;
 
         // FR-006: validate spec ID format
-        let sid = match codemason_specs::spec::SpecId::new(&spec_id) {
-            Some(id) => id,
-            None => {
-                self.status = format!("spec: invalid spec ID: {}", spec_id);
-                self.append_assistant_text(&format!(
-                    "From: /spec update\n\n**Error:** Invalid spec ID \
-                                     `{}`. Spec IDs must be alphanumeric with hyphens or \
-                                     underscores only.",
-                    spec_id
-                ));
-                return std::ops::ControlFlow::Break(());
-            }
+        let Some(sid) = self.spec_id_or_report("update", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
         };
 
         let mgr = spec_manager();
@@ -1666,22 +1673,7 @@ impl App {
                     Ok(s) => s,
                     Err(_e) => {
                         // List available specs on not-found
-                        let available: Vec<String> = match mgr.discover_specs().await {
-                            Ok(specs) => specs
-                                .iter()
-                                .map(|s| format!("  - {} ({})", s.id, s.status.as_str()))
-                                .collect(),
-                            Err(_) => vec![],
-                        };
-                        let avail_str = if available.is_empty() {
-                            "  (none found)".to_string()
-                        } else {
-                            available.join("\n")
-                        };
-                        return Err(format!(
-                            "Spec `{}` not found.\n\nAvailable specs:\n{}",
-                            spec_id_owned, avail_str
-                        ));
+                        return Err(spec_not_found(&mgr, &spec_id_owned).await);
                     }
                 };
                 // FR-013: guard archived specs
@@ -1809,18 +1801,8 @@ impl App {
         use codemason_specs::SpecCommand;
 
         // FR-006: validate spec ID format
-        let sid = match codemason_specs::spec::SpecId::new(&spec_id) {
-            Some(id) => id,
-            None => {
-                self.status = format!("spec: invalid spec ID: {}", spec_id);
-                self.append_assistant_text(&format!(
-                    "From: /spec plan\n\n**Error:** Invalid spec ID \
-                                     `{}`. Spec IDs must be alphanumeric with hyphens or \
-                                     underscores only.",
-                    spec_id
-                ));
-                return std::ops::ControlFlow::Break(());
-            }
+        let Some(sid) = self.spec_id_or_report("plan", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
         };
 
         let mgr = spec_manager();
@@ -1835,29 +1817,7 @@ impl App {
                                     let spec = match mgr.read_spec(&sid).await {
                                         Ok(s) => s,
                                         Err(_e) => {
-                                            let available: Vec<String> =
-                                                match mgr.discover_specs().await {
-                                                    Ok(specs) => specs
-                                                        .iter()
-                                                        .map(|s| {
-                                format!(
-                                "  - {} ({})",
-                                s.id,
-                                s.status.as_str()
-                                )
-                                                        })
-                                                        .collect(),
-                                                    Err(_) => vec![],
-                                                };
-                                            let avail_str = if available.is_empty() {
-                                                "  (none found)".to_string()
-                                            } else {
-                                                available.join("\n")
-                                            };
-                                            return Err(format!(
-                                                "Spec `{}` not found.\n\nAvailable specs:\n{}",
-                                                spec_id_owned, avail_str
-                                            ));
+                                            return Err(spec_not_found(&mgr, &spec_id_owned).await);
                                         }
                                     };
                                     if spec.status == codemason_specs::spec::SpecStatus::Archived {
@@ -1959,19 +1919,8 @@ impl App {
         let specs_root = working_dir.join("specs");
 
         // FR-006: validate spec ID format
-        let sid = match codemason_specs::spec::SpecId::new(&spec_id) {
-            Some(id) => id,
-            None => {
-                self.status = format!("spec: invalid spec ID: {}", spec_id);
-                self.append_assistant_text(&format!(
-                    "From: /spec tasks\n\n**Error:** Invalid \
-                                     spec ID `{}`. Spec IDs must be \
-                                     alphanumeric with hyphens or \
-                                     underscores only.",
-                    spec_id
-                ));
-                return std::ops::ControlFlow::Break(());
-            }
+        let Some(sid) = self.spec_id_or_report("tasks", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
         };
 
         let mgr = spec_manager();
@@ -1988,22 +1937,7 @@ impl App {
                 let spec = match mgr.read_spec(&sid).await {
                     Ok(s) => s,
                     Err(_e) => {
-                        let available: Vec<String> = match mgr.discover_specs().await {
-                            Ok(specs) => specs
-                                .iter()
-                                .map(|s| format!("  - {} ({})", s.id, s.status.as_str()))
-                                .collect(),
-                            Err(_) => vec![],
-                        };
-                        let avail_str = if available.is_empty() {
-                            "  (none found)".to_string()
-                        } else {
-                            available.join("\n")
-                        };
-                        return Err(format!(
-                            "Spec `{}` not found.\n\nAvailable specs:\n{}",
-                            spec_id_owned, avail_str
-                        ));
+                        return Err(spec_not_found(&mgr, &spec_id_owned).await);
                     }
                 };
                 if spec.status == codemason_specs::spec::SpecStatus::Archived {
@@ -2134,18 +2068,8 @@ impl App {
         let specs_root = working_dir.join("specs");
 
         // Validate spec ID format
-        let sid = match codemason_specs::spec::SpecId::new(&spec_id) {
-            Some(id) => id,
-            None => {
-                self.status = format!("spec: invalid spec ID: {}", spec_id);
-                self.append_assistant_text(&format!(
-                    "From: /spec feedback\n\n**Error:** Invalid spec ID \
-                                     `{}`. Spec IDs must be alphanumeric with hyphens or \
-                                     underscores only.",
-                    spec_id
-                ));
-                return std::ops::ControlFlow::Break(());
-            }
+        let Some(sid) = self.spec_id_or_report("feedback", &spec_id) else {
+            return std::ops::ControlFlow::Break(());
         };
 
         let mgr = spec_manager();
@@ -2161,29 +2085,7 @@ impl App {
                                     let spec = match mgr.read_spec(&sid).await {
                                         Ok(s) => s,
                                         Err(_e) => {
-                                            let available: Vec<String> =
-                                                match mgr.discover_specs().await {
-                                                    Ok(specs) => specs
-                                                        .iter()
-                                                        .map(|s| {
-                                format!(
-                                "  - {} ({})",
-                                s.id,
-                                s.status.as_str()
-                                )
-                                                        })
-                                                        .collect(),
-                                                    Err(_) => vec![],
-                                                };
-                                            let avail_str = if available.is_empty() {
-                                                "  (none found)".to_string()
-                                            } else {
-                                                available.join("\n")
-                                            };
-                                            return Err(format!(
-                                                "Spec `{}` not found.\n\nAvailable specs:\n{}",
-                                                spec_id_owned, avail_str
-                                            ));
+                                            return Err(spec_not_found(&mgr, &spec_id_owned).await);
                                         }
                                     };
                                     Ok((spec.title.clone(), spec.feedback_md.clone()))
@@ -2237,4 +2139,22 @@ impl App {
         }
         std::ops::ControlFlow::Continue(())
     }
+}
+
+/// The "spec not found" error text, listing the specs that do exist (or
+/// "(none found)" when there are none or they cannot be listed).
+async fn spec_not_found(mgr: &SpecManager, spec_id: &str) -> String {
+    let available: Vec<String> = match mgr.discover_specs().await {
+        Ok(specs) => specs
+            .iter()
+            .map(|s| format!("  - {} ({})", s.id, s.status.as_str()))
+            .collect(),
+        Err(_) => vec![],
+    };
+    let avail_str = if available.is_empty() {
+        "  (none found)".to_string()
+    } else {
+        available.join("\n")
+    };
+    format!("Spec `{spec_id}` not found.\n\nAvailable specs:\n{avail_str}")
 }

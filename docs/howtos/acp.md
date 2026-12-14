@@ -118,8 +118,8 @@ a registered, **enabled** ACP agent when either:
 2. the agent's own `name` equals a registered ACP agent id.
 
 There is deliberately no fallback to `acp.default_agent` for a normal agent.
-`default_agent` only supplies a default for the picker/resolution surface, not a
-silent reroute.
+`default_agent` only names the agent `codemason acp-server` drives when
+`server_agent` is unset (see below), not a silent reroute.
 
 So the two ways to route a turn to Claude Code are:
 
@@ -189,7 +189,7 @@ The generic shape of a registered agent is:
 ```jsonc
 {
   "acp": {
-    "default_agent": "claude",           // optional: the default entry for the picker
+    "default_agent": "claude",           // optional: fallback for server_agent
     "agents": {
       "<id>": {
         "id": "<id>",                    // stable id used to select this agent
@@ -489,9 +489,6 @@ absent by default; a default config does not emit the key.
 
 | Helper | Returns |
 | ------ | ------- |
-| `Config::acp_enabled()` | `true` when the `acp` block has at least one enabled agent. |
-| `Config::enabled_acp_agents()` | The enabled agents, sorted by id. |
-| `Config::resolve_acp_agent(selected)` | The selected id when enabled, else `default_agent`, else the first enabled agent. |
 | `Config::acp_server_enabled()` | `true` only when `server_enabled` is set explicitly. |
 | `Config::acp_server_agent()` | The driven agent name (`server_agent` -> `default_agent` -> `defaultAgent`). |
 

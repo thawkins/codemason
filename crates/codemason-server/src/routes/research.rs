@@ -1192,6 +1192,10 @@ struct CreateResearchRequest {
     /// (`Tier::Full`) is used.
     #[serde(default)]
     tier: Option<String>,
+    /// `--chapter-count N`: chapters a dissertation-tier run partitions its
+    /// topic into (FR-013). When omitted the default (5) is used.
+    #[serde(default)]
+    chapter_count: Option<usize>,
     /// Optional wall-clock timeout in seconds for the entire web-gathering
     /// phase.
     #[serde(default)]
@@ -1316,6 +1320,9 @@ impl CreateResearchRequest {
         }
         if let Some(v) = &self.tier {
             parts.push(format!("--tier {v}"));
+        }
+        if let Some(v) = self.chapter_count {
+            parts.push(format!("--chapter-count {v}"));
         }
         if let Some(v) = &self.mode {
             parts.push(format!("--mode {v}"));
@@ -1454,6 +1461,7 @@ impl CreateResearchRequest {
             template: self.template.clone(),
             depth: self.depth.clone(),
             tier: self.tier.clone(),
+            chapter_count: self.chapter_count,
             mode: self.mode.clone(),
             // The server cannot ask a clarifying question, so a configured
             // `research.clarify` must not stop the run (PR 244 review).

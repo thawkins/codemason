@@ -1,0 +1,201 @@
+# Dead Code Removal Plan
+
+Scan date: 2026-12-13 (branch `claude/deadcode-removal-plan-77a61a`, base `10b0303b`).
+
+## How the scan was done
+
+| Check | Method | Result |
+| --- | --- | --- |
+| Unused dependencies | `cargo machete` | None found |
+| Orphan source files | Every `crates/*/src/**/*.rs` and `src/**/*.rs` compared against rustc dep-info (`*.d`) after `cargo check --workspace --all-features` | 2 orphans |
+| Suppressed dead code | Stripped all 63 `#[allow(dead_code)]` attributes from production sources, ran `cargo check --workspace --all-features`, restored | 25 items rustc reports as never used |
+| Unused `pub` items | Token scan: `pub` items whose name appears nowhere outside their own definition; candidates then demoted to `pub(crate)` and confirmed with `cargo check` | 26 confirmed unused, 1 false positive (`openai_default_models`) |
+| Test-only `pub` items | Same token scan: name used only under `tests/` | ~300 items; needs per-item review (Phase 5) |
+
+All verification edits were made on backup copies and restored; the tree was left clean.
+
+Caveat on Phases 1-4: several items are re-imported by tests through
+`#[path = "../src/..."]`. Deleting a production item can break such a test
+file. Each phase therefore runs `cargo check --workspace --all-targets`, not
+only the lib check.
+
+## Phase 1: Orphan files (not in any module tree)
+
+| File | Lines | Notes |
+| --- | --- | --- |
+| `crates/codemason-agent/src/yolo.rs` | 31 | Stale copy of `codemason_config::yolo`; no `mod yolo` in the agent crate |
+| `crates/codemason-research/src/chapter.rs` | 173 | No `mod chapter`; never compiled, so it may not even build |
+
+Status: handled in a separate pull request; not part of this branch.
+
+## Phase 2: Confirmed-unused `pub` items (no references anywhere)
+
+Each was demoted to `pub(crate)` and rustc reported it as never used.
+
+| Crate | Item (file:line) |
+| --- | --- |
+| codemason-agent | `AUTOMATION_PARENT_SESSION_ID` (automation/mod.rs:51) |
+| codemason-app-core | `note_subagent_completed_for_tests` (app.rs:187), `connector_url_prompt_backspace` (app/session_ops.rs:3457), `ROW_ACTION_CANCEL_HINT` (app/state.rs:1454), `UiEvent` (input_event.rs:134), `input_prompt_prefix` (input_prompt.rs:12), `tool_call_status_labels` (message_lines.rs:64), `BRANCH_MARK` (sessions_sidebar_state.rs:72) |
+| codemason-connectors | `scroll_results_by` (browse.rs:1009) |
+| codemason-gui | `paint_stepper` (material/stepper.rs:276), `node_radius` (material/stepper.rs:306) |
+| codemason-llm | `ResponsesApiUsage` (providers/openai_responses.rs:626), `score_image_attachment_pub` (providers/router_classifier.rs:894) |
+| codemason-plugins | `is_inline` (command_adapter.rs:106), `MATERIALIZED_MANIFEST_REL` (marketplace.rs:45), `prompt_commands` (session.rs:399) |
+| codemason-research | `has_recognised_section`, `enrichment_findings`, `contains_stamp` (deck.rs:328/1230/2489), `referenced_keys` (deck_enrich.rs:940), `SharedDeckProgress` (deck_progress.rs:249), `corpa_md_path` (io.rs:316), `with_max_tokens` (page_summarizer.rs:53) |
+| codemason-server | `override_descriptor` (routes/automation.rs:46) |
+| codemason-storage | `list_task_rows` (storage.rs:6233) |
+| codemason-types | `drain_stages` (startup.rs:116) |
+
+Status: done, one commit per crate. Removing them also emptied
+`codemason-app-core/src/input_prompt.rs`, so that module was deleted, and the
+imports they alone used were dropped. `docs/NEWUI.md` no longer mentions
+`paint_stepper`.
+
+## Phase 3: Dead code hidden behind `#[allow(dead_code)]`
+
+rustc reports these as never used once the suppression is removed.
+
+Delete (superseded or never wired):
+
+| Item | Reason given in source |
+| --- | --- |
+| `session/refusal_outcome.rs`: `ToolOutcome`, `refusal`, `denial`, `synthesised` (agent) | "superseded by `ToolDispatchPipeline`". If the whole module is then empty, drop `mod refusal_outcome` |
+| `session/loop_steps.rs:1881` `finalize_assistant_message` (agent) | No caller |
+| `session/loop_steps.rs:104/143` fields `assistant_parts`, `cumulative_model_wait_ms`, `llm_request_start`, `should_break` (agent) | Written, never read |
+| `masterfetch/links.rs` `CONTENT_ELEMENTS`, `is_in_content`; `masterfetch/security.rs` `CLOUD_METADATA_IP` (tools-extended) | No caller |
+| `analysis/prompt.rs` `SynthesisPromptBuilder::cfg` (research) | No caller. (`config` is kept: the inline unit tests use it to set the T-003..T-008 knobs) |
+
+Status: the delete list above is done. Deleting `finalize_assistant_message`
+left `LoopState::assistant_parts` and `cumulative_model_wait_ms` unread, and
+the `LlmStepResult` fields left `call_llm_step`'s and `run_llm_exchange`'s
+`llm_request_start` parameter unused, so those went too. `CLOUD_METADATA_IP`
+removal loses no protection: `169.254.0.0/16` is blocked as link-local.
+
+Decide per item (reserved for planned work, or test-only):
+
+| Item | Decision needed |
+| --- | --- |
+| `analysis/prompt.rs` fields `audience_scope`, `persona` (research) | "Reserved for T-008". Kept for now (owner decision, 2026-12-14) |
+| `trigger/mcp_notification.rs` `persist_raw_payloads` (agent) | "Reserved for future persistence". Kept for now (owner decision, 2026-12-14) |
+| `analysis/prompt.rs` `build_synthesis_prompt`; `web_gatherer/relevance.rs` `compute_relevance_label`, `term_matches` (research) | Kept only so tests can call them. Move tests onto the production entry points, then delete |
+
+Keep (the suppression is correct; not dead code):
+
+- `codemason-plugins/src/runtime.rs` `runtime` field: held to keep the QuickJS runtime alive (drop order).
+- `codemason-llm` serde response fields (`azure_foundry.rs` `object`, `huggingface.rs` `error`, `ollama.rs`/`ollama_cloud.rs` `family`, `openrouter.rs` `description`): deserialize targets. Optional: delete the fields, since serde ignores unknown keys by default.
+- `session/archive.rs:820` `CronEventExport` fields: kept for export round-trip fidelity.
+
+## Phase 4: Stale `#[allow(dead_code)]` attributes
+
+About 35 of the 63 suppressions hid nothing in the lib build (for example
+`tools-core` `edit.rs`, `multiedit.rs`, `bash.rs`, `edit_log.rs`,
+`cron_log.rs`, `edit_common.rs`; `app-core` `app/reverse.rs`;
+`research` `session/fallback.rs`, `web_gatherer/title.rs`; `agent`
+`prompt_builders.rs`). Most exist because a test re-imports the file with
+`#[path]` and the item is dead *in that test binary*.
+
+Status: done. With every suppression stripped, `cargo check --workspace
+--all-targets` (with and without `--all-features`) still warned on 34 of the
+47 attributes, so those stay. The 13 that hid nothing were removed with their
+reason comments: `prompt_builders.rs` (1), `app/reverse.rs` (3),
+`multiedit.rs` (4), `bash.rs` (4: `get_safe_commands`, `get_builtin_lists`,
+`validate_shell_command`, `spawn_background_shell`), `cron_log.rs` (1).
+`FailedEditRisk` keeps its attribute: it covers fields the test target warns
+on.
+
+## Phase 5: Test-only `pub` items (~300, review later)
+
+`pub` items whose name appears only under `tests/`. Largest clusters:
+`codemason-gui/src/panels/messages.rs` (13), `codemason-app-core/src/app.rs` (13),
+`codemason-storage/src/activity_log.rs` (12), `app-core/src/app/state.rs` (10),
+`storage/src/storage.rs` (9), `llm/src/providers/router_classifier.rs` (9).
+
+These are production code with no production caller. For each: if the test
+exercises behaviour reachable through a production entry point, retarget the
+test and delete the item; if the item is a test seam (`*_for_tests`,
+`#[doc(hidden)]` setters such as `set_log_root_override`), keep it. Regenerate
+the list with the scan script (below) before starting; do this one crate per
+PR.
+
+Rescan on 2026-12-14: 330 items, 92 of them test seams (kept), 238
+candidates. Rules applied, in addition to the above: keep accessors that
+mirror a used sibling (e.g. `is_one_shot` beside `is_repeating`) and
+guard-test helpers; ask the owner before deleting a spec'd feature that was
+never wired.
+
+Progress:
+
+- `codemason-types`: done. Removed `html_to_plain_text`/`decode_entities`
+  (served the removed browser module) and `instance_scheme`/`InstanceScheme`.
+  Kept `clear_secret_registry` (seam), `is_rename_spelling` (guard helper),
+  `is_one_shot`, `initial_next_due`.
+- Activity-log resume/rollback API (types + storage): removed on the owner's
+  decision (2026-12-14): `Projection` and its row types, `RollbackResult`,
+  `ResumeResult`, the consistency validator, and `ActivityLog`'s replay,
+  rollback, resume, branch and checkpoint/interruption helpers. The
+  `EventKind` schema and `run_status` are unchanged.
+- `codemason-config`: done. Removed `acp_enabled`, `enabled_acp_agents`,
+  `resolve_acp_agent` (superseded by `acp_agent_for`, which never falls back
+  to `default_agent`), both `stores_mut`, `invalidate_compiled_caches` and
+  `global_instructions_dir`. Kept `is_denied`, `is_inject_and_run`.
+  Owner decisions open:
+  - `has_unknown_execution_backend`: meant to let a caller warn about a
+    mistyped `execution_backend`; nothing shows that warning. Wire it up or
+    delete it.
+  - `automation_enabled`: SPEC.md and `docs/howtos/config.md` say automation
+    is off unless an `automation` block sets `enabled: true`, and this
+    function implements that. Production ignores it: `automation_config()`
+    defaults the switch to on (`automation.rs`). Harmless today (no block
+    means no automations), but spec and code disagree; decide which is right
+    before deleting the function.
+- `codemason-storage`: done. Removed `ActivityLog::next_seq`,
+  `find_tool_call_pair` and `find_by_id` (query helpers nothing reads; tests
+  use `read_run`/`last_seq`), and the background-task writers
+  `append_background_task_output`, `set_background_task_output` and
+  `delete_background_task` (superseded by
+  `set_background_task_output_and_status` and `cleanup_background_tasks`).
+  Kept: `has_reader` (PERF-069 observation), `get_event`, `count_memories`
+  and `list_all_memories` (cross-project read-backs the agent tests rely on),
+  `get_project_by_worktree` and `set_session_checkout` (mirror used
+  siblings), and `set_autofix_paused` (test setup: production pauses
+  through `pause_autofix_if_current` from the watcher, FR-19, and
+  `set_session_autofix` clears the pause). Owner decisions open, each a
+  spec'd feature never wired:
+  - `ActivityLog::record_permission_decision`: permission decisions are
+    never written to the activity log.
+  - `ActivityLog::expire_runs_older_than` and `run_last_activity`: activity
+    runs are never expired (FR-016 retention).
+  - `delete_initiative`: initiatives can be created and updated but never
+    deleted.
+- `codemason-tools-core`: done. Removed `edit_log_summary` (superseded by
+  `edit_log_stats`, which `/editlog show` uses) and `clear_edit_logs`
+  (superseded by `clear_edit_log_contents`, which `/editlog clear` uses).
+  Kept `set_edit_log_enabled` and `check_path_within_root_cached` (mirror
+  used siblings).
+
+## Execution order and verification
+
+1. Phase 1 - in a separate pull request.
+2. Phase 2 - done.
+3. Phase 3 delete list - done; decisions list needs an owner answer first.
+4. Phase 4 - done.
+5. Phase 5 - about 1 to 2 days, one crate per PR.
+
+Each phase must pass before commit:
+
+- `cargo fmt --check`
+- `cargo check --workspace --all-targets --all-features`
+- `cargo clippy --workspace --all-targets`
+- `bash scripts/check-dead-code-reasons.sh`
+- `cargo nextest run -p <touched crates>`
+- CI's dead-code job (`RUSTFLAGS='-D unreachable_pub -D dead_code -D unused_imports'`, `.github/workflows/ci.yml:115`)
+
+Deleted items are not public API outside this workspace, so no CHANGELOG
+entry beyond one "Removed dead code" line per release is needed.
+
+## Reproducing the scan
+
+- Unused deps: `cargo machete`
+- Hidden dead code: strip `#[allow(dead_code)]` from `crates/*/src`, run `cargo check --workspace --all-features --message-format short`, restore.
+- Unused `pub` items: the token scan used for this plan lists `pub` items whose
+  name has no use outside its definition; confirm each candidate by demoting it
+  to `pub(crate)` and reading rustc's `never used` warnings.

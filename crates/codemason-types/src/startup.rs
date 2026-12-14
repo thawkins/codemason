@@ -109,14 +109,6 @@ impl StartupTimings {
         &self.stages
     }
 
-    /// Drain all recorded stages, leaving `self` empty.
-    ///
-    /// This is used by `run_tui()` to extract sub-stages recorded inside
-    /// `App::new()` and merge them into the main timings collector.
-    pub fn drain_stages(&mut self) -> Vec<StartupStage> {
-        std::mem::take(&mut self.stages)
-    }
-
     /// Append stages from another `StartupTimings` into `self`.
     ///
     /// The stages are moved (not copied) from `other`, leaving `other` empty.

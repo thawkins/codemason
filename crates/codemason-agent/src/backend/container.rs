@@ -694,8 +694,7 @@ impl ContainerBackend {
 
 /// Exit status the sandbox watchdog script reports when it killed the command
 /// (the same value GNU `timeout` uses).
-#[doc(hidden)]
-pub const SANDBOX_TIMEOUT_EXIT: i32 = 124;
+const SANDBOX_TIMEOUT_EXIT: i32 = 124;
 
 /// Extra seconds the host-side `exec` deadline allows beyond the `Bash`
 /// timeout, so the in-sandbox watchdog fires first.
@@ -710,22 +709,22 @@ const SANDBOX_TIMEOUT_GRACE_SECS: u64 = 10;
 /// that whole process group. The script exits [`SANDBOX_TIMEOUT_EXIT`] when
 /// the watchdog fired, otherwise with the command's own status.
 ///
-/// Whether the watchdog fired is read from a marker file it writes *before*
-/// it kills, not from whether it is still alive: right after its `kill` the
-/// watchdog shell can still be running, so "I could kill the watchdog" does
-/// not mean "it never fired", and under load a real timeout was reported as
-/// the command's own exit 137 (about 1 run in 25 of 300 concurrent ones).
-#[doc(hidden)]
-#[must_use]
-pub fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
+/// Whether the watchdog fired is read from its exit status, not from whether
+/// it can still be signalled. The command's death can wake `wait $c` before
+/// the watchdog shell that killed it has exited, and the old "can I still
+/// kill it" test then took a watchdog that had already fired for one still
+/// sleeping and returned the command's 137. Now the watchdog ignores `TERM`
+/// before it kills the command, and the script cancels it with `TERM`. A
+/// watchdog cancelled mid-sleep dies on the signal (nonzero). One that fired
+/// exits with its `kill`'s status: 0 when it killed the command, nonzero
+/// when the command had already exited.
+fn sandbox_timeout_script(inner: &str, timeout_secs: u64) -> String {
     format!(
-        "f=$(mktemp) || exit 125; \
-         setsid sh -lc {inner} & c=$!; \
-         setsid sh -c \"sleep {timeout_secs}; echo fired > $f; kill -KILL -$c\" \
-         2>/dev/null & w=$!; \
-         wait $c; rc=$?; kill -KILL -$w 2>/dev/null; \
-         if [ -s \"$f\" ]; then rm -f \"$f\"; exit {SANDBOX_TIMEOUT_EXIT}; fi; \
-         rm -f \"$f\"; exit $rc",
+        "setsid sh -lc {inner} & c=$!; \
+         setsid sh -c \"sleep {timeout_secs}; trap '' TERM; kill -KILL -$c\" 2>/dev/null & w=$!; \
+         wait $c; rc=$?; \
+         kill -TERM -$w 2>/dev/null; wait $w; \
+         if [ $? -eq 0 ]; then exit {SANDBOX_TIMEOUT_EXIT}; fi; exit $rc",
         inner = sq(inner)
     )
 }

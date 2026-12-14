@@ -201,7 +201,7 @@ This is the primary command.
   [--web-time N] [--web-phase-timeout-secs N] [--local-phase-timeout-secs N]
   [--search-max-retries N] [--search-retry-base-delay-ms N]
   [--max-web-results N] [--max-search-calls N]
-  [--max-queries N]
+  [--max-queries N] [--chapter-count N]
   [--max-concepts N] [--max-findings N]
   [--use-local] [--use-specs] [--use-low-relevance] [--papers] [--use-pdf]
   [--oa-enable] [--no-oa] [--url-cloak]
@@ -309,10 +309,10 @@ IMRaD scientific report format:
 /research create paper-review "Attention Is All You Need" --format imrad --tier full
 ```
 
-Dissertation tier for long-form deliverable with chapter partitioning:
+Dissertation tier, with a search pass for each of six chapters:
 
 ```text
-/research create thesis "Survey of multi-agent orchestration frameworks" --tier dissertation --depth deep
+/research create thesis "Survey of multi-agent orchestration frameworks" --tier dissertation --chapter-count 6 --depth deep
 ```
 
 Include project files and specs in the research:
@@ -1023,7 +1023,7 @@ gathering. The default is `full`.
 |------|------------------|----------|------------------------:|
 | `light` | decompose, width sweep, evidence digest, triple draft, synthesize, cite check, polish | Quick orientation, fast answers | 3 |
 | `full` | All 16 Hyperresearch steps (see section 12) | Thorough reports, decision documents | 8 |
-| `dissertation` | `full` plus chapter partitioning into up to 12 chapters | Long-form deliverables | 15 |
+| `dissertation` | `full` plus chapter partitioning (`--chapter-count`, default 5, max 12) and a search pass per chapter | Long-form deliverables | 15 |
 
 ### When to use each tier
 
@@ -1032,9 +1032,11 @@ gathering. The default is `full`.
 - **`full`** (default) — when you need a thorough, decision-quality report
   with contradiction detection, evidence ranking, and citation verification.
   Runs in minutes.
-- **`dissertation`** — when you need a long-form, chaptered deliverable
-  suitable for extended writing. The pipeline partitions the topic into up
-  to 12 chapters and runs the full adversarial pipeline per chapter.
+- **`dissertation`** — when you need broad coverage for a long-form
+  deliverable. The run partitions the topic into `--chapter-count N`
+  chapters (default 5, max 12), searches each chapter's queries after the
+  main gather, and then runs the full pipeline once over the combined corpus.
+  The report is one document; it is not split into chapters.
 
 ```text
 /research create quick "What is WebAssembly" --tier light
@@ -1345,9 +1347,12 @@ produces observable progress events:
 16. **Polish** — clean whitespace and control characters, finalise
     formatting, and score the final draft.
 
-The `dissertation` tier adds a **ChapterPartition** step before all others,
-dividing the topic into up to 12 chapters. Each chapter then runs the full
-pipeline independently.
+The `dissertation` tier adds a **ChapterPartition** step before all others.
+It splits the topic into `--chapter-count N` chapters (default 5, max 12):
+on its clauses (`;`, `,`, ` and `, ...) when the topic has enough of them,
+otherwise into standard dimensions (overview, methods, findings, ...). Each
+chapter's queries are searched after the main gather, inside the run's web
+deadline, and the new pages join the corpus the remaining steps analyse.
 
 Each step appears in the report when it produced results. Steps that
 produce no output (e.g. no contradictions found) are omitted from the final
@@ -2068,8 +2073,8 @@ Comprehensive survey for a thesis or white paper:
 /research create multi-agent-survey "Survey of multi-agent orchestration frameworks and patterns" --tier dissertation --depth deep --iterations 10 --format report
 ```
 
-This partitions the topic into chapters, runs the full pipeline per
-chapter, and produces a long-form deliverable.
+This partitions the topic into chapters, searches each chapter's queries,
+and runs the full pipeline over the combined corpus.
 
 ### Example 6: Seeded from a local design document
 

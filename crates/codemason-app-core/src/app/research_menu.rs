@@ -320,9 +320,16 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         flag: "--tier",
         label: "Tier",
         hint: "light: quick draft and polish; full: all 16 pipeline steps; dissertation: \
-               a chaptered long-form report",
+               full plus a search pass per chapter",
         group: GROUP_RUN,
         kind: Kind::Choice(Choice::Tier),
+    },
+    OptionSpec {
+        flag: "--chapter-count",
+        label: "Chapter count",
+        hint: "Chapters a dissertation run searches (default 5, max 12)",
+        group: GROUP_RUN,
+        kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--mode",
@@ -967,6 +974,7 @@ impl ResearchCreate {
             iterations: self.number("--iterations")?,
             depth: optional(&flag("--depth")),
             tier: optional(&flag("--tier")),
+            chapter_count: self.number("--chapter-count")?,
             mode: optional(&flag("--mode")),
             summarization_model: optional(&flag("--summarization-model")),
             research_model: optional(&flag("--research-model")),

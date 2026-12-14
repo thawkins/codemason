@@ -47,6 +47,7 @@ pub mod analysis;
 pub mod ask;
 pub mod brief;
 pub mod cancel;
+pub mod chapter;
 pub mod checkpoint;
 pub mod cite_checker;
 pub mod clarify;

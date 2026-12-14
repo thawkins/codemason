@@ -3453,11 +3453,6 @@ impl App {
         }
     }
 
-    /// Remove the character before the open server-address prompt's caret.
-    pub fn connector_url_prompt_backspace(&mut self) {
-        self.connector_url_prompt_edit(CaretEdit::Backspace);
-    }
-
     /// Close the server-address prompt without installing.
     pub fn connector_url_prompt_cancel(&mut self) {
         if let Some(browser) = self.connector_store.as_mut() {

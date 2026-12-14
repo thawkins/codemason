@@ -1169,6 +1169,11 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         ("last_polled_at", "TEXT"),
         ("last_trigger", "TEXT"),
         ("autofix_resumed_at", "TEXT"),
+        // Wake-ups since Auto-fix was last turned on, across every commit:
+        // the request's total attempt cap. A counter rather than a count of
+        // `autofix_events`, because the history prune deletes old commits'
+        // rows and a count would then hand a looping request a fresh budget.
+        ("autofix_wakeups", "INTEGER NOT NULL DEFAULT 0"),
         // Merge the request once the watcher finds it ready.
         ("automerge", "INTEGER NOT NULL DEFAULT 0"),
     ] {
@@ -2955,6 +2960,9 @@ impl Storage {
               automerge = CASE WHEN number = excluded.number AND repo = excluded.repo \
                   AND forge = excluded.forge AND host = excluded.host \
                   THEN automerge ELSE 0 END, \
+              autofix_wakeups = CASE WHEN number = excluded.number AND repo = excluded.repo \
+                  AND forge = excluded.forge AND host = excluded.host \
+                  THEN autofix_wakeups ELSE 0 END, \
               forge = excluded.forge, host = excluded.host, repo = excluded.repo, \
               number = excluded.number, title = excluded.title, web_url = excluded.web_url, \
               head_branch = excluded.head_branch, state = excluded.state, \
@@ -2981,7 +2989,7 @@ impl Storage {
             // What `set_session_autofix(.., true)` writes.
             tx.execute(
                 "UPDATE session_requests SET autofix = 1, autofix_paused = 0, \
-                 autofix_resumed_at = ?2 WHERE session_id = ?1",
+                 autofix_resumed_at = ?2, autofix_wakeups = 0 WHERE session_id = ?1",
                 params![request.session_id, Utc::now().to_rfc3339()],
             )?;
         }
@@ -3513,7 +3521,8 @@ impl Storage {
         let conn = lock_conn!(self)?;
         let changed = conn.execute(
             "UPDATE session_requests SET autofix = ?2, autofix_paused = 0, \
-             autofix_resumed_at = CASE WHEN ?2 = 1 THEN ?3 ELSE autofix_resumed_at END \
+             autofix_resumed_at = CASE WHEN ?2 = 1 THEN ?3 ELSE autofix_resumed_at END, \
+             autofix_wakeups = CASE WHEN ?2 = 1 THEN 0 ELSE autofix_wakeups END \
              WHERE session_id = ?1",
             params![session_id, i64::from(enabled), Utc::now().to_rfc3339()],
         )?;
@@ -3541,7 +3550,9 @@ impl Storage {
             conn.execute(
                 "UPDATE session_requests SET automerge = 1, autofix = 1, autofix_paused = 0, \
                  autofix_resumed_at = CASE WHEN autofix = 1 AND autofix_paused = 0 \
-                     THEN autofix_resumed_at ELSE ?2 END \
+                     THEN autofix_resumed_at ELSE ?2 END, \
+                 autofix_wakeups = CASE WHEN autofix = 1 AND autofix_paused = 0 \
+                     THEN autofix_wakeups ELSE 0 END \
                  WHERE session_id = ?1",
                 params![session_id, Utc::now().to_rfc3339()],
             )?
@@ -3578,11 +3589,17 @@ impl Storage {
     /// both announced it, and an `/autofix on` from another process (which
     /// restarts the count) was paused straight away with a stale count.
     ///
+    /// It also pauses once the request's wake-ups of every kind and on every
+    /// commit since Auto-fix was last turned on reach `total_cap`: the
+    /// per-commit count restarts on each push, so it alone cannot stop an
+    /// agent that pushes on every wake-up.
+    ///
     /// # Returns
     ///
-    /// The attempt count this call paused at, or `None` when it did not pause
-    /// (the binding changed, Auto-fix is off or already paused, or the count is
-    /// below `cap` again).
+    /// The count this call paused at (the `kind` count when `cap` tripped,
+    /// otherwise the request's total), or `None` when it did not pause (the
+    /// binding changed, Auto-fix is off or already paused, or both counts are
+    /// below their caps again).
     ///
     /// # Errors
     ///
@@ -3593,6 +3610,7 @@ impl Storage {
         head_sha: &str,
         kind: &str,
         cap: u32,
+        total_cap: u32,
     ) -> Result<Option<u32>> {
         let mut conn = lock_conn!(self)?;
         // IMMEDIATE for the reason `record_autofix_wakeup` uses it: the check
@@ -3603,7 +3621,8 @@ impl Storage {
             return Ok(None);
         }
         let attempts = attempts_since_resume(&tx, &binding.session_id, head_sha, kind)?;
-        if attempts < cap {
+        let total = total_attempts_since_resume(&tx, &binding.session_id)?;
+        if attempts < cap && total < total_cap {
             return Ok(None);
         }
         tx.execute(
@@ -3611,7 +3630,7 @@ impl Storage {
             params![binding.session_id],
         )?;
         tx.commit()?;
-        Ok(Some(attempts))
+        Ok(Some(if attempts >= cap { attempts } else { total }))
     }
 
     /// Pauses (or resumes) Auto-fix for session `session_id` without
@@ -3867,6 +3886,53 @@ impl Storage {
         attempts_since_resume(&conn, session_id, head_sha, kind)
     }
 
+    /// [`Storage::autofix_attempts`] for every kind at once: one query per
+    /// request instead of one per kind, for the Auto-fix panel.
+    ///
+    /// # Returns
+    ///
+    /// The attempt count per kind; a kind with no wake-up is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn autofix_attempts_by_kind(
+        &self,
+        session_id: &str,
+        head_sha: &str,
+    ) -> Result<HashMap<String, u32>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT e.kind, COUNT(DISTINCT e.fired_at) FROM autofix_events e \
+             LEFT JOIN session_requests r ON r.session_id = e.session_id \
+             WHERE e.session_id = ?1 AND e.head_sha = ?2 \
+               AND e.fired_at > COALESCE(r.autofix_resumed_at, '') \
+             GROUP BY e.kind",
+        )?;
+        let rows = stmt.query_map(params![session_id, head_sha], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        rows.map(|row| {
+            row.map(|(kind, count)| (kind, u32::try_from(count).unwrap_or(u32::MAX)))
+                .map_err(Into::into)
+        })
+        .collect()
+    }
+
+    /// How many wake-ups session `session_id` has had since Auto-fix was last
+    /// turned on, across every commit and trigger kind; items recorded
+    /// together count once. Notices are not wake-ups for work and are not
+    /// counted. Kept as a counter on the binding, so pruning old history does
+    /// not lower it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn autofix_total_attempts(&self, session_id: &str) -> Result<u32> {
+        let conn = lock_conn_read!(self)?;
+        total_attempts_since_resume(&conn, session_id)
+    }
+
     /// The wake-ups Auto-fix recorded for `request`'s session, newest first,
     /// with the reason each one fired.
     ///
@@ -3967,6 +4033,61 @@ impl Storage {
         summary: &str,
         scope: DedupScope,
     ) -> Result<Vec<String>> {
+        self.record_wakeup(binding, head_sha, kind, items, summary, scope, None)
+    }
+
+    /// [`Storage::record_autofix_wakeup`], but only while the request's
+    /// wake-ups since Auto-fix was last turned on
+    /// ([`Storage::autofix_total_attempts`]) are below `total_cap`, checked in
+    /// the recording transaction.
+    ///
+    /// The watcher reads the total before it records; two processes that both
+    /// read "one left" would otherwise both record and overshoot the cap. The
+    /// loser records nothing and the next poll pauses the binding.
+    ///
+    /// # Returns
+    ///
+    /// The items this call newly recorded; empty when the cap is reached, as
+    /// well as in every case [`Storage::record_autofix_wakeup`] records nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a write fails; then nothing is recorded.
+    #[allow(clippy::too_many_arguments)] // reason: the record's fields plus its cap
+    pub fn record_autofix_wakeup_within_budget(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        kind: &str,
+        items: &[String],
+        summary: &str,
+        scope: DedupScope,
+        total_cap: u32,
+    ) -> Result<Vec<String>> {
+        self.record_wakeup(
+            binding,
+            head_sha,
+            kind,
+            items,
+            summary,
+            scope,
+            Some(total_cap),
+        )
+    }
+
+    /// The body of [`Storage::record_autofix_wakeup`] and
+    /// [`Storage::record_autofix_wakeup_within_budget`].
+    #[allow(clippy::too_many_arguments)] // reason: shared body of the two records
+    fn record_wakeup(
+        &self,
+        binding: &SessionRequest,
+        head_sha: &str,
+        kind: &str,
+        items: &[String],
+        summary: &str,
+        scope: DedupScope,
+        total_cap: Option<u32>,
+    ) -> Result<Vec<String>> {
         let session_id = binding.session_id.as_str();
         let mut conn = lock_conn!(self)?;
         // IMMEDIATE, not the default DEFERRED: with a deferred transaction
@@ -3978,6 +4099,11 @@ impl Storage {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let current = binding_current(&tx, binding, "")?;
         if !current {
+            return Ok(Vec::new());
+        }
+        if let Some(cap) = total_cap
+            && total_attempts_since_resume(&tx, session_id)? >= cap
+        {
             return Ok(Vec::new());
         }
         let fired_at = Utc::now().to_rfc3339();
@@ -4030,7 +4156,8 @@ impl Storage {
         // "last trigger" to remember.
         if !recorded.is_empty() {
             tx.execute(
-                "UPDATE session_requests SET last_trigger = ?2 WHERE session_id = ?1",
+                "UPDATE session_requests SET last_trigger = ?2, \
+                 autofix_wakeups = autofix_wakeups + 1 WHERE session_id = ?1",
                 params![session_id, summary],
             )?;
         }
@@ -4311,6 +4438,39 @@ impl Storage {
             ],
         )?;
         Ok(removed > 0)
+    }
+
+    /// Marks a claim as done with: the forge merged the request or took it
+    /// into its merge queue, so the claim is now a record, not a lease.
+    ///
+    /// [`Storage::reclaim_stale_autofix_claim`] only withdraws rows that still
+    /// carry a `claim_token`, so clearing it keeps the sweep from treating a
+    /// queued request's claim - which nobody renews once the poll returns - as
+    /// a crash survivor and asking the forge again while the queue still holds
+    /// the request.
+    ///
+    /// # Returns
+    ///
+    /// Whether the claim was still this poll's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn settle_autofix_claim(&self, claim: &AutofixClaim) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let settled = conn.execute(
+            "UPDATE autofix_events SET claim_token = NULL \
+             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4 \
+               AND claim_token = ?5",
+            params![
+                claim.session_id,
+                claim.head_sha,
+                claim.kind,
+                claim.item,
+                claim.token
+            ],
+        )?;
+        Ok(settled > 0)
     }
 
     /// Puts a live claim's age back to now, so the stale-claim sweep cannot
@@ -5913,6 +6073,93 @@ impl Storage {
         Ok(())
     }
 
+    /// Takes or renews the lease named `key` for `holder`, for `ttl` from now.
+    ///
+    /// A lease is a settings row holding `holder`, its `rank` and an expiry
+    /// time. It is taken when the row is missing, expired, already `holder`'s,
+    /// or held at a lower rank; another holder's live lease at the same or a
+    /// higher rank is left alone. The read and the write are one
+    /// IMMEDIATE transaction, so two processes cannot both take it.
+    ///
+    /// The expiry is stored rather than inferred from the caller's own
+    /// interval, so processes configured with different intervals agree on
+    /// when a lease has lapsed.
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - the settings key the lease lives under.
+    /// * `holder` - an id unique to the would-be holder.
+    /// * `rank` - the holder's precedence: a higher rank takes a live lease
+    ///   from a lower one. A row written without a rank reads as 0.
+    /// * `ttl` - how long the lease lasts unless renewed.
+    ///
+    /// # Returns
+    ///
+    /// Whether `holder` holds the lease now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be read or written.
+    pub fn try_take_lease(
+        &self,
+        key: &str,
+        holder: &str,
+        rank: u8,
+        ttl: std::time::Duration,
+    ) -> Result<bool> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = Utc::now();
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(value) = current {
+            let lease: serde_json::Value =
+                serde_json::from_str(&value).unwrap_or(serde_json::Value::Null);
+            let other = lease["holder"].as_str().is_some_and(|h| h != holder);
+            let live = lease["expires_at"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .is_some_and(|t| t > now);
+            let outranked = lease["rank"].as_u64().unwrap_or(0) >= u64::from(rank);
+            if other && live && outranked {
+                return Ok(false);
+            }
+        }
+        let ttl = chrono::Duration::from_std(ttl).unwrap_or(chrono::Duration::MAX);
+        let expires_at = now.checked_add_signed(ttl).unwrap_or(now);
+        let value = serde_json::json!({
+            "holder": holder,
+            "rank": rank,
+            "expires_at": expires_at.to_rfc3339(),
+        });
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
+            params![key, value.to_string(), now.to_rfc3339()],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Gives up the lease named `key` if `holder` holds it, so the next
+    /// would-be holder takes it at once instead of waiting for it to expire.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be written.
+    pub fn release_lease(&self, key: &str, holder: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1 AND json_extract(value, '$.holder') = ?2",
+            params![key, holder],
+        )?;
+        Ok(())
+    }
+
     /// Removes a setting value.
     ///
     /// # Errors
@@ -6219,23 +6466,6 @@ impl Storage {
             .query_row(params![id, session_id], map_task_row)
             .optional()?;
         Ok(row)
-    }
-
-    /// Lists all Tasks for a session, optionally filtered by status,
-    /// ordered by `created_at`.
-    ///
-    /// This is the Task-layer alias for [`list_tasks`](Self::list_tasks),
-    /// reading all 11 columns.  Satisfies FR-015 (TaskList output) at
-    /// the storage layer.
-    ///
-    /// Pass `Some("pending")` etc. to filter, or `None` / `Some("all")`
-    /// for all statuses.
-    pub fn list_task_rows(
-        &self,
-        session_id: &str,
-        status_filter: Option<&str>,
-    ) -> Result<Vec<TaskRow>> {
-        self.list_tasks(session_id, status_filter)
     }
 
     /// Updates a Task row, setting any combination of the Task-model
@@ -8092,47 +8322,6 @@ impl Storage {
         Ok(())
     }
 
-    /// Appends captured stdout/stderr to a task and updates `progress_json`.
-    pub fn append_background_task_output(
-        &self,
-        id: &str,
-        stdout: &str,
-        stderr: &str,
-        progress_json: &str,
-    ) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE background_tasks
-             SET stdout = stdout || ?1,
-                 stderr = stderr || ?2,
-                 progress_json = ?3,
-                 updated_at = ?4
-             WHERE id = ?5",
-            params![stdout, stderr, progress_json, now, id],
-        )?;
-        Ok(())
-    }
-
-    /// Overwrites the full stdout/stderr/progress for a task.
-    pub fn set_background_task_output(
-        &self,
-        id: &str,
-        stdout: &str,
-        stderr: &str,
-        progress_json: &str,
-    ) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        let now = Utc::now().to_rfc3339();
-        conn.execute(
-            "UPDATE background_tasks
-             SET stdout = ?1, stderr = ?2, progress_json = ?3, updated_at = ?4
-             WHERE id = ?5",
-            params![stdout, stderr, progress_json, now, id],
-        )?;
-        Ok(())
-    }
-
     /// Overwrites stdout/stderr/progress and updates status/exit-code/completed_at
     /// in a single SQL statement.
     ///
@@ -8174,13 +8363,6 @@ impl Storage {
                 id
             ],
         )?;
-        Ok(())
-    }
-
-    /// Deletes a single background task row.
-    pub fn delete_background_task(&self, id: &str) -> Result<()> {
-        let conn = lock_conn!(self)?;
-        conn.execute("DELETE FROM background_tasks WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -10168,6 +10350,23 @@ fn woken_at_commit(
                AND e.fired_at > COALESCE(r.autofix_resumed_at, '') LIMIT 1",
         )?
         .exists(params![session_id, head_sha, kind])?)
+}
+
+/// How many wake-ups session `session_id` has had since Auto-fix was last
+/// turned on, across every commit and kind: the `autofix_wakeups` counter,
+/// which each recorded wake-up raises by one and turning Auto-fix on or
+/// binding another request resets. Shared by [`Storage::autofix_total_attempts`],
+/// the budgeted record and the attempt-cap pause, which must read it inside
+/// their own transactions.
+fn total_attempts_since_resume(conn: &rusqlite::Connection, session_id: &str) -> Result<u32> {
+    let count: Option<i64> = conn
+        .query_row(
+            "SELECT autofix_wakeups FROM session_requests WHERE session_id = ?1",
+            params![session_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(u32::try_from(count.unwrap_or(0)).unwrap_or(u32::MAX))
 }
 
 /// How many wake-ups of `kind` session `session_id` has had at `head_sha`

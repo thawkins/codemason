@@ -1770,8 +1770,11 @@ fn test_research_repaint_work_stays_flat_over_100_frames() {
 
     open_list(&mut harness);
     let rows = codemason_gui::material::table::rows_laid_out;
+    // `step` draws exactly one frame. `run` keeps stepping while a repaint is
+    // due now, and the window's wall-clock housekeeping deadline can fall due
+    // mid-loop on a slow runner, so counting `run` calls as frames is flaky.
     let first = rows();
-    harness.run();
+    harness.step();
     let per_frame = rows() - first;
     assert!(
         per_frame > 0 && per_frame < 40,
@@ -1779,7 +1782,7 @@ fn test_research_repaint_work_stays_flat_over_100_frames() {
     );
     let start = rows();
     for _ in 0..100 {
-        harness.run();
+        harness.step();
     }
     assert_eq!(
         rows() - start,

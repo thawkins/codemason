@@ -77,6 +77,9 @@
 //! - **The completion and `/tools` menus.** FR-033's "no retired spelling is
 //!   ever completed" is `test_fr033_completion_sources.rs` and its TUI half.
 
+#[path = "support/processor_fixture.rs"]
+mod processor_fixture;
+
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::AtomicBool;
@@ -94,7 +97,7 @@ use codemason_agent::session::SessionManager;
 use codemason_agent::session::dispatch::{
     canonical_dispatch_name, resolve_call, suggest_tool_name,
 };
-use codemason_agent::session::processor::{CachedConfig, SessionProcessor};
+use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::alias_table::{AliasTable, resolve_inbound_tool_name};
 use codemason_agent::tool::rename::TOOL_RENAMES;
@@ -833,53 +836,22 @@ fn make_processor(retired: &'static str) -> Result<SessionProcessor> {
         .expect("provider credential stored");
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
 
-    Ok(SessionProcessor {
-        session_manager,
-        provider_registry: Arc::new(provider_registry),
-        tool_registry: Arc::new(create_default_registry()),
-        permission_checker: Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
-        event_bus,
-        agent_manager: std::sync::OnceLock::new(),
-        team_managers: Default::default(),
-        team_context_cache: Arc::new(parking_lot::RwLock::new(HashMap::new())),
-        tool_repeat_guard: Arc::new(parking_lot::Mutex::new(HashMap::new())),
-        mcp_client: std::sync::OnceLock::new(),
-        connector_session: tokio::sync::RwLock::new(None),
-        connector_statuses: tokio::sync::RwLock::new(None),
-        code_index: std::sync::OnceLock::new(),
-        project_code_indexes: Default::default(),
-        project_tool_registries: Default::default(),
-        active_spec: tokio::sync::RwLock::new(None),
-        spec_manager: std::sync::OnceLock::new(),
-        cached_tool_definitions: parking_lot::RwLock::new(None),
-        cached_tool_names: parking_lot::RwLock::new(None),
-        cached_tool_definition_bytes: parking_lot::RwLock::new(None),
-        llm_client_cache: parking_lot::RwLock::new(HashMap::new()),
-        cached_config: parking_lot::Mutex::new(Some(CachedConfig {
-            config: Arc::new(CodemasonConfig::default()),
-            file_mtimes: Vec::new(),
-            env_overrides_present: false,
-        })),
-        extraction_engine: std::sync::OnceLock::new(),
-        stream_config: StreamConfig {
+    Ok({
+        let mut processor = processor_fixture::processor(
+            session_manager,
+            Arc::new(provider_registry),
+            Arc::new(create_default_registry()),
+            Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+            event_bus,
+            Some(CodemasonConfig::default()),
+        );
+        processor.stream_config = StreamConfig {
             max_retries: 0,
             retry_backoff_secs: 0,
             ..Default::default()
-        },
-        auto_approve: true,
-        system_prompt_cache: parking_lot::RwLock::new(None),
-        skill_body_cache: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        read_timestamps: Arc::new(std::sync::RwLock::new(HashMap::new())),
-        bg_service: std::sync::OnceLock::new(),
-        activity_log: std::sync::OnceLock::new(),
-        activity_log_tx: tokio::sync::Mutex::new(None),
-        skill_registry_cache: parking_lot::Mutex::new(None),
-        active_loops: tokio::sync::RwLock::new(HashMap::new()),
-        active_loop_specs: tokio::sync::RwLock::new(HashMap::new()),
-        active_loop_interrupts: parking_lot::RwLock::new(HashMap::new()),
-        active_loop_captures: tokio::sync::RwLock::new(HashMap::new()),
-        last_message_end_reason: std::sync::RwLock::new(HashMap::new()),
-        pending_verdicts: codemason_agent::session::pending::PendingVerdicts::new(),
+        };
+        processor.auto_approve = true;
+        processor
     })
 }
 

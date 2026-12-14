@@ -12,7 +12,7 @@ use codemason_types::activity::{EventKind, TerminationReason};
 use codemason_types::id::RunId;
 
 #[test]
-fn record_interruption_marks_run_at_last_committed_seq() {
+fn interrupted_termination_marks_run_at_last_committed_seq() {
     // FR-003: a termination event marks the run as interrupted at the last
     // committed sequence number.
     let log = ActivityLog::open_in_memory().expect("open");
@@ -23,7 +23,9 @@ fn record_interruption_marks_run_at_last_committed_seq() {
     log.append_new(&run, EventKind::Lifecycle { event: "b".into() })
         .expect("e1");
 
-    let term = log.record_interruption(&run).expect("termination");
+    let term = log
+        .record_termination(&run, TerminationReason::Interrupted)
+        .expect("termination");
     match &term.kind {
         EventKind::Termination { reason, seq } => {
             assert_eq!(*reason, TerminationReason::Interrupted);
@@ -103,7 +105,9 @@ fn termination_event_is_the_last_event_in_the_run() {
         )
         .expect("append");
     }
-    let term = log.record_interruption(&run).expect("term");
+    let term = log
+        .record_termination(&run, TerminationReason::Interrupted)
+        .expect("term");
     let events = log.read_run(&run).expect("read");
     assert_eq!(events.len(), 6);
     assert_eq!(events.last().map(|e| e.seq), Some(term.seq));
@@ -129,7 +133,9 @@ fn termination_payload_seq_reflects_state_at_interruption() {
         )
         .expect("append");
     }
-    let term = log.record_interruption(&run).expect("term");
+    let term = log
+        .record_termination(&run, TerminationReason::Interrupted)
+        .expect("term");
     match &term.kind {
         EventKind::Termination { seq, .. } => assert_eq!(*seq, 2),
         other => panic!("expected Termination, got {other:?}"),
@@ -141,7 +147,9 @@ fn recorded_termination_is_durable_and_replayable() {
     // FR-001 + FR-003: the termination event is persisted and readable.
     let log = ActivityLog::open_in_memory().expect("open");
     let run = RunId::from("run-1");
-    let term = log.record_interruption(&run).expect("term");
+    let term = log
+        .record_termination(&run, TerminationReason::Interrupted)
+        .expect("term");
     let read = log
         .get_event(&run, term.seq)
         .expect("read")
@@ -154,7 +162,9 @@ fn recorded_termination_has_nonempty_event_id() {
     // FR-002: the termination event carries a fresh immutable id.
     let log = ActivityLog::open_in_memory().expect("open");
     let run = RunId::from("run-1");
-    let term = log.record_interruption(&run).expect("term");
+    let term = log
+        .record_termination(&run, TerminationReason::Interrupted)
+        .expect("term");
     assert_ne!(term.id.as_str(), "");
 }
 

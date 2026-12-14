@@ -11,8 +11,8 @@ use codemason_app_core::autofix_panel::{AutofixPanelView, AutofixWatcherView, RE
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
-    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_TEXT, NO_WAKEUPS,
-    REMOVE, WAKEUPS_LABEL, card_max_height,
+    AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_RESUME_ACTION,
+    EMPTY_TEXT, NO_WAKEUPS, OPEN_SESSION, REMOVE, RESUME, WAKEUPS_LABEL, card_max_height,
 };
 use codemason_storage::{DedupScope, SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -664,6 +664,35 @@ fn test_autofix_panel_check_now_sits_under_the_last_poll_and_scans_on_click() {
 }
 
 #[test]
+fn test_autofix_panel_paused_card_says_auto_merge_is_held() {
+    // A paused binding never merges - Auto-merge acts on the watcher's ready
+    // verdict - so its card must not promise "auto-merge on".
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let dir = checkout("automerge-held");
+    bind_all(
+        &app.storage,
+        &[("s-h".to_string(), dir, request("s-h", "acme/app", 1))],
+    );
+    assert!(app.storage.set_session_automerge("s-h", true).expect("on"));
+    app.storage.set_autofix_paused("s-h", true).expect("pause");
+    let mut app = app;
+    app.sidebar.launch_log = Some(Vec::new());
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1");
+    let description = card.accesskit_node().description().unwrap_or_default();
+    assert!(description.contains("auto-merge held"), "{description}");
+    assert!(!description.contains(AUTOMERGE_FACT), "{description}");
+}
+
+#[test]
 fn test_autofix_panel_card_shows_auto_merge() {
     // A request that will be merged without asking says so on its card,
     // first among its facts so a narrow pane never cuts it away; one without
@@ -726,19 +755,22 @@ fn right_click(rig: &mut Rig, pos: egui::Pos2) {
 }
 
 #[test]
-fn test_autofix_panel_card_menu_offers_only_remove() {
-    // A card's menu is one verb. Remove is the panel's own word for
-    // `/autofix unbind`: opening the page is what the card's click already
-    // does, so repeating it here would offer nothing new.
+fn test_autofix_panel_card_menu_offers_open_session_and_remove() {
+    // A watched card's menu holds the session behind it and Remove, the
+    // panel's own word for `/autofix unbind`. Opening the page is what the
+    // card's click already does, so it is not repeated here. (The menu held
+    // Remove alone until the card could also reach its session.)
     let mut rig = rig();
     let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
     right_click(&mut rig, card.center());
 
     let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, OPEN_SESSION);
     assert_eq!(
         rig.harness.query_all_by_role(Role::MenuItem).count(),
-        1,
-        "the card's menu holds one item"
+        2,
+        "a watched card offers no Resume"
     );
     assert!(
         item.rect().top() >= card.top() - 1.0,
@@ -1063,6 +1095,62 @@ fn test_autofix_panel_check_now_names_the_real_cause_when_it_cannot_scan() {
 }
 
 #[test]
+fn test_autofix_panel_card_menu_open_session_focuses_the_session() {
+    // The card's click opens the request's page; its session - where the
+    // fixing happens - was reachable only from the sessions sidebar.
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, OPEN_SESSION)
+        .click();
+    rig.harness.run_steps(3);
+    let app = rig.harness.state().app();
+    assert_eq!(app.session.session_id.as_deref(), Some("s-a1"));
+    let log = app.sidebar.launch_log.clone().expect("the launch log");
+    assert!(log.is_empty(), "opening the session opens no page: {log:?}");
+}
+
+#[test]
+fn test_autofix_panel_paused_card_menu_resumes_auto_fix() {
+    // A paused request waits on the user, and the card that says so offered
+    // no way to resume it.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let dir = checkout("resume");
+    bind_all(
+        &app.storage,
+        &[("s-p".to_string(), dir, request("s-p", "acme/app", 1))],
+    );
+    app.storage.set_autofix_paused("s-p", true).expect("pause");
+    let mut app = app;
+    app.sidebar.launch_log = Some(Vec::new());
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, RESUME)
+        .click();
+    rig.harness.run_steps(3);
+    let state = rig
+        .harness
+        .state()
+        .app()
+        .storage
+        .session_autofix("s-p")
+        .expect("read")
+        .expect("bound");
+    assert!(state.enabled && !state.paused, "{state:?}");
+}
+
+#[test]
 fn test_autofix_panel_card_menu_opens_from_the_keyboard() {
     // Finding E-02: `Remove` existed only behind a right-click, so the pane's
     // only mutating action was mouse-only. `Shift+F10` on the focused card opens
@@ -1079,16 +1167,21 @@ fn test_autofix_panel_card_menu_opens_from_the_keyboard() {
     );
 
     press(&mut rig, egui::Key::F10, egui::Modifiers::SHIFT);
-    let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
     assert_eq!(
         rig.harness.query_all_by_role(Role::MenuItem).count(),
-        1,
-        "the card's menu holds one item, from the keyboard as from the pointer"
+        2,
+        "the keyboard opens the same menu as the pointer"
     );
     assert!(
-        item.is_focused(),
-        "the menu the keyboard opened gives its one item the focus"
+        rig.harness
+            .get_by_role_and_label(Role::MenuItem, OPEN_SESSION)
+            .is_focused(),
+        "the menu the keyboard opened gives its first item the focus"
     );
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .focus();
+    rig.harness.run();
 
     press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
     assert!(
@@ -1564,6 +1657,52 @@ fn test_autofix_panel_empty_state_offers_its_one_action() {
         app.session.messages.is_empty(),
         "the action stages the command rather than running it"
     );
+}
+
+#[test]
+fn test_autofix_panel_empty_state_offers_bind_to_an_unbound_session() {
+    // `/autofix on` refuses a session with no bound request, and an empty pane
+    // is usually exactly that session: the chip offered a command that failed.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    runtime.block_on(app.execute_slash_command("/session list"));
+    assert!(app.session.session_id.is_some(), "a session is open");
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label("/autofix bind");
+    assert!(
+        rig.harness.query_by_label(EMPTY_RESUME_ACTION).is_none(),
+        "an unbound session is not offered `/autofix on`"
+    );
+}
+
+#[test]
+fn test_autofix_panel_empty_state_offers_on_to_a_bound_session_with_autofix_off() {
+    // A bound session with Auto-fix off is not listed either; binding it again
+    // would not turn Auto-fix on, so the chip offers `/autofix on` instead.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    runtime.block_on(app.execute_slash_command("/session list"));
+    let id = app.session.session_id.clone().expect("session");
+    app.storage
+        .set_session_request(&request(&id, "acme/app", 7))
+        .expect("bind");
+    app.sidebar.dirty = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    rig.harness.get_by_label_contains(EMPTY_TEXT);
+    let action = rig.harness.get_by_label(EMPTY_RESUME_ACTION);
+    action.click();
+    rig.harness.run();
+    assert_eq!(rig.harness.state().app().session.input, "/autofix on");
 }
 
 #[test]

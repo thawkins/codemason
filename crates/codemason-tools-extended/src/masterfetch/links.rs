@@ -65,9 +65,6 @@ pub struct ClassifiedLinks {
 /// HTML elements that contain navigation links.
 const NAV_ELEMENTS: &[&str] = &["nav", "header", "footer", "aside"];
 
-/// HTML elements that contain main-content (citation) links.
-const CONTENT_ELEMENTS: &[&str] = &["article", "main", "section"];
-
 /// Known primary-host domains that are commonly authoritative sources.
 ///
 /// When a citation link points to one of these domains, it is a strong
@@ -278,15 +275,6 @@ fn get_attr(attrs: &[super::extractor::HtmlAttr], name: &str) -> Option<String> 
 /// Check if any element in the context stack is a navigation element.
 fn is_in_navigation(context: &[&str]) -> bool {
     context.iter().any(|tag| NAV_ELEMENTS.contains(tag))
-}
-
-/// Check if any element in the context stack is a content element.
-///
-/// Currently unused; kept because it pairs with [`is_in_navigation`] and may
-/// be used by future content-aware link classification.
-#[allow(dead_code)]
-fn is_in_content(context: &[&str]) -> bool {
-    context.iter().any(|tag| CONTENT_ELEMENTS.contains(tag))
 }
 
 /// Classify a link with an explicit context stack and add to appropriate lists.

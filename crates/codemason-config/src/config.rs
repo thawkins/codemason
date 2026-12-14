@@ -3005,57 +3005,6 @@ impl Config {
         }
     }
 
-    /// Whether ACP agents are configured and enabled (spec `openhands` FR-015).
-    #[must_use]
-    pub fn acp_enabled(&self) -> bool {
-        self.acp
-            .as_ref()
-            .is_some_and(|acp| acp.agents.values().any(|agent| agent.enabled))
-    }
-
-    /// Iterate the enabled ACP agents, in id order (spec `openhands` FR-015,
-    /// FR-022).
-    ///
-    /// Each item is the registered id paired with its descriptor. Disabled
-    /// entries are skipped so a retired agent is not offered by the picker or
-    /// the ACP surface.
-    pub fn enabled_acp_agents(&self) -> Vec<(&str, &AcpAgentConfig)> {
-        let Some(acp) = self.acp.as_ref() else {
-            return Vec::new();
-        };
-        let mut agents: Vec<(&str, &AcpAgentConfig)> = acp
-            .agents
-            .iter()
-            .filter(|(_, agent)| agent.enabled)
-            .map(|(id, agent)| (id.as_str(), agent))
-            .collect();
-        agents.sort_by_key(|(id, _)| *id);
-        agents
-    }
-
-    /// Resolve the ACP agent to drive for a turn: the explicitly selected
-    /// `selected` id when it names an enabled agent, otherwise the configured
-    /// `default_agent`, otherwise the first enabled agent (spec `openhands`
-    /// FR-015, FR-022).
-    #[must_use]
-    pub fn resolve_acp_agent(&self, selected: Option<&str>) -> Option<&AcpAgentConfig> {
-        let enabled = self.enabled_acp_agents();
-        if let Some(id) = selected
-            && let Some((_, agent)) = enabled.iter().find(|(aid, _)| *aid == id)
-        {
-            return Some(*agent);
-        }
-        if let Some(default) = self
-            .acp
-            .as_ref()
-            .and_then(|acp| acp.default_agent.as_deref())
-            && let Some((_, agent)) = enabled.iter().find(|(aid, _)| *aid == default)
-        {
-            return Some(*agent);
-        }
-        enabled.first().map(|(_, agent)| *agent)
-    }
-
     /// Whether the ACP server endpoint is enabled (spec `openhands` FR-022,
     /// FR-028).
     ///
@@ -3733,6 +3682,10 @@ impl Config {
         let autofix = vcs.autofix;
         override_some(&mut base.vcs.autofix.poll_secs, autofix.poll_secs);
         override_some(&mut base.vcs.autofix.max_attempts, autofix.max_attempts);
+        override_some(
+            &mut base.vcs.autofix.max_total_attempts,
+            autofix.max_total_attempts,
+        );
         override_some(&mut base.vcs.autofix.default_on, autofix.default_on);
         // `wake_on_green` defaults to on, so a merge that dropped it would leave
         // the accessor's `unwrap_or(true)` in force and silently discard the
@@ -4330,6 +4283,11 @@ pub struct VcsAutofixConfig {
     /// default 3, at least 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_attempts: Option<u32>,
+    /// Wake-ups per request, across all its commits and trigger kinds, before
+    /// Auto-fix pauses; default 10, at least 1. `max_attempts` alone resets on
+    /// every push, so an agent that pushes on each wake-up would never reach it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_total_attempts: Option<u32>,
     /// Whether a new binding starts with Auto-fix on; default `true`, so a
     /// pull/merge request the agent creates is watched without the user
     /// asking. Set it to `false` to bind without watching.
@@ -4364,6 +4322,13 @@ impl VcsAutofixConfig {
     #[must_use]
     pub fn max_attempts(&self) -> u32 {
         self.max_attempts.unwrap_or(3).max(1)
+    }
+
+    /// Wake-ups per request across all its commits and kinds since Auto-fix
+    /// was last turned on: default 10, at least 1.
+    #[must_use]
+    pub fn max_total_attempts(&self) -> u32 {
+        self.max_total_attempts.unwrap_or(10).max(1)
     }
 
     /// Whether new bindings start with Auto-fix on.

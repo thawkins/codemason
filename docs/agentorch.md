@@ -262,8 +262,6 @@ Hashes the assistant parts (`FxHasher`) and only writes when the hash changes
 - Final save (moving the message into the closure, PERF-020) — `processor.rs:1682`
 - Publish `MessageEnd` (`FinishReason::Stop`) — `processor.rs:1716`
 - Fire `OnSessionEnd` hook — `processor.rs:1721`
-- The extracted helper `finalize_assistant_message` does the same in
-  `loop_steps.rs:1381`.
 
 ---
 
@@ -471,7 +469,7 @@ them with `codeindex_search` or `grep -n`.
 | ------- | ------------- |
 | Loop entry point | `SessionProcessor::process_message` (`session/processor.rs`) |
 | Tool dispatch | `dispatch_tool_with_permissions` (`session/processor.rs`) |
-| Finalize | `finalize_assistant_message` (`session/loop_steps.rs`) |
+| Finalize | `SessionProcessor::finish_turn` (`session/processor.rs`) |
 | prepare_client | `prepare_client` (`session/loop_steps.rs`) |
 | build_turn_system_prompt | `build_turn_system_prompt` (`session/loop_steps.rs`) |
 | build_turn_chat_messages | `build_turn_chat_messages` (`session/loop_steps.rs`) |

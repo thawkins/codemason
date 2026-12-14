@@ -960,274 +960,138 @@ impl App {
     /// subcommand-less trigger yields an empty list so the caller falls back to
     /// the command-name completions.
     pub fn get_command_suggestions(&self, trigger: &str) -> Vec<String> {
-        match trigger {
+        let subs: &[&str] = match trigger {
             "team" | "teams" => {
                 // Suggest team-related subcommands
-                vec![
-                    "status".to_string(),
-                    "show".to_string(),
-                    "create".to_string(),
-                    "close".to_string(),
-                    "delete".to_string(),
-                    "blueprint".to_string(),
-                    "message".to_string(),
-                    "tasks".to_string(),
-                    "clear".to_string(),
-                    "cleanup".to_string(),
-                    "forcecleanup".to_string(),
-                    "approve".to_string(),
-                    "reject".to_string(),
-                    "focus".to_string(),
-                    "test".to_string(),
-                    "help".to_string(),
+                &[
+                    "status",
+                    "show",
+                    "create",
+                    "close",
+                    "delete",
+                    "blueprint",
+                    "message",
+                    "tasks",
+                    "clear",
+                    "cleanup",
+                    "forcecleanup",
+                    "approve",
+                    "reject",
+                    "focus",
+                    "test",
+                    "help",
                 ]
             }
             "memory" => {
                 // Mirrors the subcommands the `/memory` arm actually handles.
-                vec!["show".to_string(), "clear".to_string(), "help".to_string()]
+                &["show", "clear", "help"]
             }
             "db" => {
                 // Mirrors the subcommands the `/db` arm actually handles.
-                vec!["prune".to_string(), "help".to_string()]
+                &["prune", "help"]
             }
             "compact" => {
                 // Mirrors the subcommands the `/compact` arm actually handles.
-                vec!["prune".to_string(), "help".to_string()]
+                &["prune", "help"]
             }
-            "stats" => vec!["help".to_string()],
+            "stats" => &["help"],
             "agent" | "agents" => {
                 // Suggest agent-related subcommands
-                vec!["list".to_string(), "switch".to_string(), "help".to_string()]
+                &["list", "switch", "help"]
             }
-            "thinking" => {
-                vec![
-                    "auto".to_string(),
-                    "off".to_string(),
-                    "low".to_string(),
-                    "medium".to_string(),
-                    "high".to_string(),
-                ]
-            }
-            "codeindex" => {
-                vec![
-                    "on".to_string(),
-                    "off".to_string(),
-                    "sync".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "gcf" => {
-                vec![
-                    "on".to_string(),
-                    "off".to_string(),
-                    "show".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "verbosity" => vec!["low".to_string(), "medium".to_string(), "high".to_string()],
-            "thinking-display" => vec![
-                "show".to_string(),
-                "hide".to_string(),
-                "collapse".to_string(),
-            ],
-            "theme" => vec![
-                "default".to_string(),
-                "high-contrast".to_string(),
-                "help".to_string(),
-            ],
-            "yolo" => {
-                vec![
-                    "on".to_string(),
-                    "off".to_string(),
-                    "status".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "i18n" => {
-                vec![
-                    "on".to_string(),
-                    "off".to_string(),
-                    "status".to_string(),
-                    "list".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "security" | "security-analyzer" => {
-                vec![
-                    "on".to_string(),
-                    "off".to_string(),
-                    "status".to_string(),
-                    "revert".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "skill" => vec!["list".to_string(), "help".to_string()],
-            "backend" => vec![
-                "show".to_string(),
-                "local".to_string(),
-                "docker".to_string(),
-                "podman".to_string(),
-                "remote".to_string(),
-                "help".to_string(),
-            ],
-            "automation" => vec![
-                "list".to_string(),
-                "runs".to_string(),
-                "run".to_string(),
-                "help".to_string(),
-            ],
+            "thinking" => &["auto", "off", "low", "medium", "high"],
+            "codeindex" => &["on", "off", "sync", "help"],
+            "gcf" => &["on", "off", "show", "help"],
+            "verbosity" => &["low", "medium", "high"],
+            "thinking-display" => &["show", "hide", "collapse"],
+            "theme" => &["default", "high-contrast", "help"],
+            "yolo" => &["on", "off", "status", "help"],
+            "i18n" => &["on", "off", "status", "list", "help"],
+            "security" | "security-analyzer" => &["on", "off", "status", "revert", "help"],
+            "skill" => &["list", "help"],
+            "backend" => &["show", "local", "docker", "podman", "remote", "help"],
+            "automation" => &["list", "runs", "run", "help"],
             // FR-033: the one `/tools` table `commands_info` publishes, the
             // parameter hint and the handler all read. A hand-written copy here
             // omitted `show` and drifted from what the handler accepts.
-            "tools" => codemason_agent::tool::command_catalog::TOOLS_SUBS
-                .iter()
-                .map(|sub| (*sub).to_string())
-                .collect(),
-            "mouse" => {
-                vec!["on".to_string(), "off".to_string(), "help".to_string()]
-            }
-            "websearch" => {
-                vec![
-                    "show".to_string(),
-                    "test".to_string(),
-                    "search".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "loop" => vec!["help".to_string(), "--help".to_string(), "-h".to_string()],
-            "toolchain" => vec!["list".to_string(), "help".to_string()],
-            "prompt" => vec![
-                "help".to_string(),
-                "primary".to_string(),
-                "subagent".to_string(),
-                "list".to_string(),
+            "tools" => codemason_agent::tool::command_catalog::TOOLS_SUBS,
+            "mouse" => &["on", "off", "help"],
+            "websearch" => &["show", "test", "search", "help"],
+            "loop" => &["help", "--help", "-h"],
+            "toolchain" => &["list", "help"],
+            "prompt" => &["help", "primary", "subagent", "list"],
+            "status" => &["clear"],
+            "osinfo" => &["show", "--no-probe", "help"],
+            "queue" => &["list", "clear", "next", "help"],
+            "help" => &["team", "memory", "agent", "ui", "accessibility"],
+            "spec" => &[
+                "help",
+                "create",
+                "govcreate",
+                "list",
+                "search",
+                "validate",
+                "status",
+                "task",
             ],
-            "status" => {
-                vec!["clear".to_string()]
-            }
-            "osinfo" => vec![
-                "show".to_string(),
-                "--no-probe".to_string(),
-                "help".to_string(),
-            ],
-            "queue" => {
-                vec![
-                    "list".to_string(),
-                    "clear".to_string(),
-                    "next".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "help" => {
-                vec![
-                    "team".to_string(),
-                    "memory".to_string(),
-                    "agent".to_string(),
-                    "ui".to_string(),
-                    "accessibility".to_string(),
-                ]
-            }
-            "spec" => {
-                vec![
-                    "help".to_string(),
-                    "create".to_string(),
-                    "govcreate".to_string(),
-                    "list".to_string(),
-                    "search".to_string(),
-                    "validate".to_string(),
-                    "status".to_string(),
-                    "task".to_string(),
-                ]
-            }
-            "blueprints" => {
-                vec!["help".to_string(), "list".to_string()]
-            }
+            "blueprints" => &["help", "list"],
             // `/reverse` no longer exists as a top-level command (it moved
             // under `/spec reverse`), so it must not surface in autocomplete.
-            "new" => {
-                vec![
-                    "help".to_string(),
-                    "--language".to_string(),
-                    "--type".to_string(),
-                    "--stack".to_string(),
-                    "--github".to_string(),
-                    "--gitlab".to_string(),
-                ]
-            }
-            "router" => {
-                vec![
-                    "help".to_string(),
-                    "on".to_string(),
-                    "off".to_string(),
-                    "status".to_string(),
-                    "tiers".to_string(),
-                    "weights".to_string(),
-                    "boundaries".to_string(),
-                    "test".to_string(),
-                    "reload".to_string(),
-                ]
-            }
-            "config" => {
-                vec![
-                    "show".to_string(),
-                    "save".to_string(),
-                    "list".to_string(),
-                    "help".to_string(),
-                ]
-            }
-            "triggers" => {
-                vec![
-                    "list".to_string(),
-                    "enable".to_string(),
-                    "disable".to_string(),
-                    "remove".to_string(),
-                    "status".to_string(),
-                    "help".to_string(),
-                ]
-            }
+            "new" => &[
+                "help",
+                "--language",
+                "--type",
+                "--stack",
+                "--github",
+                "--gitlab",
+            ],
+            "router" => &[
+                "help",
+                "on",
+                "off",
+                "status",
+                "tiers",
+                "weights",
+                "boundaries",
+                "test",
+                "reload",
+            ],
+            "config" => &["show", "save", "list", "help"],
+            "triggers" => &["list", "enable", "disable", "remove", "status", "help"],
             // One table, shared with the parser's tests (R-46).
-            "research" => codemason_research::cli::VERBS
-                .iter()
-                .chain(codemason_research::cli::COMPLETION_FLAGS)
-                .map(|token| (*token).to_string())
-                .collect(),
-            "init" => {
-                vec!["config".to_string(), "help".to_string()]
+            "research" => {
+                return codemason_research::cli::VERBS
+                    .iter()
+                    .chain(codemason_research::cli::COMPLETION_FLAGS)
+                    .map(|token| (*token).to_string())
+                    .collect();
             }
+            "init" => &["config", "help"],
             // `/plugins` subcommands + the flags the six subcommands accept
             // (FR-006, FR-014).
-            "plugins" => vec![
-                "list".to_string(),
-                "add".to_string(),
-                "remove".to_string(),
-                "enable".to_string(),
-                "disable".to_string(),
-                "test".to_string(),
-                "stores".to_string(),
-                "marketplace".to_string(),
-                "help".to_string(),
-                "--verbose".to_string(),
-                "--force".to_string(),
+            "plugins" => &[
+                "list",
+                "add",
+                "remove",
+                "enable",
+                "disable",
+                "test",
+                "stores",
+                "marketplace",
+                "help",
+                "--verbose",
+                "--force",
             ],
             // `/connectors` subcommands + the flags the family accepts, seeded
             // from the shared token list so the menu cannot drift from the usage
             // block (spec `connectors` FR-004, FR-006, FR-041, FR-017).
-            "connectors" => codemason_connectors::autocomplete_tokens(),
-            "alog" => {
-                vec![
-                    "help".to_string(),
-                    "--help".to_string(),
-                    "on".to_string(),
-                    "off".to_string(),
-                    "config".to_string(),
-                    "list".to_string(),
-                    "status".to_string(),
-                    "delete".to_string(),
-                    "export".to_string(),
-                ]
-            }
-            _ => Vec::new(),
-        }
+            "connectors" => return codemason_connectors::autocomplete_tokens(),
+            "alog" => &[
+                "help", "--help", "on", "off", "config", "list", "status", "delete", "export",
+            ],
+            _ => &[],
+        };
+        subs.iter().map(|sub| (*sub).to_string()).collect()
     }
 
     /// Complete the input with the highlighted slash-menu command: the input
@@ -2042,8 +1906,7 @@ impl App {
     /// `config`, `list`, `status`) only call read-only `ActivityLog` methods
     /// (`journal_mode`, `list_runs`, `count`, `run_status`, `read_run`).
     /// None of them invoke `append`, `append_new`, `record_*`, `expire_run`,
-    /// `archive_run`, `try_delete_event`, `try_update_event`,
-    /// `branch_from_checkpoint`, or `resume_run`.  The only non-`SELECT`
+    /// `archive_run`, `try_delete_event`, or `try_update_event`.  The only non-`SELECT`
     /// SQL executed is the idempotent schema setup inside `ActivityLog::open`
     /// (`CREATE TABLE IF NOT EXISTS`, `PRAGMA journal_mode=WAL`), which does
     /// not insert, update, delete, or archive any activity events.

@@ -1,16 +1,13 @@
-//! Benchmarks for the activity log append latency (NFR-001) and projection
-//! replay speed (NFR-002).
+//! Benchmarks for the activity log append latency (NFR-001) and run read
+//! speed.
 //!
 //! NFR-001: "The event log append path shall have a p99 latency below 10 ms
 //! for a single event on local storage."
-//!
-//! NFR-002: "The system shall support rebuilding a projection for a run of
-//! 100,000 events in under 5 seconds on commodity hardware."
 
 #![allow(missing_docs)]
 
 use codemason_storage::activity_log::ActivityLog;
-use codemason_types::activity::{EventKind, Projection};
+use codemason_types::activity::EventKind;
 use codemason_types::id::RunId;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 
@@ -39,39 +36,8 @@ fn bench_append_latency(c: &mut Criterion) {
     });
 }
 
-/// Benchmarks the projection replay speed for runs of varying size (NFR-002).
-///
-/// The setup appends `size` events once; the measured closure reads the full
-/// run and replays it into a [`Projection`]. The 100,000-event case targets
-/// the NFR-002 budget of under 5 seconds.
-fn bench_replay_speed(c: &mut Criterion) {
-    let mut group = c.benchmark_group("replay_projection");
-    for &size in &[1_000, 10_000, 100_000] {
-        let log = ActivityLog::open_in_memory().expect("open");
-        let run = RunId::from("run-replay");
-        for i in 0..size {
-            log.append_new(
-                &run,
-                EventKind::ModelMessage {
-                    role: if i % 2 == 0 { "user" } else { "assistant" }.into(),
-                    content: format!("msg-{i}"),
-                    message_id: None,
-                },
-            )
-            .expect("append");
-        }
-        group.bench_with_input(BenchmarkId::from_parameter(size), &size, |b, _| {
-            b.iter(|| {
-                let events = log.read_run(&run).expect("read");
-                Projection::replay(&events)
-            });
-        });
-    }
-    group.finish();
-}
-
-/// Benchmarks the read_run (SELECT) portion of replay in isolation, to
-/// distinguish DB read time from replay/projection time.
+/// Benchmarks reading a whole run (`read_run`, one SELECT) for runs of varying
+/// size.
 fn bench_read_run(c: &mut Criterion) {
     let mut group = c.benchmark_group("read_run");
     for &size in &[1_000, 10_000, 100_000] {
@@ -96,10 +62,5 @@ fn bench_read_run(c: &mut Criterion) {
 }
 
 // activity-log registration.
-criterion_group!(
-    benches,
-    bench_append_latency,
-    bench_replay_speed,
-    bench_read_run
-);
+criterion_group!(benches, bench_append_latency, bench_read_run);
 criterion_main!(benches);

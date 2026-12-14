@@ -685,6 +685,9 @@ pub struct RunEngineConfig {
     /// `--mode` research execution strategy (FR-001, FR-009 of
     /// specs/opendeepresearch). Defaults to [`ResearchMode::Tiered`].
     pub mode: ResearchMode,
+    /// `--chapter-count` (FR-013): how many chapters the dissertation tier's
+    /// `chapter_partition` step splits the topic into. Other tiers ignore it.
+    pub chapter_count: usize,
     /// `research.supervisor.max_concurrent_research_units` - maximum parallel
     /// researcher agents in supervisor/competitive modes (FR-012).
     pub max_concurrent_research_units: usize,
@@ -841,6 +844,7 @@ impl Default for RunEngineConfig {
         Self {
             tier: Tier::Full,
             mode: ResearchMode::Tiered,
+            chapter_count: crate::chapter::DEFAULT_CHAPTER_COUNT,
             max_concurrent_research_units: crate::supervisor::DEFAULT_MAX_CONCURRENT_RESEARCH_UNITS,
         }
     }
@@ -2369,6 +2373,10 @@ struct RunState {
     /// starts and shared by every later one; `None` until then, or when the
     /// deadline is disabled.
     web_deadline: Option<Instant>,
+    /// The run's one `--max-search-calls` pool, created by the first web
+    /// pass that asks for it and shared by every later one; `None` until
+    /// then, or when no limit is set.
+    search_budget: Option<Arc<crate::search_budget::SearchBudget>>,
 }
 
 impl RunState {
@@ -2387,6 +2395,28 @@ impl RunState {
             self.web_deadline = web_phase_deadline(config);
         }
         self.web_deadline
+    }
+
+    /// The run's `--max-search-calls` pool: created by the first call and
+    /// returned unchanged by every later one, so each web pass of the run
+    /// (the main gather, the chapter pass, gap-fill) draws from one count.
+    ///
+    /// # Arguments
+    /// * `config` - supplies `web.max_search_calls`.
+    ///
+    /// # Returns
+    /// The shared budget, or `None` when no limit is set.
+    fn search_budget(
+        &mut self,
+        config: &SessionConfig,
+    ) -> Option<Arc<crate::search_budget::SearchBudget>> {
+        if self.search_budget.is_none() {
+            self.search_budget = config
+                .web
+                .max_search_calls
+                .map(|limit| Arc::new(crate::search_budget::SearchBudget::new(Some(limit))));
+        }
+        self.search_budget.clone()
     }
 }
 
@@ -2808,6 +2838,7 @@ impl ResearchSession {
             pdf_count: 0,
             youtube_count: 0,
             web_deadline: None,
+            search_budget: None,
         }
     }
 
@@ -2933,7 +2964,7 @@ impl ResearchSession {
         // For supervisor/competitive modes, create a mode-aware router so the
         // run manifest records the graph steps instead of the tiered pipeline.
         // The router is passed into  and driven there.
-        let mut router = TierRouter::new_with_mode(
+        let router = TierRouter::new_with_mode(
             &run_tag,
             name_str,
             &state.topic,
@@ -2941,11 +2972,6 @@ impl ResearchSession {
             config.engine.mode,
         );
         let router_observer = TierRouterToSessionObserver::new(observer.clone());
-        // A step runs only when it is the next pending one, so an unimplemented
-        // step must be skipped before the steps after it are reached. Skipping
-        // `chapter_partition` (the dissertation tier's first step) at the end
-        // of the analysis left every dissertation step pending.
-        Self::skip_stub_steps(config, &mut router, &router_observer);
         (router, router_observer)
     }
 
@@ -3092,14 +3118,29 @@ impl ResearchSession {
         let allow_pdf_web_sources = config.allow_pdf_web_sources();
         let gather_start = Instant::now();
 
+        // Dissertation runs partition the topic into chapters first (FR-013);
+        // the chapter queries are searched once the main gather is done.
+        let chapter_plan = router.run_step_if(RunStep::ChapterPartition, router_observer, || {
+            crate::chapter::partition_topic(&state.topic, config.engine.chapter_count)
+        });
+
         // Decompose is the first step for every tier except dissertation.
         router.run_step_if(RunStep::Decompose, router_observer, || {});
 
         // One deadline for the run's whole web phase, starting now.
         let web_deadline = state.web_deadline(config);
+        // One `--max-search-calls` pool for every web pass of the run, so
+        // the chapter pass and gap-fill draw from what the main pass left.
+        let search_budget = state.search_budget(config);
         if use_iterative && engine_cfg.max_iterations > 1 {
-            self.gather_iterative(config, observer, state, web_deadline)
-                .await;
+            self.gather_iterative(
+                config,
+                observer,
+                state,
+                web_deadline,
+                search_budget.as_ref(),
+            )
+            .await;
         } else {
             // -- Overlapped gather step (Milestone D-001) -----------------
             //
@@ -3115,6 +3156,18 @@ impl ResearchSession {
                 observer,
                 state,
                 web_deadline,
+                search_budget.as_ref(),
+            )
+            .await;
+        }
+        if let Some(plan) = chapter_plan {
+            self.gather_chapter_queries(
+                config,
+                observer,
+                state,
+                &plan,
+                web_deadline,
+                search_budget.as_ref(),
             )
             .await;
         }
@@ -3148,18 +3201,26 @@ impl ResearchSession {
     /// * `observer` - receives the web phase and any `WebSearchFailed` event.
     /// * `state` - iterative sources, queries and exclusions are added here.
     /// * `web_deadline` - the run's web deadline, shared by every iteration.
+    /// * `search_budget` - the run's `--max-search-calls` pool.
     async fn gather_iterative(
         &self,
         config: &SessionConfig,
         observer: &Arc<dyn SessionObserver>,
         state: &mut RunState,
         web_deadline: Option<Instant>,
+        search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
     ) {
         observer.on_event(SessionEvent::Phase {
             phase: SessionPhase::Web,
         });
         match self
-            .run_iterative_pass(&state.topic, config, observer.clone(), web_deadline)
+            .run_iterative_pass(
+                &state.topic,
+                config,
+                observer.clone(),
+                web_deadline,
+                search_budget,
+            )
             .instrument(tracing::info_span!("research_phase", phase = "web"))
             .await
         {
@@ -3193,6 +3254,7 @@ impl ResearchSession {
     /// * `observer` - receives the local/spec capture events.
     /// * `state` - web and local sources, queries and counters are added here.
     /// * `web_deadline` - the run's web deadline.
+    /// * `search_budget` - the run's `--max-search-calls` pool.
     async fn gather_overlapped(
         &self,
         project_root: &Path,
@@ -3201,6 +3263,7 @@ impl ResearchSession {
         observer: &Arc<dyn SessionObserver>,
         state: &mut RunState,
         web_deadline: Option<Instant>,
+        search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
     ) {
         let (web_r, local_r) = self
             .overlapped_gather(
@@ -3211,6 +3274,7 @@ impl ResearchSession {
                 observer,
                 web_deadline,
                 state.approved_queries.as_deref(),
+                search_budget,
             )
             .await;
         if let Ok(result) = web_r {
@@ -3251,6 +3315,77 @@ impl ResearchSession {
             state.sources.extend(local_sources);
         } else if let Err(e) = local_r {
             tracing::warn!(error = %e, "research: local phase failed; continuing");
+        }
+    }
+
+    /// Search each dissertation chapter's queries after the main gather, so
+    /// every chapter has evidence of its own rather than whatever the
+    /// whole-topic decomposition happened to cover (FR-013).
+    ///
+    /// The queries are searched as they are (no decomposer call), inside the
+    /// run's one web deadline. Pages the main pass already captured are not
+    /// added twice, and at most the run's web budget of new pages is kept.
+    ///
+    /// # Arguments
+    /// * `config` - supplies the web budget and per-run web settings.
+    /// * `observer` - receives the pass's gather events.
+    /// * `state` - new sources and the chapter queries are appended here.
+    /// * `plan` - the chapter plan the `chapter_partition` step produced.
+    /// * `web_deadline` - the run's web-phase deadline.
+    /// * `search_budget` - the run's `--max-search-calls` pool, shared with
+    ///   the main gather pass.
+    async fn gather_chapter_queries(
+        &self,
+        config: &SessionConfig,
+        observer: &Arc<dyn SessionObserver>,
+        state: &mut RunState,
+        plan: &crate::chapter::ChapterPlan,
+        web_deadline: Option<Instant>,
+        search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
+    ) {
+        tracing::info!(chapters = ?plan.titles(), "research: dissertation chapter plan");
+        let queries: Vec<String> = plan
+            .queries_by_chapter()
+            .into_iter()
+            .flatten()
+            .filter(|q| !state.web_queries.contains(q))
+            .collect();
+        let Some(web) = &self.web else { return };
+        if queries.is_empty() {
+            return;
+        }
+        let budget = config.effective_web_budget();
+        let forwarder = GatherEventForwarder {
+            observer: observer.clone(),
+            opens_web_phase: false,
+        };
+        let mut web = gap_fill_gatherer(
+            apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
+            &queries,
+        )
+        // Fetch no more pages than the pass may keep: uncapped, the gatherer
+        // fetches every candidate and spends the shared web deadline on
+        // pages `new_gap_sources` then drops. The cap is per query (the fetch
+        // budget is cap x queries), so split `budget` across the queries.
+        .with_volume_cap(Some(budget.div_ceil(queries.len()).max(1)))
+        .with_phase_deadline(web_deadline);
+        if let Some(budget) = search_budget {
+            web = web.with_search_budget(budget.clone());
+        }
+        match web
+            .gather_with_observer(&queries.join(" | "), budget, Some(&forwarder))
+            .await
+        {
+            Ok(result) => {
+                state.excluded_count += result.excluded_count;
+                // The queries as searched: `--age` appends `after:` to each.
+                state.web_queries.extend(result.queries);
+                let found = Self::new_gap_sources(&state.sources, result.sources, budget);
+                state.sources.extend(found);
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "research: chapter query pass failed; continuing");
+            }
         }
     }
 
@@ -3527,11 +3662,17 @@ impl ResearchSession {
                     // Gap-fill is part of the run's web phase: it shares the
                     // run's one web deadline, so a run whose web time is
                     // spent searches and fetches nothing more here.
-                    let web = gap_fill_gatherer(
+                    let mut web = gap_fill_gatherer(
                         apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
                         &gap_queries,
                     )
+                    // As for the chapter pass: fetch no more pages than
+                    // gap-fill may keep, split across its queries.
+                    .with_volume_cap(Some(budget.div_ceil(gap_queries.len()).max(1)))
                     .with_phase_deadline(state.web_deadline(config));
+                    if let Some(search_budget) = state.search_budget(config) {
+                        web = web.with_search_budget(search_budget);
+                    }
                     match web
                         .gather_with_observer(&combined_query, budget, Some(&forwarder))
                         .await
@@ -3543,6 +3684,7 @@ impl ResearchSession {
                             // fetches by its volume cap, not by `budget`, and
                             // the synthesis cap has already been applied.
                             // Appending keeps earlier source indices valid.
+                            state.excluded_count += result.excluded_count;
                             let before = state.sources.len();
                             state.sources.extend(Self::new_gap_sources(
                                 &state.sources,
@@ -3625,39 +3767,6 @@ impl ResearchSession {
                 draft
             })
             .unwrap_or_else(crate::digest::TripleDraft::empty)
-    }
-
-    /// Mark the pending not-yet-implemented steps skipped.
-    ///
-    /// # Arguments
-    /// * `config` - the tier decides the skip detail text.
-    /// * `router` / `router_observer` - the tier router and its event bridge.
-    fn skip_stub_steps(
-        config: &SessionConfig,
-        router: &mut TierRouter,
-        router_observer: &TierRouterToSessionObserver,
-    ) {
-        // Mark remaining full-only steps skipped for `light`; for `full` they
-        // are also skipped-stubs until later tasks implement them. This
-        // satisfies FR-008 and FR-005's step-list contract.
-        let remaining_stub_steps: Vec<RunStep> = router
-            .manifest()
-            .steps
-            .iter()
-            .filter(|s| {
-                s.status == crate::run_manifest::StepStatus::Pending
-                    && s.step == RunStep::ChapterPartition
-            })
-            .map(|s| s.step)
-            .collect();
-        for step in remaining_stub_steps {
-            let detail = if config.engine.tier == Tier::Light {
-                Some("not required for light tier".to_string())
-            } else {
-                Some("step not yet implemented; skipped".to_string())
-            };
-            router.skip_step(step, detail, router_observer);
-        }
     }
 
     /// Run the synthesize step: cap the sources, synthesize with the
@@ -4747,6 +4856,7 @@ impl ResearchSession {
         observer: &Arc<dyn SessionObserver>,
         web_deadline: Option<Instant>,
         approved_queries: Option<&[String]>,
+        search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
     ) -> (
         std::result::Result<crate::web_gatherer::GatherResult, crate::web_gatherer::WebGatherError>,
         std::result::Result<Vec<Source>, crate::local_gatherer::LocalGatherError>,
@@ -4813,10 +4923,8 @@ impl ResearchSession {
                 }
                 // Run-scoped search budget (`--max-search-calls`): bounds
                 // the paid search calls issued by the main gather pass.
-                if let Some(limit) = config.web.max_search_calls {
-                    web = web.with_search_budget(Arc::new(
-                        crate::search_budget::SearchBudget::new(Some(limit)),
-                    ));
+                if let Some(budget) = search_budget {
+                    web = web.with_search_budget(budget.clone());
                 }
                 // Run-scoped per-provider search-request counter so the main
                 // gather pass contributes to the end-of-run provider totals.
@@ -4902,6 +5010,7 @@ impl ResearchSession {
         config: &SessionConfig,
         observer: Arc<dyn SessionObserver>,
         web_deadline: Option<Instant>,
+        search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
     ) -> Result<(Vec<Source>, Vec<String>, u32, usize)> {
         let planner = self.planner_or_default();
         let critic = self.critic_or_default();
@@ -4909,10 +5018,8 @@ impl ResearchSession {
         // iteration draws from the same per-run pool.
         let engine_web = self.web.clone().map(|w| {
             let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
-            let w = match config.web.max_search_calls {
-                Some(limit) => w.with_search_budget(Arc::new(
-                    crate::search_budget::SearchBudget::new(Some(limit)),
-                )),
+            let w = match search_budget {
+                Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,
             };
             // Run-scoped per-provider search-request counter so iterative

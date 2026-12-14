@@ -8,6 +8,7 @@
 //! **Default base URL:** `https://router.huggingface.co`
 //! **Auth:** `Authorization: Bearer <HF_TOKEN>`
 
+use super::streaming_caps;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -146,106 +147,51 @@ thread_local! {
 #[must_use]
 pub fn huggingface_default_models() -> Vec<ModelInfo> {
     vec![
-        ModelInfo {
-            id: "meta-llama/Llama-3.1-8B-Instruct".to_string(),
-            provider_id: "huggingface".to_string(),
-            name: "Llama 3.1 8B".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: Vec::new(),
-            },
-            context_window: 128_000,
-            max_output: Some(4_096),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "meta-llama/Llama-3.1-70B-Instruct".to_string(),
-            provider_id: "huggingface".to_string(),
-            name: "Llama 3.1 70B".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: Vec::new(),
-            },
-            context_window: 128_000,
-            max_output: Some(4_096),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "Qwen/Qwen2.5-Coder-32B-Instruct".to_string(),
-            provider_id: "huggingface".to_string(),
-            name: "Qwen 2.5 Coder 32B".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: Vec::new(),
-            },
-            context_window: 32_000,
-            max_output: Some(4_096),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "Qwen/Qwen2.5-72B-Instruct".to_string(),
-            provider_id: "huggingface".to_string(),
-            name: "Qwen 2.5 72B".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: false,
-                streaming: true,
-                vision: false,
-                tool_use: true,
-                thinking_levels: Vec::new(),
-            },
-            context_window: 128_000,
-            max_output: Some(4_096),
-            request_multiplier: None,
-            thinking_config: None,
-        },
-        ModelInfo {
-            id: "deepseek-ai/DeepSeek-R1".to_string(),
-            provider_id: "huggingface".to_string(),
-            name: "DeepSeek R1".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                reasoning: true,
-                streaming: true,
-                vision: false,
-                tool_use: false,
-                thinking_levels: Vec::new(),
-            },
-            context_window: 128_000,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-        },
+        ModelInfo::catalog(
+            "huggingface",
+            "meta-llama/Llama-3.1-8B-Instruct",
+            "Llama 3.1 8B",
+            (0.0, 0.0),
+            128_000,
+            Some(4_096),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            "huggingface",
+            "meta-llama/Llama-3.1-70B-Instruct",
+            "Llama 3.1 70B",
+            (0.0, 0.0),
+            128_000,
+            Some(4_096),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            "huggingface",
+            "Qwen/Qwen2.5-Coder-32B-Instruct",
+            "Qwen 2.5 Coder 32B",
+            (0.0, 0.0),
+            32_000,
+            Some(4_096),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            "huggingface",
+            "Qwen/Qwen2.5-72B-Instruct",
+            "Qwen 2.5 72B",
+            (0.0, 0.0),
+            128_000,
+            Some(4_096),
+            streaming_caps(false, false, true, Vec::new()),
+        ),
+        ModelInfo::catalog(
+            "huggingface",
+            "deepseek-ai/DeepSeek-R1",
+            "DeepSeek R1",
+            (0.0, 0.0),
+            128_000,
+            Some(8_192),
+            streaming_caps(true, false, false, Vec::new()),
+        ),
     ]
 }
 

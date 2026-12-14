@@ -22,7 +22,7 @@
 //!
 //! Dependencies: `egui`, and this crate's palette, fonts and metrics.
 
-use egui::{Color32, CornerRadius, Response, Role, Sense, Stroke, Vec2, WidgetInfo};
+use egui::{Color32, Response, Role, Sense, Stroke, Vec2, WidgetInfo};
 
 use super::{elided_galley, label_font};
 use crate::metrics::{space, text_size};
@@ -258,53 +258,6 @@ fn draw_node(painter: &egui::Painter, palette: &Palette, state: StepState, centr
             painter.circle_filled(centre, radius, colour);
         }
     }
-}
-
-/// Paint the rail's nodes into `rect` without adding a widget, for a caller
-/// that lays its own row out and whose accessible name already says where the
-/// run is.
-///
-/// Nodes are spread evenly across `rect` and no labels are drawn, so a caller
-/// using this draws its own.
-///
-/// # Arguments
-///
-/// * `ui` - the ui to paint in.
-/// * `palette` - the colours.
-/// * `states` - the steps' states, left to right.
-/// * `rect` - the band the rail occupies; its height is the node diameter.
-pub fn paint_stepper(ui: &egui::Ui, palette: &Palette, states: &[StepState], rect: egui::Rect) {
-    if states.is_empty() || !ui.is_rect_visible(rect) {
-        return;
-    }
-    let painter = ui.painter_at(rect);
-    let column = rect.width() / states.len() as f32;
-    let centre_y = rect.center().y;
-    let mut previous: Option<f32> = None;
-    for (index, state) in states.iter().enumerate() {
-        let x = column.mul_add(index as f32 + 0.5, rect.left());
-        if let Some(from) = previous {
-            let colour = match state {
-                StepState::Done => palette.success,
-                _ => rgb(palette.m3.outline_variant),
-            };
-            painter.line_segment(
-                [egui::pos2(from, centre_y), egui::pos2(x, centre_y)],
-                Stroke::new(CONNECTOR, colour),
-            );
-            previous = Some(x);
-        } else {
-            previous = Some(x);
-        }
-        draw_node(&painter, palette, *state, egui::pos2(x, centre_y));
-    }
-}
-
-/// Corner radius of a node, for a caller that draws its own marker instead of
-/// a circle.
-#[must_use]
-pub fn node_radius() -> CornerRadius {
-    CornerRadius::same((NODE / 2.0) as u8)
 }
 
 /// The height of a rail: a node, the gap and one label line.

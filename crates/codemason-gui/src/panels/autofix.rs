@@ -31,8 +31,10 @@
 //!   title, where it is, and the rest of its facts on their own supporting
 //!   lines. A click on the card opens the request's page in the browser through
 //!   `App::open_url`, the same way the sessions sidebar's request list opens
-//!   one, and a right-click anywhere on the card opens its menu ([`REMOVE`]),
-//!   which stops Auto-fix watching the request behind a confirmation
+//!   one, and a right-click anywhere on the card opens its menu: [`OPEN_SESSION`]
+//!   focuses the request's session, [`RESUME`] (on a paused request; a
+//!   switched-off one has no card) turns Auto-fix back on (`App::resume_autofix`), and [`REMOVE`]
+//!   stops Auto-fix watching the request behind a confirmation
 //!   (`App::open_autofix_remove`);
 //! - under each card, the request's wake-ups ([`WAKEUPS_LABEL`]): one dense
 //!   row per wake-up saying how long ago it fired and why
@@ -48,9 +50,10 @@
 //!
 //! With nothing watched it says what will fill the panel ([`EMPTY_TEXT`],
 //! [`EMPTY_HINT`]) and offers the one action that gets a request there: a
-//! Material chip labelled [`EMPTY_ACTION`] that puts `/autofix on` in the
-//! prompt, as the Messages pane's starter actions do, leaving the sending to
-//! the reader.
+//! Material chip that puts [`EMPTY_ACTION`] (`/autofix bind`) in the prompt,
+//! or [`EMPTY_RESUME_ACTION`] (`/autofix on`) when the open session is already
+//! bound with Auto-fix off, as the Messages pane's starter actions do, leaving
+//! the sending to the reader.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
 
@@ -87,15 +90,19 @@ pub const AUTOFIX_LABEL: &str = "Auto-fix";
 pub const EMPTY_TEXT: &str = "No pull or merge request is watched";
 
 /// The line under [`EMPTY_TEXT`]: where a request comes from.
-pub const EMPTY_HINT: &str = "Open a PR/MR, then /autofix on in its session.";
+pub const EMPTY_HINT: &str = "Open a PR/MR, then bind it in its session to watch it.";
 
-/// The empty pane's one action: the command that starts Auto-fix for the open
-/// session's request, offered as a chip that puts it in the prompt.
+/// The empty pane's action when the open session has no bound request: the
+/// command that binds the session's PR/MR, which also turns Auto-fix on
+/// (`vcs.autofix.default_on`), offered as a chip that puts it in the prompt.
 ///
-/// It is the command [`EMPTY_HINT`] names, so the pane says one thing and
-/// offers the same thing rather than describing a path the reader must then
-/// retype.
-pub const EMPTY_ACTION: &str = "/autofix on";
+/// It used to be `/autofix on`, which refuses an unbound session - and an
+/// empty pane is, most of the time, exactly that session.
+pub const EMPTY_ACTION: &str = "/autofix bind";
+
+/// The empty pane's action when the open session is bound but Auto-fix is
+/// off, so the pane lists nothing: the command that turns it back on.
+pub const EMPTY_RESUME_ACTION: &str = "/autofix on";
 
 /// The button that polls the watched requests now, under the last-poll strip.
 pub const CHECK_NOW: &str = "Check now";
@@ -111,6 +118,14 @@ pub const CHECKING_NOW: &str = "Checking...";
 /// command can never drift apart; the dialog it opens
 /// (`App::open_autofix_remove`) says what stays behind.
 pub const REMOVE: &str = "Remove";
+
+/// The card menu's entry that focuses the request's session, where the fixing
+/// happens; the card's own click opens the request's page instead.
+pub const OPEN_SESSION: &str = "Open session";
+
+/// The card menu's entry on a paused request: turn Auto-fix
+/// back on, as `/autofix on` does in that session.
+pub const RESUME: &str = "Resume Auto-fix";
 
 /// The Auto-fix pane's dock tab title: the pane name and how many requests
 /// Auto-fix watches, e.g. `Auto-fix (2)`.
@@ -131,7 +146,10 @@ pub const REMOVE: &str = "Remove";
 /// The tab title.
 pub fn tab_title(app: &mut App) -> String {
     codemason_app_core::sessions_sidebar_state::refresh_if_dirty(app);
-    format!("{AUTOFIX_LABEL} ({})", app.sidebar.watched_requests.len())
+    // A paused request is still Auto-fix's, and it is the one that needs the
+    // user: leaving it out made a pane with only paused requests read `(0)`.
+    let count = app.sidebar.watched_requests.len() + app.sidebar.paused_requests.len();
+    format!("{AUTOFIX_LABEL} ({count})")
 }
 
 /// The colour of the Auto-fix state a row reports: the `primary` role while
@@ -675,6 +693,21 @@ struct RowOutcome {
     opened: bool,
     /// The card's menu chose *Remove*: the session whose request to unbind.
     remove: Option<String>,
+    /// The card's menu chose *Open session*: the session to focus.
+    open_session: Option<String>,
+    /// The card's menu chose *Resume Auto-fix*: the session to resume.
+    resume: Option<String>,
+}
+
+/// An entry of a card's menu, chosen this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CardChoice {
+    /// [`OPEN_SESSION`].
+    OpenSession,
+    /// [`RESUME`].
+    Resume,
+    /// [`REMOVE`].
+    Remove,
 }
 
 /// Draw one watched request as a Material card, returning what the frame must
@@ -868,39 +901,53 @@ fn card(
     }
     // The menu's contents are drawn only while it is open, so a closed menu
     // costs one hover-and-secondary-click check per card.
-    let remove = card_menu(ui, &response, rect, palette);
+    // A switched-off request has no card (`autofix_view` leaves it out), so
+    // paused is the only state a card can be resumed from.
+    let resumable = request.mode == AutofixMode::Paused;
+    let chosen = card_menu(ui, &response, rect, resumable, palette);
+    let session = |choice| (chosen == Some(choice)).then(|| request.session_id.clone());
     RowOutcome {
         opened: response.clicked(),
-        remove: remove.then(|| request.session_id.clone()),
+        remove: session(CardChoice::Remove),
+        open_session: session(CardChoice::OpenSession),
+        resume: session(CardChoice::Resume),
     }
 }
 
-/// The card's one-entry menu, opened the same way by the pointer and by the
+/// The card's menu ([`OPEN_SESSION`], [`RESUME`] on a paused request, [`REMOVE`]), opened the same way by the pointer and by the
 /// keyboard.
 ///
 /// A right-click opens it at the pointer. `Shift+F10` on the focused card opens
-/// it at the card and gives its item the focus, so the pane's only mutating
-/// action is reachable without a pointer: `Enter` chooses `Remove`, which asks
-/// before it acts, and `Esc` closes the menu. Both paths draw the same items, so
-/// they cannot drift apart.
+/// it at the card and gives its first item the focus, so every entry is
+/// reachable without a pointer: `Enter` chooses the focused one (`Remove` asks
+/// before it acts), and `Esc` closes the menu. Both paths draw the same items,
+/// so they cannot drift apart.
 ///
 /// # Arguments
 ///
 /// * `ui` - the ui the card was drawn in, for its input and its context.
 /// * `response` - the card's response, which is what the menu belongs to.
 /// * `rect` - the card's rectangle, the anchor a key-opened menu uses.
+/// * `resumable` - whether the request is paused, so [`RESUME`] is offered.
 /// * `palette` - the colours.
 ///
 /// # Returns
 ///
-/// `true` when the menu's item was chosen this frame.
-fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) -> bool {
+/// The entry chosen this frame, if any.
+fn card_menu(
+    ui: &egui::Ui,
+    response: &Response,
+    rect: Rect,
+    resumable: bool,
+    palette: &Palette,
+) -> Option<CardChoice> {
     let ctx = ui.ctx();
     // The keyboard path the session rows have (spec SESSIONMENU, SPEC.md 6.1c):
     // the menu that a right-click opens is the menu `Shift+F10` opens. The press
     // is read from the frame's events, so the modifier that opened the menu is
     // the one the event carries rather than the keyboard's current state.
     let held = response.id.with("autofix_menu_by_key");
+    let focus_pending = response.id.with("autofix_menu_focus_pending");
     let mut by_key = ctx.data(|d| d.get_temp::<bool>(held).unwrap_or(false));
     if response.has_focus()
         && ui.input(|i| {
@@ -918,6 +965,9 @@ fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) 
         })
     {
         by_key = true;
+        // The first item takes the focus once, when the menu opens; asking on
+        // every frame would pull it back from an item the arrow keys reached.
+        ctx.data_mut(|d| d.insert_temp(focus_pending, true));
     }
     // A click anywhere, and `Esc`, dismiss a menu the keyboard opened, as they
     // dismiss the session rows' menu. The popup closes by itself as well, but
@@ -955,19 +1005,34 @@ fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) 
         .open_memory(open)
         .frame(crate::material::menu::menu_frame(palette))
         .show(|ui| {
-            let item = menu_item(ui, palette, None, REMOVE, None);
-            // The menu the keyboard opened gives its one item the focus, so
-            // `Enter` presses it, and the pane records the item so that the same
-            // `Enter` presses this item rather than also sending the prompt's
-            // draft.
-            if by_key {
-                item.request_focus();
+            let mut entries = vec![(CardChoice::OpenSession, OPEN_SESSION)];
+            if resumable {
+                entries.push((CardChoice::Resume, RESUME));
             }
-            crate::panels::keyboard_owner::register(ui.ctx(), item.id);
-            item.clicked()
+            entries.push((CardChoice::Remove, REMOVE));
+            let mut chosen = None;
+            for (index, (choice, label)) in entries.into_iter().enumerate() {
+                let item = menu_item(ui, palette, None, label, None);
+                // The menu the keyboard opened gives its first item the focus,
+                // so `Enter` presses it. Every item is registered with the pane
+                // so that the same `Enter` presses the item rather than also
+                // sending the prompt's draft.
+                if index == 0
+                    && by_key
+                    && ui.ctx().data(|d| d.get_temp(focus_pending)) == Some(true)
+                {
+                    item.request_focus();
+                    ui.ctx().data_mut(|d| d.remove::<bool>(focus_pending));
+                }
+                crate::panels::keyboard_owner::register(ui.ctx(), item.id);
+                if item.clicked() {
+                    chosen = Some(choice);
+                }
+            }
+            chosen
         })
-        .is_some_and(|done| done.inner);
-    if chosen {
+        .and_then(|done| done.inner);
+    if chosen.is_some() {
         // The item is chosen: the menu has done its work, and the next frame
         // must not reopen it.
         ctx.data_mut(|d| d.remove::<bool>(held));
@@ -1156,8 +1221,9 @@ fn read_failure(ui: &mut egui::Ui, error: &str, palette: &Palette) {
 /// Draw the pane's empty state: what will fill it, and the one action that gets
 /// a request there.
 ///
-/// The action is a Material assist chip carrying [`EMPTY_ACTION`], the command
-/// [`EMPTY_HINT`] has just named. Pressing it puts that command in the prompt
+/// The action is a Material assist chip carrying [`EMPTY_ACTION`] (or
+/// [`EMPTY_RESUME_ACTION`] for a bound session), the step [`EMPTY_HINT`] has
+/// just named. Pressing it puts that command in the prompt
 /// and moves the focus there, as the Messages pane's starter actions do, so the
 /// reader sends it rather than retyping it. It does not run the command itself:
 /// `/autofix on` acts on the open session, which the pane may not be describing
@@ -1181,14 +1247,21 @@ fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         rgb(palette.m3.on_surface_variant),
     );
     ui.add_space(space::SM);
-    let action = chip::chip(ui, palette, ChipKind::Assist, None, EMPTY_ACTION);
+    // The sidebar's cached binding set answers without a database read in the
+    // frame: an unbound session needs a bind, a bound one only needs Auto-fix
+    // turned back on.
+    let command = match app.session.session_id.as_deref() {
+        Some(id) if app.sidebar.is_bound(id) => EMPTY_RESUME_ACTION,
+        _ => EMPTY_ACTION,
+    };
+    let action = chip::chip(ui, palette, ChipKind::Assist, None, command);
     crate::panels::keyboard_owner::register(ui.ctx(), action.id);
     if action.clicked() {
-        app.session.input = EMPTY_ACTION.to_string();
+        app.session.input = command.to_string();
         // The cursor goes to the end of what was put there, and the completion
         // menus are rebuilt, so a menu opened for the old draft cannot act on
         // the next `Enter`.
-        app.input_edited(EMPTY_ACTION.chars().count());
+        app.input_edited(command.chars().count());
         ui.ctx()
             .memory_mut(|memory| memory.request_focus(crate::panels::prompt::prompt_id()));
     }
@@ -1233,7 +1306,7 @@ fn wakeups(
             geometry.inset,
             Disclosure::None,
             None,
-            NO_WAKEUPS,
+            request.no_wakeups_text(),
             &[],
         );
         return;
@@ -1267,6 +1340,8 @@ fn wakeups(
 pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let mut to_open: Option<String> = None;
     let mut to_remove: Option<String> = None;
+    let mut to_focus: Option<String> = None;
+    let mut to_resume: Option<String> = None;
     let frame = egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
         .show(ui, |ui| {
@@ -1340,6 +1415,12 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             if let Some(session_id) = outcome.remove {
                                 to_remove = Some(session_id);
                             }
+                            if let Some(session_id) = outcome.open_session {
+                                to_focus = Some(session_id);
+                            }
+                            if let Some(session_id) = outcome.resume {
+                                to_resume = Some(session_id);
+                            }
                         }
                         Slot::Wakeups(request) => {
                             wakeups(ui, request, now, &geometry, palette);
@@ -1378,5 +1459,13 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     }
     if let Some(session_id) = to_remove {
         app.open_autofix_remove(&session_id);
+    }
+    if let Some(session_id) = to_focus
+        && let Err(e) = app.switch_to_session(&session_id)
+    {
+        app.status = e;
+    }
+    if let Some(session_id) = to_resume {
+        app.resume_autofix(&session_id);
     }
 }

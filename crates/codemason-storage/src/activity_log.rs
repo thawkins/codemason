@@ -22,10 +22,8 @@
 //! event log remains an independent source of truth (per the spec's
 //! separation of durable facts from derived state).
 //!
-//! Replay helpers ([`ActivityLog::read_run`],
-//! [`ActivityLog::read_run_upto`]) return events ordered by sequence number
-//! for use by the projection/replay engine (T-011) and the JSON Lines export
-//! (T-020).
+//! [`ActivityLog::read_run`] returns a run's events ordered by sequence number,
+//! for `/alog` and the JSON Lines export (T-020).
 //!
 //! # Error-style asymmetry with `Storage` (intentional, C-5)
 //!
@@ -45,10 +43,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use codemason_types::activity::{
-    ACTIVITY_EVENT_SCHEMA_VERSION, ActivityEvent, EventKind, Projection, ResumeResult,
-    RollbackResult, validate_event_log_consistency,
-};
+use codemason_types::activity::{ACTIVITY_EVENT_SCHEMA_VERSION, ActivityEvent, EventKind};
 use codemason_types::id::{EventId, RunId};
 
 /// Append-only, SQLite-backed event log for activity events.
@@ -72,10 +67,6 @@ const INSERT_EVENT_SQL: &str = "INSERT INTO activity_events \
 /// Select a single event by `(run_id, seq)`.
 const SQL_SELECT_RUN_SEQ: &str = "SELECT run_id, seq, id, schema_version, timestamp, kind \
      FROM activity_events WHERE run_id = ?1 AND seq = ?2";
-
-/// Select a single event by immutable event id.
-const SQL_SELECT_BY_ID: &str = "SELECT run_id, seq, id, schema_version, timestamp, kind \
-     FROM activity_events WHERE id = ?1";
 
 /// Select every event for a run up to (and including) a sequence.
 const SQL_SELECT_RUN_UPTO: &str = "SELECT run_id, seq, id, schema_version, timestamp, kind \
@@ -259,17 +250,6 @@ impl ActivityLog {
                 ON activity_events(id);",
         )?;
         Ok(())
-    }
-
-    /// Returns the next sequence number to assign for `run_id` (i.e. one more
-    /// than the highest committed sequence, or `0` for a new run).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable (FR-017).
-    pub fn next_seq(&self, run_id: &RunId) -> Result<u64> {
-        let conn = self.lock()?;
-        Self::next_seq_locked(&conn, run_id)
     }
 
     fn next_seq_locked(conn: &Connection, run_id: &RunId) -> Result<u64> {
@@ -732,52 +712,6 @@ impl ActivityLog {
         )
     }
 
-    /// Retrieves the linked `(tool-call, tool-result)` pair for the given
-    /// `tool_call_id` within `run_id` (FR-004).
-    ///
-    /// Returns `(Some(call), Some(result))` when both events exist, `(Some,
-    /// None)` when only the invocation has been recorded, and `(None, None)`
-    /// when no event with that `tool_call_id` exists in the run. Because
-    /// events are appended in order, the invocation's sequence number is
-    /// always less than the result's when both are present.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised (FR-017).
-    pub fn find_tool_call_pair(
-        &self,
-        run_id: &RunId,
-        tool_call_id: &str,
-    ) -> Result<(Option<ActivityEvent>, Option<ActivityEvent>)> {
-        // M-003: query the specific events directly instead of replaying the
-        // whole run log (which loaded + JSON-parsed every event just to find
-        // two rows). The `kind` column stores the serialised `EventKind` JSON
-        // as `{"kind":"tool_call",...}` / `{"kind":"tool_result",...}`; we
-        // match on the full discriminator to avoid cross-matching the two
-        // variants (both carry `tool_call_id`).
-        let conn = self.lock()?;
-        let call = find_event_locked(
-            &conn,
-            run_id,
-            &format!(
-                "\"kind\":\"{}\"",
-                codemason_types::activity::EventKind::tool_call_discriminator()
-            ),
-            tool_call_id,
-        )?;
-        let result = find_event_locked(
-            &conn,
-            run_id,
-            &format!(
-                "\"kind\":\"{}\"",
-                codemason_types::activity::EventKind::tool_result_discriminator()
-            ),
-            tool_call_id,
-        )?;
-        Ok((call, result))
-    }
-
     /// Records a permission-decision event (FR-005) - a grant or deny decision
     /// made for a tool that crosses a sandbox boundary - appending it to the
     /// run's event log before the tool is allowed (or refused) to proceed.
@@ -849,83 +783,6 @@ impl ActivityLog {
             run_id,
             EventKind::Termination { reason, seq: 0 },
             stopped_at,
-        )
-    }
-
-    /// Records an interruption termination event (FR-003) - the run was
-    /// interrupted by a crash, process exit, or explicit abort.
-    ///
-    /// Convenience wrapper for
-    /// [`record_termination`](Self::record_termination) with
-    /// [`TerminationReason::Interrupted`].
-    ///
-    /// # Errors
-    ///
-    /// See [`ActivityLog::record_termination`] and [`AppendError`].
-    pub fn record_interruption(
-        &self,
-        run_id: &RunId,
-    ) -> std::result::Result<ActivityEvent, AppendError> {
-        self.record_termination(
-            run_id,
-            codemason_types::activity::TerminationReason::Interrupted,
-        )
-    }
-
-    /// Records a checkpoint event (FR-008) - a named, durable marker in the
-    /// run's event log used as a rollback/resume target.
-    ///
-    /// `name` is the operator-assigned or auto-generated checkpoint name. The
-    /// checkpoint's payload `seq` records the last committed sequence number
-    /// *before* this checkpoint event was appended (i.e. the checkpoint
-    /// covers all events up to and including that seq), per FR-008's
-    /// "recording the checkpoint name, sequence number, and timestamp". The
-    /// checkpoint event itself is appended at the next sequence number.
-    ///
-    /// # Errors
-    ///
-    /// See [`ActivityLog::append_new`] and [`AppendError`].
-    pub fn record_checkpoint(
-        &self,
-        run_id: &RunId,
-        name: impl Into<String>,
-    ) -> std::result::Result<ActivityEvent, AppendError> {
-        let checkpoint_at = self
-            .last_seq(run_id)
-            .map_err(AppendError::Storage)?
-            .unwrap_or(0);
-        self.append_new_at_locked(
-            run_id,
-            EventKind::Checkpoint {
-                name: name.into(),
-                seq: 0,
-            },
-            checkpoint_at,
-        )
-    }
-
-    /// Retrieves the checkpoint event with the given `name` within `run_id`, or
-    /// `None` if no such checkpoint exists (FR-008).
-    ///
-    /// If multiple checkpoints share a name, the one with the highest sequence
-    /// number (the most recent) is returned.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised (FR-017).
-    pub fn find_checkpoint(&self, run_id: &RunId, name: &str) -> Result<Option<ActivityEvent>> {
-        // M-003: targeted `kind LIKE` query (newest-first) instead of replaying
-        // the whole run log.
-        let conn = self.lock()?;
-        find_event_locked(
-            &conn,
-            run_id,
-            &format!(
-                "\"kind\":\"{}\"",
-                codemason_types::activity::EventKind::checkpoint_discriminator()
-            ),
-            name,
         )
     }
 
@@ -1064,53 +921,6 @@ impl ActivityLog {
         Ok(())
     }
 
-    /// Replays the complete event log for `run_id` into a [`Projection`]
-    /// (FR-013), reconstructing the active context from the start of the run.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised (FR-017).
-    pub fn replay_run(&self, run_id: &RunId) -> Result<codemason_types::activity::Projection> {
-        let events = self.read_run(run_id)?;
-        Ok(codemason_types::activity::Projection::replay(&events))
-    }
-
-    /// Replays the event log for `run_id` up to and including `upto_seq` into
-    /// a [`Projection`] (FR-012 rollback / FR-013 resume).
-    ///
-    /// Events after `upto_seq` are ignored for this projection, so a rollback
-    /// to a checkpoint or sequence number rebuilds the projection from the
-    /// start of the run up to (and including) the target.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised (FR-017).
-    pub fn replay_run_upto(
-        &self,
-        run_id: &RunId,
-        upto_seq: u64,
-    ) -> Result<codemason_types::activity::Projection> {
-        let events = self.read_run(run_id)?;
-        Ok(codemason_types::activity::Projection::replay_upto(
-            &events, upto_seq,
-        ))
-    }
-
-    /// Reads events for `run_id` up to and including `upto_seq`, in ascending
-    /// sequence-number order.
-    ///
-    /// Used by rollback (T-013) to replay a projection up to a chosen point.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised.
-    pub fn read_run_upto(&self, run_id: &RunId, upto_seq: u64) -> Result<Vec<ActivityEvent>> {
-        self.read_run_range(run_id, Some(upto_seq))
-    }
-
     fn read_run_range(&self, run_id: &RunId, upto: Option<u64>) -> Result<Vec<ActivityEvent>> {
         let conn = self.lock()?;
         Self::read_run_range_locked(&conn, run_id, upto)
@@ -1171,110 +981,6 @@ impl ActivityLog {
             )
             .optional()?;
         Ok(event)
-    }
-
-    /// Retrieves the committed event with the given immutable [`EventId`], or
-    /// `None` if no such event exists.
-    ///
-    /// Because event ids are globally unique and immutable (FR-002), a hit
-    /// returns exactly one event whose id matches the supplied id; a miss
-    /// means no event with that id has ever been committed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable or a stored row cannot be
-    /// deserialised (FR-017).
-    pub fn find_by_id(&self, id: &EventId) -> Result<Option<ActivityEvent>> {
-        let conn = self.lock()?;
-        let event: Option<ActivityEvent> = conn
-            .query_row(SQL_SELECT_BY_ID, params![id.as_str()], row_to_event)
-            .optional()?;
-        Ok(event)
-    }
-
-    /// Branches a new run from a checkpoint of an existing run (FR-018).
-    ///
-    /// Copies the events up to (and including) the checkpoint's sequence
-    /// number from `source_run_id` into `new_run_id`, then records a
-    /// [`EventKind::BranchOrigin`] event in the new run (linking it to its
-    /// source) and a [`EventKind::Lifecycle`] event in the source run (noting
-    /// that a branch was created).
-    ///
-    /// The copied events get fresh [`EventId`]s (the global uniqueness
-    /// constraint prevents reusing the source's ids) but retain their original
-    /// sequence numbers, schema versions, timestamps, and payloads, so the
-    /// new run's log is a faithful copy of the checkpointed state.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable (FR-017), the checkpoint is
-    /// not found in the source run, or the new run already has events.
-    pub fn branch_from_checkpoint(
-        &self,
-        source_run_id: &RunId,
-        checkpoint_name: &str,
-        new_run_id: &RunId,
-    ) -> Result<ActivityEvent> {
-        // Find the checkpoint in the source run.
-        let checkpoint = self
-            .find_checkpoint(source_run_id, checkpoint_name)?
-            .ok_or_else(|| {
-                anyhow::anyhow!("checkpoint '{checkpoint_name}' not found in run {source_run_id}")
-            })?;
-        let target_seq = match &checkpoint.kind {
-            EventKind::Checkpoint { seq, .. } => *seq,
-            _ => anyhow::bail!(
-                "checkpoint '{checkpoint_name}' in run {source_run_id} resolved to a non-checkpoint event"
-            ),
-        };
-        // Read source events up to the checkpoint.
-        let source_events = self.read_run_upto(source_run_id, target_seq)?;
-        // Ensure the new run is empty.
-        if self.count(new_run_id)? > 0 {
-            anyhow::bail!("new run {new_run_id} already has events; cannot branch into it");
-        }
-        // Copy events into the new run with fresh ids, wrapped in a single
-        // transaction so a mid-batch failure cannot leave a half-written run.
-        {
-            let mut conn = self.lock()?;
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .context("Failed to start branch transaction")?;
-            for event in &source_events {
-                let kind_json =
-                    serde_json::to_string(&event.kind).context("Failed to serialise event kind")?;
-                tx.execute(
-                    INSERT_EVENT_SQL,
-                    params![
-                        new_run_id.as_str(),
-                        event.seq as i64,
-                        EventId::new().as_str(),
-                        event.schema_version as i64,
-                        event.timestamp.to_rfc3339(),
-                        kind_json,
-                    ],
-                )
-                .context("Failed to insert branched event")?;
-            }
-            tx.commit().context("Failed to commit branch")?;
-        }
-        // Record the branch origin in the new run (FR-018).
-        let branch_event = self.append_new(
-            new_run_id,
-            EventKind::BranchOrigin {
-                source_run_id: source_run_id.clone(),
-                source_seq: target_seq,
-            },
-        )?;
-        // Record the branch in the source run (FR-018: "record the branch
-        // origin in both runs").
-        self.append_new(
-            source_run_id,
-            EventKind::Lifecycle {
-                event: format!("branched to {new_run_id} at seq {target_seq}"),
-            },
-        )?;
-        Ok(branch_event)
     }
 
     /// Expires (removes) the complete event log for `run_id` after first
@@ -1506,130 +1212,6 @@ impl ActivityLog {
     }
 
     // -- Rollback / Resume (FR-006, FR-007, FR-012, FR-013) ----------
-
-    /// Rolls back a run to the event at `target_seq` (inclusive), rebuilding
-    /// the projection from the start of the run up to and including the target
-    /// (FR-012).
-    ///
-    /// Events after `target_seq` are **preserved in the log** for audit
-    /// (FR-007) but ignored for the returned projection. The log is never
-    /// mutated or truncated - rollback is a read-only projection rebuild.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if storage is unavailable (FR-017).
-    pub fn rollback_to_seq(&self, run_id: &RunId, target_seq: u64) -> Result<RollbackResult> {
-        let conn = self.lock()?;
-        // A single read serves both the projection and the ignored-count;
-        // reading the full range twice deserialises the whole log twice.
-        let all_events = Self::read_run_range_locked(&conn, run_id, None)?;
-        let projection = Projection::replay_upto(&all_events, target_seq);
-        let included = all_events.iter().filter(|e| e.seq <= target_seq).count() as u64;
-        let ignored_count = (all_events.len() as u64).saturating_sub(included);
-        Ok(RollbackResult {
-            projection,
-            target_seq,
-            ignored_count,
-        })
-    }
-
-    /// Rolls back a run to a named checkpoint, rebuilding the projection up to
-    /// the checkpoint's payload sequence (FR-012).
-    ///
-    /// The checkpoint's payload `seq` records the last committed sequence
-    /// *before* the checkpoint event itself; the projection is rebuilt up to
-    /// and including that sequence. Events after the checkpoint are preserved
-    /// in the log for audit (FR-007).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the checkpoint is not found or storage is
-    /// unavailable (FR-017).
-    pub fn rollback_to_checkpoint(&self, run_id: &RunId, name: &str) -> Result<RollbackResult> {
-        // Read the log once and locate the checkpoint in memory; the previous
-        // shape (find_checkpoint -> read_run -> rollback_to_seq) deserialised
-        // the full event log three times per rollback.
-        let conn = self.lock()?;
-        let events = Self::read_run_range_locked(&conn, run_id, None)?;
-        let target_seq = events
-            .iter()
-            .rev()
-            .find_map(|e| match &e.kind {
-                EventKind::Checkpoint { name: n, seq } if n == name => Some(*seq),
-                _ => None,
-            })
-            .ok_or_else(|| anyhow::anyhow!("checkpoint '{name}' not found"))?;
-        let projection = Projection::replay_upto(&events, target_seq);
-        let included = events.iter().filter(|e| e.seq <= target_seq).count() as u64;
-        let ignored_count = (events.len() as u64).saturating_sub(included);
-        Ok(RollbackResult {
-            projection,
-            target_seq,
-            ignored_count,
-        })
-    }
-
-    /// Resumes an interrupted run (FR-006, FR-013).
-    ///
-    /// Replays the event log to reconstruct the active context (the
-    /// [`Projection`] up to and including the interruption event), validates
-    /// log consistency (FR-011), appends a `"resumed"` lifecycle event to the
-    /// log, and returns the projection plus the sequence number from which
-    /// execution should continue.
-    ///
-    /// After resume, the run transitions back to `Active` and new events can
-    /// be appended at `resume_from_seq`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the run is not interrupted, the log is inconsistent
-    /// (FR-011), or storage is unavailable (FR-017).
-    pub fn resume_run(&self, run_id: &RunId) -> Result<ResumeResult> {
-        let conn = self.lock()?;
-
-        // FR-006: only interrupted runs can be resumed.
-        if !Self::is_interrupted_locked(&conn, run_id)? {
-            return Err(anyhow::anyhow!("run {run_id} is not interrupted"));
-        }
-
-        // Read all events for the run.
-        let events = Self::read_run_range_locked(&conn, run_id, None)?;
-
-        // FR-011: validate consistency before producing a projection.
-        validate_event_log_consistency(&events)?;
-
-        // Build the projection from events up to the interruption (not including
-        // the resumed lifecycle event we are about to append).
-        let projection = Projection::replay(&events);
-
-        // Append the "resumed" lifecycle event (direct insert bypasses the
-        // interrupted-check in `append`, which would otherwise reject it).
-        let resumed_seq = Self::next_seq_locked(&conn, run_id)?;
-        let resumed_id = EventId::new();
-        let resumed_kind = EventKind::Lifecycle {
-            event: codemason_types::activity::LIFECYCLE_RESUMED.into(),
-        };
-        let resumed_kind_json =
-            serde_json::to_string(&resumed_kind).context("Failed to serialise resumed event")?;
-        conn.execute(
-            INSERT_EVENT_SQL,
-            params![
-                run_id.as_str(),
-                resumed_seq as i64,
-                resumed_id.as_str(),
-                ACTIVITY_EVENT_SCHEMA_VERSION as i64,
-                Utc::now().to_rfc3339(),
-                resumed_kind_json,
-            ],
-        )
-        .context("Failed to insert resumed event")?;
-
-        let resume_from_seq = resumed_seq + 1;
-        Ok(ResumeResult {
-            projection,
-            resume_from_seq,
-        })
-    }
 
     /// Reads events for `run_id` optionally bounded by `upto_seq`, using an
     /// already-held connection lock.

@@ -185,18 +185,6 @@ pub fn register_spawn_launch_for_tests(app: &mut App, agent: &str) {
     let _ = app.begin_subagent_launch(LaunchOrigin::SpawnCommand, agent);
 }
 
-/// Test hook: drive the `SubagentComplete` transition (including the snapshot
-/// into the completed history) without a live sub-agent run
-/// (`tests/test_agents_window_refusals.rs`, spec `agentssetup` FR-028).
-#[doc(hidden)]
-pub fn note_subagent_completed_for_tests(
-    app: &mut App,
-    task_id: &str,
-    finish_reason: &str,
-) -> Option<codemason_agent::task::ReportStatus> {
-    app.note_subagent_completed(task_id, finish_reason, true, "", None)
-}
-
 /// Test hook: drive the `SubagentComplete` transition with the event's
 /// `success`, `status` and `output_file`, so a test can assert that a failed
 /// or timed-out run is recorded with its real status and durable report path

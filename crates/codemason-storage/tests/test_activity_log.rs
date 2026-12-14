@@ -19,7 +19,7 @@ fn append_new_assigns_monotonic_sequence_numbers() {
     // FR-002: the store assigns a monotonically increasing per-run seq.
     let log = ActivityLog::open_in_memory().expect("open");
     let run = RunId::from("run-1");
-    assert_eq!(log.next_seq(&run).unwrap(), 0);
+    assert_eq!(log.last_seq(&run).unwrap(), None);
 
     let e0 = log
         .append_new(
@@ -130,26 +130,6 @@ fn read_run_returns_events_in_sequence_order() {
     for (i, e) in events.iter().enumerate() {
         assert_eq!(e.seq, i as u64);
     }
-}
-
-#[test]
-fn read_run_upto_replays_only_up_to_target() {
-    // FR-012 (preview): replay up to a chosen seq returns only those events.
-    let log = ActivityLog::open_in_memory().unwrap();
-    let run = RunId::from("run-1");
-    for i in 0..5 {
-        log.append_new(
-            &run,
-            EventKind::Lifecycle {
-                event: format!("e{i}"),
-            },
-        )
-        .unwrap();
-    }
-    let upto = log.read_run_upto(&run, 2).unwrap();
-    assert_eq!(upto.len(), 3);
-    assert_eq!(upto[0].seq, 0);
-    assert_eq!(upto[2].seq, 2);
 }
 
 #[test]
@@ -277,8 +257,8 @@ fn append_failure_does_not_advance_state() {
         },
     );
     assert!(log.append(&bad).is_err());
-    // the store has not advanced: next seq is still 1
-    assert_eq!(log.next_seq(&run).unwrap(), 1);
+    // the store has not advanced: the last seq is still 0
+    assert_eq!(log.last_seq(&run).unwrap(), Some(0));
     let good = log
         .append_new(
             &run,

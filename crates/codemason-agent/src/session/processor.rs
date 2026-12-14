@@ -2779,7 +2779,7 @@ impl SessionProcessor {
         let llm_request_start = std::time::Instant::now();
         self.maybe_compact_before_send(env, state).await;
 
-        let mut llm_result = self.run_llm_exchange(env, state, llm_request_start).await?;
+        let mut llm_result = self.run_llm_exchange(env, state).await?;
         self.collect_response_parts(env, state, step, &llm_result, llm_request_start)
             .await;
 
@@ -3117,7 +3117,6 @@ impl SessionProcessor {
     ///
     /// * `env` - the turn's read-only context.
     /// * `state` - the turn's mutable loop state.
-    /// * `llm_request_start` - when this step's request started.
     ///
     /// # Returns
     ///
@@ -3128,15 +3127,12 @@ impl SessionProcessor {
         &self,
         env: &TurnEnv<'_>,
         state: &mut TurnState,
-        llm_request_start: Instant,
     ) -> std::ops::ControlFlow<StepExit, crate::session::loop_steps::LlmStepResult> {
         let session_id = env.session_id;
         let turn = env.turn;
         // Call LLM with retry + handle stream events
         let mut loop_state = crate::session::loop_steps::LoopState {
             chat_messages: std::mem::take(&mut state.chat_messages),
-            assistant_parts: std::sync::Arc::clone(&state.assistant_parts),
-            cumulative_model_wait_ms: state.cumulative_model_wait_ms,
             compressed_this_turn: state.compressed_this_turn,
             compaction_attempted_this_turn: state.compaction_attempted_this_turn,
             last_reported_input_tokens: state.last_reported_input_tokens,
@@ -3157,7 +3153,6 @@ impl SessionProcessor {
                 &env.tool_definitions,
                 &env.system_prompt,
                 env.context_window,
-                llm_request_start,
             )
             .await;
         state.token_tracker = std::mem::take(&mut loop_state.token_tracker);

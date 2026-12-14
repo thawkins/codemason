@@ -47,9 +47,6 @@ use crate::session::processor::SessionProcessor;
 
 pub use dispatch::{DispatchOutcome, payload_for, resolve_token};
 
-/// Synthetic parent session id for automation-spawned runs (FR-018).
-pub const AUTOMATION_PARENT_SESSION_ID: &str = "automation";
-
 /// Process-wide map of `session id -> selected execution backend` for
 /// automation runs (FR-033).
 ///

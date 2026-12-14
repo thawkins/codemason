@@ -176,12 +176,6 @@ impl PluginsConfig {
     pub fn stores_or_default(&self) -> PluginStoresConfig {
         self.stores.clone().unwrap_or_default()
     }
-
-    /// Ensure a `stores` block is present (for mutation) and return it mutably,
-    /// creating the compiled-default block when the section is absent.
-    pub fn stores_mut(&mut self) -> &mut PluginStoresConfig {
-        self.stores.get_or_insert_with(PluginStoresConfig::default)
-    }
 }
 
 const fn default_max_execution_ms() -> u64 {

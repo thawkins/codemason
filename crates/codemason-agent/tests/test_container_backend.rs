@@ -989,57 +989,66 @@ async fn container_bash_timeout_kills_the_in_sandbox_command() {
     );
 }
 
-/// Whether the host has `setsid`, which the watchdog script runs.
-fn host_has_setsid() -> bool {
-    std::process::Command::new("sh")
-        .args(["-c", "command -v setsid"])
-        .output()
-        .is_ok_and(|out| out.status.success())
-}
+/// The watchdog's own exit can trail the kill it sends: the outer `wait` sees
+/// the command die while the watchdog shell is still alive. That ordering must
+/// still report a timeout, not the killed command's exit status 137. A
+/// `setsid` shim keeps the watchdog alive for a second after its kill, so the
+/// late ordering happens on every run instead of only on a loaded CI host.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_bash_timeout_reported_when_the_watchdog_exits_late() {
+    use std::os::unix::fs::PermissionsExt as _;
 
-/// The watchdog script reports a timeout as a timeout even when many run at
-/// once. It used to decide from whether the watchdog was still alive, which
-/// right after its `kill` it can be, so under load some timeouts came back as
-/// the command's own exit 137. Run on the host shell, so no container is
-/// needed.
-#[test]
-fn test_sandbox_timeout_script_reports_every_timeout_under_load() {
-    use codemason_agent::backend::container::{SANDBOX_TIMEOUT_EXIT, sandbox_timeout_script};
-    if !host_has_setsid() {
-        eprintln!("skipping: no setsid on PATH");
-        return;
-    }
-    let script = sandbox_timeout_script("sleep 300", 1);
-    // Every run is spawned before any is waited on: running them at once is
-    // the load that exposes the race, so the collect is the point.
-    #[allow(clippy::needless_collect)]
-    let runs: Vec<_> = (0..200)
-        .map(|_| {
-            std::process::Command::new("sh")
-                .args(["-c", &script])
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .expect("spawn sh")
-        })
-        .collect();
-    let codes: Vec<Option<i32>> = runs
+    let dir = scratch_dir("container-bash-timeout-late-watchdog");
+    let real_setsid = ["/usr/bin/setsid", "/bin/setsid"]
         .into_iter()
-        .map(|child| child.wait_with_output().expect("wait").status.code())
-        .collect();
-    let wrong: Vec<_> = codes
-        .iter()
-        .filter(|code| **code != Some(SANDBOX_TIMEOUT_EXIT))
-        .collect();
-    assert!(wrong.is_empty(), "timeouts not reported as such: {wrong:?}");
+        .find(|p| std::path::Path::new(p).exists())
+        .expect("setsid is installed");
+    let shims = dir.join("shims");
+    std::fs::create_dir_all(&shims).expect("shim dir");
+    let shim = shims.join("setsid");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = sh ] && [ \"$2\" = -c ]; then\n\
+             \x20 case \"$3\" in *'kill -KILL'*) exec {real_setsid} sh -c \"$3; sleep 1\" ;; esac\n\
+             fi\n\
+             exec {real_setsid} \"$@\"\n"
+        ),
+    )
+    .expect("write setsid shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod shim");
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) echo true; exit 0 ;;\n  exec) shift 2; PATH='{}':\"$PATH\" exec \"$@\" ;;",
+            shims.display()
+        ),
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(&workspace).expect("workspace");
 
-    let quick = sandbox_timeout_script("exit 3", 5);
-    let status = std::process::Command::new("sh")
-        .args(["-c", &quick])
-        .status()
-        .expect("run sh");
-    assert_eq!(
-        status.code(),
-        Some(3),
-        "a command that ends keeps its status"
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+
+    let (bash, _) = NamedTool::new("Bash");
+    let result = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &bash,
+            input: json!({ "command": "echo partial; exec sleep 300", "timeout": 1 }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+
+    let error = format!("{:#}", result.expect_err("a timeout is a Bash failure"));
+    assert!(
+        error.contains("timed out after 1 seconds") && error.contains("partial"),
+        "timeout error must name the timeout and keep partial output: {error}"
     );
 }

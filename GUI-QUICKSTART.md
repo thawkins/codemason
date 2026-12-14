@@ -1431,8 +1431,10 @@ session again on its next poll. A `git push` still asks
 for permission unless your permission mode allows it. `/autofix status`
 shows what it last did; `/autofix off` turns it off; `/autofix unbind`
 removes the binding. The Auto-fix panel (`Alt+X`) lists every request Auto-fix
-watches, and a right-click on a request's card offers **Remove**, which does
-the same as `/autofix unbind` for that request after asking first.
+watches. A right-click on a request's card (or `Shift+F10`) offers **Open
+session**, **Resume Auto-fix** when the request is paused, and
+**Remove**, which does the same as `/autofix unbind` for that request after
+asking first. `/autofix merge on` turns Auto-merge on.
 
 GitHub Enterprise and settings go in your global `codemason.json` (not a
 project's), with the token in `GH_ENTERPRISE_TOKEN`:
@@ -1444,7 +1446,8 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
       "hosts": [{ "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }]
     },
     "autofix": {
-      "poll_secs": 60, "max_attempts": 3, "default_on": true, "wake_on_green": true
+      "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 10,
+      "default_on": true, "wake_on_green": true
     }
   }
 }
