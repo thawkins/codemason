@@ -82,6 +82,11 @@
 
 ### Fixed
 
+- Fixed: under load, a sandboxed `Bash` command that hit its timeout was
+  sometimes reported as a normal exit 137 instead of a timeout error. The
+  sandbox script judged whether its watchdog had fired by whether the watchdog
+  was still alive, which it can be just after it kills; the watchdog now
+  writes a marker before it kills.
 - Fixed: 38 defects found by a bug hunt of the agent session loop,
   permissions, execution backends, Auto-fix and the LLM providers. Each fix
   has a test that fails without it.

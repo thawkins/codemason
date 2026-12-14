@@ -2,6 +2,16 @@
 
 **Version:** 1.0.190
 
+> **Research gap analysis, Phases 1 to 4 (unreleased).** No crate is added or
+> removed. Twelve commits close the seven most common gaps against five
+> leading AI research tools (`docs/research-gap-analysis.md`): site filters,
+> export, scheduled updates, Ask, plan review, collections and extraction
+> tables, then the HTTP routes, Material `chip_input` / `editable_list`
+> components and GUI pieces those phases deferred. 85 files changed,
+> +12,305/-115 lines. A full `cargo nextest` run executed 17,766 tests: all
+> pass except one sandbox timeout test, whose cause (a watchdog race under
+> load) is fixed in its own commit with a test that fails on the old script.
+
 > **Bug-hunt fixes: 38 defects in the agent, its backends and the LLM providers
 > (unreleased).** No crate is added or removed. Four commits fix 4 high, 19
 > medium and 14 low findings of a bug hunt over the nine highest-risk units
