@@ -90,7 +90,7 @@ const SESSION_SUBS: &[&str] = &[
     "help",
 ];
 /// `/autofix` subcommands (SESSIONMENU M4).
-const AUTOFIX_SUBS: &[&str] = &["status", "bind", "unbind", "on", "off", "help"];
+const AUTOFIX_SUBS: &[&str] = &["status", "bind", "unbind", "on", "off", "merge", "help"];
 
 const PROJECT_SUBS: &[&str] = &[
     "show", "list", "add", "rename", "model", "refresh", "prune", "remove", "help",

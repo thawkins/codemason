@@ -8,6 +8,40 @@
   the watcher's last poll: merge state and verdict (`CLEAN, mergeable`),
   checks (`checks 11 pass, 2 running`, or the GitLab pipeline status) and open
   review threads (`0 unresolved threads`).
+- `/autofix merge on|off` turns Auto-merge on or off. Previously it could be
+  switched only from the session menu.
+- The Auto-fix panel's card menu offers **Open session**, and **Resume
+  Auto-fix** on a paused request, as well as **Remove**.
+- Auto-merge adds a pull request to the merge queue (GraphQL
+  `enqueuePullRequest`, pinned to the polled head commit) when its branch
+  refuses a direct merge because a merge queue is required. Auto-merge is checked
+  again just before the request is queued, and a queued request is not
+  queued again later.
+- The Auto-fix watcher says why a request it cannot report ready is held:
+  GitHub `behind`, `blocked` or `unstable`, a GitLab status such as
+  `need_rebase` or `not_approved`, a draft, or a check still pending more than
+  an hour after the last push.
+
+### Changed
+
+- Auto-fix's GitHub reads are conditional (`If-None-Match` with a shared ETag
+  cache). GitHub does not count a `304 Not Modified` against the rate limit,
+  so an unchanged pull request no longer costs any rate limit per poll.
+- A CI failure waits until the commit's other checks finish (at most 10
+  minutes), then wakes the session once with every failed job, instead of
+  once per job as each failed.
+- Only one Auto-fix watcher per database polls, through a lease row in the
+  settings table. The GUI, `cdmn serve` and `cdmn run` no longer each poll
+  every request, and a headless run no longer takes another session's
+  wake-up. A watcher with a window (GUI, TUI) takes the lease from a headless
+  one, so the window hears every wake-up while both run. The lease is renewed
+  while a long poll runs, and a watcher that loses it mid-poll stops there.
+- A refused auto-merge (405/406/409/422, or a 200 that did not merge) waits
+  30 minutes before the same commit is tried again, instead of being retried
+  every poll. A transient failure is still retried on the next poll.
+- While the Auto-fix panel is hidden, its read runs every 15 s instead of
+  every 2 s; each request's attempt counts are now read in one query.
+- GitHub Enterprise's `has_hooks` merge state counts as mergeable.
 
 ## [1.0.191] - 2026-12-14
 
@@ -59,6 +93,8 @@
   `next_seq`, `find_tool_call_pair` and `find_by_id`, and the background-task
   writers `append_background_task_output`, `set_background_task_output` and
   `delete_background_task`.
+- Removed the superseded `codemason-tools-core` edit-log helpers
+  `edit_log_summary` and `clear_edit_logs`; `/editlog` is unchanged.
 
 ### Fixed
 

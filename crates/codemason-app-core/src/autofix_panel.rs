@@ -925,6 +925,11 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
     // unreadable, never as "No wake-ups yet" or zero attempts.
     let unreadable: std::cell::RefCell<std::collections::HashSet<String>> =
         std::cell::RefCell::default();
+    // Each request's attempt counts, read once per request; `None` when the
+    // read failed (and the request is in `unreadable`).
+    let counts: std::cell::RefCell<
+        std::collections::HashMap<String, Option<std::collections::HashMap<String, u32>>>,
+    > = std::cell::RefCell::default();
     let mut view = autofix_view(
         bindings.clone(),
         beat.as_ref(),
@@ -933,14 +938,23 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
             let Some(sha) = &binding.state.head_sha else {
                 return 0;
             };
-            // The shared helper logs the failure.
-            codemason_agent::autofix::attempt_count(storage, &binding.request.session_id, sha, kind)
-                .unwrap_or_else(|| {
-                    unreadable
-                        .borrow_mut()
-                        .insert(binding.request.session_id.clone());
-                    0
-                })
+            let session_id = &binding.request.session_id;
+            // Every kind of one request is read in one query, the first time
+            // the view asks about that request.
+            let mut counts = counts.borrow_mut();
+            let by_kind = counts.entry(session_id.clone()).or_insert_with(|| {
+                storage
+                    .autofix_attempts_by_kind(session_id, sha)
+                    .map_err(|e| {
+                        tracing::warn!(error = %e, "autofix panel: attempts unreadable");
+                        unreadable.borrow_mut().insert(session_id.clone());
+                    })
+                    .ok()
+            });
+            by_kind
+                .as_ref()
+                .and_then(|by_kind| by_kind.get(kind).copied())
+                .unwrap_or(0)
         },
         // One more than the panel lists, so the row can say that earlier
         // wake-ups exist instead of ending silently at the cap. The whole
