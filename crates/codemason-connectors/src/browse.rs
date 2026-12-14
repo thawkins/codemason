@@ -226,19 +226,6 @@ impl CategoryFilterState {
         }
     }
 
-    /// Build the state from the distinct category set for a loaded catalogue plus
-    /// the installed connectors; the selection defaults to `ALL` (FR-040).
-    #[must_use]
-    pub fn from_descriptors<'a>(
-        installed: impl IntoIterator<Item = &'a ConnectorDescriptor>,
-        catalogue: impl IntoIterator<Item = &'a ConnectorDescriptor>,
-    ) -> Self {
-        Self {
-            selected: CategoryFilter::All,
-            available: build_categories(installed, catalogue),
-        }
-    }
-
     /// The current filter (FR-039).
     #[must_use]
     pub const fn filter(&self) -> &CategoryFilter {
@@ -918,18 +905,6 @@ impl CatalogueBrowser {
             .count()
     }
 
-    /// The string rendered for navigator row `row`: the base
-    /// [`Self::category_row_label`] with the row's entry count appended as ` (N)`.
-    ///
-    /// A still-loading catalogue, or one that declares no category, still renders
-    /// the `ALL (0)` and `Installed (0)` rows so the navigator shows a count in
-    /// every state.
-    #[must_use]
-    pub fn category_row_display(&self, row: usize) -> String {
-        let label = self.category_row_label(row);
-        format!("{label} ({})", self.category_entry_count(label))
-    }
-
     /// The navigator row currently under the category cursor, clamped to the row
     /// count.
     #[must_use]
@@ -973,30 +948,6 @@ impl CatalogueBrowser {
         self.apply_category_cursor();
         self.ensure_category_visible(self.category_viewport);
         true
-    }
-
-    /// Move the navigator viewport by `delta` rows without touching the category
-    /// cursor or the active category.
-    ///
-    /// The wheel over the navigator calls this. `delta` is positive to reveal
-    /// rows further down and negative to scroll back up. It is deliberately
-    /// independent of [`Self::category_cursor`], so the active category (and the
-    /// result list) stays exactly as it was; the scroll is clamped to
-    /// `0..=rows - 1`, so it never points past the last row.
-    pub fn category_scroll_by(&mut self, delta: i16) {
-        let rows = self.category_row_count();
-        if rows == 0 {
-            self.category_scroll = 0;
-            return;
-        }
-        let max = rows - 1;
-        let next = if delta.is_negative() {
-            self.category_scroll
-                .saturating_sub(delta.unsigned_abs() as usize)
-        } else {
-            self.category_scroll.saturating_add(delta as usize)
-        };
-        self.category_scroll = next.min(max);
     }
 
     /// Clear the category filter to `ALL` and re-derive the results.
@@ -1061,15 +1012,6 @@ impl CatalogueBrowser {
             .count()
     }
 
-    /// The string rendered for marketplace navigator row `row`: the base
-    /// [`Self::marketplace_row_label`] with the row's entry count appended as
-    /// ` (N)`.
-    #[must_use]
-    pub fn marketplace_row_display(&self, row: usize) -> String {
-        let label = self.marketplace_row_label(row);
-        format!("{label} ({})", self.marketplace_entry_count(label))
-    }
-
     /// The marketplace row currently under the marketplace cursor, clamped to the
     /// row count.
     #[must_use]
@@ -1112,24 +1054,6 @@ impl CatalogueBrowser {
         self.apply_marketplace_cursor();
         self.ensure_marketplace_visible(self.marketplace_viewport);
         true
-    }
-
-    /// Move the marketplace viewport by `delta` rows without touching the
-    /// marketplace cursor or the active marketplace.
-    pub fn marketplace_scroll_by(&mut self, delta: i16) {
-        let rows = self.marketplace_row_count();
-        if rows == 0 {
-            self.marketplace_scroll = 0;
-            return;
-        }
-        let max = rows - 1;
-        let next = if delta.is_negative() {
-            self.marketplace_scroll
-                .saturating_sub(delta.unsigned_abs() as usize)
-        } else {
-            self.marketplace_scroll.saturating_add(delta as usize)
-        };
-        self.marketplace_scroll = next.min(max);
     }
 
     /// Clear the marketplace filter to `ALL` and re-derive the results.
@@ -1320,15 +1244,6 @@ impl CatalogueBrowser {
     #[must_use]
     pub fn is_installed(&self, id: &str) -> bool {
         self.installed.contains(id)
-    }
-
-    /// The active category label, for a report or panel title.
-    ///
-    /// Delegates to [`CategoryFilterState`] so the browser, the panel title, and
-    /// the `list`/`claude` report headers all spell the category the same way.
-    #[must_use]
-    pub fn selected_category_label(&self) -> &str {
-        self.categories.selected.label()
     }
 
     /// The category filter and its derived category set, for a caller that owns

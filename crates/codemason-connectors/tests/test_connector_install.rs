@@ -333,7 +333,7 @@ fn tenant_descriptor() -> ConnectorDescriptor {
     let origin = url::Url::parse("https://api.example.test/servers").unwrap();
     codemason_connectors::ConnectorEntry::from_value(&item, &origin)
         .expect("entry parses")
-        .to_catalogue_descriptor()
+        .to_descriptor(codemason_connectors::ConnectorProvenance::Catalogue)
         .expect("a tenant-hosted entry is a valid catalogue descriptor")
 }
 

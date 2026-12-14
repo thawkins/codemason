@@ -158,10 +158,14 @@ fn a_fresh_state_is_on_all_with_no_categories() {
 }
 
 #[test]
-fn from_descriptors_defaults_to_all_and_populates_categories() {
+fn from_categories_defaults_to_all_and_populates_categories() {
     let installed = [descriptor("a", "productivity")];
     let catalogue = [descriptor("b", "developer"), descriptor("c", "data")];
-    let state = CategoryFilterState::from_descriptors(&installed, &catalogue);
+    let state = CategoryFilterState::from_categories(
+        codemason_connectors::build_categories(&installed, &catalogue)
+            .iter()
+            .map(String::as_str),
+    );
     assert!(state.is_all());
     assert_eq!(state.categories(), &["data", "developer", "productivity"]);
 }
@@ -255,7 +259,11 @@ fn selecting_by_filter_value_matches_selecting_by_name() {
 #[test]
 fn select_when_known_accepts_all_and_any_known_category() {
     let known = [descriptor("a", "developer"), descriptor("b", "data")];
-    let mut state = CategoryFilterState::from_descriptors(known.iter(), std::iter::empty());
+    let mut state = CategoryFilterState::from_categories(
+        codemason_connectors::build_categories(known.iter(), std::iter::empty())
+            .iter()
+            .map(String::as_str),
+    );
     assert!(state.is_all());
 
     // A known category is accepted case-insensitively (FR-039).
@@ -275,7 +283,11 @@ fn select_when_known_accepts_all_and_any_known_category() {
 #[test]
 fn select_when_known_refuses_an_unknown_category_and_changes_no_state() {
     let known = [descriptor("a", "developer"), descriptor("b", "data")];
-    let mut state = CategoryFilterState::from_descriptors(known.iter(), std::iter::empty());
+    let mut state = CategoryFilterState::from_categories(
+        codemason_connectors::build_categories(known.iter(), std::iter::empty())
+            .iter()
+            .map(String::as_str),
+    );
     state.select(CategoryFilter::parse("developer"));
 
     assert!(!state.select_when_known("nosuch"));
@@ -310,7 +322,7 @@ fn a_new_browser_starts_loading_and_empty() {
         "a fresh browser starts with no visible rows"
     );
     assert!(!browser.has_results());
-    assert_eq!(browser.selected_category_label(), ALL_CATEGORY);
+    assert_eq!(browser.active_category(), ALL_CATEGORY);
     assert!(!browser.refresh);
     assert!(browser.last_install.is_none());
 }
@@ -360,7 +372,7 @@ fn the_query_and_the_category_both_narrow_the_filtered_set() {
     assert!(browser.select_category("developer"));
     assert_eq!(browser.filtered.len(), 1);
     assert_eq!(browser.selected().map(|e| e.id.as_str()), Some("github"));
-    assert_eq!(browser.selected_category_label(), "developer");
+    assert_eq!(browser.active_category(), "developer");
 
     // A query further narrows within the category.
     browser.set_query("git".to_string());
@@ -386,7 +398,7 @@ fn an_unknown_category_is_refused_and_changes_no_state() {
     browser.set_entries(vec![descriptor("a", "developer")], 0);
     assert!(browser.select_category("developer"));
     assert!(!browser.select_category("nosuch"));
-    assert_eq!(browser.selected_category_label(), "developer");
+    assert_eq!(browser.active_category(), "developer");
     assert_eq!(browser.filtered.len(), 1);
 }
 
@@ -540,7 +552,7 @@ fn category_rows_pin_all_then_installed_then_the_sorted_categories() {
 }
 
 #[test]
-fn category_row_displays_carry_their_entry_counts() {
+fn category_rows_carry_their_entry_counts() {
     let mut browser = CatalogueBrowser::new("", false);
     browser.set_installed(BTreeSet::from(["github".to_string()]));
     browser.set_entries(
@@ -551,9 +563,12 @@ fn category_row_displays_carry_their_entry_counts() {
         0,
     );
 
-    assert_eq!(browser.category_row_display(0), "ALL (2)");
-    assert_eq!(browser.category_row_display(1), "Installed (1)");
-    assert_eq!(browser.category_row_display(3), "developer (1)");
+    assert_eq!(browser.category_row_label(0), "ALL");
+    assert_eq!(browser.category_entry_count("ALL"), 2);
+    assert_eq!(browser.category_row_label(1), "Installed");
+    assert_eq!(browser.category_entry_count("Installed"), 1);
+    assert_eq!(browser.category_row_label(3), "developer");
+    assert_eq!(browser.category_entry_count("developer"), 1);
 }
 
 #[test]
@@ -569,7 +584,7 @@ fn selecting_the_installed_row_filters_to_the_store_scan() {
     );
 
     assert!(browser.category_select_row(1));
-    assert_eq!(browser.selected_category_label(), "Installed");
+    assert_eq!(browser.active_category(), "Installed");
     assert_eq!(browser.filtered.len(), 1);
     assert_eq!(browser.all[browser.filtered[0]].id.as_str(), "local-thing");
 }
@@ -596,7 +611,7 @@ fn the_marketplace_navigator_derives_and_applies_its_rows() {
     assert_eq!(browser.marketplace_row_count(), 3, "ALL, acme, official");
     assert_eq!(browser.marketplace_row_label(0), "ALL");
     assert_eq!(browser.marketplace_row_label(1), "acme");
-    assert_eq!(browser.marketplace_row_display(1), "acme (2)");
+    assert_eq!(browser.marketplace_entry_count("acme"), 2);
 
     assert!(browser.marketplace_select_row(1));
     assert_eq!(browser.active_marketplace(), "acme");
