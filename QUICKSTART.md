@@ -2659,7 +2659,9 @@ servers) and opt in:
 - `inject_summary` shows the server's message as a notice in the focused
   session. No model call is made.
 - `inject_and_run` starts a background run with the message as its prompt,
-  and tells you it started. It never runs in your conversation.
+  and tells you it started. It never runs in your conversation, and only one
+  run per server is live at a time. The run can use tools, so set this only
+  for a server you trust.
 
 Works for `stdio` and `sse` servers, not the `http` type. Log messages,
 resource updates and a server's own custom notifications are delivered;

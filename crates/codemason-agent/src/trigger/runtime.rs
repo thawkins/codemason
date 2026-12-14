@@ -33,6 +33,11 @@ pub struct TriggerRuntimeConfig {
     /// Maximum consecutive identical firings from the same source before
     /// cycle suppression kicks in. Default: 3.
     pub max_cycles: usize,
+    /// How long a source must stay quiet before its count of identical
+    /// firings starts again. A loop repeats faster than this; a source that
+    /// fires the same content now and then (a resource updated every few
+    /// minutes) is not silenced for good. Default: 60 seconds.
+    pub cycle_reset: Duration,
 }
 
 impl Default for TriggerRuntimeConfig {
@@ -40,6 +45,7 @@ impl Default for TriggerRuntimeConfig {
         Self {
             dedup_window: Duration::from_mins(1),
             max_cycles: 3,
+            cycle_reset: Duration::from_mins(1),
         }
     }
 }
@@ -57,6 +63,9 @@ struct CycleEntry {
     last_hash: u64,
     consecutive: usize,
     suppressed: bool,
+    /// When the source last fired; a repeat older than `cycle_reset`
+    /// starts a new count, so a source is never silenced for good.
+    last_seen: Instant,
 }
 
 /// The trigger runtime manages trigger rules and processes trigger envelopes
@@ -184,15 +193,16 @@ impl TriggerRuntime {
         // -- Step 2: Cycle suppression --------------------------------
         // Check if this source is firing the same content repeatedly.
         let cycle = inner.cycles.get(&envelope.source_id).cloned();
-        let suppressed = if let Some(c) = &cycle {
-            if c.last_hash == envelope.dedup_hash {
-                c.consecutive >= self.config.max_cycles
-            } else {
-                false
-            }
-        } else {
-            false
+        // A repeat counts toward a cycle only within `cycle_reset`: a source
+        // that fires the same content minutes apart (a resource updated now and
+        // then) is not looping, and must not be silenced for good.
+        let recent_repeat = |c: &CycleEntry| {
+            c.last_hash == envelope.dedup_hash
+                && now.duration_since(c.last_seen) < self.config.cycle_reset
         };
+        let suppressed = cycle
+            .as_ref()
+            .is_some_and(|c| recent_repeat(c) && c.consecutive >= self.config.max_cycles);
 
         if suppressed {
             warn!(
@@ -215,14 +225,9 @@ impl TriggerRuntime {
 
         // -- Step 4: Update cycle tracker ------------------------------
         let cycle_entry = inner.cycles.get(&envelope.source_id).cloned();
-        let new_consecutive = if let Some(c) = &cycle_entry {
-            if c.last_hash == envelope.dedup_hash {
-                c.consecutive + 1
-            } else {
-                1
-            }
-        } else {
-            1
+        let new_consecutive = match &cycle_entry {
+            Some(c) if recent_repeat(c) => c.consecutive + 1,
+            Some(_) | None => 1,
         };
         let was_suppressed = cycle_entry.as_ref().map(|c| c.suppressed).unwrap_or(false);
         inner.cycles.insert(
@@ -231,6 +236,7 @@ impl TriggerRuntime {
                 last_hash: envelope.dedup_hash,
                 consecutive: new_consecutive,
                 suppressed: was_suppressed,
+                last_seen: now,
             },
         );
 

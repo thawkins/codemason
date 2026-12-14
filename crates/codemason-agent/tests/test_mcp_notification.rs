@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use codemason_agent::trigger::mcp_notification::{
-    McpNotification, McpNotificationAdapter, McpNotificationError, RecordingNotificationInjector,
+    McpNotification, McpNotificationAdapter, McpNotificationError, NotificationInjector,
+    RecordingNotificationInjector,
 };
 use codemason_agent::trigger::runtime::{TriggerRuntime, TriggerRuntimeConfig};
 use codemason_config::McpNotificationMode;
@@ -30,6 +31,7 @@ fn make_adapter() -> (
     let runtime = TriggerRuntime::new(TriggerRuntimeConfig {
         dedup_window: Duration::from_mins(1),
         max_cycles: 100,
+        ..TriggerRuntimeConfig::default()
     });
     let injector = Arc::new(RecordingNotificationInjector::new());
     let adapter = McpNotificationAdapter::new(runtime.clone(), injector.clone());
@@ -300,6 +302,7 @@ async fn test_cycle_suppression_kicks_in() {
     let runtime = TriggerRuntime::new(TriggerRuntimeConfig {
         dedup_window: Duration::from_secs(0),
         max_cycles: 3,
+        ..TriggerRuntimeConfig::default()
     });
     let injector = Arc::new(RecordingNotificationInjector::new());
     let adapter = McpNotificationAdapter::new(runtime, injector.clone());
@@ -324,6 +327,7 @@ async fn test_cycle_resets_on_content_change() {
     let runtime = TriggerRuntime::new(TriggerRuntimeConfig {
         dedup_window: Duration::from_secs(0),
         max_cycles: 2,
+        ..TriggerRuntimeConfig::default()
     });
     let injector = Arc::new(RecordingNotificationInjector::new());
     let adapter = McpNotificationAdapter::new(runtime, injector.clone());
@@ -479,6 +483,7 @@ async fn test_adapter_shares_runtime_with_dynamic_rules() {
     let runtime = TriggerRuntime::new(TriggerRuntimeConfig {
         dedup_window: Duration::from_secs(0),
         max_cycles: 100,
+        ..TriggerRuntimeConfig::default()
     });
     let injector = Arc::new(RecordingNotificationInjector::new());
     let adapter = McpNotificationAdapter::new(runtime.clone(), injector);
@@ -497,4 +502,31 @@ async fn test_adapter_shares_runtime_with_dynamic_rules() {
 
     // The shared runtime should also see the dedup entry.
     assert_eq!(runtime.dedup_cache_size(), 1);
+}
+
+/// The prompt an `inject_and_run` notification produces is bounded like the
+/// summary, so a multi-megabyte payload cannot become a multi-megabyte prompt.
+#[tokio::test]
+async fn test_mcp_notification_action_prompt_is_bounded() {
+    let injector = Arc::new(RecordingNotificationInjector::new());
+    let adapter = McpNotificationAdapter::new(
+        TriggerRuntime::new(TriggerRuntimeConfig::default()),
+        Arc::clone(&injector) as Arc<dyn NotificationInjector>,
+    );
+    adapter.register_server("srv-1", McpNotificationMode::InjectAndRun, false);
+    let notification = McpNotification::new(
+        "srv-1",
+        "notifications/message",
+        serde_json::json!({ "level": "info", "data": "x".repeat(1024 * 1024) }),
+    );
+    adapter
+        .handle_notification(notification)
+        .await
+        .expect("handled");
+    let (_, _, prompt) = injector.injections().pop().expect("one injection");
+    assert!(
+        prompt.chars().count() <= codemason_agent::trigger::mcp_notification::ACTION_PROMPT_MAX,
+        "prompt of {} chars",
+        prompt.chars().count()
+    );
 }

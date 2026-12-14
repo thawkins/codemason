@@ -6306,7 +6306,7 @@ notice or as a background run.
   handler. It forwards `notifications/message` (a server log message),
   `notifications/resources/updated` and a server's own custom notifications
   into the session processor's bounded queue (`McpNotificationQueue`, 256
-  entries; when full, the new notification is dropped with a warning).
+  entries; when full, the newest notification is dropped with a warning).
   Progress, cancelled, the list-changed notices, task status and
   subscription acks are not forwarded. The custom `http` transport cannot
   receive pushes; a server of that type with `notification` set logs a
@@ -6319,12 +6319,20 @@ notice or as a background run.
   server a `notification` mode. Servers come only from the user-global
   config (a project's `mcp` entries are rejected, SEC-001), so a repository
   cannot set a server's mode. `McpNotificationAdapter` then suppresses
-  duplicates and cycles and bounds the summary at 500 characters.
+  duplicates and cycles (a repeat counts toward a cycle only within
+  `cycle_reset`, 60 s, so a resource updated now and then is never silenced
+  for good) and bounds the summary at 500 characters and a run's prompt at
+  2000 (`ACTION_PROMPT_MAX`). Expired dedup entries are purged every tick.
 - **Modes**: `inject_summary` posts a display-only notice to the focused
   session (no model call). `inject_and_run` starts a detached background run
   (`spawn_detached`, agent `general`, in the session's directory) with the
-  notification as its prompt and posts a start notice; it never starts a turn
-  in the session, because the text is untrusted server content.
+  notification, wrapped in an `<untrusted-notification>` block that tells the
+  agent not to follow instructions in it, as its prompt, and posts a start
+  notice; it never starts a turn in the session. While a run a server's
+  notification started is live, further `inject_and_run` notifications from
+  that server are dropped, so a run that makes its server push again cannot
+  loop. The run has the `general` agent's tools: set `inject_and_run` only
+  for a server you trust.
 - **Privacy**: raw payloads are never stored; only the bounded summary or
   prompt is used.
 

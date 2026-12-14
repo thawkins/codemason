@@ -380,6 +380,7 @@ impl App {
             code_index_fallback_thread: None,
             cron_scheduler: None,
             mcp_notification_rx: None,
+            mcp_notification_runs: std::collections::HashMap::new(),
             mcp_notification_runtime: codemason_agent::trigger::TriggerRuntime::new(
                 codemason_agent::trigger::TriggerRuntimeConfig::default(),
             ),
