@@ -105,7 +105,17 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// then every rule operation and every session delete (whose cascade names
 /// the table) fails. `tests/test_trigger_rules_migration.rs` holds a
 /// version-21 database to the repair.
-pub const SCHEMA_VERSION: u32 = 22;
+///
+/// Version 23 adds the `session_notices` table: trigger notices raised while
+/// their session was not open, kept until it is. A version-22 database would
+/// take the fast path and never create it; `tests/test_session_notices.rs`
+/// holds one to the repair.
+pub const SCHEMA_VERSION: u32 = 23;
+
+/// The most notices kept for one session; older ones are dropped first, so a
+/// rule that fires often while its session stays closed cannot grow the table
+/// without bound.
+pub const SESSION_NOTICES_MAX: usize = 50;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
@@ -1001,6 +1011,19 @@ const SCHEMA_DDL: &str = "
 
             CREATE INDEX IF NOT EXISTS idx_trigger_rules_session
             ON trigger_rules(session_id);
+
+            -- Display-only notices raised while their session was not open
+            -- (trigger fires), shown once when it is opened. Never part of
+            -- the session's messages, so never sent to the model.
+            CREATE TABLE IF NOT EXISTS session_notices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_session_notices_session
+            ON session_notices(session_id, id);
 
             -- Agent cron system (spec agentchron): scheduled agent runs.
             -- Stores one-shot and repeating events with their schedule
@@ -2795,6 +2818,7 @@ impl Storage {
                 "background_tasks",
                 "todos",
                 "trigger_rules",
+                "session_notices",
                 "sessions",
             ] {
                 let column = if table == "sessions" {
@@ -6884,6 +6908,53 @@ impl Storage {
             ],
         )?;
         Ok(())
+    }
+
+    /// Keep a display-only notice for `session_id` until the session is
+    /// opened, dropping its oldest beyond [`SESSION_NOTICES_MAX`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn add_session_notice(&self, session_id: &str, message: &str) -> Result<()> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO session_notices (session_id, message, created_at) VALUES (?1, ?2, ?3)",
+            params![session_id, message, chrono::Utc::now().to_rfc3339()],
+        )?;
+        tx.execute(
+            "DELETE FROM session_notices WHERE session_id = ?1 AND id NOT IN \
+             (SELECT id FROM session_notices WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2)",
+            params![session_id, SESSION_NOTICES_MAX as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove and return `session_id`'s kept notices, oldest first. Taking
+    /// is one transaction, so each notice is shown once even when two
+    /// frontends open the session together.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the read or the delete fails.
+    pub fn take_session_notices(&self, session_id: &str) -> Result<Vec<String>> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction()?;
+        let messages = {
+            let mut stmt = tx.prepare_cached(
+                "SELECT message FROM session_notices WHERE session_id = ?1 ORDER BY id",
+            )?;
+            stmt.query_map(params![session_id], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        tx.execute(
+            "DELETE FROM session_notices WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.commit()?;
+        Ok(messages)
     }
 
     /// Every stored trigger rule, oldest first (FR-002).

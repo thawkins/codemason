@@ -9,7 +9,8 @@
   true. Opt in with `"piegap": { "triggers": true }`. Create rules with
   `/triggers add [--repeat] [--promote]` or the `trigger_add` tool (asks
   permission); a background poller checks them every 30 s, fires each change
-  once even with the TUI and GUI open, and posts a notice to the session.
+  once even with the TUI and GUI open, and posts a notice to the session
+  (kept until you open the session, if it isn't open).
   `/triggers` and session archives now read the stored rules (they always
   showed none before).
 - Research site filters: `--site`, `--exclude-site` and `--prefer-sites` on

@@ -697,6 +697,8 @@ mod test_teams_window_table;
 mod test_text_selection;
 #[path = "test_theme_command.rs"]
 mod test_theme_command;
+#[path = "test_trigger_notice_replay.rs"]
+mod test_trigger_notice_replay;
 #[path = "test_trigger_poller.rs"]
 mod test_trigger_poller;
 #[path = "test_triggers_slash.rs"]

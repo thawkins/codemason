@@ -5708,6 +5708,14 @@ impl App {
         // Structural change: restored messages replace the current timeline,
         // so the per-message render cache must be rebuilt from scratch.
         self.reset_message_cache();
+        // Trigger notices raised while this session was closed. Shown like a
+        // live notice: display-only, never stored as a message.
+        match self.storage.take_session_notices(session_id) {
+            Ok(notices) => notices
+                .iter()
+                .for_each(|notice| self.on_agent_notice(notice)),
+            Err(e) => tracing::warn!(session_id, error = %e, "could not read kept notices"),
+        }
 
         // Rebuild tool_step_map from restored tool calls and populate log
         // (step count comes from event_bus, not local counter)

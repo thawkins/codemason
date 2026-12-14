@@ -2640,6 +2640,7 @@ Conditions, checked every poll interval with no model call:
 A rule fires once and is then disabled, unless added with `--repeat`, which
 fires again on every false-to-true change. The session that owns the rule
 gets a notice when it fires; `--promote` also shows the run's final reply.
+If the session isn't open, the notice waits and shows when you open it.
 Notices never start a turn. Manage rules with `/triggers list`, `enable`,
 `disable`, `remove` and `status`.
 

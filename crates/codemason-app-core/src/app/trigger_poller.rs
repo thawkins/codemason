@@ -254,7 +254,7 @@ async fn fire_edge(
     };
     let Some(agent_manager) = session_processor.agent_manager.get().cloned() else {
         notify(format!(
-            "Trigger {rule_id} fired ({}) but no agent runtime is available to run it.",
+            "{TRIGGER_NOTICE_PREFIX}{rule_id} fired ({}) but no agent runtime is available to run it.",
             rule.condition
         ));
         return true;
@@ -272,7 +272,7 @@ async fn fire_edge(
     {
         Ok(task) => {
             notify(format!(
-                "Trigger {rule_id} fired ({}): started a background run.",
+                "{TRIGGER_NOTICE_PREFIX}{rule_id} fired ({}): started a background run.",
                 rule.condition
             ));
             if rule.promote_to_chat {
@@ -292,12 +292,17 @@ async fn fire_edge(
             }
         }
         Err(e) => notify(format!(
-            "Trigger {rule_id} fired ({}) but its run could not start: {e}",
+            "{TRIGGER_NOTICE_PREFIX}{rule_id} fired ({}) but its run could not start: {e}",
             rule.condition
         )),
     }
     true
 }
+
+/// How every notice this poller posts begins. The app keeps a notice with
+/// this prefix for a session that is not open, and shows it when the session
+/// is opened (other notices are about a turn in progress and would be stale).
+pub const TRIGGER_NOTICE_PREFIX: &str = "Trigger ";
 
 /// Wait for a fired run to finish and show its final reply in the owning
 /// session as a display-only notice (`promote_to_chat`).
@@ -318,7 +323,7 @@ async fn promote_result(
             // before the waiter was registered; say so rather than go quiet.
             bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),
-                message: format!("Trigger {rule_id} result is no longer available."),
+                message: format!("{TRIGGER_NOTICE_PREFIX}{rule_id} result is no longer available."),
             });
             return;
         };
@@ -332,7 +337,7 @@ async fn promote_result(
             .unwrap_or("(no reply)");
         bus.publish(Event::AgentNotice {
             session_id: session_id.to_string(),
-            message: format!("Trigger {rule_id} result:\n{reply}"),
+            message: format!("{TRIGGER_NOTICE_PREFIX}{rule_id} result:\n{reply}"),
         });
         return;
     }

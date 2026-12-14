@@ -6287,7 +6287,10 @@ friends), together with its last observed state and an edge sequence number.
   `general` agent. A fire-once rule is disabled by the claim.
 - **Display-only result:** the owning session receives an `AgentNotice`
   ("Trigger <id> fired ..."); with `promote_to_chat` a second notice carries
-  the run's final reply. Neither enters model history nor starts a turn.
+  the run's final reply. Neither enters model history nor starts a turn. A
+  notice for a session that is not open is kept in `session_notices`
+  (schema 23, the newest 50 per session) and shown once when the session is
+  loaded.
 - **`/triggers`:** `add`, `list`, `enable`, `disable`, `remove`, `status`,
   `help`, all against the current session's stored rules.
 - **Archives:** session export writes the session's rules to
