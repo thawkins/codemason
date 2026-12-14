@@ -2768,6 +2768,11 @@ impl SessionProcessor {
     ) -> std::ops::ControlFlow<StepExit> {
         self.run_step_gates(env, state).await?;
         let step = self.advance_step(env, state).await?;
+        crate::hooks::fire_turn_start_hooks(
+            &env.turn.parsed_hook_configs,
+            &env.turn.working_dir,
+            step,
+        );
         self.publish_tools_sent(env, step);
 
         // Maybe compact (per-iteration pre-send check) - T-008, FR-003,
@@ -2786,10 +2791,15 @@ impl SessionProcessor {
         // No tool calls - the loop ends here. The agent's text response
         // is the final answer for this turn.
         if llm_result.tool_calls.is_empty() {
-            return std::ops::ControlFlow::Break(
-                self.finish_text_only_step(env, state, step, &mut llm_result)
-                    .await,
+            let exit = self
+                .finish_text_only_step(env, state, step, &mut llm_result)
+                .await;
+            crate::hooks::fire_turn_end_hooks(
+                &env.turn.parsed_hook_configs,
+                &env.turn.working_dir,
+                step,
             );
+            return std::ops::ControlFlow::Break(exit);
         }
 
         // T-011 (FR-016): safe point between the LLM response and the
@@ -2808,6 +2818,11 @@ impl SessionProcessor {
         state.consecutive_stall_nudges = 0;
 
         self.inject_background_and_save(env, state).await;
+        crate::hooks::fire_turn_end_hooks(
+            &env.turn.parsed_hook_configs,
+            &env.turn.working_dir,
+            step,
+        );
         std::ops::ControlFlow::Continue(())
     }
 
@@ -3995,6 +4010,13 @@ impl SessionProcessor {
         .await;
         match compact_result {
             Ok(outcome) => {
+                crate::hooks::fire_compaction_hooks(
+                    &turn.parsed_hook_configs,
+                    &turn.working_dir,
+                    "auto",
+                    outcome.original_tokens,
+                    outcome.compressed_tokens,
+                );
                 self.store_pre_send_compaction(
                     session_id,
                     &outcome.compaction_message,

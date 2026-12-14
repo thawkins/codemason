@@ -1506,3 +1506,86 @@ async fn test_permission_denial_fires_on_permission_denied_hook() -> Result<()> 
     );
     Ok(())
 }
+
+/// Reads `path` once it holds `lines` lines, waiting for the hooks that
+/// `fire_hooks` runs on spawned tasks.
+async fn wait_for_hook_lines(path: &std::path::Path, lines: usize) -> Vec<String> {
+    for _ in 0..50 {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if text.lines().count() >= lines {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let mut seen: Vec<String> = std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    seen.sort();
+    seen
+}
+
+/// Every agent-loop step fires `on_turn_start` when it begins and
+/// `on_turn_end` when it completes, each with `CODEMASON_TURN_NUMBER` set to
+/// the step. A tool call followed by a text reply is two steps.
+#[tokio::test]
+async fn test_turn_hooks_fire_for_every_step_with_the_turn_number() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let marker_dir = crate::test_temp_dir().expect("marker dir");
+    let log = marker_dir.path().join("turn-hooks.log");
+    // Forward slashes: hooks run in a POSIX shell, which reads a Windows `\`
+    // as an escape and would write a different path.
+    let log_path = log.display().to_string().replace('\\', "/");
+    let config = serde_json::json!({
+        "hooks": [
+            {
+                "trigger": "on_turn_start",
+                "command": format!("echo \"start $CODEMASON_TURN_NUMBER\" >> '{log_path}'"),
+                "timeout_secs": 5,
+            },
+            {
+                "trigger": "on_turn_end",
+                "command": format!("echo \"end $CODEMASON_TURN_NUMBER\" >> '{log_path}'"),
+                "timeout_secs": 5,
+            },
+        ]
+    })
+    .to_string();
+    let harness = make_processor(
+        event_bus,
+        vec![
+            ScriptedReply::ToolCall {
+                name: "calculator".to_string(),
+                args: r#"{"expression": "1+1"}"#.to_string(),
+            },
+            ScriptedReply::Text("done".to_string()),
+        ],
+        Vec::new(),
+        true,
+        &config,
+    )?;
+    let session = harness
+        .processor
+        .session_manager
+        .create_session(harness.working_dir.clone())
+        .expect("session created");
+
+    harness
+        .processor
+        .process_message(
+            &session.id,
+            "add them",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("the turn succeeds");
+
+    assert_eq!(
+        wait_for_hook_lines(&log, 4).await,
+        ["end 1", "end 2", "start 1", "start 2"],
+        "each of the two steps fires on_turn_start and on_turn_end once"
+    );
+    Ok(())
+}

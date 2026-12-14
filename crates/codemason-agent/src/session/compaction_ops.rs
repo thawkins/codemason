@@ -221,6 +221,18 @@ impl SessionProcessor {
             kept_messages = outcome.kept_message_count,
             "session compaction complete"
         );
+        // Hooks run in the session's working directory, as a turn's do.
+        let working_dir = self.session_manager.get_session(session_id)?.map_or_else(
+            || std::env::current_dir().unwrap_or_default(),
+            |s| s.directory,
+        );
+        crate::hooks::fire_compaction_hooks(
+            &crate::hooks::session_hook_configs(&cfg, &working_dir),
+            &working_dir,
+            reason,
+            outcome.original_tokens,
+            outcome.compressed_tokens,
+        );
         Ok(outcome)
     }
 
