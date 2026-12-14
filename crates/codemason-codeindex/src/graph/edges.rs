@@ -468,8 +468,10 @@ pub fn derive_edges_from_inputs(
 
 /// Derive the full edge set restricted to a single language - pure in-memory.
 ///
-/// Like [`derive_edges_from_inputs`] but only emits edges whose source and
-/// target symbols live in files of `language`.
+/// Like [`derive_edges_from_inputs`] but only emits edges whose source
+/// reference and source symbol live in files of `language`. Targets are not
+/// filtered: a reference can still link to a same-named symbol in a file of
+/// another language.
 pub fn derive_edges_from_inputs_for_language(
     inputs: &GraphInputs,
     language: &str,

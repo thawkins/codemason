@@ -251,6 +251,18 @@ fn test_detect_communities_sorted_by_size_descending() {
     );
 }
 
+#[test]
+fn test_detect_persists_community_labels() {
+    let (store, _a1, _b1) = build_two_cliques();
+    detect_communities(&store).unwrap();
+
+    // Graph export reads labels back through `query_all_communities`, so
+    // every stored row must carry the label detection assigned.
+    let rows = store.query_all_communities().unwrap();
+    assert_eq!(rows.len(), 6);
+    assert!(rows.iter().all(|(_, _, label)| label.is_some()));
+}
+
 // -- SymbolGraph::communities ---------------------------------------------
 
 #[test]
