@@ -16,6 +16,7 @@
 //!
 //! See `specs/piegap/SPEC.md` FR-002 and FR-003 for the full specification.
 
+pub mod condition;
 pub mod dynamic;
 pub mod mcp_notification;
 pub mod runtime;

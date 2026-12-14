@@ -791,6 +791,8 @@ mod test_tool_task_adapters;
 #[path = "test_transition_task.rs"]
 mod test_transition_task;
 
+#[path = "test_trigger_condition.rs"]
+mod test_trigger_condition;
 #[path = "test_trigger_runtime.rs"]
 mod test_trigger_runtime;
 
