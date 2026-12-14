@@ -6261,11 +6261,18 @@ friends), together with its last observed state and an edge sequence number.
   the previous check) and `command <cmd> succeeds` (exit 0 within 10 s, run
   in the session directory). A command must be one the bash tool would run
   without asking (`condition::command_allowed_by`: every sub-command is on
-  the safe list or allowed by name under `bash:execute`) when the rule is
-  created; at poll time a command that is no longer allowed evaluates false.
-  A free-text condition is rejected with the accepted forms. A `changes`
-  baseline is stored with the rule (`fingerprint` column), so every poller
-  compares against the same one.
+  the safe list, or else every sub-command, safe ones included, is allowed
+  by name under `bash:execute`) when the rule is created; at poll time a
+  command that is no longer allowed evaluates false. A command containing
+  a line break or command/process substitution (`$(`, a backtick, `<(`,
+  `>(`) is refused, because the split cannot judge it. A free-text
+  condition is rejected with the accepted forms. A `changes` baseline is
+  stored with the rule (`fingerprint` column) and replaced only by
+  compare-and-set, so every poller compares against the same one and a
+  slow poller cannot overwrite a newer one; clearing a rule's matched state
+  is tied to the `edge_seq` the poller read, and a fire is claimed only
+  while the rule is still enabled. The `trigger_rules` table arrived with
+  schema version 22.
 - **Poller** (`codemason_app_core::app::trigger_poller`): started beside the
   cron scheduler and stopped on quit; every `trigger.poll_interval_secs`
   (default 30, at least 5) it evaluates each enabled rule. A rule whose

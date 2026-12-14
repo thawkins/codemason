@@ -140,6 +140,8 @@ mod test_task_delete_and_snapshot_bounds;
 mod test_tasks_list_plan;
 #[path = "test_todos_migration.rs"]
 mod test_todos_migration;
+#[path = "test_trigger_rules_migration.rs"]
+mod test_trigger_rules_migration;
 #[path = "test_trigger_rules_table.rs"]
 mod test_trigger_rules_table;
 #[path = "test_update_session_missing.rs"]

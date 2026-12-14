@@ -99,7 +99,13 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// transcript. The binding is written once per event and never re-derived from
 /// the title; `tests/test_cron_storage_round_trip.rs` holds a renamed session to
 /// it.
-pub const SCHEMA_VERSION: u32 = 21;
+///
+/// Version 22 adds the `trigger_rules` table (dynamic trigger rules). A
+/// version-21 database takes the fast path and would never create it, and
+/// then every rule operation and every session delete (whose cascade names
+/// the table) fails. `tests/test_trigger_rules_migration.rs` holds a
+/// version-21 database to the repair.
+pub const SCHEMA_VERSION: u32 = 22;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
@@ -6992,21 +6998,41 @@ impl Storage {
         Ok(changed == 1)
     }
 
-    /// Record the condition's value seen at this poll.
+    /// Clear a rule's matched state once its condition is false again.
+    ///
+    /// A compare-and-set on `edge_seq`, like [`Self::claim_trigger_fire`]: a
+    /// poller holding a snapshot from before another poller claimed a new
+    /// edge cannot reset that edge's state and so make it fire twice.
+    ///
+    /// # Arguments
+    ///
+    /// * `rule_id` - the rule.
+    /// * `expected_edge_seq` - the `edge_seq` the poller read.
     ///
     /// # Errors
     ///
     /// Returns an error if the update fails.
-    pub fn set_trigger_rule_state(&self, rule_id: &str, last_state: bool) -> Result<()> {
+    pub fn clear_trigger_rule_state(&self, rule_id: &str, expected_edge_seq: u64) -> Result<bool> {
+        let expected = i64::try_from(expected_edge_seq).context("edge sequence out of range")?;
         let conn = lock_conn!(self)?;
-        conn.execute(
-            "UPDATE trigger_rules SET last_state = ?1 WHERE id = ?2",
-            params![i64::from(last_state), rule_id],
+        let changed = conn.execute(
+            "UPDATE trigger_rules SET last_state = 0 WHERE id = ?1 AND edge_seq = ?2",
+            params![rule_id, expected],
         )?;
-        Ok(())
+        Ok(changed == 1)
     }
 
-    /// Store a `changes` condition's baseline (`None` clears it).
+    /// Replace a `changes` condition's baseline (`None` clears it), only if
+    /// it is still `expected`.
+    ///
+    /// A compare-and-set, so a slow poller cannot overwrite a newer baseline
+    /// with the one it computed from an older read.
+    ///
+    /// # Arguments
+    ///
+    /// * `rule_id` - the rule.
+    /// * `expected` - the baseline the poller read.
+    /// * `fingerprint` - the new baseline.
     ///
     /// # Errors
     ///
@@ -7014,21 +7040,24 @@ impl Storage {
     pub fn set_trigger_rule_fingerprint(
         &self,
         rule_id: &str,
+        expected: Option<&str>,
         fingerprint: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let conn = lock_conn!(self)?;
-        conn.execute(
-            "UPDATE trigger_rules SET fingerprint = ?1 WHERE id = ?2",
-            params![fingerprint, rule_id],
+        let changed = conn.execute(
+            "UPDATE trigger_rules SET fingerprint = ?1 WHERE id = ?2 AND fingerprint IS ?3",
+            params![fingerprint, rule_id, expected],
         )?;
-        Ok(())
+        Ok(changed == 1)
     }
 
     /// Claim the fire of the rule's next false-to-true edge.
     ///
     /// A compare-and-set on `edge_seq`: it succeeds only while the stored
     /// sequence is still `expected_edge_seq`, so two pollers sharing this
-    /// database (the TUI and the GUI) can never both fire one edge. A
+    /// database (the TUI and the GUI) can never both fire one edge, and only
+    /// while the rule is still enabled, so a rule disabled during evaluation
+    /// does not fire from a stale snapshot. A
     /// successful claim advances the sequence, records the condition as true
     /// and the fire time, and disables the rule when `disable` (fire-once).
     ///
@@ -7051,7 +7080,7 @@ impl Storage {
         let changed = conn.execute(
             "UPDATE trigger_rules SET edge_seq = edge_seq + 1, last_state = 1, \
              fired_at = ?1, enabled = CASE WHEN ?2 THEN 0 ELSE enabled END \
-             WHERE id = ?3 AND edge_seq = ?4",
+             WHERE id = ?3 AND edge_seq = ?4 AND enabled = 1",
             params![fired_at.to_rfc3339(), disable, rule_id, expected],
         )?;
         Ok(changed == 1)

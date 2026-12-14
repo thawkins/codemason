@@ -2635,7 +2635,7 @@ Conditions, checked every poll interval with no model call:
 |---|---|
 | `<path> exists` | the file or directory exists (`~` and `$HOME` expand; relative paths start at the session's directory) |
 | `<path> changes` | its modification time or size differs from the last check |
-| `command <cmd> succeeds` | the command exits 0 within 10 s; the bash tool must already run it without asking (each part of `a && b` is checked) |
+| `command <cmd> succeeds` | the command exits 0 within 10 s; the bash tool must already run it without asking (each part of `a && b` is checked); line breaks, `$(...)`, backticks and `<(...)` are refused |
 
 A rule fires once and is then disabled, unless added with `--repeat`, which
 fires again on every false-to-true change. The session that owns the rule

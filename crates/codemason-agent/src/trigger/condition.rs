@@ -118,9 +118,13 @@ pub fn parse_condition(text: &str) -> Result<TriggerCondition, DynamicTriggerErr
     // ASCII folding keeps byte offsets, so indices into `lower` are valid in
     // `text`.
     let lower = text.to_ascii_lowercase();
+    // `get` rather than indexing: in `command succeeds` the two keywords share
+    // their space, so the range would run backwards and panic.
     let parsed = if lower.starts_with("command ") && lower.ends_with(" succeeds") {
-        let command = text["command ".len()..text.len() - " succeeds".len()].trim();
-        (!command.is_empty()).then(|| TriggerCondition::CommandSucceeds(command.to_string()))
+        text.get("command ".len()..text.len() - " succeeds".len())
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(|command| TriggerCondition::CommandSucceeds(command.to_string()))
     } else if let Some(path) = lower
         .strip_suffix(" exists")
         .map(|p| text[..p.len()].trim())
@@ -212,10 +216,16 @@ fn fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
 /// Whether the bash tool would run `command` without asking.
 ///
 /// The same decision the processor makes for a `Bash` call: the command is
-/// split into its sub-commands, a sub-command on the safe list needs no
-/// rule, and every other one must be allowed by name under `bash:execute`.
-/// Matching the whole string instead would let a narrow rule (`git*`)
-/// carry a second command (`git status; rm -rf build`) with it.
+/// split into its sub-commands; when every one is on the safe list it runs,
+/// and otherwise every sub-command, safe-listed ones included, must be
+/// allowed by name under `bash:execute`, so a deny rule on a safe command
+/// still holds. Matching the whole string instead would let a narrow rule
+/// (`git*`) carry a second command (`git status; rm -rf build`) with it.
+///
+/// A condition runs unattended, with no prompt to catch what the split
+/// misses, so syntax it cannot judge is refused outright: a line break
+/// (which the split does not treat as a separator) and command or process
+/// substitution (whose inner command is never checked by name).
 ///
 /// # Arguments
 ///
@@ -223,11 +233,17 @@ fn fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
 /// * `command` - the shell command.
 pub fn command_allowed_by(checker: &crate::permission::PermissionChecker, command: &str) -> bool {
     use crate::session::permissions::{extract_command_name, split_bash_command};
-    split_bash_command(command).iter().all(|sub| {
-        codemason_tools_core::bash::is_safe_command(sub)
-            || checker.check("bash:execute", &extract_command_name(sub))
+    const UNJUDGED: [&str; 6] = ["\n", "\r", "$(", "`", "<(", ">("];
+    if UNJUDGED.iter().any(|syntax| command.contains(syntax)) {
+        return false;
+    }
+    let subs = split_bash_command(command);
+    subs.iter()
+        .all(|sub| codemason_tools_core::bash::is_safe_command(sub))
+        || subs.iter().all(|sub| {
+            checker.check("bash:execute", &extract_command_name(sub))
                 == crate::permission::PermissionAction::Allow
-    })
+        })
 }
 
 /// Run a command condition: `true` only when it is allowed, valid, and exits

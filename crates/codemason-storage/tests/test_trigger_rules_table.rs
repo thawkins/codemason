@@ -100,8 +100,6 @@ fn test_trigger_rules_enable_delete_and_count() {
             .set_trigger_rule_enabled("nope", true)
             .expect("unknown")
     );
-    storage.set_trigger_rule_state(id, true).expect("state");
-    assert!(storage.list_trigger_rules_for("s1").expect("list")[0].last_state);
     assert!(storage.delete_trigger_rule(id).expect("delete"));
     assert!(!storage.delete_trigger_rule("nope").expect("delete unknown"));
     assert_eq!(storage.count_trigger_rules_for("s1").expect("count"), 0);
@@ -140,7 +138,7 @@ fn test_trigger_rules_fingerprint_round_trip() {
     );
 
     storage
-        .set_trigger_rule_fingerprint(r.id.as_str(), Some("12.5:40"))
+        .set_trigger_rule_fingerprint(r.id.as_str(), None, Some("12.5:40"))
         .expect("store fingerprint");
 
     assert_eq!(
@@ -149,4 +147,83 @@ fn test_trigger_rules_fingerprint_round_trip() {
             .as_deref(),
         Some("12.5:40")
     );
+}
+
+/// A rule disabled while a poller was evaluating it must not fire: the claim
+/// checks `enabled`, because disabling does not move `edge_seq`.
+#[test]
+fn test_trigger_rules_claim_refuses_a_disabled_rule() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let r = rule("x exists", "go");
+    storage.insert_trigger_rule("s1", &r).expect("insert");
+    let id = r.id.as_str();
+    assert!(
+        storage
+            .set_trigger_rule_enabled(id, false)
+            .expect("disable")
+    );
+
+    assert!(
+        !storage
+            .claim_trigger_fire(id, 0, Utc::now(), false)
+            .expect("claim"),
+        "a disabled rule cannot be claimed"
+    );
+    assert_eq!(
+        storage.list_trigger_rules_for("s1").expect("list")[0].edge_seq,
+        0
+    );
+}
+
+/// The baseline is a compare-and-set, so a slow poller cannot overwrite a
+/// newer observation with an older one.
+#[test]
+fn test_trigger_rules_fingerprint_is_compare_and_set() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let r = rule("a.log changes", "run a");
+    storage.insert_trigger_rule("s1", &r).expect("insert");
+    let id = r.id.as_str();
+
+    assert!(
+        storage
+            .set_trigger_rule_fingerprint(id, None, Some("1.0:1"))
+            .expect("first")
+    );
+    assert!(
+        !storage
+            .set_trigger_rule_fingerprint(id, None, Some("0.5:1"))
+            .expect("stale"),
+        "a write based on an old baseline loses"
+    );
+    assert_eq!(
+        storage.list_trigger_rules().expect("list")[0]
+            .fingerprint
+            .as_deref(),
+        Some("1.0:1")
+    );
+}
+
+/// Clearing the matched state is tied to the edge the poller read, so a
+/// poller holding a stale snapshot cannot reset an edge another one claimed.
+#[test]
+fn test_trigger_rules_state_clear_is_tied_to_the_edge() {
+    let storage = Storage::open_in_memory().expect("storage");
+    let r = rule("x exists", "go");
+    storage.insert_trigger_rule("s1", &r).expect("insert");
+    let id = r.id.as_str();
+    assert!(
+        storage
+            .claim_trigger_fire(id, 0, Utc::now(), false)
+            .expect("claim")
+    );
+
+    assert!(
+        !storage
+            .clear_trigger_rule_state(id, 0)
+            .expect("stale clear"),
+        "a snapshot from before the claim cannot clear it"
+    );
+    assert!(storage.list_trigger_rules_for("s1").expect("list")[0].last_state);
+    assert!(storage.clear_trigger_rule_state(id, 1).expect("clear"));
+    assert!(!storage.list_trigger_rules_for("s1").expect("list")[0].last_state);
 }

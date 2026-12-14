@@ -190,15 +190,29 @@ async fn poll_rule(
         evaluate_condition(&condition, &dir, &mut condition_state, &command_allowed).await;
     let fingerprint = condition_state.to_stored();
     if fingerprint != row.fingerprint {
-        if let Err(e) = storage.set_trigger_rule_fingerprint(rule_id, fingerprint.as_deref()) {
-            tracing::warn!(rule_id, error = %e, "could not store a trigger rule's baseline");
+        // Compare-and-set against the baseline this poller read. Losing means
+        // another poller recorded a newer observation meanwhile; this one is
+        // stale, so it is dropped rather than acted on.
+        match storage.set_trigger_rule_fingerprint(
+            rule_id,
+            row.fingerprint.as_deref(),
+            fingerprint.as_deref(),
+        ) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(e) => {
+                tracing::warn!(rule_id, error = %e, "could not store a trigger rule's baseline");
+                return false;
+            }
         }
     }
 
     match (matched, row.last_state) {
         (true, false) => fire_edge(storage, session_processor, state, row, &dir).await,
         (false, true) => {
-            if let Err(e) = storage.set_trigger_rule_state(rule_id, false) {
+            // Tied to the edge this poller read, so a stale snapshot cannot
+            // reset an edge another poller has claimed since.
+            if let Err(e) = storage.clear_trigger_rule_state(rule_id, row.edge_seq) {
                 tracing::warn!(rule_id, error = %e, "could not record a trigger rule's state");
             }
             false
@@ -262,11 +276,18 @@ async fn fire_edge(
                 rule.condition
             ));
             if rule.promote_to_chat {
+                // Register as a waiter at once: the owning session's turn
+                // reaps finished detached tasks that nobody waits on, which
+                // would drop the reply before the watcher reads it.
+                let waiting = agent_manager.increment_waiter(&task.id).await;
                 let bus = Arc::clone(&session_processor.event_bus);
                 let session_id = row.session_id.clone();
                 let rule_id = rule_id.to_string();
                 tokio::spawn(async move {
                     promote_result(&agent_manager, &task.id, &bus, &session_id, &rule_id).await;
+                    if waiting {
+                        agent_manager.decrement_waiter(&task.id).await;
+                    }
                 });
             }
         }
@@ -280,6 +301,9 @@ async fn fire_edge(
 
 /// Wait for a fired run to finish and show its final reply in the owning
 /// session as a display-only notice (`promote_to_chat`).
+///
+/// "Finish" is a terminal status: a suspended run is resumable, so the
+/// watcher keeps waiting for its real reply.
 async fn promote_result(
     agent_manager: &codemason_agent::task::AgentManager,
     task_id: &str,
@@ -290,9 +314,15 @@ async fn promote_result(
     loop {
         tokio::time::sleep(PROMOTE_POLL).await;
         let Some(task) = agent_manager.get_task(task_id).await else {
+            // Only reachable if the run finished and was reaped in the instant
+            // before the waiter was registered; say so rather than go quiet.
+            bus.publish(Event::AgentNotice {
+                session_id: session_id.to_string(),
+                message: format!("Trigger {rule_id} result is no longer available."),
+            });
             return;
         };
-        if super::cron::still_executing(&task.status) {
+        if !task.status.is_terminal() {
             continue;
         }
         let reply = task

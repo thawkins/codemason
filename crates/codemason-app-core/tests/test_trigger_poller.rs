@@ -191,3 +191,36 @@ async fn test_trigger_tick_changes_rule_fires_once_across_two_pollers() {
     fired += tick(&app, &mut gui).await;
     assert_eq!(fired, 1, "one modification, one fire");
 }
+
+/// A promoted run's reply reaches the owning session even when that
+/// session's turn drains (and reaps) finished detached tasks before the
+/// watcher reads the result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_trigger_tick_promoted_result_survives_a_drain() {
+    let (_guard, _env, temp) = slash_support::enter_project(TRIGGERS_ON);
+    let mut app = slash_support::app_with_session();
+    // The run hits the unregistered test model and is cut off after 1 s.
+    let manager = support::attach_runtime(&mut app, 1);
+    let mut rule = TriggerRule::new("x.done exists", "run the checks");
+    rule.promote_to_chat = true;
+    app.storage
+        .insert_trigger_rule(SESSION, &rule)
+        .expect("insert rule");
+    std::fs::write(temp.path().join("x.done"), "").expect("create flag");
+    let mut events = Arc::clone(&app.session_processor.event_bus).subscribe();
+
+    assert_eq!(tick(&app, &mut PollerState::default()).await, 1);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut promoted = false;
+    while !promoted && tokio::time::Instant::now() < deadline {
+        // The owning session's turn reaps finished detached tasks.
+        let _ = manager.drain_completed(SESSION).await;
+        while let Ok(event) = events.try_recv() {
+            if let codemason_types::event::Event::AgentNotice { message, .. } = event {
+                promoted |= message.contains("result:");
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(promoted, "the promoted reply was lost to the drain");
+}

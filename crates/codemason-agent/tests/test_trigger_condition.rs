@@ -174,8 +174,8 @@ fn test_command_allowed_matches_the_bash_tool_per_sub_command() {
         "a second sub-command is checked on its own"
     );
     assert!(
-        command_allowed_by(&git, "git status && ls"),
-        "a safe sub-command needs no rule"
+        !command_allowed_by(&git, "git status && ls"),
+        "once one sub-command is not safe-listed, every name needs a rule"
     );
     assert!(
         command_allowed_by(&PermissionChecker::new(vec![]), "ls target"),
@@ -185,4 +185,43 @@ fn test_command_allowed_matches_the_bash_tool_per_sub_command() {
         command_allowed_by(&allowing("cargo"), "cargo test --workspace"),
         "a name rule allows the command with its arguments"
     );
+}
+
+#[test]
+fn test_parse_command_with_no_command_is_rejected() {
+    assert!(parse_condition("command succeeds").is_err());
+    assert!(parse_condition("COMMAND  SUCCEEDS").is_err());
+}
+
+#[test]
+fn test_command_allowed_honours_a_deny_on_a_safe_sub_command() {
+    let checker = PermissionChecker::new(vec![
+        PermissionRule {
+            permission: Permission::Bash,
+            pattern: Some("cargo".to_string()),
+            action: PermissionAction::Allow,
+        },
+        PermissionRule {
+            permission: Permission::Bash,
+            pattern: Some("ls".to_string()),
+            action: PermissionAction::Deny,
+        },
+    ]);
+    assert!(!command_allowed_by(&checker, "cargo check && ls"));
+    assert!(command_allowed_by(&checker, "cargo check"));
+}
+
+#[test]
+fn test_command_allowed_rejects_syntax_the_split_cannot_judge() {
+    let git = allowing("git");
+    for command in [
+        "git status\nrm -f build.done",
+        "git status\rrm -f build.done",
+        "git log $(rm -f build.done)",
+        "git log `rm -f build.done`",
+        "git diff <(rm -f build.done)",
+        "git diff >(rm -f build.done)",
+    ] {
+        assert!(!command_allowed_by(&git, command), "{command:?}");
+    }
 }
