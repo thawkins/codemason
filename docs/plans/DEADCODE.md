@@ -223,6 +223,26 @@ Progress:
     `derive_ref_edges` links a reference to the first
     `MAX_CANDIDATES_PER_REF` same-name symbols in database order, unranked.
     Wire the ranking into edge derivation or delete the module.
+- `codemason-specs`: done. Removed `SpecCommand::build_tasks_status`,
+  `build_tasks_message` and `build_govcreate_message` (`/spec tasks` reports
+  only on completion; `/spec govcreate` shows a live progress block, a status
+  line and a log entry), `Constitution::article_by_number` and
+  `article_by_title` (production looks articles up with `article_for_gate`),
+  `SpecTemplate::generate_with_research` (wrapper over
+  `generate_with_checklist`), and the `impl_runner` helpers
+  `build_progress_update`, `build_completion_summary`,
+  `build_cancellation_summary`, `build_blocked_summary`, `find_dependents`
+  and `parse_impl_args` (an in-process runner design: `/spec impl` is parsed
+  by `SpecCommand::parse`, and the agent reports progress and marks blocked
+  tasks itself). Kept `validate_amendments` (now called by
+  `validate_constitution`), `SpecIo::create_spec_dir` (fixture used by tests
+  in four crates), `Spec::feedback_md_path` (mirrors `spec_md_path` and
+  `plan_md_path`), and the `Report` predicates (`has_errors`,
+  `has_warnings`, `has_clarifications`, `has_consistency_issues`,
+  `has_phase_gate_issues`, `phase_gate_issue_count`) and
+  `PhaseMinusOneGates::is_all_checked` / `has_all_required_gates`: one-line
+  queries over used siblings that about 70 test assertions read; rewriting
+  them would cost more than the code saved.
 
 ## Execution order and verification
 

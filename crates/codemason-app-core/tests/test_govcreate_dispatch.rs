@@ -2,9 +2,8 @@
 //! surface in the `/spec` arm of `slash.rs`.
 //!
 //! Verifies that `/spec govcreate <args>` dispatches to the `GovCreate` arm
-//! and reports through the NFR-005 message builders (`From: /spec govcreate`
-//! prefix, no `[err]`), that `/spec govcreate` with missing positionals stays
-//! a usage status, that a parseable-but-invalid invocation renders the
+//! and reports through the NFR-005 status and log builders, that
+//! `/spec govcreate` with missing positionals stays a usage status, that a parseable-but-invalid invocation renders the
 //! dedicated govcreate usage block (not the generic `/spec help` table), and
 //! that `/spec help` advertises `govcreate` with a worked example and accepts
 //! the dedicated usage block.
@@ -57,33 +56,21 @@ fn split_row_cells(row: &str) -> Vec<String> {
 }
 #[test]
 fn test_govcreate_valid_invocation_reports_via_nfr005_builders() {
-    let mut app = make_app();
-    let body = rendered(
-        &mut app,
-        &codemason_specs::SpecCommand::build_govcreate_message(
-            "payments-arch",
-            "https://example.gov/arch",
-            "./out",
-        ),
-    );
-
-    assert!(
-        body.starts_with("From: /spec govcreate"),
-        "the message must carry the surface prefix (NFR-005): {body}"
-    );
-    assert!(
-        body.contains("payments-arch")
-            && body.contains("example.gov/arch")
-            && body.contains("./out"),
-        "the message must name every input: {body}"
-    );
-    assert!(body.contains("SPEC.md") && body.contains("TESTPLAN.md"));
-    assert!(
-        !body.contains("[err]"),
-        "a valid invocation is not an error: {body}"
-    );
+    // The dispatch arm shows the run through the status line and the log
+    // entry (NFR-005); both must name the spec, and the log every input.
     let status = codemason_specs::SpecCommand::build_govcreate_status("payments-arch");
     assert!(status.contains("payments-arch"), "status: {status}");
+    let log = codemason_specs::SpecCommand::build_govcreate_log(
+        "payments-arch",
+        "https://example.gov/arch",
+        "./out",
+        false,
+    );
+    assert!(
+        log.contains("payments-arch") && log.contains("example.gov/arch") && log.contains("./out"),
+        "the log must name every input: {log}"
+    );
+    assert!(!log.contains("[err]"), "a valid run is not an error: {log}");
 }
 
 #[test]

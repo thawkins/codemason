@@ -1832,25 +1832,6 @@ Rules:
 
     // -- Tasks helpers (FR-005, T-006, FR-013, T-023) --
 
-    /// Build the user-facing status string for a tasks extraction operation.
-    #[must_use]
-    pub fn build_tasks_status(spec_id: &str) -> String {
-        format!("spec: extracting specs/{spec_id}/TASKS.md from PLAN.md...")
-    }
-
-    /// Build the assistant message shown when a tasks extraction starts.
-    #[must_use]
-    pub fn build_tasks_message(spec_id: &str) -> String {
-        format!(
-            "From: /spec tasks\n[notice] **Extracting task list...**\n\n\
-             Reading `specs/{spec_id}/PLAN.md` and generating a standalone \
-             `specs/{spec_id}/TASKS.md` with the ordered task table. \
-             Also generating `specs/{spec_id}/quickstart.md` with key \
-             validation scenarios from `SPEC.md`.\n\n\
-             This is a deterministic extraction - no LLM call required."
-        )
-    }
-
     /// Build the log entry for a tasks extraction operation.
     #[must_use]
     pub fn build_tasks_log(spec_id: &str) -> String {
@@ -2398,26 +2379,6 @@ Use the `Write` tool to write `PLAN.md` and `TESTPLAN.md`. Ensure the plan and t
     #[must_use]
     pub fn build_govcreate_status(spec_id: &str) -> String {
         format!("spec govcreate: {spec_id}")
-    }
-
-    /// Build the assistant message shown when a govcreate run starts
-    /// (FR-003, NFR-005).
-    #[must_use]
-    pub fn build_govcreate_message(
-        spec_id: &str,
-        content_ref: &str,
-        target_folder: &str,
-    ) -> String {
-        format!(
-            "From: /spec govcreate\n\
-             **Creating project from architecture document...**\n\n\
-             - Spec ID: `{spec_id}`\n\
-             - Content reference: `{content_ref}`\n\
-             - Target folder: `{target_folder}`\n\n\
-             The run acquires the referenced content, extracts the architecture structure, \
-             generates `specs/{spec_id}/SPEC.md`, `PLAN.md`, and `TESTPLAN.md`, then \
-             scaffolds the project. This may take a few moments."
-        )
     }
 
     /// Build the log entry for a govcreate run (NFR-005).

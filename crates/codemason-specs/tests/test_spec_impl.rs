@@ -3,10 +3,6 @@
 //! Tests the full flow of parsing a PLAN.md, resolving execution order,
 //! and constructing implementation prompts.
 
-use codemason_specs::impl_runner::{
-    build_blocked_summary, build_cancellation_summary, build_completion_summary,
-    build_progress_update, find_dependents, parse_impl_args,
-};
 use codemason_specs::plan_parser::{
     Effort, PlanParser, PlanTask, Priority, resolve_execution_order,
 };
@@ -266,124 +262,6 @@ fn test_dependency_range_word_forms() {
     let order = resolve_execution_order(&tasks).unwrap();
     let last = order.iter().position(|&i| tasks[i].id == "T-004").unwrap();
     assert_eq!(last, order.len() - 1);
-}
-
-#[test]
-fn test_parse_impl_args_all_variants() {
-    // Basic
-    let (name, opts) = parse_impl_args("myspec").unwrap();
-    assert_eq!(name, "myspec");
-    assert!(opts.task_id.is_none());
-    assert!(!opts.dry_run);
-
-    // With task
-    let (name, opts) = parse_impl_args("myspec --task T-003").unwrap();
-    assert_eq!(name, "myspec");
-    assert_eq!(opts.task_id.as_deref(), Some("T-003"));
-
-    // Dry run
-    let (_name, opts) = parse_impl_args("myspec --dry-run").unwrap();
-    assert!(opts.dry_run);
-
-    // All options
-    let (_name, opts) = parse_impl_args("myspec --task T-005 --dry-run").unwrap();
-    assert_eq!(opts.task_id.as_deref(), Some("T-005"));
-    assert!(opts.dry_run);
-
-    // Empty
-    assert!(parse_impl_args("").is_err());
-
-    // Unknown option
-    assert!(parse_impl_args("myspec --verbose").is_err());
-
-    // Missing task ID
-    assert!(parse_impl_args("myspec --task").is_err());
-}
-
-#[test]
-fn test_progress_and_completion_messages() {
-    let progress = build_progress_update("MySpec", "T-001", 3, 12, Some("T-002"));
-    assert!(progress.contains("[ok] T-001"));
-    assert!(progress.contains("3/12"));
-    assert!(progress.contains("Next: T-002"));
-
-    let progress_last = build_progress_update("MySpec", "T-012", 12, 12, None);
-    assert!(progress_last.contains("12/12"));
-    assert!(!progress_last.contains("Next"));
-
-    let completion = build_completion_summary("MySpec", 12);
-    assert!(completion.contains("[done]"));
-    assert!(completion.contains("implemented"));
-
-    let cancel = build_cancellation_summary("MySpec", 5, 12);
-    assert!(cancel.contains("[!]"));
-    assert!(cancel.contains("5/12"));
-    assert!(cancel.contains("in_progress"));
-
-    let blocked = build_blocked_summary("T-003", &["T-005".into(), "T-007".into()]);
-    assert!(blocked.contains("[blocked]"));
-    assert!(blocked.contains("T-003"));
-    assert!(blocked.contains("T-005"));
-}
-
-#[test]
-fn test_find_dependents_transitive() {
-    let tasks = vec![
-        PlanTask {
-            id: "T-001".into(),
-            title: "A".into(),
-            requirement: "FR-001".into(),
-            effort: Effort::S,
-            priority: Priority::Critical,
-            dependencies: vec![],
-            status: TaskStatus::Pending,
-            milestone: None,
-            completed_at: None,
-        },
-        PlanTask {
-            id: "T-002".into(),
-            title: "B".into(),
-            requirement: "FR-002".into(),
-            effort: Effort::S,
-            priority: Priority::High,
-            dependencies: vec!["T-001".into()],
-            status: TaskStatus::Pending,
-            milestone: None,
-            completed_at: None,
-        },
-        PlanTask {
-            id: "T-003".into(),
-            title: "C".into(),
-            requirement: "FR-003".into(),
-            effort: Effort::M,
-            priority: Priority::High,
-            dependencies: vec!["T-001".into()],
-            status: TaskStatus::Pending,
-            milestone: None,
-            completed_at: None,
-        },
-        PlanTask {
-            id: "T-004".into(),
-            title: "D".into(),
-            requirement: "FR-004".into(),
-            effort: Effort::L,
-            priority: Priority::Medium,
-            dependencies: vec!["T-002".into(), "T-003".into()],
-            status: TaskStatus::Pending,
-            milestone: None,
-            completed_at: None,
-        },
-    ];
-
-    let deps = find_dependents(&tasks, "T-001");
-    assert!(deps.contains(&"T-002".to_string()));
-    assert!(deps.contains(&"T-003".to_string()));
-    assert!(deps.contains(&"T-004".to_string()));
-
-    // Only direct and transitive from T-002
-    let deps = find_dependents(&tasks, "T-002");
-    assert!(deps.contains(&"T-004".to_string()));
-    assert!(!deps.contains(&"T-003".to_string()));
 }
 
 /// `SpecImplRunner::build_single_task_prompt` is the per-task prompt used by

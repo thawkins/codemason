@@ -1237,32 +1237,6 @@ fn test_spec_help_specify_mentions_from_research() {
 // -- Tasks handler tests (FR-005, T-006) -----------------------------------
 
 #[test]
-fn test_tasks_status_mentions_tasks_md() {
-    let status = SpecCommand::build_tasks_status("myspec");
-    assert!(
-        status.contains("specs/myspec/TASKS.md"),
-        "status should mention TASKS.md path: {status}"
-    );
-    assert!(
-        status.contains("PLAN.md"),
-        "status should mention PLAN.md: {status}"
-    );
-}
-
-#[test]
-fn test_tasks_message_mentions_extraction() {
-    let msg = SpecCommand::build_tasks_message("myspec");
-    assert!(
-        msg.contains("specs/myspec/PLAN.md"),
-        "message should mention PLAN.md: {msg}"
-    );
-    assert!(
-        msg.contains("specs/myspec/TASKS.md"),
-        "message should mention TASKS.md: {msg}"
-    );
-}
-
-#[test]
 fn test_tasks_log_mentions_both_files() {
     let log = SpecCommand::build_tasks_log("myspec");
     assert!(
@@ -1907,19 +1881,6 @@ fn test_build_tasks_completion_message_mentions_quickstart() {
     assert!(
         msg.contains("validation scenarios"),
         "completion message should mention validation scenarios: {msg}"
-    );
-}
-
-#[test]
-fn test_build_tasks_message_mentions_quickstart() {
-    let msg = SpecCommand::build_tasks_message("myspec");
-    assert!(
-        msg.contains("quickstart.md"),
-        "tasks message should mention quickstart.md: {msg}"
-    );
-    assert!(
-        msg.contains("validation scenarios"),
-        "tasks message should mention validation scenarios: {msg}"
     );
 }
 

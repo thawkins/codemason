@@ -26,10 +26,11 @@ fn test_spec_template_contains_sections() {
 #[test]
 fn test_spec_template_with_research_emits_related_section() {
     let id = SpecId::new("test").unwrap();
-    let md = SpecTemplate::generate_with_research(
+    let md = SpecTemplate::generate_with_checklist(
         &id,
         "Test Title",
         &["rust-async".to_string(), "tokio-runtime".to_string()],
+        false,
     );
     assert!(md.contains("## Related Research"));
     assert!(md.contains("`rust-async`"));
@@ -41,7 +42,7 @@ fn test_spec_template_with_research_emits_related_section() {
 #[test]
 fn test_spec_template_without_research_omits_related_section() {
     let id = SpecId::new("test").unwrap();
-    let md = SpecTemplate::generate_with_research(&id, "Test Title", &[]);
+    let md = SpecTemplate::generate_with_checklist(&id, "Test Title", &[], false);
     assert!(!md.contains("## Related Research"));
     assert!(!md.contains("research: ["));
 }
@@ -408,15 +409,15 @@ fn test_plan_template_checklist_placed_before_definition_of_done() {
     );
 }
 
-/// Verify checklist is omitted when `generate_with_research` is called
-/// (which delegates to `generate_with_checklist` with `include_checklist=false`).
+/// Verify the checklist is omitted for a research-linked spec when
+/// `include_checklist` is `false`.
 #[test]
-fn test_spec_template_generate_with_research_has_no_checklist() {
+fn test_spec_template_research_without_checklist_flag_has_no_checklist() {
     let id = SpecId::new("test").unwrap();
-    let md = SpecTemplate::generate_with_research(&id, "Test Title", &["item".to_string()]);
+    let md = SpecTemplate::generate_with_checklist(&id, "Test Title", &["item".to_string()], false);
     assert!(
         !md.contains("## Quality Checklist"),
-        "generate_with_research should NOT include checklist: {md}"
+        "include_checklist=false should omit the checklist: {md}"
     );
 }
 
