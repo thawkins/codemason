@@ -162,6 +162,8 @@
   `marketplace_scroll_by`), the duplicate `selected_category_label`, and the
   `from_descriptors` and `to_catalogue_descriptor` wrappers. The connector
   store dialog is unchanged.
+- Removed the unused `codemason-llm` helpers `Tier::from_str_insensitive`
+  and `ToolCallAccumulator::deferred_count`.
 
 ### Fixed
 
