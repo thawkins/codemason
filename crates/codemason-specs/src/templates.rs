@@ -15,15 +15,6 @@ impl SpecTemplate {
         Self::generate_with_checklist(id, title, &[], false)
     }
 
-    /// Generate a SPEC.md with a pre-populated `## Related Research` section
-    /// listing the supplied research items (T-041). When `research_names` is
-    /// empty, the `## Related Research` section is omitted entirely so the
-    /// template matches the un-researched default.
-    #[must_use]
-    pub fn generate_with_research(id: &SpecId, title: &str, research_names: &[String]) -> String {
-        Self::generate_with_checklist(id, title, research_names, false)
-    }
-
     /// Generate a SPEC.md with an optional `## Quality Checklist` section
     /// (FR-006) and optional `## Related Research` section (T-041).
     ///

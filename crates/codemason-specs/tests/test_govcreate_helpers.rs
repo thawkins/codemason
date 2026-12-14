@@ -98,33 +98,6 @@ fn test_govcreate_status_names_spec_id() {
 }
 
 #[test]
-fn test_govcreate_message_names_all_inputs() {
-    let message = SpecCommand::build_govcreate_message(
-        "payments-arch",
-        "https://docs.example.gov/arch",
-        "./payments-svc",
-    );
-    assert_ascii("govcreate message", &message);
-    assert!(
-        message.starts_with("From: /spec govcreate"),
-        "message should carry the surface prefix: {message}"
-    );
-    for needle in [
-        "payments-arch",
-        "https://docs.example.gov/arch",
-        "./payments-svc",
-        "specs/payments-arch/SPEC.md",
-        "PLAN.md",
-        "TESTPLAN.md",
-    ] {
-        assert!(
-            message.contains(needle),
-            "message should mention {needle}: {message}"
-        );
-    }
-}
-
-#[test]
 fn test_govcreate_log_records_inputs_and_force() {
     let log = SpecCommand::build_govcreate_log(
         "payments-arch",

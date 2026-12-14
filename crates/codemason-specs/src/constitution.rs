@@ -92,18 +92,6 @@ impl Constitution {
         self.articles.is_empty()
     }
 
-    /// Look up an article by its 1-based number.
-    #[must_use]
-    pub fn article_by_number(&self, number: u32) -> Option<&Article> {
-        self.articles.iter().find(|a| a.number == number)
-    }
-
-    /// Look up an article by its title (case-sensitive).
-    #[must_use]
-    pub fn article_by_title(&self, title: &str) -> Option<&Article> {
-        self.articles.iter().find(|a| a.title == title)
-    }
-
     /// Get the path to `CONSTITUTION.md` relative to the specs root.
     #[must_use]
     pub fn path(specs_root: &Path) -> PathBuf {

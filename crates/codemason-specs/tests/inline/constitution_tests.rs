@@ -47,22 +47,6 @@ No premature abstractions.
 }
 
 #[test]
-fn test_article_by_number() {
-    let md = "# Constitution\n\n## Article 1: Library-First\n\nBody.\n";
-    let c = parse_constitution(md);
-    assert_eq!(c.article_by_number(1).unwrap().title, "Library-First");
-    assert!(c.article_by_number(99).is_none());
-}
-
-#[test]
-fn test_article_by_title() {
-    let md = "# Constitution\n\n## Article 1: Library-First\n\nBody.\n";
-    let c = parse_constitution(md);
-    assert_eq!(c.article_by_title("Library-First").unwrap().number, 1);
-    assert!(c.article_by_title("Nonexistent").is_none());
-}
-
-#[test]
 fn test_parse_em_dash_separator() {
     let md = "# Constitution\n\n## Article 1 - Library-First\n\nBody.\n";
     let c = parse_constitution(md);

@@ -251,6 +251,11 @@
   it wrapped), `ParserRegistry::supported_languages`, and the
   `IndexStore` queries `query_imports`, `get_dependents` and
   `query_community_members`. Indexing and graph output are unchanged.
+- Removed unused `codemason-specs` helpers: the `/spec tasks` and
+  `/spec govcreate` start messages, `Constitution::article_by_number` and
+  `article_by_title`, `SpecTemplate::generate_with_research`, and the
+  `impl_runner` message and argument helpers left from an in-process
+  `/spec impl` design. `/spec` behaviour is unchanged.
 
 ### Fixed
 

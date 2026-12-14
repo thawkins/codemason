@@ -1,7 +1,7 @@
 //! End-to-end test (T-054): run research -> spec -> verify linkage.
 //!
 //! This is the highest-level integration test: it creates a real research
-//! item on disk, then builds a SPEC.md via `SpecTemplate::generate_with_research`
+//! item on disk, then builds a SPEC.md via `SpecTemplate::generate_with_checklist`
 //! to simulate the `/spec create --from-research rust-async` flow, and
 //! asserts the resulting frontmatter and `## Related Research` section
 //! correctly reference the captured research.
@@ -24,10 +24,11 @@ fn end_to_end_research_then_spec() {
 
     // Phase 2: build a SPEC.md with the --from-research frontmatter.
     let spec_id = codemason_specs::spec::SpecId::new("async-await").unwrap();
-    let spec_md = SpecTemplate::generate_with_research(
+    let spec_md = SpecTemplate::generate_with_checklist(
         &spec_id,
         "Async/Await ergonomics",
         &["rust-async".to_string()],
+        false,
     );
     assert!(
         spec_md.contains("research: [\"rust-async\"]"),

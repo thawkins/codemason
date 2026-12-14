@@ -55,7 +55,7 @@ Dev-dependencies: tokio (full), tempfile, serde_json.
 
 - **Article** / **Amendment** / **AmendmentRequest** / **AmendmentIssue** / **Constitution** (structs).
 - **parse_constitution** (fn).
-- `Constitution` methods: `empty`, `is_empty`, `article_by_number`, `article_by_title`, `path`, `apply_amendment`, `validate_amendments`.
+- `Constitution` methods: `empty`, `is_empty`, `path`, `apply_amendment`, `validate_amendments`.
 
 ## Module: error
 
@@ -75,7 +75,6 @@ Dev-dependencies: tokio (full), tempfile, serde_json.
 
 - **ImplOptions** / **ImplResult** / **MilestoneGroup** / **SpecImplRunner** (structs).
 - `SpecImplRunner` methods: `new`, `spec_name`, `tasks`, `execution_order`, `total_to_execute`, `milestone_groups`, `task_prompt`, `run`, `build_file_order_warning`.
-- Helpers: `build_progress_update`, `build_completion_summary`, `build_cancellation_summary`, `build_blocked_summary`, `find_dependents`, `parse_impl_args`.
 
 ## Module: io
 
