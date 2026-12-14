@@ -99,7 +99,19 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// transcript. The binding is written once per event and never re-derived from
 /// the title; `tests/test_cron_storage_round_trip.rs` holds a renamed session to
 /// it.
-pub const SCHEMA_VERSION: u32 = 21;
+///
+/// Version 22 exists only because `session_requests.forge_status` and
+/// `session_requests.autofix_wakeups` joined the column probe in `migrate`
+/// after version 21 was already being written, and neither was bumped: a
+/// database from that release claims 21, takes the fast path above, keeps a
+/// `session_requests` table without either column, and every read of it fails
+/// (`no such column: forge_status`). `Storage::autofix_bindings` is the first
+/// such read, so the Auto-fix panel reports the bindings as unreadable and the
+/// watcher sees none; `bind_session_request_watched` then fails on the same
+/// column, which left `autofix_add` unable to bind a request it had just
+/// opened. `tests/test_schema_version_fast_path.rs` holds a version-21 database
+/// to the repair.
+pub const SCHEMA_VERSION: u32 = 22;
 
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
