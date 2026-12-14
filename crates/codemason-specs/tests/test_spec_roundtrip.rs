@@ -212,6 +212,29 @@ fn test_spec_roundtrip_status_cell_parsing() {
     assert_eq!(TaskStatus::Pending.status_cell(Some(1)), "pending");
 }
 
+#[test]
+fn test_spec_roundtrip_status_cell_is_case_insensitive() {
+    // Plans written by people or by the model use `Completed` / `Blocked`
+    // (the prompts ask for `Pending`); read as unknown, they defaulted to
+    // pending and /spec impl re-ran finished or blocked tasks.
+    assert_eq!(
+        TaskStatus::parse_status_cell("Completed"),
+        Some((TaskStatus::Completed, None))
+    );
+    assert_eq!(
+        TaskStatus::parse_status_cell("Blocked"),
+        Some((TaskStatus::Blocked, None))
+    );
+    assert_eq!(
+        TaskStatus::parse_status_cell("COMPLETED (2026-11-08T10:12:00Z)"),
+        Some((TaskStatus::Completed, Some(1_794_132_720)))
+    );
+    assert_eq!(
+        TaskStatus::parse_status_cell("In_Progress"),
+        Some((TaskStatus::InProgress, None))
+    );
+}
+
 #[tokio::test]
 async fn test_spec_roundtrip_yaml_comments_do_not_end_lists() {
     let tmp = crate::test_temp_dir().unwrap();
