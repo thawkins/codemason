@@ -15,6 +15,7 @@ pub mod deck_sink;
 pub mod discovery;
 pub mod enable_state;
 pub mod http;
+pub mod notify;
 pub mod npx_cache;
 /// Shared isolated probe helper for the `/connectors test` harness (T-309).
 pub mod probe;
@@ -248,7 +249,10 @@ enum McpConnection {
     /// The optional pid is that of the spawned stdio child, kept so teardown
     /// can kill the process synchronously even when `KillOnDrop` cannot run
     /// (e.g. the process is force-exited before the async teardown completes).
-    Rmcp(Arc<RunningService<RoleClient, ()>>, Option<u32>),
+    Rmcp(
+        Arc<RunningService<RoleClient, notify::NotificationForwarder>>,
+        Option<u32>,
+    ),
     /// Custom HTTP JSON-RPC connection (FR-013).
     Http(Arc<http::HttpMcpClient>),
 }
@@ -298,6 +302,9 @@ pub struct McpClient {
     /// working directory. A project's own client (spec MULTISESSION M8)
     /// starts its servers in the project root.
     working_dir: Option<std::path::PathBuf>,
+    /// Where connections forward their server's notifications (piegap FR-003);
+    /// `None` drops them. Read at connect, so a reconnect keeps forwarding.
+    notification_sink: Option<notify::McpNotificationSink>,
 }
 
 impl Drop for McpClient {
@@ -386,7 +393,18 @@ impl McpClient {
             http_client: None,
             tool_index: HashMap::new(),
             working_dir: None,
+            notification_sink: None,
         }
+    }
+
+    /// Forward the notifications of servers connected from now on into `sink`
+    /// (see [`notify`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `sink` - the channel the app drains.
+    pub fn set_notification_sink(&mut self, sink: notify::McpNotificationSink) {
+        self.notification_sink = Some(sink);
     }
 
     /// A client whose stdio servers start in `working_dir`
@@ -765,7 +783,11 @@ impl McpClient {
                     command = %crate::sanitize::redact_secrets(command_str),
                     "Spawning stdio MCP server"
                 );
-                let service = Arc::new(().serve(transport).await?);
+                let service = Arc::new(
+                    notify::NotificationForwarder::new(id, self.notification_sink.clone())
+                        .serve(transport)
+                        .await?,
+                );
                 let tools = service.peer().list_all_tools().await?;
                 let tool_defs = rmcp_tools_to_defs(&tools);
                 Ok((McpConnection::Rmcp(service, child_pid), tool_defs))
@@ -783,7 +805,11 @@ impl McpClient {
                     url = %crate::sanitize::redact_secrets(url),
                     "Connecting to SSE MCP server"
                 );
-                let service = Arc::new(().serve(transport).await?);
+                let service = Arc::new(
+                    notify::NotificationForwarder::new(id, self.notification_sink.clone())
+                        .serve(transport)
+                        .await?,
+                );
                 let tools = service.peer().list_all_tools().await?;
                 let tool_defs = rmcp_tools_to_defs(&tools);
                 Ok((McpConnection::Rmcp(service, None), tool_defs))
@@ -799,6 +825,12 @@ impl McpClient {
                     url = %crate::sanitize::redact_secrets(url),
                     "Connecting to HTTP MCP server via HttpMcpClient"
                 );
+                if !config.notification.is_none() {
+                    tracing::warn!(
+                        server_id = id,
+                        "MCP notifications are not supported over the HTTP transport yet"
+                    );
+                }
                 let mut client = http::HttpMcpClient::new(url, config.headers.clone());
                 if let Some(http_client) = self.http_client.clone() {
                     client = client.with_client(http_client);

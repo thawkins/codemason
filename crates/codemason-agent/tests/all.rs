@@ -357,6 +357,9 @@ mod test_mcp_notification;
 #[path = "test_mcp_npx_cache_repair.rs"]
 mod test_mcp_npx_cache_repair;
 
+#[path = "test_mcp_notify.rs"]
+mod test_mcp_notify;
+
 #[path = "test_mcp_refresh_more.rs"]
 mod test_mcp_refresh_more;
 
