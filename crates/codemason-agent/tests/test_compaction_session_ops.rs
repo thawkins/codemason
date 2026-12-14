@@ -137,6 +137,16 @@ fn make_processor(
     storage: Arc<Storage>,
     event_bus: Arc<EventBus>,
 ) -> SessionProcessor {
+    make_processor_with_hooks(provider_registry, storage, event_bus, Vec::new())
+}
+
+/// [`make_processor`] with `hooks` as the configuration's `hooks` entries.
+fn make_processor_with_hooks(
+    provider_registry: ProviderRegistry,
+    storage: Arc<Storage>,
+    event_bus: Arc<EventBus>,
+    hooks: Vec<serde_json::Value>,
+) -> SessionProcessor {
     let session_manager = Arc::new(SessionManager::new(storage.clone(), event_bus.clone()));
     let tool_registry = Arc::new(tool::create_default_registry());
     let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![])));
@@ -144,6 +154,7 @@ fn make_processor(
     // Keep only 5% of the context verbatim so most of the seeded history is
     // summarised into the head and the compacted form is genuinely shorter.
     config.compaction.keep.tokens = Some(0.05);
+    config.hooks = hooks;
     processor_fixture::processor(
         session_manager,
         Arc::new(provider_registry),
@@ -333,4 +344,67 @@ async fn test_compact_session_cancel_flag_raced_mid_run() {
             "at most one summarisation call regardless of race timing"
         );
     }
+}
+
+/// `/compact` fires the `on_compaction` hooks once it has replaced the
+/// history, with the reason and the token counts before and after.
+#[tokio::test]
+async fn test_compact_session_fires_on_compaction_hook() {
+    let mut provider_registry = ProviderRegistry::new();
+    provider_registry.register(Box::new(CompactSessionMockProvider {
+        captured_requests: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let event_bus = Arc::new(EventBus::new(32));
+    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    let marker_dir = crate::test_temp_dir().expect("marker dir");
+    let log = marker_dir.path().join("compaction-hook.log");
+    // Forward slashes: hooks run in a POSIX shell, which reads a Windows `\`
+    // as an escape and would write a different path.
+    let log_path = log.display().to_string().replace('\\', "/");
+    let processor = make_processor_with_hooks(
+        provider_registry,
+        storage.clone(),
+        event_bus,
+        vec![serde_json::json!({
+            "trigger": "on_compaction",
+            "command": format!(
+                "echo \"$CODEMASON_COMPACTION_REASON $CODEMASON_COMPACTION_TOKENS_BEFORE \
+                 $CODEMASON_COMPACTION_TOKENS_AFTER\" >> '{log_path}'"
+            ),
+            "timeout_secs": 5,
+        })],
+    );
+    let working_dir = crate::test_temp_dir().expect("tempdir");
+    let session = processor
+        .session_manager
+        .create_session(working_dir.path().to_path_buf())
+        .expect("session should be created");
+    seed_long_history(&storage, &session.id);
+    let model_ref = ModelRef {
+        provider_id: "ollama".to_string(),
+        model_id: "qwen3:latest".to_string(),
+    };
+
+    let outcome = processor
+        .compact_session(&session.id, &model_ref, "manual", &AtomicBool::new(false))
+        .await
+        .expect("compact_session should succeed");
+
+    // `fire_hooks` runs the hook on a spawned task; give it time to land.
+    for _ in 0..50 {
+        if std::fs::read_to_string(&log).is_ok_and(|text| !text.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let line = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(
+        line.split_whitespace().collect::<Vec<_>>(),
+        [
+            "manual".to_string(),
+            outcome.original_tokens.to_string(),
+            outcome.compressed_tokens.to_string(),
+        ],
+        "the on_compaction hook fires once with the reason and token counts: {line:?}"
+    );
 }

@@ -858,3 +858,77 @@ async fn test_pre_send_compaction_skipped_notice_emitted_once_per_turn() {
         "expected exactly one 'Context compression skipped' notice per turn, got {skipped_count}"
     );
 }
+
+/// Pre-send compaction inside a turn fires the `on_compaction` hooks with
+/// reason `auto` and the token counts before and after.
+#[tokio::test]
+async fn test_pre_send_compaction_fires_on_compaction_hook() {
+    let mut provider_registry = ProviderRegistry::new();
+    provider_registry.register(Box::new(CompactionMockProvider {
+        captured_requests: Arc::new(Mutex::new(Vec::new())),
+    }));
+    let event_bus = Arc::new(EventBus::new(32));
+    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    let session_manager = Arc::new(SessionManager::new(storage.clone(), event_bus.clone()));
+    let marker_dir = crate::test_temp_dir().expect("marker dir");
+    let log = marker_dir.path().join("compaction-hook.log");
+    // Forward slashes: hooks run in a POSIX shell, which reads a Windows `\`
+    // as an escape and would write a different path.
+    let log_path = log.display().to_string().replace('\\', "/");
+    let mut config = codemason_config::Config::default();
+    config.compaction.keep.tokens = Some(0.8);
+    config.hooks = vec![serde_json::json!({
+        "trigger": "on_compaction",
+        "command": format!(
+            "echo \"$CODEMASON_COMPACTION_REASON $CODEMASON_COMPACTION_TOKENS_BEFORE \
+             $CODEMASON_COMPACTION_TOKENS_AFTER\" >> '{log_path}'"
+        ),
+        "timeout_secs": 5,
+    })];
+    let processor = processor_fixture::processor(
+        session_manager.clone(),
+        Arc::new(provider_registry),
+        Arc::new(tool::create_default_registry()),
+        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+        event_bus,
+        Some(config),
+    );
+    let working_dir = crate::test_temp_dir().expect("tempdir");
+    let session = session_manager
+        .create_session(working_dir.path().to_path_buf())
+        .expect("session should be created");
+    seed_long_history(&storage, &session.id);
+    let mut agent = AgentInfo::new("general", "General");
+    agent.model = Some(ModelRef {
+        provider_id: "ollama".to_string(),
+        model_id: "qwen3:latest".to_string(),
+    });
+
+    processor
+        .process_message(
+            &session.id,
+            "please continue",
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("process_message should succeed");
+
+    // `fire_hooks` runs the hook on a spawned task; give it time to land.
+    for _ in 0..50 {
+        if std::fs::read_to_string(&log).is_ok_and(|text| !text.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let line = std::fs::read_to_string(&log).unwrap_or_default();
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    assert_eq!(fields.len(), 3, "one hook line with three fields: {line:?}");
+    assert_eq!(fields[0], "auto");
+    let before: usize = fields[1].parse().expect("tokens before");
+    let after: usize = fields[2].parse().expect("tokens after");
+    assert!(
+        after > 0 && after < before,
+        "compaction shrank the history: {line:?}"
+    );
+}

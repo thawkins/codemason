@@ -221,6 +221,21 @@ impl SessionProcessor {
             kept_messages = outcome.kept_message_count,
             "session compaction complete"
         );
+        // Hooks come from the session's own project config and run in its
+        // working directory, as a turn's do: `cfg` above is the launch
+        // project's, which would run the wrong project's hooks.
+        let working_dir = self.session_manager.get_session(session_id)?.map_or_else(
+            || std::env::current_dir().unwrap_or_default(),
+            |s| s.directory,
+        );
+        let session_cfg = self.load_config_for(&working_dir);
+        crate::hooks::fire_compaction_hooks(
+            &crate::hooks::session_hook_configs(&session_cfg, &working_dir),
+            &working_dir,
+            reason,
+            outcome.original_tokens,
+            outcome.compressed_tokens,
+        );
         Ok(outcome)
     }
 

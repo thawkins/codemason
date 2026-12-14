@@ -319,9 +319,10 @@ Progress:
     `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
     goal persistence, per the `/goal test` note), and
     `file_ops::ConcurrentFileReader`.
-  - Hooks: `fire_turn_start_hooks`, `fire_turn_end_hooks` and
-    `fire_compaction_hooks` are never called, so hooks configured for the
-    `OnTurnStart`, `OnTurnEnd` and `OnCompaction` triggers never run.
+  - Hooks: resolved, wired. `fire_turn_start_hooks` and
+    `fire_turn_end_hooks` now run for every agent-loop step, and
+    `fire_compaction_hooks` runs after `/compact`, pre-send and overflow
+    compaction.
   - Loop constraints: `LoopSpec::path_in_scope` / `path_is_read_only`
     (FR-021, FR-022) are unused; scope and read-only paths are only stated
     in the loop prompt, not enforced on tool calls.

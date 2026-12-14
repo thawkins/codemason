@@ -159,6 +159,15 @@
 
 ### Fixed
 
+- Fixed: hooks set on the `on_turn_start`, `on_turn_end` and
+  `on_compaction` triggers never ran. The functions that fire them existed
+  but nothing called them, so a configured hook, including a Claude-format
+  `UserPromptSubmit` or `PreCompact` plugin hook, was silently ignored.
+  Each agent-loop step now fires `on_turn_start` when it begins and
+  `on_turn_end` when it completes, with `CODEMASON_TURN_NUMBER` set, and
+  `/compact`, automatic pre-send compaction and overflow recovery fire
+  `on_compaction` with `CODEMASON_COMPACTION_REASON` (`manual`, `auto` or
+  `overflow`) and the token counts before and after.
 - PLAN.md status cells written as `Completed` or `Blocked` were read as
   pending, so `/spec impl` could re-run finished or blocked tasks; the cell is
   now read without regard to case.
