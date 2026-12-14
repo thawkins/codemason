@@ -1610,6 +1610,10 @@ async fn github_ci(
         if suite["conclusion"] != "startup_failure" {
             continue;
         }
+        // A workflow that never started has no check run to count, so the
+        // card's tally counts its suite; any other suite is already counted
+        // through its runs.
+        tally.failed += 1;
         let Some(id) = suite["id"].as_u64() else {
             continue;
         };
@@ -1887,7 +1891,7 @@ async fn gitlab_snapshot(
     // a merge request whose older response says `cannot_be_merged` is woken
     // for, not only drawn red.
     let conflicted = gitlab_conflicts(&mr);
-    status.mergeable = Some(forge_mergeable && !conflicted);
+    status.mergeable = gitlab_mergeable_verdict(&mr, forge_mergeable, conflicted);
     if conflicted {
         push_kind(
             &mut items,
@@ -1929,9 +1933,16 @@ async fn gitlab_snapshot(
         let notes = discussion["notes"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        if notes.iter().any(|note| {
+        // Counted as GitHub counts it: an open thread someone else wrote in.
+        // A thread of only the token user's own notes is theirs to resolve.
+        let open = notes.iter().any(|note| {
             note["resolvable"] == Value::Bool(true) && note["resolved"] != Value::Bool(true)
-        }) {
+        });
+        let others = notes.iter().any(|note| {
+            note["system"] != Value::Bool(true)
+                && note["author"]["username"].as_str() != Some(me.as_str())
+        });
+        if open && others {
             unresolved_threads += 1;
         }
         for note in discussion["notes"]
@@ -2013,6 +2024,26 @@ async fn gitlab_snapshot(
         snap.not_ready_reason = gitlab_blocked_reason(&mr);
     }
     Ok(snap)
+}
+
+/// The merge verdict the card shows for a GitLab merge request.
+///
+/// `forge_mergeable` is the readiness gate's answer, where "not known yet" and
+/// "no" are both `false`; the card must tell them apart. A known blocker (a
+/// conflict, a draft) is a `Some(false)`; a status GitLab is still computing,
+/// or none at all, is `None` rather than "not mergeable".
+fn gitlab_mergeable_verdict(mr: &Value, forge_mergeable: bool, conflicted: bool) -> Option<bool> {
+    let draft = mr["draft"] == Value::Bool(true) || mr["work_in_progress"] == Value::Bool(true);
+    if conflicted || draft {
+        return Some(false);
+    }
+    let status = mr["detailed_merge_status"]
+        .as_str()
+        .or_else(|| mr["merge_status"].as_str());
+    match status {
+        None | Some("checking" | "unchecked" | "preparing" | "cannot_be_merged_recheck") => None,
+        Some(_) => Some(forge_mergeable),
+    }
 }
 
 fn snapshot(

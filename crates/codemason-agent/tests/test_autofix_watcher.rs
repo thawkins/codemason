@@ -4665,3 +4665,86 @@ async fn test_autofix_watcher_gitlab_poll_records_the_forge_status() {
         "one open discussion with a reply is one thread"
     );
 }
+
+#[tokio::test]
+async fn test_autofix_watcher_github_status_counts_a_workflow_that_failed_to_start() {
+    // A startup failure leaves a failed suite and no check run; the card's
+    // tally must not read "no checks" for a commit whose CI failed.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    github_pull_with(
+        &server,
+        json!([]),
+        json!([]),
+        &[("github-actions", "startup_failure"), ("codeql", "success")],
+    )
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    assert_eq!(
+        ForgeStatus::parse(&json).expect("parses").checks,
+        Some(CheckTally {
+            passed: 0,
+            running: 0,
+            failed: 1
+        }),
+        "the failed suite counts once; a suite that succeeded is not a check"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_status_is_unknown_while_computing_and_skips_own_threads() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "checking",
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([
+            { "notes": [
+                { "id": 1, "resolvable": true, "resolved": false, "system": false,
+                  "author": { "username": "bot" }, "body": "Note to self." }
+            ]}
+        ]),
+    )
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    let status = ForgeStatus::parse(&json).expect("parses");
+    assert_eq!(
+        status.mergeable, None,
+        "a verdict GitLab is still computing is not a no"
+    );
+    assert_eq!(
+        status.facts(),
+        ["CHECKING", "pipeline success", "0 unresolved threads"],
+        "a thread of only the token user's notes is not counted"
+    );
+}

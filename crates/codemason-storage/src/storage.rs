@@ -2966,6 +2966,9 @@ impl Storage {
               autofix_wakeups = CASE WHEN number = excluded.number AND repo = excluded.repo \
                   AND forge = excluded.forge AND host = excluded.host \
                   THEN autofix_wakeups ELSE 0 END, \
+              forge_status = CASE WHEN number = excluded.number AND repo = excluded.repo \
+                  AND forge = excluded.forge AND host = excluded.host \
+                  THEN forge_status ELSE NULL END, \
               forge = excluded.forge, host = excluded.host, repo = excluded.repo, \
               number = excluded.number, title = excluded.title, web_url = excluded.web_url, \
               head_branch = excluded.head_branch, state = excluded.state, \

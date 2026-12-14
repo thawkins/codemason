@@ -1080,3 +1080,35 @@ fn test_autofix_wakeups_are_not_read_under_a_request_the_session_left() {
         "MR !8 auto-fix: new review comments (attempt 1/3)"
     );
 }
+
+#[test]
+fn test_autofix_rebind_clears_the_forge_status_of_the_old_request() {
+    // The card's status line belongs to the request that was polled: a session
+    // rebound to another request must not show the old one's merge verdict.
+    let storage = bound("gitlab.example.com");
+    let status = r#"{"merge_state":"CLEAN","mergeable":true}"#;
+    let read = |storage: &Storage| {
+        storage
+            .session_autofix("s")
+            .expect("read")
+            .expect("bound")
+            .forge_status
+    };
+    storage
+        .record_autofix_forge_status(&request("gitlab.example.com"), status)
+        .expect("record");
+    storage
+        .set_session_request(&request("gitlab.example.com"))
+        .expect("rebind the same request");
+    assert_eq!(
+        read(&storage).as_deref(),
+        Some(status),
+        "same request keeps it"
+    );
+    let other = SessionRequest {
+        number: 8,
+        ..request("gitlab.example.com")
+    };
+    storage.set_session_request(&other).expect("rebind");
+    assert_eq!(read(&storage), None, "another request starts without one");
+}
