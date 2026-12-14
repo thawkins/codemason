@@ -123,12 +123,6 @@ impl IoError {
     pub fn message(detail: impl Into<String>) -> Self {
         Self(detail.into())
     }
-
-    /// The flattened message.
-    #[must_use]
-    pub fn message_str(&self) -> &str {
-        &self.0
-    }
 }
 
 /// Attach the plugin id to a sandbox error.
