@@ -275,9 +275,15 @@ triggers:
 | `on_session_end`       | Fired after a session completes processing a user message. |
 | `on_error`             | Fired when an LLM call or tool execution returns an error. |
 | `on_permission_denied` | Fired when a tool call is rejected due to a permission rule. |
-| `on_turn_start`        | Fired at the start of each agent turn/iteration.         |
-| `on_turn_end`          | Fired at the end of each agent turn/iteration.           |
-| `on_compaction`        | Fired when context compaction is performed.              |
+| `on_turn_start`        | Fired when each agent-loop step begins, before its model call. |
+| `on_turn_end`          | Fired when a step completes (a text reply, or a tool phase that ran). A step cut short by an error or a cancel does not fire it. |
+| `on_compaction`        | Fired after context compaction has replaced the history (`/compact`, automatic pre-send, or overflow recovery). |
+
+A plugin hook written for Claude's `UserPromptSubmit` event runs on
+`on_turn_start`, so it runs on every agent-loop step, not only once per user
+prompt. One written for `PreCompact` runs on `on_compaction`, which codemason
+fires once the new history exists, so it runs after compaction rather than
+before it.
 
 These triggers fire asynchronously — errors are logged but never fatal. The
 `CODEMASON_ERROR` environment variable is set for `on_error` hooks.
@@ -327,7 +333,7 @@ Turn and compaction triggers additionally receive:
 | Variable                        | Description                                    |
 |---------------------------------|------------------------------------------------|
 | `CODEMASON_TURN_NUMBER`            | Current agent turn/iteration number (`on_turn_start`, `on_turn_end`) |
-| `CODEMASON_COMPACTION_REASON`      | Why compaction fired (`on_compaction`)         |
+| `CODEMASON_COMPACTION_REASON`      | Why compaction fired: `manual`, `auto` or `overflow` (`on_compaction`) |
 | `CODEMASON_COMPACTION_TOKENS_BEFORE` | Token count before compaction (`on_compaction`) |
 | `CODEMASON_COMPACTION_TOKENS_AFTER`  | Token count after compaction (`on_compaction`)  |
 

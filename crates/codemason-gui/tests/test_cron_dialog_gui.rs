@@ -42,8 +42,12 @@ fn rig_configured(
     let shell = Shell::new(app)
         .with_keymap(default_keymap(Platform::Linux))
         .with_sources(events, logs, runtime.handle().clone());
+    // Opening the dialog focuses a text field, and the shell and egui's
+    // text cursor each ask for a repaint: on a slow runner (Windows CI)
+    // the frames settle after 6 steps, past `Harness::run`'s default of 4.
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1400.0, 900.0))
+        .with_max_steps(16)
         .allow_missing_glyphs()
         .build_ui_state(|ui, shell: &mut Shell| shell.update(ui), shell);
     harness.run();

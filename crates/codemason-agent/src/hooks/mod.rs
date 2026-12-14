@@ -1539,12 +1539,8 @@ pub fn fire_notification_hooks(
     kind: &str,
     message: &str,
 ) {
-    let configured = parse_hook_configs(&config.hooks);
-    let plugin_hooks =
-        codemason_plugins::scanned_plugin_hooks(&crate::skill::plugin_store_dirs(working_dir));
-    let merged = merge_hook_configs(&configured, &plugin_hooks);
     fire_hooks(
-        &merged,
+        &session_hook_configs(config, working_dir),
         HookTrigger::OnNotification,
         working_dir,
         &[
@@ -1553,6 +1549,28 @@ pub fn fire_notification_hooks(
             ("CODEMASON_SESSION_ID", session_id),
         ],
     );
+}
+
+/// The hooks a session runs outside a turn: its configured hooks, then the
+/// hooks enabled plugins contribute (FR-033), the same list a turn builds.
+///
+/// # Arguments
+///
+/// * `config` - the session's resolved configuration.
+/// * `working_dir` - the session's working directory (plugin stores are
+///   found from it).
+///
+/// # Returns
+///
+/// The merged hook list, configured hooks first.
+pub fn session_hook_configs(
+    config: &codemason_config::Config,
+    working_dir: &Path,
+) -> Vec<HookConfig> {
+    let configured = parse_hook_configs(&config.hooks);
+    let plugin_hooks =
+        codemason_plugins::scanned_plugin_hooks(&crate::skill::plugin_store_dirs(working_dir));
+    merge_hook_configs(&configured, &plugin_hooks)
 }
 
 /// Fire hooks for compaction event.

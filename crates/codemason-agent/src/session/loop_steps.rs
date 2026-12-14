@@ -1701,6 +1701,13 @@ impl SessionProcessor {
         .await;
         match compact_result {
             Ok(outcome) => {
+                crate::hooks::fire_compaction_hooks(
+                    &turn.parsed_hook_configs,
+                    &turn.working_dir,
+                    "overflow",
+                    outcome.original_tokens,
+                    outcome.compressed_tokens,
+                );
                 loop_state.compressed_this_turn = true;
                 // The history was replaced: no provider count describes it
                 // yet. `compressed_tokens` is a local estimate of the new
