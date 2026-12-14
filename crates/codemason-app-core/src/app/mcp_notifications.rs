@@ -187,12 +187,12 @@ impl App {
         if let Err(e) = adapter.handle_notification(notification).await {
             tracing::debug!(%server_id, error = %e, "MCP notification not delivered");
         }
-        if let Some(task_id) = injector
+        let started = injector
             .started
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-        {
+            .take();
+        if let Some(task_id) = started {
             self.mcp_notification_runs.insert(server_id, task_id);
         }
     }

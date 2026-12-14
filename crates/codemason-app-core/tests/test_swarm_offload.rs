@@ -327,7 +327,7 @@ fn team_dir(dir: &Path) -> PathBuf {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_swarm_cancel_while_the_hook_blocks_stops_the_job() {
     let dir = scratch("cancel");
-    let (mut app, pid) = swarm_blocked_in_its_hook(&dir).await;
+    let (mut app, pid) = Box::pin(swarm_blocked_in_its_hook(&dir)).await;
     assert!(team_dir(&dir).is_dir());
 
     app.execute_slash_command("/swarm cancel").await;
@@ -347,7 +347,7 @@ async fn test_swarm_cancel_while_the_hook_blocks_stops_the_job() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_team_close_while_the_hook_blocks_stops_the_job() {
     let dir = scratch("close");
-    let (mut app, pid) = swarm_blocked_in_its_hook(&dir).await;
+    let (mut app, pid) = Box::pin(swarm_blocked_in_its_hook(&dir)).await;
 
     app.execute_slash_command("/team close").await;
 
@@ -367,7 +367,7 @@ async fn test_team_removal_while_the_hook_blocks_removes_the_whole_directory() {
         ("cleanup", "/team cleanup".to_string()),
     ] {
         let dir = scratch(tag);
-        let (mut app, pid) = swarm_blocked_in_its_hook(&dir).await;
+        let (mut app, pid) = Box::pin(swarm_blocked_in_its_hook(&dir)).await;
 
         app.execute_slash_command(&command).await;
 
@@ -384,7 +384,7 @@ async fn test_team_removal_while_the_hook_blocks_removes_the_whole_directory() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_team_delete_stops_the_job_of_a_background_session() {
     let dir = scratch("background");
-    let (mut app, pid) = swarm_blocked_in_its_hook(&dir).await;
+    let (mut app, pid) = Box::pin(swarm_blocked_in_its_hook(&dir)).await;
     // The finalising session goes to the background.
     app.open_new_session().expect("new session");
     assert_ne!(app.session.session_id.as_deref(), Some("lead-session"));
@@ -401,7 +401,7 @@ async fn test_team_delete_stops_the_job_of_a_background_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_app_exit_aborts_the_job_and_leaves_the_store_consistent() {
     let dir = scratch("exit");
-    let (app, pid) = swarm_blocked_in_its_hook(&dir).await;
+    let (app, pid) = Box::pin(swarm_blocked_in_its_hook(&dir)).await;
 
     // The frontend exits: the App (and the session holding the job) drops.
     drop(app);
@@ -431,7 +431,7 @@ async fn test_app_exit_aborts_the_job_and_leaves_the_store_consistent() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_quit_steps_abort_the_job_before_the_app_drops() {
     let dir = scratch("quit-steps");
-    let (mut app, pid) = swarm_blocked_in_its_hook(&dir).await;
+    let (mut app, pid) = Box::pin(swarm_blocked_in_its_hook(&dir)).await;
 
     // The quit path both frontends run (the GUI's window close included).
     // On macOS the GUI's process ends without dropping the App, so these
@@ -516,7 +516,7 @@ async fn test_swarm_cancel_kills_the_hooks_whole_process_group() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_team_cleaned_up_event_stops_the_job() {
     let dir = scratch("cleaned-up");
-    let (mut app, pid) = swarm_blocked_in_its_hook(&dir).await;
+    let (mut app, pid) = Box::pin(swarm_blocked_in_its_hook(&dir)).await;
 
     // The lead's `team_cleanup` tool removed the team and reports it.
     app.handle_event(codemason_agent::event::Event::TeamCleanedUp {
