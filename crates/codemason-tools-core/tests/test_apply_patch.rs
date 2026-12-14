@@ -250,7 +250,9 @@ async fn test_apply_patch_rejects_crlf_context_mismatch() {
 
 // -- Edit-log instrumentation for apply_patch --------------------------------
 
-use codemason_tools_core::edit_log::{clear_edit_logs, is_edit_log_enabled, set_edit_log_enabled};
+use codemason_tools_core::edit_log::{
+    clear_edit_log_contents, is_edit_log_enabled, set_edit_log_enabled,
+};
 
 fn read_log_lines(log_dir: &std::path::Path) -> Vec<serde_json::Value> {
     let files: Vec<_> = std::fs::read_dir(log_dir)
@@ -316,7 +318,7 @@ async fn test_apply_patch_log_success_writes_jsonl() {
     assert_eq!(entry["dry_run"], false);
 
     set_edit_log_enabled(false);
-    clear_edit_logs(root);
+    clear_edit_log_contents(root);
 }
 
 #[tokio::test]
@@ -358,5 +360,5 @@ async fn test_apply_patch_log_failure_writes_jsonl() {
     let _ = err;
 
     set_edit_log_enabled(false);
-    clear_edit_logs(root);
+    clear_edit_log_contents(root);
 }

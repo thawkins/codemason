@@ -643,7 +643,7 @@ async fn test_batch_stale_file_accepted_when_all_edits_match_exactly() {
 
 // -- Edit-log instrumentation for multi_edit (editlog spec) ------------------
 
-use codemason_tools_core::edit_log::{clear_edit_logs, set_edit_log_enabled};
+use codemason_tools_core::edit_log::{clear_edit_log_contents, set_edit_log_enabled};
 
 /// Wait up to one second for an edits jsonl file to appear in `log_dir`.
 fn wait_for_edit_log_file(log_dir: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -670,7 +670,7 @@ fn wait_for_edit_log_file(log_dir: &std::path::Path) -> Option<std::path::PathBu
 #[allow(clippy::await_holding_lock)]
 async fn test_multiedit_log_success_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    clear_edit_logs(crate::test_temp_root().as_path());
+    clear_edit_log_contents(crate::test_temp_root().as_path());
     let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
@@ -708,14 +708,14 @@ async fn test_multiedit_log_success_writes_jsonl() {
     );
 
     set_edit_log_enabled(false);
-    clear_edit_logs(tmp.path());
+    clear_edit_log_contents(tmp.path());
 }
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn test_multiedit_log_failure_writes_jsonl() {
     let _guard = crate::global_env_lock();
-    clear_edit_logs(crate::test_temp_root().as_path());
+    clear_edit_log_contents(crate::test_temp_root().as_path());
     let tmp = crate::test_temp_dir().unwrap();
     let log_dir = tmp.path().join("log").join("editlog");
     set_edit_log_enabled(true);
@@ -744,7 +744,7 @@ async fn test_multiedit_log_failure_writes_jsonl() {
     );
 
     set_edit_log_enabled(false);
-    clear_edit_logs(tmp.path());
+    clear_edit_log_contents(tmp.path());
 }
 
 // -- collapse_whitespace (per-edit opt-in) ----------------------------------

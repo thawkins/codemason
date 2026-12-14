@@ -89,6 +89,8 @@
   `next_seq`, `find_tool_call_pair` and `find_by_id`, and the background-task
   writers `append_background_task_output`, `set_background_task_output` and
   `delete_background_task`.
+- Removed the superseded `codemason-tools-core` edit-log helpers
+  `edit_log_summary` and `clear_edit_logs`; `/editlog` is unchanged.
 
 ### Fixed
 
