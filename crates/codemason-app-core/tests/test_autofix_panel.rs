@@ -43,6 +43,7 @@ fn binding(number: u64, forge: RemoteKind) -> AutofixBinding {
             last_polled_at: Some("2026-05-05T10:00:00Z".to_string()),
             last_trigger: None,
             automerge: false,
+            forge_status: None,
         },
         archived: false,
         session_title: format!("Session {number}"),
@@ -1221,4 +1222,65 @@ fn test_autofix_panel_and_status_tool_agree_on_what_watched_means() {
     let mut archived = open_on.clone();
     archived.archived = true;
     assert!(!archived.is_watched(), "an archived session is not polled");
+}
+
+#[test]
+fn test_autofix_panel_row_shows_the_forge_status_of_an_open_request() {
+    // The card's status line: the merge state, the checks and the open review
+    // threads the watcher's last poll read.
+    let with_status = |mut b: AutofixBinding, json: &str| {
+        b.state.forge_status = Some(json.to_string());
+        b
+    };
+    let clean = r#"{"merge_state":"CLEAN","mergeable":true,
+        "checks":{"passed":13,"running":0,"failed":0},"unresolved_threads":0}"#;
+    let blocked = r#"{"merge_state":"BLOCKED","mergeable":true,
+        "checks":{"passed":11,"running":2,"failed":0},"unresolved_threads":0}"#;
+    let mut merged = with_status(binding(3, RemoteKind::GitHub), clean);
+    merged.request.state = "merged".to_string();
+    let view = autofix_view(
+        vec![
+            with_status(binding(1, RemoteKind::GitHub), clean),
+            with_status(binding(2, RemoteKind::GitHub), blocked),
+            merged,
+            binding(4, RemoteKind::GitHub),
+        ],
+        None,
+        now(),
+        |_, _| 0,
+        no_wakeups,
+    );
+    let facts = |label: &str| {
+        view.rows
+            .iter()
+            .find(|row| row.label == label)
+            .expect("listed")
+            .status_facts()
+    };
+    assert_eq!(
+        facts("PR #1"),
+        [
+            "CLEAN, mergeable",
+            "checks 13/13 pass",
+            "0 unresolved threads"
+        ]
+    );
+    assert_eq!(
+        facts("PR #2"),
+        [
+            "BLOCKED, mergeable",
+            "checks 11 pass, 2 running",
+            "0 unresolved threads"
+        ]
+    );
+    assert!(
+        facts("PR #3").is_empty(),
+        "a merged request's last poll no longer describes anything waiting"
+    );
+    assert!(facts("PR #4").is_empty(), "not polled yet");
+    assert!(
+        view.text_lines(now())
+            .contains(&"CLEAN, mergeable - checks 13/13 pass - 0 unresolved threads".to_string()),
+        "the plain-text view carries the same line the card draws"
+    );
 }
