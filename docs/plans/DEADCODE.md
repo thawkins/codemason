@@ -202,8 +202,10 @@ Progress:
   `score_all_dimensions` uses), `AzureResourceProvider::with_path` and
   `trace::next_path` (test seams). Owner decision open:
   - `resolve_xai_model_id` and `XAI_MODEL_ALIASES`: nothing applies them,
-    so `grok3` or `grok-3@xai` are never expanded to a real xAI model id.
-    Wire the aliases into xAI model resolution or delete them.
+    so a short alias such as `grok3` is never expanded to a real xAI model
+    id. (A vendor suffix such as `grok-3@xai` already resolves: the registry's
+    `find_model_in_list` strips it.) Wire the aliases into xAI model
+    resolution or delete them.
 
 ## Execution order and verification
 
