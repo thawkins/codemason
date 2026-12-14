@@ -6296,6 +6296,38 @@ friends), together with its last observed state and an edge sequence number.
 
 ---
 
+## 16C. MCP Notification Push (spec `piegap` FR-003)
+
+A notification an MCP server pushes reaches the session in focus, as a
+notice or as a background run.
+
+- **Forwarding** (`codemason_agent::mcp::notify`): stdio and SSE connections
+  use a `NotificationForwarder` client handler instead of rmcp's no-op `()`
+  handler. It forwards `notifications/message` (a server log message),
+  `notifications/resources/updated` and a server's own custom notifications
+  into the session processor's bounded queue (`McpNotificationQueue`, 256
+  entries; when full, the new notification is dropped with a warning).
+  Progress, cancelled, the list-changed notices, task status and
+  subscription acks are not forwarded. The custom `http` transport cannot
+  receive pushes; a server of that type with `notification` set logs a
+  warning at connect.
+- **Delivery** (`codemason_app_core::app::mcp_notifications`): the app takes
+  the queue's receiver at startup and handles up to 32 notifications per
+  housekeeping tick. With no focused session a notification is dropped.
+  Otherwise the focused session's config must enable
+  `piegap.mcp_notifications`, keep `trigger.enabled` on, and give the
+  server a `notification` mode. Servers come only from the user-global
+  config (a project's `mcp` entries are rejected, SEC-001), so a repository
+  cannot set a server's mode. `McpNotificationAdapter` then suppresses
+  duplicates and cycles and bounds the summary at 500 characters.
+- **Modes**: `inject_summary` posts a display-only notice to the focused
+  session (no model call). `inject_and_run` starts a detached background run
+  (`spawn_detached`, agent `general`, in the session's directory) with the
+  notification as its prompt and posts a start notice; it never starts a turn
+  in the session, because the text is untrusted server content.
+- **Privacy**: raw payloads are never stored; only the bounded summary or
+  prompt is used.
+
 ## 17. Orchestrator & Multi-Agent Coordination
 
 ### 17.1 Core Components
