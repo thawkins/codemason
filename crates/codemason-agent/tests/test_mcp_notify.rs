@@ -161,3 +161,42 @@ async fn test_mcp_notify_forwarding_survives_reconnect() {
     expect_forwarded(&mut rx).await;
     client.shutdown().await;
 }
+
+#[path = "task_support/mod.rs"]
+mod task_support;
+
+#[test]
+fn test_processor_receiver_taken_once() {
+    let processor = task_support::test_processor();
+    assert!(processor.take_mcp_notification_receiver().is_some());
+    assert!(
+        processor.take_mcp_notification_receiver().is_none(),
+        "only one consumer may drain the queue"
+    );
+}
+
+/// A project's own MCP client (spec MULTISESSION M8) forwards into the
+/// processor's queue, like the launch project's shared client.
+#[tokio::test]
+async fn test_project_mcp_client_forwards_to_processor() {
+    let processor = task_support::test_processor();
+    let mut rx = processor
+        .take_mcp_notification_receiver()
+        .expect("receiver");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/mcp-notify-project")
+        .join(std::process::id().to_string());
+    std::fs::create_dir_all(&root).expect("project root");
+    let root = std::fs::canonicalize(root).expect("canonical root");
+
+    let connected = processor
+        .open_project_mcp(root.clone(), vec![(SERVER_ID.to_string(), pusher_config())])
+        .await;
+    assert_eq!(connected, 1);
+
+    let first = next(&mut rx, Duration::from_secs(5))
+        .await
+        .expect("the project server's notification reaches the processor");
+    assert_eq!(first.method, "notifications/message");
+    processor.release_project_mcp(&root).await;
+}

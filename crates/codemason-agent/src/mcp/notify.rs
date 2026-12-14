@@ -139,3 +139,38 @@ impl rmcp::ClientHandler for NotificationForwarder {
         std::future::ready(())
     }
 }
+
+/// The notification channel a [`crate::session::processor::SessionProcessor`]
+/// owns: every MCP client forwards into its sink, and one consumer (the app)
+/// takes its receiver.
+#[derive(Debug)]
+pub struct McpNotificationQueue {
+    /// Cloned into each MCP client.
+    sink: McpNotificationSink,
+    /// Taken once by the consumer.
+    receiver: parking_lot::Mutex<Option<tokio::sync::mpsc::Receiver<McpNotification>>>,
+}
+
+impl Default for McpNotificationQueue {
+    fn default() -> Self {
+        let (sink, receiver) = notification_channel();
+        Self {
+            sink,
+            receiver: parking_lot::Mutex::new(Some(receiver)),
+        }
+    }
+}
+
+impl McpNotificationQueue {
+    /// A sink for one more MCP client.
+    #[must_use]
+    pub fn sink(&self) -> McpNotificationSink {
+        self.sink.clone()
+    }
+
+    /// The receiver, for the first caller only; later calls get `None`.
+    #[must_use]
+    pub fn take_receiver(&self) -> Option<tokio::sync::mpsc::Receiver<McpNotification>> {
+        self.receiver.lock().take()
+    }
+}
