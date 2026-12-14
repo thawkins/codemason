@@ -40,6 +40,7 @@ pub mod card;
 pub mod checkbox;
 pub mod chip;
 pub mod dialog;
+pub mod editable;
 pub mod feedback;
 pub mod icon_button;
 pub mod list;

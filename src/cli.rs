@@ -339,6 +339,16 @@ pub enum ResearchCommands {
         /// age is not filtered. `--max-age` is an alias.
         #[arg(long = "age", value_name = "SPAN", visible_alias = "max-age")]
         max_age: Option<String>,
+        /// Keep web sources from these sites only (`example.com`; a site also
+        /// covers its subdomains). Repeat the flag or separate with commas.
+        #[arg(long = "site", value_name = "SITE", hide_short_help = true)]
+        sites: Vec<String>,
+        /// Drop web sources from these sites. Repeat or separate with commas.
+        #[arg(long = "exclude-site", value_name = "SITE", hide_short_help = true)]
+        exclude_sites: Vec<String>,
+        /// Favour the `--site` sites instead of keeping only them.
+        #[arg(long, hide_short_help = true)]
+        prefer_sites: bool,
     },
     /// List research items
     List {
@@ -419,6 +429,15 @@ pub enum ResearchCommands {
         /// to stderr and stdout keeps only the run's summary.
         #[arg(long)]
         json: bool,
+    },
+    /// Export the newest report of a research item to
+    /// `research/<name>/export/` as PDF, DOCX, HTML, BibTeX or RIS.
+    Export {
+        /// Research name
+        name: String,
+        /// Export format: pdf, docx, html, bib or ris.
+        #[arg(long, value_name = "FORMAT", default_value = "pdf")]
+        format: String,
     },
     /// Extract top 10 concepts from the web-source documents under a research
     /// item and write them to `CONCEPTS.md`.
@@ -738,6 +757,9 @@ fn research_cli_command(
             evaluate,
             url_cloak,
             max_age,
+            sites,
+            exclude_sites,
+            prefer_sites,
             json: _,
         } => {
             let topic = topic.join(" ");
@@ -797,8 +819,21 @@ fn research_cli_command(
                 max_findings,
                 brief,
                 evaluate,
+                // The CLI has no plan gate, so it never pauses for review.
+                review_plan: false,
+                collection: None,
+                tags: Vec::new(),
                 url_cloak,
                 max_age: parse_age_span(max_age)?,
+                domain_filter: codemason_research::DomainFilter::new(
+                    sites
+                        .iter()
+                        .flat_map(|s| codemason_research::domain_filter::split_site_list(s)),
+                    exclude_sites
+                        .iter()
+                        .flat_map(|s| codemason_research::domain_filter::split_site_list(s)),
+                    prefer_sites,
+                ),
             }
         }
         ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
@@ -823,6 +858,15 @@ fn research_cli_command(
         },
         ResearchCommands::Update { name, .. } => ResearchCliCommand::Update { name },
         ResearchCommands::Cluster { name, force } => ResearchCliCommand::Cluster { name, force },
+        ResearchCommands::Export { name, format } => {
+            let Some(format) = codemason_research::ExportFormat::parse(&format) else {
+                cliprintln_err!(
+                    "codemason-research: invalid --format `{format}`: expected pdf, docx, html, bib or ris"
+                );
+                return Err(CliExit::usage().into());
+            };
+            ResearchCliCommand::Export { name, format }
+        }
         ResearchCommands::Deck {
             name,
             from,
@@ -1008,6 +1052,9 @@ fn create_run_request(
         max_synthesis_sources,
         brief,
         evaluate,
+        review_plan: _,
+        collection,
+        tags,
         url_cloak,
         max_age,
         summarization_model,
@@ -1015,6 +1062,7 @@ fn create_run_request(
         max_queries,
         max_concepts,
         max_findings,
+        domain_filter,
     } = command
     else {
         return None;
@@ -1074,8 +1122,12 @@ fn create_run_request(
         // `--evaluate` given -> Some(true); omitted -> None, so the
         // configured `research.evaluate.enabled` applies.
         evaluate: evaluate.then_some(true),
+        review_plan: false,
+        collection,
+        tags,
         url_cloak,
         max_age,
+        domain_filter,
         // The verbatim command line, for frontmatter replay.
         invocation,
     };
@@ -1302,6 +1354,46 @@ pub async fn handle_research_command_with_model(
         ResearchCliCommand::Unarchive { name } => {
             manager.unarchive(&name).await?;
             cliprintln!("codemason-research: unarchived research/{name}");
+        }
+        ResearchCliCommand::Export { name, format } => {
+            let path = codemason_research::export_item(&manager, &name, format).await?;
+            cliprintln!(
+                "codemason-research: exported research/{name} to {}",
+                path.display()
+            );
+        }
+        // The CLI has no `schedule` sub-command (clap never builds these): a
+        // schedule lives in the app's cron table and fires only while the
+        // app's scheduler is running.
+        ResearchCliCommand::Ask { .. } => {
+            anyhow::bail!(
+                "research ask needs the app's selected model: use `/research ask` \
+                 or the research viewer's Ask tab"
+            );
+        }
+        ResearchCliCommand::Extract { .. } => {
+            anyhow::bail!(
+                "research extract needs the app's selected model: use `/research extract` \
+                 or the research viewer's Table tab"
+            );
+        }
+        ResearchCliCommand::Collection(_) | ResearchCliCommand::Move { .. } => {
+            anyhow::bail!(
+                "research collections are managed in the app: use `/research collection` \
+                 or the Research List dialog"
+            );
+        }
+        ResearchCliCommand::Plan { .. } => {
+            anyhow::bail!(
+                "plan review happens in the app: a CLI run has no plan gate and \
+                 searches without pausing"
+            );
+        }
+        ResearchCliCommand::Schedule { .. } | ResearchCliCommand::Unschedule { .. } => {
+            anyhow::bail!(
+                "research schedules are managed in the app: use `/research schedule` \
+                 or the Research List dialog"
+            );
         }
         command @ ResearchCliCommand::Create { .. } => {
             let argv: Vec<String> = std::env::args().collect();
@@ -1540,6 +1632,11 @@ pub async fn handle_research_command_with_model(
             // The item name comes from the frontmatter, which is authoritative.
             req.name = name.clone();
             req.title = Some(item.title.clone());
+            codemason_research::collection::apply_current(
+                manager.root(),
+                item.collection.as_deref(),
+                &mut req,
+            );
             cliprintln_err!("codemason-research: updating research/{name} - replaying: {recorded}");
             let config_arc = Some(Arc::clone(&startup_config));
             let config = codemason_research::build_session_config(&req, config_arc.as_deref());

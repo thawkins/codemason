@@ -1156,3 +1156,318 @@ async fn test_research_update_refuses_recorded_sources_dir_outside_the_project_r
     assert!(text.contains("sources_dir"), "{text}");
     delete_test_item(&root, &name).await;
 }
+
+/// `GET /research/{name}/export` returns the exported file with its content
+/// type, refuses an unknown format (`400`) and an unknown item (`404`).
+#[tokio::test]
+async fn test_research_export_route() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "export topic").await;
+    let state = research_state("tok", &root);
+
+    let resp = router(state.clone())
+        .oneshot(auth_get(
+            "tok",
+            &format!("/research/{name}/export?format=html"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "text/html; charset=utf-8");
+    assert!(
+        resp.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("attachment")
+    );
+    let html = body_string(resp).await;
+    assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+    assert!(
+        root.join(&name).join("export").is_dir(),
+        "the export is written under the item"
+    );
+
+    let resp = router(state.clone())
+        .oneshot(auth_get(
+            "tok",
+            &format!("/research/{name}/export?format=odt"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let resp = router(state)
+        .oneshot(auth_get("tok", "/research/no-such-item-xyz/export"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    delete_test_item(&root, &name).await;
+}
+
+/// Gap G4: `POST /research/{name}/ask` refuses an unknown item and an empty
+/// question before any model is called.
+#[tokio::test]
+async fn test_research_ask_route_refuses_bad_requests() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "ask topic").await;
+    let state = research_state("tok", &root);
+
+    let resp = router(state.clone())
+        .oneshot(auth_post(
+            "tok",
+            "/research/no-such-item-xyz/ask",
+            r#"{"question":"why?"}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let resp = router(state)
+        .oneshot(auth_post(
+            "tok",
+            &format!("/research/{name}/ask"),
+            r#"{"question":"   "}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    delete_test_item(&root, &name).await;
+}
+
+// -- Collections and extraction tables (gaps G6, G7) ----------------------
+
+/// Helper to build an authenticated PUT request with a JSON body.
+fn auth_put_json(token: &str, uri: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("PUT")
+        .uri(uri)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+/// Gap G6: a collection saved with `PUT` is listed, deleted with `DELETE`,
+/// and a second delete is a `404`.
+#[tokio::test]
+async fn test_research_collection_routes_save_list_delete() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let state = research_state("tok", &root);
+
+    let resp = router(state.clone())
+        .oneshot(auth_put_json(
+            "tok",
+            "/research/_collections/science",
+            r#"{"instructions":"Prefer peer review","pinned_sources":["https://a.example"]}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = router(state.clone())
+        .oneshot(auth_get("tok", "/research/_collections"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = body_string(resp).await;
+    assert!(
+        text.contains("\"science\"") && text.contains("Prefer peer review"),
+        "{text}"
+    );
+
+    let resp = router(state.clone())
+        .oneshot(auth_delete("tok", "/research/_collections/science"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = router(state)
+        .oneshot(auth_delete("tok", "/research/_collections/science"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// Gap G6: a collection may not pin a local file outside the project root,
+/// because every run in it would read that file.
+#[tokio::test]
+async fn test_research_collection_put_refuses_pinned_file_outside_root() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let outside = std::env::temp_dir()
+        .join("outside.md")
+        .display()
+        .to_string();
+    let body = serde_json::json!({ "pinned_sources": [outside] }).to_string();
+    let resp = router(research_state("tok", &root))
+        .oneshot(auth_put_json("tok", "/research/_collections/leaky", &body))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert!(codemason_research::collection::load(&root, "leaky").is_err());
+}
+
+/// Gap G6: `POST /research` with a collection merges its pinned sources
+/// before the project-root check, so a collection written on disk with an
+/// outside file cannot smuggle it into a run; an unknown collection is `404`.
+#[tokio::test]
+async fn test_research_post_checks_collection_pins_and_existence() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let outside = std::env::temp_dir()
+        .join("outside.md")
+        .display()
+        .to_string();
+    codemason_research::collection::save(
+        &root,
+        &codemason_research::collection::Collection {
+            name: "leaky".to_string(),
+            pinned_sources: vec![outside],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let state = research_state("tok", &root);
+
+    let body = serde_json::json!({
+        "name": "pinned-outside", "topic": "t", "collection": "leaky"
+    })
+    .to_string();
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", "/research", &body))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let body = serde_json::json!({
+        "name": "no-such-collection", "topic": "t", "collection": "missing"
+    })
+    .to_string();
+    let resp = router(state)
+        .oneshot(auth_post("tok", "/research", &body))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+/// Gap G6: `POST /research/{name}/move` files an item under an existing
+/// collection, refuses an unknown one, and `null` takes it out again.
+#[tokio::test]
+async fn test_research_move_route_sets_and_clears_collection() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "move topic").await;
+    codemason_research::collection::save(
+        &root,
+        &codemason_research::collection::Collection {
+            name: "science".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let state = research_state("tok", &root);
+    let uri = format!("/research/{name}/move");
+
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &uri, r#"{"collection":"missing"}"#))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &uri, r#"{"collection":"science"}"#))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mgr = ResearchManager::new(&root);
+    assert_eq!(
+        mgr.show(&name).await.unwrap().collection.as_deref(),
+        Some("science")
+    );
+
+    let resp = router(state)
+        .oneshot(auth_post("tok", &uri, r#"{"collection":null}"#))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(mgr.show(&name).await.unwrap().collection, None);
+    delete_test_item(&root, &name).await;
+}
+
+/// Gap G7: `GET /research/{name}/table` is `404` before an extract, then
+/// returns the saved table as JSON and, with `?format=csv`, as CSV; a
+/// `POST` with no columns and no saved table is `400` before any model call.
+#[tokio::test]
+async fn test_research_table_routes() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "table topic").await;
+    let state = research_state("tok", &root);
+    let uri = format!("/research/{name}/table");
+
+    let resp = router(state.clone())
+        .oneshot(auth_get("tok", &uri))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let resp = router(state.clone())
+        .oneshot(auth_post("tok", &uri, r#"{"columns":[]}"#))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    let table = codemason_research::extract::ExtractTable {
+        columns: vec![codemason_research::extract::ExtractColumn::parse("Dose").unwrap()],
+        rows: vec![codemason_research::extract::TableRow {
+            source: 1,
+            title: "Trial".to_string(),
+            url: "https://a.example".to_string(),
+            cells: vec![codemason_research::extract::TableCell {
+                value: "10 mg".to_string(),
+                quote: "10 mg daily".to_string(),
+                verified: true,
+            }],
+            error: None,
+        }],
+        extracted_at: None,
+    };
+    let valid = codemason_research::ResearchName::try_new(&name).unwrap();
+    std::fs::write(
+        codemason_research::extract::table_path(&root, &valid),
+        serde_json::to_string(&table).unwrap(),
+    )
+    .unwrap();
+
+    let resp = router(state.clone())
+        .oneshot(auth_get("tok", &uri))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(body_string(resp).await.contains("10 mg daily"));
+
+    let resp = router(state.clone())
+        .oneshot(auth_get("tok", &format!("{uri}?format=csv")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(
+        resp.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/csv")
+    );
+    assert!(body_string(resp).await.contains("10 mg"));
+
+    let resp = router(state)
+        .oneshot(auth_get("tok", &format!("{uri}?format=xml")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    delete_test_item(&root, &name).await;
+}

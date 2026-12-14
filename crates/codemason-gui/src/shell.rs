@@ -672,6 +672,48 @@ impl Shell {
                     dialogs::research_list::ResearchActionKind::Manage(manage) => {
                         self.app.research_manage_from_menu(&action.name, manage);
                     }
+                    dialogs::research_list::ResearchActionKind::Export(format) => {
+                        self.app.research_export_from_menu(&action.name, format);
+                    }
+                    dialogs::research_list::ResearchActionKind::Schedule {
+                        cadence,
+                        notify_always,
+                    } => {
+                        self.app.status =
+                            match self
+                                .app
+                                .research_schedule(&action.name, &cadence, notify_always)
+                            {
+                                Ok(line) | Err(line) => line,
+                            };
+                    }
+                    dialogs::research_list::ResearchActionKind::Move(collection) => {
+                        self.app
+                            .research_move_from_menu(&action.name, collection.as_deref());
+                    }
+                    dialogs::research_list::ResearchActionKind::SaveCollection(collection) => {
+                        match self.app.research_collection_save(&collection) {
+                            Ok(()) => {
+                                dialogs::research_list::close_collection_editor(ui.ctx());
+                                dialogs::research_list::refresh_collections(ui.ctx(), &self.app);
+                            }
+                            Err(e) => dialogs::research_list::collection_save_failed(ui.ctx(), &e),
+                        }
+                    }
+                    dialogs::research_list::ResearchActionKind::DeleteCollection => {
+                        match self.app.research_collection_delete(&action.name) {
+                            Ok(()) => {
+                                dialogs::research_list::close_collection_editor(ui.ctx());
+                                dialogs::research_list::refresh_collections(ui.ctx(), &self.app);
+                            }
+                            Err(e) => dialogs::research_list::collection_save_failed(ui.ctx(), &e),
+                        }
+                    }
+                    dialogs::research_list::ResearchActionKind::Unschedule => {
+                        self.app.status = match self.app.research_unschedule(&action.name) {
+                            Ok(line) | Err(line) => line,
+                        };
+                    }
                     dialogs::research_list::ResearchActionKind::OpenFolder => {
                         let folder = self.app.cwd_path.join("research").join(&action.name);
                         ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
@@ -985,6 +1027,12 @@ impl Shell {
     fn run_cron_request(&mut self, ctx: &egui::Context, request: dialogs::cron::CronRequest) {
         use dialogs::cron::CronRequest;
         let outcome = match request {
+            // The dialog has closed itself; the viewer opens in its place.
+            CronRequest::OpenReport(name) => {
+                self.app.research_open_from_menu(&name);
+                ctx.request_repaint();
+                return;
+            }
             CronRequest::Add {
                 id,
                 agent,

@@ -107,6 +107,8 @@ mod test_deck_render;
 mod test_deck_select;
 #[path = "test_dissertation_chapters.rs"]
 mod test_dissertation_chapters;
+#[path = "test_domain_filter.rs"]
+mod test_domain_filter;
 #[path = "test_findings_diagram_section.rs"]
 mod test_findings_diagram_section;
 #[path = "test_findings_diagram_section_skeleton.rs"]
@@ -134,20 +136,30 @@ mod test_output_limits_ordering;
 mod test_parse_model_ref;
 #[path = "test_patcher_extra.rs"]
 mod test_patcher_extra;
+#[path = "test_plan_review.rs"]
+mod test_plan_review;
 #[path = "test_property.rs"]
 mod test_property;
 #[path = "test_provider_stats.rs"]
 mod test_provider_stats;
 #[path = "test_reconcile.rs"]
 mod test_reconcile;
+#[path = "test_research_ask.rs"]
+mod test_research_ask;
 #[path = "test_research_baseline.rs"]
 mod test_research_baseline;
 #[path = "test_research_citations_resolve.rs"]
 mod test_research_citations_resolve;
+#[path = "test_research_collection.rs"]
+mod test_research_collection;
 #[path = "test_research_config_event.rs"]
 mod test_research_config_event;
 #[path = "test_research_config_fallbacks.rs"]
 mod test_research_config_fallbacks;
+#[path = "test_research_export.rs"]
+mod test_research_export;
+#[path = "test_research_extract.rs"]
+mod test_research_extract;
 #[path = "test_research_late_failure.rs"]
 mod test_research_late_failure;
 #[path = "test_research_tier_steps.rs"]
@@ -176,6 +188,8 @@ mod test_research_limits;
 mod test_research_output_limit_args;
 #[path = "test_research_resume.rs"]
 mod test_research_resume;
+#[path = "test_research_run_claim.rs"]
+mod test_research_run_claim;
 #[path = "test_research_run_request.rs"]
 mod test_research_run_request;
 #[path = "test_scoreboard.rs"]

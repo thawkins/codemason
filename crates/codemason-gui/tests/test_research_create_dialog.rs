@@ -165,3 +165,43 @@ fn test_research_create_dialog_tri_switch_names_its_default() {
         "the Clarify Default segment names the configured value"
     );
 }
+
+/// Gaps G1/G6: Tags and the site lists are chip inputs: a typed value becomes
+/// a chip on Enter, a chip's remove button drops it, and the run gets one
+/// flag per chip.
+#[test]
+fn test_research_create_dialog_tags_and_sites_are_chips() {
+    use codemason_gui::material::editable::remove_label;
+    let (mut harness, started) = dialog(CreateContext::default());
+    type_into(&mut harness, TOPIC_LABEL, "chips");
+    harness.get_by_label(ADVANCED_LABEL).click();
+    harness.run();
+    // Tags and its chips sit below the tab's scrolled area (more Run
+    // options came after this was written), so each is scrolled into view
+    // before it is clicked.
+    harness.get_by_label("Tags").scroll_to_me();
+    harness.run();
+    type_into(&mut harness, "Tags", "rust, gui");
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.get_by_label(&remove_label("rust"));
+    harness.get_by_label(&remove_label("gui")).scroll_to_me();
+    harness.run();
+    harness.get_by_label(&remove_label("gui")).click();
+    harness.run();
+    harness.get_by_label("Sources").click();
+    harness.run();
+    // The field is below the tab's scrolled area, so it is focused through
+    // its accessibility node rather than clicked.
+    let sites = harness.get_by_label("Only these sites");
+    sites.focus();
+    sites.type_text("docs.rs");
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.get_by_label(OK_CREATE).click();
+    harness.run();
+    let create = started.lock().expect("slot").clone().expect("started");
+    assert_eq!(create.lines("--tag"), vec!["rust".to_string()]);
+    assert_eq!(create.lines("--site"), vec!["docs.rs".to_string()]);
+}

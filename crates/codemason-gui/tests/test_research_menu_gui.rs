@@ -1790,3 +1790,797 @@ fn test_research_repaint_work_stays_flat_over_100_frames() {
         "every frame lays out the same rows"
     );
 }
+
+/// Wait until `path` exists: an export runs on the runtime, so the file lands
+/// a moment after the click that asked for it.
+fn wait_for_file(harness: &mut Harness<'static, Shell>, path: &std::path::Path) {
+    for _ in 0..600 {
+        harness.run_steps(1);
+        if path.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("{} was not written within 6s", path.display());
+}
+
+/// Gap G2: the List row menu offers every export format, and an entry writes
+/// the report in that format under the item's `export/` folder.
+#[test]
+fn test_research_list_row_menu_exports_the_report() {
+    use codemason_gui::dialogs::research_list::EXPORT_AS_LABEL;
+    let scratch = Scratch::new("list-export");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    for label in ["PDF", "Word (DOCX)", "HTML page", "BibTeX", "RIS"] {
+        harness.get_by_label(&format!("{EXPORT_AS_LABEL} {label}"));
+    }
+    harness
+        .get_by_label(&format!("{EXPORT_AS_LABEL} HTML page"))
+        .click();
+    let out = scratch
+        .dir
+        .dir()
+        .join("research/topic-a/export/RESEARCH-2025-02-14.html");
+    wait_for_file(&mut harness, &out);
+    let html = std::fs::read_to_string(&out).expect("export readable");
+    assert!(html.contains("A fixture report."), "{html}");
+}
+
+/// Gap G2: the viewer's Export button opens the format menu, and a format
+/// writes the export while the viewer stays open.
+#[test]
+fn test_research_view_export_menu_writes_the_file() {
+    use codemason_gui::dialogs::research_view::EXPORT_LABEL;
+    let scratch = Scratch::new("view-export");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    open_long_report(&scratch, &runtime, &mut harness, "export-run");
+    harness.get_by_label(EXPORT_LABEL).click();
+    harness.run();
+    harness.get_by_label("Word (DOCX)").click();
+    let out = scratch
+        .dir
+        .dir()
+        .join("research/export-run/export/RESEARCH-2025-02-14.docx");
+    wait_for_file(&mut harness, &out);
+    assert!(
+        harness.state().app().research_view.is_some(),
+        "viewer stays open"
+    );
+}
+
+/// Gap G3: the List row menu's Schedule entry opens the schedule form, and
+/// its cadence and notify choice become a research cron event; the row then
+/// offers Remove schedule.
+#[test]
+fn test_research_list_schedule_form_creates_a_schedule() {
+    use codemason_gui::dialogs::research_list::{
+        NOTIFY_CHANGES_LABEL, SCHEDULE_LABEL, UNSCHEDULE_LABEL,
+    };
+    let scratch = Scratch::new("list-schedule");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run();
+    harness.get_by_label("Weekly").click();
+    harness.run();
+    harness.get_by_label(NOTIFY_CHANGES_LABEL).click();
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let row = harness
+        .state()
+        .app()
+        .storage
+        .get_cron_event("research-topic-a")
+        .expect("read")
+        .expect("the form stored a schedule");
+    assert_eq!(row.schedule_raw, "every 7d");
+    assert_eq!(row.prompt, "/research update topic-a --notify-always");
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(UNSCHEDULE_LABEL).click();
+    harness.run();
+    assert!(
+        harness.state().app().research_schedules().is_empty(),
+        "Remove schedule deletes the event"
+    );
+}
+
+/// Gap G3: a scheduled update's change alert is a snackbar whose View changes
+/// action opens the change summary and dismisses the alert.
+#[test]
+fn test_research_alert_snackbar_opens_the_changes() {
+    use codemason_app_core::app::research_schedule::ResearchAlert;
+    use codemason_gui::dialogs::research_alert::VIEW_CHANGES;
+    let scratch = Scratch::new("alert");
+    let changes = scratch.dir.dir().join("CHANGES-2026-12-14.md");
+    std::fs::write(&changes, "# Changes in topic-a\n").expect("changes");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.state_mut().app_mut().research_alert = Some(ResearchAlert {
+        name: "topic-a".to_string(),
+        changed: 2,
+        changes_path: Some(changes),
+    });
+    harness.run();
+    harness.get_by_label("Scheduled update of topic-a: 2 items changed");
+    harness.get_by_label(VIEW_CHANGES).click();
+    harness.run();
+    let app = harness.state().app();
+    assert!(
+        app.research_alert.is_none(),
+        "the action dismisses the alert"
+    );
+    assert!(app.status.contains("topic-a"), "{}", app.status);
+}
+
+/// Write two captured web sources for item `name`.
+fn write_sources(scratch: &Scratch, name: &str) {
+    let dir = scratch
+        .dir
+        .dir()
+        .join("research")
+        .join(name)
+        .join("sources");
+    std::fs::create_dir_all(&dir).expect("sources dir");
+    for (n, title, body) in [
+        (1, "Overview", "Runtimes schedule tasks."),
+        (
+            2,
+            "Benchmarks",
+            "Tokio reached 1.2 million requests per second.",
+        ),
+    ] {
+        std::fs::write(
+            dir.join(format!("web-0{n}.md")),
+            format!(
+                "# Web source\n\n- URL: https://site{n}.example/a\n- Title: {title}\n\n\
+                 ```text\n{body}\n```\n"
+            ),
+        )
+        .expect("source");
+    }
+}
+
+/// PR 263 review: opening another project's item of the same name shows
+/// that item's sources; the Sources tab kept the first project's list
+/// because its cache was keyed by the item name alone.
+#[test]
+fn test_research_view_sources_follow_the_open_report() {
+    let first = Scratch::new("view-sources-a");
+    let second = Scratch::new("view-sources-b");
+    let (runtime, mut harness) = rig(first.dir.dir());
+    write_sources(&first, "same-name");
+    open_long_report(&first, &runtime, &mut harness, "same-name");
+    harness.get_by_label("Sources").click();
+    harness.run();
+    harness.get_by_label("[#2] Benchmarks - site2.example - not cited");
+
+    let dir = second.dir.dir().join("research/same-name/sources");
+    std::fs::create_dir_all(&dir).expect("sources dir");
+    std::fs::write(
+        dir.join("web-01.md"),
+        "# Web source\n\n- URL: https://other.example/a\n- Title: Elsewhere\n\n\
+         ```text\nAnother project's text.\n```\n",
+    )
+    .expect("source");
+    harness.state_mut().app_mut().cwd_path = second.dir.dir().to_path_buf();
+    open_long_report(&second, &runtime, &mut harness, "same-name");
+    harness.get_by_label("Sources").click();
+    harness.run();
+    assert!(
+        harness.query_by_label_contains("Elsewhere").is_some(),
+        "the second project's source is listed"
+    );
+    assert!(
+        harness.query_by_label_contains("Benchmarks").is_none(),
+        "the first project's sources are gone"
+    );
+}
+
+/// Gap G4: the viewer's Sources tab lists the item's sources and shows one's
+/// text; an answer in the Ask tab draws its citations as chips, flags one
+/// outside the passages, and a chip opens its source.
+#[test]
+fn test_research_view_sources_and_ask_tabs() {
+    use codemason_app_core::app::research_ask::{AskNotice, AskTurn};
+    let scratch = Scratch::new("view-ask");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "ask-run");
+    open_long_report(&scratch, &runtime, &mut harness, "ask-run");
+
+    harness.get_by_label("Sources").click();
+    harness.run();
+    harness
+        .get_by_label("[#2] Benchmarks - site2.example - not cited")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label_contains("1.2 million requests")
+            .is_some(),
+        "the selected source's text is shown"
+    );
+
+    harness.get_by_label("Ask").click();
+    harness.run();
+    let notice = AskNotice {
+        root: scratch.dir.dir().join("research"),
+        name: "ask-run".to_string(),
+        question: "How fast was Tokio?".to_string(),
+        result: Ok(AskTurn {
+            question: "How fast was Tokio?".to_string(),
+            answer: "It reached 1.2 million requests per second [#2] [#9].".to_string(),
+            cited: vec![2, 9],
+            unknown_citations: vec![9],
+            covered: true,
+            asked_at: chrono::Utc::now(),
+        }),
+    };
+    runtime.block_on(
+        harness
+            .state_mut()
+            .app_mut()
+            .handle_event(Event::AgentNotice {
+                session_id: String::new(),
+                message: notice.to_notice(),
+            }),
+    );
+    harness.run();
+    harness.get_by_label("How fast was Tokio?");
+    harness.get_by_label("[#9] not in sources");
+    harness.get_by_label("[#2]").click();
+    harness.run();
+    harness.get_by_label("[#2] Benchmarks - site2.example - not cited");
+    assert!(
+        harness
+            .query_by_label_contains("1.2 million requests per second.")
+            .is_some(),
+        "the chip opened its source"
+    );
+}
+
+/// Gap G4: a question asked with no model selected reports why in the Ask
+/// tab instead of hanging.
+#[test]
+fn test_research_view_ask_without_a_model_says_so() {
+    use codemason_gui::dialogs::research_view_tabs::{ASK_BUTTON, ASK_FIELD_LABEL};
+    let scratch = Scratch::new("view-ask-nomodel");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "ask-none");
+    open_long_report(&scratch, &runtime, &mut harness, "ask-none");
+    harness.state_mut().app_mut().session.selected_model = None;
+    harness.get_by_label("Ask").click();
+    harness.run();
+    harness.get_by_label(ASK_FIELD_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(ASK_FIELD_LABEL)
+        .type_text("How fast was Tokio?");
+    harness.run();
+    harness.get_by_label(ASK_BUTTON).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .app()
+            .research_ask
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("no model selected")),
+        "{:?}",
+        harness.state().app().research_ask
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("no model selected")
+            .next()
+            .is_some(),
+        "the Ask tab shows the error"
+    );
+}
+
+/// Gap G5: a run waiting for plan review shows the plan dialog; Start
+/// research sends the listed queries to the run and closes it.
+#[test]
+fn test_research_plan_dialog_approves_the_queries() {
+    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_gui::dialogs::research_plan::{PLAN_TITLE, START_RESEARCH};
+    use codemason_research::PlanDecision;
+    let scratch = Scratch::new("plan-review");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    {
+        let app = harness.state_mut().app_mut();
+        app.research_plan_gates
+            .lock()
+            .expect("gates")
+            .insert("runtimes".to_string(), tx);
+        app.research_plan = Some(Box::new(PendingPlan {
+            name: "runtimes".to_string(),
+            topic: "rust async runtimes".to_string(),
+            queries: "tokio\nsmol".to_string(),
+        }));
+    }
+    harness.run();
+    assert!(
+        harness.query_all_by_label(PLAN_TITLE).next().is_some(),
+        "the plan dialog is shown"
+    );
+    harness.get_by_label(START_RESEARCH).click();
+    harness.run();
+    assert_eq!(harness.state().app().research_plan, None);
+    assert!(
+        harness.query_all_by_label(PLAN_TITLE).next().is_none(),
+        "the dialog closed"
+    );
+    assert_eq!(
+        rx.try_recv().expect("the run got its decision"),
+        PlanDecision::Approve(vec!["tokio".to_string(), "smol".to_string()])
+    );
+}
+
+/// Write item `name` in collection `collection`, with a tag.
+fn item_in(scratch: &Scratch, name: &str, collection: &str) {
+    let dir = scratch.dir.dir().join("research").join(name);
+    std::fs::create_dir_all(&dir).expect("research item dir");
+    std::fs::write(
+        dir.join("RESEARCH-2025-02-14.md"),
+        format!(
+            "---\nname: {name}\ntitle: {name}\ntopic: {name}\nstatus: completed\n\
+             created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\n\
+             collection: {collection}\ntags: \"rust\"\n---\n\n# {name}\n"
+        ),
+    )
+    .expect("report");
+}
+
+/// Gap G6: the drawer lists the collections with their counts and filters
+/// the table; the editor saves an edited and a new collection.
+#[test]
+fn test_research_list_collection_drawer_and_editor() {
+    use codemason_gui::dialogs::research_collections::{
+        ALL_RESEARCH, EDIT_COLLECTION, EDITOR_BACK, INSTRUCTIONS_FIELD, NAME_FIELD, NEW_COLLECTION,
+        SAVE_COLLECTION,
+    };
+    use codemason_research::collection::{Collection, load, save};
+    let scratch = Scratch::new("list-collections");
+    let root = scratch.dir.dir().join("research");
+    scratch.item("topic-a", "Topic A");
+    item_in(&scratch, "topic-b", "science");
+    save(
+        &root,
+        &Collection {
+            name: "science".to_string(),
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.get_by_label(&format!("{ALL_RESEARCH} (2)"));
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(&format!("{MORE_LABEL} topic-a"))
+            .is_none(),
+        "the filter hides items outside the collection"
+    );
+    harness.get_by_label(&format!("{MORE_LABEL} topic-b"));
+    // The tag chip of the listed item.
+    harness.get_by_label("rust");
+
+    harness.get_by_label(EDIT_COLLECTION).click();
+    harness.run();
+    harness.get_by_label(INSTRUCTIONS_FIELD).click();
+    harness.run();
+    harness
+        .get_by_label(INSTRUCTIONS_FIELD)
+        .type_text("Prefer reviews.");
+    harness.run();
+    harness.get_by_label(SAVE_COLLECTION).click();
+    harness.run();
+    assert_eq!(
+        load(&root, "science").expect("saved").instructions,
+        "Prefer reviews."
+    );
+    assert!(
+        harness.query_by_label(EDITOR_BACK).is_none(),
+        "a save returns to the table"
+    );
+
+    harness.get_by_label(NEW_COLLECTION).click();
+    harness.run();
+    harness.get_by_label(NAME_FIELD).click();
+    harness.run();
+    harness.get_by_label(NAME_FIELD).type_text("art");
+    harness.run();
+    harness.get_by_label(SAVE_COLLECTION).click();
+    harness.run();
+    assert_eq!(load(&root, "art").expect("created").name, "art");
+    harness.get_by_label("art (0)");
+}
+
+/// PR 263 review: a chosen tag keeps its chip after switching to a
+/// collection none of whose items carry it, so the filter can be cleared;
+/// the table used to go empty with no chip to click.
+#[test]
+fn test_research_list_chosen_tag_chip_survives_a_collection_switch() {
+    use codemason_research::collection::{Collection, save};
+    let scratch = Scratch::new("list-tag-switch");
+    let root = scratch.dir.dir().join("research");
+    item_in(&scratch, "topic-b", "science");
+    let dir = root.join("topic-c");
+    std::fs::create_dir_all(&dir).expect("research item dir");
+    std::fs::write(
+        dir.join("RESEARCH-2025-02-14.md"),
+        "---\nname: topic-c\ntitle: topic-c\ntopic: topic-c\nstatus: completed\n\
+         created: 2025-02-14T09:00:00Z\nmodified: 2025-02-14T09:00:00Z\n\
+         collection: history\n---\n\n# topic-c\n",
+    )
+    .expect("report");
+    for name in ["science", "history"] {
+        save(
+            &root,
+            &Collection {
+                name: name.to_string(),
+                ..Collection::default()
+            },
+        )
+        .expect("collection");
+    }
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    harness.get_by_label("rust").click();
+    harness.run();
+    harness.get_by_label("history (1)").click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(&format!("{MORE_LABEL} topic-c"))
+            .is_none(),
+        "the tag filter still applies"
+    );
+    harness.get_by_label("rust").click();
+    harness.run();
+    harness.get_by_label(&format!("{MORE_LABEL} topic-c"));
+}
+
+/// Gap G6: Move to collection... files the item under the chosen collection.
+#[test]
+fn test_research_list_move_to_collection() {
+    use codemason_gui::dialogs::research_collections::MOVE_LABEL;
+    use codemason_research::collection::{Collection, save};
+    let scratch = Scratch::new("list-move");
+    let root = scratch.dir.dir().join("research");
+    scratch.item("topic-a", "Topic A");
+    save(
+        &root,
+        &Collection {
+            name: "science".to_string(),
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(MOVE_LABEL).click();
+    harness.run();
+    harness.get_by_label("science").click();
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let report = root.join("topic-a/RESEARCH-2025-02-14.md");
+    for _ in 0..600 {
+        harness.run_steps(1);
+        if std::fs::read_to_string(&report).is_ok_and(|text| text.contains("collection: science")) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!(
+        "the item was not moved: {}",
+        std::fs::read_to_string(&report).unwrap_or_default()
+    );
+}
+
+/// Gap G6: in the smallest window the collections are chips above the table,
+/// and they still filter it.
+#[test]
+fn test_research_list_collection_chips_in_a_small_window() {
+    use codemason_research::collection::{Collection, save};
+    let scratch = Scratch::new("list-collection-chips");
+    scratch.item("topic-a", "Topic A");
+    item_in(&scratch, "topic-b", "science");
+    save(
+        &scratch.dir.dir().join("research"),
+        &Collection {
+            name: "science".to_string(),
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    harness.set_size(egui::vec2(640.0, 480.0));
+    harness.run();
+    open_list(&mut harness);
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(&format!("{MORE_LABEL} topic-a"))
+            .is_none(),
+        "the chip filters the table"
+    );
+    let dialog = harness
+        .get_by_role_and_label(egui::accesskit::Role::Dialog, RESEARCH_LIST_TITLE)
+        .rect();
+    assert!(
+        dialog.left() >= 0.0 && dialog.right() <= 640.0,
+        "{dialog:?}"
+    );
+}
+
+/// Gap G7: the Table tab shows a saved extraction table with its unverified
+/// cell flagged, edits its columns, and Extract reports a missing model.
+#[test]
+fn test_research_view_table_tab() {
+    use codemason_gui::dialogs::research_table_tab::{
+        ADD_COLUMN, COLUMN_INSTRUCTION, COLUMN_NAME, EXTRACT_BUTTON, SAVE_COLUMN, UNVERIFIED,
+    };
+    let scratch = Scratch::new("view-table");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "table-run");
+    std::fs::write(
+        scratch.dir.dir().join("research/table-run/TABLE.json"),
+        r#"{"columns":[{"name":"Speed","instruction":"How fast?"}],"rows":[
+            {"source":1,"title":"Overview","url":"https://site1.example/a",
+             "cells":[{"value":"fast","quote":"Runtimes schedule tasks.","verified":true}]},
+            {"source":2,"title":"Benchmarks","url":"https://site2.example/a",
+             "cells":[{"value":"2 million","quote":"made up","verified":false}]}]}"#,
+    )
+    .expect("table");
+    open_long_report(&scratch, &runtime, &mut harness, "table-run");
+    harness.state_mut().app_mut().session.selected_model = None;
+    harness.get_by_label("Table").click();
+    harness.run();
+    harness.get_by_label("fast");
+    harness.get_by_label(&format!("2 million, {UNVERIFIED}"));
+    assert!(
+        harness
+            .query_by_label(&format!("fast, {UNVERIFIED}"))
+            .is_none()
+    );
+
+    harness.get_by_label(ADD_COLUMN).click();
+    harness.run();
+    harness.get_by_label(COLUMN_NAME).click();
+    harness.run();
+    harness.get_by_label(COLUMN_NAME).type_text("Runtime");
+    harness.run();
+    harness.get_by_label(COLUMN_INSTRUCTION).click();
+    harness.run();
+    harness
+        .get_by_label(COLUMN_INSTRUCTION)
+        .type_text("Which runtime?");
+    harness.run();
+    harness.get_by_label(SAVE_COLUMN).click();
+    harness.run();
+    harness.get_by_label("Runtime");
+    harness.get_by_label(EXTRACT_BUTTON).click();
+    harness.run();
+    let state = &harness.state().app().research_extract;
+    assert!(
+        state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("no model selected")),
+        "{state:?}"
+    );
+}
+
+/// Gap G3: the schedule form's Custom segment takes a schedule expression,
+/// previews its next run, and refuses to confirm one the scheduler would
+/// not take.
+#[test]
+fn test_research_list_schedule_form_takes_a_custom_expression() {
+    use codemason_gui::dialogs::research_list::{
+        CUSTOM_CADENCE, CUSTOM_SCHEDULE_LABEL, SCHEDULE_LABEL,
+    };
+    let scratch = Scratch::new("list-schedule-custom");
+    scratch.item("topic-a", "Topic A");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness
+        .get_by_label(&format!("{MORE_LABEL} topic-a"))
+        .click();
+    harness.run();
+    harness.get_by_label(SCHEDULE_LABEL).click();
+    harness.run();
+    harness.get_by_label(CUSTOM_CADENCE).click();
+    harness.run();
+    harness.get_by_label(CUSTOM_SCHEDULE_LABEL).click();
+    harness.run();
+    harness
+        .get_by_label(CUSTOM_SCHEDULE_LABEL)
+        .type_text("sometimes");
+    harness.run();
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    assert!(
+        harness.state().app().research_schedules().is_empty(),
+        "an expression the scheduler refuses is not confirmed"
+    );
+    harness.get_by_label(CUSTOM_SCHEDULE_LABEL).click();
+    harness.run();
+    for _ in 0.."sometimes".len() {
+        harness.key_press(egui::Key::Backspace);
+    }
+    harness.run();
+    harness
+        .get_by_label(CUSTOM_SCHEDULE_LABEL)
+        .type_text("every 12h");
+    harness.run();
+    assert!(
+        harness.query_by_label_contains("Next run: ").is_some(),
+        "the field previews the next run"
+    );
+    harness.get_by_label(CONFIRM_LABEL).click();
+    harness.run();
+    let row = harness
+        .state()
+        .app()
+        .storage
+        .get_cron_event("research-topic-a")
+        .expect("read")
+        .expect("the form stored a schedule");
+    assert_eq!(row.schedule_raw, "every 12h");
+}
+
+/// Gap G6: the collection editor's pinned sources are an editable list: a
+/// source added in the last row is saved, and a row's remove button drops it.
+#[test]
+fn test_research_list_collection_editor_pins_sources() {
+    use codemason_gui::dialogs::research_collections::{
+        ADD_PINNED, EDIT_COLLECTION, SAVE_COLLECTION,
+    };
+    use codemason_gui::material::editable::remove_label;
+    use codemason_research::collection::{Collection, load, save};
+    let scratch = Scratch::new("list-collection-pins");
+    let root = scratch.dir.dir().join("research");
+    item_in(&scratch, "topic-b", "science");
+    save(
+        &root,
+        &Collection {
+            name: "science".to_string(),
+            pinned_sources: vec!["https://old.example".to_string()],
+            ..Collection::default()
+        },
+    )
+    .expect("collection");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    open_list(&mut harness);
+    harness.get_by_label("science (1)").click();
+    harness.run();
+    harness.get_by_label(EDIT_COLLECTION).click();
+    harness.run();
+    harness
+        .get_by_label(&remove_label("https://old.example"))
+        .click();
+    harness.run();
+    harness.get_by_label(ADD_PINNED).click();
+    harness.run();
+    harness
+        .get_by_label(ADD_PINNED)
+        .type_text("https://new.example");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.get_by_label(SAVE_COLLECTION).click();
+    harness.run();
+    assert_eq!(
+        load(&root, "science").expect("saved").pinned_sources,
+        vec!["https://new.example".to_string()]
+    );
+}
+
+/// Gap G5: the plan dialog's queries are an editable list: a removed query
+/// is not searched and an added one is.
+#[test]
+fn test_research_plan_dialog_edits_the_query_list() {
+    use codemason_app_core::app::research_plan::PendingPlan;
+    use codemason_gui::dialogs::research_plan::{ADD_QUERY, START_RESEARCH};
+    use codemason_gui::material::editable::remove_label;
+    use codemason_research::PlanDecision;
+    let scratch = Scratch::new("plan-review-list");
+    let (_runtime, mut harness) = rig(scratch.dir.dir());
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
+    {
+        let app = harness.state_mut().app_mut();
+        app.research_plan_gates
+            .lock()
+            .expect("gates")
+            .insert("runtimes".to_string(), tx);
+        app.research_plan = Some(Box::new(PendingPlan {
+            name: "runtimes".to_string(),
+            topic: "rust async runtimes".to_string(),
+            queries: "tokio\nsmol".to_string(),
+        }));
+    }
+    harness.run();
+    harness.get_by_label(&remove_label("smol")).click();
+    harness.run();
+    harness.get_by_label(ADD_QUERY).click();
+    harness.run();
+    harness.get_by_label(ADD_QUERY).type_text("glommio");
+    harness.run();
+    harness.get_by_label(START_RESEARCH).click();
+    harness.run();
+    assert_eq!(
+        rx.try_recv().expect("the run got its decision"),
+        PlanDecision::Approve(vec!["tokio".to_string(), "glommio".to_string()])
+    );
+}
+
+/// Gap G7: the Table tab's Export CSV writes the loaded table to the item's
+/// `export/` folder and shows the path.
+#[test]
+fn test_research_view_table_tab_exports_csv() {
+    use codemason_gui::dialogs::research_table_tab::EXPORT_CSV;
+    let scratch = Scratch::new("view-table-csv");
+    let (runtime, mut harness) = rig(scratch.dir.dir());
+    write_sources(&scratch, "table-run");
+    std::fs::write(
+        scratch.dir.dir().join("research/table-run/TABLE.json"),
+        r#"{"columns":[{"name":"Speed","instruction":"How fast?"}],"rows":[
+            {"source":1,"title":"Overview","url":"https://site1.example/a",
+             "cells":[{"value":"fast","quote":"Runtimes schedule tasks.","verified":true}]}]}"#,
+    )
+    .expect("table");
+    open_long_report(&scratch, &runtime, &mut harness, "table-run");
+    harness.get_by_label("Table").click();
+    harness.run();
+    harness.get_by_label(EXPORT_CSV).click();
+    harness.run();
+    // Joined one component at a time, as the app builds it, so the shown
+    // path matches on Windows too (a `research/table-run/export` literal
+    // keeps its forward slashes there).
+    let csv = scratch
+        .dir
+        .dir()
+        .join("research")
+        .join("table-run")
+        .join("export")
+        .join(format!(
+            "TABLE-{}.csv",
+            chrono::Utc::now().format("%Y-%m-%d")
+        ));
+    let text = std::fs::read_to_string(&csv).expect("the CSV was written");
+    assert!(text.contains("fast"), "{text}");
+    assert!(
+        harness
+            .query_by_label_contains(&format!("Saved as {}", csv.display()))
+            .is_some(),
+        "the tab shows the path"
+    );
+}

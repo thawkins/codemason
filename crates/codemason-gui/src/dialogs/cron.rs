@@ -229,6 +229,12 @@ const RUN_DETAIL: &str = "It starts once, now. Its schedule is unchanged.";
 /// The badge on a live run.
 const LIVE_LABEL: &str = "Live";
 
+/// The badge on a research schedule's card.
+pub const RESEARCH_BADGE: &str = "Research";
+
+/// A research schedule card's action that opens the item's report.
+pub const OPEN_REPORT: &str = "Open report";
+
 /// The badge on a paused run.
 const PAUSED_LABEL: &str = "Paused";
 
@@ -321,6 +327,9 @@ pub enum CronRequest {
     Run(String),
     /// Delete a run.
     Delete(String),
+    /// Open the report of the research item a research schedule updates
+    /// (gap G3). The dialog closes so the viewer is in front.
+    OpenReport(String),
 }
 
 /// Which view of the dialog is up.
@@ -636,6 +645,10 @@ pub fn show(ctx: &egui::Context, app: &App, palette: &Palette) -> Option<CronReq
     // that is showing. A confirmation and the form return to the cards, and only
     // the cards themselves close the dialog, so a stray click cannot drop a
     // half-typed form.
+    if matches!(request, Some(CronRequest::OpenReport(_))) {
+        ctx.data_mut(|data| data.remove::<State>(state_id()));
+        return request;
+    }
     if request.is_none() && (close || modal.should_close()) {
         if state.view == View::List {
             ctx.data_mut(|data| data.remove::<State>(state_id()));
@@ -741,6 +754,11 @@ fn card_ui(
                     (BadgeTone::Neutral, PAUSED_LABEL)
                 };
                 badge(ui, palette, tone, label);
+                // A research schedule re-runs `/research update`, not an agent.
+                if row.agent_type == codemason_app_core::app::research_schedule::RESEARCH_CRON_AGENT
+                {
+                    badge(ui, palette, BadgeTone::Secondary, RESEARCH_BADGE);
+                }
             });
         });
         let now = chrono::Utc::now();
@@ -768,8 +786,21 @@ fn card_ui(
                 .size(text_size::SMALL)
                 .color(rgb(m3.on_surface_variant)),
         );
+        // A research schedule's prompt is the `/research update` it replays;
+        // the item it updates says more, and its report is one click away.
+        let research_item =
+            codemason_app_core::app::research_schedule::parse_research_cron_prompt(&row.prompt)
+                .map(|(name, _)| name)
+                .filter(|_| {
+                    row.agent_type
+                        == codemason_app_core::app::research_schedule::RESEARCH_CRON_AGENT
+                });
+        let preview = match &research_item {
+            Some(name) => format!("Updates research/{name}"),
+            None => prompt_summary(&row.prompt),
+        };
         ui.label(
-            RichText::new(prompt_summary(&row.prompt))
+            RichText::new(preview)
                 .size(text_size::SMALL)
                 .italics()
                 .color(rgb(m3.on_surface)),
@@ -812,6 +843,11 @@ fn card_ui(
             }
             if button(ui, palette, ButtonKind::Tonal, None, RUN_NOW).clicked() {
                 *pending = Some(View::ConfirmRun(row.id.clone()));
+            }
+            if let Some(name) = &research_item
+                && button(ui, palette, ButtonKind::Text, None, OPEN_REPORT).clicked()
+            {
+                *request = Some(CronRequest::OpenReport(name.clone()));
             }
         });
     });

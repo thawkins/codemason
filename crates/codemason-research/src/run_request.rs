@@ -145,6 +145,12 @@ pub struct ResearchRunRequest {
     pub final_report_model: Option<String>,
     /// `--evaluate` enables deterministic self-evaluation scorecard.
     pub evaluate: Option<bool>,
+    /// `--review-plan` (gap G5): approve the search plan before searching.
+    pub review_plan: bool,
+    /// `--collection <name>` (gap G6): the collection the item belongs to.
+    pub collection: Option<String>,
+    /// `--tag <tag>` (gap G6): labels recorded on the item.
+    pub tags: Vec<String>,
     /// `--url-cloak` - defang web URLs in the `Sources` bullets and the
     /// `References Index` / `Sources Reference` tables of the generated
     /// `RESEARCH.md` and `CORPA.md` so automated URL scanners do not treat
@@ -159,6 +165,9 @@ pub struct ResearchRunRequest {
     /// /research`, frontmatter replay) rejects a malformed span before building
     /// the request, so a request that exists always carries a usable cut-off.
     pub max_age: Option<AgeSpan>,
+    /// `--site` / `--exclude-site` / `--prefer-sites` - the site filter for
+    /// web search hits. The default (empty) filter admits every site.
+    pub domain_filter: crate::domain_filter::DomainFilter,
     /// Verbatim front-end invocation (e.g. `codemason research create --name x
     /// "topic" --tier full`) recorded in `RESEARCH.md` frontmatter so a future
     /// `/research update` command can replay the run.
@@ -229,6 +238,10 @@ impl ResearchRunRequest {
         req.clarify = Some(false);
         req.from_urls.clear();
         req.from_files.clear();
+        // Membership lives in the item's frontmatter, which a move changes;
+        // `None` keeps whatever collection the item is in now instead of the
+        // one it was created with.
+        req.collection = None;
         req.title = Some(title.to_string());
         req.topic = topic.to_string();
         req
@@ -302,8 +315,12 @@ impl ResearchRunRequest {
                 max_findings,
                 brief,
                 evaluate,
+                review_plan,
+                collection,
+                tags,
                 url_cloak,
                 max_age,
+                domain_filter,
             } => {
                 if name.is_empty() {
                     return Err(InvocationParseError::MissingName);
@@ -351,8 +368,12 @@ impl ResearchRunRequest {
                     final_report_model,
                     // Omitted -> None, so `research.evaluate.enabled` applies.
                     evaluate: evaluate.then_some(true),
+                    review_plan,
+                    collection,
+                    tags,
                     url_cloak,
                     max_age,
+                    domain_filter,
                     // Keep the recorded command verbatim so the replayed run
                     // re-stamps the original invocation in frontmatter.
                     invocation: Some(trimmed.to_string()),
@@ -571,6 +592,7 @@ pub fn build_session_config(
             max_search_calls: req.max_search_calls.or(limits.max_search_calls),
             max_queries,
             max_age: req.max_age,
+            domain_filter: req.domain_filter.clone(),
         },
         local: LocalConfig {
             // A configured 0 reads as unset: it would keep no local source
@@ -668,6 +690,10 @@ pub fn build_session_config(
             .unwrap_or_else(|| cfg_research.is_some_and(|r| r.evaluate.enabled)),
         // A fresh run gathers; `continue` opts in to the checkpoint (R-21).
         resume: false,
+        review_plan: req.review_plan,
+        review_plan_timeout_secs: 0,
+        collection: req.collection.clone(),
+        tags: req.tags.clone(),
     }
 }
 

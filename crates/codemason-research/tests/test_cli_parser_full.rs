@@ -614,3 +614,164 @@ fn lifecycle_actions_parse_as_slash_commands() {
         );
     }
 }
+
+#[test]
+fn test_cli_parser_schedule_takes_a_cadence_or_a_schedule() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse("schedule ai-tools weekly"),
+        ResearchCliCommand::Schedule {
+            name: "ai-tools".to_string(),
+            schedule: "weekly".to_string(),
+            notify_always: false,
+        }
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("schedule ai-tools every 2d --notify-always"),
+        ResearchCliCommand::Schedule {
+            name: "ai-tools".to_string(),
+            schedule: "every 2d".to_string(),
+            notify_always: true,
+        }
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("unschedule ai-tools"),
+        ResearchCliCommand::Unschedule {
+            name: "ai-tools".to_string(),
+        }
+    );
+}
+
+#[test]
+fn test_cli_parser_schedule_refuses_missing_parts_and_unknown_flags() {
+    use codemason_research::cli::ResearchCliCommand;
+    let ResearchCliCommand::Invalid(no_when) = ResearchCliCommand::parse("schedule ai-tools")
+    else {
+        panic!("a schedule without a cadence must be refused");
+    };
+    assert!(no_when.contains("a schedule"), "{no_when}");
+    assert!(matches!(
+        ResearchCliCommand::parse("schedule"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    assert!(matches!(
+        ResearchCliCommand::parse("unschedule"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    let ResearchCliCommand::Invalid(flag) =
+        ResearchCliCommand::parse("schedule ai-tools daily --force")
+    else {
+        panic!("an unknown flag must be refused");
+    };
+    assert!(flag.contains("--force"), "{flag}");
+}
+
+#[test]
+fn test_cli_parser_ask_takes_the_rest_as_the_question() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse("ask runtimes how fast was tokio?"),
+        ResearchCliCommand::Ask {
+            name: "runtimes".to_string(),
+            question: "how fast was tokio?".to_string(),
+        }
+    );
+    let ResearchCliCommand::Invalid(missing) = ResearchCliCommand::parse("ask runtimes") else {
+        panic!("a question is required");
+    };
+    assert!(missing.contains("a question"), "{missing}");
+}
+
+#[test]
+fn test_cli_parser_plan_and_review_plan_flag() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse("plan approve runtimes"),
+        ResearchCliCommand::Plan {
+            name: "runtimes".to_string(),
+            approve: true,
+        }
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("plan cancel runtimes"),
+        ResearchCliCommand::Plan {
+            name: "runtimes".to_string(),
+            approve: false,
+        }
+    );
+    assert!(matches!(
+        ResearchCliCommand::parse("plan maybe runtimes"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    let ResearchCliCommand::Create { review_plan, .. } =
+        ResearchCliCommand::parse("create runtimes rust async --review-plan")
+    else {
+        panic!("create parses");
+    };
+    assert!(review_plan);
+    let req = codemason_research::ResearchRunRequest::from_invocation(
+        "/research create runtimes rust async --review-plan",
+    )
+    .expect("replays");
+    assert!(req.review_plan, "the recorded flag replays");
+}
+
+#[test]
+fn test_cli_parser_collection_move_and_create_flags() {
+    use codemason_research::cli::{CollectionAction, ResearchCliCommand};
+    assert_eq!(
+        ResearchCliCommand::parse("collection create science Prefer reviews"),
+        ResearchCliCommand::Collection(CollectionAction::Create {
+            name: "science".to_string(),
+            instructions: "Prefer reviews".to_string(),
+        })
+    );
+    assert_eq!(
+        ResearchCliCommand::parse("collection"),
+        ResearchCliCommand::Collection(CollectionAction::List)
+    );
+    assert!(matches!(
+        ResearchCliCommand::parse("collection show"),
+        ResearchCliCommand::Invalid(_)
+    ));
+    assert_eq!(
+        ResearchCliCommand::parse("move runtimes none"),
+        ResearchCliCommand::Move {
+            name: "runtimes".to_string(),
+            collection: None,
+        }
+    );
+    let ResearchCliCommand::Create {
+        collection, tags, ..
+    } = ResearchCliCommand::parse(
+        "create runtimes rust --collection science --tag rust,perf --tag io",
+    )
+    else {
+        panic!("create parses");
+    };
+    assert_eq!(collection.as_deref(), Some("science"));
+    assert_eq!(tags, ["rust", "perf", "io"]);
+}
+
+#[test]
+fn test_cli_parser_extract() {
+    use codemason_research::cli::ResearchCliCommand;
+    assert_eq!(
+        ResearchCliCommand::parse(
+            r#"extract trial --column "Sample size: how many" --column Dose"#
+        ),
+        ResearchCliCommand::Extract {
+            name: "trial".to_string(),
+            columns: vec!["Sample size: how many".to_string(), "Dose".to_string()],
+            rerun: false,
+        }
+    );
+    assert!(matches!(
+        ResearchCliCommand::parse("extract trial --rerun"),
+        ResearchCliCommand::Extract { rerun: true, .. }
+    ));
+    assert!(matches!(
+        ResearchCliCommand::parse("extract trial"),
+        ResearchCliCommand::Invalid(_)
+    ));
+}

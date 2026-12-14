@@ -223,6 +223,10 @@ struct LiveRunGuard {
     cancels: ResearchCancels,
     name: String,
     cancel: codemason_research::RunCancel,
+    /// The process-wide claim on the item, which also keeps a scheduled
+    /// update or a cron Run now out while this run holds it. Released after
+    /// [`Drop::drop`] below, as fields drop.
+    _item: codemason_research::run_claim::ItemRunClaim,
 }
 
 /// The cancel handle of each live `/research` run, by name (R-20).
@@ -282,6 +286,8 @@ struct ResearchRunContext {
     active_model: Option<ModelRef>,
     /// Stops the run's session (R-20); `None` when the run was not claimed.
     cancel: Option<codemason_research::RunCancel>,
+    /// Where a `--review-plan` run waits for its decision (gap G5).
+    plan_gates: crate::app::research_plan::PlanGates,
 }
 
 impl ResearchRunContext {
@@ -304,6 +310,10 @@ impl ResearchRunContext {
             Some(name),
             config.web.max_queries,
         );
+        let session = session.with_plan_gate(Arc::new(crate::app::research_plan::AppPlanGate {
+            gates: self.plan_gates.clone(),
+            event_bus: self.event_bus.clone(),
+        }));
         match &self.cancel {
             Some(cancel) => session.with_cancel(cancel.clone()),
             None => session,
@@ -586,7 +596,7 @@ impl App {
     ///
     /// * `cmd` - the parsed command.
     /// * `invocation` - the `/research …` line the run records for replay.
-    fn dispatch_research_command(
+    pub(crate) fn dispatch_research_command(
         &mut self,
         cmd: codemason_research::cli::ResearchCliCommand,
         invocation: String,
@@ -673,8 +683,12 @@ impl App {
                 max_findings,
                 brief,
                 evaluate,
+                review_plan,
+                collection,
+                tags,
                 url_cloak,
                 max_age,
+                domain_filter,
             } => {
                 // Reject an unusable name before announcing the run or seeding
                 // its progress tracker.
@@ -714,6 +728,25 @@ impl App {
                     );
                     return;
                 }
+                // A run in a collection takes its instructions, pinned sources
+                // and defaults (gap G6); a collection that does not exist
+                // refuses the run rather than starting it without them.
+                let collection_spec = match &collection {
+                    Some(c) => match codemason_research::collection::load(manager.root(), c) {
+                        Ok(spec) => Some(spec),
+                        Err(e) => {
+                            self.status = "research: create unknown collection".to_string();
+                            self.refuse_research_run(
+                                &name,
+                                &topic,
+                                Some(&invocation),
+                                &e.to_string(),
+                            );
+                            return;
+                        }
+                    },
+                    None => None,
+                };
                 if topic.trim().is_empty() && from_urls.is_empty() && from_files.is_empty() {
                     self.status = "research: create needs a topic".to_string();
                     self.refuse_research_run(
@@ -764,7 +797,7 @@ impl App {
                     from_urls.first().map(String::as_str),
                     &from_files,
                 );
-                let req = codemason_research::ResearchRunRequest {
+                let mut req = codemason_research::ResearchRunRequest {
                     name: name.clone(),
                     topic: topic.clone(),
                     title: Some(title.clone()),
@@ -807,10 +840,17 @@ impl App {
                     max_concurrent_research_units,
                     // Omitted -> None, so `research.evaluate.enabled` applies.
                     evaluate: evaluate.then_some(true),
+                    review_plan,
+                    collection,
+                    tags,
                     url_cloak,
                     max_age,
+                    domain_filter,
                     invocation: Some(invocation.clone()),
                 };
+                if let Some(spec) = &collection_spec {
+                    codemason_research::collection::apply_to_request(spec, &mut req);
+                }
                 let ctx = self.research_run_context(&manager, &session_id, &name);
                 let config = codemason_research::build_session_config(&req, ctx.config.as_deref());
                 let session = ctx.build_session(&name, &config);
@@ -955,23 +995,18 @@ impl App {
                 // The check claims the name in the same lock: the guard moves
                 // into the delete task, so an `update` or `continue` cannot
                 // claim the name while the background delete is pending.
-                let claimed = crate::app::session_ops::recover_poisoned(
-                    self.research_live_runs.lock(),
-                    "research_live_runs",
-                )
-                .insert(name.clone());
-                if !claimed {
+                let Some(item) = self.claim_research_item(&name) else {
                     self.status = format!("research: '{name}' is running; not deleted");
                     self.append_assistant_text(&format!(
                         "From: /research delete\n\nNot deleted. A research run for `{name}` is \
                          still in progress; delete it after the run finishes."
                     ));
                     return;
-                }
+                };
                 // A delete cannot be stopped part-way, so its guard registers
                 // no cancel handle and `/research cancel` reports it as not
                 // running.
-                let guard = self.live_run_guard_without_cancel(&name);
+                let guard = self.live_run_guard_without_cancel(&name, item);
                 self.status = format!("research: deleting '{name}'...");
                 let mgr = manager.clone();
                 self.spawn_research_query(&session_id, "delete", async move {
@@ -987,6 +1022,101 @@ impl App {
                     mgr.archive(&name).await.map_err(|e| e.to_string())?;
                     Ok(Some(format!("[ok] Archived research/{name}.")))
                 });
+            }
+            ResearchCliCommand::Export { name, format } => {
+                self.status = format!("research: exporting '{name}' as {format}...");
+                let mgr = manager.clone();
+                self.spawn_research_query(&session_id, "export", async move {
+                    let path = codemason_research::export_item(&mgr, &name, format)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(format!(
+                        "[ok] Exported research/{name} as {}: {}",
+                        format.label(),
+                        path.display()
+                    )))
+                });
+            }
+            ResearchCliCommand::Schedule {
+                name,
+                schedule,
+                notify_always,
+            } => {
+                let body = match self.research_schedule(&name, &schedule, notify_always) {
+                    Ok(line) => format!("[ok] {line}"),
+                    Err(e) => format!("**Error:** {e}"),
+                };
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
+            }
+            ResearchCliCommand::Ask { name, question } => {
+                self.research_ask_load(&name);
+                self.spawn_research_ask(&name, &question, Some(session_id.clone()));
+            }
+            ResearchCliCommand::Extract { name, columns, .. } => {
+                let parsed: Vec<_> = columns
+                    .iter()
+                    .filter_map(|c| codemason_research::extract::ExtractColumn::parse(c))
+                    .collect();
+                self.research_extract_load(&name);
+                self.spawn_research_extract(&name, parsed, Some(session_id.clone()));
+            }
+            ResearchCliCommand::Collection(action) => {
+                let body = self.run_collection_action(action);
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
+            }
+            ResearchCliCommand::Move { name, collection } => {
+                let target = collection.clone().unwrap_or_else(|| "none".to_string());
+                self.status = format!("research: moving '{name}' to {target}...");
+                // A collection that does not exist is refused, so a typo does
+                // not file the item under a name no collection has.
+                if let Some(c) = &collection
+                    && let Err(e) = codemason_research::collection::load(manager.root(), c)
+                {
+                    self.append_assistant_text(&format!("From: {invocation}\n\n**Error:** {e}"));
+                    return;
+                }
+                // A run's last write would undo the move (or the move would
+                // overwrite the run's metadata), so the item is claimed as a
+                // delete claims it and held until the frontmatter is written.
+                let Some(item) = self.claim_research_item(&name) else {
+                    self.status = format!("research: '{name}' is running; not moved");
+                    self.append_assistant_text(&format!(
+                        "From: {invocation}\n\nNot moved. A research run for `{name}` is still \
+                         in progress; move it after the run finishes."
+                    ));
+                    return;
+                };
+                let guard = self.live_run_guard_without_cancel(&name, item);
+                let mgr = manager.clone();
+                self.spawn_research_query(&session_id, "move", async move {
+                    let _guard = guard;
+                    mgr.set_collection(&name, collection.as_deref())
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(match collection {
+                        Some(c) => format!("[ok] Moved research/{name} to collection '{c}'."),
+                        None => format!("[ok] Took research/{name} out of its collection."),
+                    }))
+                });
+            }
+            ResearchCliCommand::Plan { name, approve } => {
+                let decision = if approve {
+                    codemason_research::PlanDecision::Approve(Vec::new())
+                } else {
+                    codemason_research::PlanDecision::Cancel
+                };
+                let body = match self.research_plan_decide(&name, decision) {
+                    Ok(line) => format!("[ok] {line}"),
+                    Err(e) => format!("**Error:** {e}"),
+                };
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
+            }
+            ResearchCliCommand::Unschedule { name } => {
+                let body = match self.research_unschedule(&name) {
+                    Ok(line) => format!("[ok] {line}"),
+                    Err(e) => format!("**Error:** {e}"),
+                };
+                self.append_assistant_text(&format!("From: {invocation}\n\n{body}"));
             }
             ResearchCliCommand::Unarchive { name } => {
                 self.status = format!("research: unarchiving '{name}'...");
@@ -1106,6 +1236,11 @@ impl App {
                         // authoritative for a replay.
                         req.name = name.clone();
                         req.title = Some(item.title.clone());
+                        codemason_research::collection::apply_current(
+                            ctx.manager.root(),
+                            item.collection.as_deref(),
+                            &mut req,
+                        );
                         let config =
                             codemason_research::build_session_config(&req, ctx.config.as_deref());
                         let session = ctx.build_session(&name, &config);
@@ -1622,6 +1757,29 @@ impl App {
         );
     }
 
+    /// Export the research item `name` from the View dialog's or the List
+    /// dialog's **Export** menu, as `/research export <name> --format <fmt>`
+    /// does. The result line names the written file.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - the item's name.
+    /// * `format` - the export format the menu entry names.
+    pub fn research_export_from_menu(
+        &mut self,
+        name: &str,
+        format: codemason_research::ExportFormat,
+    ) {
+        self.session.force_new_message = true;
+        self.dispatch_research_command(
+            codemason_research::cli::ResearchCliCommand::Export {
+                name: name.to_string(),
+                format,
+            },
+            format!("/research export {name} --format {format}"),
+        );
+    }
+
     /// Archive, unarchive or delete the research item `name` from the List
     /// dialog's row menu (R-32), as `/research archive`, `/research
     /// unarchive` and `/research delete <name> --yes` do.
@@ -1848,14 +2006,10 @@ impl App {
     /// Claim `name` for a new `/research <verb>` run.
     ///
     /// Returns the guard the run's task must hold, or `None` - after telling
-    /// the user - when a run for `name` is already live in this session.
+    /// the user - when a run for `name` is already live in this session, or
+    /// a scheduled update of it is running.
     fn claim_research_run(&mut self, verb: &str, name: &str) -> Option<LiveRunGuard> {
-        let claimed = crate::app::session_ops::recover_poisoned(
-            self.research_live_runs.lock(),
-            "research_live_runs",
-        )
-        .insert(name.to_string());
-        if !claimed {
+        let Some(item) = self.claim_research_item(name) else {
             self.status = format!("research: '{name}' is already running");
             self.note_refused_second_run(
                 name,
@@ -1867,19 +2021,47 @@ impl App {
                 &format!("/research {verb}"),
             );
             return None;
-        }
+        };
         // A run started, so record the launch. The count only ever grows:
         // completion does not decrement it, which is what lets
         // [`App::execute_slash_command`](crate::app::App::execute_slash_command)
         // tell a launch of its own from another run's completion.
         self.research_runs_launched
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(self.live_run_guard(name))
+        Some(self.live_run_guard(name, item))
+    }
+
+    /// Claim item `name` both in this session's [`App::research_live_runs`]
+    /// and process-wide, so a scheduled update or a cron Run now of the same
+    /// item cannot start while it is held (and this cannot start during
+    /// one).
+    ///
+    /// # Returns
+    /// The process-wide claim, or `None` when either is already held; the
+    /// session set is left as it was then.
+    fn claim_research_item(
+        &self,
+        name: &str,
+    ) -> Option<codemason_research::run_claim::ItemRunClaim> {
+        let item = codemason_research::run_claim::ItemRunClaim::try_claim(
+            &self.cwd_path.join("research"),
+            name,
+        )?;
+        crate::app::session_ops::recover_poisoned(
+            self.research_live_runs.lock(),
+            "research_live_runs",
+        )
+        .insert(name.to_string())
+        .then_some(item)
     }
 
     /// The guard for run `name`, whose name is already in
     /// [`App::research_live_runs`]; registers its cancel handle (R-20).
-    fn live_run_guard(&self, name: &str) -> LiveRunGuard {
+    fn live_run_guard(
+        &self,
+        name: &str,
+        item: codemason_research::run_claim::ItemRunClaim,
+    ) -> LiveRunGuard {
         let cancel = codemason_research::RunCancel::new();
         crate::app::session_ops::recover_poisoned(self.research_cancels.lock(), "research_cancels")
             .insert(name.to_string(), cancel.clone());
@@ -1888,6 +2070,7 @@ impl App {
             cancels: self.research_cancels.clone(),
             name: name.to_string(),
             cancel,
+            _item: item,
         }
     }
 
@@ -1925,12 +2108,17 @@ impl App {
     }
 
     /// The guard for a task holding `name` that cannot be cancelled.
-    fn live_run_guard_without_cancel(&self, name: &str) -> LiveRunGuard {
+    fn live_run_guard_without_cancel(
+        &self,
+        name: &str,
+        item: codemason_research::run_claim::ItemRunClaim,
+    ) -> LiveRunGuard {
         LiveRunGuard {
             runs: self.research_live_runs.clone(),
             cancels: self.research_cancels.clone(),
             name: name.to_string(),
             cancel: codemason_research::RunCancel::new(),
+            _item: item,
         }
     }
 
@@ -2063,6 +2251,7 @@ impl App {
             )
             .get(name)
             .cloned(),
+            plan_gates: self.research_plan_gates.clone(),
         }
     }
 

@@ -544,17 +544,21 @@ pub enum ExclusionReason {
     TooOld,
     /// Page fetch failed or timed out.
     FetchFailed,
+    /// Host excluded by `--exclude-site`, or outside the `--site` list in
+    /// restrict mode.
+    SiteFiltered,
 }
 
 impl ExclusionReason {
     /// Every reason, in the column order used by the progress table.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ScholarlyEngine,
         Self::PdfDisabled,
         Self::LowRelevance,
         Self::ContentTooShort,
         Self::TooOld,
         Self::FetchFailed,
+        Self::SiteFiltered,
     ];
 
     /// Short fixed-width column label for the progress table header.
@@ -567,6 +571,7 @@ impl ExclusionReason {
             Self::ContentTooShort => "short",
             Self::TooOld => "age",
             Self::FetchFailed => "fetch",
+            Self::SiteFiltered => "site",
         }
     }
 }
@@ -1289,6 +1294,9 @@ pub struct WebGatherer {
     /// [`WebGatherer::with_max_age`]) so the date hint appended to every
     /// decomposed query and the post-fetch rejection test share one cut-off.
     age_reference: DateTime<Utc>,
+    /// `--site` / `--exclude-site` / `--prefer-sites`: the run's site filter.
+    /// The default (empty) filter admits every hit.
+    domain_filter: crate::domain_filter::DomainFilter,
 }
 
 impl std::fmt::Debug for WebGatherer {
@@ -1300,6 +1308,7 @@ impl std::fmt::Debug for WebGatherer {
             .field("keep_low_relevance", &self.keep_low_relevance)
             .field("disable_scholarly", &self.disable_scholarly)
             .field("max_age", &self.max_age)
+            .field("domain_filter", &self.domain_filter)
             .field("allow_pdf_web_sources", &self.allow_pdf_web_sources)
             .field("search_max_retries", &self.search_max_retries)
             .field("has_gather_log", &self.gather_log.is_some())
@@ -1346,6 +1355,7 @@ impl WebGatherer {
             volume_cap: None,
             max_age: None,
             age_reference: Utc::now(),
+            domain_filter: crate::domain_filter::DomainFilter::default(),
         }
     }
 
@@ -1489,6 +1499,12 @@ impl WebGatherer {
         }
     }
 
+    /// The query decomposer, if one is attached.
+    #[must_use]
+    pub fn decomposer(&self) -> Option<Arc<dyn QueryDecomposer>> {
+        self.decomposer.clone()
+    }
+
     /// Attach a query decomposer. When present, `gather_with_observer`
     /// decomposes the topic into parallel sub-queries and deduplicates the
     /// combined results.
@@ -1570,6 +1586,20 @@ impl WebGatherer {
     pub fn with_max_age(mut self, span: Option<crate::source_age::AgeSpan>) -> Self {
         self.max_age = span;
         self.age_reference = Utc::now();
+        self
+    }
+
+    /// Apply a site filter to every search hit (`--site`, `--exclude-site`,
+    /// `--prefer-sites`).
+    ///
+    /// Hits are checked before any fetch. In restrict mode every decomposed
+    /// query also gets a `site:` hint (see
+    /// [`crate::domain_filter::DomainFilter::query_hint`]). Seed URLs the
+    /// caller supplied with `--from-url` are not filtered: the caller chose
+    /// them explicitly.
+    #[must_use]
+    pub fn with_domain_filter(mut self, filter: crate::domain_filter::DomainFilter) -> Self {
+        self.domain_filter = filter;
         self
     }
 
@@ -2793,6 +2823,17 @@ impl WebGatherer {
                 .collect(),
             None => queries,
         };
+        // `--site` restrict mode: steer the engines to the included sites for
+        // the same reason as the age hint above - the post-search filter alone
+        // would discard an all-off-site result set wholesale.
+        let queries: Vec<String> = if self.domain_filter.restricts() {
+            queries
+                .iter()
+                .map(|q| self.domain_filter.query_hint(q))
+                .collect()
+        } else {
+            queries
+        };
         if let Some(obs) = observer {
             obs.on_event(GatherEvent::QueriesDecomposed {
                 queries: queries.clone(),
@@ -2847,6 +2888,30 @@ impl WebGatherer {
             "",
             None,
         );
+        // Site filter first: an excluded or off-list site is dropped whatever
+        // its engine, and a preferred site skips the lexical pre-filter below.
+        let domain = self.domain_filter.decide(&hit.url);
+        if domain == crate::domain_filter::DomainDecision::Rejected {
+            tally.exclude(&hit.search_engine, ExclusionReason::SiteFiltered);
+            let reason = "site excluded by --site / --exclude-site";
+            tracing::info!(query = %query, url = %hit.url, "research: skipping hit (site filter)");
+            self.log_rejected(
+                &hit.url,
+                &query,
+                &hit.title,
+                &hit.search_tool,
+                &hit.search_engine,
+                reason,
+                None,
+            );
+            if let Some(obs) = observer {
+                obs.on_event(GatherEvent::SourceExcluded {
+                    url: hit.url.clone(),
+                    reason: reason.to_string(),
+                });
+            }
+            return None;
+        }
         // Filter out scholarly hits unless --papers is set.
         if self.disable_scholarly && is_scholarly {
             tally.exclude(&hit.search_engine, ExclusionReason::ScholarlyEngine);
@@ -2914,6 +2979,12 @@ impl WebGatherer {
         // the sub-query, so these hits bypass it entirely.
         if is_encyclopedia {
             hit.matched_query = format!("{query} [Encyclopedia - engine-ranked summary]");
+            return Some(hit);
+        }
+        // `--prefer-sites`: a hit from a preferred site is trusted like an
+        // engine-ranked hit and skips the lexical pre-filter.
+        if domain == crate::domain_filter::DomainDecision::Preferred {
+            hit.matched_query = format!("{query} [Preferred site]");
             return Some(hit);
         }
         // Pre-filter by title/snippet relevance before any

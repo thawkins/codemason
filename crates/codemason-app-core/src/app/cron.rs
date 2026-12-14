@@ -250,6 +250,19 @@ async fn cron_tick(
                 // 30 s even with zero cron events configured.
                 let (all_agents, _) = codemason_agent::agent::load_all_agents(working_dir);
                 for event in &events {
+                    // A research schedule runs `/research update`, not an
+                    // agent, and keeps its own no-double-fire record.
+                    if event.agent_type == crate::app::research_schedule::RESEARCH_CRON_AGENT {
+                        fire_research_event(
+                            storage,
+                            session_processor,
+                            working_dir,
+                            event,
+                            now,
+                            running_events,
+                        );
+                        continue;
+                    }
                     // FR-012: no-double-fire guard for repeating events.
                     // If this repeating event's previous execution is still
                     // running, skip this cycle and log "skipped".
@@ -550,6 +563,153 @@ async fn fire_cron_event(
             );
         }
     }
+}
+
+/// The marker a research schedule's running update leaves in
+/// [`RunningEvents`] in place of a task id: the update runs in its own tokio
+/// task, not in the agent task registry, so the record is the verdict and the
+/// task removes it when it ends.
+const RESEARCH_RUN_MARKER: &str = "research-update";
+
+/// Fire a due research schedule (`agent_type` [`RESEARCH_CRON_AGENT`]).
+///
+/// Skips the cycle while the previous update of the same event is still
+/// running, otherwise starts [`start_research_schedule_run`] and advances (or,
+/// for a one-shot, disables) the event exactly as an agent event is.
+///
+/// [`RESEARCH_CRON_AGENT`]: crate::app::research_schedule::RESEARCH_CRON_AGENT
+fn fire_research_event(
+    storage: &Storage,
+    session_processor: &codemason_agent::session::processor::SessionProcessor,
+    working_dir: &std::path::Path,
+    event: &codemason_storage::CronEventRow,
+    now: chrono::DateTime<Utc>,
+    running_events: &RunningEvents,
+) {
+    let running = running_events
+        .lock()
+        .map_or(true, |events| events.contains_key(&event.id));
+    let is_repeating = is_repeating_event(event);
+    if running {
+        log_cron_execution(
+            working_dir,
+            &event.id,
+            &event.agent_type,
+            &event.prompt,
+            &event.schedule_raw,
+            CronOutcome::Skipped,
+            Some("Previous research update still running"),
+            None,
+        );
+        if is_repeating {
+            advance_repeating_event(storage, event, now);
+        }
+        return;
+    }
+    let started = start_research_schedule_run(
+        session_processor,
+        working_dir,
+        event,
+        Some(Arc::clone(running_events)),
+    );
+    if is_repeating {
+        advance_repeating_event(storage, event, now);
+    } else if let Err(e) = storage.set_cron_event_enabled(&event.id, false) {
+        tracing::warn!(event_id = %event.id, error = %e, "Failed to disable one-shot research schedule");
+    }
+    if let Err(reason) = started {
+        log_cron_execution(
+            working_dir,
+            &event.id,
+            &event.agent_type,
+            &event.prompt,
+            &event.schedule_raw,
+            CronOutcome::Error,
+            Some(&reason),
+            None,
+        );
+    }
+}
+
+/// Start the update a research schedule names, in its own task.
+///
+/// The task logs the outcome to the cron log, publishes a
+/// [`ResearchAlert`](crate::app::research_schedule::ResearchAlert) when
+/// findings changed, and clears the event's [`RunningEvents`] record (when one
+/// was passed) as it ends.
+///
+/// The item is claimed process-wide
+/// ([`ItemRunClaim`](codemason_research::run_claim::ItemRunClaim)) for the
+/// whole update, so a Run now, a second scheduled fire or an interactive run
+/// of the same item cannot write the report at the same time.
+///
+/// # Errors
+/// Returns a message when the event's prompt is not a research schedule
+/// prompt, or when the item is already being run or changed.
+pub(crate) fn start_research_schedule_run(
+    session_processor: &codemason_agent::session::processor::SessionProcessor,
+    working_dir: &std::path::Path,
+    event: &codemason_storage::CronEventRow,
+    running_events: Option<RunningEvents>,
+) -> Result<(), String> {
+    use crate::app::research_schedule::{
+        ScheduleDeps, parse_research_cron_prompt, run_scheduled_update,
+    };
+    let Some((name, notify_always)) = parse_research_cron_prompt(&event.prompt) else {
+        return Err(format!(
+            "`{}` is not a research schedule prompt (expected `/research update <name>`)",
+            event.prompt
+        ));
+    };
+    let Some(claim) = codemason_research::run_claim::ItemRunClaim::try_claim(
+        &working_dir.join("research"),
+        &name,
+    ) else {
+        return Err(format!(
+            "research/{name} is already being run or changed; try again when it finishes"
+        ));
+    };
+    if let Some(events) = &running_events
+        && let Ok(mut events) = events.lock()
+    {
+        events.insert(event.id.clone(), RESEARCH_RUN_MARKER.to_string());
+    }
+    let deps = ScheduleDeps::from_processor(session_processor, working_dir);
+    let working_dir = working_dir.to_path_buf();
+    let event = event.clone();
+    tokio::spawn(async move {
+        let _claim = claim;
+        let result = run_scheduled_update(&deps, &working_dir, &name, notify_always).await;
+        if let Some(events) = &running_events
+            && let Ok(mut events) = events.lock()
+        {
+            events.remove(&event.id);
+        }
+        let (outcome, detail) = match &result {
+            Ok(Some(alert)) => (CronOutcome::Success, Some(alert.message())),
+            Ok(None) => (
+                CronOutcome::Success,
+                Some("no findings changed".to_string()),
+            ),
+            Err(e) => (CronOutcome::Error, Some(e.clone())),
+        };
+        log_cron_execution(
+            &working_dir,
+            &event.id,
+            &event.agent_type,
+            &event.prompt,
+            &event.schedule_raw,
+            outcome,
+            detail.as_deref(),
+            None,
+        );
+        match result {
+            Ok(Some(alert)) => deps.publish(&alert),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(event_id = %event.id, error = %e, "research schedule failed"),
+        }
+    });
+    Ok(())
 }
 
 /// Spawn a background agent run for a due cron event via the `new_agent` path.
@@ -1379,6 +1539,18 @@ impl App {
             Ok(None) => return Err(format!("No scheduled run is named `{id}`.")),
             Err(e) => return Err(format!("failed to read `{id}`: {e}")),
         };
+        // A research schedule runs its update directly, not as an agent.
+        if event.agent_type == crate::app::research_schedule::RESEARCH_CRON_AGENT {
+            start_research_schedule_run(&self.session_processor, &self.cwd_path, &event, None)?;
+            self.push_log_no_agent(
+                LogLevel::Info,
+                format!("cron run: research schedule {} started", event.id),
+            );
+            return Ok(format!(
+                "Scheduled research update `{}` started now; you are told when it finishes.",
+                event.id
+            ));
+        }
         // The scheduler refuses an unknown agent type rather than spawning a run
         // that cannot resolve; asking here says so before anything starts.
         let (agents, _) = codemason_agent::agent::load_all_agents(&self.cwd_path);

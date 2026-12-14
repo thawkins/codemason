@@ -62,20 +62,29 @@
 //! backends), and this crate's Material components and palette.
 
 use codemason_app_core::app::App;
+use codemason_app_core::app::research_collection::Collection;
 use codemason_app_core::app::research_menu::{
     ResearchManage, ResearchRow, ResearchSort, STATUS_RUNNING, STATUS_UNREADABLE, search_and_sort,
     with_live_runs,
 };
+use codemason_app_core::app::research_schedule::{CADENCES, schedule_preview};
 use egui::Id;
+
+use crate::dialogs::research_collections::{
+    CollectionDraft, DrawerAction, EDIT_COLLECTION, EditorAction, MOVE_LABEL, compact_drawer,
+    drawer, editor, move_picker,
+};
 
 use crate::dialogs::{material_hint, material_modal_framed};
 use crate::icons::Icon;
 use crate::material::badge::{BadgeTone, badge};
 use crate::material::button::{ButtonKind, button};
+use crate::material::checkbox::checkbox;
 use crate::material::chip::{ChipKind, chip};
 use crate::material::feedback::linear_progress;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::menu::{menu_frame, menu_item};
+use crate::material::segmented::segmented_buttons;
 use crate::material::table::{
     HEADER_HEIGHT, TableColumn, TableSort, column_widths, table_header, table_row, table_rows,
 };
@@ -118,6 +127,27 @@ pub const UNARCHIVE_LABEL: &str = "Unarchive";
 /// The row menu entry that deletes the item, after a confirmation.
 pub const DELETE_LABEL: &str = "Delete";
 
+/// The row menu entry that opens the schedule form.
+pub const SCHEDULE_LABEL: &str = "Schedule updates...";
+
+/// The row menu entry that removes an item's schedule.
+pub const UNSCHEDULE_LABEL: &str = "Remove schedule";
+
+/// The schedule form's checkbox: alert only when findings change.
+pub const NOTIFY_CHANGES_LABEL: &str = "Only notify when findings change";
+
+/// The schedule form's segment for a schedule typed as an expression.
+pub const CUSTOM_CADENCE: &str = "Custom";
+
+/// The schedule form's custom expression field.
+pub const CUSTOM_SCHEDULE_LABEL: &str = "Schedule expression";
+
+/// The custom field's supporting text while it is empty.
+const CUSTOM_HINT: &str = "For example: every 12h, or from 2026-01-05T09:00:00Z every 7d";
+
+/// The prefix of a row menu's export entries ("Export as PDF", ...).
+pub const EXPORT_AS_LABEL: &str = "Export as";
+
 /// The chip that shows archived items too (R-32).
 pub const SHOW_ARCHIVED_LABEL: &str = "Show archived";
 
@@ -151,6 +181,13 @@ pub const READING: &str = "Reading this project's research items...";
 /// The table's column headings, in drawing order. The last column holds the
 /// row's two buttons and has no heading of its own.
 pub const COLUMNS: [&str; 4] = ["Name", "Title", "Status", "Updated"];
+
+/// The drawer column's width: the drawer and its padding (gap G6).
+const DRAWER_COLUMN: f32 = crate::dialogs::research_collections::DRAWER_WIDTH + 24.0;
+
+/// The narrowest the table column gets beside the drawer; a dialog with
+/// less room shows the collections as a row of chips above the table.
+const TABLE_BESIDE_DRAWER: f32 = 660.0;
 
 /// Width of the search field, in points.
 const SEARCH_WIDTH: f32 = 320.0;
@@ -221,6 +258,27 @@ pub enum ResearchActionKind {
     CopyPath,
     /// Archive, unarchive or delete (confirmed) the item.
     Manage(ResearchManage),
+    /// Export the newest report, as `/research export <name> --format` does.
+    Export(codemason_app_core::app::research_menu::ExportFormat),
+    /// Re-run the item on a schedule, as `/research schedule` does (asked
+    /// for on the schedule form): the cadence word and whether to alert
+    /// after every run rather than only when findings change.
+    Schedule {
+        /// `daily`, `weekly` or `monthly`.
+        cadence: String,
+        /// Alert after every run.
+        notify_always: bool,
+    },
+    /// Remove the item's schedule, as `/research unschedule` does.
+    Unschedule,
+    /// Put the item in this collection (`None` takes it out), as
+    /// `/research move` does (gap G6; chosen on the move picker).
+    Move(Option<String>),
+    /// Write this collection (the action's name is the collection's). The
+    /// List stays open.
+    SaveCollection(Collection),
+    /// Delete the collection the action names. The List stays open.
+    DeleteCollection,
 }
 
 /// An action the reader must confirm before it runs (R-33): the dialog shows
@@ -233,6 +291,81 @@ struct Pending {
     question: String,
     /// The follow-up typed into Continue's confirmation (R-55).
     follow_up: String,
+    /// The schedule form's cadence: an index into
+    /// [`CADENCES`](codemason_app_core::app::research_schedule::CADENCES),
+    /// or one past its end for [`CUSTOM_CADENCE`].
+    cadence: usize,
+    /// The schedule form's custom expression.
+    custom: String,
+    /// The schedule form's "only notify when findings change" box.
+    changes_only: bool,
+    /// The move picker's choice (gap G6); `None` is No collection.
+    target: Option<String>,
+}
+
+/// The egui memory slot of the project's collections, read when the List
+/// opens and after a collection is saved or deleted.
+fn collections_id() -> Id {
+    Id::unique("codemason_research_list_collections")
+}
+
+/// The egui memory slot of the drawer's chosen collection.
+fn collection_filter_id() -> Id {
+    Id::unique("codemason_research_list_collection_filter")
+}
+
+/// The egui memory slot of the chosen tag filter.
+fn tag_filter_id() -> Id {
+    Id::unique("codemason_research_list_tag_filter")
+}
+
+/// The egui memory slot of the Collection editor's draft; present while the
+/// editor shows.
+fn editor_id() -> Id {
+    Id::unique("codemason_research_list_collection_editor")
+}
+
+/// Re-read the project's collections into the List (gap G6).
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `app` - the App whose research root is read.
+pub fn refresh_collections(ctx: &egui::Context, app: &App) {
+    let collections = app.research_collections();
+    ctx.data_mut(|d| {
+        // A deleted collection no longer filters the table.
+        let filter = d
+            .get_temp::<Option<String>>(collection_filter_id())
+            .flatten();
+        if filter.is_some_and(|name| !collections.iter().any(|c| c.name == name)) {
+            d.insert_temp(collection_filter_id(), None::<String>);
+        }
+        d.insert_temp(collections_id(), collections);
+    });
+}
+
+/// Show a refused collection save on the editor page, which stays open.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+/// * `error` - why the save was refused.
+pub fn collection_save_failed(ctx: &egui::Context, error: &str) {
+    ctx.data_mut(|d| {
+        if let Some(draft) = d.get_temp_mut_or_default::<Option<CollectionDraft>>(editor_id()) {
+            draft.error = Some(error.to_string());
+        }
+    });
+}
+
+/// Close the editor page after its collection was saved or deleted.
+///
+/// # Arguments
+///
+/// * `ctx` - the window's context.
+pub fn close_collection_editor(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Option<CollectionDraft>>(editor_id()));
 }
 
 /// The egui memory slot of the confirmation the dialog is showing.
@@ -289,6 +422,7 @@ fn state_id() -> Id {
 /// * `app` - the App whose research root is read.
 pub fn open(ctx: &egui::Context, app: &mut App) {
     app.open_research_list();
+    refresh_collections(ctx, app);
     ctx.data_mut(|d| d.insert_temp(state_id(), ()));
 }
 
@@ -350,9 +484,39 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
         Some(CLOSE_LIST),
         &mut (),
         |ui, ()| {
+            let collections = ctx
+                .data(|d| d.get_temp::<Vec<Collection>>(collections_id()))
+                .unwrap_or_default();
             if let Some(pending) = ctx.data(|d| d.get_temp::<Pending>(pending_id())) {
-                chosen = confirm(ui, &palette, pending);
+                chosen = confirm(ui, &palette, pending, &collections);
                 confirmed = chosen.is_some();
+                return;
+            }
+            if let Some(Some(mut draft)) =
+                ctx.data(|d| d.get_temp::<Option<CollectionDraft>>(editor_id()))
+            {
+                match editor(ui, &palette, &mut draft) {
+                    Some(EditorAction::Back) => {
+                        ctx.data_mut(|d| d.remove::<Option<CollectionDraft>>(editor_id()));
+                        return;
+                    }
+                    Some(EditorAction::Save) => {
+                        let collection = draft.to_collection();
+                        chosen = Some(ResearchAction {
+                            name: collection.name.clone(),
+                            kind: ResearchActionKind::SaveCollection(collection),
+                        });
+                    }
+                    Some(EditorAction::Delete) => {
+                        chosen = Some(ResearchAction {
+                            name: draft.original.clone().unwrap_or_default(),
+                            kind: ResearchActionKind::DeleteCollection,
+                        });
+                    }
+                    None => {}
+                }
+                confirmed = chosen.is_some();
+                ctx.data_mut(|d| d.insert_temp(editor_id(), Some(draft)));
                 return;
             }
             let Some(rows) = app.research_list_rows() else {
@@ -366,42 +530,111 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                 .research_runs_in_project()
                 .map(|run| (run.name.as_str(), run.topic.as_str()));
             let mut rows = with_live_runs(rows, live);
-            let show_archived = ctx.data(|d| d.get_temp::<bool>(archived_id()).unwrap_or(false));
-            let mut query = ctx.data(|d| d.get_temp::<String>(query_id()).unwrap_or_default());
-            ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(SEARCH_WIDTH, ui.available_height()), |ui| {
-                    outlined_text_field(ui, &palette, SEARCH_LABEL, &mut query, None, false);
-                });
-                ui.add_space(space::SM);
-                if chip(
-                    ui,
-                    &palette,
-                    ChipKind::Filter {
-                        selected: show_archived,
-                    },
-                    None,
-                    SHOW_ARCHIVED_LABEL,
-                )
-                .clicked()
-                {
-                    ctx.data_mut(|d| d.insert_temp(archived_id(), !show_archived));
+            let mut filter = ctx
+                .data(|d| d.get_temp::<Option<String>>(collection_filter_id()))
+                .flatten();
+            let height = ui.available_height();
+            let wide = ui.available_width() >= DRAWER_COLUMN + TABLE_BESIDE_DRAWER;
+            ui.horizontal_top(|ui| {
+                if wide {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(DRAWER_COLUMN, height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            if let Some(DrawerAction::New) =
+                                drawer(ui, &palette, &collections, &rows, &mut filter)
+                            {
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(editor_id(), Some(CollectionDraft::default()));
+                                });
+                            }
+                        },
+                    );
+                    ui.add_space(space::MD);
                 }
+                let width = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        if !wide
+                            && let Some(DrawerAction::New) =
+                                compact_drawer(ui, &palette, &collections, &rows, &mut filter)
+                        {
+                            ctx.data_mut(|d| {
+                                d.insert_temp(editor_id(), Some(CollectionDraft::default()));
+                            });
+                        }
+                        ctx.data_mut(|d| d.insert_temp(collection_filter_id(), filter.clone()));
+                        if let Some(name) = &filter {
+                            if let Some(collection) = collections.iter().find(|c| &c.name == name)
+                                && button(ui, &palette, ButtonKind::Text, None, EDIT_COLLECTION)
+                                    .clicked()
+                            {
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(
+                                        editor_id(),
+                                        Some(CollectionDraft::from_collection(collection)),
+                                    );
+                                });
+                            }
+                            rows.retain(|row| row.collection.as_deref() == Some(name.as_str()));
+                        }
+                        let show_archived =
+                            ctx.data(|d| d.get_temp::<bool>(archived_id()).unwrap_or(false));
+                        let mut query =
+                            ctx.data(|d| d.get_temp::<String>(query_id()).unwrap_or_default());
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui(egui::vec2(SEARCH_WIDTH, ui.available_height()), |ui| {
+                                outlined_text_field(
+                                    ui,
+                                    &palette,
+                                    SEARCH_LABEL,
+                                    &mut query,
+                                    None,
+                                    false,
+                                );
+                            });
+                            ui.add_space(space::SM);
+                            if chip(
+                                ui,
+                                &palette,
+                                ChipKind::Filter {
+                                    selected: show_archived,
+                                },
+                                None,
+                                SHOW_ARCHIVED_LABEL,
+                            )
+                            .clicked()
+                            {
+                                ctx.data_mut(|d| d.insert_temp(archived_id(), !show_archived));
+                            }
+                            tag_chips(ui, &palette, &rows);
+                        });
+                        if let Some(tag) = ctx
+                            .data(|d| d.get_temp::<Option<String>>(tag_filter_id()))
+                            .flatten()
+                        {
+                            rows.retain(|row| row.tags.contains(&tag));
+                        }
+                        ctx.data_mut(|d| d.insert_temp(query_id(), query.clone()));
+                        ui.add_space(space::SM);
+                        if !show_archived {
+                            rows.retain(|row| row.status != "archived");
+                        }
+                        let (sort, ascending) = ctx.data(|d| {
+                            d.get_temp::<(ResearchSort, bool)>(sort_id())
+                                .unwrap_or(DEFAULT_SORT)
+                        });
+                        search_and_sort(&mut rows, &query, sort, ascending);
+                        if rows.is_empty() {
+                            material_hint(ui, &palette, NOTHING_TO_SHOW);
+                        } else {
+                            chosen = table(ui, &palette, &rows, &app.research_schedules());
+                        }
+                    },
+                );
             });
-            ctx.data_mut(|d| d.insert_temp(query_id(), query.clone()));
-            ui.add_space(space::SM);
-            if !show_archived {
-                rows.retain(|row| row.status != "archived");
-            }
-            let (sort, ascending) = ctx.data(|d| {
-                d.get_temp::<(ResearchSort, bool)>(sort_id())
-                    .unwrap_or(DEFAULT_SORT)
-            });
-            search_and_sort(&mut rows, &query, sort, ascending);
-            if rows.is_empty() {
-                material_hint(ui, &palette, NOTHING_TO_SHOW);
-            } else {
-                chosen = table(ui, &palette, &rows);
-            }
         },
         |_, ()| {},
     );
@@ -416,9 +649,22 @@ pub fn show(ctx: &egui::Context, app: &App) -> Option<ResearchAction> {
                     action,
                     question,
                     follow_up: String::new(),
+                    cadence: 0,
+                    custom: String::new(),
+                    changes_only: true,
+                    target: None,
                 },
             );
         });
+    }
+    // A collection saved or deleted from the editor leaves the List open.
+    if chosen.as_ref().is_some_and(|action| {
+        matches!(
+            action.kind,
+            ResearchActionKind::SaveCollection(_) | ResearchActionKind::DeleteCollection
+        )
+    }) {
+        return chosen;
     }
     // Esc or a click outside closes too.
     if chosen.is_some() || close || modal.should_close() {
@@ -439,6 +685,8 @@ fn needs_confirm(kind: &ResearchActionKind) -> bool {
         kind,
         ResearchActionKind::Update
             | ResearchActionKind::Continue(_)
+            | ResearchActionKind::Schedule { .. }
+            | ResearchActionKind::Move(_)
             | ResearchActionKind::Manage(ResearchManage::Delete)
     )
 }
@@ -451,6 +699,14 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
             "Delete research/{} and everything in it? This cannot be undone.",
             action.name
         ),
+        ResearchActionKind::Schedule { .. } => format!(
+            "Re-run {} on a schedule? Each run replays its recorded command while \
+             the app is open, and the changes are written to CHANGES-<date>.md.",
+            action.name
+        ),
+        ResearchActionKind::Move(_) => {
+            format!("Move {} into which collection?", action.name)
+        }
         ResearchActionKind::Continue(_) => format!(
             "Continue {}? A run that stopped after gathering picks up from its \
              checkpoint. Add a follow-up question to research it too.",
@@ -482,12 +738,26 @@ fn confirm_question(app: &App, action: &ResearchAction) -> String {
 ///
 /// The confirmed action on Confirm; `None` while it waits, or after Back
 /// (which returns to the table).
-fn confirm(ui: &mut egui::Ui, palette: &Palette, mut pending: Pending) -> Option<ResearchAction> {
+fn confirm(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    mut pending: Pending,
+    collections: &[Collection],
+) -> Option<ResearchAction> {
     let continuing = matches!(pending.action.kind, ResearchActionKind::Continue(_));
+    let scheduling = matches!(pending.action.kind, ResearchActionKind::Schedule { .. });
+    let moving = matches!(pending.action.kind, ResearchActionKind::Move(_));
     // The question scrolls in the room above Back and Confirm: a long
     // recorded command must not push the buttons out of the window.
     let field_room = if continuing {
         crate::material::text_field::HEIGHT + space::MD
+    } else if scheduling {
+        2.0 * (crate::material::button::HEIGHT + space::MD)
+    } else if moving {
+        // A dense row each for No collection and every collection.
+        #[allow(clippy::cast_precision_loss)] // a handful of collections
+        let rows = (collections.len() + 1) as f32;
+        rows.mul_add(crate::material::list::DENSE_HEIGHT, space::MD)
     } else {
         0.0
     };
@@ -520,22 +790,125 @@ fn confirm(ui: &mut egui::Ui, palette: &Palette, mut pending: Pending) -> Option
         }
         ui.add_space(space::MD);
     }
+    if scheduling {
+        let before = (
+            pending.cadence,
+            pending.changes_only,
+            pending.custom.clone(),
+        );
+        let labels: Vec<&str> = CADENCES
+            .iter()
+            .map(|(label, _)| *label)
+            .chain(std::iter::once(CUSTOM_CADENCE))
+            .collect();
+        segmented_buttons(ui, palette, &labels, &mut pending.cadence);
+        ui.add_space(space::MD);
+        if pending.cadence == CADENCES.len() {
+            let preview = schedule_preview(&pending.custom);
+            let (supporting, error) = match &preview {
+                Ok(next) => (next.clone(), false),
+                Err(_) if pending.custom.trim().is_empty() => (CUSTOM_HINT.to_string(), false),
+                Err(e) => (e.clone(), true),
+            };
+            outlined_text_field(
+                ui,
+                palette,
+                CUSTOM_SCHEDULE_LABEL,
+                &mut pending.custom,
+                Some(&supporting),
+                error,
+            );
+            ui.add_space(space::MD);
+        }
+        if checkbox(ui, palette, pending.changes_only, NOTIFY_CHANGES_LABEL).clicked() {
+            pending.changes_only = !pending.changes_only;
+        }
+        if (
+            pending.cadence,
+            pending.changes_only,
+            pending.custom.clone(),
+        ) != before
+        {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(pending_id(), pending.clone()));
+        }
+        ui.add_space(space::MD);
+    }
+    if moving {
+        let before = pending.target.clone();
+        move_picker(ui, palette, collections, &mut pending.target);
+        if pending.target != before {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(pending_id(), pending.clone()));
+        }
+        ui.add_space(space::MD);
+    }
     let mut chosen = None;
     ui.horizontal(|ui| {
         if button(ui, palette, ButtonKind::Text, None, BACK_LABEL).clicked() {
             ui.ctx().data_mut(|d| d.remove::<Pending>(pending_id()));
         }
-        if button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked() {
+        // A custom schedule the scheduler would refuse cannot be confirmed.
+        let ready = !scheduling
+            || pending.cadence < CADENCES.len()
+            || schedule_preview(&pending.custom).is_ok();
+        let confirmed = ui
+            .add_enabled_ui(ready, |ui| {
+                button(ui, palette, ButtonKind::Filled, None, CONFIRM_LABEL).clicked()
+            })
+            .inner;
+        if confirmed {
             let mut action = pending.action.clone();
             if continuing {
                 let follow_up = pending.follow_up.trim();
                 action.kind =
                     ResearchActionKind::Continue((!follow_up.is_empty()).then(|| follow_up.into()));
             }
+            if scheduling {
+                // A cadence word, or the custom expression as typed
+                // (`schedule_for` passes an expression through).
+                let cadence = match CADENCES.get(pending.cadence) {
+                    Some((label, _)) => label.to_ascii_lowercase(),
+                    None => pending.custom.trim().to_string(),
+                };
+                action.kind = ResearchActionKind::Schedule {
+                    cadence,
+                    notify_always: !pending.changes_only,
+                };
+            }
+            if moving {
+                action.kind = ResearchActionKind::Move(pending.target.clone());
+            }
             chosen = Some(action);
         }
     });
     chosen
+}
+
+/// Draw a filter chip for each tag the listed items carry (gap G6); a
+/// chosen chip keeps only the items with that tag.
+fn tag_chips(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) {
+    let chosen = ui
+        .ctx()
+        .data(|d| d.get_temp::<Option<String>>(tag_filter_id()))
+        .flatten();
+    // The chosen tag keeps its chip even when no listed item carries it (a
+    // collection switch), or the filter would hide every row with no way to
+    // clear it.
+    let mut tags: Vec<&str> = rows
+        .iter()
+        .flat_map(|row| row.tags.iter().map(String::as_str))
+        .chain(chosen.as_deref())
+        .collect();
+    tags.sort_unstable();
+    tags.dedup();
+    for tag in tags {
+        let on = chosen.as_deref() == Some(tag);
+        if chip(ui, palette, ChipKind::Filter { selected: on }, None, tag).clicked() {
+            let next = (!on).then(|| tag.to_string());
+            ui.ctx().data_mut(|d| d.insert_temp(tag_filter_id(), next));
+        }
+    }
 }
 
 /// Draw what the dialog shows while its rows are being read.
@@ -570,7 +943,12 @@ fn reading(ui: &mut egui::Ui, palette: &Palette) {
 /// # Returns
 ///
 /// The action a row's buttons asked for this frame, if any.
-fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<ResearchAction> {
+fn table(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    rows: &[ResearchRow],
+    schedules: &[(String, String)],
+) -> Option<ResearchAction> {
     let mut chosen = None;
     let widths = column_widths(&TABLE_COLUMNS, ui.available_width());
     // The room under the heading row, less a sideways scroll bar's.
@@ -606,8 +984,14 @@ fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<R
                 rows_height,
                 rows.len(),
                 |ui, index| {
+                    let schedule = rows.get(index).and_then(|row| {
+                        schedules
+                            .iter()
+                            .find(|(name, _)| *name == row.name)
+                            .map(|(_, due)| due.as_str())
+                    });
                     if let Some(row) = rows.get(index)
-                        && let Some(action) = item_row(ui, palette, row, &widths)
+                        && let Some(action) = item_row(ui, palette, row, schedule, &widths)
                     {
                         chosen = Some(action);
                     }
@@ -624,6 +1008,7 @@ fn table(ui: &mut egui::Ui, palette: &Palette, rows: &[ResearchRow]) -> Option<R
 /// * `ui` - the table's ui.
 /// * `palette` - the colours.
 /// * `row` - the item to draw.
+/// * `schedule` - when the item's scheduled update next runs, if it has one.
 /// * `widths` - the columns' widths.
 ///
 /// # Returns
@@ -633,6 +1018,7 @@ fn item_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     row: &ResearchRow,
+    schedule: Option<&str>,
     widths: &[f32],
 ) -> Option<ResearchAction> {
     // One id per row, so two rows' buttons never share a widget id.
@@ -664,7 +1050,21 @@ fn item_row(
                 });
             }
             2 => {
-                badge(ui, palette, status_tone(&row.status), &row.status);
+                // A scheduled item says when it next updates under its status.
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    badge(ui, palette, status_tone(&row.status), &row.status);
+                    if let Some(due) = schedule {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(due)
+                                    .size(text_size::SMALL)
+                                    .color(supporting),
+                            )
+                            .truncate(),
+                        );
+                    }
+                });
             }
             3 => {
                 ui.add(
@@ -686,7 +1086,7 @@ fn item_row(
                         name: row.name.clone(),
                     });
                 }
-                if let Some(kind) = row_menu(ui, palette, row) {
+                if let Some(kind) = row_menu(ui, palette, row, schedule.is_some()) {
                     chosen = Some(ResearchAction {
                         kind,
                         name: row.name.clone(),
@@ -704,7 +1104,12 @@ fn item_row(
 /// # Returns
 ///
 /// The entry chosen this frame, if any.
-fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<ResearchActionKind> {
+fn row_menu(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    row: &ResearchRow,
+    scheduled: bool,
+) -> Option<ResearchActionKind> {
     let label = format!("{MORE_LABEL} {}", row.name);
     let response = icon_button(
         ui,
@@ -715,34 +1120,67 @@ fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<R
         None,
     );
     let running = row.status == STATUS_RUNNING;
-    let mut entries: Vec<(&str, ResearchActionKind)> = Vec::new();
+    let mut entries: Vec<(String, ResearchActionKind)> = Vec::new();
     if let Some(deck) = &row.deck {
-        entries.push((VIEW_DECK_LABEL, ResearchActionKind::ViewDeck(deck.clone())));
+        entries.push((
+            VIEW_DECK_LABEL.to_string(),
+            ResearchActionKind::ViewDeck(deck.clone()),
+        ));
     }
-    entries.push((OPEN_FOLDER_LABEL, ResearchActionKind::OpenFolder));
-    entries.push((COPY_PATH_LABEL, ResearchActionKind::CopyPath));
+    entries.push((
+        OPEN_FOLDER_LABEL.to_string(),
+        ResearchActionKind::OpenFolder,
+    ));
+    entries.push((COPY_PATH_LABEL.to_string(), ResearchActionKind::CopyPath));
     // A running item is changed by its run; managing it now would race it.
     if !running && row.status != STATUS_UNREADABLE {
-        entries.push((UPDATE_LABEL, ResearchActionKind::Update));
+        // A report that can be read can be exported.
+        entries.extend(
+            codemason_app_core::app::research_menu::ExportFormat::ALL
+                .into_iter()
+                .map(|format| {
+                    (
+                        format!("{EXPORT_AS_LABEL} {}", format.label()),
+                        ResearchActionKind::Export(format),
+                    )
+                }),
+        );
+        entries.push((UPDATE_LABEL.to_string(), ResearchActionKind::Update));
+        entries.push((MOVE_LABEL.to_string(), ResearchActionKind::Move(None)));
+        if row.status != "archived" {
+            entries.push((
+                SCHEDULE_LABEL.to_string(),
+                ResearchActionKind::Schedule {
+                    cadence: String::new(),
+                    notify_always: false,
+                },
+            ));
+        }
         // An archived item is unarchived before it is worked on again.
         if row.status != "archived" {
-            entries.push((CONTINUE_LABEL, ResearchActionKind::Continue(None)));
+            entries.push((
+                CONTINUE_LABEL.to_string(),
+                ResearchActionKind::Continue(None),
+            ));
         }
         if row.status == "archived" {
             entries.push((
-                UNARCHIVE_LABEL,
+                UNARCHIVE_LABEL.to_string(),
                 ResearchActionKind::Manage(ResearchManage::Unarchive),
             ));
         } else {
             entries.push((
-                ARCHIVE_LABEL,
+                ARCHIVE_LABEL.to_string(),
                 ResearchActionKind::Manage(ResearchManage::Archive),
             ));
         }
     }
+    if scheduled {
+        entries.push((UNSCHEDULE_LABEL.to_string(), ResearchActionKind::Unschedule));
+    }
     if !running {
         entries.push((
-            DELETE_LABEL,
+            DELETE_LABEL.to_string(),
             ResearchActionKind::Manage(ResearchManage::Delete),
         ));
     }
@@ -751,7 +1189,7 @@ fn row_menu(ui: &mut egui::Ui, palette: &Palette, row: &ResearchRow) -> Option<R
         .show(|ui| {
             let mut picked = None;
             for (label, kind) in entries {
-                if menu_item(ui, palette, None, label, None).clicked() {
+                if menu_item(ui, palette, None, &label, None).clicked() {
                     picked = Some(kind);
                 }
             }
