@@ -45,7 +45,7 @@ async fn test_trigger_notice_for_closed_session_shows_on_open() {
 
     // Shown once: opening the session again does not repeat it.
     app.load_session(&other.id).expect("reload session");
-    assert!(notice_texts(&app).is_empty());
+    assert_eq!(notice_texts(&app), Vec::<String>::new());
 }
 
 /// Only trigger notices are kept: other notices for a closed session (turn
@@ -68,5 +68,5 @@ async fn test_other_notice_for_closed_session_is_not_kept() {
     .await;
 
     app.load_session(&other.id).expect("load session");
-    assert!(notice_texts(&app).is_empty());
+    assert_eq!(notice_texts(&app), Vec::<String>::new());
 }

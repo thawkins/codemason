@@ -29,7 +29,10 @@ fn test_session_notices_taken_once_in_order() {
         storage.take_session_notices("s1").expect("take"),
         vec!["first".to_string(), "second".to_string()]
     );
-    assert!(storage.take_session_notices("s1").expect("take").is_empty());
+    assert_eq!(
+        storage.take_session_notices("s1").expect("take"),
+        Vec::<String>::new()
+    );
     assert_eq!(
         storage.take_session_notices("s2").expect("take"),
         vec!["other".to_string()]
@@ -60,7 +63,10 @@ fn test_session_notices_removed_with_their_session() {
     storage.create_session("s1", "/").expect("create session");
     storage.add_session_notice("s1", "kept").expect("add");
     storage.delete_session("s1").expect("delete");
-    assert!(storage.take_session_notices("s1").expect("take").is_empty());
+    assert_eq!(
+        storage.take_session_notices("s1").expect("take"),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
