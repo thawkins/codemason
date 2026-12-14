@@ -68,20 +68,6 @@ fn test_entity_type_roundtrip() {
 }
 
 #[test]
-fn test_relation_type_roundtrip() {
-    let types = vec![
-        RelationType::Uses,
-        RelationType::Prefers,
-        RelationType::DependsOn,
-        RelationType::Avoids,
-        RelationType::RelatedTo,
-    ];
-    for t in types {
-        assert_eq!(RelationType::from_str_lossy(t.as_str()), t);
-    }
-}
-
-#[test]
 fn test_empty_content() {
     let result = extract_entities("", "fact", &[]);
     assert!(result.entities.is_empty());

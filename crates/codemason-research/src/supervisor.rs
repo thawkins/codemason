@@ -103,18 +103,6 @@ impl SupervisorState {
         });
     }
 
-    /// Mark an assignment as in-progress.
-    ///
-    /// Returns `true` if the id existed and was pending.
-    pub fn set_in_progress(&mut self, id: &str) -> bool {
-        if let Some(a) = self.assignments.iter_mut().find(|a| a.id == id) {
-            a.status = ResearcherStatus::InProgress;
-            true
-        } else {
-            false
-        }
-    }
-
     /// Mark an assignment as completed with captured sources and a summary.
     ///
     /// Returns `true` if the id existed and was in progress.

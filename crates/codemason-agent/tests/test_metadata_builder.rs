@@ -47,18 +47,6 @@ fn test_chaining() {
 }
 
 #[test]
-fn test_edit_lines() {
-    let metadata = MetadataBuilder::new()
-        .path("/test/file.txt")
-        .edit_lines(10, 5)
-        .build();
-
-    let obj = metadata.unwrap().as_object().unwrap().clone();
-    assert_eq!(obj.get("old_lines").unwrap().as_u64().unwrap(), 10);
-    assert_eq!(obj.get("new_lines").unwrap().as_u64().unwrap(), 5);
-}
-
-#[test]
 fn test_summarized() {
     let metadata = MetadataBuilder::new()
         .line_count(100)

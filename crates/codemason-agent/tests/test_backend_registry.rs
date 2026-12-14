@@ -12,7 +12,7 @@ use codemason_agent::backend::detection::command_on_path;
 use codemason_agent::backend::{
     BackendRegistry, ConnectionDescriptor, HealthState, LOCAL_BACKEND_ID, probe_remote,
 };
-use codemason_config::{BackendConfig, Config, ExecutionBackendKind};
+use codemason_config::{Config, ExecutionBackendKind};
 use serde_json::json;
 
 /// Parse a `Config` from a JSON object.
@@ -37,11 +37,6 @@ fn registry_always_includes_a_healthy_local_entry() {
     assert_eq!(local.kind(), ExecutionBackendKind::Local);
     assert_eq!(local.health(), HealthState::Ok);
     assert_eq!(local.connection().credential_names(), Vec::<String>::new());
-
-    let active = registry
-        .active_id(&Config::default())
-        .expect("local is active");
-    assert_eq!(active, LOCAL_BACKEND_ID);
 }
 
 #[test]
@@ -112,7 +107,7 @@ fn registry_deduplicates_entries_by_id() {
     }));
     let registry = BackendRegistry::from_config(&cfg, &dir());
     assert_eq!(registry.len(), 2, "local + box only: {registry:?}");
-    assert_eq!(registry.active_id(&cfg), Some("box"));
+    assert!(registry.get("box").is_some(), "{registry:?}");
 }
 
 #[test]
@@ -123,7 +118,6 @@ fn registry_synthesizes_an_entry_for_a_bare_kind_label() {
     let registry = BackendRegistry::from_config(&cfg, &dir());
     let entry = registry.get("podman").expect("synthesized podman entry");
     assert_eq!(entry.kind(), ExecutionBackendKind::Podman);
-    assert_eq!(registry.active_id(&cfg), Some("podman"));
 }
 
 // ---------------------------------------------------------------------------
@@ -178,46 +172,6 @@ fn remote_health_requires_a_url_and_a_key() {
 // ---------------------------------------------------------------------------
 // Remote registration by URL and key (FR-030).
 // ---------------------------------------------------------------------------
-
-#[test]
-fn register_remote_adds_and_replaces_an_entry() {
-    // FR-030: a remote backend is registered by URL and key.
-    let mut registry = BackendRegistry::new();
-    let descriptor = BackendConfig {
-        id: "studio".to_string(),
-        kind: "remote".to_string(),
-        url: Some("http://example.invalid:9100".to_string()),
-        api_key: Some("secret".to_string()),
-        ..BackendConfig::default()
-    };
-    let entry = registry.register_remote(&descriptor).expect("registered");
-    assert_eq!(entry.id(), "studio");
-    assert_eq!(entry.kind(), ExecutionBackendKind::Remote);
-    assert_eq!(entry.health(), HealthState::Ok);
-
-    // Re-registering the same id replaces in place rather than duplicating.
-    let updated = BackendConfig {
-        url: Some("http://example.invalid:9200".to_string()),
-        ..descriptor
-    };
-    registry.register_remote(&updated).expect("re-registered");
-    assert_eq!(registry.len(), 1);
-    match registry.get("studio").expect("studio").connection() {
-        ConnectionDescriptor::Remote { url, .. } => {
-            assert_eq!(url.as_deref(), Some("http://example.invalid:9200"));
-        }
-        other => panic!("expected a remote descriptor, got {other:?}"),
-    }
-
-    // A non-remote descriptor is refused.
-    let local = BackendConfig {
-        id: "nope".to_string(),
-        kind: "local".to_string(),
-        ..BackendConfig::default()
-    };
-    assert!(registry.register_remote(&local).is_none());
-    assert!(registry.get("nope").is_none());
-}
 
 // ---------------------------------------------------------------------------
 // Secret safety (FR-035, FR-010).
@@ -325,18 +279,6 @@ async fn probe_remote_reports_a_dead_endpoint_as_unreachable() {
 // ---------------------------------------------------------------------------
 // Active-backend resolution (FR-019, FR-004).
 // ---------------------------------------------------------------------------
-
-#[test]
-fn active_id_prefers_the_named_descriptor() {
-    // FR-004, FR-019: the active backend is the configured selection.
-    let cfg = config(json!({
-        "execution_backend": { "id": "studio", "kind": "remote",
-                               "url": "http://host:9100", "api_key": "k" },
-        "backends": [ { "id": "box", "kind": "docker", "image": "alpine" } ]
-    }));
-    let registry = BackendRegistry::from_config(&cfg, &dir());
-    assert_eq!(registry.active_id(&cfg), Some("studio"));
-}
 
 #[test]
 fn registry_entries_are_ordered_local_first() {

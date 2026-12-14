@@ -459,36 +459,6 @@ fn build_session_config_invalid_depth_is_none() {
 }
 
 #[test]
-fn missing_subject_true_when_no_topic_no_urls_no_files() {
-    let req = ResearchRunRequest::default();
-    assert!(req.missing_subject());
-}
-
-#[test]
-fn missing_subject_false_when_topic_present() {
-    let req = ResearchRunRequest::new("x", "topic");
-    assert!(!req.missing_subject());
-}
-
-#[test]
-fn missing_subject_false_when_from_urls_present() {
-    let req = ResearchRunRequest {
-        from_urls: vec!["https://example.com".to_string()],
-        ..ResearchRunRequest::default()
-    };
-    assert!(!req.missing_subject());
-}
-
-#[test]
-fn missing_subject_false_when_from_files_present() {
-    let req = ResearchRunRequest {
-        from_files: vec!["paper.pdf".to_string()],
-        ..ResearchRunRequest::default()
-    };
-    assert!(!req.missing_subject());
-}
-
-#[test]
 fn build_session_config_reads_oa_settings_from_app_config() {
     let mut cfg = Config::default();
     cfg.research = codemason_config::ResearchConfig {

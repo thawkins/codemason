@@ -58,18 +58,27 @@ fn test_add_and_update_sub_question() {
     assert!(!state.set_sub_question_status("missing", SubQuestionStatus::Answered));
 }
 
+/// An unresolved evidence gap with id `id`.
+fn gap(id: &str, sub_question_ids: Vec<String>) -> EvidenceGap {
+    EvidenceGap {
+        id: id.to_string(),
+        description: "missing citation".to_string(),
+        sub_question_ids,
+        resolved: false,
+    }
+}
+
 #[test]
 fn test_complete_requires_no_active_gaps() {
     let mut state = ResearchState::new("topic");
     state.add_sub_question("q1", "question", 1);
     state.set_sub_question_status("q1", SubQuestionStatus::Answered);
 
-    state.add_gap("g1", "missing citation", vec!["q1".to_string()]);
+    state.gaps.push(gap("g1", vec!["q1".to_string()]));
     assert!(!state.is_complete());
 
-    assert!(state.resolve_gap("g1"));
+    state.gaps[0].resolved = true;
     assert!(state.is_complete());
-    assert!(!state.resolve_gap("g1"));
 }
 
 #[test]
@@ -87,7 +96,7 @@ fn test_counts() {
     state.add_sub_question("q2", "b", 1);
     state.set_sub_question_status("q1", SubQuestionStatus::Answered);
     state.add_source(web_source("https://example.com"));
-    state.add_gap("g1", "gap", vec![]);
+    state.gaps.push(gap("g1", vec![]));
     state.increment_iteration();
     state.set_evaluation_score(72);
 
@@ -113,26 +122,6 @@ fn test_record_failed_source() {
     );
     assert_eq!(state.counts().failed_attempts_total, 1);
 }
-#[test]
-fn test_plan_status_counts() {
-    let mut plan = ResearchPlan::new("topic");
-    plan.sub_questions.push(SubQuestion {
-        id: "q1".into(),
-        question: "a".into(),
-        status: SubQuestionStatus::Answered,
-        priority: 1,
-    });
-    plan.sub_questions.push(SubQuestion {
-        id: "q2".into(),
-        question: "b".into(),
-        status: SubQuestionStatus::Pending,
-        priority: 1,
-    });
-    let counts = plan.status_counts();
-    assert_eq!(counts.get("answered"), Some(&1));
-    assert_eq!(counts.get("pending"), Some(&1));
-}
-
 #[test]
 fn test_same_source_local() {
     let a = Source::Local {

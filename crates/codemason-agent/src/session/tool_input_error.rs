@@ -164,16 +164,6 @@ impl ToolInputError {
     pub fn is_error(&self) -> bool {
         self.status().is_error()
     }
-
-    /// The refusal as an `anyhow` error, for the in-task gate whose single exit
-    /// path already reformats an error into the result's text and status.
-    ///
-    /// `Display` and the error's `{:#}` alternate form both render this same
-    /// message, so the in-task route produces the identical text the pre-
-    /// dispatch route does.
-    pub fn into_anyhow(self) -> anyhow::Error {
-        anyhow::anyhow!("{self}")
-    }
 }
 
 impl std::fmt::Display for ToolInputError {

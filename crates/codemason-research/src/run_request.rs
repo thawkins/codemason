@@ -185,13 +185,6 @@ impl ResearchRunRequest {
         }
     }
 
-    /// Return `true` when there is no explicit topic and no seed URL/file to
-    /// derive one from.
-    #[must_use]
-    pub fn missing_subject(&self) -> bool {
-        self.topic.is_empty() && self.from_urls.is_empty() && self.from_files.is_empty()
-    }
-
     /// The request that continues item `name` (`/research continue`, R-48
     /// review).
     ///

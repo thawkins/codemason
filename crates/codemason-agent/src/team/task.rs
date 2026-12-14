@@ -2289,19 +2289,6 @@ impl TaskStore {
         })
         .await?
     }
-
-    /// PERF-016: `spawn_blocking` wrapper around [`TaskStore::update_task`].
-    pub async fn update_task_blocking<F>(&self, task_id: String, f: F) -> Result<Task>
-    where
-        F: FnOnce(&mut Task) + Send + 'static,
-    {
-        let team_dir = self.team_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            let store = Self::open(&team_dir)?;
-            store.update_task(&task_id, f)
-        })
-        .await?
-    }
 }
 
 /// The next free `task-NNN` id in `list`: one past the highest numeric

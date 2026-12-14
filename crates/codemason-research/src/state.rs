@@ -11,7 +11,6 @@
 use crate::source::Source;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 /// The full state of an in-progress research session.
 ///
@@ -124,33 +123,6 @@ impl ResearchState {
         }
     }
 
-    /// Record a new evidence gap.
-    pub fn add_gap(
-        &mut self,
-        id: impl Into<String>,
-        description: impl Into<String>,
-        sub_question_ids: Vec<String>,
-    ) {
-        self.gaps.push(EvidenceGap {
-            id: id.into(),
-            description: description.into(),
-            sub_question_ids,
-            resolved: false,
-        });
-    }
-
-    /// Mark an evidence gap as resolved by id.
-    ///
-    /// Returns `true` if the id existed and was unresolved.
-    pub fn resolve_gap(&mut self, id: &str) -> bool {
-        if let Some(gap) = self.gaps.iter_mut().find(|g| g.id == id && !g.resolved) {
-            gap.resolved = true;
-            true
-        } else {
-            false
-        }
-    }
-
     /// Add a follow-up query produced by the missing-link detector.
     pub fn add_follow_up_query(&mut self, query: impl Into<String>) {
         let q = query.into();
@@ -245,16 +217,6 @@ impl ResearchPlan {
             topic: topic.into(),
             sub_questions: Vec::new(),
         }
-    }
-
-    /// Return sub-questions grouped by status for progress rendering.
-    #[must_use]
-    pub fn status_counts(&self) -> HashMap<String, usize> {
-        let mut counts = HashMap::new();
-        for sq in &self.sub_questions {
-            *counts.entry(sq.status.as_str().to_string()).or_insert(0) += 1;
-        }
-        counts
     }
 }
 

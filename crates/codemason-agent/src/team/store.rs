@@ -265,37 +265,6 @@ impl TeamStore {
         Ok(store)
     }
 
-    /// Initialize an existing team directory that does not yet contain `config.json`.
-    ///
-    /// This is used to recover from partially-created team directories.
-    pub fn initialize_existing_without_config(
-        name: &str,
-        lead_session_id: &str,
-        working_dir: &Path,
-    ) -> Result<Self> {
-        let team_dir =
-            find_team_dir(working_dir, name).ok_or_else(|| anyhow!("team '{name}' not found"))?;
-        let config_path = team_dir.join("config.json");
-        if config_path.exists() {
-            return Err(anyhow!(
-                "team '{}' already has config at {}",
-                name,
-                config_path.display()
-            ));
-        }
-
-        fs::create_dir_all(team_dir.join("mailbox"))
-            .with_context(|| "create mailbox subdirectory")?;
-
-        let config = TeamConfig::new(name, lead_session_id);
-        let store = Self {
-            dir: team_dir,
-            config,
-        };
-        store.save()?;
-        Ok(store)
-    }
-
     /// Return the companion lock-file path for `config.json`.
     fn lock_path(config_path: &Path) -> PathBuf {
         let mut name = config_path.as_os_str().to_os_string();
@@ -639,20 +608,5 @@ impl TeamStore {
     /// PERF-016: `spawn_blocking` wrapper around [`TeamStore::load_by_name`].
     pub async fn load_by_name_blocking(name: String, working_dir: PathBuf) -> Result<Self> {
         tokio::task::spawn_blocking(move || Self::load_by_name(&name, &working_dir)).await?
-    }
-
-    /// PERF-016: `spawn_blocking` wrapper around [`TeamStore::save`].
-    ///
-    /// Consumes `self` (matching `save`'s `&self` receiver via a clone) so
-    /// the blocking closure can take ownership without borrowing across an
-    /// await boundary.
-    pub async fn save_blocking(self) -> Result<()> {
-        let dir = self.dir.clone();
-        let config = self.config.clone();
-        tokio::task::spawn_blocking(move || {
-            let store = Self { dir, config };
-            store.save()
-        })
-        .await?
     }
 }

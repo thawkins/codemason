@@ -376,12 +376,6 @@ pub fn lookup(id: &str) -> Option<(LanguageClass, Option<LanguageRuntime>)> {
         .map(|(_, class, runtime)| (*class, runtime.as_ref().copied()))
 }
 
-/// Whether a language id is an application language (runtime probed).
-#[must_use]
-pub fn is_application(id: &str) -> bool {
-    matches!(lookup(id), Some((LanguageClass::Application, _)))
-}
-
 /// The version flag for a runtime command (default `--version`).
 #[must_use]
 pub fn version_flag_for(command: &str) -> &'static str {

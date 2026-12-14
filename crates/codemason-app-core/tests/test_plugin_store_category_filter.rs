@@ -140,10 +140,14 @@ fn each_navigator_row_shows_the_count_of_entries_under_it() {
     // The rendered row display appends the count to the base label; nothing is
     // installed in this fixture, so the pseudo-category counts zero (FR-054).
     assert_eq!(browser.category_entry_count("Installed"), 0);
-    assert_eq!(browser.category_row_display(0), "ALL (4)");
-    assert_eq!(browser.category_row_display(1), "Installed (0)");
-    assert_eq!(browser.category_row_display(2), "Utility (2)");
-    assert_eq!(browser.category_row_display(3), "Web (1)");
+    assert_eq!(browser.category_row_label(0), "ALL");
+    assert_eq!(browser.category_entry_count("ALL"), 4);
+    assert_eq!(browser.category_row_label(1), "Installed");
+    assert_eq!(browser.category_entry_count("Installed"), 0);
+    assert_eq!(browser.category_row_label(2), "Utility");
+    assert_eq!(browser.category_entry_count("Utility"), 2);
+    assert_eq!(browser.category_row_label(3), "Web");
+    assert_eq!(browser.category_entry_count("Web"), 1);
 }
 
 #[test]
@@ -159,9 +163,12 @@ fn the_marketplace_row_shows_the_count_of_entries_under_it() {
     // counts every entry; no blank marketplace is ever a navigator row (FR-052).
     assert_eq!(browser.marketplace_entry_count(""), 4, "blank reads as ALL");
 
-    assert_eq!(browser.marketplace_row_display(0), "ALL (4)");
-    assert_eq!(browser.marketplace_row_display(1), "codex (2)");
-    assert_eq!(browser.marketplace_row_display(2), "community (1)");
+    assert_eq!(browser.marketplace_row_label(0), "ALL");
+    assert_eq!(browser.marketplace_entry_count("ALL"), 4);
+    assert_eq!(browser.marketplace_row_label(1), "codex");
+    assert_eq!(browser.marketplace_entry_count("codex"), 2);
+    assert_eq!(browser.marketplace_row_label(2), "community");
+    assert_eq!(browser.marketplace_entry_count("community"), 1);
 }
 
 #[test]

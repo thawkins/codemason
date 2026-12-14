@@ -997,14 +997,6 @@ impl DeckDiff {
         self.elements.iter().any(ElementDiff::has_changes)
     }
 
-    /// The elements that produced a change, in FR-003 precedence order.
-    pub fn changed_elements(&self) -> impl Iterator<Item = DeckElement> + '_ {
-        self.elements
-            .iter()
-            .filter(|entry| entry.has_changes())
-            .filter_map(ElementDiff::element)
-    }
-
     /// The total count of items carrying `status` across every element.
     #[must_use]
     pub fn count(&self, status: ItemStatus) -> usize {
@@ -1212,14 +1204,6 @@ impl DeckRenderOptions {
     #[must_use]
     pub fn with_enrichment(mut self, enrichment: crate::deck_enrich::DeckEnrichment) -> Self {
         self.enrichment = enrichment;
-        self
-    }
-
-    /// The same options carrying the newer report's finding items, so a concept
-    /// slide can list the findings grouped under it.
-    #[must_use]
-    pub fn with_findings(mut self, findings: Vec<DeckItem>) -> Self {
-        self.findings = findings;
         self
     }
 

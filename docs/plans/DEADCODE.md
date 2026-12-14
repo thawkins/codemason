@@ -243,6 +243,94 @@ Progress:
   `PhaseMinusOneGates::is_all_checked` / `has_all_required_gates`: one-line
   queries over used siblings that about 70 test assertions read; rewriting
   them would cost more than the code saved.
+- `codemason-gui`: done, nothing removed. Every candidate is a test seam:
+  `PALETTE_TITLE` and `search_field_id` (accessibility lookups for the
+  palette tests), `KeyRouter::pending_leader`, `card_max_height`,
+  `Shell::with_external_editor` (keeps `/editor` tests out of the system
+  temp directory) and `session_details` (the `label: value` view of
+  `session_fields` that seven sidebar tests read).
+- `codemason-research`: done. Removed the `search` query helpers
+  `parse_search_filters`, `SearchFilters` and `build_index_name_map`, and
+  `parse_output_format` (production calls `OutputFormat::parse`);
+  `SourceVault::read_summary` and the async wrappers `search_async`,
+  `find_by_url_async`, `read_content_async`, `list_async` and `count_async`
+  (the gatherer calls the sync API inside `spawn_blocking`; `store_async`
+  stays); `ResearchState::add_gap` / `resolve_gap` (the engine writes
+  `gaps` directly) and `ResearchPlan::status_counts`;
+  `SupervisorState::set_in_progress` (researchers go straight to completed
+  or failed); `TierRouter::from_manifest` and `skip_remaining` (resume runs
+  from checkpoints through `/research continue`, which `resume` aliases);
+  `ContradictionGraph::edges_for_source`, `DeckDiff::changed_elements`,
+  `DeckRenderOptions::with_findings` (`new` already sets the findings),
+  `DeckPptxOutcome::written_path`, `deck_progress::element_label` and
+  `ResearchRunRequest::missing_subject`. Kept
+  `AnalysisEngine::with_persona` (sets the reserved `persona` field the
+  owner chose to keep), `FLAG_ALIASES` (parity table the completion test
+  checks), and the seams `with_retry_backoff`, `directory_scans`,
+  `walk_remaining`, `with_oa_client` and `term_matches`. `chapter.rs`
+  (`total_queries`, `queries_by_chapter`) is left to Phase 1.
+- `codemason-app-core`: done. Removed the plugin-store navigator helpers
+  `category_row_display`, `category_scroll_by`, `marketplace_row_display`
+  and `marketplace_scroll_by` (the GUI store dialog reads `*_row_label` and
+  `*_entry_count`; the wheel helpers were text-UI only), the
+  `agents_md_token_count`, `memory_injection_token_count` and
+  `skills_token_count` duplicates of `compute_disk_context_partitions`
+  (the FR-009 bound check now reads the snapshot), the connector-catalogue
+  `uninstall_commands` / `uninstall_selected` variants and
+  `next_category` (the GUI calls `connector_catalogue_uninstall` and the
+  category cursor), `usage_display` and its helper
+  `context_window_display` (the GUI status bar reads `quota_percent`
+  itself), and `toolchain::is_application` (tests use `lookup`). Kept the
+  `*_for_test(s)` seams, `LoopSetupState::field_ref` (mirrors `field_mut`),
+  `leader_resume_in_flight`, `open_startup_session` (the session-selection
+  slice of startup that `test_startup_session` drives),
+  `ContextPartitionSnapshot::total_percent`, and the plugin browser's
+  `active_category` / `active_marketplace` (one-line queries a dozen tests
+  read).
+- `codemason-agent`: clean deletions done. Removed `serialize_system` (no
+  system role to serialise), `SystemPromptCache::get_codeindex_guidance_with`
+  (backward-compatible wrapper), `SessionState::set_thinking`,
+  `StopCondition::from_str_label`, `ToolInputError::into_anyhow`,
+  `RelationType::from_str_lossy`, `MetadataBuilder::edit_lines`,
+  `param_schema::declared_properties`, `BackendRegistry::register_remote` /
+  `active_id` and the orphaned `remote_from_descriptor` (`from_config`
+  builds remote entries from `backends`), `TeamStore::
+  initialize_existing_without_config`, `TeamManager::invalidate_task_cache`
+  (mtime invalidation already covers it), and the unused PERF-016 wrappers
+  `Mailbox::push_blocking` / `drain_unread_blocking` / `mark_read_blocking`
+  / `read_all_blocking`, `TeamStore::save_blocking` and
+  `TaskStore::update_task_blocking`. Kept as test seams or accessors that
+  mirror a used sibling: `AcpClient::is_alive`, `AutomationService::get_run`,
+  `ContainerBackend::injected_env_summary` (the secret-redaction tests read
+  it), `RemoteBackend::has_url`, `HttpMcpClient::is_disconnected`, the
+  `StructuredMemory` builders, `Coordinator::metrics_snapshot` /
+  `with_router`, `LoopTracker::stop_condition`, `SessionProcessor::
+  loop_active`, `stall_pattern_set`, `SkillRegistry::list_agent_invocable`
+  (mirrors `list_user_invocable`) and `TeamManager::approve_plan`.
+  Owner decisions open (each is built and tested but never reached from
+  production; wire it or delete it):
+  - Unwired subsystems: `trigger::dynamic::DynamicTriggerEngine` (never
+    constructed; session archive export and import pass `None`),
+    `trigger::mcp_notification::McpNotificationAdapter`,
+    `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
+    goal persistence, per the `/goal test` note), and
+    `file_ops::ConcurrentFileReader`.
+  - Hooks: `fire_turn_start_hooks`, `fire_turn_end_hooks` and
+    `fire_compaction_hooks` are never called, so hooks configured for the
+    `OnTurnStart`, `OnTurnEnd` and `OnCompaction` triggers never run.
+  - `TriggerRuntime::purge_expired` is documented as "called periodically"
+    but nothing calls it, so the trigger dedup cache only grows.
+  - Loop constraints: `LoopSpec::path_in_scope` / `path_is_read_only`
+    (FR-021, FR-022) are unused; scope and read-only paths are only stated
+    in the loop prompt, not enforced on tool calls.
+  - Prompt cache: `SessionProcessor::invalidate_system_prompt_cache` (the
+    only caller of `invalidate_all`), `invalidate_codeindex_cache` and
+    `invalidate_team_cache` are never called, and `get_agent_prompt` /
+    `get_team_guidance` never fill their caches in production.
+  - `SessionProcessor::announce_instruction_files` (#38) and
+    `history::detect_incomplete_file_task` are never called.
+  - `AgentManager::cancel_all` (cancel a parent's child tasks) and
+    `SnapshotRepo::forget_turn` (drop a turn's git ref) are never called.
 
 ## Execution order and verification
 

@@ -140,13 +140,15 @@ fn the_row_shows_the_count_of_installed_entries_in_the_index() {
     // three.
     let browser = loaded(sample(), &["alpha", "beta", "delta"]);
     assert_eq!(browser.category_entry_count("Installed"), 2);
-    assert_eq!(browser.category_row_display(1), "Installed (2)");
+    assert_eq!(browser.category_row_label(1), "Installed");
+    assert_eq!(browser.category_entry_count("Installed"), 2);
 
     // A scan entry the index does not list is never counted, and nothing installed
     // counts zero.
     let none = loaded(sample(), &[]);
     assert_eq!(none.category_entry_count("Installed"), 0);
-    assert_eq!(none.category_row_display(1), "Installed (0)");
+    assert_eq!(none.category_row_label(1), "Installed");
+    assert_eq!(none.category_entry_count("Installed"), 0);
 }
 
 // -- The name is reserved: a declared `installed` category adds no second row ---

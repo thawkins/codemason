@@ -23,8 +23,6 @@
 //! - the events describe the stages the orchestration actually runs, so a
 //!   surface cannot disagree with the outcome it later prints.
 
-use crate::deck::DeckElement;
-
 /// One stage of a deck run, in the order the orchestration performs it.
 ///
 /// The order is the FR-001 stage list: select the pair, read both reports,
@@ -225,17 +223,6 @@ impl DeckProgress for NoopDeckProgress {
 pub fn report(sink: Option<&(dyn DeckProgress + '_)>, event: DeckEvent) {
     if let Some(sink) = sink {
         sink.report(&event);
-    }
-}
-
-/// The label of the element a stage is working on, for a report's detail line.
-///
-/// `None` means "the whole deck", which is what the fixed stages report.
-#[must_use]
-pub fn element_label(element: Option<DeckElement>) -> &'static str {
-    match element {
-        Some(element) => element.label(),
-        None => "deck",
     }
 }
 

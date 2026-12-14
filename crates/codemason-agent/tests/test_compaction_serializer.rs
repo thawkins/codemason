@@ -48,23 +48,6 @@ fn test_serialize_assistant_text() {
 }
 
 #[test]
-fn test_serialize_system() {
-    let message = Message {
-        id: "sys1".to_string(),
-        session_id: "s1".to_string(),
-        role: Role::Assistant,
-        parts: vec![MessagePart::Text {
-            text: "Be concise.".to_string(),
-        }],
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
-        edit_seq: 0,
-    };
-    let result = serialize_system(&message, TOOL_OUTPUT_MAX_CHARS);
-    assert_eq!(result, "[System update]: Be concise.");
-}
-
-#[test]
 fn test_serialize_assistant_tool_call_completed() {
     let message = Message {
         id: "a2".to_string(),

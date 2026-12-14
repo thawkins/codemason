@@ -461,13 +461,8 @@ fn render_with(newer: &ParsedReport, enrichment: DeckEnrichment) -> String {
     ])
     .select_pair("deck", None, None)
     .expect("two dated reports select a pair");
-    // An enriched deck always carries the newer report's findings, which is
-    // what the concept slides list; `DeckRenderOptions::new` does this for a
-    // real run, but a test-built option set has to say so explicitly.
-    let findings = newer.items(DeckElement::Findings).to_vec();
     let options = DeckRenderOptions::new("deck", generated_on(), &pair, newer, newer)
         .with_include_old(true)
-        .with_findings(findings)
         .with_enrichment(enrichment);
     render_deck(&diff, &options).markdown
 }

@@ -153,17 +153,6 @@ impl StopCondition {
         }
     }
 
-    /// Parse a termination status label back into a stop condition.
-    pub fn from_str_label(label: &str) -> Option<Self> {
-        match label {
-            "completed" => Some(Self::GoalAchieved),
-            "error" => Some(Self::UnrecoverableError),
-            "budget_exhausted" => Some(Self::BudgetExhausted),
-            "interrupted" => Some(Self::HumanIntervention),
-            _ => None,
-        }
-    }
-
     /// Whether this stop condition counts as a successful run.
     pub fn is_success(self) -> bool {
         matches!(self, Self::GoalAchieved)

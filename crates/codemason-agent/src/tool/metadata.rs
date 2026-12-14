@@ -171,18 +171,6 @@ impl MetadataBuilder {
         self
     }
 
-    /// Add old and new line counts for edit operations.
-    ///
-    /// Use this for tools that modify file content.
-    #[must_use]
-    pub fn edit_lines(mut self, old: usize, new: usize) -> Self {
-        self.inner
-            .insert("old_lines".to_string(), Value::Number(old.into()));
-        self.inner
-            .insert("new_lines".to_string(), Value::Number(new.into()));
-        self
-    }
-
     /// Add a task ID field to the metadata.
     ///
     /// Use this for task management tools.

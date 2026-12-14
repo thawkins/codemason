@@ -256,6 +256,24 @@
   `article_by_title`, `SpecTemplate::generate_with_research`, and the
   `impl_runner` message and argument helpers left from an in-process
   `/spec impl` design. `/spec` behaviour is unchanged.
+- Removed unused `codemason-research` helpers: the `search` query parsers,
+  `parse_output_format`, `SourceVault::read_summary` and five unused async
+  vault wrappers, the gap, status-count and in-progress setters, the
+  manifest-resume `TierRouter::from_manifest` and `skip_remaining`, and
+  small deck, contradiction and run-request accessors. Research runs,
+  resume and decks are unchanged.
+- Removed unused `codemason-app-core` helpers: text-UI plugin-store
+  navigator row and wheel helpers, three context-panel token counters that
+  duplicated the snapshot computation, two connector uninstall variants and
+  category cycling, the text-UI `usage_display` status label, and
+  `toolchain::is_application`. The GUI store dialogs, Context panel and
+  status bar are unchanged.
+- Removed unused `codemason-agent` helpers: a compatibility wrapper on the
+  system-prompt cache, label and string parsers no caller used, the unused
+  `*_blocking` mailbox, team-store and task-store wrappers,
+  `BackendRegistry::register_remote` and `active_id` (remote backends are
+  declared in `backends`), and the partial-team recovery helper. Agent,
+  team and backend behaviour is unchanged.
 
 ### Fixed
 

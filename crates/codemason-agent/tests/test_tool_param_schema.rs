@@ -16,9 +16,7 @@ use codemason_agent::tool::bg::BgTool;
 use codemason_agent::tool::cancel_agent::CancelAgentTool;
 use codemason_agent::tool::list_agents::ListAgentsTool;
 use codemason_agent::tool::new_agent::NewAgentTool;
-use codemason_agent::tool::param_schema::{
-    closed_property_names, declared_properties, validate_tool_input,
-};
+use codemason_agent::tool::param_schema::{closed_property_names, validate_tool_input};
 use codemason_agent::tool::wait_agents::WaitAgentsTool;
 use codemason_agent::tool::{Tool, ToolContext};
 use serde_json::json;
@@ -142,15 +140,6 @@ fn test_validate_tool_input_skips_an_open_schema() {
         "additionalProperties": true
     });
     assert!(validate_tool_input(&open, &json!({ "anything": 1 })).is_ok());
-}
-
-#[test]
-fn test_declared_properties_exposes_the_table() {
-    let schema = json!({ "properties": { "a": { "type": "string" } } });
-    let props = declared_properties(&schema).expect("properties table");
-    assert!(props.contains_key("a"));
-
-    assert!(declared_properties(&json!({ "type": "object" })).is_none());
 }
 
 // ---------------------------------------------------------------------------

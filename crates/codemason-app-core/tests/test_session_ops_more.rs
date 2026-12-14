@@ -2,16 +2,13 @@
 //! existing suites do not touch.
 //!
 //! Targets: the queue-entry panel movement/promote/delete helpers, the
-//! queue-control menu navigation helpers, `usage_display` provider branches,
-//! the context-snapshot schedule/poll cycle, the input `handle_paste_text`
+//! queue-control menu navigation helpers, the context-snapshot schedule/poll cycle, the input `handle_paste_text`
 //! selection-replacement paths, and `clear_project_memory`.
 //!
 //! Tests only - no production logic is touched.
 
 use codemason_app_core::app::App;
-use codemason_app_core::app::{
-    ConfiguredProvider, ContextPartitionSnapshot, ProviderSource, QueuedInput, RollbackOfferState,
-};
+use codemason_app_core::app::{ContextPartitionSnapshot, QueuedInput, RollbackOfferState};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -302,62 +299,6 @@ fn queue_menu_labels_report_resume_when_idle_and_stop_when_blocked() {
     app.session.is_processing = true;
     assert_eq!(app.queue_menu_halt_label(), "Stop");
     assert_eq!(app.queue_menu_labels(), ["Next", "Stop", "Clear", "Show"]);
-}
-
-// ===========================================================================
-// usage_display provider branches
-// ===========================================================================
-
-#[test]
-fn usage_display_prefers_quota_percentage() {
-    let mut app = support::make_app();
-    app.quota_percent = Some(42.5);
-    let (label, unknown) = app.usage_display();
-    assert_eq!(label, "quota: 42.5%");
-    assert!(!unknown);
-}
-
-#[test]
-fn usage_display_copilot_quota_uses_plan_label() {
-    let mut app = support::make_app();
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "copilot".to_string(),
-        name: "GitHub Copilot".to_string(),
-        source: ProviderSource::AutoDiscovered,
-    });
-    app.quota_percent = Some(10.0);
-    let (label, unknown) = app.usage_display();
-    assert!(label.contains("quota: 10.0%"), "got: {label}");
-    assert!(!unknown);
-}
-
-#[test]
-fn usage_display_ollama_without_context_window_reports_local() {
-    let mut app = support::make_app();
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "ollama".to_string(),
-        name: "Ollama".to_string(),
-        source: ProviderSource::Database,
-    });
-    // No selected model -> no context window -> the local label.
-    app.session.selected_model = None;
-    let (label, unknown) = app.usage_display();
-    assert_eq!(label, "local");
-    assert!(!unknown);
-}
-
-#[test]
-fn usage_display_unknown_provider_without_context_marks_unknown() {
-    let mut app = support::make_app();
-    app.configured_provider = Some(ConfiguredProvider {
-        id: "some-provider".to_string(),
-        name: "Some Provider".to_string(),
-        source: ProviderSource::EnvVar,
-    });
-    app.session.selected_model = None;
-    let (label, unknown) = app.usage_display();
-    assert_eq!(label, "unknown");
-    assert!(unknown, "no context window -> flagged unknown");
 }
 
 // ===========================================================================

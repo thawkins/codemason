@@ -78,12 +78,3 @@ fn test_report_forwards_to_sink() {
     assert_eq!(seen[0].stage, DeckStage::Diff);
     assert_eq!(seen[0].status, DeckStepStatus::Done);
 }
-
-#[test]
-fn test_element_label_falls_back_to_deck() {
-    assert_eq!(element_label(None), "deck");
-    assert_eq!(
-        element_label(Some(crate::deck::DeckElement::Findings)),
-        "Findings"
-    );
-}

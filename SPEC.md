@@ -7042,11 +7042,9 @@ separate store can drift from the configured backends. Each
   refined by `refresh_health` / `probe_remote`, which probe the server's **public**
   `/health` endpoint (no bearer key materialised or sent). `refresh_health`
   re-probes every entry.
-- **Remote registration (FR-030).** `BackendRegistry::register_remote` adds a
-  `remote` backend by URL and key, replacing any entry with the same id in place.
-- **Active resolution.** `BackendRegistry::active_id(config)` returns the id of the
-  backend the config resolves to, preferring the active descriptor's id, then the
-  first entry whose kind matches the effective kind (FR-019).
+- **Remote registration (FR-030).** A `remote` backend is registered by declaring
+  it in `backends` with its URL and key; `BackendRegistry::from_config` builds its
+  entry like any other descriptor.
 
 The registry is consumed by the GUI backend surface (T-005, FR-008) to show the
 active backend and the health of every registered backend.

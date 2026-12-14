@@ -187,28 +187,6 @@ fn connector_catalogue_result_moves_clamp_on_a_single_row() {
 }
 
 #[test]
-fn connector_catalogue_next_category_cycles_and_returns_to_all() {
-    let mut app = open_connector_catalogue(vec![
-        connector("github", "developer"),
-        connector("slack", "communication"),
-    ]);
-    let mut saw_non_all = false;
-    for _ in 0..6 {
-        app.connector_catalogue_next_category();
-        let label = app
-            .connector_store
-            .as_ref()
-            .expect("panel open")
-            .active_category()
-            .to_string();
-        if label != "ALL" {
-            saw_non_all = true;
-        }
-    }
-    assert!(saw_non_all, "the cycle visits declared categories");
-}
-
-#[test]
 fn connector_catalogue_install_selected_refuses_installed() {
     let mut app = open_connector_catalogue(vec![connector("github", "developer")]);
     app.connector_store

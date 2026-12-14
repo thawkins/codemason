@@ -729,28 +729,6 @@ fn parse_messages(raw: &str) -> Result<Vec<MailboxMessage>> {
 }
 
 impl Mailbox {
-    /// PERF-016: `spawn_blocking` wrapper around [`Mailbox::push`].
-    ///
-    /// `push` performs a synchronous `fs::read_to_string` + `serde_json`
-    /// deserialise + `fs::write` under a `flock`. On the async path this
-    /// stalls the tokio worker thread for the duration of the I/O. This
-    /// helper moves the whole read-modify-write cycle onto a blocking-pool
-    /// thread so the async executor stays free to drive other futures
-    /// (teammate event forwarding, watchdog, etc.).
-    ///
-    /// The `Mailbox` handle itself is cheap to reconstruct (`Mailbox::open`
-    /// is just two `PathBuf` clones), so we pass the `team_dir` + `agent_id`
-    /// into the blocking closure and re-open the mailbox there.
-    pub async fn push_blocking(&self, message: MailboxMessage) -> Result<()> {
-        let team_dir = self.team_dir.clone();
-        let agent_id = self.agent_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let mbox = Self::open(&team_dir, &agent_id)?;
-            mbox.push(message)
-        })
-        .await?
-    }
-
     /// PERF-016: `spawn_blocking` wrapper around [`Mailbox::peek_unread`].
     pub async fn peek_unread_blocking(&self) -> Result<Vec<MailboxMessage>> {
         let team_dir = self.team_dir.clone();
@@ -758,29 +736,6 @@ impl Mailbox {
         tokio::task::spawn_blocking(move || {
             let mbox = Self::open(&team_dir, &agent_id)?;
             mbox.peek_unread()
-        })
-        .await?
-    }
-
-    /// PERF-016: `spawn_blocking` wrapper around [`Mailbox::drain_unread`].
-    pub async fn drain_unread_blocking(&self) -> Result<Vec<MailboxMessage>> {
-        let team_dir = self.team_dir.clone();
-        let agent_id = self.agent_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let mbox = Self::open(&team_dir, &agent_id)?;
-            mbox.drain_unread()
-        })
-        .await?
-    }
-
-    /// PERF-016: `spawn_blocking` wrapper around [`Mailbox::mark_read`] /
-    /// [`Mailbox::acknowledge`].
-    pub async fn mark_read_blocking(&self, message_id: String) -> Result<bool> {
-        let team_dir = self.team_dir.clone();
-        let agent_id = self.agent_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let mbox = Self::open(&team_dir, &agent_id)?;
-            mbox.mark_read(&message_id)
         })
         .await?
     }
@@ -793,17 +748,6 @@ impl Mailbox {
         tokio::task::spawn_blocking(move || {
             let mbox = Self::open(&team_dir, &agent_id)?;
             mbox.mark_all_read(&message_ids)
-        })
-        .await?
-    }
-
-    /// PERF-016: `spawn_blocking` wrapper around [`Mailbox::read_all`].
-    pub async fn read_all_blocking(&self) -> Result<Vec<MailboxMessage>> {
-        let team_dir = self.team_dir.clone();
-        let agent_id = self.agent_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let mbox = Self::open(&team_dir, &agent_id)?;
-            mbox.read_all()
         })
         .await?
     }

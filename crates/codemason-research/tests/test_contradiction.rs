@@ -114,12 +114,12 @@ fn graph_can_lookup_edges_by_source_index() {
         web_source(3, "https://c.example", "X is neutral."),
     ];
     let graph = build_contradiction_graph(&sources);
-    assert_eq!(graph.edges_for_source(1).len(), 1);
-    assert_eq!(graph.edges_for_source(2).len(), 1);
-    assert_eq!(
-        graph.edges_for_source(3),
-        [] as [&codemason_research::ContradictionEdge; 0]
-    );
+    // One edge joins sources 1 and 2; the neutral source 3 is in none.
+    assert_eq!(graph.edges.len(), 1, "{:?}", graph.edges);
+    let edge = &graph.edges[0];
+    let mut pair = [edge.claim_a.source_index, edge.claim_b.source_index];
+    pair.sort_unstable();
+    assert_eq!(pair, [1, 2]);
 }
 
 #[test]

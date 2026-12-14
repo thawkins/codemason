@@ -1,7 +1,6 @@
 //! Tests-only coverage for `TeamStore` lifecycle + naming helpers
 //! (`codemason_agent::team::store`): slugify, list_teams, load/save (sync +
-//! blocking), the `initialize_existing_without_config` recovery path, and the
-//! `find_project_teams_dir` walk-up.
+//! blocking load), and the `find_project_teams_dir` walk-up.
 
 #![allow(unsafe_code)] // Rust 2024 `set_var` for the HOME redirect below.
 
@@ -147,25 +146,6 @@ fn load_by_name_resolves_a_project_team() {
 }
 
 #[test]
-fn initialize_existing_without_config_recovers_a_partially_created_team() {
-    let tmp = crate::test_temp_dir().expect("tempdir");
-    let workspace = tmp.path().join("ws");
-    let teams_dir = workspace.join(".codemason").join("teams");
-    std::fs::create_dir_all(teams_dir.join("partial-team")).expect("partial dir");
-
-    let store = TeamStore::initialize_existing_without_config("partial-team", "lead", &workspace)
-        .expect("initialise");
-    assert_eq!(store.config.name, "partial-team");
-    assert!(store.dir.join("config.json").exists());
-    assert!(store.dir.join("mailbox").is_dir());
-
-    // Running it again fails because config.json now exists.
-    assert!(
-        TeamStore::initialize_existing_without_config("partial-team", "lead", &workspace).is_err()
-    );
-}
-
-#[test]
 fn next_agent_id_increments_from_existing_members() {
     let tmp = crate::test_temp_dir().expect("tempdir");
     let workspace = tmp.path().join("ws");
@@ -205,7 +185,7 @@ async fn blocking_store_wrappers_round_trip() {
     let by_name = TeamStore::load_by_name_blocking("blocking-team".to_string(), workspace.clone())
         .await
         .expect("load by name blocking");
-    by_name.save_blocking().await.expect("save blocking");
+    assert_eq!(by_name.config.name, "blocking-team");
 }
 
 #[test]

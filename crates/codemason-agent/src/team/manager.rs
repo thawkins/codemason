@@ -3626,20 +3626,6 @@ impl TeamManager {
         Ok(list)
     }
 
-    /// PERF-023: invalidate the in-memory [`TaskList`] cache. The next
-    /// [`Self::task_list`] call will reload from disk.
-    ///
-    /// Called after any operation that bypassed the write-through path
-    /// (e.g. `team_task_*` tools that open their own `TaskStore`). The
-    /// mtime-based invalidation in [`Self::task_list`] makes this strictly
-    /// optional, but calling it after a known external mutation avoids a
-    /// one-stale-read window.
-    pub fn invalidate_task_cache(&self) {
-        let mut guard = self.task_cache.lock();
-        guard.list = None;
-        guard.mtime = None;
-    }
-
     /// PERF-023: apply `f` to the team's task list with write-through
     /// persistence.
     ///

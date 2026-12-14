@@ -152,7 +152,6 @@ async fn test_no_sink_reports_unavailable_and_writes_only_markdown() {
         !deck_pptx_path(&outcome.path).exists(),
         "no sink means no presentation file"
     );
-    assert_eq!(outcome.pptx.written_path(), None);
 }
 
 // -- the happy path --------------------------------------------------------
@@ -185,7 +184,6 @@ async fn test_sink_writes_beside_the_markdown_deck_and_reports_its_path() {
             provider: "test-sink".to_string(),
         }
     );
-    assert_eq!(outcome.pptx.written_path(), Some(expected.as_path()));
     assert!(
         expected.exists(),
         "the presentation sits beside the markdown deck"
@@ -288,7 +286,6 @@ async fn test_failing_sink_leaves_the_markdown_deck_intact_and_is_reported() {
             reason: "no presentation server answered".to_string(),
         }
     );
-    assert_eq!(outcome.pptx.written_path(), None);
     let markdown = std::fs::read_to_string(&outcome.path).expect("the deck is readable");
     assert_eq!(
         markdown, outcome.document.markdown,
