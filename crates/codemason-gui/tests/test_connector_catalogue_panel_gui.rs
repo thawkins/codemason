@@ -128,7 +128,7 @@ fn a_launch_category_the_catalogue_lacks_is_refused_instead_of_emptying_the_pane
     // The refusal is reported, and the panel keeps every row visible rather than
     // rendering an empty list that looks like a catalogue with no matches.
     let browser = app.connector_store.as_ref().expect("panel open");
-    assert_eq!(browser.selected_category_label(), "ALL");
+    assert_eq!(browser.active_category(), "ALL");
     assert_eq!(
         browser.last_install.as_deref(),
         Some("unknown category `nosuch`")
@@ -145,12 +145,12 @@ async fn c_clears_the_category_filter_back_to_all() {
     // stepping to the next category (the navigator rows do the stepping).
     {
         let browser = app.connector_store.as_ref().expect("panel open");
-        assert_eq!(browser.selected_category_label(), "developer");
+        assert_eq!(browser.active_category(), "developer");
     }
     crate::term_events::handle_key(&mut app, key(KeyCode::Char('c'))).await;
     let browser = app.connector_store.as_ref().expect("panel open");
     assert_eq!(
-        browser.selected_category_label(),
+        browser.active_category(),
         "ALL",
         "`c` clears the active category back to ALL"
     );
@@ -168,7 +168,7 @@ async fn tab_routes_up_down_to_the_category_navigator() {
     {
         let browser = app.connector_store.as_ref().expect("panel open");
         assert_eq!(browser.cursor, 1, "Down moved the result cursor");
-        assert_eq!(browser.selected_category_label(), "ALL");
+        assert_eq!(browser.active_category(), "ALL");
     }
     // Tab hands focus to the navigator: Down applies the highlighted category on
     // the same keypress. Navigator row 1 is the `Installed` pseudo-category, so
@@ -179,7 +179,7 @@ async fn tab_routes_up_down_to_the_category_navigator() {
         app.connector_store
             .as_ref()
             .expect("panel open")
-            .selected_category_label(),
+            .active_category(),
         "Installed",
         "row 1 is the Installed pseudo-category"
     );
@@ -187,7 +187,7 @@ async fn tab_routes_up_down_to_the_category_navigator() {
     {
         let browser = app.connector_store.as_ref().expect("panel open");
         assert_eq!(
-            browser.selected_category_label(),
+            browser.active_category(),
             "communication",
             "Down over the navigator applies the highlighted category"
         );
@@ -203,7 +203,7 @@ async fn tab_routes_up_down_to_the_category_navigator() {
             "Enter over the navigator returns focus to the results"
         );
         assert_eq!(
-            browser.selected_category_label(),
+            browser.active_category(),
             "communication",
             "the applied category sticks"
         );

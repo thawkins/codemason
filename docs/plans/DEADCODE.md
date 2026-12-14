@@ -184,6 +184,16 @@ Progress:
   `run_git_or_error` (the git tools moved to `run_git_output` in PERF-057;
   the per-tool single-spawn test remains). The server item,
   `descriptor_for`, is a test seam and stays.
+- `codemason-connectors`: done. Removed the text-UI navigator helpers
+  `category_row_display`, `category_scroll_by`, `marketplace_row_display`
+  and `marketplace_scroll_by` (the GUI store dialog builds and scrolls its
+  rows from `*_row_label`/`*_entry_count` itself), `selected_category_label`
+  (same value as `active_category`), `CategoryFilterState::from_descriptors`
+  (production uses `from_categories` with `build_categories`) and
+  `ConnectorEntry::to_catalogue_descriptor` (wrapper over `to_descriptor`).
+  Kept the fixture builders (`with_var`, `with_index`, `with_disabled`),
+  `active_category`/`active_marketplace` (read-backs the tests use), and
+  `servers_of`/`has_supported_server` (mirror used siblings).
 
 ## Execution order and verification
 

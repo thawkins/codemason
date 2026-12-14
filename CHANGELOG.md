@@ -157,6 +157,11 @@
   output is the same text.
 - Removed the unused `store_entry_is_dir` (`codemason-surface`; use
   `store_entry_dir`) and `run_git_or_error` (`codemason-tools-vcs`).
+- Removed unused `codemason-connectors` browser helpers left from the text
+  UI (`category_row_display`, `category_scroll_by`, `marketplace_row_display`,
+  `marketplace_scroll_by`), the duplicate `selected_category_label`, and the
+  `from_descriptors` and `to_catalogue_descriptor` wrappers. The connector
+  store dialog is unchanged.
 
 ### Fixed
 
