@@ -31,8 +31,10 @@
 //!   title, where it is, and the rest of its facts on their own supporting
 //!   lines. A click on the card opens the request's page in the browser through
 //!   `App::open_url`, the same way the sessions sidebar's request list opens
-//!   one, and a right-click anywhere on the card opens its menu ([`REMOVE`]),
-//!   which stops Auto-fix watching the request behind a confirmation
+//!   one, and a right-click anywhere on the card opens its menu: [`OPEN_SESSION`]
+//!   focuses the request's session, [`RESUME`] (on a paused request; a
+//!   switched-off one has no card) turns Auto-fix back on (`App::resume_autofix`), and [`REMOVE`]
+//!   stops Auto-fix watching the request behind a confirmation
 //!   (`App::open_autofix_remove`);
 //! - under each card, the request's wake-ups ([`WAKEUPS_LABEL`]): one dense
 //!   row per wake-up saying how long ago it fired and why
@@ -116,6 +118,14 @@ pub const CHECKING_NOW: &str = "Checking...";
 /// command can never drift apart; the dialog it opens
 /// (`App::open_autofix_remove`) says what stays behind.
 pub const REMOVE: &str = "Remove";
+
+/// The card menu's entry that focuses the request's session, where the fixing
+/// happens; the card's own click opens the request's page instead.
+pub const OPEN_SESSION: &str = "Open session";
+
+/// The card menu's entry on a paused request: turn Auto-fix
+/// back on, as `/autofix on` does in that session.
+pub const RESUME: &str = "Resume Auto-fix";
 
 /// The Auto-fix pane's dock tab title: the pane name and how many requests
 /// Auto-fix watches, e.g. `Auto-fix (2)`.
@@ -407,6 +417,7 @@ fn section_heading(ui: &mut egui::Ui, project: &str, count: usize, palette: &Pal
 fn facts(request: &AutofixRow) -> Vec<String> {
     let mut parts = request.lead_facts();
     parts.push(request.location());
+    parts.extend(request.status_facts());
     parts.extend(request.trail_facts());
     parts
 }
@@ -499,6 +510,9 @@ impl CardGeometry {
             height += self.gap + self.title;
         }
         height += self.gap + self.support;
+        if !request.status_facts().is_empty() {
+            height += self.gap + self.support;
+        }
         if has_others_line(request) {
             height += self.gap + self.support;
         }
@@ -525,8 +539,9 @@ impl CardGeometry {
 
     /// The height of the tallest card: the one with every line it can have.
     ///
-    /// A card omits the title or facts line it has nothing for; this is the
-    /// height of one that has both, and the pane's scroll unit is half of it.
+    /// A card omits the title, forge-status or facts line it has nothing for;
+    /// this is the height of one that has all three, and the pane's scroll
+    /// unit is half of it.
     ///
     /// # Returns
     ///
@@ -534,7 +549,7 @@ impl CardGeometry {
     fn max_height(&self) -> f32 {
         2.0f32.mul_add(
             self.inset,
-            self.status + self.title + self.gap.mul_add(3.0, 2.0 * self.support),
+            self.status + self.title + self.gap.mul_add(4.0, 3.0 * self.support),
         )
     }
 }
@@ -542,8 +557,8 @@ impl CardGeometry {
 /// The height of the tallest card the pane can draw, in points: the surface
 /// [`card`] reserves for a request that has every line, measured from `ctx`.
 ///
-/// A card omits the title or facts line it has nothing for; this is the height
-/// of one that has both, so a caller can reserve the room for the tallest card
+/// A card omits the title, forge-status or facts line it has nothing for; this
+/// is the height of one that has all three, so a caller can reserve the room for the tallest card
 /// without drawing one.
 ///
 /// # Arguments
@@ -683,6 +698,21 @@ struct RowOutcome {
     opened: bool,
     /// The card's menu chose *Remove*: the session whose request to unbind.
     remove: Option<String>,
+    /// The card's menu chose *Open session*: the session to focus.
+    open_session: Option<String>,
+    /// The card's menu chose *Resume Auto-fix*: the session to resume.
+    resume: Option<String>,
+}
+
+/// An entry of a card's menu, chosen this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CardChoice {
+    /// [`OPEN_SESSION`].
+    OpenSession,
+    /// [`RESUME`].
+    Resume,
+    /// [`REMOVE`].
+    Remove,
 }
 
 /// Draw one watched request as a Material card, returning what the frame must
@@ -768,6 +798,8 @@ fn card(
     );
     let title = request.title.trim();
     let location = request.location();
+    // The forge's view of the request: merge state, checks, open threads.
+    let status = request.status_facts().join("  -  ");
     // What the card says beside where the request lives: the flags that lead
     // the description, then what has happened to it. The line is drawn from
     // [`has_others_line`], the same predicate [`CardGeometry::height`] laid the
@@ -857,6 +889,18 @@ fn card(
         y + geometry.gap + geometry.support / 2.0,
     );
     y += geometry.gap + geometry.support;
+    if !status.is_empty() {
+        cut |= paint_line(
+            ui,
+            &status,
+            small.clone(),
+            variant,
+            left,
+            right,
+            y + geometry.gap + geometry.support / 2.0,
+        );
+        y += geometry.gap + geometry.support;
+    }
     if let Some(others) = &others {
         cut |= paint_line(
             ui,
@@ -876,39 +920,53 @@ fn card(
     }
     // The menu's contents are drawn only while it is open, so a closed menu
     // costs one hover-and-secondary-click check per card.
-    let remove = card_menu(ui, &response, rect, palette);
+    // A switched-off request has no card (`autofix_view` leaves it out), so
+    // paused is the only state a card can be resumed from.
+    let resumable = request.mode == AutofixMode::Paused;
+    let chosen = card_menu(ui, &response, rect, resumable, palette);
+    let session = |choice| (chosen == Some(choice)).then(|| request.session_id.clone());
     RowOutcome {
         opened: response.clicked(),
-        remove: remove.then(|| request.session_id.clone()),
+        remove: session(CardChoice::Remove),
+        open_session: session(CardChoice::OpenSession),
+        resume: session(CardChoice::Resume),
     }
 }
 
-/// The card's one-entry menu, opened the same way by the pointer and by the
+/// The card's menu ([`OPEN_SESSION`], [`RESUME`] on a paused request, [`REMOVE`]), opened the same way by the pointer and by the
 /// keyboard.
 ///
 /// A right-click opens it at the pointer. `Shift+F10` on the focused card opens
-/// it at the card and gives its item the focus, so the pane's only mutating
-/// action is reachable without a pointer: `Enter` chooses `Remove`, which asks
-/// before it acts, and `Esc` closes the menu. Both paths draw the same items, so
-/// they cannot drift apart.
+/// it at the card and gives its first item the focus, so every entry is
+/// reachable without a pointer: `Enter` chooses the focused one (`Remove` asks
+/// before it acts), and `Esc` closes the menu. Both paths draw the same items,
+/// so they cannot drift apart.
 ///
 /// # Arguments
 ///
 /// * `ui` - the ui the card was drawn in, for its input and its context.
 /// * `response` - the card's response, which is what the menu belongs to.
 /// * `rect` - the card's rectangle, the anchor a key-opened menu uses.
+/// * `resumable` - whether the request is paused, so [`RESUME`] is offered.
 /// * `palette` - the colours.
 ///
 /// # Returns
 ///
-/// `true` when the menu's item was chosen this frame.
-fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) -> bool {
+/// The entry chosen this frame, if any.
+fn card_menu(
+    ui: &egui::Ui,
+    response: &Response,
+    rect: Rect,
+    resumable: bool,
+    palette: &Palette,
+) -> Option<CardChoice> {
     let ctx = ui.ctx();
     // The keyboard path the session rows have (spec SESSIONMENU, SPEC.md 6.1c):
     // the menu that a right-click opens is the menu `Shift+F10` opens. The press
     // is read from the frame's events, so the modifier that opened the menu is
     // the one the event carries rather than the keyboard's current state.
     let held = response.id.with("autofix_menu_by_key");
+    let focus_pending = response.id.with("autofix_menu_focus_pending");
     let mut by_key = ctx.data(|d| d.get_temp::<bool>(held).unwrap_or(false));
     if response.has_focus()
         && ui.input(|i| {
@@ -926,6 +984,9 @@ fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) 
         })
     {
         by_key = true;
+        // The first item takes the focus once, when the menu opens; asking on
+        // every frame would pull it back from an item the arrow keys reached.
+        ctx.data_mut(|d| d.insert_temp(focus_pending, true));
     }
     // A click anywhere, and `Esc`, dismiss a menu the keyboard opened, as they
     // dismiss the session rows' menu. The popup closes by itself as well, but
@@ -963,19 +1024,34 @@ fn card_menu(ui: &egui::Ui, response: &Response, rect: Rect, palette: &Palette) 
         .open_memory(open)
         .frame(crate::material::menu::menu_frame(palette))
         .show(|ui| {
-            let item = menu_item(ui, palette, None, REMOVE, None);
-            // The menu the keyboard opened gives its one item the focus, so
-            // `Enter` presses it, and the pane records the item so that the same
-            // `Enter` presses this item rather than also sending the prompt's
-            // draft.
-            if by_key {
-                item.request_focus();
+            let mut entries = vec![(CardChoice::OpenSession, OPEN_SESSION)];
+            if resumable {
+                entries.push((CardChoice::Resume, RESUME));
             }
-            crate::panels::keyboard_owner::register(ui.ctx(), item.id);
-            item.clicked()
+            entries.push((CardChoice::Remove, REMOVE));
+            let mut chosen = None;
+            for (index, (choice, label)) in entries.into_iter().enumerate() {
+                let item = menu_item(ui, palette, None, label, None);
+                // The menu the keyboard opened gives its first item the focus,
+                // so `Enter` presses it. Every item is registered with the pane
+                // so that the same `Enter` presses the item rather than also
+                // sending the prompt's draft.
+                if index == 0
+                    && by_key
+                    && ui.ctx().data(|d| d.get_temp(focus_pending)) == Some(true)
+                {
+                    item.request_focus();
+                    ui.ctx().data_mut(|d| d.remove::<bool>(focus_pending));
+                }
+                crate::panels::keyboard_owner::register(ui.ctx(), item.id);
+                if item.clicked() {
+                    chosen = Some(choice);
+                }
+            }
+            chosen
         })
-        .is_some_and(|done| done.inner);
-    if chosen {
+        .and_then(|done| done.inner);
+    if chosen.is_some() {
         // The item is chosen: the menu has done its work, and the next frame
         // must not reopen it.
         ctx.data_mut(|d| d.remove::<bool>(held));
@@ -1283,6 +1359,8 @@ fn wakeups(
 pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let mut to_open: Option<String> = None;
     let mut to_remove: Option<String> = None;
+    let mut to_focus: Option<String> = None;
+    let mut to_resume: Option<String> = None;
     let frame = egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(space::SM as i8, space::SM as i8))
         .show(ui, |ui| {
@@ -1356,6 +1434,12 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                             if let Some(session_id) = outcome.remove {
                                 to_remove = Some(session_id);
                             }
+                            if let Some(session_id) = outcome.open_session {
+                                to_focus = Some(session_id);
+                            }
+                            if let Some(session_id) = outcome.resume {
+                                to_resume = Some(session_id);
+                            }
                         }
                         Slot::Wakeups(request) => {
                             wakeups(ui, request, now, &geometry, palette);
@@ -1394,5 +1478,13 @@ pub fn autofix_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     }
     if let Some(session_id) = to_remove {
         app.open_autofix_remove(&session_id);
+    }
+    if let Some(session_id) = to_focus
+        && let Err(e) = app.switch_to_session(&session_id)
+    {
+        app.status = e;
+    }
+    if let Some(session_id) = to_resume {
+        app.resume_autofix(&session_id);
     }
 }

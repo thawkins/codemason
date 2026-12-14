@@ -300,6 +300,11 @@ async fn check_and_merge(
             head_sha,
             note,
         },
+        Ok(MergeOutcome::Queued(_)) => MergeResult::Refuse {
+            message: format!(
+                "{label} was added to the merge queue; it merges once the queue's checks pass."
+            ),
+        },
         Ok(MergeOutcome::Cancelled) => MergeResult::Refuse {
             message: format!("{label} was not merged."),
         },

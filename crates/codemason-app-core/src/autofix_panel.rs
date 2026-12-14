@@ -20,7 +20,7 @@
 //! `codemason-storage` for the binding and wake-up types.
 
 use chrono::{DateTime, Utc};
-use codemason_agent::autofix::{TriggerKind, WatcherHeartbeat, request_label};
+use codemason_agent::autofix::{ForgeStatus, TriggerKind, WatcherHeartbeat, request_label};
 use codemason_agent::project::RemoteKind;
 use codemason_storage::{AutofixBinding, AutofixWakeup, Storage};
 use codemason_types::autofix_text;
@@ -202,6 +202,9 @@ pub struct AutofixRow {
     /// `wakeups` and `attempts` are empty for want of data, not for want of
     /// wake-ups.
     pub history_unreadable: bool,
+    /// What the watcher's last poll read from the forge: merge state, checks
+    /// and open review threads; `None` before the first poll.
+    pub forge_status: Option<ForgeStatus>,
 }
 
 impl AutofixRow {
@@ -294,6 +297,24 @@ impl AutofixRow {
             text.push_str(autofix_text::ARCHIVED_FACT);
         }
         text
+    }
+
+    /// The forge's view of the request as the card's status line shows it:
+    /// merge state, checks and open review threads.
+    ///
+    /// Only an open request has one: the last poll of a merged or closed
+    /// request describes a request that no longer waits on anything.
+    ///
+    /// # Returns
+    ///
+    /// e.g. `["CLEAN, mergeable", "checks 13/13 pass", "0 unresolved threads"]`;
+    /// empty when there is nothing to show.
+    #[must_use]
+    pub fn status_facts(&self) -> Vec<String> {
+        match &self.forge_status {
+            Some(status) if self.state == "open" => status.facts(),
+            _ => Vec::new(),
+        }
     }
 
     /// Where the request lives, as one fact: `host/repo - branch`.
@@ -681,6 +702,10 @@ impl AutofixPanelView {
                     row.state
                 ));
                 lines.push(row.details());
+                let status = row.status_facts();
+                if !status.is_empty() {
+                    lines.push(status.join(" - "));
+                }
                 let attempts = row.attempts_text();
                 if !attempts.is_empty() {
                     lines.push(attempts);
@@ -809,6 +834,11 @@ pub fn autofix_view(
             wakeups: recent,
             more_wakeups,
             history_unreadable: false,
+            forge_status: binding
+                .state
+                .forge_status
+                .as_deref()
+                .and_then(ForgeStatus::parse),
         });
     }
     rows.sort_by(|a, b| {
@@ -895,6 +925,11 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
     // unreadable, never as "No wake-ups yet" or zero attempts.
     let unreadable: std::cell::RefCell<std::collections::HashSet<String>> =
         std::cell::RefCell::default();
+    // Each request's attempt counts, read once per request; `None` when the
+    // read failed (and the request is in `unreadable`).
+    let counts: std::cell::RefCell<
+        std::collections::HashMap<String, Option<std::collections::HashMap<String, u32>>>,
+    > = std::cell::RefCell::default();
     let mut view = autofix_view(
         bindings.clone(),
         beat.as_ref(),
@@ -903,14 +938,23 @@ pub fn read_panel(storage: &Storage, watcher: AutofixWatcherView) -> PanelRead {
             let Some(sha) = &binding.state.head_sha else {
                 return 0;
             };
-            // The shared helper logs the failure.
-            codemason_agent::autofix::attempt_count(storage, &binding.request.session_id, sha, kind)
-                .unwrap_or_else(|| {
-                    unreadable
-                        .borrow_mut()
-                        .insert(binding.request.session_id.clone());
-                    0
-                })
+            let session_id = &binding.request.session_id;
+            // Every kind of one request is read in one query, the first time
+            // the view asks about that request.
+            let mut counts = counts.borrow_mut();
+            let by_kind = counts.entry(session_id.clone()).or_insert_with(|| {
+                storage
+                    .autofix_attempts_by_kind(session_id, sha)
+                    .map_err(|e| {
+                        tracing::warn!(error = %e, "autofix panel: attempts unreadable");
+                        unreadable.borrow_mut().insert(session_id.clone());
+                    })
+                    .ok()
+            });
+            by_kind
+                .as_ref()
+                .and_then(|by_kind| by_kind.get(kind).copied())
+                .unwrap_or(0)
         },
         // One more than the panel lists, so the row can say that earlier
         // wake-ups exist instead of ending silently at the cap. The whole

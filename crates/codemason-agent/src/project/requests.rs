@@ -877,6 +877,11 @@ pub struct PullRequestCounts {
     /// Projects with a refresh running; guarded separately from the schedule
     /// only because the two are never needed together.
     in_flight: Mutex<std::collections::HashSet<String>>,
+    /// The conditional-GET cache every GitHub client built here shares. The
+    /// clients are built per request, so the cache lives here: the Auto-fix
+    /// watcher re-reads the same URLs every poll, and a `304` for an
+    /// unchanged one does not count against GitHub's rate limit.
+    github_etags: Arc<codemason_tools_vcs::github::EtagCache>,
 }
 
 /// Marks a project's refresh as running until dropped, so a refresh that is
@@ -912,6 +917,7 @@ impl PullRequestCounts {
             github_hosts: Vec::new(),
             schedule: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(std::collections::HashSet::new()),
+            github_etags: Arc::default(),
         }
     }
 
@@ -1032,16 +1038,21 @@ impl PullRequestCounts {
             RemoteKind::GitHub => {
                 if let Some(entry) = super::github_host_entry(&remote.host, &self.github_hosts) {
                     let token = codemason_config::github::enterprise_env_token()?;
-                    return Some(RequestSource::GitHub(GitHubClient::with_base_url(
-                        entry.api_url.clone(),
-                        token,
-                    )));
+                    return Some(RequestSource::GitHub(
+                        GitHubClient::with_base_url(entry.api_url.clone(), token)
+                            .with_etag_cache(Arc::clone(&self.github_etags)),
+                    ));
                 }
                 let name = remote.host.split(':').next().unwrap_or(&remote.host);
                 (name.strip_prefix("www.").unwrap_or(name) == "github.com")
                     .then(codemason_tools_vcs::github::auth::load_token)
                     .flatten()
-                    .map(|token| RequestSource::GitHub(GitHubClient::with_token(token)))
+                    .map(|token| {
+                        RequestSource::GitHub(
+                            GitHubClient::with_token(token)
+                                .with_etag_cache(Arc::clone(&self.github_etags)),
+                        )
+                    })
             }
             RemoteKind::GitLab => {
                 let client = GitLabClient::new(self.storage.as_ref()).ok()?;

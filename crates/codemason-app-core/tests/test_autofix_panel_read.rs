@@ -105,6 +105,33 @@ fn test_autofix_panel_refresh_does_not_query_on_the_calling_thread() {
 }
 
 #[test]
+fn test_autofix_panel_hidden_is_read_at_the_slower_status_cadence() {
+    // The read ran every two seconds for the life of the app, panel shown or
+    // not. Hidden, only the status bar needs it, and a slower cadence serves
+    // that; shown, the pane keeps its two-second refresh.
+    let mut app = app_watching_one_request();
+    let three_seconds_ago = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(3))
+        .expect("the clock is past three seconds");
+
+    assert!(!app.show_autofix_panel);
+    app.autofix_panel_read_at = Some(three_seconds_ago);
+    app.refresh_autofix_panel();
+    assert!(
+        !app.autofix_panel_reading(),
+        "a hidden panel is not re-read after two seconds"
+    );
+
+    app.show_autofix_panel = true;
+    app.refresh_autofix_panel();
+    assert!(
+        app.autofix_panel_reading(),
+        "a shown panel is re-read after two seconds"
+    );
+    support::wait_for_autofix_panel_read(&mut app);
+}
+
+#[test]
 fn test_autofix_panel_reading_counts_as_pending_work() {
     // A landed read is applied by the housekeeping pass, and nothing wakes the
     // window for it. Without this the pane would draw the state from before the

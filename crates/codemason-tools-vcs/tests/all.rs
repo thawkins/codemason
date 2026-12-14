@@ -77,6 +77,9 @@ mod test_github_client_coverage;
 #[path = "test_github_client_writes.rs"]
 mod test_github_client_writes;
 
+#[path = "test_github_etag_cache.rs"]
+mod test_github_etag_cache;
+
 #[path = "test_github_merge_method.rs"]
 mod test_github_merge_method;
 

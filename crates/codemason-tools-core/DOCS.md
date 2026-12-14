@@ -106,7 +106,7 @@ Dev-dependencies: tempfile, filetime.
 - **replace** — Three-lane match cascade helpers (exact -> whitespace-flexible -> indent-normalised).
 - **path_util** — `resolve_path(working_dir, path_str)`.
 - **edit_common** — Stale-file detection, edit timestamp recording.
-- **edit_log** — JSONL edit audit log: `is_edit_log_enabled`, `log_edit_operation`, `edit_log_summary`, `detect_old_str_risks`, `edit_log_analyse`, `edit_log_stats`.
+- **edit_log** — JSONL edit audit log: `is_edit_log_enabled`, `log_edit_operation`, `detect_old_str_risks`, `edit_log_analyse`, `edit_log_stats`.
 - **cron_log** — JSONL cron execution log: `CronOutcome`, `log_cron_execution`, `read_cron_log`, `clear_cron_logs`.
 - **truncate** — `truncate_content`, `truncate_content_head_tail`, `get_truncation_stats`.
 - **file_lock** — `lock_file(path)` per-file mutex.

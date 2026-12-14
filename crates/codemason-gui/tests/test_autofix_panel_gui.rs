@@ -12,7 +12,7 @@ use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
     AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_RESUME_ACTION,
-    EMPTY_TEXT, NO_WAKEUPS, REMOVE, WAKEUPS_LABEL, card_max_height,
+    EMPTY_TEXT, NO_WAKEUPS, OPEN_SESSION, REMOVE, RESUME, WAKEUPS_LABEL, card_max_height,
 };
 use codemason_storage::{DedupScope, SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -379,6 +379,14 @@ fn test_autofix_panel_card_layout_keeps_the_mode_off_a_long_title() {
     app.storage
         .set_autofix_paused("s-paused-long", true)
         .expect("pause the request");
+    // A polled request also has the forge-status line, so this is the card
+    // with every line it can have.
+    app.storage
+        .record_autofix_forge_status(
+            &request_titled("s-paused-long", "acme/app", 7, title),
+            r#"{"merge_state":"CLEAN","mergeable":true,"unresolved_threads":0}"#,
+        )
+        .expect("record the forge status");
     app.sidebar.visible = true;
     app.set_autofix_panel_shown(true);
     let mut rig = rig_of(runtime, app);
@@ -467,6 +475,14 @@ fn test_autofix_panel_card_grows_with_the_text_size() {
     app.storage
         .set_autofix_paused("s-paused-large", true)
         .expect("pause the request");
+    // A polled request also has the forge-status line, so this is the card
+    // with every line it can have.
+    app.storage
+        .record_autofix_forge_status(
+            &request_titled("s-paused-large", "acme/app", 7, "Fix the thing"),
+            r#"{"merge_state":"CLEAN","mergeable":true,"unresolved_threads":0}"#,
+        )
+        .expect("record the forge status");
     app.sidebar.visible = true;
     app.set_autofix_panel_shown(true);
     let mut rig = rig_of(runtime, app);
@@ -755,19 +771,22 @@ fn right_click(rig: &mut Rig, pos: egui::Pos2) {
 }
 
 #[test]
-fn test_autofix_panel_card_menu_offers_only_remove() {
-    // A card's menu is one verb. Remove is the panel's own word for
-    // `/autofix unbind`: opening the page is what the card's click already
-    // does, so repeating it here would offer nothing new.
+fn test_autofix_panel_card_menu_offers_open_session_and_remove() {
+    // A watched card's menu holds the session behind it and Remove, the
+    // panel's own word for `/autofix unbind`. Opening the page is what the
+    // card's click already does, so it is not repeated here. (The menu held
+    // Remove alone until the card could also reach its session.)
     let mut rig = rig();
     let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
     right_click(&mut rig, card.center());
 
     let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, OPEN_SESSION);
     assert_eq!(
         rig.harness.query_all_by_role(Role::MenuItem).count(),
-        1,
-        "the card's menu holds one item"
+        2,
+        "a watched card offers no Resume"
     );
     assert!(
         item.rect().top() >= card.top() - 1.0,
@@ -1092,6 +1111,62 @@ fn test_autofix_panel_check_now_names_the_real_cause_when_it_cannot_scan() {
 }
 
 #[test]
+fn test_autofix_panel_card_menu_open_session_focuses_the_session() {
+    // The card's click opens the request's page; its session - where the
+    // fixing happens - was reachable only from the sessions sidebar.
+    let mut rig = rig();
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, OPEN_SESSION)
+        .click();
+    rig.harness.run_steps(3);
+    let app = rig.harness.state().app();
+    assert_eq!(app.session.session_id.as_deref(), Some("s-a1"));
+    let log = app.sidebar.launch_log.clone().expect("the launch log");
+    assert!(log.is_empty(), "opening the session opens no page: {log:?}");
+}
+
+#[test]
+fn test_autofix_panel_paused_card_menu_resumes_auto_fix() {
+    // A paused request waits on the user, and the card that says so offered
+    // no way to resume it.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let dir = checkout("resume");
+    bind_all(
+        &app.storage,
+        &[("s-p".to_string(), dir, request("s-p", "acme/app", 1))],
+    );
+    app.storage.set_autofix_paused("s-p", true).expect("pause");
+    let mut app = app;
+    app.sidebar.launch_log = Some(Vec::new());
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+
+    let card = rig.harness.get_by_label_contains("PR #1 - Fix 1").rect();
+    right_click(&mut rig, card.center());
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, RESUME)
+        .click();
+    rig.harness.run_steps(3);
+    let state = rig
+        .harness
+        .state()
+        .app()
+        .storage
+        .session_autofix("s-p")
+        .expect("read")
+        .expect("bound");
+    assert!(state.enabled && !state.paused, "{state:?}");
+}
+
+#[test]
 fn test_autofix_panel_card_menu_opens_from_the_keyboard() {
     // Finding E-02: `Remove` existed only behind a right-click, so the pane's
     // only mutating action was mouse-only. `Shift+F10` on the focused card opens
@@ -1108,16 +1183,21 @@ fn test_autofix_panel_card_menu_opens_from_the_keyboard() {
     );
 
     press(&mut rig, egui::Key::F10, egui::Modifiers::SHIFT);
-    let item = rig.harness.get_by_role_and_label(Role::MenuItem, REMOVE);
     assert_eq!(
         rig.harness.query_all_by_role(Role::MenuItem).count(),
-        1,
-        "the card's menu holds one item, from the keyboard as from the pointer"
+        2,
+        "the keyboard opens the same menu as the pointer"
     );
     assert!(
-        item.is_focused(),
-        "the menu the keyboard opened gives its one item the focus"
+        rig.harness
+            .get_by_role_and_label(Role::MenuItem, OPEN_SESSION)
+            .is_focused(),
+        "the menu the keyboard opened gives its first item the focus"
     );
+    rig.harness
+        .get_by_role_and_label(Role::MenuItem, REMOVE)
+        .focus();
+    rig.harness.run();
 
     press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
     assert!(

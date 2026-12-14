@@ -166,6 +166,11 @@ Progress:
     runs are never expired (FR-016 retention).
   - `delete_initiative`: initiatives can be created and updated but never
     deleted.
+- `codemason-tools-core`: done. Removed `edit_log_summary` (superseded by
+  `edit_log_stats`, which `/editlog show` uses) and `clear_edit_logs`
+  (superseded by `clear_edit_log_contents`, which `/editlog clear` uses).
+  Kept `set_edit_log_enabled` and `check_path_within_root_cached` (mirror
+  used siblings).
 
 ## Execution order and verification
 

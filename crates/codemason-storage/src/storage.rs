@@ -1176,6 +1176,9 @@ fn add_session_columns(tx: &Connection) -> Result<()> {
         ("autofix_wakeups", "INTEGER NOT NULL DEFAULT 0"),
         // Merge the request once the watcher finds it ready.
         ("automerge", "INTEGER NOT NULL DEFAULT 0"),
+        // What the last poll read from the forge (merge state, checks, open
+        // threads), as JSON, for the Auto-fix panel's card.
+        ("forge_status", "TEXT"),
     ] {
         let has_col: bool = tx
             .prepare_cached(&format!(
@@ -2963,6 +2966,9 @@ impl Storage {
               autofix_wakeups = CASE WHEN number = excluded.number AND repo = excluded.repo \
                   AND forge = excluded.forge AND host = excluded.host \
                   THEN autofix_wakeups ELSE 0 END, \
+              forge_status = CASE WHEN number = excluded.number AND repo = excluded.repo \
+                  AND forge = excluded.forge AND host = excluded.host \
+                  THEN forge_status ELSE NULL END, \
               forge = excluded.forge, host = excluded.host, repo = excluded.repo, \
               number = excluded.number, title = excluded.title, web_url = excluded.web_url, \
               head_branch = excluded.head_branch, state = excluded.state, \
@@ -3462,7 +3468,7 @@ impl Storage {
         let row = conn
             .query_row(
                 "SELECT autofix, autofix_paused, head_sha, last_polled_at, last_trigger, \
-                 automerge FROM session_requests WHERE session_id = ?1",
+                 automerge, forge_status FROM session_requests WHERE session_id = ?1",
                 params![session_id],
                 |r| {
                     Ok(AutofixState {
@@ -3472,6 +3478,7 @@ impl Storage {
                         last_polled_at: r.get(3)?,
                         last_trigger: r.get(4)?,
                         automerge: r.get::<_, i64>(5)? != 0,
+                        forge_status: r.get(6)?,
                     })
                 },
             )
@@ -3686,7 +3693,7 @@ impl Storage {
              r.head_branch, r.state, r.autofix, r.autofix_paused, r.head_sha, \
              r.last_polled_at, r.last_trigger, s.archived_at IS NOT NULL, \
              COALESCE(s.title, ''), COALESCE(s.project_id, ''), COALESCE(p.name, ''), \
-             r.automerge \
+             r.automerge, r.forge_status \
              FROM session_requests r LEFT JOIN sessions s ON s.id = r.session_id \
              LEFT JOIN projects p ON p.id = s.project_id \
              ORDER BY r.session_id",
@@ -3712,6 +3719,7 @@ impl Storage {
                         last_polled_at: r.get(12)?,
                         last_trigger: r.get(13)?,
                         automerge: r.get::<_, i64>(18)? != 0,
+                        forge_status: r.get(19)?,
                     },
                     archived: r.get(14)?,
                     session_title: r.get(15)?,
@@ -3739,6 +3747,36 @@ impl Storage {
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
         Ok(rows)
+    }
+
+    /// Records what the last Auto-fix poll read from the forge about
+    /// `binding`'s request (`status`, JSON the agent writes and the Auto-fix
+    /// panel reads). Written after [`Self::record_autofix_poll`] kept the poll,
+    /// under the same guard, so a poll that raced a rebind cannot paint the
+    /// new request with the old one's status.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn record_autofix_forge_status(
+        &self,
+        binding: &SessionRequest,
+        status: &str,
+    ) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE session_requests SET forge_status = ?2 WHERE session_id = ?1 \
+             AND repo = ?3 AND number = ?4 AND forge = ?5 AND host = ?6 AND autofix = 1",
+            params![
+                binding.session_id,
+                status,
+                binding.repo,
+                i64::try_from(binding.number).unwrap_or(i64::MAX),
+                binding.forge,
+                binding.host
+            ],
+        )?;
+        Ok(())
     }
 
     /// Records one Auto-fix poll of `binding`'s request: its state, title
@@ -3884,6 +3922,39 @@ impl Storage {
     pub fn autofix_attempts(&self, session_id: &str, head_sha: &str, kind: &str) -> Result<u32> {
         let conn = lock_conn_read!(self)?;
         attempts_since_resume(&conn, session_id, head_sha, kind)
+    }
+
+    /// [`Storage::autofix_attempts`] for every kind at once: one query per
+    /// request instead of one per kind, for the Auto-fix panel.
+    ///
+    /// # Returns
+    ///
+    /// The attempt count per kind; a kind with no wake-up is absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn autofix_attempts_by_kind(
+        &self,
+        session_id: &str,
+        head_sha: &str,
+    ) -> Result<HashMap<String, u32>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT e.kind, COUNT(DISTINCT e.fired_at) FROM autofix_events e \
+             LEFT JOIN session_requests r ON r.session_id = e.session_id \
+             WHERE e.session_id = ?1 AND e.head_sha = ?2 \
+               AND e.fired_at > COALESCE(r.autofix_resumed_at, '') \
+             GROUP BY e.kind",
+        )?;
+        let rows = stmt.query_map(params![session_id, head_sha], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })?;
+        rows.map(|row| {
+            row.map(|(kind, count)| (kind, u32::try_from(count).unwrap_or(u32::MAX)))
+                .map_err(Into::into)
+        })
+        .collect()
     }
 
     /// How many wake-ups session `session_id` has had since Auto-fix was last
@@ -4405,6 +4476,39 @@ impl Storage {
             ],
         )?;
         Ok(removed > 0)
+    }
+
+    /// Marks a claim as done with: the forge merged the request or took it
+    /// into its merge queue, so the claim is now a record, not a lease.
+    ///
+    /// [`Storage::reclaim_stale_autofix_claim`] only withdraws rows that still
+    /// carry a `claim_token`, so clearing it keeps the sweep from treating a
+    /// queued request's claim - which nobody renews once the poll returns - as
+    /// a crash survivor and asking the forge again while the queue still holds
+    /// the request.
+    ///
+    /// # Returns
+    ///
+    /// Whether the claim was still this poll's.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn settle_autofix_claim(&self, claim: &AutofixClaim) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let settled = conn.execute(
+            "UPDATE autofix_events SET claim_token = NULL \
+             WHERE session_id = ?1 AND head_sha = ?2 AND kind = ?3 AND item_id = ?4 \
+               AND claim_token = ?5",
+            params![
+                claim.session_id,
+                claim.head_sha,
+                claim.kind,
+                claim.item,
+                claim.token
+            ],
+        )?;
+        Ok(settled > 0)
     }
 
     /// Puts a live claim's age back to now, so the stale-claim sweep cannot
@@ -6003,6 +6107,93 @@ impl Storage {
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
             params![key, value, now],
+        )?;
+        Ok(())
+    }
+
+    /// Takes or renews the lease named `key` for `holder`, for `ttl` from now.
+    ///
+    /// A lease is a settings row holding `holder`, its `rank` and an expiry
+    /// time. It is taken when the row is missing, expired, already `holder`'s,
+    /// or held at a lower rank; another holder's live lease at the same or a
+    /// higher rank is left alone. The read and the write are one
+    /// IMMEDIATE transaction, so two processes cannot both take it.
+    ///
+    /// The expiry is stored rather than inferred from the caller's own
+    /// interval, so processes configured with different intervals agree on
+    /// when a lease has lapsed.
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - the settings key the lease lives under.
+    /// * `holder` - an id unique to the would-be holder.
+    /// * `rank` - the holder's precedence: a higher rank takes a live lease
+    ///   from a lower one. A row written without a rank reads as 0.
+    /// * `ttl` - how long the lease lasts unless renewed.
+    ///
+    /// # Returns
+    ///
+    /// Whether `holder` holds the lease now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be read or written.
+    pub fn try_take_lease(
+        &self,
+        key: &str,
+        holder: &str,
+        rank: u8,
+        ttl: std::time::Duration,
+    ) -> Result<bool> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = Utc::now();
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(value) = current {
+            let lease: serde_json::Value =
+                serde_json::from_str(&value).unwrap_or(serde_json::Value::Null);
+            let other = lease["holder"].as_str().is_some_and(|h| h != holder);
+            let live = lease["expires_at"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .is_some_and(|t| t > now);
+            let outranked = lease["rank"].as_u64().unwrap_or(0) >= u64::from(rank);
+            if other && live && outranked {
+                return Ok(false);
+            }
+        }
+        let ttl = chrono::Duration::from_std(ttl).unwrap_or(chrono::Duration::MAX);
+        let expires_at = now.checked_add_signed(ttl).unwrap_or(now);
+        let value = serde_json::json!({
+            "holder": holder,
+            "rank": rank,
+            "expires_at": expires_at.to_rfc3339(),
+        });
+        tx.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
+            params![key, value.to_string(), now.to_rfc3339()],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Gives up the lease named `key` if `holder` holds it, so the next
+    /// would-be holder takes it at once instead of waiting for it to expire.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database cannot be written.
+    pub fn release_lease(&self, key: &str, holder: &str) -> Result<()> {
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?1 AND json_extract(value, '$.holder') = ?2",
+            params![key, holder],
         )?;
         Ok(())
     }
@@ -9141,6 +9332,10 @@ pub struct AutofixState {
     pub last_trigger: Option<String>,
     /// Auto-merge is on: the watcher merges the request once it is ready.
     pub automerge: bool,
+    /// What the last poll read from the forge, as the JSON
+    /// [`Storage::record_autofix_forge_status`] stored; `None` before the
+    /// first poll.
+    pub forge_status: Option<String>,
 }
 
 /// One Auto-merge attempt claimed by the poll that is about to make it

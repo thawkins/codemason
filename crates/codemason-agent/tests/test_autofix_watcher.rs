@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use codemason_agent::autofix::{AutofixWatcher, SourceResolver};
+use codemason_agent::autofix::{AutofixWatcher, CheckTally, ForgeStatus, SourceResolver};
 use codemason_agent::event::{Event, EventBus};
 use codemason_agent::project::requests::RequestSource;
 use codemason_config::VcsAutofixConfig;
@@ -11,7 +11,7 @@ use codemason_storage::{DedupScope, SessionRequest, Storage};
 use codemason_tools_vcs::github::client::GitHubClient;
 use codemason_tools_vcs::gitlab::GitLabClient;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, method, path, query_param};
+use wiremock::matchers::{body_partial_json, body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -485,6 +485,215 @@ async fn test_autofix_watcher_cap_reached_mid_poll_defers_the_pause() {
     let paused = triggers(&watcher.tick().await);
     assert_eq!(paused.len(), 1, "{paused:?}");
     assert_eq!(paused[0].0, "paused", "the next poll pauses: {paused:?}");
+}
+
+/// Answers the check-run list of `SHA_A` with `runs`, ahead of whatever
+/// [`GithubPoll`] mounted.
+async fn mount_check_runs(server: &MockServer, runs: Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/acme/app/commits/{SHA_A}/check-runs")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "check_runs": runs })))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_waits_for_ci_to_settle_then_wakes_once() {
+    // A wake-up per failing job while CI still ran woke the session again and
+    // again on one commit, each time spending an attempt, and paused it while
+    // it was already fixing. A failure now waits until nothing is running and
+    // wakes once with every failed job.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let now = chrono::Utc::now().to_rfc3339();
+
+    GithubPoll::default().mount(&server).await;
+    mount_check_runs(
+        &server,
+        json!([
+            { "id": 21, "name": "lint", "status": "completed", "conclusion": "failure",
+              "completed_at": now, "app": { "slug": "other-ci" } },
+            { "id": 22, "name": "test", "status": "in_progress", "conclusion": null,
+              "app": { "slug": "other-ci" } }
+        ]),
+    )
+    .await;
+    assert!(
+        triggers(&watcher.tick().await).is_empty(),
+        "a failure waits while another check still runs"
+    );
+
+    GithubPoll::default().mount(&server).await;
+    mount_check_runs(
+        &server,
+        json!([
+            { "id": 21, "name": "lint", "status": "completed", "conclusion": "failure",
+              "completed_at": now, "app": { "slug": "other-ci" } },
+            { "id": 22, "name": "test", "status": "completed", "conclusion": "failure",
+              "completed_at": now, "app": { "slug": "other-ci" } }
+        ]),
+    )
+    .await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "ci");
+    assert!(fired[0].1.contains("attempt 1/3"), "{:?}", fired[0]);
+    assert!(fired[0].2.contains("`lint`"), "{}", fired[0].2);
+    assert!(fired[0].2.contains("`test`"), "{}", fired[0].2);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_does_not_wait_for_ci_to_settle_for_ever() {
+    // A check that never finishes (a runner that went away) must not hold a
+    // real failure back for good: past the settle limit it wakes anyway.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    let long_ago = (chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339();
+
+    GithubPoll::default().mount(&server).await;
+    mount_check_runs(
+        &server,
+        json!([
+            { "id": 21, "name": "lint", "status": "completed", "conclusion": "failure",
+              "completed_at": long_ago, "app": { "slug": "other-ci" } },
+            { "id": 22, "name": "test", "status": "queued", "conclusion": null,
+              "app": { "slug": "other-ci" } }
+        ]),
+    )
+    .await;
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    assert_eq!(fired[0].0, "ci");
+}
+
+/// Answers the pull request with `mergeable_state` (and `mergeable: true`, as
+/// GitHub does for every state but `dirty`), ahead of [`GithubPoll`]'s answer.
+async fn mount_pull_state(server: &MockServer, state: &str, updated_at: &str) {
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "number": 7, "state": "open", "title": "Fix", "merged_at": null,
+            "draft": false,
+            "html_url": "https://github.com/acme/app/pull/7",
+            "head": { "ref": "fix", "sha": SHA_A, "repo": { "full_name": "acme/app" } },
+            "base": { "ref": "main", "repo": { "full_name": "acme/app" } },
+            "mergeable": true, "mergeable_state": state, "updated_at": updated_at
+        })))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+/// The watcher's last-tick problems.
+fn problems(storage: &Storage) -> Vec<String> {
+    watcher_heartbeat(storage).expect("heartbeat").problems
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_explains_a_pull_request_github_will_not_merge() {
+    // A request GitHub reports as behind or blocked, with nothing for the agent
+    // to fix, used to sit unmerged with no word of why.
+    for (state, expected) in [
+        ("behind", "behind its base"),
+        ("blocked", "blocks the merge"),
+        ("unstable", "not passing"),
+    ] {
+        let server = MockServer::start().await;
+        let storage = storage_with_binding("github", "acme/app");
+        let watcher = github_watcher(&storage, &server);
+        GithubPoll::default().mount(&server).await;
+        mount_pull_state(&server, state, "2020-01-01T00:00:00Z").await;
+        let _ = watcher.tick().await;
+        let problems = problems(&storage);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("cannot report ready") && p.contains(expected)),
+            "{state}: {problems:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_treats_has_hooks_as_mergeable() {
+    // GitHub Enterprise reports `has_hooks` for a request that is mergeable
+    // and has pre-receive hooks; it is not a blocked request.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher_with(&storage, &server, &notice_only());
+    GithubPoll {
+        checks: &[(21, "completed", "success")],
+        ..GithubPoll::default()
+    }
+    .mount(&server)
+    .await;
+    mount_pull_state(&server, "has_hooks", "2020-01-01T00:00:00Z").await;
+    let fired = triggers(&watcher.tick().await);
+    assert!(
+        fired.iter().any(|(kind, _, _)| kind == "ready"),
+        "{fired:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_explains_a_check_pending_for_over_an_hour() {
+    // A check that stays queued (a runner that is offline) holds readiness for
+    // good; past an hour since the last push the watcher says so.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll {
+        checks: &[(21, "queued", "")],
+        ..GithubPoll::default()
+    }
+    .mount(&server)
+    .await;
+    let _ = watcher.tick().await;
+    let problems = problems(&storage);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("cannot report ready") && p.contains("pending")),
+        "{problems:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_explains_a_merge_request_gitlab_will_not_merge() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    gitlab_mr(
+        &server,
+        SHA_A,
+        json!({ "id": 90, "status": "success", "sha": SHA_A }),
+        json!([]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{project}/merge_requests/7")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "need_rebase", "draft": false,
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _ = watcher.tick().await;
+    let problems = problems(&storage);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("cannot report ready") && p.contains("rebase")),
+        "{problems:?}"
+    );
 }
 
 #[tokio::test]
@@ -3230,13 +3439,15 @@ async fn test_autofix_watcher_automerge_refused_is_reported_once() {
                 "allow_rebase_merge": true }),
     )
     .await;
-    // A refused merge is asked again on the next poll (the claim is withdrawn,
-    // so the commit is not retired) but the user is told once: the failure
-    // notice is deduped per head commit.
+    // A refusal (405) is the forge's standing answer for this commit, so it is
+    // not asked again on the next poll - asking every period spent two calls a
+    // poll for ever. The user is told once: the failure notice is deduped per
+    // head commit. (Until this change the merge was retried every poll; see
+    // `test_autofix_watcher_automerge_refusal_is_not_retried_every_poll`.)
     Mock::given(method("PUT"))
         .and(path("/repos/acme/app/pulls/7/merge"))
         .respond_with(ResponseTemplate::new(405).set_body_json(json!({ "message": "nope" })))
-        .expect(2)
+        .expect(1)
         .mount(&server)
         .await;
 
@@ -3254,6 +3465,99 @@ async fn test_autofix_watcher_automerge_refused_is_reported_once() {
     assert!(
         watcher.tick().await.is_empty(),
         "a refused merge is not announced again on every poll of the same commit"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_refusal_is_not_retried_every_poll() {
+    // A refused merge withdrew its claim and was asked again every poll until
+    // a new commit arrived: a branch rule or a disallowed method refuses the
+    // same way each time. A refusal now waits out a cooldown before the same
+    // commit is tried again; a transient failure (5xx) is still retried at
+    // once (`test_autofix_watcher_automerge_retries_after_a_transient_failure`).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    get(
+        &server,
+        "/repos/acme/app",
+        json!({ "allow_squash_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(json!({ "message": "Required status check is failing" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let _ = watcher.tick().await;
+    let _ = watcher.tick().await;
+    let _ = watcher.tick().await;
+    // `expect(1)` is checked when the server drops.
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_automerge_enqueues_when_a_merge_queue_is_required() {
+    // A branch that must merge through a merge queue refuses a direct merge
+    // with 405. Auto-merge then adds the pull request to the queue (GraphQL
+    // `enqueuePullRequest`, pinned to the polled head commit) and says so once.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    get(
+        &server,
+        "/repos/acme/app",
+        json!({ "allow_squash_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(ResponseTemplate::new(405).set_body_json(json!({
+            "message": "Repository rule violations found\n\nChanges must be made through the merge queue"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixEnqueue"))
+        .and(body_string_contains(SHA_A))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "enqueuePullRequest": { "mergeQueueEntry": { "position": 2 } } }
+        })))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixPullId"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "repository": { "pullRequest": { "id": "PR_node7" } } }
+        })))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(
+        fired.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["ready", "merge_queued"],
+        "{fired:?}"
+    );
+    assert!(fired[1].1.contains("merge queue"), "{}", fired[1].1);
+    assert!(
+        triggers(&watcher.tick().await).is_empty(),
+        "a queued pull request is not merged or enqueued again"
     );
 }
 
@@ -3553,6 +3857,43 @@ async fn test_autofix_watcher_closed_notice_is_published_once_across_workers() {
     assert!(
         second.tick().await.is_empty(),
         "the merge is announced once across processes, by the recorded notice"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_only_one_watcher_per_database_polls() {
+    // The GUI, `cdmn serve` and every `cdmn run` start a watcher. Each polled
+    // every binding, multiplying API use, and whichever recorded first
+    // published the wake-up on its own bus - so a headless run could take
+    // another session's corrective turn. A lease row in the database now
+    // lets one watcher poll; the others stand by until it lets go.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    GithubPoll::default().mount(&server).await;
+    let first = github_watcher(&storage, &server);
+    let second = github_watcher(&storage, &server);
+
+    let _ = first.tick().await;
+    assert_eq!(pull_requests_read(&server).await, 1);
+    let _ = second.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        1,
+        "a second watcher on the same database does not poll"
+    );
+    let _ = first.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        2,
+        "the holder keeps the lease"
+    );
+
+    drop(first);
+    let _ = second.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        3,
+        "a watcher that stops lets the next one take over at once"
     );
 }
 
@@ -4020,5 +4361,390 @@ async fn test_autofix_watcher_github_sends_an_inline_comment_with_no_thread_id_t
         review.contains("github_comment_issue"),
         "a review body and a conversation comment are still answered on the \
          conversation: {review}"
+    );
+}
+
+/// A responder that runs `effect` against the database while answering, so a
+/// test can change state in the middle of a poll, between two forge calls.
+struct DuringRequest<F: Fn(&Storage) + Send + Sync> {
+    storage: Arc<Storage>,
+    effect: F,
+    answer: ResponseTemplate,
+}
+
+impl<F: Fn(&Storage) + Send + Sync> wiremock::Respond for DuringRequest<F> {
+    fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+        (self.effect)(&self.storage);
+        self.answer.clone()
+    }
+}
+
+/// Mounts the merge-queue path up to the node-id lookup: settings, the direct
+/// merge refused for want of the queue (once), and `effect` run while the
+/// lookup is answered.
+async fn mount_merge_queue_lookup(
+    server: &MockServer,
+    storage: &Arc<Storage>,
+    effect: impl Fn(&Storage) + Send + Sync + 'static,
+) {
+    get(
+        server,
+        "/repos/acme/app",
+        json!({ "allow_squash_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .respond_with(ResponseTemplate::new(405).set_body_json(json!({
+            "message": "Changes must be made through the merge queue"
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixPullId"))
+        .respond_with(DuringRequest {
+            storage: Arc::clone(storage),
+            effect,
+            answer: ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "repository": { "pullRequest": { "id": "PR_node7" } } }
+            })),
+        })
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_enqueue_is_cancelled_when_disarmed_during_the_lookup() {
+    // The refused merge and the node-id lookup are two round trips. Auto-merge
+    // switched off in between must stop the enqueue: a queued request merges
+    // later with nobody asking again.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    mount_merge_queue_lookup(&server, &storage, |storage| {
+        assert!(storage.set_session_automerge("s", false).expect("off"));
+    })
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixEnqueue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "enqueuePullRequest": { "mergeQueueEntry": { "position": 1 } } }
+        })))
+        .with_priority(1)
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    assert_eq!(kinds(&watcher.tick().await), ["ready"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_queued_claim_survives_the_stale_claim_sweep() {
+    // Nobody renews a claim once the poll that queued the request returns, so
+    // the stale-claim sweep (one poll period) used to withdraw it and the next
+    // poll asked the forge again while the queue still held the request.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher =
+        github_watcher(&storage, &server).with_poll_interval(std::time::Duration::from_millis(1));
+    GithubPoll::default().mount(&server).await;
+    mount_merge_queue_lookup(&server, &storage, |_| {}).await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("AutofixEnqueue"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "enqueuePullRequest": { "mergeQueueEntry": { "position": 1 } } }
+        })))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    assert_eq!(kinds(&watcher.tick().await), ["ready", "merge_queued"]);
+    // Past the sweep's window of one poll period.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a queued request is not merged or enqueued again"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_interactive_watcher_takes_the_lease_from_a_headless_one() {
+    // The lease decides whose bus a wake-up lands on. A window can open any
+    // session and show its notices; a headless consumer runs every turn as its
+    // default agent. So a window outranks `cdmn serve` for the lease.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    GithubPoll::default().mount(&server).await;
+    let headless = github_watcher(&storage, &server);
+    let window = github_watcher(&storage, &server).interactive();
+
+    let _ = headless.tick().await;
+    assert_eq!(pull_requests_read(&server).await, 1);
+    let _ = window.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        2,
+        "the window takes a live lease from a headless watcher"
+    );
+    let _ = headless.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        2,
+        "the headless watcher cannot take it back"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_stops_mid_tick_when_the_lease_is_taken() {
+    // A tick that has lost its lease would publish the same wake-ups as the
+    // watcher that took it over. The lease is checked before each binding, so
+    // the bindings after the takeover are left to the new holder.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    // Session `a` sorts before `s`, so its poll runs first.
+    storage
+        .create_session("a", "/nonexistent/first")
+        .expect("a");
+    storage
+        .set_session_request(&SessionRequest {
+            session_id: "a".to_string(),
+            forge: "github".to_string(),
+            host: "example.invalid".to_string(),
+            repo: "acme/first".to_string(),
+            number: 7,
+            title: "First".to_string(),
+            web_url: "https://example.invalid/first/7".to_string(),
+            head_branch: "first".to_string(),
+            state: "open".to_string(),
+        })
+        .expect("bind a");
+    assert!(storage.set_session_autofix("a", true).expect("on"));
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/first/pulls/7"))
+        .respond_with(DuringRequest {
+            storage: Arc::clone(&storage),
+            effect: |storage: &Storage| {
+                assert!(
+                    storage
+                        .try_take_lease(
+                            codemason_agent::autofix::LEASE_KEY,
+                            "window",
+                            codemason_agent::autofix::LEASE_RANK_INTERACTIVE,
+                            std::time::Duration::from_secs(600),
+                        )
+                        .expect("lease")
+                );
+            },
+            answer: ResponseTemplate::new(404),
+        })
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let watcher = github_watcher(&storage, &server);
+
+    let _ = watcher.tick().await;
+    assert_eq!(
+        pull_requests_read(&server).await,
+        0,
+        "the binding after the takeover is not polled by the old holder"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_poll_records_the_forge_status() {
+    // The Auto-fix panel's card shows the forge's merge state, the checks and
+    // the open review threads from the watcher's last poll.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll {
+        checks: &[
+            (11, "completed", "success"),
+            (12, "completed", "skipped"),
+            (13, "in_progress", ""),
+        ],
+        statuses: &[("lint", "pending")],
+        threads: &[("PRRC_1", "alice", false), ("PRRC_2", "alice", true)],
+        mergeable_state: "blocked",
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    let status = ForgeStatus::parse(&json).expect("parses");
+    assert_eq!(status.merge_state.as_deref(), Some("BLOCKED"));
+    assert_eq!(status.mergeable, Some(false));
+    assert_eq!(
+        status.checks,
+        Some(CheckTally {
+            passed: 2,
+            running: 2,
+            failed: 0
+        })
+    );
+    assert_eq!(status.unresolved_threads, Some(1));
+    assert_eq!(
+        status.facts(),
+        [
+            "BLOCKED, not mergeable",
+            "checks 2 pass, 2 running",
+            "1 unresolved thread"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_poll_records_the_forge_status() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "mergeable",
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([
+            { "notes": [
+                { "id": 1, "resolvable": true, "resolved": false, "system": false,
+                  "author": { "username": "carol" }, "body": "Add a test." },
+                { "id": 2, "resolvable": true, "resolved": false, "system": false,
+                  "author": { "username": "bot" }, "body": "Will do." }
+            ]},
+            { "notes": [
+                { "id": 3, "resolvable": true, "resolved": true, "system": false,
+                  "author": { "username": "carol" }, "body": "Done." }
+            ]}
+        ]),
+    )
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    assert_eq!(
+        ForgeStatus::parse(&json).expect("parses").facts(),
+        [
+            "MERGEABLE, mergeable",
+            "pipeline success",
+            "1 unresolved thread"
+        ],
+        "one open discussion with a reply is one thread"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_status_counts_a_workflow_that_failed_to_start() {
+    // A startup failure leaves a failed suite and no check run; the card's
+    // tally must not read "no checks" for a commit whose CI failed.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    github_pull_with(
+        &server,
+        json!([]),
+        json!([]),
+        &[("github-actions", "startup_failure"), ("codeql", "success")],
+    )
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    assert_eq!(
+        ForgeStatus::parse(&json).expect("parses").checks,
+        Some(CheckTally {
+            passed: 0,
+            running: 0,
+            failed: 1
+        }),
+        "the failed suite counts once; a suite that succeeded is not a check"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_gitlab_status_is_unknown_while_computing_and_skips_own_threads() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    get(
+        &server,
+        &format!("{project}/merge_requests/7"),
+        json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "checking",
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        }),
+    )
+    .await;
+    get(&server, "/api/v4/user", json!({ "username": "bot" })).await;
+    get(
+        &server,
+        &format!("{project}/merge_requests/7/discussions"),
+        json!([
+            { "notes": [
+                { "id": 1, "resolvable": true, "resolved": false, "system": false,
+                  "author": { "username": "bot" }, "body": "Note to self." }
+            ]}
+        ]),
+    )
+    .await;
+    watcher.tick().await;
+
+    let json = storage
+        .session_autofix("s")
+        .expect("read")
+        .expect("bound")
+        .forge_status
+        .expect("the poll stored a status");
+    let status = ForgeStatus::parse(&json).expect("parses");
+    assert_eq!(
+        status.mergeable, None,
+        "a verdict GitLab is still computing is not a no"
+    );
+    assert_eq!(
+        status.facts(),
+        ["CHECKING", "pipeline success", "0 unresolved threads"],
+        "a thread of only the token user's notes is not counted"
     );
 }
