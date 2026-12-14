@@ -493,3 +493,26 @@ fn test_dynamic_trigger_then_split_survives_case_folding_that_changes_length() {
     assert_eq!(parsed.condition, "\u{212A} rises");
     assert_eq!(parsed.action, "run cargo test");
 }
+
+/// Each false-to-true edge of one rule is a distinct envelope, so dedup and
+/// cycle suppression never cap a repeating rule; resubmitting one edge is
+/// still deduplicated.
+#[test]
+fn test_edge_envelopes_are_never_capped() {
+    let runtime = TriggerRuntime::default();
+    let rule = codemason_types::trigger::TriggerRule::new("x.done exists", "run it");
+    for seq in 0..5 {
+        assert!(
+            runtime
+                .process(codemason_agent::trigger::dynamic::edge_envelope(&rule, seq))
+                .is_some(),
+            "edge {seq} fires"
+        );
+    }
+    assert!(
+        runtime
+            .process(codemason_agent::trigger::dynamic::edge_envelope(&rule, 4))
+            .is_none(),
+        "the same edge submitted twice is deduplicated"
+    );
+}

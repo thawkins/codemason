@@ -251,6 +251,29 @@ pub fn parse_trigger_request(input: &str) -> Result<ParsedTriggerRequest, Dynami
     )))
 }
 
+/// The envelope for one false-to-true edge of a rule's condition.
+///
+/// The edge sequence number is part of the envelope's summary, and so of its
+/// dedup hash: each edge of a repeating rule is a distinct event that dedup
+/// and cycle suppression never cap, while the same edge submitted twice is
+/// still dropped. Without it every envelope of a rule hashed alike and a
+/// repeating rule stopped firing after `max_cycles` fires.
+///
+/// # Arguments
+///
+/// * `rule` - the rule whose condition turned true.
+/// * `edge_seq` - the edge's sequence number (claimed in storage).
+pub fn edge_envelope(rule: &TriggerRule, edge_seq: u64) -> TriggerEnvelope {
+    TriggerEnvelope::new(
+        TriggerSourceKind::Dynamic,
+        rule.id.as_str(),
+        &format!("{}#{edge_seq}", rule.condition),
+        &rule.action,
+        TriggerActionKind::SubAgent,
+        rule.promote_to_chat,
+    )
+}
+
 /// The dynamic trigger rule engine.
 ///
 /// Manages session-scoped trigger rules, polls their conditions on a
