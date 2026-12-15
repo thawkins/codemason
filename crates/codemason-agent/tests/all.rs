@@ -859,6 +859,9 @@ mod test_task_list_write_validation;
 #[path = "test_model_override_spellings.rs"]
 mod test_model_override_spellings;
 
+#[path = "test_permission_decision_log.rs"]
+mod test_permission_decision_log;
+
 #[path = "test_permission_prompt.rs"]
 mod test_permission_prompt;
 

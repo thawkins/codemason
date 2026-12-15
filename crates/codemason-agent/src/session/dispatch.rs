@@ -173,6 +173,9 @@ pub(crate) struct ToolDispatchContext {
     /// phase can refuse to append a result for a call whose verdict never
     /// resolved. See [`crate::session::pending`].
     pub pending_verdicts: PendingVerdicts,
+    /// Where the permission stage reports the decisions the activity log
+    /// records (FR-005); `None` when activity logging is off.
+    pub permission_log: Option<crate::session::permissions::PermissionDecisionSink>,
 }
 
 /// The ordered, mode-independent tool-dispatch pipeline.
@@ -489,27 +492,30 @@ impl ToolDispatchPipeline {
         // here rather than inside the permission layer so the interval covers the
         // whole stage, including a join failure after the wait was dropped.
         ctx.pending_verdicts.begin(session_id, &tc.id);
-        let result = super::processor::dispatch_tool_with_permissions(
-            &tool,
-            dispatch_input,
-            tc,
-            &ctx.tool_ctx,
-            &ctx.permission_checker,
-            event_bus,
-            session_id,
-            ctx.auto_approve,
-            checkpoint_forced,
-            ctx.checkpoint_timeout_secs,
-            hook_approved,
-            security_approved,
-            // The automatic sub-agent YOLO scope: a write-capable tool in an
-            // unattended run. Resolved here so the permission layer receives
-            // one boolean rather than a sub-agent question it would have to
-            // answer twice.
-            crate::session::permissions::subagent_yolo_bypasses_prompt(
-                ctx.agent_is_subagent,
-                &ctx.write_capable_tools,
-                &tc.name,
+        let result = crate::session::permissions::with_permission_log(
+            ctx.permission_log.clone(),
+            super::processor::dispatch_tool_with_permissions(
+                &tool,
+                dispatch_input,
+                tc,
+                &ctx.tool_ctx,
+                &ctx.permission_checker,
+                event_bus,
+                session_id,
+                ctx.auto_approve,
+                checkpoint_forced,
+                ctx.checkpoint_timeout_secs,
+                hook_approved,
+                security_approved,
+                // The automatic sub-agent YOLO scope: a write-capable tool in an
+                // unattended run. Resolved here so the permission layer receives
+                // one boolean rather than a sub-agent question it would have to
+                // answer twice.
+                crate::session::permissions::subagent_yolo_bypasses_prompt(
+                    ctx.agent_is_subagent,
+                    &ctx.write_capable_tools,
+                    &tc.name,
+                ),
             ),
         )
         .await;
