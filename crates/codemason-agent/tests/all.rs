@@ -357,6 +357,9 @@ mod test_mcp_notification;
 #[path = "test_mcp_npx_cache_repair.rs"]
 mod test_mcp_npx_cache_repair;
 
+#[path = "test_mcp_notify.rs"]
+mod test_mcp_notify;
+
 #[path = "test_mcp_refresh_more.rs"]
 mod test_mcp_refresh_more;
 
@@ -791,8 +794,12 @@ mod test_tool_task_adapters;
 #[path = "test_transition_task.rs"]
 mod test_transition_task;
 
+#[path = "test_trigger_condition.rs"]
+mod test_trigger_condition;
 #[path = "test_trigger_runtime.rs"]
 mod test_trigger_runtime;
+#[path = "test_trigger_tool.rs"]
+mod test_trigger_tool;
 
 #[path = "test_unified_dispatch.rs"]
 mod test_unified_dispatch;

@@ -4,6 +4,20 @@
 
 ### Added
 
+- Trigger rules: `when <path> exists|<path> changes|command <cmd> succeeds,
+  <prompt>` runs the prompt as a background agent when the condition becomes
+  true. Opt in with `"piegap": { "triggers": true }`. Create rules with
+  `/triggers add [--repeat] [--promote]` or the `trigger_add` tool (asks
+  permission); a background poller checks them every 30 s, fires each change
+  once even with the TUI and GUI open, and posts a notice to the session
+  (kept until you open the session, if it isn't open).
+  `/triggers` and session archives now read the stored rules (they always
+  showed none before).
+- MCP notifications: a server's pushed log messages, resource updates and
+  custom notifications reach the focused session, as a notice
+  (`"notification": "inject_summary"`) or a background run
+  (`"inject_and_run"`). Opt in with `"piegap": { "mcp_notifications": true }`;
+  stdio and SSE servers only.
 - Research site filters: `--site`, `--exclude-site` and `--prefer-sites` on
   `/research create` and `cdmn research create` (`sites`, `exclude_sites`,
   `prefer_sites` on `POST /research`), also on the Create dialog's Sources tab.

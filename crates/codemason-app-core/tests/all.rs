@@ -351,6 +351,8 @@ mod test_markdown_table_rows;
 mod test_mcp_bridged_surfaces;
 #[path = "test_mcp_discover_panel.rs"]
 mod test_mcp_discover_panel;
+#[path = "test_mcp_notifications.rs"]
+mod test_mcp_notifications;
 #[path = "test_mcp_remove.rs"]
 mod test_mcp_remove;
 #[path = "test_memory_clear_confirm.rs"]
@@ -697,6 +699,12 @@ mod test_teams_window_table;
 mod test_text_selection;
 #[path = "test_theme_command.rs"]
 mod test_theme_command;
+#[path = "test_trigger_notice_replay.rs"]
+mod test_trigger_notice_replay;
+#[path = "test_trigger_poller.rs"]
+mod test_trigger_poller;
+#[path = "test_triggers_slash.rs"]
+mod test_triggers_slash;
 
 #[path = "test_theme_editor.rs"]
 mod test_theme_editor;

@@ -48,6 +48,11 @@ use tracing::{debug, warn};
 
 use super::runtime::TriggerRuntime;
 
+/// The most characters an `inject_and_run` prompt may carry. The summary is
+/// bounded by [`TriggerEnvelope::SUMMARY_MAX`]; the prompt needs its own bound
+/// so a multi-megabyte payload cannot become a multi-megabyte model prompt.
+pub const ACTION_PROMPT_MAX: usize = 2000;
+
 /// Errors produced by the MCP notification adapter.
 #[derive(Debug, Error)]
 pub enum McpNotificationError {
@@ -336,6 +341,12 @@ impl McpNotificationAdapter {
                 reason,
             }
         })?;
+
+        let action_prompt = if action_prompt.chars().count() > ACTION_PROMPT_MAX {
+            action_prompt.chars().take(ACTION_PROMPT_MAX).collect()
+        } else {
+            action_prompt
+        };
 
         // Determine the action kind from the injection mode.
         let action_kind = if server_cfg.mode.is_inject_summary() {

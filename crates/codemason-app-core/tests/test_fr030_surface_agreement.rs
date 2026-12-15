@@ -64,7 +64,9 @@ use slash_support::{app_with_session, enter_project, last_message};
 /// `gitlab_reply_to_discussion` / `gitlab_resolve_discussion`). Pinned as a
 /// number for the same reason the agent-side file pins it: a derived
 /// expectation would agree with whatever the tree did.
-const FR030_TOTAL: usize = 156;
+///
+/// **Recomputed for `trigger_add`** (dynamic trigger rules, FR-002), 156 -> 157.
+const FR030_TOTAL: usize = 157;
 
 /// An app in an isolated project with a live session.
 ///

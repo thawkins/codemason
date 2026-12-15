@@ -36,7 +36,6 @@ async fn export_then_import_round_trips_messages() {
 
     let written = export_session_archive(
         &storage,
-        None,
         &session_id,
         &archive_path,
         &ArchiveConfig::default(),
@@ -49,7 +48,7 @@ async fn export_then_import_round_trips_messages() {
         verify_checksums: true,
         ..Default::default()
     };
-    let result = import_session_archive(&storage, None, &archive_path, &import_config)
+    let result = import_session_archive(&storage, &archive_path, &import_config)
         .await
         .expect("import");
 
@@ -78,7 +77,7 @@ async fn export_config_flags_omit_optional_files() {
         include_loop_state: false,
         include_cost: false,
     };
-    export_session_archive(&storage, None, &session_id, &archive_path, &config).expect("export");
+    export_session_archive(&storage, &session_id, &archive_path, &config).expect("export");
 
     // Re-import with all optional import features off to cover those branches.
     let import_config = ImportConfig {
@@ -88,7 +87,7 @@ async fn export_config_flags_omit_optional_files() {
         verify_checksums: true,
         import_triggers: false,
     };
-    let result = import_session_archive(&storage, None, &archive_path, &import_config)
+    let result = import_session_archive(&storage, &archive_path, &import_config)
         .await
         .expect("import");
     assert_eq!(result.triggers_imported, 0);
@@ -104,7 +103,6 @@ fn export_unknown_session_errors() {
 
     let err = export_session_archive(
         &storage,
-        None,
         "no-such-session",
         &archive_path,
         &ArchiveConfig::default(),
@@ -120,7 +118,6 @@ async fn import_rejects_a_truncated_archive() {
     let archive_path = dir.path().join("bad.tar.gz");
     export_session_archive(
         &storage,
-        None,
         &session_id,
         &archive_path,
         &ArchiveConfig::default(),
@@ -138,7 +135,7 @@ async fn import_rejects_a_truncated_archive() {
         verify_checksums: true,
         ..Default::default()
     };
-    let result = import_session_archive(&storage, None, &archive_path, &import_config).await;
+    let result = import_session_archive(&storage, &archive_path, &import_config).await;
     assert!(
         result.is_err(),
         "a truncated archive must fail import at decompression"
@@ -150,7 +147,7 @@ async fn import_missing_archive_file_errors() {
     let (storage, _session_id) = seeded_storage();
     let dir = crate::test_temp_dir().expect("tempdir");
     let missing = dir.path().join("nope.tar.gz");
-    let err = import_session_archive(&storage, None, &missing, &ImportConfig::default())
+    let err = import_session_archive(&storage, &missing, &ImportConfig::default())
         .await
         .expect_err("missing archive must error");
     assert!(
@@ -176,4 +173,54 @@ fn import_config_defaults_restore_loop_state_with_verification() {
     assert!(config.restore_loop_state);
     assert!(config.verify_checksums);
     assert!(!config.import_triggers);
+}
+
+/// A session's stored trigger rules travel with its archive: an import with
+/// `import_triggers` stores them under the new session, with fresh ids, and
+/// leaves them disabled unless `activate_triggers` is set.
+#[tokio::test]
+async fn test_archive_round_trips_trigger_rules() {
+    let (storage, session_id) = seeded_storage();
+    for (condition, action) in [("a.done exists", "run a"), ("b.log changes", "run b")] {
+        storage
+            .insert_trigger_rule(
+                &session_id,
+                &codemason_types::trigger::TriggerRule::new(condition, action),
+            )
+            .expect("store rule");
+    }
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let archive_path = dir.path().join("session.tar.gz");
+    export_session_archive(
+        &storage,
+        &session_id,
+        &archive_path,
+        &ArchiveConfig::default(),
+    )
+    .expect("export");
+
+    let import_config = ImportConfig {
+        import_triggers: true,
+        ..Default::default()
+    };
+    let result = import_session_archive(&storage, &archive_path, &import_config)
+        .await
+        .expect("import");
+
+    assert_eq!(result.triggers_imported, 2);
+    let imported = storage
+        .list_trigger_rules_for(&result.session_id)
+        .expect("list imported");
+    assert_eq!(imported.len(), 2);
+    assert!(
+        imported.iter().all(|row| !row.rule.enabled),
+        "imported rules stay off unless activate_triggers is set"
+    );
+    let originals = storage.list_trigger_rules_for(&session_id).expect("list");
+    assert!(
+        imported
+            .iter()
+            .all(|row| originals.iter().all(|o| o.rule.id != row.rule.id)),
+        "imported rules get fresh ids"
+    );
 }

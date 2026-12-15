@@ -2609,6 +2609,67 @@ Disabled events are skipped with a `"skipped"` outcome. Past-start
 timestamps for `from <ts> every <d>` are advanced by whole duration
 intervals until `next_due` is in the future.
 
+## Trigger Rules
+
+A trigger rule runs a prompt as a background agent when a checkable
+condition becomes true. Rules are off until you opt in, in `codemason.json`:
+
+```jsonc
+{
+  "piegap": { "triggers": true },
+  "trigger": { "poll_interval_secs": 30, "max_rules": 32 } // optional; 5 s minimum
+}
+```
+
+Then add a rule (or ask the agent, which uses the `trigger_add` tool and
+asks your permission first):
+
+```
+/triggers add when target/build.done exists, run the tests and summarise failures
+/triggers add --repeat --promote when CHANGELOG.md changes, review the new entry
+```
+
+Conditions, checked every poll interval with no model call:
+
+| Condition | True when |
+|---|---|
+| `<path> exists` | the file or directory exists (`~` and `$HOME` expand; relative paths start at the session's directory) |
+| `<path> changes` | its modification time or size differs from the last check |
+| `command <cmd> succeeds` | the command exits 0 within 10 s; the bash tool must already run it without asking (each part of `a && b` is checked); line breaks, `$(...)`, backticks and `<(...)` are refused |
+
+A rule fires once and is then disabled, unless added with `--repeat`, which
+fires again on every false-to-true change. The session that owns the rule
+gets a notice when it fires; `--promote` also shows the run's final reply.
+If the session isn't open, the notice waits and shows when you open it.
+Notices never start a turn. Manage rules with `/triggers list`, `enable`,
+`disable`, `remove` and `status`.
+
+### MCP notifications
+
+An MCP server can push messages into the session you are looking at. Set the
+server's `notification` mode in your user config
+(`~/.config/codemason/codemason.json`; a project config cannot declare MCP
+servers) and opt in:
+
+```json
+{ "piegap": { "mcp_notifications": true },
+  "mcp": { "builds": { "type": "stdio", "command": "build-watch-mcp",
+                       "notification": "inject_summary" } } }
+```
+
+- `inject_summary` shows the server's message as a notice in the focused
+  session. No model call is made.
+- `inject_and_run` starts a background run with the message as its prompt,
+  and tells you it started. It never runs in your conversation, and only one
+  run per server is live at a time. The run can use tools, so set this only
+  for a server you trust.
+
+Works for `stdio` and `sse` servers, not the `http` type. Log messages,
+resource updates and a server's own custom notifications are delivered;
+progress and other protocol traffic is not. Repeats are suppressed, at most
+32 are handled per update, and raw payloads are never stored. With no
+session open, notifications are dropped.
+
 ### Benchmark Workflow
 
 The benchmark runner uses the **currently selected model/provider** in the GUI and writes one

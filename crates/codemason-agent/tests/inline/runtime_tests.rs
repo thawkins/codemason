@@ -72,6 +72,7 @@ fn test_cycle_suppression_after_max_cycles() {
     let config = TriggerRuntimeConfig {
         dedup_window: Duration::from_secs(0), // no dedup window so only cycle matters
         max_cycles: 3,
+        ..TriggerRuntimeConfig::default()
     };
     let rt = TriggerRuntime::new(config);
 
@@ -95,6 +96,7 @@ fn test_cycle_resets_on_different_content() {
     let config = TriggerRuntimeConfig {
         dedup_window: Duration::from_secs(0),
         max_cycles: 2,
+        ..TriggerRuntimeConfig::default()
     };
     let rt = TriggerRuntime::new(config);
 
@@ -176,6 +178,7 @@ fn test_purge_expired() {
     let config = TriggerRuntimeConfig {
         dedup_window: Duration::from_millis(10),
         max_cycles: 100,
+        ..TriggerRuntimeConfig::default()
     };
     let rt = TriggerRuntime::new(config);
 

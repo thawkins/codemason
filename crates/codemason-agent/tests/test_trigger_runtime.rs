@@ -90,6 +90,7 @@ fn test_cycle_suppression_kicks_in() {
     let config = TriggerRuntimeConfig {
         dedup_window: Duration::from_secs(0),
         max_cycles: 3,
+        ..TriggerRuntimeConfig::default()
     };
     let rt = TriggerRuntime::new(config);
 
@@ -111,6 +112,7 @@ fn test_cycle_resets_on_content_change() {
     let config = TriggerRuntimeConfig {
         dedup_window: Duration::from_secs(0),
         max_cycles: 2,
+        ..TriggerRuntimeConfig::default()
     };
     let rt = TriggerRuntime::new(config);
 
@@ -215,6 +217,7 @@ fn test_purge_removes_expired_entries() {
     let config = TriggerRuntimeConfig {
         dedup_window: Duration::from_millis(10),
         max_cycles: 100,
+        ..TriggerRuntimeConfig::default()
     };
     let rt = TriggerRuntime::new(config);
 
@@ -258,4 +261,35 @@ fn test_clone_shares_state() {
     assert_eq!(shared.condition, "c");
     assert_eq!(shared.action, "a");
     assert_eq!(shared.status(), TriggerRuleStatus::Active);
+}
+
+/// Cycle suppression forgets a source once its last fire is older than the
+/// dedup window: a resource updated every few minutes keeps notifying,
+/// instead of going silent for good after `max_cycles` updates.
+#[test]
+fn test_trigger_runtime_cycle_count_decays_after_window() {
+    let runtime = codemason_agent::trigger::TriggerRuntime::new(
+        codemason_agent::trigger::TriggerRuntimeConfig {
+            dedup_window: std::time::Duration::from_millis(10),
+            max_cycles: 3,
+            cycle_reset: std::time::Duration::from_millis(10),
+        },
+    );
+    let envelope = || {
+        codemason_types::trigger::TriggerEnvelope::new(
+            codemason_types::trigger::TriggerSourceKind::McpNotification,
+            "srv",
+            "resource updated",
+            "resource updated",
+            codemason_types::trigger::TriggerActionKind::InjectSummary,
+            false,
+        )
+    };
+    for n in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            runtime.process(envelope()).is_some(),
+            "update {n} after the window fires"
+        );
+    }
 }

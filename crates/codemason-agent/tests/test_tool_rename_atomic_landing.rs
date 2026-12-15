@@ -74,7 +74,10 @@ use codemason_agent::tool::rename::TOOL_RENAMES;
 /// (`github_reply_review_thread` / `github_resolve_review_thread` and
 /// `gitlab_reply_to_discussion` / `gitlab_resolve_discussion`): four legitimate
 /// additions, 152 -> 156 names, in the existing `github` and `gitlab` families.
-const FR030_TOTAL: usize = 156;
+///
+/// **Recomputed for `trigger_add`** (dynamic trigger rules, FR-002): one
+/// legitimate addition, 156 -> 157, in a new `trigger` family.
+const FR030_TOTAL: usize = 157;
 
 /// The two family counts T-041 records as the canary against a name-prefix count.
 ///
@@ -91,7 +94,9 @@ const FR030_CANARY_FAMILIES: [(&str, usize); 2] = [("agent", 5), ("team", 20)];
 
 /// The number of `permission_category()` families beside the total (unchanged at
 /// 21 by `team_task_cancel`: it joins the existing `team` family).
-const FR030_FAMILY_COUNT: usize = 21;
+///
+/// 22 since `trigger_add` (`trigger:write`) opened the `trigger` family.
+const FR030_FAMILY_COUNT: usize = 22;
 
 /// The three enumerations of one registry, as sorted name lists.
 ///

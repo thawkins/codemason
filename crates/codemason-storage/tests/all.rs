@@ -114,6 +114,8 @@ mod test_schema_version_fast_path;
 mod test_session_delete_fork;
 #[path = "test_session_grouping.rs"]
 mod test_session_grouping;
+#[path = "test_session_notices.rs"]
+mod test_session_notices;
 #[path = "test_session_request_history.rs"]
 mod test_session_request_history;
 #[path = "test_sessions_list_plan.rs"]
@@ -140,6 +142,10 @@ mod test_task_delete_and_snapshot_bounds;
 mod test_tasks_list_plan;
 #[path = "test_todos_migration.rs"]
 mod test_todos_migration;
+#[path = "test_trigger_rules_migration.rs"]
+mod test_trigger_rules_migration;
+#[path = "test_trigger_rules_table.rs"]
+mod test_trigger_rules_table;
 #[path = "test_update_session_missing.rs"]
 mod test_update_session_missing;
 #[path = "test_usage_stats.rs"]

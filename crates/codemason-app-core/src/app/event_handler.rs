@@ -421,6 +421,16 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_agent_notice(message);
             }
+            // A trigger fired for a session that is not open: keep the
+            // notice until it is (`load_session` shows it).
+            Event::AgentNotice {
+                ref session_id,
+                ref message,
+            } if message.starts_with(crate::app::trigger_poller::TRIGGER_NOTICE_PREFIX) => {
+                if let Err(e) = self.storage.add_session_notice(session_id, message) {
+                    tracing::warn!(%session_id, error = %e, "could not keep a trigger notice");
+                }
+            }
             Event::AgentError {
                 ref session_id,
                 ref error,
@@ -1782,7 +1792,7 @@ impl App {
     }
 
     /// Handle [`Event::AgentNotice`] for the focused session.
-    fn on_agent_notice(&mut self, message: &str) {
+    pub(crate) fn on_agent_notice(&mut self, message: &str) {
         // Deck stage reports (FR-031) are sentinel-prefixed and carry a
         // fixed stage list, so they are folded into one in-place
         // `Research Progress` message rather than appended as per-stage

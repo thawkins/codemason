@@ -100,7 +100,10 @@ use serde_json::Value;
 /// (`github_reply_review_thread` / `github_resolve_review_thread` and
 /// `gitlab_reply_to_discussion` / `gitlab_resolve_discussion`): four legitimate
 /// additions joining the existing `github` and `gitlab` families, 152 -> 156.
-const FR030_TOTAL: usize = 156;
+///
+/// **Recomputed for `trigger_add`** (dynamic trigger rules, FR-002): one
+/// legitimate addition, 156 -> 157, in a new `trigger` family.
+const FR030_TOTAL: usize = 157;
 
 /// One canary family per T-041 §2.1: the pair whose split tells a family count
 /// taken from `permission_category()` from one taken off the name prefix.
@@ -122,7 +125,9 @@ const FR030_CANARY_FAMILIES: [(&str, usize); 2] = [("agent", 5), ("team", 20)];
 /// 21 by `team_task_cancel`: it joins the existing `team` family, and unchanged
 /// again by `specs/agentssetup` T-004: `agent:read` joins the existing `agent`
 /// family).
-const FR030_FAMILY_COUNT: usize = 21;
+///
+/// 22 since `trigger_add` (`trigger:write`) opened the `trigger` family.
+const FR030_FAMILY_COUNT: usize = 22;
 
 /// The `permission_category()` family of one registered tool, which is how
 /// `--dry-run` groups.
@@ -332,8 +337,11 @@ fn test_the_registry_names_match_the_recorded_after_rename_digest() {
     //
     // Recomputed for the 156-name surface with the review follow-through pair
     // per forge; `a882d4e8...` was the 152-name digest.
+    //
+    // Recomputed for the 157-name surface with `trigger_add`; `e3e053b2...`
+    // was the 156-name digest.
     const AFTER_RENAME_DIGEST: &str =
-        "e3e053b26f9f86eb477a8cce1c65c44efea148da8b93ce9fa54394347825ee05";
+        "d79f0f98c9d6453639d70a64511e9007d7c2e4116506d072545ea49ad5711498";
     assert_eq!(
         names_digest(&names),
         AFTER_RENAME_DIGEST,

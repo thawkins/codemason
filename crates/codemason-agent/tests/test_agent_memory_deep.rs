@@ -11,7 +11,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use codemason_agent::agent::{
     AgentInfo, AgentMode, InstructionFileDiscovery, ModelRef, PromptContextComponent,
@@ -37,11 +36,7 @@ use codemason_agent::session::history::{
 };
 use codemason_agent::skill::{SkillInfo, SkillRegistry};
 use codemason_agent::storage::Storage;
-use codemason_agent::trigger::dynamic::{
-    DynamicTriggerEngine, DynamicTriggerError, NoopActionDispatcher, SimpleConditionEvaluator,
-    parse_trigger_request,
-};
-use codemason_agent::trigger::runtime::{TriggerRuntime, TriggerRuntimeConfig};
+use codemason_agent::trigger::dynamic::{DynamicTriggerError, parse_trigger_request};
 use codemason_config::{Capabilities, Config, Cost, ProviderConfig};
 use codemason_types::{ThinkingConfig, ThinkingLevel};
 use serde_json::json;
@@ -986,32 +981,6 @@ async fn resolve_directory_skips_generated_dirs_and_lists_files() {
 // trigger/dynamic.rs
 // ---------------------------------------------------------------------------
 
-fn trigger_engine(
-    evaluator: Arc<SimpleConditionEvaluator>,
-    dispatcher: Arc<NoopActionDispatcher>,
-) -> DynamicTriggerEngine {
-    let runtime = TriggerRuntime::new(TriggerRuntimeConfig {
-        dedup_window: Duration::from_secs(0),
-        max_cycles: 100,
-    });
-    DynamicTriggerEngine::new(
-        runtime,
-        codemason_config::TriggerConfig::default(),
-        evaluator,
-        dispatcher,
-    )
-}
-
-/// Dispatcher that always fails, to exercise the dispatch-error branch.
-struct FailingDispatcher;
-
-#[async_trait::async_trait]
-impl codemason_agent::trigger::dynamic::ActionDispatcher for FailingDispatcher {
-    async fn dispatch(&self, _action_prompt: &str, _promote_to_chat: bool) -> anyhow::Result<()> {
-        anyhow::bail!("dispatch refused")
-    }
-}
-
 #[test]
 fn dynamic_parse_more_delimiters_and_empty_sides() {
     // `if ... then ...`
@@ -1033,71 +1002,7 @@ fn dynamic_parse_more_delimiters_and_empty_sides() {
 
 #[test]
 fn dynamic_error_display_strings() {
-    assert_eq!(
-        format!("{}", DynamicTriggerError::Disabled),
-        "trigger system is disabled"
-    );
-    assert_eq!(
-        format!("{}", DynamicTriggerError::MaxRulesReached { max: 3 }),
-        "maximum rules (3) reached, cannot add more"
-    );
     assert!(format!("{}", DynamicTriggerError::ParseFailed("bad".into())).contains("bad"));
-}
-
-#[test]
-fn dynamic_restore_rules_rejects_invalid_json() {
-    let evaluator = Arc::new(SimpleConditionEvaluator::new());
-    let dispatcher = Arc::new(NoopActionDispatcher::new());
-    let engine = trigger_engine(evaluator, dispatcher);
-    assert!(engine.restore_rules("not json").is_err());
-}
-
-#[tokio::test]
-async fn dynamic_poll_dispatch_failure_is_not_counted() {
-    let evaluator = Arc::new(SimpleConditionEvaluator::new());
-    evaluator.add_matching("file exists");
-    let runtime = TriggerRuntime::new(TriggerRuntimeConfig {
-        dedup_window: Duration::from_secs(0),
-        max_cycles: 100,
-    });
-    let engine = DynamicTriggerEngine::new(
-        runtime,
-        codemason_config::TriggerConfig::default(),
-        evaluator,
-        Arc::new(FailingDispatcher),
-    );
-    engine
-        .create_rule("when file exists, run tests", false, false)
-        .expect("create");
-
-    // The dispatcher fails, so the fired count stays 0.
-    assert_eq!(engine.poll_once().await, 0);
-}
-
-#[test]
-fn dynamic_accessors_and_evaluator_helpers() {
-    let evaluator = Arc::new(SimpleConditionEvaluator::new());
-    evaluator.add_matching("cond-a");
-    assert!(evaluator.matches("cond-a"));
-    assert!(!evaluator.matches("cond-b"));
-
-    let dispatcher = Arc::new(NoopActionDispatcher::new());
-    let engine = trigger_engine(evaluator, dispatcher.clone());
-    assert!(engine.is_enabled());
-    assert_eq!(engine.poll_interval(), Duration::from_secs(30));
-    assert!(engine.runtime_config().max_cycles > 0);
-    assert_eq!(
-        engine.config().max_rules,
-        engine.runtime().rule_count().max(engine.config().max_rules)
-    );
-
-    let id = engine
-        .create_rule_from_parts("cond", "act", true, true)
-        .expect("from parts");
-    assert!(engine.rule_status(id.as_str()).is_some());
-    assert_eq!(engine.rule_count(), 1);
-    assert!(engine.remove_rule(id.as_str()));
-    assert!(!engine.remove_rule(id.as_str()));
 }
 
 // ---------------------------------------------------------------------------

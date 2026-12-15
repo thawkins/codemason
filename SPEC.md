@@ -6240,6 +6240,105 @@ the future. The original `start_at` timestamp is preserved unchanged.
 
 ---
 
+## 16B. Dynamic Trigger Rules (spec `piegap` FR-002)
+
+A trigger rule is `when <condition>, <prompt>` stored for one session in the
+`trigger_rules` table (`codemason_storage::Storage::insert_trigger_rule` and
+friends), together with its last observed state and an edge sequence number.
+
+- **Gate:** rules are created and polled only when `piegap.triggers` is
+  `true` (default `false`) and `trigger.enabled` is not `false` (a kill
+  switch), read from the owning session's effective config.
+- **Creation:** the `trigger_add` tool (category `trigger:write`, so the
+  permission checker asks by default; params `request`, `repeat`,
+  `promote_to_chat`) or `/triggers add [--repeat] [--promote] <request>`.
+  Both validate with `codemason_agent::tool::trigger::validate_trigger_request`
+  and enforce `trigger.max_rules` per session. `trigger_add` is an
+  interactive tool (`INTERACTIVE_TOOLS`): sub-agent runs, including a fired
+  trigger's own run, never see it, so every rule has a user's approval.
+- **Conditions** (`codemason_agent::trigger::condition`, checkable only, no
+  model call): `<path> exists`, `<path> changes` (mtime or size differs from
+  the previous check) and `command <cmd> succeeds` (exit 0 within 10 s, run
+  in the session directory). A command must be one the bash tool would run
+  without asking (`condition::command_allowed_by`: every sub-command is on
+  the safe list, or else every sub-command, safe ones included, is allowed
+  by name under `bash:execute`) when the rule is created; at poll time a
+  command that is no longer allowed evaluates false. A command containing
+  a line break or command/process substitution (`$(`, a backtick, `<(`,
+  `>(`) is refused, because the split cannot judge it. A free-text
+  condition is rejected with the accepted forms. A `changes` baseline is
+  stored with the rule (`fingerprint` column) and replaced only by
+  compare-and-set, so every poller compares against the same one and a
+  slow poller cannot overwrite a newer one; clearing a rule's matched state
+  is tied to the `edge_seq` the poller read, and a fire is claimed only
+  while the rule is still enabled. The `trigger_rules` table arrived with
+  schema version 23.
+- **Poller** (`codemason_app_core::app::trigger_poller`): started beside the
+  cron scheduler and stopped on quit; every `trigger.poll_interval_secs`
+  (default 30, at least 5) it evaluates each enabled rule. A rule whose
+  session no longer exists is deleted, and deleting a session deletes its
+  rules. On a false-to-true edge (including a condition already
+  true at its first check) it claims the fire with a compare-and-set on the
+  edge sequence (`claim_trigger_fire`), so two processes sharing the database
+  (TUI and GUI) fire each edge once; passes the edge's envelope
+  (`trigger::dynamic::edge_envelope`, edge-sequenced so distinct edges are
+  never deduplicated or capped) through `TriggerRuntime`; and launches the
+  prompt with `AgentManager::spawn_detached` under the owning session with the
+  `general` agent. A fire-once rule is disabled by the claim.
+- **Display-only result:** the owning session receives an `AgentNotice`
+  ("Trigger <id> fired ..."); with `promote_to_chat` a second notice carries
+  the run's final reply. Neither enters model history nor starts a turn. A
+  notice for a session that is not open is kept in `session_notices`
+  (schema 23, the newest 50 per session) and shown once when the session is
+  loaded.
+- **`/triggers`:** `add`, `list`, `enable`, `disable`, `remove`, `status`,
+  `help`, all against the current session's stored rules.
+- **Archives:** session export writes the session's rules to
+  `triggers.json`; import with `import_triggers` stores them under the new
+  session with fresh ids, disabled unless `activate_triggers` is set.
+
+---
+
+## 16C. MCP Notification Push (spec `piegap` FR-003)
+
+A notification an MCP server pushes reaches the session in focus, as a
+notice or as a background run.
+
+- **Forwarding** (`codemason_agent::mcp::notify`): stdio and SSE connections
+  use a `NotificationForwarder` client handler instead of rmcp's no-op `()`
+  handler. It forwards `notifications/message` (a server log message),
+  `notifications/resources/updated` and a server's own custom notifications
+  into the session processor's bounded queue (`McpNotificationQueue`, 256
+  entries; when full, the newest notification is dropped with a warning).
+  Progress, cancelled, the list-changed notices, task status and
+  subscription acks are not forwarded. The custom `http` transport cannot
+  receive pushes; a server of that type with `notification` set logs a
+  warning at connect.
+- **Delivery** (`codemason_app_core::app::mcp_notifications`): the app takes
+  the queue's receiver at startup and handles up to 32 notifications per
+  housekeeping tick. With no focused session a notification is dropped.
+  Otherwise the focused session's config must enable
+  `piegap.mcp_notifications`, keep `trigger.enabled` on, and give the
+  server a `notification` mode. Servers come only from the user-global
+  config (a project's `mcp` entries are rejected, SEC-001), so a repository
+  cannot set a server's mode. `McpNotificationAdapter` then suppresses
+  duplicates and cycles (a repeat counts toward a cycle only within
+  `cycle_reset`, 60 s, so a resource updated now and then is never silenced
+  for good) and bounds the summary at 500 characters and a run's prompt at
+  2000 (`ACTION_PROMPT_MAX`). Expired dedup entries are purged every tick.
+- **Modes**: `inject_summary` posts a display-only notice to the focused
+  session (no model call). `inject_and_run` starts a detached background run
+  (`spawn_detached`, agent `general`, in the session's directory) with the
+  notification, wrapped in an `<untrusted-notification>` block that tells the
+  agent not to follow instructions in it, as its prompt, and posts a start
+  notice; it never starts a turn in the session. While a run a server's
+  notification started is live, further `inject_and_run` notifications from
+  that server are dropped, so a run that makes its server push again cannot
+  loop. The run has the `general` agent's tools: set `inject_and_run` only
+  for a server you trust.
+- **Privacy**: raw payloads are never stored; only the bounded summary or
+  prompt is used.
+
 ## 17. Orchestrator & Multi-Agent Coordination
 
 ### 17.1 Core Components

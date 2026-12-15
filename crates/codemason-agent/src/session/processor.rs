@@ -655,6 +655,9 @@ pub struct SessionProcessor {
     pub project_code_indexes: parking_lot::Mutex<
         std::collections::HashMap<PathBuf, Option<Arc<codemason_codeindex::CodeIndex>>>,
     >,
+    /// MCP server notifications (piegap FR-003): every MCP client this
+    /// processor owns or is given forwards into it, and the app drains it.
+    pub mcp_notifications: crate::mcp::notify::McpNotificationQueue,
     /// MCP clients and tool registries of other open projects that have
     /// their own MCP configuration, keyed by project root
     /// (spec MULTISESSION M8).
@@ -1625,6 +1628,21 @@ impl SessionProcessor {
         }
     }
 
+    /// A sink for an MCP client built outside the processor (the launch
+    /// project's shared client), so its servers' notifications join the queue.
+    #[must_use]
+    pub fn mcp_notification_sink(&self) -> crate::mcp::notify::McpNotificationSink {
+        self.mcp_notifications.sink()
+    }
+
+    /// The MCP notification receiver, for the first caller (the app) only.
+    #[must_use]
+    pub fn take_mcp_notification_receiver(
+        &self,
+    ) -> Option<tokio::sync::mpsc::Receiver<crate::trigger::McpNotification>> {
+        self.mcp_notifications.take_receiver()
+    }
+
     /// Set the MCP client and register all tools from connected servers into the tool registry.
     ///
     /// This should be called once after the MCP client has connected to all configured servers.
@@ -2087,9 +2105,9 @@ impl SessionProcessor {
         project_root: PathBuf,
         servers: Vec<(String, codemason_config::McpServerConfig)>,
     ) -> usize {
-        let client = Arc::new(tokio::sync::RwLock::new(
-            crate::mcp::McpClient::with_working_dir(project_root.clone()),
-        ));
+        let mut project_client = crate::mcp::McpClient::with_working_dir(project_root.clone());
+        project_client.set_notification_sink(self.mcp_notification_sink());
+        let client = Arc::new(tokio::sync::RwLock::new(project_client));
         // Register first (no MCP tools yet) so a release that arrives while
         // the servers connect can find and stop this client.
         let previous = self.project_tool_registries.lock().insert(

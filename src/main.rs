@@ -1763,6 +1763,7 @@ fn build_session_processor(
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        mcp_notifications: Default::default(),
         bg_service: std::sync::OnceLock::new(),
         active_spec: tokio::sync::RwLock::new(None),
         spec_manager: std::sync::OnceLock::new(),
@@ -1855,9 +1856,10 @@ async fn connect_mcp_servers(
         // report and the tool registry all read it, and the first server's
         // connect can block for seconds. The client is shared, so connecting
         // through a second handle still publishes every server the caller sees.
-        let shared_client = Arc::new(tokio::sync::RwLock::new(
-            codemason_agent::mcp::McpClient::new(),
-        ));
+        // Its servers' notifications join the processor's queue (piegap FR-003).
+        let mut launch_client = codemason_agent::mcp::McpClient::new();
+        launch_client.set_notification_sink(sp.mcp_notification_sink());
+        let shared_client = Arc::new(tokio::sync::RwLock::new(launch_client));
         sp.set_mcp_client(Arc::clone(&shared_client)).await;
         // Hand the live session its lifecycle owner before the connect loop
         // publishes any status: `/connectors enable|connect` drives this
@@ -2423,7 +2425,7 @@ fn run_session_export(
     };
 
     let output_path = Path::new(&output);
-    match export_session_archive(&storage, None, &id, output_path, &config) {
+    match export_session_archive(&storage, &id, output_path, &config) {
         Ok(archive_path) => {
             writeln!(
                 std::io::stdout(),
@@ -2458,7 +2460,7 @@ async fn run_session_import(storage: &Arc<Storage>, file: String) -> Result<()> 
         restore_loop_state: true,
     };
 
-    match import_session_archive(&storage, None, archive_path, &config).await {
+    match import_session_archive(&storage, archive_path, &config).await {
         Ok(result) => {
             writeln!(
                 std::io::stdout(),

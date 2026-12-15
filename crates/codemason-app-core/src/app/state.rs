@@ -16,7 +16,6 @@ use codemason_agent::mcp::{McpServer, discovery::DiscoveredMcpServer};
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_agent::trigger::TriggerRuntime;
 use codemason_connectors::{ALL_CATEGORY, CatalogueBrowser, CategoryFilter, CategoryFilterState};
 use codemason_types::caret::{CaretEdit, TextCaret};
 use codemason_types::question::{clamp_option_index, resolve_default_option_index};
@@ -4197,6 +4196,17 @@ pub struct App {
     pub(crate) code_index_fallback_thread: Option<std::thread::JoinHandle<()>>,
     /// The cron scheduler started at launch; stopped on quit.
     pub cron_scheduler: Option<super::cron::CronSchedulerHandle>,
+    /// The receiving end of the processor's MCP notification queue, taken at
+    /// startup and drained on the housekeeping tick (piegap FR-003).
+    pub mcp_notification_rx:
+        Option<tokio::sync::mpsc::Receiver<codemason_agent::trigger::McpNotification>>,
+    /// The latest background run each server's notification started, by
+    /// server id; another `inject_and_run` waits until it ends.
+    pub mcp_notification_runs: std::collections::HashMap<String, String>,
+    /// Dedup and cycle suppression shared by every MCP notification.
+    pub mcp_notification_runtime: codemason_agent::trigger::TriggerRuntime,
+    /// The dynamic trigger rule poller started at launch; stopped on quit.
+    pub trigger_poller: Option<super::trigger_poller::TriggerPollerHandle>,
     /// The automation scheduler, when the config enables automation.
     pub automation_scheduler: Option<codemason_agent::automation::AutomationSchedulerHandle>,
     /// Active MCP discovery dialog, if any.
@@ -4588,17 +4598,9 @@ pub struct App {
     /// starts and ends within the await leaves the set as it was, so its own
     /// entry would be logged while the run is still going.
     pub research_runs_launched: std::sync::atomic::AtomicU64,
-
     // -- Skill-registry cache (slash autocomplete hot path) ------------------
 
     // -- Run-cost summary banner (FR-012) ------------------------------------
-
-    // -- Trigger runtime (FR-002, FR-003) -----------------------------------
-    /// Shared trigger runtime for dynamic trigger rules and MCP notification
-    /// push events. `None` until the trigger system is initialised (which
-    /// happens lazily when the first session is created or when the user
-    /// issues `/triggers`).
-    pub trigger_runtime: Option<TriggerRuntime>,
 }
 
 /// State for the `/research open` markdown viewer overlay.

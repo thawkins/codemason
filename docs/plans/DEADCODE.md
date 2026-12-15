@@ -308,19 +308,23 @@ Progress:
   loop_active`, `stall_pattern_set`, `SkillRegistry::list_agent_invocable`
   (mirrors `list_user_invocable`) and `TeamManager::approve_plan`.
   Owner decisions open (each is built and tested but never reached from
-  production; wire it or delete it):
-  - Unwired subsystems: `trigger::dynamic::DynamicTriggerEngine` (never
-    constructed; session archive export and import pass `None`),
-    `trigger::mcp_notification::McpNotificationAdapter`,
-    `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
+  production; wire it or delete it).
+  Resolved: dynamic trigger rules (owner decision 2026-12-14, wired up):
+  the LLM-condition `DynamicTriggerEngine` was deleted and replaced by
+  stored rules with checkable conditions, a background poller (which also
+  calls `TriggerRuntime::purge_expired` every tick) and storage-backed
+  `/triggers` and session archives. Still open:
+  - MCP notification push (FR-003): resolved, wired.
+    `McpNotificationAdapter` now receives server notifications through the
+    MCP client's `NotificationForwarder` and delivers them to the focused
+    session (SPEC.md section 16C).
+  - Unwired subsystems: `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
     goal persistence, per the `/goal test` note), and
     `file_ops::ConcurrentFileReader`.
   - Hooks: resolved, wired. `fire_turn_start_hooks` and
     `fire_turn_end_hooks` now run for every agent-loop step, and
     `fire_compaction_hooks` runs after `/compact`, pre-send and overflow
     compaction.
-  - `TriggerRuntime::purge_expired` is documented as "called periodically"
-    but nothing calls it, so the trigger dedup cache only grows.
   - Loop constraints: `LoopSpec::path_in_scope` / `path_is_read_only`
     (FR-021, FR-022) are unused; scope and read-only paths are only stated
     in the loop prompt, not enforced on tool calls.

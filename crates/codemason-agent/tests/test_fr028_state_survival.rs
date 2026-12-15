@@ -101,7 +101,7 @@ const CATEGORY_AFTER_RENAME: [(&str, &str); 13] = [
 /// vocabulary from 32 to 33 distinct categories while leaving the 21 families
 /// untouched (`agent` already existed). The rename's own entries are unchanged,
 /// which case 1 still pins pair by pair.
-const CATEGORY_VOCABULARY: [&str; 33] = [
+const CATEGORY_VOCABULARY: [&str; 34] = [
     "agent:control",
     "agent:read",
     "agent:spawn",
@@ -111,6 +111,7 @@ const CATEGORY_VOCABULARY: [&str; 33] = [
     "codeindex:write",
     "cron:read",
     "cron:write",
+    "trigger:write",
     "file:read",
     "file:write",
     "git:read",

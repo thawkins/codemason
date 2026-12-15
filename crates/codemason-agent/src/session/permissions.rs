@@ -483,7 +483,12 @@ const AUTO_APPROVED_AGENT_TOOLS: &[&str] = &[
 /// server, forked skill) have no attached user, so these are filtered from
 /// the tool surface and denied at dispatch - an unanswered interactive
 /// dialog would otherwise block the sub-agent run until the watchdog.
-pub const INTERACTIVE_TOOLS: &[&str] = &["AskUserQuestion"];
+///
+/// `trigger_add` is here because a trigger rule outlives the run that makes
+/// it and launches unattended runs of its own, so it needs a user's
+/// approval; a sub-agent's automatic approval scope would otherwise let a
+/// run (including a fired trigger's own run) plant rules unseen.
+pub const INTERACTIVE_TOOLS: &[&str] = &["AskUserQuestion", "trigger_add"];
 
 /// Return `true` when `tool_name` waits on live user interaction and must
 /// be denied in sub-agent runs ([`INTERACTIVE_TOOLS`]).
