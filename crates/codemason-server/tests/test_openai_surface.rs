@@ -192,6 +192,7 @@ fn state_with(replies: Vec<Reply>, token: &str) -> (AppState, Arc<EventBus>) {
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        mcp_notifications: Default::default(),
         stream_config: Default::default(),
         extraction_engine: std::sync::OnceLock::new(),
         // FR-038: the OpenAI surface must never run with auto-approval forced.

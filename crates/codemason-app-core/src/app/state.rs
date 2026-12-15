@@ -4196,6 +4196,15 @@ pub struct App {
     pub(crate) code_index_fallback_thread: Option<std::thread::JoinHandle<()>>,
     /// The cron scheduler started at launch; stopped on quit.
     pub cron_scheduler: Option<super::cron::CronSchedulerHandle>,
+    /// The receiving end of the processor's MCP notification queue, taken at
+    /// startup and drained on the housekeeping tick (piegap FR-003).
+    pub mcp_notification_rx:
+        Option<tokio::sync::mpsc::Receiver<codemason_agent::trigger::McpNotification>>,
+    /// The latest background run each server's notification started, by
+    /// server id; another `inject_and_run` waits until it ends.
+    pub mcp_notification_runs: std::collections::HashMap<String, String>,
+    /// Dedup and cycle suppression shared by every MCP notification.
+    pub mcp_notification_runtime: codemason_agent::trigger::TriggerRuntime,
     /// The dynamic trigger rule poller started at launch; stopped on quit.
     pub trigger_poller: Option<super::trigger_poller::TriggerPollerHandle>,
     /// The automation scheduler, when the config enables automation.

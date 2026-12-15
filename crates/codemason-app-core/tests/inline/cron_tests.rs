@@ -985,6 +985,7 @@ fn create_test_processor() -> codemason_agent::session::processor::SessionProces
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        mcp_notifications: Default::default(),
         bg_service: std::sync::OnceLock::new(),
         active_spec: tokio::sync::RwLock::new(None),
         spec_manager: std::sync::OnceLock::new(),

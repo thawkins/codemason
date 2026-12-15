@@ -202,6 +202,7 @@ async fn test_poll_end_to_end_with_registry_backed_manager() {
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        mcp_notifications: Default::default(),
         extraction_engine: std::sync::OnceLock::new(),
         stream_config: codemason_agent::StreamConfig::default(),
         active_spec: tokio::sync::RwLock::new(None),

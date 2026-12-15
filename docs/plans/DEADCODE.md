@@ -314,9 +314,11 @@ Progress:
   stored rules with checkable conditions, a background poller (which also
   calls `TriggerRuntime::purge_expired` every tick) and storage-backed
   `/triggers` and session archives. Still open:
-  - Unwired subsystems: `trigger::mcp_notification::McpNotificationAdapter`
-    (MCP notification push, FR-003, still open),
-    `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
+  - MCP notification push (FR-003): resolved, wired.
+    `McpNotificationAdapter` now receives server notifications through the
+    MCP client's `NotificationForwarder` and delivers them to the focused
+    session (SPEC.md section 16C).
+  - Unwired subsystems: `goal::GoalEvaluator` / `GoalCondition::record_evaluation` (blocked on
     goal persistence, per the `/goal test` note), and
     `file_ops::ConcurrentFileReader`.
   - Hooks: resolved, wired. `fire_turn_start_hooks` and

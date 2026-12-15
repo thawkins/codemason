@@ -351,6 +351,8 @@ mod test_markdown_table_rows;
 mod test_mcp_bridged_surfaces;
 #[path = "test_mcp_discover_panel.rs"]
 mod test_mcp_discover_panel;
+#[path = "test_mcp_notifications.rs"]
+mod test_mcp_notifications;
 #[path = "test_mcp_remove.rs"]
 mod test_mcp_remove;
 #[path = "test_memory_clear_confirm.rs"]

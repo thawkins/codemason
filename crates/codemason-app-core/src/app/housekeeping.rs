@@ -123,6 +123,9 @@ impl App {
             // Write startup notices produced off the event loop to the log.
             self.poll_startup_notices();
 
+            // Deliver queued MCP server notifications to the focused session.
+            self.poll_mcp_notifications().await;
+
             // Drain any completed shared sub-agent launch (D3).
             self.poll_subagent_launch_results();
 

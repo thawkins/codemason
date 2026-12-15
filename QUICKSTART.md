@@ -2644,6 +2644,32 @@ If the session isn't open, the notice waits and shows when you open it.
 Notices never start a turn. Manage rules with `/triggers list`, `enable`,
 `disable`, `remove` and `status`.
 
+### MCP notifications
+
+An MCP server can push messages into the session you are looking at. Set the
+server's `notification` mode in your user config
+(`~/.config/codemason/codemason.json`; a project config cannot declare MCP
+servers) and opt in:
+
+```json
+{ "piegap": { "mcp_notifications": true },
+  "mcp": { "builds": { "type": "stdio", "command": "build-watch-mcp",
+                       "notification": "inject_summary" } } }
+```
+
+- `inject_summary` shows the server's message as a notice in the focused
+  session. No model call is made.
+- `inject_and_run` starts a background run with the message as its prompt,
+  and tells you it started. It never runs in your conversation, and only one
+  run per server is live at a time. The run can use tools, so set this only
+  for a server you trust.
+
+Works for `stdio` and `sse` servers, not the `http` type. Log messages,
+resource updates and a server's own custom notifications are delivered;
+progress and other protocol traffic is not. Repeats are suppressed, at most
+32 are handled per update, and raw payloads are never stored. With no
+session open, notifications are dropped.
+
 ### Benchmark Workflow
 
 The benchmark runner uses the **currently selected model/provider** in the GUI and writes one

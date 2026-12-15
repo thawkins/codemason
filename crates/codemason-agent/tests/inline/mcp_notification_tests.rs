@@ -16,6 +16,7 @@ fn make_adapter() -> (
     let runtime = TriggerRuntime::new(TriggerRuntimeConfig {
         dedup_window: Duration::from_mins(1),
         max_cycles: 100,
+        ..TriggerRuntimeConfig::default()
     });
     let injector = Arc::new(RecordingNotificationInjector::new());
     let adapter = McpNotificationAdapter::new(runtime.clone(), injector.clone());
