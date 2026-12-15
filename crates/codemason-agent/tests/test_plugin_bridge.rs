@@ -267,8 +267,12 @@ fn project_store_plugin_skills_are_found_from_a_linked_worktree() {
     std::fs::create_dir_all(main.join(".git")).expect("main .git dir");
     let plugin = stage_plugin_at(&main.join(".codemason/plugins/mongodb"));
     // The enable flag is read from the trusted user-global ledger, wherever the
-    // plugin itself is installed (SEC-007).
+    // plugin itself is installed (SEC-007), bound to the plugin's own directory
+    // as `add` and `/plugins enable` record it.
     enable(&tree, "mongodb");
+    let mut ledger = codemason_plugins::StoreLedger::load(&tree.store());
+    ledger.state_mut("mongodb").plugin_root = Some(plugin.clone());
+    ledger.save(&tree.store()).expect("ledger save");
     // A linked worktree of `main`, as `git worktree add` writes it.
     let gitdir = main.join(".git/worktrees/cnp");
     std::fs::create_dir_all(&gitdir).expect("worktree gitdir");
