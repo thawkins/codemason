@@ -1781,6 +1781,17 @@ impl ResearchSession {
         observer.on_event(SessionEvent::Phase {
             phase: SessionPhase::SupervisorSynthesize,
         });
+        // A stop requested at this boundary must take effect here: `run`
+        // only sees it when the pipeline yields, and the rest of the run can
+        // complete without yielding (seen on Windows CI), which finished the
+        // report of a cancelled run.
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(crate::cancel::RunCancel::is_cancelled)
+        {
+            return Err(ResearchError::Cancelled);
+        }
         for seed in seed_sources {
             if !merged_sources
                 .iter()
