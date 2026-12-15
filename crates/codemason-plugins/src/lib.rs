@@ -122,7 +122,8 @@ pub use session::{
 };
 pub use store::{
     LifecycleState, PluginState, STATE_FILE, ScanFailure, ScannedPlugin, StoreDirs, StoreLedger,
-    TelemetryCounters, installed_ids, scan, scan_dirs, store_dirs, store_dirs_at,
+    TelemetryCounters, installed_ids, project_store_root, scan, scan_dirs, store_dirs,
+    store_dirs_at,
 };
 pub use store_enrich::{
     ENRICH_CONCURRENCY, MANIFEST_TIMEOUT, MAX_ENRICH_ENTRIES, MAX_MANIFEST_BYTES, ManifestMeta,

@@ -6,7 +6,9 @@
 //!
 //! 1. user-global: `~/.config/codemason/plugins/` (via
 //!    [`codemason_config::user_dirs`])
-//! 2. project-local: `<working dir>/.codemason/plugins/`
+//! 2. project-local: `<project root>/.codemason/plugins/`, where the project root
+//!    of a linked `git worktree` session is the checkout it was created from
+//!    (see [`project_store_root`])
 //!
 //! Discovery ([`scan`]) recognises dialects and parses manifests but never
 //! executes JavaScript (FR-023). Enable/disable state and telemetry counters
@@ -51,13 +53,68 @@ pub fn store_dirs_at(
 
 /// Resolve the plugin store directories from the live environment (FR-001).
 ///
-/// `workdir` is the current working directory (pass [`std::env::current_dir`]
-/// from the session layer). A `store_dir` override from `plugins.store_dir`
-/// configuration replaces the project leg; the global leg comes from
+/// `workdir` is the directory the session runs in. The project leg is anchored
+/// on [`project_store_root`] of it, so a session running in a linked `git
+/// worktree` reads the project's store rather than an empty one of its own. A
+/// `store_dir` override from `plugins.store_dir` configuration replaces the
+/// project leg; the global leg comes from
 /// [`codemason_config::user_dirs::global_state_dir`].
 #[must_use]
 pub fn store_dirs(workdir: &Path, store_dir_override: Option<&Path>) -> StoreDirs {
-    codemason_surface::store::store_dirs(workdir, store_dir_override, "plugins")
+    codemason_surface::store::store_dirs(
+        &project_store_root(workdir),
+        store_dir_override,
+        "plugins",
+    )
+}
+
+/// The root of the project a session's working directory belongs to, used to
+/// anchor the project leg of the store (`<root>/.codemason/plugins`).
+///
+/// Project state is per project, but a session created with a branch does not run
+/// in the project root: it runs in a linked `git worktree` (`git worktree add`),
+/// which carries no `.codemason/` of its own. The project's plugins live in the
+/// checkout the worktree was created from, so anchoring the store on the worktree
+/// hides every installed plugin from that session.
+///
+/// A directory that is not a linked worktree is its own project root and is
+/// returned unchanged.
+#[must_use]
+pub fn project_store_root(workdir: &Path) -> PathBuf {
+    match linked_worktree_main(workdir) {
+        Some(main) => main.canonicalize().unwrap_or(main),
+        None => workdir.to_path_buf(),
+    }
+}
+
+/// The main checkout a linked worktree names in its `.git` file, or `None` when
+/// `root` is not a linked worktree.
+///
+/// `git worktree add` writes `<root>/.git` as `gitdir: <main>/.git/worktrees/<name>`.
+/// A submodule also carries a `.git` file, but it names
+/// `<super>/.git/modules/<name>` and is a project of its own; a main checkout's
+/// `.git` is a directory.
+fn linked_worktree_main(root: &Path) -> Option<PathBuf> {
+    let dot_git = root.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let content = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir = Path::new(content.trim().strip_prefix("gitdir:")?.trim());
+    // `worktree.useRelativePaths` writes it relative to the worktree itself.
+    let gitdir = if gitdir.is_absolute() {
+        gitdir.to_path_buf()
+    } else {
+        root.join(gitdir)
+    };
+    let containing = gitdir.parent()?;
+    if containing
+        .file_name()
+        .is_none_or(|name| name != "worktrees")
+    {
+        return None;
+    }
+    containing.parent()?.parent().map(Path::to_path_buf)
 }
 
 /// One store's on-disk state ledger (`_state.json`): enable/disable state and
