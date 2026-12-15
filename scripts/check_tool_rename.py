@@ -366,7 +366,7 @@ EXEMPTIONS: tuple[Exemption, ...] = (
     Exemption(
         "crates/codemason-config/src/permission.rs",
         ("edit", "write"),
-        '"edit" | "write" => Self::Edit,',
+        '"edit" | "write" | "file:write" => Self::Edit,',
         1,
         "Permission::from arm -- permission type strings, not tool names (FR-028)",
         ("e", "b"),
@@ -374,7 +374,7 @@ EXEMPTIONS: tuple[Exemption, ...] = (
     Exemption(
         "crates/codemason-config/src/permission.rs",
         ("bash",),
-        '"bash" | "execute" => Self::Bash,',
+        '"bash" | "execute" | "bash:execute" => Self::Bash,',
         1,
         "Permission::from arm -- permission type string, not a tool name (FR-028)",
         ("e", "b"),
