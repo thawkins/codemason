@@ -160,6 +160,69 @@ fn test_deny_reason_move_source_and_destination_checked() {
 }
 
 #[test]
+fn test_deny_reason_patch_tools_see_payload_targets() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+
+    // apply_patch names its target only inside the patch payload.
+    let apply_reason = spec
+        .deny_reason(
+            "apply_patch",
+            &serde_json::json!({
+                "patch": "*** Begin Patch\n*** Update File: tests/a.rs\n@@\n-a\n+b\n*** End Patch"
+            }),
+            wd(),
+        )
+        .expect("apply_patch to a read-only path is denied");
+    assert!(apply_reason.contains("read-only"), "reason: {apply_reason}");
+    assert!(
+        apply_reason.contains("tests/a.rs"),
+        "reason: {apply_reason}"
+    );
+
+    // `patch` names its target in the unified diff.
+    let patch_reason = spec
+        .deny_reason(
+            "patch",
+            &serde_json::json!({
+                "patch": "--- a/tests/x.rs\n+++ b/tests/x.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+            }),
+            wd(),
+        )
+        .expect("patch to a read-only path is denied");
+    assert!(patch_reason.contains("read-only"), "reason: {patch_reason}");
+    assert!(
+        patch_reason.contains("tests/x.rs"),
+        "reason: {patch_reason}"
+    );
+
+    // A scope glob catches them too, and an in-scope target still passes.
+    let mut scoped = LoopSpec::new("coder", "goal");
+    scoped.scope = vec!["src/**".to_string()];
+    let reason = scoped
+        .deny_reason(
+            "apply_patch",
+            &serde_json::json!({
+                "patch": "*** Begin Patch\n*** Add File: tests/new.rs\n+x\n*** End Patch"
+            }),
+            wd(),
+        )
+        .expect("apply_patch outside the scope is denied");
+    assert!(reason.contains("scope violation"), "reason: {reason}");
+    assert!(
+        scoped
+            .deny_reason(
+                "apply_patch",
+                &serde_json::json!({
+                    "patch": "*** Begin Patch\n*** Add File: src/new.rs\n+x\n*** End Patch"
+                }),
+                wd(),
+            )
+            .is_none()
+    );
+}
+
+#[test]
 fn test_deny_reason_scope_violation_on_file_operation() {
     let mut spec = LoopSpec::new("coder", "goal");
     spec.scope = vec!["src/**".to_string()];

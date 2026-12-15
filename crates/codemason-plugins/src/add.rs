@@ -325,9 +325,13 @@ pub fn add(
     // Record the plugin enabled in its (destination) store ledger so the install
     // telemetry (content digest) is co-located with the plugin. No JavaScript
     // runs here (FR-023); enablement only sets the persisted flag.
+    let installed_root = std::fs::canonicalize(&dest_dir).unwrap_or_else(|_| dest_dir.clone());
     let mut ledger = StoreLedger::load(&dest_store);
     let state = ledger.state_mut(&id);
     state.enabled = true;
+    // SEC-007: bind the enable to this plugin's directory so a same-id plugin
+    // in an untrusted store cannot inherit it by id alone.
+    state.plugin_root = Some(installed_root.clone());
     // ANTIPAT H2: persist the observed digest of the installed content so a
     // later content swap is detectable (and so `/plugins` can display it).
     state.content_digest = Some(staged_digest.clone());
@@ -342,7 +346,9 @@ pub fn add(
     // start, matching where `/plugins enable` writes it.
     if enable_store != dest_store {
         let mut trusted = StoreLedger::load(&enable_store);
-        trusted.state_mut(&id).enabled = true;
+        let state = trusted.state_mut(&id);
+        state.enabled = true;
+        state.plugin_root = Some(installed_root);
         if let Err(e) = trusted.save(&enable_store) {
             tracing::warn!(
                 plugin = %id,

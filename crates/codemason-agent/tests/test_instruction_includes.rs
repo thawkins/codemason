@@ -11,6 +11,9 @@
 //! `collect_agents_md_content_with_discovery` loader, which is where
 //! `@<path>` expansion is wired in.
 
+#![allow(unsafe_code)]
+
+use std::ffi::OsString;
 use std::fs;
 use tempfile::TempDir;
 
@@ -266,4 +269,67 @@ fn test_lone_quote_include_stays_literal() {
             "{line}: {content}"
         );
     }
+}
+
+/// Restores `XDG_CONFIG_HOME` when the test ends.
+struct XdgGuard(Option<OsString>);
+
+impl XdgGuard {
+    fn set(path: &std::path::Path) -> Self {
+        let saved = std::env::var_os("XDG_CONFIG_HOME");
+        // SAFETY: process-global mutation, serialised by `#[serial]` and the
+        // crate-wide env lock held for this guard's lifetime.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", path) };
+        Self(saved)
+    }
+}
+
+impl Drop for XdgGuard {
+    fn drop(&mut self) {
+        // SAFETY: restores the value saved before this test mutated it, under
+        // the same serialisation.
+        unsafe {
+            match &self.0 {
+                Some(value) => std::env::set_var("XDG_CONFIG_HOME", value),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
+            }
+        }
+    }
+}
+
+/// A project instruction file cannot include a file in the user-global
+/// codemason config dir by walking `..` out of the project: a project file's
+/// only allowed include root is the project itself.
+#[test]
+#[serial_test::serial]
+fn test_project_include_cannot_reach_global_config_dir() {
+    let _lock = crate::global_env_lock();
+    let root = crate::test_temp_dir().unwrap();
+    let project = root.path().join("proj");
+    let xdg = root.path().join("xdg");
+    let global_dir = xdg.join("codemason");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&global_dir).unwrap();
+    fs::write(
+        global_dir.join("codemason.json"),
+        "{\"secret\":\"TOP SECRET GLOBAL\"}\n",
+    )
+    .unwrap();
+    let _guard = XdgGuard::set(&xdg);
+    fs::write(
+        project.join("AGENTS.md"),
+        "project-marker\n@../xdg/codemason/codemason.json\n",
+    )
+    .unwrap();
+
+    let content = load(&project);
+    assert!(content.contains("project-marker"));
+    assert!(
+        content.contains("include rejected (outside project)"),
+        "escape into the global config dir must be rejected: {content}"
+    );
+    assert!(
+        !content.contains("TOP SECRET GLOBAL"),
+        "global config content must not be inlined: {content}"
+    );
 }

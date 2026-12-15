@@ -531,8 +531,21 @@ fn lexical_normalize(path: &Path) -> PathBuf {
 /// Top-level path-named parameters (`path`, `file_path`, `source`, ...) and
 /// every object nested under an `edits`-style array contribute their
 /// path-named values, so `multi_edit`-style batch inputs are checked too.
-fn candidate_paths(input: &Value) -> Vec<String> {
+/// `patch` and `apply_patch` name their targets inside the patch payload, so
+/// they contribute the file lists from the tools' own parsers: a write target
+/// that exists only in the diff text must not be invisible to the loop's
+/// read-only and scope checks.
+fn candidate_paths(tool_name: &str, input: &Value) -> Vec<String> {
     let mut found = Vec::new();
+    match tool_name {
+        "apply_patch" => {
+            found.extend(codemason_tools_core::apply_patch::permission_paths(input));
+        }
+        "patch" => {
+            found.extend(codemason_tools_core::patch::permission_paths(input));
+        }
+        _ => {}
+    }
     let collect_value = |value: &Value, out: &mut Vec<String>| match value {
         Value::String(s) => out.push(s.clone()),
         Value::Array(items) => {
@@ -941,7 +954,10 @@ impl LoopSpec {
             )
         } else {
             (
-                candidate_paths(input).iter().map(resolve).collect(),
+                candidate_paths(tool_name, input)
+                    .iter()
+                    .map(resolve)
+                    .collect(),
                 Vec::new(),
             )
         };

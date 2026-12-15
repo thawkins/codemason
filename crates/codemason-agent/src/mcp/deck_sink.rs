@@ -215,11 +215,7 @@ impl McpDeckSink {
             .call_tool(server_id, tool_name, arguments)
             .await
             .map_err(|e| format!("`{tool_name}` failed: {e}"))?;
-        if result
-            .get("is_error")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if result_is_error(&result) {
             return Err(format!("`{tool_name}` rejected: {}", result_text(&result)));
         }
         let payload = result
@@ -477,10 +473,11 @@ impl McpDeckSink {
     /// Call one MCP tool and turn a server-side rejection into an error.
     ///
     /// [`McpClient::call_tool`] only fails when the *transport* fails; a tool
-    /// the server refuses comes back as a successful call whose `is_error` is
-    /// `true` and whose text carries the reason. Ignoring that flag is what let
-    /// an export report success for a presentation that was never created, so
-    /// every call this module makes goes through here.
+    /// the server refuses comes back as a successful call whose error flag is
+    /// `true` (`is_error` from the rmcp path, `isError` on the HTTP wire) and
+    /// whose text carries the reason. Ignoring that flag is what let an export
+    /// report success for a presentation that was never created, so every call
+    /// this module makes goes through here.
     async fn call_checked(
         &self,
         client: &McpClient,
@@ -492,11 +489,7 @@ impl McpDeckSink {
             .call_tool(server_id, tool_name, arguments)
             .await
             .map_err(|e| format!("`{tool_name}` failed: {e}"))?;
-        if result
-            .get("is_error")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if result_is_error(&result) {
             return Err(format!("`{tool_name}` rejected: {}", result_text(&result)));
         }
         Ok(())
@@ -1095,11 +1088,7 @@ impl SlideBuilder<'_> {
             )
             .await
             .map_err(|e| format!("`{what}` failed: {e}"))?;
-        if result
-            .get("is_error")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
+        if result_is_error(&result) {
             // A styling command is an enhancement: a server that does not know it
             // still produces a readable slide, so the caller logs it and the deck
             // keeps the plain title-and-body shape.
@@ -1116,6 +1105,19 @@ impl SlideBuilder<'_> {
             .unwrap_or(Value::Null);
         Ok(payload)
     }
+}
+
+/// Whether a JSON-RPC tool result reports a server-side tool error.
+///
+/// The MCP wire spelling is `isError`; the rmcp client path synthesises
+/// `is_error`, while the HTTP transport returns the JSON-RPC result untouched.
+/// Accept both so a refusal over either transport fails the export.
+fn result_is_error(result: &Value) -> bool {
+    result
+        .get("is_error")
+        .or_else(|| result.get("isError"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// The text a tool result carries, for an error message.

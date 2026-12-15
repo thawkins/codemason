@@ -234,6 +234,7 @@ impl PluginManager {
         set_enabled(
             self.trusted_enable_store().unwrap_or(&plugin.store),
             plugin_id,
+            &plugin.dir,
             true,
         )?;
         let report = match plugin.outcome {
@@ -272,6 +273,7 @@ impl PluginManager {
         set_enabled(
             self.trusted_enable_store().unwrap_or(&plugin.store),
             plugin_id,
+            &plugin.dir,
             false,
         )?;
 
@@ -671,9 +673,19 @@ pub(crate) fn scan_id(plugin: &ScannedPlugin) -> String {
     }
 }
 
-/// Persist the enable flag for one plugin in its store ledger.
-fn set_enabled(store: &std::path::Path, plugin_id: &str, enabled: bool) -> Result<(), PluginError> {
+/// Persist the enable flag for one plugin in its store ledger, binding it to
+/// the plugin's own directory (SEC-007) so a same-id plugin elsewhere cannot
+/// inherit the flag by id alone.
+fn set_enabled(
+    store: &std::path::Path,
+    plugin_id: &str,
+    plugin_dir: &std::path::Path,
+    enabled: bool,
+) -> Result<(), PluginError> {
     let mut ledger = StoreLedger::load(store);
-    ledger.state_mut(plugin_id).enabled = enabled;
+    let state = ledger.state_mut(plugin_id);
+    state.enabled = enabled;
+    state.plugin_root =
+        Some(std::fs::canonicalize(plugin_dir).unwrap_or_else(|_| plugin_dir.to_path_buf()));
     ledger.save(store)
 }

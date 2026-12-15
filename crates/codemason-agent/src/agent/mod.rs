@@ -1770,12 +1770,18 @@ pub fn collect_agents_md_content_with_discovery(
         return (String::new(), discovery);
     }
 
-    // Roots that included files are allowed to live under (working dir +
-    // global codemason data dir). Prevents `../` escapes to arbitrary paths.
-    let mut include_roots: Vec<std::path::PathBuf> = Vec::with_capacity(2);
-    include_roots.push(working_dir.to_path_buf());
-    if let Some(ref gd) = global_dir {
-        include_roots.push(gd.clone());
+    // Roots that included files are allowed to live under: only the root the
+    // loaded instruction file itself lives in. A project instruction file may
+    // include project files; a global one global files. Allowing both roots
+    // let repository content traverse `..` out of the project into the
+    // user-global config dir (e.g. `codemason.json`).
+    let mut include_roots: Vec<std::path::PathBuf> = Vec::with_capacity(1);
+    if used_global {
+        if let Some(ref gd) = global_dir {
+            include_roots.push(gd.clone());
+        }
+    } else {
+        include_roots.push(working_dir.to_path_buf());
     }
 
     // Build result content from the SINGLE loaded file only

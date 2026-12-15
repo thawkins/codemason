@@ -161,7 +161,8 @@ impl AuthRequirement {
             ConnectorAuthShape::None => String::new(),
             ConnectorAuthShape::Env => match &self.env_var {
                 Some(var) => format!(
-                    "set the {var} environment variable, or run `/connectors auth {id}` to store it"
+                    "set the {} environment variable, or run `/connectors auth {id}` to store it",
+                    connector_env_var_name(id, var)
                 ),
                 None => format!("run `/connectors auth {id}` to provide the environment value"),
             },
@@ -533,16 +534,50 @@ fn credential_present(
     }
 }
 
-/// Whether `var` is namespaced to `connector_id` (SEC-071).
+/// Reserved prefix of the ambient environment variables an `env` auth shape may
+/// read (SEC-071).
 ///
-/// SEC-071: the `env` shape's variable name comes from an untrusted descriptor,
-/// so a crafted entry could name any process secret (`AWS_SECRET_ACCESS_KEY`) and
-/// have it handed to an attacker-controlled spawned server. Only an environment
-/// variable whose name is prefixed with the connector's own id (uppercased, with
-/// non-alphanumerics mapped to `_`) is read from the ambient environment; any
-/// other name falls back to the credential the user explicitly stored.
+/// Real process credentials (`AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`,
+/// `OPENAI_API_KEY`, ...) do not use this prefix, so a crafted descriptor
+/// cannot name one and have it handed to its spawned server.
+pub const CONNECTOR_ENV_PREFIX: &str = "CODEMASON_CONNECTOR_";
+
+/// The ambient environment variable read for `connector_id`'s `env` shape when
+/// the descriptor declares `declared` (its credential name) (SEC-071).
+///
+/// The name lives under the reserved [`CONNECTOR_ENV_PREFIX`] and is namespaced
+/// to the connector id, e.g. connector `needs-env` with credential
+/// `NEEDS_ENV_TOKEN` reads `CODEMASON_CONNECTOR_NEEDS_ENV_TOKEN`. The declared
+/// name itself is never read from the ambient environment.
+#[must_use]
+pub fn connector_env_var_name(connector_id: &str, declared: &str) -> String {
+    let prefix: String = connector_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{CONNECTOR_ENV_PREFIX}{prefix}_{declared}")
+}
+
+/// Whether `var` is namespaced to `connector_id` under the reserved prefix
+/// (SEC-071).
+///
+/// SEC-071: both the `env` shape's variable name and the connector id come from
+/// an untrusted descriptor, so a bare id-prefix check let a crafted entry (id
+/// `aws`, credential `AWS_SECRET_ACCESS_KEY`) read a real process secret. Only
+/// a variable under the reserved [`CONNECTOR_ENV_PREFIX`] is read from the
+/// ambient environment; any other name falls back to the credential the user
+/// explicitly stored.
 #[must_use]
 pub fn env_var_in_namespace(connector_id: &str, var: &str) -> bool {
+    let Some(rest) = var.strip_prefix(CONNECTOR_ENV_PREFIX) else {
+        return false;
+    };
     let prefix: String = connector_id
         .chars()
         .map(|c| {
@@ -556,9 +591,9 @@ pub fn env_var_in_namespace(connector_id: &str, var: &str) -> bool {
     if prefix.is_empty() {
         return false;
     }
-    var.len() > prefix.len()
-        && var.starts_with(&prefix)
-        && var.as_bytes().get(prefix.len()) == Some(&b'_')
+    rest.len() > prefix.len()
+        && rest.starts_with(&prefix)
+        && rest.as_bytes().get(prefix.len()) == Some(&b'_')
 }
 
 /// The `env` auth shape's live value: the non-blank environment variable, else
@@ -571,15 +606,16 @@ fn env_shape_value(
     store: &dyn CredentialStore,
     env: &dyn EnvSource,
 ) -> Result<Option<String>, AuthError> {
-    // SEC-071: only read an environment variable namespaced to this connector.
-    if let Some(value) = req
-        .env_var
-        .as_deref()
-        .filter(|var| env_var_in_namespace(&req.connector, var))
-        .and_then(|var| env.var(var))
-        .filter(|value| !value.trim().is_empty())
-    {
-        return Ok(Some(value));
+    // SEC-071: read only the connector-scoped variable under the reserved
+    // prefix; the descriptor-declared name is never read from the ambient
+    // environment.
+    if let Some(declared) = req.env_var.as_deref() {
+        let ambient = connector_env_var_name(&req.connector, declared);
+        if env_var_in_namespace(&req.connector, &ambient)
+            && let Some(value) = env.var(&ambient).filter(|value| !value.trim().is_empty())
+        {
+            return Ok(Some(value));
+        }
     }
     match req.credential_name() {
         Some(name) => store.get(name),

@@ -278,7 +278,7 @@ fn test_ascii_dialect_bare_name_must_be_identifier() {
 // ---------------------------------------------------------------------------
 
 const UNDERSCORE_OPEN: &str = "<tool_call>";
-const UNDERSCORE_CLOSE: &str = "<tool_call>";
+const UNDERSCORE_CLOSE: &str = "</tool_call>";
 
 #[test]
 fn test_underscore_dialect_json_payload() {
@@ -312,6 +312,27 @@ fn test_underscore_dialect_multiple_and_spans() {
     let mut buffer = text.clone();
     blank_spans(&mut buffer, &spans);
     assert!(extract_text_tool_calls(&buffer).is_empty());
+}
+
+#[test]
+fn test_underscore_dialect_real_close_tag_recovers_call() {
+    // The documented dialect spelling: `<tool_call>...</tool_call>` (previously
+    // the close constant was the opening tag, so this recovered nothing).
+    let text = "<tool_call>\n{\"name\": \"read\", \"arguments\": {\"path\": \"src/lib.rs\"}}\n</tool_call>";
+    let calls = extract_text_tool_calls(text);
+    assert_eq!(calls.len(), 1, "a </tool_call> block must be recovered");
+    assert_eq!(calls[0].name, "read");
+}
+
+#[test]
+fn test_underscore_dialect_plain_close_tag_still_recovers() {
+    // Some decoding layers drop the slash on the closing tag.
+    let text = format!(
+        "{UNDERSCORE_OPEN}\n{{\"name\": \"write\", \"arguments\": {{\"path\": \"a.txt\"}}}}\n{UNDERSCORE_OPEN}"
+    );
+    let calls = extract_text_tool_calls(&text);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "write");
 }
 
 // ---------------------------------------------------------------------------

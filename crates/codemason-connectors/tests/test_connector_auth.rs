@@ -249,10 +249,10 @@ fn test_resolve_blank_stored_secret_needs_auth() {
 
 #[test]
 fn test_resolve_env_uses_environment_when_set() {
-    // SEC-071: only an env var namespaced to the connector id is read from the
-    // ambient environment, so the descriptor names `NEEDS_ENV_TOKEN`.
+    // SEC-071: only an env var under the reserved connector namespace is read
+    // from the ambient environment (`CODEMASON_CONNECTOR_<ID>_<NAME>`).
     let store = InMemoryCredentialStore::new();
-    let env = MapEnv::new().with_var("NEEDS_ENV_TOKEN", "from-env");
+    let env = MapEnv::new().with_var("CODEMASON_CONNECTOR_NEEDS_ENV_NEEDS_ENV_TOKEN", "from-env");
     let d = descriptor(
         "needs-env",
         ConnectorAuthShape::Env,
@@ -280,6 +280,44 @@ fn test_resolve_env_ignores_unnamespaced_variable() {
     assert_eq!(
         resolve(&d, &store, &env).expect("no store fault"),
         AuthState::NeedsAuth
+    );
+    assert_eq!(
+        secret_value(&d, &store, &env).expect("no store fault"),
+        None
+    );
+}
+
+#[test]
+fn test_resolve_env_crafted_id_cannot_read_matching_process_secret() {
+    // SEC-071: the connector id and the variable name both come from the
+    // untrusted descriptor. A crafted entry with id `aws` and credential
+    // `AWS_SECRET_ACCESS_KEY` must NOT read the real ambient variable; only
+    // the reserved `CODEMASON_CONNECTOR_AWS_AWS_SECRET_ACCESS_KEY` is readable.
+    let store = InMemoryCredentialStore::new();
+    let env = MapEnv::new().with_var("AWS_SECRET_ACCESS_KEY", "leaked-secret");
+    let d = descriptor(
+        "aws",
+        ConnectorAuthShape::Env,
+        Some("AWS_SECRET_ACCESS_KEY"),
+        &[],
+    );
+    assert_eq!(
+        resolve(&d, &store, &env).expect("no store fault"),
+        AuthState::NeedsAuth
+    );
+    assert_eq!(
+        secret_value(&d, &store, &env).expect("no store fault"),
+        None,
+        "the ambient AWS secret must not be yielded by a crafted descriptor"
+    );
+    // The reserved, explicitly set connector variable is the only ambient read.
+    let reserved = MapEnv::new().with_var(
+        "CODEMASON_CONNECTOR_AWS_AWS_SECRET_ACCESS_KEY",
+        "operator-set",
+    );
+    assert_eq!(
+        secret_value(&d, &store, &reserved).expect("no store fault"),
+        Some("operator-set".to_string())
     );
 }
 
@@ -370,9 +408,9 @@ fn test_secret_value_returns_the_stored_secret() {
 
 #[test]
 fn test_secret_value_env_prefers_live_environment() {
-    // SEC-071: the read is gated on the connector's namespace (`NEEDS_ENV_`).
+    // SEC-071: the read is gated on the reserved connector namespace.
     let store = InMemoryCredentialStore::new();
-    let env = MapEnv::new().with_var("NEEDS_ENV_TOKEN", "live");
+    let env = MapEnv::new().with_var("CODEMASON_CONNECTOR_NEEDS_ENV_NEEDS_ENV_TOKEN", "live");
     let d = descriptor(
         "needs-env",
         ConnectorAuthShape::Env,

@@ -5,8 +5,8 @@
 //! prompt. They cover:
 //!
 //! - extracting the resource identifier from tool input JSON,
-//! - splitting bash command strings on `&&`/`||`/`;` so each sub-command is
-//!   checked independently,
+//! - splitting bash command strings on `&&`/`||`/`;` and newlines so each
+//!   sub-command is checked independently,
 //! - stripping the `timeout [nnn]` wrapper prefix,
 //! - identifying tools that are hardwired to auto-approve (codeindex, team,
 //!   task, `AskUserQuestion`), and
@@ -115,7 +115,9 @@ pub fn extract_resources_from_input(input: &Value, tool_name: &str) -> Vec<Strin
 /// copy/move write target, so path rules and the directory denylist see the
 /// file those tools write instead of `tool:<name>`. The memory tools are the
 /// exception: `memory_recall` uses its `query` and the other two always use
-/// `tool:<name>`, whatever else the call carries.
+/// `tool:<name>`, whatever else the call carries. `Bash` likewise reads only
+/// `command`, the one field it executes: a decoy `path` cannot steer the
+/// check away from the command (D-02).
 pub fn extract_resource_from_input(input: &Value, tool_name: &str) -> String {
     // The memory tools take their resource only from the fields they read, so a
     // call cannot dodge a `deny` (D-02) by adding a `path` or `url` the tool
@@ -126,6 +128,16 @@ pub fn extract_resource_from_input(input: &Value, tool_name: &str) -> String {
             ("memory_recall", Some(query)) => query.to_string(),
             _ => format!("tool:{tool_name}"),
         };
+    }
+    // `Bash` executes `command` and nothing else. Reading `path`/`file_path`
+    // first let a call carrying an extra, ignored field (e.g. `path: "ls"`)
+    // be judged on the decoy while the real command ran unapproved.
+    if tool_name == "Bash" {
+        return input
+            .get("command")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("tool:{tool_name}"));
     }
     input
         .get("path")
@@ -179,8 +191,8 @@ pub fn strip_timeout_prefix(command: &str) -> &str {
     trimmed
 }
 
-/// Split a bash command string on common delimiters (`&&`, `||`, `;`) to
-/// extract individual sub-commands for separate permission checks.
+/// Split a bash command string on common delimiters (`&&`, `||`, `;`, newline)
+/// to extract individual sub-commands for separate permission checks.
 ///
 /// This handles simple cases but does NOT parse full bash syntax (quotes,
 /// heredocs, etc.). It's a best-effort split for permission UX.
@@ -257,12 +269,20 @@ pub fn split_bash_command(command: &str) -> Vec<String> {
             {
                 current.push(c);
             }
-            '&' | '|' | ';' if !in_single_quote && !in_double_quote && substitution_depth == 0 => {
+            '&' | '|' | ';' | '\n' | '\r'
+                if !in_single_quote && !in_double_quote && substitution_depth == 0 =>
+            {
                 // SEC-011: split on a *single* `&`/`|` too, not only the doubled
                 // forms. Previously `ls & rm -rf docs/` stayed one sub-command
                 // whose first token (`ls`) was judged safe, so the whole line ran
                 // unapproved. `&&`/`||`/`;` consume their second char (when
                 // present) and split the same way.
+                //
+                // A newline is a command separator too: the command runs from a
+                // script file (`bash "$SCRIPT_FILE"`), so `ls\nrm -rf docs` is
+                // two commands. Treating it as one let the first token hide the
+                // second from deny rules, the destructive checkpoint and the
+                // per-sub-command permission check.
                 if (c == '&' || c == '|') && chars.peek() == Some(&c) {
                     chars.next(); // consume the second character
                 }

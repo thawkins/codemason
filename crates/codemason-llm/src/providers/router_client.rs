@@ -416,18 +416,28 @@ impl RouterClient {
         // user may rotate a key mid-session), so a cached client is only
         // valid while both are unchanged. The credential part covers the AWS
         // credentials Bedrock resolves inside `create_client`. A hash avoids
-        // keeping another copy of any secret.
+        // keeping another copy of any secret. Resolving Bedrock credentials
+        // reads `~/.aws/credentials`, so it runs on the blocking pool rather
+        // than on the runtime worker this async request is scheduled on.
         let credential_fingerprint = {
             use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            super::bedrock_credentials::client_credential_fingerprint(
-                &entry.provider_id,
-                &api_key,
-                &options,
-            )
-            .hash(&mut hasher);
-            base_url.hash(&mut hasher);
-            hasher.finish()
+            let provider_id = entry.provider_id.clone();
+            let key_for_hash = api_key.clone();
+            let options_for_hash = options.clone();
+            let base_for_hash = base_url.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                super::bedrock_credentials::client_credential_fingerprint(
+                    &provider_id,
+                    &key_for_hash,
+                    &options_for_hash,
+                )
+                .hash(&mut hasher);
+                base_for_hash.hash(&mut hasher);
+                hasher.finish()
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("credential fingerprint task failed: {e}"))?
         };
         let downstream = match self.downstream_clients.lock().ok().and_then(|g| {
             g.get(&cache_key)

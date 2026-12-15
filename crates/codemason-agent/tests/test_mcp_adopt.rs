@@ -176,6 +176,60 @@ fn plain_command_requires_all_basenames_to_match() {
     assert!(!orphan_cmdline_matches(b"\0\0", "node", &args));
 }
 
+/// A plain command matches only a process carrying the configured arguments,
+/// so an unrelated `node`/`python3`/`docker` process is never swept.
+#[cfg(unix)]
+#[test]
+fn plain_command_matches_configured_args_and_rejects_others() {
+    let args = vec!["/srv/mcp-server/index.js".to_string()];
+    assert!(orphan_cmdline_matches(
+        b"node\0/srv/mcp-server/index.js\0",
+        "node",
+        &args
+    ));
+    // A different script run by the same interpreter is not an orphan of this config.
+    assert!(!orphan_cmdline_matches(
+        b"node\0/home/u/.local/share/other-service/index.js\0",
+        "node",
+        &args
+    ));
+    // No arguments, or extra arguments, do not match the configured invocation.
+    assert!(!orphan_cmdline_matches(b"node\0", "node", &args));
+    assert!(!orphan_cmdline_matches(
+        b"node\0/srv/mcp-server/index.js\0--inspect\0",
+        "node",
+        &args
+    ));
+    // docker and python services likewise.
+    let docker = vec![
+        "run".to_string(),
+        "-i".to_string(),
+        "--rm".to_string(),
+        "mcp/image".to_string(),
+    ];
+    assert!(orphan_cmdline_matches(
+        b"docker\0run\0-i\0--rm\0mcp/image\0",
+        "docker",
+        &docker
+    ));
+    assert!(!orphan_cmdline_matches(
+        b"docker\0run\0-d\0nginx\0",
+        "docker",
+        &docker
+    ));
+    let python = vec!["-m".to_string(), "mcp_server".to_string()];
+    assert!(orphan_cmdline_matches(
+        b"python3\0-m\0mcp_server\0",
+        "python3",
+        &python
+    ));
+    assert!(!orphan_cmdline_matches(
+        b"python3\0-m\0http.server\0",
+        "python3",
+        &python
+    ));
+}
+
 /// A Windows-style `npx.exe` / path-laden command line still matches: the
 /// `.exe` suffix and directory components are stripped before comparison.
 #[cfg(unix)]

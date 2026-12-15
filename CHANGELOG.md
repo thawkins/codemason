@@ -168,6 +168,19 @@
 
 ### Fixed
 
+- Security remediation from the 2026-12-15 scan (17 blockers, 13 root causes):
+  Bash permission checks read only `command` (not a decoy `path`) and split
+  chained commands on `\n`/`\r`; `Permission::from` keeps unknown categories
+  (`git:write`, `github:write`, `trigger:write`, ...) as `Custom` instead of
+  collapsing them; a project-store plugin can no longer inherit a global enable
+  for the same id; a loop's read-only paths and scope now also cover
+  `apply_patch`/`patch` payload paths; research `body_path` and instruction
+  `@include` never escape the item/file root; connector credentials are read
+  only from `CODEMASON_CONNECTOR_<ID>_<DECLARED>` (SEC-071); teammate targeting
+  and dismissal are scoped by the leader session; the MCP orphan sweep matches
+  configured argv; the deck sink accepts `is_error`; the underscore tool-call
+  close tag is recognised; and Bedrock's credential-file fingerprint runs under
+  `spawn_blocking` so it cannot stall the async runtime.
 - The activity log now records permission decisions: every permission prompt
   you answer, every prompt that times out (logged as a policy denial), and
   every call a rule or the directory denylist refuses. The Permissions column

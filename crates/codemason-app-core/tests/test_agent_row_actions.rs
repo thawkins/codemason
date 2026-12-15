@@ -211,10 +211,6 @@ async fn test_agent_row_actions_toggle_state_per_row_kind() {
     app.active_tasks[0].status = TaskStatus::Terminating;
     assert_eq!(toggle_of(&app, &target), OFF);
 
-    let mate = |agent_id: &str| AgentTarget::Teammate {
-        team_name: "alpha".to_string(),
-        agent_id: agent_id.to_string(),
-    };
     let (leader, _) = add_leader(
         &mut app,
         &ws,
@@ -227,6 +223,11 @@ async fn test_agent_row_actions_toggle_state_per_row_kind() {
             ("ended", MemberStatus::Stopped),
         ],
     );
+    let mate = |agent_id: &str| AgentTarget::Teammate {
+        leader_session_id: leader.clone(),
+        team_name: "alpha".to_string(),
+        agent_id: agent_id.to_string(),
+    };
     fresh_rows(&mut app);
     assert_eq!(toggle_of(&app, &mate("tm-001")), PAUSE);
     assert_eq!(toggle_of(&app, &mate("tm-002")), RUN);
@@ -256,7 +257,7 @@ async fn test_agent_row_actions_toggle_state_per_row_kind() {
 async fn test_agent_row_actions_unstarted_teammate_toggle_disabled() {
     let ws = workspace("unstarted");
     let (mut app, primary) = app_with_primary(&ws);
-    let (_, dir) = add_leader(&mut app, &ws, &primary, "alpha", &[]);
+    let (leader, dir) = add_leader(&mut app, &ws, &primary, "alpha", &[]);
     let mut store = TeamStore::load(&dir).expect("load");
     let mut member = TeamMember::new("later", "tm-009", "general");
     member.status = MemberStatus::Blocked;
@@ -264,6 +265,7 @@ async fn test_agent_row_actions_unstarted_teammate_toggle_disabled() {
     store.save().expect("save");
     fresh_rows(&mut app);
     let target = AgentTarget::Teammate {
+        leader_session_id: leader,
         team_name: "alpha".to_string(),
         agent_id: "tm-009".to_string(),
     };
@@ -894,7 +896,7 @@ const NO_PAUSE: Toggle = Toggle {
 async fn test_agent_row_actions_unpausable_teammates_toggle_disabled() {
     let ws = workspace("unpausable");
     let (mut app, primary) = app_with_primary(&ws);
-    add_leader(
+    let (leader, _) = add_leader(
         &mut app,
         &ws,
         &primary,
@@ -908,6 +910,7 @@ async fn test_agent_row_actions_unpausable_teammates_toggle_disabled() {
     fresh_rows(&mut app);
     for id in ["tm-001", "tm-002", "tm-003"] {
         let target = AgentTarget::Teammate {
+            leader_session_id: leader.clone(),
             team_name: "alpha".to_string(),
             agent_id: id.to_string(),
         };
@@ -1288,6 +1291,100 @@ async fn test_agent_row_actions_teammate_delete_without_manager() {
             .iter()
             .any(|r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev")),
         "{rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_agent_row_actions_teammate_actions_use_its_own_leader() {
+    let ws_b = workspace("same_name_b");
+    let ws_a = workspace("same_name_a");
+    let (mut app, primary_b) = app_with_primary(&ws_b);
+    // Project B (the launch project) has team alpha with an idle tm-001.
+    let (_leader_b, dir_b) = add_leader(
+        &mut app,
+        &ws_b,
+        &primary_b,
+        "alpha",
+        &[("rev-b", MemberStatus::Idle)],
+    );
+    // Project A has its own team alpha (different leader) with a suspended
+    // tm-001 and a bound manager.
+    let primary_a = app
+        .session_processor
+        .session_manager
+        .create_session(ws_a.clone())
+        .expect("project A session")
+        .id;
+    let (leader_a, dir_a) = add_leader(
+        &mut app,
+        &ws_a,
+        &primary_a,
+        "alpha",
+        &[("rev-a", MemberStatus::Suspended)],
+    );
+    let _manager_a = bind(&app, "alpha", &leader_a, &dir_a);
+
+    let rows = fresh_rows(&mut app);
+    let row_b = rows
+        .iter()
+        .find(|r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev-b"))
+        .expect("project B teammate row");
+    let row_a = rows
+        .iter()
+        .find(|r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev-a"))
+        .expect("project A teammate row");
+
+    // The toggle reads each row's own team: B's tm-001 is idle (Pause), A's
+    // tm-001 is suspended (Run).
+    assert_eq!(
+        toggle_of(&app, &target_of(row_b).expect("target B")),
+        PAUSE,
+        "project B's idle teammate offers Pause"
+    );
+    assert_eq!(
+        toggle_of(&app, &target_of(row_a).expect("target A")),
+        RUN,
+        "project A's suspended teammate offers Run"
+    );
+
+    // Deleting project B's tm-001 removes it from B's roster and leaves
+    // project A's same-named team and manager alone.
+    let at = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev-b"),
+    );
+    assert!(request_row(&mut app, at, RowRequest::Delete));
+    app.row_action_confirm_accept();
+    eventually(|| {
+        TeamStore::load(&dir_b)
+            .map(|s| s.config.member_by_id("tm-001").is_none())
+            .unwrap_or(false)
+    })
+    .await;
+    assert!(
+        TeamStore::load(&dir_a)
+            .expect("load A")
+            .config
+            .member_by_id("tm-001")
+            .is_some(),
+        "project A's tm-001 must survive project B's delete"
+    );
+    assert_eq!(
+        disk_status(&dir_a, "tm-001"),
+        MemberStatus::Suspended,
+        "project A's manager was not asked to shut its teammate down"
+    );
+    let rows = fresh_rows(&mut app);
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev-a")),
+        "project A's teammate row stays listed: {rows:?}"
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| matches!(r, SidebarRow::Teammate { name, .. } if name == "rev-b")),
+        "project B's deleted teammate is not listed again: {rows:?}"
     );
 }
 
