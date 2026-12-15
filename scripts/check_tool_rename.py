@@ -438,6 +438,22 @@ EXEMPTIONS: tuple[Exemption, ...] = (
         "permission-type comparison -- file:write family, not a dispatch (FR-028)",
     ),
     Exemption(
+        "crates/codemason-agent/src/session/permissions.rs",
+        ("edit", "write"),
+        '"file" | "read" | "edit" | "write" => BoundaryTarget::FileSystem,',
+        1,
+        "boundary_for_permission -- permission-type families mapped to the "
+        "activity log's boundary, not a dispatch (FR-028)",
+    ),
+    Exemption(
+        "crates/codemason-agent/src/session/permissions.rs",
+        ("bash",),
+        '"bash" | "shell" => BoundaryTarget::Shell,',
+        1,
+        "boundary_for_permission -- the bash:execute permission family mapped "
+        "to the activity log's boundary, not a dispatch (FR-028)",
+    ),
+    Exemption(
         "crates/codemason-agent/src/tool/aliases.rs",
         ("ask_user",),
         '"ask_user"',

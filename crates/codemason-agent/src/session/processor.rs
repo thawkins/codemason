@@ -1628,6 +1628,43 @@ impl SessionProcessor {
         }
     }
 
+    /// The sink a dispatch's permission checks report their decisions to
+    /// (FR-005), appending each to the activity log under `run_id`. `None`
+    /// when activity logging is off or its writer has not started.
+    async fn permission_log_sink(
+        &self,
+        run_id: &codemason_types::id::RunId,
+    ) -> Option<crate::session::permissions::PermissionDecisionSink> {
+        if !codemason_config::activity_log::is_enabled() {
+            return None;
+        }
+        let tx = self.activity_log_tx.lock().await.clone()?;
+        let run_id = run_id.clone();
+        Some(Arc::new(
+            move |record: crate::session::permissions::PermissionDecisionRecord| {
+                let run_id = run_id.clone();
+                // A closed channel means the writer has stopped (shutdown);
+                // there is nowhere left to record to.
+                if tx
+                    .send(Box::new(move |log: &codemason_storage::ActivityLog| {
+                        if let Err(e) = log.record_permission_decision(
+                            &run_id,
+                            record.tool,
+                            record.principal,
+                            record.boundary,
+                            record.granted,
+                        ) {
+                            tracing::warn!(error = %e, "activity_log: recording failed");
+                        }
+                    }))
+                    .is_err()
+                {
+                    tracing::debug!("activity_log: writer stopped; permission decision dropped");
+                }
+            },
+        ))
+    }
+
     /// A sink for an MCP client built outside the processor (the launch
     /// project's shared client), so its servers' notifications join the queue.
     #[must_use]
@@ -5851,6 +5888,7 @@ mod tool_phase {
                         loop_checkpoint,
                         checkpoint_timeout_secs,
                         pending_verdicts: self.pending_verdicts.clone(),
+                        permission_log: self.permission_log_sink(&env.run_id).await,
                     };
                     // Before the spawn, so the watchdog sees a question the
                     // call asks at once (see `run_under_tool_watchdog`).

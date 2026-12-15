@@ -160,8 +160,9 @@ Progress:
   through `pause_autofix_if_current` from the watcher, FR-19, and
   `set_session_autofix` clears the pause). Owner decisions open, each a
   spec'd feature never wired:
-  - `ActivityLog::record_permission_decision`: permission decisions are
-    never written to the activity log.
+  - `ActivityLog::record_permission_decision`: resolved (owner decision
+    2026-12-15). The permission stage now records each answered or timed-out
+    prompt and each policy refusal; allows without a prompt are not logged.
   - `ActivityLog::expire_runs_older_than` and `run_last_activity`: activity
     runs are never expired (FR-016 retention).
   - `delete_initiative`: initiatives can be created and updated but never

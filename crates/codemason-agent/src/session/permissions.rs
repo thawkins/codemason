@@ -731,6 +731,78 @@ tokio::task_local! {
     static PERMISSION_CALL: codemason_types::event::PermissionToolCall;
 }
 
+tokio::task_local! {
+    /// Where the permission checks of the current dispatch report the
+    /// decisions the activity log records (see [`with_permission_log`]).
+    static PERMISSION_LOG: Option<PermissionDecisionSink>;
+}
+
+/// One permission decision the activity log records (FR-005): an answered or
+/// timed-out prompt, or a refusal by policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionDecisionRecord {
+    /// The tool the decision applies to.
+    pub tool: String,
+    /// Who decided: the operator at a prompt, or policy (a rule, the
+    /// denylist, or a prompt's timeout).
+    pub principal: codemason_types::activity::Principal,
+    /// The boundary the tool would cross.
+    pub boundary: codemason_types::activity::BoundaryTarget,
+    /// Whether the call was allowed.
+    pub granted: bool,
+}
+
+/// Receives the [`PermissionDecisionRecord`]s of a dispatch.
+pub type PermissionDecisionSink = Arc<dyn Fn(PermissionDecisionRecord) + Send + Sync>;
+
+/// Run `check` (one or more [`check_permission_with_prompt`] calls) with
+/// `sink` receiving the decisions worth an activity-log entry. `None` records
+/// nothing.
+///
+/// A decision that lets a call through without asking (an allow rule,
+/// auto-approve, YOLO, a hardwired tool) is not reported: the tool-call event
+/// already says the call ran, and one more entry per call would double the
+/// log for no new fact.
+pub async fn with_permission_log<F: std::future::Future>(
+    sink: Option<PermissionDecisionSink>,
+    check: F,
+) -> F::Output {
+    PERMISSION_LOG.scope(sink, check).await
+}
+
+/// The sandbox boundary a permission category crosses, for the activity log.
+#[must_use]
+pub fn boundary_for_permission(permission: &str) -> codemason_types::activity::BoundaryTarget {
+    use codemason_types::activity::BoundaryTarget;
+    let family = permission.split(':').next().unwrap_or(permission);
+    match family {
+        "file" | "read" | "edit" | "write" => BoundaryTarget::FileSystem,
+        "bash" | "shell" => BoundaryTarget::Shell,
+        "network" | "web" => BoundaryTarget::Network,
+        "mcp" => BoundaryTarget::Mcp,
+        _ => BoundaryTarget::Other(permission.to_string()),
+    }
+}
+
+/// Report one decision to the dispatch's sink, when it has one.
+fn log_decision(
+    tool_name: &str,
+    permission: &str,
+    principal: codemason_types::activity::Principal,
+    granted: bool,
+) {
+    // Outside a dispatch (a test, a direct check) no sink is scoped, and the
+    // decision simply goes unrecorded.
+    if let Ok(Some(sink)) = PERMISSION_LOG.try_with(Clone::clone) {
+        sink(PermissionDecisionRecord {
+            tool: tool_name.to_string(),
+            principal,
+            boundary: boundary_for_permission(permission),
+            granted,
+        });
+    }
+}
+
 /// Run `check` (a [`check_permission_with_prompt`] call) for the tool call
 /// `call`: any prompt it raises carries `call`, the call's id, name and the
 /// input it will run with, in its `PermissionRequested` event.
@@ -814,6 +886,12 @@ async fn prompt_for_permission(
                     continue;
                 }
                 // If user chose 'Always', record the grant.
+                log_decision(
+                    tool_name,
+                    permission,
+                    codemason_types::activity::Principal::Operator,
+                    allowed,
+                );
                 if allowed && decision == crate::permission::PermissionDecision::Always {
                     let mut c = checker.write();
                     c.record_always(permission, resource);
@@ -838,6 +916,13 @@ async fn prompt_for_permission(
             Err(_) => {
                 // Timeout counts as denial (FR-015).
                 debug!("Permission request timeout for {tool_name}");
+                // Nobody answered: the safe default decided, not a person.
+                log_decision(
+                    tool_name,
+                    permission,
+                    codemason_types::activity::Principal::Policy,
+                    false,
+                );
                 return Ok(PermissionAction::Deny);
             }
             _ => continue,
@@ -934,6 +1019,12 @@ pub async fn check_permission_with_prompt(
     if MEMORY_TOOLS.contains(&tool_name)
         && checker.read().check(permission, resource) == PermissionAction::Deny
     {
+        log_decision(
+            tool_name,
+            permission,
+            codemason_types::activity::Principal::Policy,
+            false,
+        );
         return Ok(PermissionAction::Deny);
     }
 
@@ -963,6 +1054,12 @@ pub async fn check_permission_with_prompt(
 
         // Denylist takes precedence - immediately reject
         if denylist.is_match(resource) {
+            log_decision(
+                tool_name,
+                permission,
+                codemason_types::activity::Principal::Policy,
+                false,
+            );
             return Ok(PermissionAction::Deny);
         }
 
@@ -997,6 +1094,15 @@ pub async fn check_permission_with_prompt(
                 .await;
             }
             // Explicit policy decision - no prompt needed, no I/O performed.
+            // Only a refusal is recorded; an allow is the tool-call event.
+            if action == PermissionAction::Deny {
+                log_decision(
+                    tool_name,
+                    permission,
+                    codemason_types::activity::Principal::Policy,
+                    false,
+                );
+            }
             Ok(action)
         }
         PermissionAction::Ask => {

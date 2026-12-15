@@ -8,6 +8,12 @@
 activity file. Use it to enable or disable recording, inspect past runs, and
 -- with the mandatory `--yes` guard -- delete or export a specific run.
 
+A run's events include its permission decisions: each permission prompt you
+answer (`principal: operator`), each prompt that times out, and each call a
+rule or the directory denylist refuses (`principal: policy`, `granted:
+false`). A call a rule, auto-approve or YOLO lets through without asking adds
+no decision event; its tool-call event already records it.
+
 ## Syntax
 
 ```

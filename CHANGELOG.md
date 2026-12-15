@@ -168,6 +168,11 @@
 
 ### Fixed
 
+- The activity log now records permission decisions: every permission prompt
+  you answer, every prompt that times out (logged as a policy denial), and
+  every call a rule or the directory denylist refuses. The Permissions column
+  of the per-run activity report counted these but always read 0. Calls a rule
+  or auto-approve allows without asking are not logged separately.
 - A loop's read-only paths (FR-021) and scope (FR-022) now hold however the
   model spells a path: `./tests/a.rs`, an absolute path and `src/../tests/a.rs`
   are resolved against the working directory before matching. Before, only the
