@@ -361,3 +361,54 @@ fn orphan_sweep_ignores_a_unrelated_process() {
         "no process should match a package that is not running: {found:?}"
     );
 }
+
+/// A shared interpreter with no positional argument cannot identify one
+/// server: a bare `node`/`python3` configuration must not sweep unrelated
+/// reparented processes of the same name. A dedicated binary with no arguments
+/// is still identified by its own name.
+#[cfg(unix)]
+#[test]
+fn orphan_match_refuses_a_shared_interpreter_without_a_positional_argument() {
+    assert!(!orphan_cmdline_matches(b"node\0", "node", &[]));
+    assert!(!orphan_cmdline_matches(
+        b"python3\0-i\0",
+        "python3",
+        &["-i".to_string()]
+    ));
+    assert!(!orphan_cmdline_matches(
+        b"/usr/bin/docker\0--version\0",
+        "docker",
+        &["--version".to_string()]
+    ));
+    // A dedicated MCP binary with no arguments is still matched by its name.
+    assert!(orphan_cmdline_matches(
+        b"/opt/mcp/my-mcp-server\0",
+        "my-mcp-server",
+        &[]
+    ));
+}
+
+/// A process systemd started for a service unit is a live user service, not an
+/// orphan re-parented to the user manager after its launcher died: a `.service`
+/// leaf cgroup is excluded, while a scope (the re-parented launcher's descendant)
+/// is not.
+#[cfg(unix)]
+#[test]
+fn cgroup_service_unit_is_not_an_orphan_of_a_dead_launcher() {
+    use codemason_agent::mcp::cgroup_is_service_unit;
+
+    // A live per-user service unit: its leaf cgroup is `<unit>.service`.
+    assert!(cgroup_is_service_unit(
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/myservice.service\n"
+    ));
+    assert!(cgroup_is_service_unit(
+        "3:memory:/user.slice/user-1000.slice/user@1000.service/app.slice/myservice.service\n"
+    ));
+    // A terminal/application scope keeps its scope leaf when re-parented to the
+    // user manager, so it stays a sweep candidate.
+    assert!(!cgroup_is_service_unit(
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.gnome.Terminal.slice/vte-spawn-1.scope\n"
+    ));
+    // No cgroup lines means it cannot be classed as a service unit.
+    assert!(!cgroup_is_service_unit(""));
+}

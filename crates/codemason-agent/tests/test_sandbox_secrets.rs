@@ -549,3 +549,37 @@ async fn a_missing_live_credential_fails_provisioning_without_host_execution() {
         Some(BackendErrorKind::Provision)
     );
 }
+
+/// A descriptor whose credential names are all blank requests no credential:
+/// it stays keyless, while a non-blank name that resolves to nothing is a
+/// provisioning failure rather than a keyless adapter.
+#[test]
+fn remote_credentials_with_only_blank_names_are_keyless() {
+    let descriptor = remote_descriptor(None, vec!["   ".to_string()]);
+    let backend = RemoteBackend::resolve_credentials(&descriptor, &MapSecretResolver::default())
+        .expect("blank names request no credential");
+    assert!(!backend.has_bearer_key());
+}
+
+/// A resolution failure is carried by the adapter and fails closed at use,
+/// naming the missing credential, instead of running unauthenticated.
+#[tokio::test]
+async fn remote_credential_resolution_error_fails_closed_at_use() {
+    use codemason_agent::backend::RemoteErrorKind;
+
+    let descriptor = remote_descriptor(None, vec![EXAMPLE_KEY.to_string()]);
+    let error = RemoteBackend::resolve_credentials(&descriptor, &MapSecretResolver::default())
+        .expect_err("a missing credential must fail resolution");
+    let backend = RemoteBackend::from_resolution_error(&descriptor, error);
+    assert!(backend.credential_error().is_some());
+
+    let error = backend
+        .create_session("local-credential-error", std::path::Path::new("/work"))
+        .await
+        .expect_err("a backend carrying a credential failure must fail closed");
+    assert_eq!(error.kind(), RemoteErrorKind::Unreachable);
+    assert!(
+        error.message().contains(EXAMPLE_KEY),
+        "the failure names the missing credential: {error}"
+    );
+}

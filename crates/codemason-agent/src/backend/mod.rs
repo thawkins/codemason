@@ -352,11 +352,32 @@ pub fn resolve_backend_with_secrets(
             // directory does not affect the remote conversation, so it is left out
             // of the key to keep two local sessions on one server sharing a pool.
             let key = remote_cache_key(&descriptor, has_store);
-            cached_backend(&key, || {
-                let backend = RemoteBackend::resolve_credentials(&descriptor, resolver.as_ref())
-                    .unwrap_or_else(|_| RemoteBackend::from_descriptor(&descriptor));
-                Arc::new(backend)
-            })
+            // Resolve the credentials before caching: a failure must fail
+            // closed (naming the credential) and must not cache a keyless
+            // adapter, so a credential stored later is picked up by the next
+            // resolution.
+            {
+                let cache = backend_cache();
+                let guard = match cache.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if let Some(backend) = guard.get(&key) {
+                    return backend.clone();
+                }
+            }
+            match RemoteBackend::resolve_credentials(&descriptor, resolver.as_ref()) {
+                Ok(backend) => {
+                    let backend: Arc<dyn ExecutionBackend> = Arc::new(backend);
+                    let cache = backend_cache();
+                    let mut guard = match cache.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    guard.entry(key).or_insert_with(|| backend.clone()).clone()
+                }
+                Err(error) => Arc::new(RemoteBackend::from_resolution_error(&descriptor, error)),
+            }
         }
     }
 }

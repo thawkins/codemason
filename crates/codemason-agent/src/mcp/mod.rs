@@ -1650,8 +1650,44 @@ fn stat_field_after_comm(stat: &str, n: usize) -> Option<&str> {
 /// `find_orphaned_stdio_pids` passes the observed ppid, so this is a small
 /// predicate rather than a second scan.
 #[cfg(unix)]
-fn is_reparented_to_the_supervisor(ppid: Option<u32>) -> bool {
-    matches!(ppid, Some(1)) || ppid.is_some_and(is_user_service_manager)
+fn is_reparented_to_the_supervisor(pid: u32, ppid: Option<u32>) -> bool {
+    match ppid {
+        Some(1) => true,
+        Some(parent) => {
+            // A direct child of the systemd user manager which is itself a
+            // service unit (`<unit>.service` leaf cgroup) is a live service
+            // started by the manager, not a process re-parented there after
+            // its launcher died. Only the latter is an orphan.
+            is_user_service_manager(parent) && !is_service_unit_process(pid)
+        }
+        None => false,
+    }
+}
+
+/// Whether `/proc/<pid>/cgroup` names a systemd service unit as the process's
+/// leaf cgroup.
+///
+/// A process that systemd started directly for one of its units has the unit
+/// (`foo.service`, `user@1000.service`) as the last path component of its
+/// cgroup; a process re-parented to `systemd --user` after its launcher died
+/// keeps its original scope (`vte-spawn-….scope`, `app-….scope`).
+#[cfg(unix)]
+#[doc(hidden)]
+pub fn cgroup_is_service_unit(contents: &str) -> bool {
+    contents.lines().any(|line| {
+        // Format `hierarchy-ID:controller-list:cgroup-path`; the path is the
+        // third field (v2 is `0::/...`).
+        let path = line.splitn(3, ':').nth(2).unwrap_or(line).trim();
+        let leaf = path.rsplit('/').next().unwrap_or(path);
+        leaf.ends_with(".service")
+    })
+}
+
+/// Whether `pid` is running as a systemd service unit's direct child.
+#[cfg(unix)]
+fn is_service_unit_process(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+        .is_ok_and(|contents| cgroup_is_service_unit(&contents))
 }
 
 /// Whether `pid` looks like a per-user service manager (`systemd --user`).
@@ -1716,7 +1752,7 @@ pub fn find_orphaned_stdio_pids(command: &str, args: &[String], exclude: u32) ->
         let Some(ppid) = read_ppid_of(pid) else {
             continue;
         };
-        if !is_reparented_to_the_supervisor(Some(ppid)) {
+        if !is_reparented_to_the_supervisor(pid, Some(ppid)) {
             continue;
         }
         if let Some(raw) = process_cmdline(pid) {
@@ -1907,6 +1943,40 @@ fn is_launcher_basename(basename: &str) -> bool {
     matches!(stem, "npx" | "npm" | "bunx" | "pnpx")
 }
 
+/// Whether `basename` is an executable shared by unrelated workloads, so a
+/// process named by it can only be identified by its arguments.
+///
+/// A configured `node`, `python3` or `docker` with no positional argument
+/// cannot be told apart from any other reparented process with that name, so
+/// the sweep must refuse rather than kill one of them.
+#[cfg(unix)]
+fn is_shared_interpreter_basename(basename: &str) -> bool {
+    let stem = basename.strip_suffix(".exe").unwrap_or(basename);
+    let lower = stem.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "node"
+            | "nodejs"
+            | "python"
+            | "python2"
+            | "python3"
+            | "ruby"
+            | "perl"
+            | "php"
+            | "java"
+            | "docker"
+            | "podman"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "dash"
+            | "deno"
+            | "bun"
+            | "uv"
+            | "uvx"
+    )
+}
+
 /// The executable basenames of a single `/proc/<pid>/cmdline` buffer
 /// (NUL-separated argv). Leading-dash arguments (`-y`, `--httpPort`) are
 /// dropped - they are launch configuration, not identity. Every other argv
@@ -2038,6 +2108,15 @@ fn orphan_match_tokens(
             return None;
         }
     } else {
+        // A shared interpreter with no positional argument (for example a
+        // configured `node` with no script) cannot be told apart from any
+        // other reparented process of that name: refuse rather than let a
+        // bare basename select a victim for SIGKILL.
+        if is_shared_interpreter_basename(command_base)
+            && !args.iter().any(|arg| !arg.starts_with('-'))
+        {
+            return None;
+        }
         tokens.insert(command_base.to_string());
     }
     Some(tokens)

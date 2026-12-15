@@ -181,6 +181,20 @@
   configured argv; the deck sink accepts `is_error`; the underscore tool-call
   close tag is recognised; and Bedrock's credential-file fingerprint runs under
   `spawn_blocking` so it cannot stall the async runtime.
+- Further 2026-12-15 scan fixes (medium findings): a session archive exports
+  only the cron jobs bound to that session and binds imported jobs to the
+  imported session; manifest checksum keys are confined to the extraction
+  directory and must name a regular file; a symlinked loop-state entry in an
+  archive is not restored; the MCP orphan sweep refuses a shared interpreter
+  with no positional argument and no longer classifies a systemd `.service`
+  unit's child as an orphan; loop scope checks include bare relative bash
+  write targets, `dd of=` is resolved to its target path, and a `bg` spawn is
+  treated as a shell tool; a loop with `tool_set: ["any"]` offers and allows
+  every tool; hardwired tools honour an explicit `deny` rule; the repeat guard
+  binds `PermissionReplied` to its owning session; remote credential
+  resolution failures fail closed instead of caching a keyless adapter;
+  `relay_turn`'s deadline and cancellation cover `open_turn`; and container
+  provisioning resolves credentials before removing a sandbox.
 - The activity log now records permission decisions: every permission prompt
   you answer, every prompt that times out (logged as a policy denial), and
   every call a rule or the directory denylist refuses. The Permissions column

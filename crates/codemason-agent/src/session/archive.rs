@@ -188,10 +188,13 @@ pub fn export_session_archive(
         Vec::new()
     };
 
-    // Get cron jobs if enabled
+    // Get cron jobs if enabled. Only the jobs bound to this session are
+    // exported: `list_cron_events` returns every schedule in the global table,
+    // so exporting it would put other sessions' and projects' automation
+    // prompts into this session's archive.
     let cron_jobs: Vec<CronEventRow> = if config.include_cron {
         storage
-            .list_cron_events()
+            .list_cron_events_for_session(session_id)
             .context("Failed to list cron jobs")?
     } else {
         Vec::new()
@@ -632,6 +635,9 @@ pub async fn import_session_archive(
     let mut imported_cron_ids: HashMap<String, String> = HashMap::new();
     for (old_id, cron_event) in cron_events {
         storage.insert_cron_event(&cron_event)?;
+        // Bind the imported job to the imported session, so it belongs to the
+        // session it came from and is exported with it again.
+        storage.set_cron_event_session(&cron_event.id, &session_id)?;
         imported_cron_ids.insert(old_id, cron_event.id);
         cron_jobs_imported += 1;
     }
@@ -648,25 +654,34 @@ pub async fn import_session_archive(
 
             for entry in fs::read_dir(&loop_state_dir)? {
                 let entry = entry?;
-                let path = entry.path();
-                if path.is_file() {
-                    // State is keyed by event id. Only state whose job was
-                    // imported is restored, under the new id: the exported id
-                    // may name a live job on this machine whose state must
-                    // not be overwritten.
-                    let Some(new_id) = path
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .and_then(|old_id| imported_cron_ids.get(old_id))
-                    else {
-                        continue;
-                    };
-                    let target_path = loop_state_target.join(format!("{new_id}.txt"));
-                    fs::copy(&path, &target_path).with_context(|| {
-                        format!("Failed to restore loop state file: {}", path.display())
-                    })?;
-                    loop_state_restored += 1;
+                // A symlink in the archive would be copied *through*: reading
+                // the linked local file into the imported job's loop state.
+                // `DirEntry::file_type` does not follow symlinks, so only a
+                // regular file is restored.
+                if !entry.file_type()?.is_file() {
+                    tracing::warn!(
+                        entry = %entry.path().display(),
+                        "ignoring non-regular loop-state archive entry"
+                    );
+                    continue;
                 }
+                let path = entry.path();
+                // State is keyed by event id. Only state whose job was
+                // imported is restored, under the new id: the exported id
+                // may name a live job on this machine whose state must
+                // not be overwritten.
+                let Some(new_id) = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .and_then(|old_id| imported_cron_ids.get(old_id))
+                else {
+                    continue;
+                };
+                let target_path = loop_state_target.join(format!("{new_id}.txt"));
+                fs::copy(&path, &target_path).with_context(|| {
+                    format!("Failed to restore loop state file: {}", path.display())
+                })?;
+                loop_state_restored += 1;
             }
         }
     }
@@ -772,10 +787,28 @@ fn verify_archive_checksums(extract_dir: &Path, manifest: &ArchiveManifest) -> R
     use sha2::{Digest, Sha256};
 
     for (file_path, expected_hash) in &manifest.files {
-        let full_path = extract_dir.join(file_path);
-        if !full_path.exists() {
+        // Every manifest key is attacker-controlled content: confine it to the
+        // extraction directory the way `unpack_archive_checked` confines entry
+        // paths, or a key like `/etc/shadow` or `../../x` turns the verifier
+        // into a hash oracle over any local file (and a character device like
+        // `/dev/zero` into a hang).
+        let key = Path::new(file_path);
+        if key.is_absolute() || !path_within_root(key, extract_dir) {
             return Err(anyhow!(
-                "Checksum verification failed: missing file '{}'",
+                "Checksum verification failed: manifest path '{}' escapes the \
+                 extraction directory",
+                file_path
+            ));
+        }
+        let full_path = extract_dir.join(key);
+        // `symlink_metadata` does not follow links: require a regular file so a
+        // symlink entry cannot redirect the read outside the extraction dir.
+        let metadata = fs::symlink_metadata(&full_path).with_context(|| {
+            format!("Checksum verification failed: missing file '{}'", file_path)
+        })?;
+        if !metadata.file_type().is_file() {
+            return Err(anyhow!(
+                "Checksum verification failed: '{}' is not a regular file",
                 file_path
             ));
         }

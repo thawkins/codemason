@@ -349,9 +349,14 @@ impl ContainerBackend {
             return Ok(());
         }
 
+        // Resolve the credentials now, at spawn time, and inject them as
+        // container environment variables (FR-010). A missing credential fails
+        // the provision rather than starting a sandbox without it - and before
+        // any removal, so a failed provision cannot destroy a running sandbox.
+        let env = self.resolve_env()?;
+
         // Remove a stale stopped container with the same name (best effort - a
         // missing container is expected and not an error).
-        // A missing container is expected and not an error.
         // INTENTIONAL: best-effort removal of a stale stopped container.
         let _ = Self::run(
             &bin,
@@ -360,10 +365,6 @@ impl ContainerBackend {
         )
         .await;
 
-        // Resolve the credentials now, at spawn time, and inject them as
-        // container environment variables (FR-010). A missing credential fails
-        // the provision rather than starting a sandbox without it.
-        let env = self.resolve_env()?;
         let mount = format!("{}:{}", self.volume, self.workspace);
         let mut run_args: Vec<&str> = vec![
             "run",

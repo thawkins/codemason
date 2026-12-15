@@ -7245,6 +7245,26 @@ impl Storage {
         Ok(rows)
     }
 
+    /// List the cron events associated with `session_id`.
+    ///
+    /// The association is the event's own `session_id` column (see
+    /// [`Self::cron_session_of_event`]); an event with no bound session is not
+    /// listed. Used by the session-archive exporter so an archive carries only
+    /// the session's own schedules, not every job on the machine.
+    pub fn list_cron_events_for_session(&self, session_id: &str) -> Result<Vec<CronEventRow>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, agent_type, prompt, schedule_form, start_at, \
+           duration_secs, schedule_raw, enabled, next_due, created_at, \
+           last_fired, stateful, reset_session FROM cron_events \
+           WHERE session_id = ?1 ORDER BY next_due",
+        )?;
+        let rows = stmt
+            .query_map(params![session_id], cron_event_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// List enabled cron events whose `next_due` is at or before `now`
     /// (FR-010). Used by the scheduler tick to find events that need firing.
     ///
