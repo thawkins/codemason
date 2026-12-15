@@ -144,6 +144,9 @@
 
 ### Changed
 
+- Loops without a `scope` now stay inside the working directory (FR-022): a
+  file tool cannot touch a path outside it and bash cannot write outside it.
+  Reading or running something outside it from bash still works.
 - Auto-fix's GitHub reads are conditional (`If-None-Match` with a shared ETag
   cache). GitHub does not count a `304 Not Modified` against the rate limit,
   so an unchanged pull request no longer costs any rate limit per poll.
@@ -164,6 +167,12 @@
 - GitHub Enterprise's `has_hooks` merge state counts as mergeable.
 
 ### Fixed
+
+- A loop's read-only paths (FR-021) and scope (FR-022) now hold however the
+  model spells a path: `./tests/a.rs`, an absolute path and `src/../tests/a.rs`
+  are resolved against the working directory before matching. Before, only the
+  exact relative spelling was caught, so a write to a protected test file
+  through an absolute path went through.
 
 - An enabled plugin's skills, slash commands, MCP servers, hooks and agent
   profiles were invisible in every session that ran in a `git worktree`: a

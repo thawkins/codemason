@@ -876,7 +876,9 @@ it runs a `LoopSpec` (agent, goal, verify command, scope, tool set, budget) to
 a stop condition, with checkpoint capture and an optional post-loop rollback.
 The one-shot form `/loop <agent> [flags] <goal>` accepts `--max-steps N`,
 `--cost_limit N`, and `--timeout N` overrides in any position; the default
-step budget is 512 (`loop.max_steps` in `codemason.json`).
+step budget is 512 (`loop.max_steps` in `codemason.json`). A loop with no
+scope works inside its working directory only: its file tools cannot reach
+outside it and bash cannot write outside it.
 See [`docs/howtos/loopprogramming.md`](docs/howtos/loopprogramming.md).
 
 GCF (Graph Compact Format) token-efficient tool-result encoding is off by
