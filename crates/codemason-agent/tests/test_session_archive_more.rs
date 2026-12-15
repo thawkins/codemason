@@ -76,9 +76,21 @@ fn seeded_storage() -> (Arc<Storage>, String) {
 // ---------------------------------------------------------------------------
 
 fn raw_entry(name: &str, data: &[u8]) -> Vec<u8> {
+    raw_typed_entry(name, data, b'0', "")
+}
+
+/// A tar symlink entry (`name` -> `target`), for testing that an archive
+/// cannot carry a link that the importer copies through.
+fn raw_symlink_entry(name: &str, target: &str) -> Vec<u8> {
+    raw_typed_entry(name, &[], b'2', target)
+}
+
+fn raw_typed_entry(name: &str, data: &[u8], typeflag: u8, linkname: &str) -> Vec<u8> {
     let mut header = [0u8; 512];
     let nb = name.as_bytes();
     header[..nb.len()].copy_from_slice(nb);
+    let lb = linkname.as_bytes();
+    header[157..157 + lb.len()].copy_from_slice(lb);
     header[100..108].copy_from_slice(b"0000644\0");
     header[108..116].copy_from_slice(b"0000000\0");
     header[116..124].copy_from_slice(b"0000000\0");
@@ -87,7 +99,7 @@ fn raw_entry(name: &str, data: &[u8]) -> Vec<u8> {
     let mtime = format!("{:011o}\0", 0u64);
     header[136..148].copy_from_slice(mtime.as_bytes());
     header[148..156].copy_from_slice(b"        ");
-    header[156] = b'0';
+    header[156] = typeflag;
     let sum: u32 = header.iter().map(|&b| u32::from(b)).sum();
     let checksum = format!("{sum:06o}\0 ");
     header[148..156].copy_from_slice(checksum.as_bytes());
@@ -97,6 +109,16 @@ fn raw_entry(name: &str, data: &[u8]) -> Vec<u8> {
     let pad = (512 - (data.len() % 512)) % 512;
     out.extend(std::iter::repeat_n(0u8, pad));
     out
+}
+
+/// Write a `.tar.gz` archive from already-built raw tar entries.
+fn write_crafted_raw_archive(path: &Path, entries: &[Vec<u8>]) {
+    let mut raw = Vec::new();
+    for entry in entries {
+        raw.extend_from_slice(entry);
+    }
+    raw.extend(std::iter::repeat_n(0u8, 1024));
+    std::fs::write(path, gzip(&raw)).expect("write archive");
 }
 
 fn gzip(raw: &[u8]) -> Vec<u8> {
@@ -172,6 +194,10 @@ async fn export_and_import_round_trip_all_sidecars() {
     let mut cron = cron;
     cron.stateful = true;
     storage.insert_cron_event(&cron).expect("insert cron event");
+    // A session archive carries only the cron jobs bound to that session.
+    storage
+        .set_cron_event_session("cron-1", &session_id)
+        .expect("bind cron to session");
     std::fs::write(loop_state_dir.join("cron-1.txt"), "loop state body").expect("loop state file");
 
     storage
@@ -250,6 +276,9 @@ async fn export_and_import_preserves_a_keep_session_cron_job() {
     );
     cron.reset_session = false;
     storage.insert_cron_event(&cron).expect("insert cron event");
+    storage
+        .set_cron_event_session("cron-keep", &session_id)
+        .expect("bind cron to session");
 
     let dir = crate::test_temp_dir().expect("archive dir");
     let archive_path = dir.path().join("keep-session.tar.gz");
@@ -744,5 +773,172 @@ async fn import_with_an_invalid_cron_schedule_persists_nothing() {
     assert!(
         storage.list_sessions().expect("list sessions").is_empty(),
         "no session may be created by a failed import"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Session-scoped cron export, manifest containment and symlink refusal.
+// ---------------------------------------------------------------------------
+
+/// The archive of one session carries only the cron jobs bound to that
+/// session, not every schedule in the global table.
+#[tokio::test]
+async fn export_scopes_cron_jobs_to_the_session() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage
+        .create_session("sess-a", "/tmp/project")
+        .expect("session a");
+    storage
+        .create_session("sess-b", "/tmp/project")
+        .expect("session b");
+    storage
+        .create_message(&Message::user_text("sess-a", "hello"))
+        .expect("message");
+
+    for (event_id, session_id, prompt) in [
+        ("job-a", "sess-a", "session A's job"),
+        ("job-b", "sess-b", "session B's job"),
+    ] {
+        let cron = CronEvent::new(
+            event_id.to_string(),
+            "general".to_string(),
+            prompt.to_string(),
+            CronSchedule::repeat_now(300),
+            "every 5m".to_string(),
+            chrono::Utc::now(),
+        );
+        storage.insert_cron_event(&cron).expect("insert cron");
+        storage
+            .set_cron_event_session(event_id, session_id)
+            .expect("bind cron");
+    }
+
+    let dir = crate::test_temp_dir().expect("archive dir");
+    let archive_path = dir.path().join("scoped-cron.tar.gz");
+    let export_config = ArchiveConfig {
+        include_cron: true,
+        include_loop_state: false,
+        include_triggers: false,
+        ..Default::default()
+    };
+    export_session_archive(&storage, "sess-a", &archive_path, &export_config).expect("export");
+
+    let target = Arc::new(Storage::open_in_memory().expect("target"));
+    let import_config = ImportConfig {
+        activate_cron: true,
+        verify_checksums: true,
+        restore_loop_state: false,
+        ..Default::default()
+    };
+    let result = import_session_archive(&target, &archive_path, &import_config)
+        .await
+        .expect("import");
+    assert_eq!(
+        result.cron_jobs_imported, 1,
+        "only the session's own job is exported"
+    );
+    let imported = target.list_cron_events().expect("list cron");
+    assert_eq!(imported.len(), 1);
+    assert_eq!(
+        imported[0].prompt, "session A's job",
+        "the other session's job must not be exported"
+    );
+    assert_eq!(
+        target
+            .cron_session_of_event(&imported[0].id)
+            .expect("cron session"),
+        Some(result.session_id.clone()),
+        "the imported job is bound to the imported session"
+    );
+}
+
+/// A manifest checksum key must stay inside the extraction directory: an
+/// absolute or `..` key used to hash any local file (a hash oracle) and hang
+/// on a character device.
+#[tokio::test]
+async fn import_rejects_manifest_checksum_keys_outside_the_extraction_dir() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let secret = dir.path().join("outside-secret.txt");
+    std::fs::write(&secret, "not for the archive").expect("secret file");
+    let secret_abs = secret.display().to_string();
+
+    for (label, key) in [
+        ("absolute", secret_abs.as_str()),
+        ("parent", "../../outside-secret.txt"),
+    ] {
+        let archive_path = dir.path().join(format!("checksum-escape-{label}.tar.gz"));
+        let manifest = manifest_json("/tmp", json!({ key: "00" }));
+        write_crafted_archive(
+            &archive_path,
+            &[("manifest.json", &manifest), ("transcript.json", b"[]")],
+        );
+        let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+        let config = ImportConfig {
+            verify_checksums: true,
+            ..Default::default()
+        };
+        let err = import_session_archive(&storage, &archive_path, &config)
+            .await
+            .expect_err("a manifest key outside the extraction dir must fail import");
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("escapes the extraction directory"),
+            "{label}: {text}"
+        );
+        assert!(
+            !text.contains("got "),
+            "{label}: the manifest key must not be hashed: {text}"
+        );
+    }
+}
+
+/// A symlinked loop-state entry in an archive is not restored: copying through
+/// it would pull a local file into the imported job's prompt.
+#[tokio::test]
+#[serial_test::serial]
+async fn import_skips_symlinked_loop_state_entries() {
+    let config_root = crate::test_temp_dir().expect("config root");
+    let _env = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
+
+    let secret_dir = crate::test_temp_dir().expect("secret dir");
+    let secret = secret_dir.path().join("secret.txt");
+    std::fs::write(&secret, "TOP-SECRET").expect("secret file");
+
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("symlink-loop-state.tar.gz");
+    let cron_jobs = serde_json::to_vec(&json!([cron_export("cron-link", "every 5m", true, true)]))
+        .expect("cron json");
+    let manifest = manifest_json("/tmp", json!({}));
+    write_crafted_raw_archive(
+        &archive_path,
+        &[
+            raw_entry("manifest.json", &manifest),
+            raw_entry("transcript.json", b"[]"),
+            raw_entry("cron_jobs.json", &cron_jobs),
+            raw_symlink_entry("loop-state/cron-link.txt", &secret.display().to_string()),
+        ],
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let config = ImportConfig {
+        activate_cron: true,
+        restore_loop_state: true,
+        verify_checksums: true,
+        ..Default::default()
+    };
+    let result = import_session_archive(&storage, &archive_path, &config)
+        .await
+        .expect("import");
+    assert_eq!(
+        result.loop_state_files_restored, 0,
+        "a symlinked loop-state entry must not be restored"
+    );
+    let loop_state_dir = config_root.path().join("codemason").join("loop-state");
+    let restored: Vec<_> = std::fs::read_dir(&loop_state_dir)
+        .map(|dir| dir.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    assert!(
+        restored.is_empty(),
+        "no loop-state file may be created from the link: {restored:?}"
     );
 }

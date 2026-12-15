@@ -527,6 +527,14 @@ EXEMPTIONS: tuple[Exemption, ...] = (
         "DENIED_CONNECTOR_COMMANDS entry (SEC-009) -- a shell program refused as "
         "a connector stdio command",
     ),
+    Exemption(
+        "crates/codemason-agent/src/mcp/mod.rs",
+        ("bash",),
+        '| "bash"',
+        1,
+        "is_shared_interpreter_basename() -- the shell program name an orphaned "
+        "process may run, not a tool-name lookup",
+    ),
     # --- Config section names, not tool keys ---
     Exemption(
         "crates/codemason-config/src/bash_lists.rs",

@@ -1052,3 +1052,47 @@ async fn container_bash_timeout_reported_when_the_watchdog_exits_late() {
         "timeout error must name the timeout and keep partial output: {error}"
     );
 }
+
+/// A credential miss must fail provisioning before the sandbox is touched: a
+/// running container's `rm -f` must not run when the credentials cannot be
+/// resolved, so a failed spawn leaves the existing sandbox alive.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_credential_miss_does_not_remove_the_sandbox() {
+    let dir = scratch_dir("container-cred-miss");
+    let log = dir.join("calls.log");
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) echo container >> '{log}'; exit 1 ;;\n  \
+               rm) echo rm >> '{log}'; exit 0 ;;\n  \
+               run) echo run >> '{log}'; exit 0 ;;\n  \
+               exec) echo hi; exit 0 ;;",
+            log = log.display()
+        ),
+    );
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.credentials = vec!["missing-cred-name".to_string()];
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+    let (bash, runs) = NamedTool::new("Bash");
+
+    let err = dispatch_bash(&backend, &bash, &ctx)
+        .await
+        .expect_err("a missing credential must fail provisioning");
+    assert!(
+        err.to_string().contains("missing-cred-name"),
+        "the failure names the credential: {err}"
+    );
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        !calls.lines().any(|line| line == "rm"),
+        "the sandbox must not be removed on a credential miss: {calls:?}"
+    );
+    assert!(
+        !calls.lines().any(|line| line == "run"),
+        "no sandbox may be started without its credential: {calls:?}"
+    );
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "no host execution");
+}

@@ -163,3 +163,26 @@ async fn test_memory_tool_deny_ignores_extra_resource_fields() {
         );
     }
 }
+
+/// The same rule holds for the other hardwired families: an explicit deny for
+/// a task, team or agent tool must refuse it rather than the hardwired allow
+/// running first.
+#[tokio::test]
+async fn test_hardwired_task_and_team_tool_deny_rules_refuse_them() {
+    for (tool, category, resource) in [
+        ("TaskCreate", "task", "tool:TaskCreate"),
+        ("team_spawn", "team:manage", "tool:team_spawn"),
+        ("new_agent", "agent:spawn", "tool:new_agent"),
+    ] {
+        assert_eq!(
+            verdict(denying(category, "**"), category, resource, tool).await,
+            PermissionAction::Deny,
+            "{tool}: an explicit deny wins over the hardwired approval"
+        );
+        assert_eq!(
+            verdict(PermissionChecker::new(Vec::new()), category, resource, tool).await,
+            PermissionAction::Allow,
+            "{tool}: without a rule it stays auto-approved"
+        );
+    }
+}

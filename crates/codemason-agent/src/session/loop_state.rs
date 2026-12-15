@@ -336,9 +336,13 @@ fn compile_globs(patterns: &[String], kind: &str) -> Vec<GlobMatcher> {
 /// boundaries (FR-022), and read-only constraints (FR-021).
 impl LoopSpec {
     /// Whether `tool_name` is allowed under this spec's tool set
-    /// (FR-008). `true` when no tool set is configured.
+    /// (FR-008). `true` when no tool set is configured or the set names the
+    /// `any` pseudo entry (FR-029).
     pub fn allows_tool(&self, tool_name: &str) -> bool {
-        !self.has_tool_set() || self.tool_set.iter().any(|t| t == tool_name)
+        !self.has_tool_set()
+            || self.tool_set.iter().any(|entry| {
+                crate::tool::allowed_tools::is_any_tool_entry(entry) || entry == tool_name
+            })
     }
 
     /// The read-only-constraint denial message for `path` (FR-021). Shared by
@@ -880,13 +884,36 @@ fn bash_command_writes_args(words: &[String]) -> bool {
 fn bash_write_targets(cmd: &BashSimpleCommand) -> Vec<String> {
     let mut targets = Vec::new();
     if bash_command_writes_args(&cmd.words) {
+        let name = cmd.words.first().map(String::as_str).unwrap_or("");
+        // `dd` operands are `key=value` pairs: only `of=` names a write, and
+        // its value - not the literal `of=tests/a.rs` - is the path.
+        let dd = name == "dd";
+        // `chmod`/`chown` take a mode/owner operand first that is not a path.
+        let skip_leading_operand = matches!(name, "chmod" | "chown");
+        let mut first_operand = true;
         let mut options_ended = false;
         for word in cmd.words.iter().skip(1) {
             if !options_ended && word == "--" {
                 options_ended = true;
-            } else if (options_ended || !word.starts_with('-')) && !word.is_empty() {
-                targets.push(word.clone());
+                continue;
             }
+            if (!options_ended && word.starts_with('-')) || word.is_empty() {
+                continue;
+            }
+            if dd {
+                if let Some(value) = word.strip_prefix("of=")
+                    && !value.is_empty()
+                {
+                    targets.push(value.to_string());
+                }
+                continue;
+            }
+            if skip_leading_operand && first_operand {
+                first_operand = false;
+                continue;
+            }
+            first_operand = false;
+            targets.push(word.clone());
         }
     }
     targets.extend(
@@ -940,27 +967,44 @@ impl LoopSpec {
         // resolved against the working directory first, so `./tests/a.rs`,
         // `/work/tests/a.rs` and `src/../tests/a.rs` all meet the same globs.
         let resolve = |path: &String| ResolvedPath::new(path, working_dir);
-        let (paths, bash_writes): (Vec<ResolvedPath>, Vec<ResolvedPath>) = if tool_name == "Bash" {
-            let command = input.get("command").and_then(Value::as_str).unwrap_or("");
-            let writes = parse_bash_command(command)
-                .iter()
-                .flat_map(bash_write_targets)
-                .filter(|target| target != DEV_NULL)
-                .map(|target| resolve(&target))
-                .collect();
-            (
-                bash_path_tokens(command).iter().map(resolve).collect(),
-                writes,
-            )
+        // Shell-spawning tools: `Bash` and its aliases, plus a `bg` spawn,
+        // which runs its `command` outside the loop's shell check until it is
+        // classified here too.
+        let shell_command: Option<&str> = if LOOP_BASH_TOOLS.contains(&tool_name) {
+            Some(input.get("command").and_then(Value::as_str).unwrap_or(""))
+        } else if tool_name == "bg" && input.get("action").and_then(Value::as_str) == Some("spawn")
+        {
+            Some(input.get("command").and_then(Value::as_str).unwrap_or(""))
         } else {
-            (
-                candidate_paths(tool_name, input)
-                    .iter()
-                    .map(resolve)
-                    .collect(),
-                Vec::new(),
-            )
+            None
         };
+        let is_shell = shell_command.is_some();
+        let (paths, bash_writes): (Vec<ResolvedPath>, Vec<ResolvedPath>) =
+            if let Some(command) = shell_command {
+                let writes = parse_bash_command(command)
+                    .iter()
+                    .flat_map(bash_write_targets)
+                    .filter(|target| target != DEV_NULL)
+                    .map(|target| resolve(&target))
+                    .collect();
+                let mut path_tokens = bash_path_tokens(command);
+                // `bg` may spawn in another directory; that directory is part
+                // of the invocation's path surface too.
+                if let Some(dir) = input.get("working_dir").and_then(Value::as_str)
+                    && !dir.is_empty()
+                {
+                    path_tokens.push(dir.to_string());
+                }
+                (path_tokens.iter().map(resolve).collect(), writes)
+            } else {
+                (
+                    candidate_paths(tool_name, input)
+                        .iter()
+                        .map(resolve)
+                        .collect(),
+                    Vec::new(),
+                )
+            };
 
         // Compile each matcher list once per denial check: this function runs
         // for every tool call in a loop, and both branches below call the
@@ -974,7 +1018,7 @@ impl LoopSpec {
 
         // FR-021: a write tool, or a filesystem-mutating bash sub-command,
         // whose target matches a read-only constraint is denied.
-        let written: &[ResolvedPath] = if tool_name == "Bash" {
+        let written: &[ResolvedPath] = if is_shell {
             &bash_writes
         } else if LOOP_WRITE_TOOLS.contains(&tool_name) {
             &paths
@@ -994,16 +1038,24 @@ impl LoopSpec {
         // `/usr/bin/env` is not a file operation of the loop's).
         match &scope_matchers {
             Some(matchers) => {
-                if let Some(path) = paths.iter().find(|p| !p.matches_any(matchers)) {
+                // Every path token and every shell write target must be inside
+                // the scope globs. The path-token scan only keeps tokens
+                // containing `/`, so a bare relative write target
+                // (`echo pwn > out.txt`) would otherwise pass.
+                let violation = if is_shell {
+                    paths
+                        .iter()
+                        .chain(bash_writes.iter())
+                        .find(|p| !p.matches_any(matchers))
+                } else {
+                    paths.iter().find(|p| !p.matches_any(matchers))
+                };
+                if let Some(path) = violation {
                     return Some(self.scope_violation(&path.raw));
                 }
             }
             None => {
-                let checked: &[ResolvedPath] = if tool_name == "Bash" {
-                    &bash_writes
-                } else {
-                    &paths
-                };
+                let checked: &[ResolvedPath] = if is_shell { &bash_writes } else { &paths };
                 if let Some(path) = checked.iter().find(|p| p.relative.is_none()) {
                     return Some(Self::working_dir_violation(&path.raw, working_dir));
                 }

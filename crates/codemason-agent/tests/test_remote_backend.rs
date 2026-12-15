@@ -623,3 +623,52 @@ async fn relay_turn_decodes_a_character_split_across_chunks() {
     assert_eq!(outcome.text, "caf\u{e9}", "split character must survive");
     handle.abort();
 }
+
+/// A server that accepts the turn request but never sends response headers
+/// must not hang the client: the open_turn wait polls the cancellation flag
+/// and the turn deadline, so a cancelled turn returns promptly.
+#[tokio::test]
+async fn relay_turn_honours_cancellation_while_waiting_for_response_headers() {
+    async fn mock_stall() -> Response {
+        std::future::pending::<()>().await;
+        unreachable!()
+    }
+    let app = Router::new()
+        .route("/sessions", post(mock_create_session))
+        .route("/sessions/{id}/messages", post(mock_stall));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock server");
+    let addr = listener.local_addr().expect("local addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let backend = RemoteBackend::from_descriptor(&descriptor(Some(&format!("http://{addr}"))));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_for_trigger = Arc::clone(&cancel);
+    let trigger = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        cancel_for_trigger.store(true, Ordering::SeqCst);
+    });
+    let mut on_update = |_u: RemoteUpdate| {};
+
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        relay_turn(
+            &backend,
+            "local-stall-open-turn",
+            std::path::Path::new("/work"),
+            "hello",
+            cancel.as_ref(),
+            &mut on_update,
+        ),
+    )
+    .await
+    .expect("relay_turn must not hang while open_turn waits for headers")
+    .expect_err("a cancelled turn must not report success");
+    assert_eq!(error.kind(), RemoteErrorKind::Cancelled);
+
+    trigger.abort();
+    handle.abort();
+}

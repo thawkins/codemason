@@ -1053,3 +1053,154 @@ fn test_deny_reason_default_scope_bash_limits_writes_only() {
     }
     assert_eq!(bash("touch src/new.rs"), None);
 }
+
+// --- Bare relative bash writes, dd `of=`, bg spawns and `any` tool set --------
+
+/// With a configured scope, a bash write to a bare relative target (no `/`)
+/// is checked like any other write: `echo pwn > out.txt` and `rm notes.md`
+/// must not bypass the scope globs.
+#[test]
+fn test_deny_reason_bash_scope_denies_bare_relative_write_targets() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    let bash =
+        |command: &str| spec.deny_reason("Bash", &serde_json::json!({ "command": command }), wd());
+
+    for command in ["echo pwn > out.txt", "rm notes.md", "touch build"] {
+        let reason = bash(command).unwrap_or_else(|| panic!("{command} must be denied"));
+        assert!(reason.contains("scope violation"), "{command}: {reason}");
+    }
+    for command in [
+        "echo ok > src/out.txt",
+        "rm src/notes.md",
+        "touch src/new.rs",
+    ] {
+        assert_eq!(
+            bash(command),
+            None,
+            "in-scope write must be allowed: {command}"
+        );
+    }
+}
+
+/// `dd`'s `of=` operand names the written file; the literal `of=tests/a.rs`
+/// must resolve as `tests/a.rs` so a read-only target is protected.
+#[test]
+fn test_deny_reason_dd_of_operand_is_checked_as_a_path() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    let reason = spec
+        .deny_reason(
+            "Bash",
+            &serde_json::json!({
+                "command": "dd if=/dev/zero of=tests/a.rs bs=1 count=1"
+            }),
+            wd(),
+        )
+        .expect("dd writing a read-only target must be denied");
+    assert!(reason.contains("read-only"), "reason: {reason}");
+    assert_eq!(
+        spec.deny_reason(
+            "Bash",
+            &serde_json::json!({
+                "command": "dd if=/dev/zero of=src/a.rs bs=1 count=1"
+            }),
+            wd()
+        ),
+        None,
+        "dd writing an unprotected target stays allowed"
+    );
+}
+
+/// A background shell spawn (`bg` with `action: spawn`) runs its command
+/// outside the loop's bash check unless it is classified as a shell tool too.
+#[test]
+fn test_deny_reason_bg_spawn_obeys_loop_constraints() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    let reason = spec
+        .deny_reason(
+            "bg",
+            &serde_json::json!({"action": "spawn", "command": "rm tests/a.rs"}),
+            wd(),
+        )
+        .expect("a bg spawn writing a read-only path must be denied");
+    assert!(reason.contains("read-only"), "reason: {reason}");
+
+    let mut scoped = LoopSpec::new("coder", "goal");
+    scoped.scope = vec!["src/**".to_string()];
+    let reason = scoped
+        .deny_reason(
+            "bg",
+            &serde_json::json!({"action": "spawn", "command": "echo hi > out.txt"}),
+            wd(),
+        )
+        .expect("a bg spawn writing outside the scope must be denied");
+    assert!(reason.contains("scope violation"), "reason: {reason}");
+    // Non-spawn bg actions run no command.
+    assert_eq!(
+        scoped.deny_reason("bg", &serde_json::json!({"action": "list"}), wd()),
+        None
+    );
+    // The Bash alias is a shell tool too.
+    let reason = spec
+        .deny_reason(
+            "run_code",
+            &serde_json::json!({"command": "rm tests/a.rs"}),
+            wd(),
+        )
+        .expect("run_code writing a read-only path must be denied");
+    assert!(reason.contains("read-only"), "reason: {reason}");
+}
+
+/// `--tools any` names every tool, so it must neither deny tool calls as out
+/// of scope nor advertise an empty tool surface.
+#[test]
+fn test_deny_reason_any_tool_set_allows_every_tool() {
+    for entry in ["any", "Any", "ANY"] {
+        let mut spec = LoopSpec::new("coder", "goal");
+        spec.tool_set = vec![entry.to_string()];
+        assert_eq!(
+            spec.deny_reason("Bash", &serde_json::json!({"command": "ls"}), wd()),
+            None,
+            "{entry}: a tool call must not be out of scope"
+        );
+    }
+}
+
+/// A goal loop with `tool_set: ["any"]` must offer the full tool surface on
+/// the wire, not just the pseudo entry (which matches no tool name).
+#[tokio::test]
+async fn test_tool_set_any_offers_every_tool() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(64));
+    let (processor, working_dir, captured) =
+        make_processor(event_bus.clone(), vec![ScriptedReply::TextOnly("ack")])?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    let mut spec = LoopSpec::new("general", "do anything");
+    spec.tool_set = vec!["any".to_string()];
+    processor.start_loop(&session.id, spec).await;
+
+    let mut agent = make_agent();
+    agent.mode = codemason_agent::agent::AgentMode::Subagent;
+    processor
+        .process_message(&session.id, "go", &agent, Arc::new(AtomicBool::new(false)))
+        .await
+        .expect("process_message should finalise cleanly");
+
+    let requests = captured.lock().expect("captured lock");
+    let first = requests.first().expect("at least one request");
+    let names: Vec<&str> = first.tools.iter().map(|tool| tool.name.as_str()).collect();
+    assert!(
+        names.contains(&"Bash"),
+        "`any` must offer every tool, got: {names:?}"
+    );
+    assert!(
+        names.contains(&"read"),
+        "`any` must offer every tool, got: {names:?}"
+    );
+    Ok(())
+}

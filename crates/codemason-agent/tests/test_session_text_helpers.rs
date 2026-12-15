@@ -783,3 +783,64 @@ fn test_session_text_helpers_language_reminder_skips_blank_language() {
     prompt_builders::append_language_reminder(&mut msgs, Some(" "));
     assert!(matches!(&msgs[0].content, ChatContent::Text(t) if t == "hi"));
 }
+
+/// A forged `PermissionReplied` from another session must not approve the
+/// repeat-guard prompt or reset the tracker: the reply is bound to the session
+/// that owns the pending prompt, exactly like `prompt_for_permission`.
+#[tokio::test]
+async fn test_repeat_guard_ignores_a_reply_from_another_session() {
+    use codemason_agent::event::Event;
+    use codemason_agent::permission::PermissionDecision;
+
+    let trackers: Arc<Mutex<HashMap<String, RepeatTracker>>> = Arc::new(Mutex::new(HashMap::new()));
+    let bus = Arc::new(EventBus::new(32));
+    let input = json!({"path": "src/lib.rs"});
+
+    for _ in 0..TOOL_REPEAT_LIMIT {
+        let result =
+            check_tool_repeat_guard(&trackers, &bus, "s1", "read", &input, false, false, 0).await;
+        assert!(result.is_none(), "under the repeat limit");
+    }
+
+    let mut rx = bus.subscribe();
+    let guard = tokio::spawn({
+        let trackers = Arc::clone(&trackers);
+        let bus = Arc::clone(&bus);
+        let input = input.clone();
+        async move {
+            check_tool_repeat_guard(&trackers, &bus, "s1", "read", &input, false, false, 1).await
+        }
+    });
+
+    let request_id = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match rx.recv().await {
+                Ok(Event::PermissionRequested { request_id, .. }) => return request_id,
+                Ok(_) => continue,
+                Err(e) => panic!("event bus closed while waiting for the prompt: {e}"),
+            }
+        }
+    })
+    .await
+    .expect("the repeat prompt must be published");
+
+    // A forged approval from an unrelated session must be ignored.
+    bus.publish(Event::PermissionReplied {
+        session_id: "attacker".to_string(),
+        request_id,
+        allowed: true,
+        decision: PermissionDecision::Once,
+    });
+
+    // The prompt's one-second deadline expires unanswered; the call is denied
+    // because the only reply arrived for another session.
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), guard)
+        .await
+        .expect("the repeat guard must resolve")
+        .expect("the repeat guard task joins");
+    let message = outcome.expect("a forged cross-session approval must not allow the call");
+    assert!(
+        message.contains("no user reply"),
+        "expected a timeout denial, got: {message}"
+    );
+}

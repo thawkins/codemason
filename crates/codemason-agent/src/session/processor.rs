@@ -3976,22 +3976,22 @@ impl SessionProcessor {
                 .get(session_id)
                 .filter(|spec| spec.has_tool_set())
                 .map(|spec| {
-                    let mut allowed: std::collections::HashSet<String> =
-                        spec.tool_set.iter().cloned().collect();
-                    // `any` (any case) names every tool: the set keeps that entry so
-                    // the filter admits everything instead of only the safety
-                    // tools (FR-029).
-                    if !spec
+                    if spec
                         .tool_set
                         .iter()
                         .any(|entry| crate::tool::allowed_tools::is_any_tool_entry(entry))
                     {
-                        for name in crate::session::loop_state::LOOP_ALWAYS_ALLOWED_TOOLS {
-                            allowed.insert((*name).to_string());
-                        }
-                        for name in crate::tool::always_allowed_tool_names() {
-                            allowed.insert(name.to_string());
-                        }
+                        // `any` (any case) names every tool: an empty set is the
+                        // shape in which the filter admits everything (FR-029).
+                        return std::collections::HashSet::new();
+                    }
+                    let mut allowed: std::collections::HashSet<String> =
+                        spec.tool_set.iter().cloned().collect();
+                    for name in crate::session::loop_state::LOOP_ALWAYS_ALLOWED_TOOLS {
+                        allowed.insert((*name).to_string());
+                    }
+                    for name in crate::tool::always_allowed_tool_names() {
+                        allowed.insert(name.to_string());
                     }
                     allowed
                 })
@@ -4008,7 +4008,7 @@ impl SessionProcessor {
             std::sync::Arc::new(
                 all.iter()
                     .filter(|def| {
-                        crate::tool::is_allowed_tool(&def.name, &allowed)
+                        (allowed.is_empty() || crate::tool::is_allowed_tool(&def.name, &allowed))
                             && !(agent_is_subagent
                                 && crate::session::permissions::is_interactive_tool(&def.name))
                     })

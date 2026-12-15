@@ -344,6 +344,9 @@ pub struct RemoteBackend {
     url: Option<String>,
     api_key: Option<String>,
     client: OnceLock<reqwest::Client>,
+    /// Why credential resolution failed, when this adapter was built from a
+    /// failed resolution instead of a usable descriptor.
+    credential_error: Option<String>,
 }
 
 impl std::fmt::Debug for RemoteBackend {
@@ -355,6 +358,7 @@ impl std::fmt::Debug for RemoteBackend {
             .field("name", &self.name)
             .field("url", &self.url)
             .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("credential_error", &self.credential_error)
             .finish()
     }
 }
@@ -381,6 +385,37 @@ impl RemoteBackend {
             url,
             api_key,
             client: OnceLock::new(),
+            credential_error: None,
+        }
+    }
+
+    /// Build a remote adapter carrying a credential-resolution failure.
+    ///
+    /// The adapter fails closed at the point of use with the resolution error
+    /// (naming the credential) instead of silently running keyless, so a
+    /// failed resolution never results in an unauthenticated request.
+    #[must_use]
+    pub fn from_resolution_error(descriptor: &BackendConfig, error: RemoteError) -> Self {
+        Self {
+            credential_error: Some(error.message().to_string()),
+            ..Self::from_descriptor(descriptor)
+        }
+    }
+
+    /// Whether this adapter carries a credential-resolution failure.
+    #[must_use]
+    pub fn credential_error(&self) -> Option<&str> {
+        self.credential_error.as_deref()
+    }
+
+    /// Fail closed when this adapter was built from a credential failure.
+    fn ensure_credentials(&self) -> Result<(), RemoteError> {
+        match &self.credential_error {
+            Some(message) => Err(RemoteError::new(
+                RemoteErrorKind::Unreachable,
+                message.clone(),
+            )),
+            None => Ok(()),
         }
     }
 
@@ -408,14 +443,35 @@ impl RemoteBackend {
         if backend.api_key.is_some() || descriptor.credentials.is_empty() {
             return Ok(backend);
         }
+        // Only non-blank names request a credential; a descriptor listing only
+        // blank entries is keyless by configuration.
+        if descriptor
+            .credentials
+            .iter()
+            .all(|name| name.trim().is_empty())
+        {
+            return Ok(backend);
+        }
         let secrets =
             super::secrets::resolve_secret_names(&descriptor.credentials, &backend.name, resolver)
                 .map_err(|error| {
                     RemoteError::new(RemoteErrorKind::Unreachable, error.to_string())
                 })?;
-        // The first named credential is the bearer key.
+        // The first named credential is the bearer key. An empty resolved list
+        // is a provisioning failure, never a keyless adapter.
+        let Some(first) = secrets.first() else {
+            return Err(RemoteError::new(
+                RemoteErrorKind::Unreachable,
+                format!(
+                    "the backend '{}' names a credential but none resolved from the \
+                     encrypted credential store; refusing to provision without it \
+                     (FR-010)",
+                    backend.name
+                ),
+            ));
+        };
         Ok(Self {
-            api_key: secrets.first().map(|secret| secret.value.clone()),
+            api_key: Some(first.value.clone()),
             ..backend
         })
     }
@@ -500,6 +556,7 @@ impl RemoteBackend {
         local_session_id: &str,
         directory: &Path,
     ) -> Result<String, RemoteError> {
+        self.ensure_credentials()?;
         if let Some(remote_id) = cached_remote_session(self.id.as_str(), local_session_id) {
             return Ok(remote_id);
         }
@@ -569,9 +626,10 @@ impl RemoteBackend {
 
     /// Open the SSE turn stream for `remote_session` and return the response.
     ///
-    /// The request is not bounded by a total timeout here: the turn budget is
-    /// enforced by [`relay_turn`]'s own deadline loop, which can also observe a
-    /// cancellation request.
+    /// The response headers are bounded by [`REQUEST_TIMEOUT`], so a server
+    /// that never answers cannot hang the turn before the stream even starts;
+    /// the stream itself is bounded by [`relay_turn`]'s deadline loop, which
+    /// also observes a cancellation request.
     ///
     /// # Errors
     ///
@@ -582,6 +640,7 @@ impl RemoteBackend {
         remote_session: &str,
         prompt: &str,
     ) -> Result<reqwest::Response, RemoteError> {
+        self.ensure_credentials()?;
         let base = self.base_url()?;
         let url = format!("{base}/sessions/{remote_session}/messages");
         let body = SendMessageBody {
@@ -590,6 +649,7 @@ impl RemoteBackend {
         let response = self
             .with_auth(self.client().post(url))
             .json(&body)
+            .timeout(REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(|e| {
@@ -727,8 +787,36 @@ pub async fn relay_turn(
 ) -> Result<RemoteTurnOutcome, RemoteError> {
     use std::sync::atomic::Ordering;
 
+    // The turn budget covers session creation and the opening request too, so
+    // a server that accepts the connection and never answers cannot hang the
+    // local turn forever before the stream loop exists.
+    let deadline = tokio::time::Instant::now() + TURN_TIMEOUT;
     let remote_session = backend.create_session(local_session_id, directory).await?;
-    let response = backend.open_turn(&remote_session, prompt).await?;
+    let response = {
+        let open = backend.open_turn(&remote_session, prompt);
+        tokio::pin!(open);
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(RemoteError::new(
+                    RemoteErrorKind::Cancelled,
+                    "the remote turn was cancelled by the user",
+                ));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(RemoteError::new(
+                    RemoteErrorKind::Timeout,
+                    format!(
+                        "the remote turn did not complete within {}s",
+                        TURN_TIMEOUT.as_secs()
+                    ),
+                ));
+            }
+            match tokio::time::timeout(POLL_INTERVAL, &mut open).await {
+                Err(_elapsed) => continue,
+                Ok(result) => break result?,
+            }
+        }
+    };
 
     let mut stream = Box::pin(response.bytes_stream());
     let mut buffer = String::new();
@@ -736,7 +824,6 @@ pub async fn relay_turn(
     // the rest arrives so it is not decoded as two replacement characters.
     let mut pending: Vec<u8> = Vec::new();
     let mut outcome = RemoteTurnOutcome::default();
-    let deadline = tokio::time::Instant::now() + TURN_TIMEOUT;
 
     loop {
         if cancel.load(Ordering::Relaxed) {

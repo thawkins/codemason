@@ -1032,25 +1032,22 @@ pub async fn check_permission_with_prompt(
         return Ok(PermissionAction::Allow);
     }
 
-    // The memory tools skip the prompt, but not an explicit `deny` rule (owner
-    // decision D-02, audit AG3-06): whoever writes a deny that matches one of
-    // them means it. Only `Deny` is honoured here; `Ask` (no rule) still falls
-    // through to the hardwired approval, so they never prompt.
-    if MEMORY_TOOLS.contains(&tool_name)
-        && checker.read().check(permission, resource) == PermissionAction::Deny
-    {
-        log_decision(
-            tool_name,
-            permission,
-            codemason_types::activity::Principal::Policy,
-            false,
-        );
-        return Ok(PermissionAction::Deny);
-    }
-
-    // Codeindex tools, team tools, and task_* tools are hardwired helpers
-    // and must never trigger interactive permission prompts.
+    // Codeindex tools, team tools, task_* tools and the other hardwired
+    // helpers never trigger interactive permission prompts - but they skip
+    // only the prompt, not an explicit `deny` rule (owner decision D-02,
+    // audit AG3-06): whoever writes a deny that matches one of them means it.
+    // Only `Deny` is honoured here; `Ask` (no rule) still falls through to the
+    // hardwired approval, so they never prompt.
     if is_hardwired_auto_approved_tool(tool_name) {
+        if checker.read().check(permission, resource) == PermissionAction::Deny {
+            log_decision(
+                tool_name,
+                permission,
+                codemason_types::activity::Principal::Policy,
+                false,
+            );
+            return Ok(PermissionAction::Deny);
+        }
         return Ok(PermissionAction::Allow);
     }
 
@@ -1346,10 +1343,25 @@ pub async fn check_tool_repeat_guard(
         let recv_timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
         match tokio::time::timeout(recv_timeout, rx.recv()).await {
             Ok(Ok(Event::PermissionReplied {
+                session_id: reply_session,
                 request_id: rid,
                 allowed,
                 ..
             })) if rid == request_id => {
+                // SEC-codemason-server-007: bind the reply to the session that
+                // owns this pending prompt, exactly as `prompt_for_permission`
+                // does. Request ids are broadcast on `/events`, so without
+                // this check another session could forge an approval and reset
+                // the repeat tracker.
+                if reply_session != session_id {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        claimed = %reply_session,
+                        awaiting = %session_id,
+                        "ignoring repeat-guard permission reply for a different session"
+                    );
+                    continue;
+                }
                 if allowed {
                     // Full reset so a further run of identical calls can
                     // prompt again rather than deny forever.
