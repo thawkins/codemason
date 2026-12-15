@@ -143,6 +143,16 @@ pub struct PluginState {
     /// `add::content_digest`); `None` means the plugin predates the record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_digest: Option<String>,
+    /// Directory of the plugin this enable state refers to.
+    ///
+    /// SEC-007: the trusted enable ledger is keyed by plugin id, so a
+    /// project-store plugin with the same id as an enabled global plugin
+    /// shadowed the global entry and inherited its enable flag. A plugin
+    /// outside the trusted store is enabled only when this names its own
+    /// directory; `None` (a legacy row) enables only plugins in the trusted
+    /// store itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_root: Option<PathBuf>,
     /// Telemetry counters for the plugin (loads, tool invocations, failures).
     #[serde(default)]
     pub counters: TelemetryCounters,
@@ -216,6 +226,16 @@ impl StoreLedger {
     pub fn state(&self, plugin_id: &str) -> Option<&PluginState> {
         self.plugins.get(plugin_id)
     }
+}
+
+/// Whether two plugin directories name the same location.
+///
+/// Canonicalises both sides when possible so a path recorded before or after a
+/// symlink swap still compares by its resolved target; falls back to the raw
+/// paths when either cannot be resolved.
+fn same_dir(recorded: &Path, actual: &Path) -> bool {
+    let resolve = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    resolve(recorded) == resolve(actual)
 }
 
 /// The lifecycle state of a discovered plugin (FR-009).
@@ -315,8 +335,9 @@ pub fn scan_dirs(dirs: StoreDirs) -> Vec<ScannedPlugin> {
     // counters by `load`/`record_tool_outcome`, but it cannot enable anything.
     // When no user-global store resolves there is no trusted location, so the
     // project leg is the fallback (isolated/test environments).
-    let trusted_enable_dir = dirs.global.as_deref().or(dirs.project.as_deref());
+    let trusted_enable_dir = dirs.global.clone().or_else(|| dirs.project.clone());
     let trusted_enable_ledger = trusted_enable_dir
+        .as_deref()
         .map(StoreLedger::load)
         .unwrap_or_default();
     // Global first, project last: later entries overwrite earlier on id
@@ -351,8 +372,18 @@ pub fn scan_dirs(dirs: StoreDirs) -> Vec<ScannedPlugin> {
                 Ok(parsed) => parsed.descriptor.id.clone(),
                 Err(_) => name.clone(),
             };
-            // SEC-007: enabled iff the trusted user-global ledger says so.
-            let enabled = trusted_enable_ledger.state(&id).is_some_and(|s| s.enabled);
+            // SEC-007: enabled iff the trusted user-global ledger says so, and
+            // a plugin in an untrusted (project) store must also match the
+            // directory the enable was recorded for: a same-id project plugin
+            // must not inherit an enabled global plugin's flag.
+            let in_trusted_store = trusted_enable_dir.as_deref() == Some(store.as_path());
+            let enabled = trusted_enable_ledger.state(&id).is_some_and(|s| {
+                s.enabled
+                    && (in_trusted_store
+                        || s.plugin_root
+                            .as_deref()
+                            .is_some_and(|root| same_dir(root, &dir)))
+            });
             by_id.insert(
                 id,
                 ScannedPlugin {

@@ -9544,18 +9544,22 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         approve: bool,
         feedback: &str,
     ) -> anyhow::Result<()> {
-        let team_name = self
+        let (team_name, leader_session_id) = self
             .session
             .active_team
             .as_ref()
-            .map(|t| t.name.clone())
+            .map(|t| (t.name.clone(), t.lead_session_id.clone()))
             .ok_or_else(|| anyhow::anyhow!("no active team"))?;
-        self.submit_plan_verdict_in(&team_name, agent_id, approve, feedback)
+        self.submit_plan_verdict_in(&team_name, &leader_session_id, agent_id, approve, feedback)
     }
 
-    /// [`Self::submit_plan_verdict`] for a teammate of team `team_name`,
-    /// whichever session is focused (the Sessions pane's `Approve plan` /
-    /// `Reject plan`).
+    /// [`Self::submit_plan_verdict`] for a teammate of the team led by
+    /// `leader_session_id` (whose name is `team_name`), whichever session is
+    /// focused (the Sessions pane's `Approve plan` / `Reject plan`).
+    ///
+    /// The manager is selected by the leader's session id, not the team name:
+    /// a team name is unique only per project, so two projects can each have
+    /// a team of the same name.
     ///
     /// # Errors
     ///
@@ -9564,6 +9568,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     pub(crate) fn submit_plan_verdict_in(
         &mut self,
         team_name: &str,
+        leader_session_id: &str,
         agent_id: &str,
         approve: bool,
         feedback: &str,
@@ -9573,6 +9578,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             .session_processor
             .team_managers
             .get(&team_name)
+            .filter(|m| m.lead_session_id == leader_session_id)
             .ok_or_else(|| anyhow::anyhow!("team manager for '{team_name}' is not initialised"))?;
 
         // FR-008: the status move goes through the manager's single status

@@ -45,6 +45,50 @@ fn test_permission_from_aliases() {
 }
 
 #[test]
+fn test_permission_from_namespaced_nonstandard_stays_custom() {
+    // Only the documented namespaced equivalents fold into a standard variant;
+    // every other namespaced category keeps its own bucket.
+    for name in [
+        "git:write",
+        "github:write",
+        "gitlab:write",
+        "trigger:write",
+        "cron:write",
+        "storage:write",
+        "spec:write",
+        "codeindex:write",
+        "codeindex:read",
+        "git:read",
+        "shell:execute",
+    ] {
+        assert_eq!(
+            Permission::from(name),
+            Permission::Custom(name.to_string()),
+            "{name} must not collapse into a standard permission"
+        );
+    }
+}
+
+#[test]
+fn test_edit_allow_rule_does_not_allow_git_write() {
+    let checker = PermissionChecker::new(vec![PermissionRule {
+        permission: Permission::Edit,
+        pattern: Some("**".to_string()),
+        action: PermissionAction::Allow,
+    }]);
+    // A standard `edit` allow must not cover the separate `git:write` bucket.
+    assert_eq!(
+        checker.check("git:write", "tool:git_push"),
+        PermissionAction::Ask
+    );
+    // The documented `file:write` equivalent still matches `Edit`.
+    assert_eq!(
+        checker.check("file:write", "src/lib.rs"),
+        PermissionAction::Allow
+    );
+}
+
+#[test]
 fn test_permission_checker_with_namespaced_categories() {
     let rules = vec![PermissionRule {
         permission: Permission::Read,

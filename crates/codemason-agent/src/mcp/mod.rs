@@ -1987,8 +1987,10 @@ fn part_matches_token(part: &str, token: &str) -> bool {
 /// - A launcher command (`npx`, ...) yields the launcher name plus the
 ///   package token extracted from `args`, because the launcher shows
 ///   `npx -y pkg` while the child it spawns shows `node .../pkg/.../bin`.
-/// - A plain command yields only the command basename, matched against the
-///   basenames of the running process.
+/// - A plain command yields its basename, which is matched together with the
+///   configured `args` (see [`orphan_cmdline_matches`]): the basename alone
+///   cannot tell this server apart from any other process named `node`,
+///   `python3` or `docker`.
 ///
 /// Returns `None` when no safe identifier extractable from the config remains:
 /// a launcher command with no positional package argument, or a `command`
@@ -2051,7 +2053,9 @@ fn orphan_match_tokens(
 ///   because the launcher's own argv shows the package, and its child must be
 ///   tied to that package, not to every npx process on the machine.
 /// - Plain command: the first argv basename (the executable) must be the
-///   command name, regardless of what script the process runs.
+///   command name **and** the process arguments must match the configured
+///   `args`. Matching the basename alone swept unrelated processes named
+///   `node`, `python3` or `docker`.
 #[cfg(unix)]
 #[doc(hidden)]
 pub fn orphan_cmdline_matches(raw: &[u8], command: &str, args: &[String]) -> bool {
@@ -2085,10 +2089,53 @@ pub fn orphan_cmdline_matches(raw: &[u8], command: &str, args: &[String]) -> boo
                     .any(|part| part_matches_token(&String::from_utf8_lossy(part), token))
             })
     } else {
-        basenames
+        if !basenames
             .first()
             .is_some_and(|first| tokens.contains(first))
+        {
+            return false;
+        }
+        // A plain command's identity includes its arguments: `node
+        // /srv/mcp/index.js` must not sweep a `node` service running some
+        // other script.
+        let actual: Vec<String> = raw
+            .split(|b| *b == 0)
+            .filter(|part| !part.is_empty())
+            .skip(1)
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        plain_args_match(&actual, args)
     }
+}
+
+/// Whether the process arguments `actual` (argv after the executable) are the
+/// configured `configured` args for a plain command.
+///
+/// Arguments compare position-for-position; a configured relative path also
+/// matches a process argument ending with that path at a path boundary, so
+/// `server.js` still matches `/home/u/server.js` without matching a different
+/// script.
+#[cfg(unix)]
+fn plain_args_match(actual: &[String], configured: &[String]) -> bool {
+    actual.len() == configured.len()
+        && actual
+            .iter()
+            .zip(configured)
+            .all(|(got, want)| arg_equivalent(got, want))
+}
+
+/// Whether one process argument matches one configured argument.
+#[cfg(unix)]
+fn arg_equivalent(actual: &str, configured: &str) -> bool {
+    if actual == configured {
+        return true;
+    }
+    if configured.starts_with('/') || configured.starts_with('\\') {
+        return false;
+    }
+    let normalized = actual.replace('\\', "/");
+    let configured = configured.replace('\\', "/");
+    normalized.ends_with(&format!("/{configured}"))
 }
 
 /// Convert rmcp tool descriptors to codemason's [`McpToolDef`] format.

@@ -4828,19 +4828,34 @@ impl SessionProcessor {
         );
         // Each entry is checked against the credentials its own options
         // resolve to: the main turn's client was built with the configured
-        // provider options, the analyzer's own with `options` above.
-        let main_fingerprint =
-            codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
-                &provider_id,
-                &api_key,
-                &cfg.provider_client_options(&provider_id, &model_id),
-            );
-        let own_fingerprint =
-            codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
-                &provider_id,
-                &api_key,
-                &options,
-            );
+        // provider options, the analyzer's own with `options` above. Resolving
+        // Bedrock credentials reads `~/.aws/credentials`, so it runs off the
+        // async worker thread.
+        let main_options = cfg.provider_client_options(&provider_id, &model_id);
+        let (main_fingerprint, own_fingerprint) = {
+            let provider_id = provider_id.clone();
+            let key_for_hash = api_key.clone();
+            let own_options = options.clone();
+            tokio::task::spawn_blocking(move || {
+                (
+                    codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                        &provider_id,
+                        &key_for_hash,
+                        &main_options,
+                    ),
+                    codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                        &provider_id,
+                        &key_for_hash,
+                        &own_options,
+                    ),
+                )
+            })
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "bedrock credential fingerprint task failed");
+                (0, 0)
+            })
+        };
         if let Some(cached) = {
             let cache = self.llm_client_cache.read();
             cache

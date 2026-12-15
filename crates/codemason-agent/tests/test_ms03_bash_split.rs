@@ -193,3 +193,32 @@ fn test_split_backslash_inside_quotes() {
         vec!["echo \"\\'\"".to_string(), "rm -rf x".to_string()]
     );
 }
+
+#[test]
+fn test_split_newline_separator_splits_subcommands() {
+    // The command runs from a script file, so a newline starts a new command.
+    // Leaving it unsplit judged the whole line by its first token.
+    assert_eq!(
+        split_bash_command("ls\nrm -rf docs"),
+        vec!["ls".to_string(), "rm -rf docs".to_string()]
+    );
+    assert_eq!(
+        split_bash_command("ls\r\nrm -rf docs"),
+        vec!["ls".to_string(), "rm -rf docs".to_string()]
+    );
+    // A newline inside quotes is literal, not a separator.
+    assert_eq!(
+        split_bash_command("echo 'a\nb'\nid"),
+        vec!["echo 'a\nb'".to_string(), "id".to_string()]
+    );
+    // A newline inside a command substitution stays part of the outer command.
+    assert_eq!(
+        split_bash_command("echo $(id\nwhoami)"),
+        vec!["echo $(id\nwhoami)".to_string()]
+    );
+    // A backslash-newline continuation is not a separator.
+    assert_eq!(
+        split_bash_command("echo a\\\nb"),
+        vec!["echo a\\\nb".to_string()]
+    );
+}

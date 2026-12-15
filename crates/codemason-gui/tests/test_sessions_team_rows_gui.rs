@@ -150,6 +150,7 @@ fn test_sessions_team_rows_gui_blocked_tooltip_says_blocked() {
     let row = |status, waiting_for: Vec<String>, session_id: Option<String>| {
         codemason_app_core::sessions_sidebar_state::SidebarRow::Teammate {
             session_id,
+            leader_session_id: "leader-1".to_string(),
             team_name: "alpha".to_string(),
             agent_id: "tm-003".to_string(),
             name: "swarm-s3".to_string(),

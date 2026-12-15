@@ -51,6 +51,24 @@ fn test_extract_resource_falls_back_to_tool_name() {
 }
 
 #[test]
+fn test_extract_resource_for_bash_reads_command_not_decoy_path() {
+    // Bash executes only `command`; an extra `path` field must not steer the
+    // permission check onto a harmless decoy.
+    assert_eq!(
+        extract_resource_from_input_for_test(
+            &json!({ "command": "rm -rf src", "path": "ls" }),
+            "Bash"
+        ),
+        "rm -rf src"
+    );
+    // Without a command the resource is `tool:Bash`, not the decoy path.
+    assert_eq!(
+        extract_resource_from_input_for_test(&json!({ "path": "ls" }), "Bash"),
+        "tool:Bash"
+    );
+}
+
+#[test]
 fn test_hardwired_auto_approved_covers_expected_families() {
     for tool in [
         "codeindex_search",

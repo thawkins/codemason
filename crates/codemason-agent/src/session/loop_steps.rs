@@ -267,13 +267,26 @@ impl SessionProcessor {
             // The entry is reused only when it was built with the credentials
             // and base URL resolved for this turn; otherwise it is rebuilt and
             // replaced. The fingerprint covers the AWS credentials Bedrock
-            // resolves inside `create_client`, which ignore `api_key`.
-            let credential_fingerprint =
-                codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
-                    &model_ref.provider_id,
-                    &api_key,
-                    &options,
-                );
+            // resolves inside `create_client`, which ignore `api_key`. That
+            // resolution reads `~/.aws/credentials`, so it runs on the blocking
+            // pool rather than on the async worker thread.
+            let credential_fingerprint = {
+                let provider_id = model_ref.provider_id.clone();
+                let key_for_hash = api_key.clone();
+                let options_for_hash = options.clone();
+                tokio::task::spawn_blocking(move || {
+                    codemason_llm::providers::bedrock_credentials::client_credential_fingerprint(
+                        &provider_id,
+                        &key_for_hash,
+                        &options_for_hash,
+                    )
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "bedrock credential fingerprint task failed");
+                    0
+                })
+            };
             let cached = self
                 .llm_client_cache
                 .read()

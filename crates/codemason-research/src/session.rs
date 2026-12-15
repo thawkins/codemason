@@ -5431,7 +5431,19 @@ pub(crate) fn read_source_body(
         Source::Web { body_path, .. }
         | Source::Local { body_path, .. }
         | Source::Other { body_path, .. } => {
-            let path = ResearchIo::item_dir(research_root, name).join(body_path);
+            let item_dir = ResearchIo::item_dir(research_root, name);
+            // A checkpoint loaded from repo content can name any `body_path`;
+            // `Path::join` discards the base for an absolute path and `..`
+            // escapes it, so refuse a path outside the item directory
+            // (arbitrary file read).
+            if let Some(bad) = out_of_root_from_file(body_path, &item_dir) {
+                tracing::warn!(
+                    path = %bad.display(),
+                    "research: source body path escapes the item directory; ignored"
+                );
+                return None;
+            }
+            let path = item_dir.join(body_path);
             match std::fs::read_to_string(&path) {
                 Ok(body) => Some(body),
                 Err(e) => {

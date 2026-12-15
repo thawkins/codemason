@@ -52,6 +52,8 @@ struct Recorded {
     sent: Vec<Sent>,
     /// How many slides the presentation holds.
     slides: usize,
+    /// A tool name or command id the fake refuses with `isError: true`.
+    reject: Option<String>,
 }
 
 /// A fake deck server: a presentation with one default slide, a command channel,
@@ -107,6 +109,17 @@ fn tool_manifest() -> Vec<Value> {
 /// Answer one tool call from the fake's slide list, recording it.
 fn call_tool(state: &Arc<Mutex<Recorded>>, tool: &str, arguments: Value) -> Value {
     let mut recorded = state.lock().expect("the fake's state is not poisoned");
+    // A configured rejection answers the MCP wire error flag `isError: true`,
+    // so the sink's guard is exercised through the HTTP transport.
+    if let Some(reject) = recorded.reject.clone() {
+        let command = arguments.get("command").and_then(Value::as_str);
+        if reject == tool || command == Some(reject.as_str()) {
+            return json!({
+                "content": [{ "type": "text", "text": format!("fake refused `{reject}`") }],
+                "isError": true
+            });
+        }
+    }
     let payload = match tool {
         "new_presentation" => {
             // A new presentation arrives with one blank title slide, which is the
@@ -557,4 +570,29 @@ async fn test_every_slide_is_reported_before_it_is_drawn() {
         last_report <= save_position,
         "the last slide report ({last_report}) must precede the save ({save_position})"
     );
+}
+
+/// A server-side rejection (`isError: true` on the HTTP JSON-RPC result) must
+/// fail the export, naming the rejected tool and the server's text: the sink's
+/// guard accepts the wire spelling, not only the rmcp-synthesised `is_error`.
+#[tokio::test]
+async fn test_server_tool_rejection_fails_the_export() {
+    let (sink, state, target) = connected_sink("test_server_tool_rejection_fails_the_export").await;
+    let plan = plan(target);
+    state.lock().expect("state").reject = Some("add_slide".to_string());
+
+    let outcome = sink.write_deck(&plan).await;
+    match outcome {
+        DeckPptxOutcome::Failed { reason } => {
+            assert!(
+                reason.contains("add_slide"),
+                "reason names the rejected tool: {reason}"
+            );
+            assert!(
+                reason.contains("fake refused `add_slide`"),
+                "reason carries the server's text: {reason}"
+            );
+        }
+        other => panic!("a rejected tool must fail the export, got {other:?}"),
+    }
 }

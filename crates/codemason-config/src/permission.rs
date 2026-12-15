@@ -86,22 +86,23 @@ pub enum Permission {
 impl From<&str> for Permission {
     /// Convert a string slice to a [`Permission`] variant.
     ///
-    /// Supports both flat names (`read`, `bash`) and namespaced categories
-    /// (`file:read`, `bash:execute`). Namespaced categories are normalized
-    /// to their base permission type.
+    /// Supports both flat names (`read`, `bash`) and the documented namespaced
+    /// equivalents (`file:read`, `file:write`, `bash:execute`,
+    /// `network:fetch`). Any other namespaced category keeps its own bucket as
+    /// [`Permission::Custom`]: folding every `*:write` suffix into
+    /// [`Permission::Edit`] (or `*:read` into [`Permission::Read`]) made a
+    /// wildcard `edit` allow rule auto-approve `git:write`, `github:write`,
+    /// `trigger:write` and friends.
     ///
     /// # Errors
     ///
     /// This function is infallible; unknown strings become [`Permission::Custom`].
     fn from(s: &str) -> Self {
-        // Normalize: strip namespace prefix (e.g. "file:read" -> "read")
-        let normalized = s.split(':').next_back().unwrap_or(s).to_lowercase();
-
-        match normalized.as_str() {
-            "read" => Self::Read,
-            "edit" | "write" => Self::Edit,
-            "bash" | "execute" => Self::Bash,
-            "web" | "fetch" => Self::Web,
+        match s.to_ascii_lowercase().as_str() {
+            "read" | "file:read" => Self::Read,
+            "edit" | "write" | "file:write" => Self::Edit,
+            "bash" | "execute" | "bash:execute" => Self::Bash,
+            "web" | "fetch" | "web:fetch" | "network:fetch" => Self::Web,
             "question" => Self::Question,
             "plan_enter" | "plan" => Self::PlanEnter,
             "plan_exit" => Self::PlanExit,

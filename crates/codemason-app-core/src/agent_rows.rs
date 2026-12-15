@@ -62,6 +62,9 @@ pub enum AgentTarget {
     },
     /// A member of a leader's team.
     Teammate {
+        /// The leader session of the team this member belongs to: a team name
+        /// is unique only per project, so the leader is the team's identity.
+        leader_session_id: String,
         /// The team.
         team_name: String,
         /// The member's agent id.
@@ -164,10 +167,12 @@ pub fn target_of(row: &SidebarRow) -> Option<AgentTarget> {
             team_name: team_name.clone(),
         }),
         SidebarRow::Teammate {
+            leader_session_id,
             team_name,
             agent_id,
             ..
         } => Some(AgentTarget::Teammate {
+            leader_session_id: leader_session_id.clone(),
             team_name: team_name.clone(),
             agent_id: agent_id.clone(),
         }),
@@ -209,29 +214,54 @@ fn task_of<'a>(app: &'a App, session_id: &str) -> Option<&'a codemason_agent::ta
         .find(|t| t.child_session_id == session_id)
 }
 
-/// The status of member `agent_id` of team `team_name`: the sidebar's
-/// cached copy, else the live team list.
-fn member_status(app: &App, team_name: &str, agent_id: &str) -> Option<MemberStatus> {
+/// The member `agent_id` of the team led by `leader_session_id`, read from
+/// the focused session's live team sections.
+fn focused_member(
+    app: &App,
+    leader_session_id: &str,
+    team_name: &str,
+    agent_id: &str,
+) -> Option<codemason_agent::team::TeamMember> {
+    app.team_sections()
+        .into_iter()
+        .find(|s| s.name == team_name && s.lead_session_id == leader_session_id)
+        .and_then(|s| s.members.into_iter().find(|m| m.agent_id == agent_id))
+}
+
+/// The status of member `agent_id` of the team led by `leader_session_id`:
+/// the sidebar's cached copy, else the live team list. Keyed on the leader
+/// session so a same-named team in another project is never consulted.
+fn member_status(
+    app: &App,
+    leader_session_id: &str,
+    team_name: &str,
+    agent_id: &str,
+) -> Option<MemberStatus> {
     app.sidebar
         .leaders
         .iter()
-        .filter(|l| l.team_name == team_name)
+        .filter(|l| l.session_id == leader_session_id && l.team_name == team_name)
         .flat_map(|l| l.teammates.iter())
         .find(|m| m.agent_id == agent_id)
         .map(|m| m.status)
-        .or_else(|| app.team_member(team_name, agent_id).map(|m| m.status))
+        .or_else(|| focused_member(app, leader_session_id, team_name, agent_id).map(|m| m.status))
 }
 
-/// Whether member `agent_id` of `team_name` has a session.
-fn member_started(app: &App, team_name: &str, agent_id: &str) -> bool {
+/// Whether member `agent_id` of the team led by `leader_session_id` has a
+/// session.
+fn member_started(app: &App, leader_session_id: &str, team_name: &str, agent_id: &str) -> bool {
     app.sidebar
         .leaders
         .iter()
-        .filter(|l| l.team_name == team_name)
+        .filter(|l| l.session_id == leader_session_id && l.team_name == team_name)
         .flat_map(|l| l.teammates.iter())
         .find(|m| m.agent_id == agent_id)
         .map_or_else(
-            || app.team_member_session_id(team_name, agent_id).is_some(),
+            || {
+                focused_member(app, leader_session_id, team_name, agent_id)
+                    .and_then(|m| m.session_id)
+                    .is_some()
+            },
             |m| m.session_id.is_some(),
         )
 }
@@ -300,10 +330,14 @@ pub fn toggle_of(app: &App, target: &AgentTarget) -> Toggle {
             Some(_) | None => Toggle::DISABLED,
         },
         AgentTarget::Teammate {
+            leader_session_id,
             team_name,
             agent_id,
-        } => match member_status(app, team_name, agent_id) {
-            Some(status) => member_toggle(status, member_started(app, team_name, agent_id)),
+        } => match member_status(app, leader_session_id, team_name, agent_id) {
+            Some(status) => member_toggle(
+                status,
+                member_started(app, leader_session_id, team_name, agent_id),
+            ),
             None => Toggle::DISABLED,
         },
         AgentTarget::FinishedSubAgent { .. } | AgentTarget::Shell { .. } => Toggle::DISABLED,
@@ -343,17 +377,18 @@ fn name_of(app: &App, target: &AgentTarget) -> String {
             .map_or_else(|| "sub-agent".to_string(), |t| t.agent_name.clone()),
         AgentTarget::Leader { team_name, .. } => leader_label(team_name),
         AgentTarget::Teammate {
+            leader_session_id,
             team_name,
             agent_id,
         } => app
             .sidebar
             .leaders
             .iter()
-            .filter(|l| &l.team_name == team_name)
+            .filter(|l| &l.session_id == leader_session_id && &l.team_name == team_name)
             .flat_map(|l| l.teammates.iter())
             .find(|m| &m.agent_id == agent_id)
             .map(|m| m.name.clone())
-            .or_else(|| app.team_member(team_name, agent_id).map(|m| m.name))
+            .or_else(|| focused_member(app, leader_session_id, team_name, agent_id).map(|m| m.name))
             .unwrap_or_else(|| agent_id.clone()),
         AgentTarget::Shell { task_id, .. } => app
             .bg_tasks
@@ -609,42 +644,46 @@ pub fn perform(app: &mut App, verb: AgentVerb, target: &AgentTarget) {
         (
             AgentVerb::Pause,
             AgentTarget::Teammate {
+                leader_session_id,
                 team_name,
                 agent_id,
             },
-        ) => app.dispatch_suspend_teammate(team_name, agent_id),
+        ) => app.dispatch_suspend_teammate_in(team_name, leader_session_id, agent_id),
         (
             AgentVerb::Run,
             AgentTarget::Teammate {
+                leader_session_id,
                 team_name,
                 agent_id,
             },
-        ) => app.dispatch_resume_teammate(team_name, agent_id),
+        ) => app.dispatch_resume_teammate_in(team_name, leader_session_id, agent_id),
         (
             AgentVerb::Delete,
             AgentTarget::Teammate {
+                leader_session_id,
                 team_name,
                 agent_id,
             },
         ) => {
-            // With no manager bound (after a restart) the roster is edited on
-            // disk, in the directory of the team's own leader.
-            let team_dir = if app.session_processor.team_managers.get(team_name).is_some() {
-                None
-            } else {
-                app.sidebar
-                    .leaders
-                    .iter()
-                    .find(|l| &l.team_name == team_name)
-                    .map(|l| l.session_id.clone())
-                    .and_then(|lead| leader_team_dir(app, &lead, team_name).ok())
-            };
+            // Resolve this row's own team by its leader's session: a
+            // same-named team in another project has its own manager and
+            // directory and must be left alone. With this leader's manager
+            // bound its directory is used; otherwise (after a restart) the
+            // directory is found next to the leader's session and the roster
+            // is edited on disk.
+            let team_dir = app
+                .session_processor
+                .team_managers
+                .get(team_name)
+                .filter(|m| &m.lead_session_id == leader_session_id)
+                .map(|m| m.team_dir.clone())
+                .or_else(|| leader_team_dir(app, leader_session_id, team_name).ok());
             app.dispatch_remove_teammate(team_name, agent_id, team_dir);
             app.sidebar
                 .dismissed_teammates
-                .insert((team_name.clone(), agent_id.clone()));
+                .insert((leader_session_id.clone(), agent_id.clone()));
             for leader in &mut app.sidebar.leaders {
-                if &leader.team_name == team_name {
+                if &leader.session_id == leader_session_id {
                     leader.teammates.retain(|m| &m.agent_id != agent_id);
                 }
             }
@@ -863,18 +902,28 @@ fn delete_leader(app: &mut App, session_id: &str, team_name: &str) {
     }
 }
 
-/// Approves or rejects the plan teammate `agent_id` of `team_name` is
-/// waiting on (the `/team approve` / `/team reject` verdict). A rejection
-/// carries a fixed note asking the teammate to revise and resubmit.
+/// Approves or rejects the plan teammate `agent_id` of the team led by
+/// `leader_session_id` is waiting on (the `/team approve` / `/team reject`
+/// verdict). A rejection carries a fixed note asking the teammate to revise
+/// and resubmit.
 ///
 /// # Arguments
 ///
 /// * `app` - the application.
+/// * `leader_session_id` - the session of the team's leader (the team's
+///   identity; a team name is unique only per project).
 /// * `team_name` - the teammate's team.
 /// * `agent_id` - the teammate.
 /// * `approve` - approve (`true`) or reject.
-pub fn answer_plan(app: &mut App, team_name: &str, agent_id: &str, approve: bool) {
-    if member_status(app, team_name, agent_id) != Some(MemberStatus::PlanPending) {
+pub fn answer_plan(
+    app: &mut App,
+    leader_session_id: &str,
+    team_name: &str,
+    agent_id: &str,
+    approve: bool,
+) {
+    if member_status(app, leader_session_id, team_name, agent_id) != Some(MemberStatus::PlanPending)
+    {
         error(app, "that teammate has no plan waiting for approval");
         return;
     }
@@ -883,7 +932,7 @@ pub fn answer_plan(app: &mut App, team_name: &str, agent_id: &str, approve: bool
     } else {
         "Plan rejected from the Sessions pane: revise it and resubmit with team_submit_plan."
     };
-    match app.submit_plan_verdict_in(team_name, agent_id, approve, feedback) {
+    match app.submit_plan_verdict_in(team_name, leader_session_id, agent_id, approve, feedback) {
         Ok(()) => {
             let verdict = if approve { "approved" } else { "rejected" };
             app.status = format!("team: plan {verdict} for {agent_id}");
@@ -1116,6 +1165,7 @@ pub fn tip(app: &App, row: &SidebarRow) -> Option<RowTip> {
             ..
         } => leader_tip(app, session_id, team_name, *state, *suspended),
         SidebarRow::Teammate {
+            leader_session_id,
             team_name,
             agent_id,
             name,
@@ -1125,6 +1175,7 @@ pub fn tip(app: &App, row: &SidebarRow) -> Option<RowTip> {
             ..
         } => teammate_tip(
             app,
+            leader_session_id,
             team_name,
             agent_id,
             name,
@@ -1344,6 +1395,7 @@ fn leader_tip(
 /// A teammate's tip.
 fn teammate_tip(
     app: &App,
+    leader_session_id: &str,
     team_name: &str,
     agent_id: &str,
     name: &str,
@@ -1355,7 +1407,7 @@ fn teammate_tip(
         .sidebar
         .leaders
         .iter()
-        .filter(|l| l.team_name == team_name)
+        .filter(|l| l.session_id == leader_session_id && l.team_name == team_name)
         .flat_map(|l| l.teammates.iter())
         .find(|m| m.agent_id == agent_id);
     let mut tip = RowTip::new(

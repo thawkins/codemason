@@ -469,17 +469,22 @@ fn agent_items(app: &App, target: &crate::agent_rows::AgentTarget) -> Vec<MenuIt
         | AgentTarget::FinishedSubAgent { .. }
         | AgentTarget::Leader { .. } => true,
         AgentTarget::Teammate {
+            leader_session_id,
             team_name,
             agent_id,
         } => {
-            app.team_member_session_id(team_name, agent_id).is_some()
+            app.sidebar
+                .leaders
+                .iter()
+                .filter(|l| &l.session_id == leader_session_id && &l.team_name == team_name)
+                .flat_map(|l| l.teammates.iter())
+                .any(|m| &m.agent_id == agent_id && m.session_id.is_some())
                 || app
-                    .sidebar
-                    .leaders
-                    .iter()
-                    .filter(|l| &l.team_name == team_name)
-                    .flat_map(|l| l.teammates.iter())
-                    .any(|m| &m.agent_id == agent_id && m.session_id.is_some())
+                    .team_sections()
+                    .into_iter()
+                    .find(|s| &s.name == team_name && &s.lead_session_id == leader_session_id)
+                    .and_then(|s| s.members.into_iter().find(|m| &m.agent_id == agent_id))
+                    .is_some_and(|m| m.session_id.is_some())
         }
         AgentTarget::Shell { .. } => false,
     };
@@ -488,6 +493,7 @@ fn agent_items(app: &App, target: &crate::agent_rows::AgentTarget) -> Vec<MenuIt
     }
     items.push(toggle_item(app, target, 1));
     if let AgentTarget::Teammate {
+        leader_session_id,
         team_name,
         agent_id,
     } = target
@@ -496,7 +502,7 @@ fn agent_items(app: &App, target: &crate::agent_rows::AgentTarget) -> Vec<MenuIt
             .sidebar
             .leaders
             .iter()
-            .filter(|l| &l.team_name == team_name)
+            .filter(|l| &l.session_id == leader_session_id && &l.team_name == team_name)
             .flat_map(|l| l.teammates.iter())
             .any(|m| {
                 &m.agent_id == agent_id
@@ -539,12 +545,14 @@ fn dispatch_agent(
         MenuAction::Delete => crate::agent_rows::request(app, target.clone(), RowRequest::Delete),
         MenuAction::ApprovePlan | MenuAction::RejectPlan => {
             if let AgentTarget::Teammate {
+                leader_session_id,
                 team_name,
                 agent_id,
             } = target
             {
                 crate::agent_rows::answer_plan(
                     app,
+                    leader_session_id,
                     team_name,
                     agent_id,
                     action == MenuAction::ApprovePlan,
@@ -558,17 +566,26 @@ fn dispatch_agent(
                 | AgentTarget::FinishedSubAgent { session_id, .. }
                 | AgentTarget::Leader { session_id, .. } => Some(session_id.clone()),
                 AgentTarget::Teammate {
+                    leader_session_id,
                     team_name,
                     agent_id,
-                } => app.team_member_session_id(team_name, agent_id).or_else(|| {
-                    app.sidebar
-                        .leaders
-                        .iter()
-                        .filter(|l| &l.team_name == team_name)
-                        .flat_map(|l| l.teammates.iter())
-                        .find(|m| &m.agent_id == agent_id)
-                        .and_then(|m| m.session_id.clone())
-                }),
+                } => app
+                    .sidebar
+                    .leaders
+                    .iter()
+                    .filter(|l| &l.session_id == leader_session_id && &l.team_name == team_name)
+                    .flat_map(|l| l.teammates.iter())
+                    .find(|m| &m.agent_id == agent_id)
+                    .and_then(|m| m.session_id.clone())
+                    .or_else(|| {
+                        app.team_sections()
+                            .into_iter()
+                            .find(|s| {
+                                &s.name == team_name && &s.lead_session_id == leader_session_id
+                            })
+                            .and_then(|s| s.members.into_iter().find(|m| &m.agent_id == agent_id))
+                            .and_then(|m| m.session_id)
+                    }),
                 AgentTarget::Shell { .. } => None,
             };
             if let Some(id) = session {

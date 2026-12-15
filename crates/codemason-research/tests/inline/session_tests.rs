@@ -3319,3 +3319,51 @@ impl WebSearchTool for QueryLog {
         Ok(Vec::new())
     }
 }
+
+#[test]
+fn read_source_body_rejects_path_outside_item_dir() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    let name = crate::research_name::ResearchName::try_new("body-path-containment").unwrap();
+    let item_dir = crate::io::ResearchIo::item_dir(&research_root, &name);
+    std::fs::create_dir_all(item_dir.join("sources")).unwrap();
+    std::fs::write(item_dir.join("sources/web-01.md"), "LEGITIMATE BODY").unwrap();
+
+    // A relative supporting file under the item still reads.
+    let valid = Source::Other {
+        label: "web".to_string(),
+        captured_at: chrono::Utc::now(),
+        body_path: std::path::PathBuf::from("sources/web-01.md"),
+        body: String::new(),
+    };
+    assert_eq!(
+        read_source_body(&research_root, &name, &valid).as_deref(),
+        Some("LEGITIMATE BODY")
+    );
+
+    // A `..` escape to a file outside the item is refused.
+    let secret = tmp.path().join("secret.txt");
+    std::fs::write(&secret, "HOST SECRET").unwrap();
+    let escaped = Source::Other {
+        label: "web".to_string(),
+        captured_at: chrono::Utc::now(),
+        body_path: std::path::PathBuf::from("../../secret.txt"),
+        body: String::new(),
+    };
+    assert!(
+        read_source_body(&research_root, &name, &escaped).is_none(),
+        "a body_path escaping via `..` must not be read"
+    );
+
+    // An absolute body_path (Path::join discards the base) is refused too.
+    let absolute = Source::Other {
+        label: "web".to_string(),
+        captured_at: chrono::Utc::now(),
+        body_path: secret,
+        body: String::new(),
+    };
+    assert!(
+        read_source_body(&research_root, &name, &absolute).is_none(),
+        "an absolute body_path must not be read"
+    );
+}

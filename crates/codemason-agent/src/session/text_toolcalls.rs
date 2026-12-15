@@ -47,19 +47,24 @@ const TOOLCALL_CLOSE_PLAIN: &str = "<toolcall>";
 /// style: `tool_call` with an underscore instead of the Qwen `call`).
 const TOOL_CALL_UNDERSCORE_OPEN: &str = "<tool_call>";
 /// End tag of the underscore-spelled dialect.
-const TOOL_CALL_UNDERSCORE_CLOSE: &str = "<tool_call>";
+const TOOL_CALL_UNDERSCORE_CLOSE: &str = "</tool_call>";
+/// Bare end tag variant of the underscore dialect: the same closing tag with
+/// the slash dropped, as some decoding layers emit it (mirrors
+/// [`TOOLCALL_CLOSE_PLAIN`]).
+const TOOL_CALL_UNDERSCORE_CLOSE_PLAIN: &str = "<tool_call>";
 
 /// Recognised (open, close) tag pairs, tried in order until one yields calls.
-/// The final pair has identical open/close tags: some decoding layers emit
-/// `<toolcall>` for the closing tag too (the slash is dropped when the
-/// markup arrives as plain text), so a name may sit between two identical
+/// The plain-close pairs have identical open/close tags: some decoding layers
+/// emit the opening tag for the closing tag too (the slash is dropped when
+/// the markup arrives as plain text), so a name may sit between two identical
 /// tags.
-const DIALECT_TAGS: [(&str, &str); 5] = [
+const DIALECT_TAGS: [(&str, &str); 6] = [
     (TOOL_CALL_OPEN, TOOL_CALL_CLOSE),
     (FUNCTION_CALLS_OPEN, FUNCTION_CALLS_CLOSE),
     (TOOLCALL_OPEN, TOOLCALL_CLOSE_SLASH),
     (TOOLCALL_OPEN, TOOLCALL_CLOSE_PLAIN),
     (TOOL_CALL_UNDERSCORE_OPEN, TOOL_CALL_UNDERSCORE_CLOSE),
+    (TOOL_CALL_UNDERSCORE_OPEN, TOOL_CALL_UNDERSCORE_CLOSE_PLAIN),
 ];
 
 /// Extracts tool calls from assistant text that carries tool-call markup.

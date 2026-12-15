@@ -3163,9 +3163,36 @@ impl App {
     /// line as `[error] <reason>`; the row keeps its current status until
     /// the next event (spec error table).
     pub fn dispatch_suspend_teammate(&mut self, team_name: &str, agent_id: &str) {
+        self.dispatch_suspend_teammate_scoped(team_name, None, agent_id);
+    }
+
+    /// Like [`Self::dispatch_suspend_teammate`], scoped to the team led by
+    /// `leader_session_id`: a same-named team in another project has its own
+    /// manager and is not touched.
+    pub fn dispatch_suspend_teammate_in(
+        &mut self,
+        team_name: &str,
+        leader_session_id: &str,
+        agent_id: &str,
+    ) {
+        self.dispatch_suspend_teammate_scoped(team_name, Some(leader_session_id), agent_id);
+    }
+
+    /// [`Self::dispatch_suspend_teammate`] with an optional leader-session
+    /// filter on the bound manager.
+    fn dispatch_suspend_teammate_scoped(
+        &mut self,
+        team_name: &str,
+        leader_session_id: Option<&str>,
+        agent_id: &str,
+    ) {
         self.log_teammate_action(team_name, agent_id, "[pause]", "suspend");
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let tm = self.session_processor.team_managers.get(team_name);
+            let tm = self
+                .session_processor
+                .team_managers
+                .get(team_name)
+                .filter(|m| leader_session_id.is_none_or(|lead| m.lead_session_id == lead));
             let id = agent_id.to_string();
             let errors = Arc::clone(&self.row_action_errors);
             handle.spawn(async move {
@@ -3211,7 +3238,21 @@ impl App {
             self.session.team_members.retain(|m| m.agent_id != agent_id);
         }
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let tm = self.session_processor.team_managers.get(team_name);
+            // Use the bound manager only when its team directory is the one
+            // this teammate's own team resolved to: a same-named team in
+            // another project has a different manager and directory.
+            let tm = self
+                .session_processor
+                .team_managers
+                .get(team_name)
+                .filter(|m| {
+                    team_dir.as_deref().is_some_and(|dir| {
+                        let a = std::fs::canonicalize(&m.team_dir)
+                            .unwrap_or_else(|_| m.team_dir.clone());
+                        let b = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+                        a == b
+                    })
+                });
             let id = agent_id.to_string();
             let errors = Arc::clone(&self.row_action_errors);
             handle.spawn(async move {
@@ -3267,9 +3308,36 @@ impl App {
     /// is the only entry the control needs for that direction. Attribution
     /// and failure logging match [`App::dispatch_suspend_teammate`].
     pub fn dispatch_resume_teammate(&mut self, team_name: &str, agent_id: &str) {
+        self.dispatch_resume_teammate_scoped(team_name, None, agent_id);
+    }
+
+    /// Like [`Self::dispatch_resume_teammate`], scoped to the team led by
+    /// `leader_session_id`: a same-named team in another project has its own
+    /// manager and is not touched.
+    pub fn dispatch_resume_teammate_in(
+        &mut self,
+        team_name: &str,
+        leader_session_id: &str,
+        agent_id: &str,
+    ) {
+        self.dispatch_resume_teammate_scoped(team_name, Some(leader_session_id), agent_id);
+    }
+
+    /// [`Self::dispatch_resume_teammate`] with an optional leader-session
+    /// filter on the bound manager.
+    fn dispatch_resume_teammate_scoped(
+        &mut self,
+        team_name: &str,
+        leader_session_id: Option<&str>,
+        agent_id: &str,
+    ) {
         self.log_teammate_action(team_name, agent_id, "[play]", "resume");
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let tm = self.session_processor.team_managers.get(team_name);
+            let tm = self
+                .session_processor
+                .team_managers
+                .get(team_name)
+                .filter(|m| leader_session_id.is_none_or(|lead| m.lead_session_id == lead));
             let id = agent_id.to_string();
             let errors = Arc::clone(&self.row_action_errors);
             handle.spawn(async move {

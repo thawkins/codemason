@@ -209,9 +209,10 @@ pub struct SidebarState {
     /// Leader sessions deleted from the pane: never listed again, even
     /// while their cancelled task is still winding down.
     pub dismissed_leaders: HashSet<String>,
-    /// Teammates deleted from the pane, as `(team, agent id)`: never listed
-    /// again, even while their status events and the roster edit on disk are
-    /// still arriving.
+    /// Teammates deleted from the pane, as `(leader session id, agent id)`:
+    /// never listed again, even while their status events and the roster edit
+    /// on disk are still arriving. Keyed by the leader's session so a
+    /// same-named team in another project is untouched.
     pub dismissed_teammates: HashSet<(String, String)>,
 }
 
@@ -543,6 +544,9 @@ pub enum SidebarRow {
     Teammate {
         /// The teammate's session id; `None` until it has started.
         session_id: Option<String>,
+        /// The session id of the team leader this teammate belongs to: the
+        /// team's identity (a team name is unique only per project).
+        leader_session_id: String,
         /// The teammate's team.
         team_name: String,
         /// The teammate's agent id within the team.
@@ -1169,6 +1173,7 @@ fn push_team_rows(rows: &mut Vec<SidebarRow>, app: &App, parent: &str) {
         for mate in &leader.teammates {
             rows.push(SidebarRow::Teammate {
                 session_id: mate.session_id.clone(),
+                leader_session_id: leader.session_id.clone(),
                 team_name: leader.team_name.clone(),
                 agent_id: mate.agent_id.clone(),
                 name: mate.name.clone(),
@@ -1427,7 +1432,9 @@ fn refresh_teams(app: &mut App) {
                 leader.teammates = team
                     .members
                     .iter()
-                    .filter(|m| !dismissed.contains(&(team.name.clone(), m.agent_id.clone())))
+                    .filter(|m| {
+                        !dismissed.contains(&(leader.session_id.clone(), m.agent_id.clone()))
+                    })
                     .map(|member| sidebar_teammate(team, tasks, member))
                     .collect();
             }
