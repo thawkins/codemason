@@ -233,7 +233,7 @@ impl ToolDispatchPipeline {
         // FR-009, FR-021, FR-022). Unconditional: it applies in auto-approve /
         // YOLO mode too, because the permission layer is always in the path.
         if let Some(spec) = ctx.loop_spec.as_deref() {
-            if let Some(reason) = spec.deny_reason(&tc.name, &input) {
+            if let Some(reason) = spec.deny_reason(&tc.name, &input, &ctx.tool_ctx.working_dir) {
                 tracing::info!(
                     tool = %tc.name,
                     reason = %reason,
@@ -354,7 +354,8 @@ impl ToolDispatchPipeline {
                 // also hold for the replacement a hook supplied, or a hook
                 // could carry a call outside the loop's tool set or scope.
                 if let Some(spec) = ctx.loop_spec.as_deref()
-                    && let Some(reason) = spec.deny_reason(&tc.name, &input)
+                    && let Some(reason) =
+                        spec.deny_reason(&tc.name, &input, &ctx.tool_ctx.working_dir)
                 {
                     tracing::info!(
                         tool = %tc.name,

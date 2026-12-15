@@ -42,12 +42,17 @@ use scripted_llm::{ScriptedProvider, ScriptedReply};
 
 // --- Unit-level restriction tests (LoopSpec::deny_reason) -------------------
 
+/// The working directory the unit-level checks resolve paths against.
+fn wd() -> &'static std::path::Path {
+    std::path::Path::new("/work")
+}
+
 #[test]
 fn test_deny_reason_out_of_tool_set_is_tool_out_of_scope() {
     let mut spec = LoopSpec::new("coder", "goal");
     spec.tool_set = vec!["read".to_string(), "Grep".to_string()];
     let reason = spec
-        .deny_reason("Bash", &serde_json::json!({"command": "ls -la"}))
+        .deny_reason("Bash", &serde_json::json!({"command": "ls -la"}), wd())
         .expect("bash is outside the tool set");
     assert!(reason.contains("tool out of scope"), "reason: {reason}");
     assert!(reason.contains("Bash"), "reason names the tool: {reason}");
@@ -64,26 +69,29 @@ fn test_deny_reason_mandatory_safety_tools_stay_allowed() {
     // FR-008: mandatory safety tools (think, memory) are always allowed even
     // under a restricted tool set.
     assert!(
-        spec.deny_reason("think", &serde_json::json!({"thought": "x"}))
+        spec.deny_reason("think", &serde_json::json!({"thought": "x"}), wd())
             .is_none()
     );
     assert!(
-        spec.deny_reason("memory_store", &serde_json::json!({"content": "x"}))
+        spec.deny_reason("memory_store", &serde_json::json!({"content": "x"}), wd())
             .is_none()
     );
     // Other tools remain denied.
-    assert!(spec.deny_reason("list", &serde_json::json!({})).is_some());
+    assert!(
+        spec.deny_reason("list", &serde_json::json!({}), wd())
+            .is_some()
+    );
 }
 
 #[test]
 fn test_deny_reason_no_tool_set_allows_every_tool() {
     let spec = LoopSpec::new("coder", "goal");
     assert!(
-        spec.deny_reason("Bash", &serde_json::json!({"command": "cargo test"}))
+        spec.deny_reason("Bash", &serde_json::json!({"command": "cargo test"}), wd())
             .is_none()
     );
     assert!(
-        spec.deny_reason("Write", &serde_json::json!({"path": "x.md"}))
+        spec.deny_reason("Write", &serde_json::json!({"path": "x.md"}), wd())
             .is_none()
     );
 }
@@ -96,6 +104,7 @@ fn test_deny_reason_write_to_read_only_path() {
         .deny_reason(
             "Write",
             &serde_json::json!({"path": "tests/test_foo.rs", "content": "boom"}),
+            wd(),
         )
         .expect("Write to a read-only path is denied");
     assert!(reason.contains("read-only"), "reason: {reason}");
@@ -105,8 +114,12 @@ fn test_deny_reason_write_to_read_only_path() {
     );
     // Read-only checks never deny reads.
     assert!(
-        spec.deny_reason("read", &serde_json::json!({"path": "tests/test_foo.rs"}))
-            .is_none()
+        spec.deny_reason(
+            "read",
+            &serde_json::json!({"path": "tests/test_foo.rs"}),
+            wd()
+        )
+        .is_none()
     );
 }
 
@@ -117,13 +130,14 @@ fn test_deny_reason_edit_legacy_alias_and_multi_edit() {
     // Canonical name.
     let canonical = spec.deny_reason(
         "multi_edit",
-        &serde_json::json!({"edits": [{"file_path": "docs/guide.md", "old_string": "a", "new_string": "b"}]}),
+        &serde_json::json!({"edits": [{"file_path": "docs/guide.md", "old_string": "a", "new_string": "b"}]}), wd()
     );
     assert!(canonical.is_some(), "multi_edit to read-only path denied");
     // Legacy alias registered under a different tool name.
     let legacy = spec.deny_reason(
         "multiedit",
         &serde_json::json!({"edits": [{"path": "docs/guide.md", "old_str": "a", "new_str": "b"}]}),
+        wd(),
     );
     assert!(legacy.is_some(), "multiedit to read-only path denied");
 }
@@ -136,6 +150,7 @@ fn test_deny_reason_move_source_and_destination_checked() {
         .deny_reason(
             "move_file",
             &serde_json::json!({"source": "src/a.rs", "destination": "tests/a.rs"}),
+            wd(),
         )
         .expect("move INTO a read-only path is denied");
     assert!(
@@ -152,6 +167,7 @@ fn test_deny_reason_scope_violation_on_file_operation() {
         .deny_reason(
             "Write",
             &serde_json::json!({"path": "target/out.txt", "content": "x"}),
+            wd(),
         )
         .expect("Write outside the scope is denied");
     assert!(reason.contains("scope violation"), "reason: {reason}");
@@ -161,7 +177,7 @@ fn test_deny_reason_scope_violation_on_file_operation() {
     );
     // In-scope path passes.
     assert!(
-        spec.deny_reason("Write", &serde_json::json!({"path": "src/main.rs"}))
+        spec.deny_reason("Write", &serde_json::json!({"path": "src/main.rs"}), wd())
             .is_none()
     );
 }
@@ -172,7 +188,7 @@ fn test_deny_reason_scope_applies_to_read_operations_too() {
     spec.scope = vec!["src/**".to_string()];
     // FR-022 restricts loop file *access*, not only writes.
     let reason = spec
-        .deny_reason("read", &serde_json::json!({"path": "/etc/passwd"}))
+        .deny_reason("read", &serde_json::json!({"path": "/etc/passwd"}), wd())
         .expect("out-of-scope read denied");
     assert!(reason.contains("scope violation"), "reason: {reason}");
 }
@@ -185,6 +201,7 @@ fn test_deny_reason_bash_sub_command_write_to_read_only_path() {
         .deny_reason(
             "Bash",
             &serde_json::json!({"command": "cargo test && rm tests/test_foo.rs"}),
+            wd(),
         )
         .expect("bash rm of a read-only path is denied");
     assert!(reason.contains("read-only"), "reason: {reason}");
@@ -192,7 +209,8 @@ fn test_deny_reason_bash_sub_command_write_to_read_only_path() {
     assert!(
         spec.deny_reason(
             "Bash",
-            &serde_json::json!({"command": "ls tests/ && cargo test"})
+            &serde_json::json!({"command": "ls tests/ && cargo test"}),
+            wd()
         )
         .is_none()
     );
@@ -203,7 +221,11 @@ fn test_deny_reason_bash_out_of_scope_path_token() {
     let mut spec = LoopSpec::new("coder", "goal");
     spec.scope = vec!["src/**".to_string()];
     let reason = spec
-        .deny_reason("Bash", &serde_json::json!({"command": "cat /etc/hostname"}))
+        .deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "cat /etc/hostname"}),
+            wd(),
+        )
         .expect("Bash touching an out-of-scope path is denied");
     assert!(reason.contains("scope violation"), "reason: {reason}");
 }
@@ -220,7 +242,7 @@ fn test_deny_reason_bash_redirected_read_of_read_only_path_allowed() {
         "grep foo tests/test_a.rs > out.log 2>&1",
     ] {
         assert_eq!(
-            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command }), wd()),
             None,
             "redirected read must be allowed: {command}"
         );
@@ -233,7 +255,7 @@ fn test_deny_reason_bash_redirected_read_of_read_only_path_allowed() {
         "echo x > tests/a.rs 2>/dev/null",
     ] {
         let reason = spec
-            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .deny_reason("Bash", &serde_json::json!({ "command": command }), wd())
             .unwrap_or_default();
         assert!(reason.contains("read-only"), "{command}: reason: {reason}");
     }
@@ -251,14 +273,18 @@ fn test_deny_reason_bash_dev_null_redirection_not_scope_violation() {
         "cargo build &>/dev/null",
     ] {
         assert_eq!(
-            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command }), wd()),
             None,
             "discarding output must not be a scope violation: {command}"
         );
     }
     // A redirection to a real out-of-scope file is still a scope violation.
     let reason = spec
-        .deny_reason("Bash", &serde_json::json!({"command": "ls 2>/var/log/x"}))
+        .deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "ls 2>/var/log/x"}),
+            wd(),
+        )
         .unwrap_or_default();
     assert!(reason.contains("scope violation"), "reason: {reason}");
 }
@@ -276,13 +302,17 @@ fn test_deny_reason_bash_write_to_bare_read_only_filename() {
         "cargo fmt && rm -f 'Cargo.lock'",
     ] {
         let reason = spec
-            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .deny_reason("Bash", &serde_json::json!({ "command": command }), wd())
             .unwrap_or_default();
         assert!(reason.contains("read-only"), "{command}: reason: {reason}");
     }
     // Reading a bare read-only filename stays allowed.
     assert_eq!(
-        spec.deny_reason("Bash", &serde_json::json!({"command": "cat Cargo.toml"})),
+        spec.deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "cat Cargo.toml"}),
+            wd()
+        ),
         None
     );
 }
@@ -304,7 +334,7 @@ fn test_deny_reason_bash_scope_keeps_paths_beside_redirections() {
         "cat src/a.rs >>outside/log",
     ] {
         let reason = spec
-            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .deny_reason("Bash", &serde_json::json!({ "command": command }), wd())
             .unwrap_or_default();
         assert!(
             reason.contains("scope violation"),
@@ -313,7 +343,7 @@ fn test_deny_reason_bash_scope_keeps_paths_beside_redirections() {
     }
     for command in ["cat src/a.rs>/dev/null", "cat 'src/a>b' 2>&1 | head"] {
         assert_eq!(
-            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command }), wd()),
             None,
             "in-scope command must be allowed: {command}"
         );
@@ -336,7 +366,7 @@ fn test_deny_reason_bash_read_only_keeps_operands_beside_redirections() {
         "echo x &>>tests/a.rs",
     ] {
         let reason = spec
-            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .deny_reason("Bash", &serde_json::json!({ "command": command }), wd())
             .unwrap_or_default();
         assert!(reason.contains("read-only"), "{command}: reason: {reason}");
     }
@@ -344,7 +374,8 @@ fn test_deny_reason_bash_read_only_keeps_operands_beside_redirections() {
     assert_eq!(
         spec.deny_reason(
             "Bash",
-            &serde_json::json!({"command": "wc -l < tests/a.rs > out.log"})
+            &serde_json::json!({"command": "wc -l < tests/a.rs > out.log"}),
+            wd()
         ),
         None
     );
@@ -372,14 +403,14 @@ fn test_deny_reason_bash_read_only_sees_nested_commands() {
         "! rm tests/a.rs",
     ] {
         let reason = spec
-            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .deny_reason("Bash", &serde_json::json!({ "command": command }), wd())
             .unwrap_or_default();
         assert!(reason.contains("read-only"), "{command}: reason: {reason}");
     }
     // Quoted text is not executed.
     for command in ["echo '$(rm tests/a.rs)'", "echo \"\\$(rm tests/a.rs)\""] {
         assert_eq!(
-            spec.deny_reason("Bash", &serde_json::json!({ "command": command })),
+            spec.deny_reason("Bash", &serde_json::json!({ "command": command }), wd()),
             None,
             "{command}"
         );
@@ -397,14 +428,15 @@ fn test_deny_reason_bash_scope_sees_nested_commands() {
         "cat src/$(cat secrets/key)",
     ] {
         let reason = spec
-            .deny_reason("Bash", &serde_json::json!({ "command": command }))
+            .deny_reason("Bash", &serde_json::json!({ "command": command }), wd())
             .unwrap_or_default();
         assert!(reason.contains("scope"), "{command}: reason: {reason}");
     }
     assert_eq!(
         spec.deny_reason(
             "Bash",
-            &serde_json::json!({"command": "echo $(cat src/a.rs)"})
+            &serde_json::json!({"command": "echo $(cat src/a.rs)"}),
+            wd()
         ),
         None
     );
@@ -856,4 +888,105 @@ async fn test_denial_applies_under_auto_approve() -> Result<()> {
         "the denied write must not execute even under auto-approve"
     );
     Ok(())
+}
+
+// --- Path spelling and the default scope (FR-021, FR-022) ------------------
+
+/// A write tool call to `path`.
+fn write_to(path: &str) -> serde_json::Value {
+    serde_json::json!({"file_path": path, "content": "x"})
+}
+
+#[test]
+fn test_deny_reason_read_only_holds_for_every_spelling_of_a_path() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    for path in [
+        "tests/a.rs",
+        "./tests/a.rs",
+        "/work/tests/a.rs",
+        "src/../tests/a.rs",
+        "/work/src/../tests/a.rs",
+    ] {
+        let reason = spec
+            .deny_reason("Write", &write_to(path), wd())
+            .unwrap_or_else(|| panic!("write to {path} must be denied"));
+        assert!(reason.contains("read-only"), "{path}: {reason}");
+    }
+}
+
+#[test]
+fn test_deny_reason_bash_write_read_only_holds_for_absolute_path() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    let reason = spec
+        .deny_reason(
+            "Bash",
+            &serde_json::json!({"command": "rm /work/tests/a.rs"}),
+            wd(),
+        )
+        .expect("rm of a read-only file by absolute path must be denied");
+    assert!(reason.contains("read-only"), "reason: {reason}");
+}
+
+#[test]
+fn test_deny_reason_scope_accepts_absolute_path_inside_scope() {
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.scope = vec!["src/**".to_string()];
+    assert_eq!(
+        spec.deny_reason(
+            "read",
+            &serde_json::json!({"path": "/work/src/main.rs"}),
+            wd()
+        ),
+        None
+    );
+    assert!(
+        spec.deny_reason(
+            "read",
+            &serde_json::json!({"path": "src/../docs/a.md"}),
+            wd()
+        )
+        .is_some(),
+        "`..` cannot climb out of the scope"
+    );
+}
+
+#[test]
+fn test_deny_reason_default_scope_is_the_working_directory() {
+    let spec = LoopSpec::new("coder", "goal");
+    for path in ["/etc/passwd", "../other/a.rs", "/work/../other/a.rs"] {
+        let reason = spec
+            .deny_reason("Write", &write_to(path), wd())
+            .unwrap_or_else(|| panic!("write to {path} must be denied"));
+        assert!(reason.contains("scope violation"), "{path}: {reason}");
+    }
+    assert!(
+        spec.deny_reason("read", &serde_json::json!({"path": "/etc/hosts"}), wd())
+            .is_some(),
+        "file tools cannot read outside the working directory either"
+    );
+    for path in ["src/a.rs", "./src/a.rs", "/work/src/a.rs"] {
+        assert_eq!(
+            spec.deny_reason("Write", &write_to(path), wd()),
+            None,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn test_deny_reason_default_scope_bash_limits_writes_only() {
+    let spec = LoopSpec::new("coder", "goal");
+    let bash =
+        |command: &str| spec.deny_reason("Bash", &serde_json::json!({ "command": command }), wd());
+    // Reading or running something outside the project is not a write.
+    assert_eq!(bash("cat /etc/hosts"), None);
+    assert_eq!(bash("/usr/bin/env python3 x.py 2>/dev/null"), None);
+    // Writing outside it is denied.
+    for command in ["touch /etc/x", "echo hi > ../x", "cp a.rs /tmp/b.rs"] {
+        let reason = bash(command).unwrap_or_else(|| panic!("{command} must be denied"));
+        assert!(reason.contains("scope violation"), "{command}: {reason}");
+    }
+    assert_eq!(bash("touch src/new.rs"), None);
 }

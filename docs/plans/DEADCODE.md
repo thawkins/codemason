@@ -325,9 +325,12 @@ Progress:
     `fire_turn_end_hooks` now run for every agent-loop step, and
     `fire_compaction_hooks` runs after `/compact`, pre-send and overflow
     compaction.
-  - Loop constraints: `LoopSpec::path_in_scope` / `path_is_read_only`
-    (FR-021, FR-022) are unused; scope and read-only paths are only stated
-    in the loop prompt, not enforced on tool calls.
+  - Loop constraints: resolved. Enforcement was already wired
+    (`LoopSpec::deny_reason` runs on every tool call of a loop), so the
+    unused `path_in_scope` / `path_is_read_only` copies were deleted. Paths
+    are now resolved against the working directory before matching, and a
+    loop without a `scope` is held to its working directory (owner decision
+    2026-12-15).
   - Prompt cache: `SessionProcessor::invalidate_system_prompt_cache` (the
     only caller of `invalidate_all`), `invalidate_codeindex_cache` and
     `invalidate_team_cache` are never called, and `get_agent_prompt` /

@@ -184,24 +184,48 @@ fn test_spec_allows_tool_with_and_without_tool_set() {
     assert!(!spec.allows_tool("Write"));
 }
 
+/// Whether a `read` of `path` passes the loop's scope check (FR-022), with
+/// the working directory at `/work`.
+fn in_scope(spec: &LoopSpec, path: &str) -> bool {
+    spec.deny_reason(
+        "read",
+        &serde_json::json!({ "path": path }),
+        std::path::Path::new("/work"),
+    )
+    .is_none()
+}
+
+/// Whether a write to `path` is refused as read-only (FR-021).
+fn is_read_only(spec: &LoopSpec, path: &str) -> bool {
+    spec.deny_reason(
+        "Write",
+        &serde_json::json!({ "file_path": path, "content": "x" }),
+        std::path::Path::new("/work"),
+    )
+    .is_some_and(|reason| reason.contains("read-only"))
+}
+
 #[test]
 fn test_spec_path_in_scope_globs() {
     let spec = LoopSpec {
         scope: vec!["src/**".to_string(), "*.md".to_string()],
         ..LoopSpec::new("coder", "goal")
     };
-    assert!(spec.path_in_scope("src/main.rs"));
-    assert!(spec.path_in_scope("src/agent/loop.rs"));
-    assert!(spec.path_in_scope("README.md"));
-    assert!(!spec.path_in_scope("target/debug/foo"));
-    assert!(!spec.path_in_scope("docs/deep/nested/file.txt"));
+    assert!(in_scope(&spec, "src/main.rs"));
+    assert!(in_scope(&spec, "src/agent/loop.rs"));
+    assert!(in_scope(&spec, "README.md"));
+    assert!(!in_scope(&spec, "target/debug/foo"));
+    assert!(!in_scope(&spec, "docs/deep/nested/file.txt"));
 }
 
+/// No configured scope means the working directory (FR-022): anything inside
+/// it, nothing outside it. (Before the default was enforced this test said an
+/// empty scope allowed every path, `/etc/passwd` included.)
 #[test]
-fn test_spec_path_in_scope_empty_means_everything() {
+fn test_spec_path_in_scope_empty_means_working_directory() {
     let spec = LoopSpec::new("coder", "goal");
-    assert!(spec.path_in_scope("anything/at/all.rs"));
-    assert!(spec.path_in_scope("/etc/passwd"));
+    assert!(in_scope(&spec, "anything/at/all.rs"));
+    assert!(!in_scope(&spec, "/etc/passwd"));
 }
 
 #[test]
@@ -211,12 +235,12 @@ fn test_spec_path_is_read_only_globs() {
         ..LoopSpec::new("coder", "goal")
     };
     // FR-021: protected files such as tests cannot be written.
-    assert!(spec.path_is_read_only("tests/test_foo.rs"));
-    assert!(spec.path_is_read_only("tests/unit/bar.rs"));
-    assert!(!spec.path_is_read_only("src/main.rs"));
+    assert!(is_read_only(&spec, "tests/test_foo.rs"));
+    assert!(is_read_only(&spec, "tests/unit/bar.rs"));
+    assert!(!is_read_only(&spec, "src/main.rs"));
     // No constraints configured: nothing is read-only.
     let unrestricted = LoopSpec::new("coder", "goal");
-    assert!(!unrestricted.path_is_read_only("tests/test_foo.rs"));
+    assert!(!is_read_only(&unrestricted, "tests/test_foo.rs"));
 }
 
 #[test]
@@ -227,8 +251,8 @@ fn test_spec_invalid_glob_patterns_are_skipped_safely() {
     };
     // The invalid pattern must not panic or match everything; the valid one
     // still applies.
-    assert!(spec.path_in_scope("src/lib.rs"));
-    assert!(!spec.path_in_scope("other/file.rs"));
+    assert!(in_scope(&spec, "src/lib.rs"));
+    assert!(!in_scope(&spec, "other/file.rs"));
 }
 
 // --- Serde round trip -------------------------------------------------------

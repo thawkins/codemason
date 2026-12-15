@@ -248,7 +248,7 @@ deserialising a spec.
 | `agent` | `String` | `"general"` | Agent preset driving the loop |
 | `goal` | `String` | (empty) | The success state; required to start |
 | `verify_cmd` | `Option<String>` | `None` | Verification command gating achievement; `None` means a no-tool-call response completes the loop directly |
-| `scope` | `Vec<String>` | empty | Scope-boundary globs; empty means the working directory with no extra restriction |
+| `scope` | `Vec<String>` | empty | Scope-boundary globs; empty means the working directory: file tools may not touch, and bash may not write, a path outside it |
 | `read_only` | `Vec<String>` | (empty) | Read-only globs; writes to matching paths are denied and become observations |
 | `tool_set` | `Vec<String>` | (empty) | Restricted tool surface; empty means all tools |
 | `max_steps` | `Option<u32>` | `None` | Step budget; `None` resolves to the agent preset's `max_steps`, else the config default (512) |
@@ -259,10 +259,8 @@ deserialising a spec.
 Enforcement predicates on the spec:
 
 - `allows_tool(tool)` -- true when no tool set is configured, else membership.
-- `path_in_scope(path)` -- true when no scope is configured, else glob match.
-- `path_is_read_only(path)` -- glob match against `read_only`.
-- `deny_reason(tool, input) -> Option<String>` -- the full restriction check
-  (Section 9).
+- `deny_reason(tool, input, working_dir) -> Option<String>` -- the full
+  restriction check (Section 9).
 
 Invalid glob patterns are silently skipped at compile time (they can match
 nothing, which fails closed).
@@ -340,6 +338,13 @@ Before every tool execution during a loop run, `deny_reason` evaluates the
 restriction layers in a fixed order. A `None` result means the call proceeds to
 the normal permission layer (allow/deny/ask rules, YOLO, etc.).
 
+Every path is first resolved against the session's working directory, without
+touching the filesystem: `.` is dropped and `..` removes the component before
+it, and an absolute path inside the working directory becomes relative. So
+`tests/a.rs`, `./tests/a.rs`, `/repo/tests/a.rs` and `src/../tests/a.rs` all
+meet a `tests/**` glob. A glob is matched against both the relative and the
+absolute form, so `/etc/**` works too. Symlinks are not followed.
+
 1. **Tool-set restriction (FR-008/009)** -- cheapest, most structural check.
    Mandatory safety tools are always exempted. Message:
    `scope violation: tool out of scope — tool '<t>' is outside the loop's tool
@@ -352,7 +357,13 @@ the normal permission layer (allow/deny/ask rules, YOLO, etc.).
    constraints: …)`.
 3. **Scope boundaries (FR-022)** -- every extracted path must be in scope.
    Message: `scope violation: path '<p>' is outside the loop's scope
-   boundaries (...)`.
+   boundaries (...)`. With no `scope` configured the scope is the working
+   directory: a file tool may not touch a path outside it, and a bash write
+   (a write command's operands or an output redirection, `/dev/null` aside)
+   may not target one. Bash reads and programs run from outside, such as
+   `cat /etc/hosts` or `/usr/bin/env`, are allowed. Message:
+   `scope violation: path '<p>' is outside the loop's working directory
+   (...)`.
 
 A denial becomes a tool-error observation; the loop continues, and the model
 sees why the call was rejected.

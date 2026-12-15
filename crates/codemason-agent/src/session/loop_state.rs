@@ -37,6 +37,8 @@
 //! dependency of this crate for permission-rule matching; no new
 //! dependencies are introduced).
 
+use std::path::{Component, Path, PathBuf};
+
 use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -339,22 +341,6 @@ impl LoopSpec {
         !self.has_tool_set() || self.tool_set.iter().any(|t| t == tool_name)
     }
 
-    /// Whether `path` (as a string, relative or absolute) is inside this
-    /// spec's scope boundaries (FR-022). `true` when no scope is configured.
-    pub fn path_in_scope(&self, path: &str) -> bool {
-        if !self.has_scope() {
-            return true;
-        }
-        let matchers = compile_globs(&self.scope, "scope");
-        matchers.iter().any(|m| m.is_match(path))
-    }
-
-    /// Whether `path` is protected by a read-only constraint (FR-021).
-    pub fn path_is_read_only(&self, path: &str) -> bool {
-        let matchers = compile_globs(&self.read_only, "read_only");
-        matchers.iter().any(|m| m.is_match(path))
-    }
-
     /// The read-only-constraint denial message for `path` (FR-021). Shared by
     /// the bash and write-tool branches of [`LoopSpec::deny_reason`].
     fn read_only_violation(&self, path: &str) -> String {
@@ -363,6 +349,17 @@ impl LoopSpec {
              (read-only constraints: {}). The goal must be satisfied without \
              modifying protected paths.",
             self.read_only.join(", ")
+        )
+    }
+
+    /// The violation message for `path` outside the working directory, the
+    /// scope of a loop that configures none (FR-022).
+    fn working_dir_violation(path: &str, working_dir: &Path) -> String {
+        format!(
+            "scope violation: path '{path}' is outside the loop's working \
+             directory ({}). Without configured scope boundaries a loop works \
+             inside its working directory only.",
+            working_dir.display()
         )
     }
 
@@ -448,6 +445,85 @@ const PATH_PARAM_NAMES: &[&str] = &[
     "paths",
     "file",
 ];
+
+/// A tool-call path resolved against the loop's working directory.
+///
+/// Resolution is lexical (no filesystem access, so a path that does not exist
+/// yet resolves too): `.` is dropped and `..` removes the component before it.
+/// Symlinks are not followed.
+struct ResolvedPath {
+    /// The path as the tool call spelled it, for the denial message.
+    raw: String,
+    /// The path relative to the working directory, `/`-separated (`.` for the
+    /// directory itself); `None` when it lies outside the working directory.
+    relative: Option<String>,
+    /// The resolved absolute path.
+    absolute: String,
+}
+
+impl ResolvedPath {
+    /// Resolve `raw` against `working_dir`. A `~` path names the home
+    /// directory, which is outside the working directory.
+    fn new(raw: &str, working_dir: &Path) -> Self {
+        if raw.starts_with('~') {
+            return Self {
+                raw: raw.to_string(),
+                relative: None,
+                absolute: raw.to_string(),
+            };
+        }
+        let base = lexical_normalize(working_dir);
+        let absolute = lexical_normalize(&base.join(raw));
+        let relative = absolute.strip_prefix(&base).ok().map(|rel| {
+            let parts: Vec<_> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect();
+            if parts.is_empty() {
+                ".".to_string()
+            } else if raw.ends_with('/') {
+                // Keep a directory's trailing slash: `src/` must still meet
+                // `src/**` as it did before resolution.
+                format!("{}/", parts.join("/"))
+            } else {
+                parts.join("/")
+            }
+        });
+        Self {
+            raw: raw.to_string(),
+            relative,
+            absolute: absolute.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// Whether any matcher matches the relative form (the usual project
+    /// glob such as `tests/**`) or the absolute form (a glob such as
+    /// `/etc/**`).
+    fn matches_any(&self, matchers: &[GlobMatcher]) -> bool {
+        matchers.iter().any(|m| {
+            self.relative.as_deref().is_some_and(|rel| m.is_match(rel))
+                || m.is_match(&self.absolute)
+        })
+    }
+}
+
+/// Remove `.` and resolve `..` without touching the filesystem. A `..` at the
+/// root stays at the root.
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                out.push(component.as_os_str());
+            }
+        }
+    }
+    out
+}
 
 /// Extract candidate filesystem paths from tool input JSON for scope /
 /// read-only checks.
@@ -826,7 +902,12 @@ impl LoopSpec {
     ///
     /// Order of checks: tool set first (cheapest, most structural), then
     /// read-only constraints, then scope boundaries.
-    pub fn deny_reason(&self, tool_name: &str, input: &Value) -> Option<String> {
+    pub fn deny_reason(
+        &self,
+        tool_name: &str,
+        input: &Value,
+        working_dir: &Path,
+    ) -> Option<String> {
         // FR-008/FR-009: outside the loop's tool set (mandatory safety tools
         // excepted). No configured tool set means every tool is allowed.
         if !self.allows_tool(tool_name) {
@@ -842,15 +923,27 @@ impl LoopSpec {
         }
 
         // FR-021/FR-022 path checks apply to explicit path parameters, and
-        // for bash to path-looking tokens in the command string.
-        let paths = if tool_name == "Bash" {
-            input
-                .get("command")
-                .and_then(Value::as_str)
-                .map(bash_path_tokens)
-                .unwrap_or_default()
+        // for bash to path-looking tokens in the command string. Every path is
+        // resolved against the working directory first, so `./tests/a.rs`,
+        // `/work/tests/a.rs` and `src/../tests/a.rs` all meet the same globs.
+        let resolve = |path: &String| ResolvedPath::new(path, working_dir);
+        let (paths, bash_writes): (Vec<ResolvedPath>, Vec<ResolvedPath>) = if tool_name == "Bash" {
+            let command = input.get("command").and_then(Value::as_str).unwrap_or("");
+            let writes = parse_bash_command(command)
+                .iter()
+                .flat_map(bash_write_targets)
+                .filter(|target| target != DEV_NULL)
+                .map(|target| resolve(&target))
+                .collect();
+            (
+                bash_path_tokens(command).iter().map(resolve).collect(),
+                writes,
+            )
         } else {
-            candidate_paths(input)
+            (
+                candidate_paths(input).iter().map(resolve).collect(),
+                Vec::new(),
+            )
         };
 
         // Compile each matcher list once per denial check: this function runs
@@ -863,36 +956,40 @@ impl LoopSpec {
             .has_scope()
             .then(|| compile_globs(&self.scope, "scope"));
 
-        if tool_name == "Bash" {
-            // FR-021: a filesystem-mutating bash sub-command whose write
-            // target matches a read-only constraint is denied. Scope checks
-            // below still apply to every path token in the command.
-            if let Some(matchers) = &read_only_matchers {
-                let command = input.get("command").and_then(Value::as_str).unwrap_or("");
-                for sub_command in parse_bash_command(command) {
-                    for path in &bash_write_targets(&sub_command) {
-                        if matchers.iter().any(|m| m.is_match(path)) {
-                            return Some(self.read_only_violation(path));
-                        }
-                    }
-                }
-            }
+        // FR-021: a write tool, or a filesystem-mutating bash sub-command,
+        // whose target matches a read-only constraint is denied.
+        let written: &[ResolvedPath] = if tool_name == "Bash" {
+            &bash_writes
         } else if LOOP_WRITE_TOOLS.contains(&tool_name) {
-            if let Some(matchers) = &read_only_matchers {
-                for path in &paths {
-                    if matchers.iter().any(|m| m.is_match(path)) {
-                        return Some(self.read_only_violation(path));
-                    }
-                }
-            }
+            &paths
+        } else {
+            &[]
+        };
+        if let Some(matchers) = &read_only_matchers
+            && let Some(path) = written.iter().find(|p| p.matches_any(matchers))
+        {
+            return Some(self.read_only_violation(&path.raw));
         }
 
         // FR-022: every file-operation path must be inside the scope
-        // boundaries (when configured).
-        if let Some(matchers) = &scope_matchers {
-            for path in &paths {
-                if !matchers.iter().any(|m| m.is_match(path)) {
-                    return Some(self.scope_violation(path));
+        // boundaries when they are configured. Without them the scope is the
+        // working directory: file tools may not touch a path outside it, and
+        // bash may not write outside it (running or reading a program such as
+        // `/usr/bin/env` is not a file operation of the loop's).
+        match &scope_matchers {
+            Some(matchers) => {
+                if let Some(path) = paths.iter().find(|p| !p.matches_any(matchers)) {
+                    return Some(self.scope_violation(&path.raw));
+                }
+            }
+            None => {
+                let checked: &[ResolvedPath] = if tool_name == "Bash" {
+                    &bash_writes
+                } else {
+                    &paths
+                };
+                if let Some(path) = checked.iter().find(|p| p.relative.is_none()) {
+                    return Some(Self::working_dir_violation(&path.raw, working_dir));
                 }
             }
         }
