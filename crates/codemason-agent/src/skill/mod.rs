@@ -533,47 +533,19 @@ pub fn effective_skill_dirs(working_dir: &std::path::Path, extra_dirs: &[String]
     dirs
 }
 
-/// Resolve the plugin store directories for `working_dir` (project
+/// Resolve the plugin store directories for `working_dir` (the project's
 /// `.codemason/plugins/` plus the user-global store), so the skills bridge scans
 /// the same store the plugin subsystem does.
+///
+/// [`codemason_plugins::store_dirs`] anchors the project leg on the project root
+/// of `working_dir`, so a session running in a linked `git worktree` reads the
+/// store of the checkout the worktree was created from.
 pub(crate) fn plugin_store_dirs(working_dir: &std::path::Path) -> codemason_plugins::StoreDirs {
     let override_dir = codemason_config::Config::load()
         .ok()
         .and_then(|config| config.plugins)
         .and_then(|plugins| plugins.store_dir);
     codemason_plugins::store_dirs(working_dir, override_dir.as_deref())
-}
-
-/// Resolve the project working directory the loaded config was anchored at.
-///
-/// [`codemason_config::Config::load`] resolves the project config as the relative
-/// path `.codemason/codemason.json`, i.e. relative to the process working directory
-/// at load time (the value [`codemason_tui`] passes around is the *process*
-/// working directory, which the TUI can change when the user runs `/cd`). When
-/// the loaded config recorded a project path that is no longer relative to
-/// `cwd`, the config moved with the user: re-anchor the path on `cwd` so the
-/// plugin store scan reads the plugins beside the active project config rather
-/// than the launch directory. Falls back to `cwd` when no project config was
-/// recorded.
-#[must_use]
-pub fn effective_plugin_store_root(cwd: &std::path::Path) -> std::path::PathBuf {
-    let Ok(config) = codemason_config::Config::load() else {
-        return cwd.to_path_buf();
-    };
-    let Some(project) = config
-        .config_paths
-        .iter()
-        .find(|p| p.file_name().is_some_and(|n| n == "codemason.json"))
-        .filter(|p| p.is_relative())
-    else {
-        return cwd.to_path_buf();
-    };
-    let Some(parent) = project.parent() else {
-        return cwd.to_path_buf();
-    };
-    let mut root = cwd.to_path_buf();
-    root.push(parent);
-    root
 }
 
 #[cfg(test)]

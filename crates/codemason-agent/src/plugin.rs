@@ -109,21 +109,14 @@ pub fn plugin_commands(working_dir: &Path, existing: &BTreeSet<String>) -> Vec<P
 /// The owning plugin id is kept alongside the bridged `<plugin-id>.<server>` id
 /// because a surface that reports a plugin's MCP servers beside its other
 /// contributions (`/plugins list`) cannot recover the plugin id from the
-/// bridged id alone. The plugin store root is derived from the loaded config's
-/// path (a relative `.codemason/codemason.json` is anchored at the current working
-/// directory) so a caller resolves the same store the session's config load
-/// did.
+/// bridged id alone. The store is resolved through the same
+/// [`crate::skill::plugin_store_dirs`] funnel as the skills and commands bridges,
+/// so every plugin surface of a session reads one store: the project root of the
+/// session's directory (a linked `git worktree` reads its main checkout's store)
+/// plus the user-global store.
 #[must_use]
 pub fn plugin_mcp_contributions(
     working_dir: &Path,
 ) -> Vec<codemason_plugins::PluginMcpContribution> {
-    let store_root = crate::skill::effective_plugin_store_root(working_dir);
-    let override_dir = codemason_config::Config::load()
-        .ok()
-        .and_then(|config| config.plugins)
-        .and_then(|plugins| plugins.store_dir);
-    codemason_plugins::scanned_plugin_mcp_contributions(&codemason_plugins::store_dirs(
-        &store_root,
-        override_dir.as_deref(),
-    ))
+    codemason_plugins::scanned_plugin_mcp_contributions(&plugin_store_dirs(working_dir))
 }

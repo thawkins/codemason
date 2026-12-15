@@ -104,6 +104,9 @@ mod test_ms04_plugin_paths;
 #[path = "test_non_js_plugin.rs"]
 mod test_non_js_plugin;
 
+#[path = "test_project_store_root.rs"]
+mod test_project_store_root;
+
 #[path = "test_remove.rs"]
 mod test_remove;
 

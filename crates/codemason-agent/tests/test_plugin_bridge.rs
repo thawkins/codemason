@@ -112,7 +112,13 @@ impl Drop for TempTree {
 
 /// Stage a skill+MCP plugin under `<tree>/.codemason/plugins/mongodb`.
 fn stage_plugin(tree: &TempTree) -> PathBuf {
-    let plugin = tree.store().join("mongodb");
+    stage_plugin_at(&tree.store().join("mongodb"))
+}
+
+/// Stage the same plugin in the store directory `plugin`, so a test can place it
+/// in a project store rather than the user-global one.
+fn stage_plugin_at(plugin: &Path) -> PathBuf {
+    let plugin = plugin.to_path_buf();
     std::fs::create_dir_all(plugin.join(".claude-plugin")).expect("manifest dir");
     std::fs::create_dir_all(plugin.join("skills/mongodb-setup")).expect("skills dir");
     std::fs::write(
@@ -238,6 +244,61 @@ fn skill_registry_load_includes_plugin_skills() {
     assert!(
         registry.get("mongodb-setup").is_some(),
         "plugin skill discovered via SkillRegistry::load: {:?}",
+        registry
+            .list_all()
+            .iter()
+            .map(|s| &s.name)
+            .collect::<Vec<_>>()
+    );
+}
+
+// -- FR-001: the project store of a linked worktree session -------------------
+
+/// A plugin installed in a project's store must be found by a session running in
+/// a `git worktree` of that project (the worktree carries no `.codemason/`).
+#[test]
+fn project_store_plugin_skills_are_found_from_a_linked_worktree() {
+    use codemason_agent::skill::SkillRegistry;
+
+    let tree = TempTree::new("worktree");
+    let _xdg = tree.use_xdg();
+    // The main checkout: a `.git` directory holding the project's plugin store.
+    let main = tree.0.join("main");
+    std::fs::create_dir_all(main.join(".git")).expect("main .git dir");
+    let plugin = stage_plugin_at(&main.join(".codemason/plugins/mongodb"));
+    // The enable flag is read from the trusted user-global ledger, wherever the
+    // plugin itself is installed (SEC-007).
+    enable(&tree, "mongodb");
+    // A linked worktree of `main`, as `git worktree add` writes it.
+    let gitdir = main.join(".git/worktrees/cnp");
+    std::fs::create_dir_all(&gitdir).expect("worktree gitdir");
+    let worktree = tree.0.join("session-worktree");
+    std::fs::create_dir_all(&worktree).expect("worktree dir");
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .expect(".git file");
+
+    // The store root is canonicalised, so compare resolved paths.
+    let skills_dir = plugin
+        .join("skills")
+        .canonicalize()
+        .expect("skills dir exists");
+    let dirs: Vec<PathBuf> = effective_skill_dirs(&worktree, &[])
+        .iter()
+        .map(PathBuf::from)
+        .map(|p| p.canonicalize().unwrap_or(p))
+        .collect();
+    assert!(
+        dirs.contains(&skills_dir),
+        "the main checkout's plugin skills dir is scanned from a worktree session: {dirs:?}"
+    );
+
+    let registry = SkillRegistry::load(&worktree, &[]);
+    assert!(
+        registry.get("mongodb-setup").is_some(),
+        "plugin skill reachable from a worktree session: {:?}",
         registry
             .list_all()
             .iter()

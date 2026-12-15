@@ -143,7 +143,13 @@ Plugins live in a **store**. There are two store roots, scanned in
 ascending-priority order (project wins on plugin-id collision):
 
 1. **user-global**: `~/.config/codemason/plugins/`
-2. **project-local**: `<working dir>/.codemason/plugins/`
+2. **project-local**: `<project root>/.codemason/plugins/`
+
+A session created with a branch runs in a linked `git worktree`, which has no
+`.codemason/` of its own. Such a session reads the store of the checkout the
+worktree was created from, so a plugin installed once is reachable from every
+session of the project instead of vanishing in the worktree. Any other session
+directory is its own project root.
 
 `plugins.store_dir` in `codemason.json`, when set, **replaces** the project leg.
 

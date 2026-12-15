@@ -133,7 +133,12 @@ reviewer can overturn it deliberately.
 
 **FR-001** — The system shall maintain a plugin store under the project `.codemason/plugins/`
 directory, falling back to the user-global `~/.config/codemason/plugins/` directory, and
-shall scan both locations on session start to discover plugins.
+shall scan both locations on session start to discover plugins. For a session running in a
+linked `git worktree` (every session created with a branch) the project leg is the store of
+the checkout the worktree was created from, not `<worktree>/.codemason/plugins/`: the
+worktree carries no `.codemason/` of its own, so anchoring there hides every plugin the
+project has installed from that session. Any other session directory is its own project
+root.
 
 **FR-002** — The system shall recognise a plugin manifest in the Codex dialect
 (`codex-plugin.json`, `.codex-plugin/plugin.json`, or `plugin.json` containing a `"codex"`

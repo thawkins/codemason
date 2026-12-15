@@ -151,6 +151,14 @@
 
 ### Fixed
 
+- An enabled plugin's skills, slash commands, MCP servers, hooks and agent
+  profiles were invisible in every session that ran in a `git worktree`: a
+  session created with a branch runs in one, and a worktree carries no
+  `.codemason/` of its own, so the plugin store was anchored on the worktree and
+  read as empty (the same gap hid the store from `/plugins` itself). A linked
+  worktree's session now reads the plugin store of the checkout the worktree was
+  created from, so a plugin installed once is reachable from every session of the
+  project.
 - The plugin-store and connector-catalogue browsers could not be searched for a
   word containing `c`: the panel bound the letter to "clear the focused
   navigator's filter", so `claude`, `context` and every other `c` were swallowed
