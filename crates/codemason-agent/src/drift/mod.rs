@@ -63,10 +63,12 @@ fn one_line(text: &str) -> String {
     out.trim().to_string()
 }
 
-/// Redacts secrets, then makes the text one line. Redaction comes first so a
-/// multi-line secret is still recognised.
+/// Redacts secrets, makes the text one line, and redacts again. The first pass
+/// runs before collapsing so a multi-line secret (a PEM block) is recognised;
+/// the second catches a secret that collapsing joined, such as one split by a
+/// control character. Cut only the result.
 fn clean(text: &str) -> String {
-    one_line(&redact_secrets(text))
+    redact_secrets(&one_line(&redact_secrets(text)))
 }
 
 /// Cuts `text` to at most `max` characters, ending in `…` when it was cut.
@@ -120,7 +122,7 @@ pub fn describe_call(tool: &str, state: &ToolCallState, working_dir: &Path) -> S
                 .error
                 .as_deref()
                 .map(redact_secrets)
-                .and_then(|e| e.lines().map(one_line).find(|l| !l.is_empty()))
+                .and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()).map(clean))
                 .unwrap_or_default();
             if error.is_empty() {
                 " -> error".to_string()
@@ -170,29 +172,27 @@ pub fn build_state(
     truncate_chars(&redact_secrets(&state), MAX_STATE_CHARS)
 }
 
-/// The request body for Laya, minus the `state` field (FR-006). The exact text
-/// is fixed by the spec's "Questions" section.
+/// The map that goes under the request's `"questions"` key (FR-006): `on_task`,
+/// `out_of_scope` and `progress`, with the exact text from the spec's
+/// "Questions" section. The caller adds `model` and `state`.
 pub fn questions() -> Value {
     json!({
-        "model": "typed-decisions",
-        "questions": {
-            "on_task": {
-                "type": "noul",
-                "instructions": "Do the recent actions help complete the request?"
-            },
-            "out_of_scope": {
-                "type": "noul",
-                "instructions": "Do the recent actions change things the request did not ask for?"
-            },
-            "progress": {
-                "type": "choice",
-                "instructions": "What is the agent doing in its recent actions?",
-                "criteria": {
-                    "progressing": "making changes or checks that move the request forward",
-                    "exploring": "reading and searching to learn what it needs",
-                    "repeating": "doing nearly the same thing again without a new result",
-                    "stuck": "hitting errors it is not resolving"
-                }
+        "on_task": {
+            "type": "noul",
+            "instructions": "Do the recent actions help complete the request?"
+        },
+        "out_of_scope": {
+            "type": "noul",
+            "instructions": "Do the recent actions change things the request did not ask for?"
+        },
+        "progress": {
+            "type": "choice",
+            "instructions": "What is the agent doing in its recent actions?",
+            "criteria": {
+                "progressing": "making changes or checks that move the request forward",
+                "exploring": "reading and searching to learn what it needs",
+                "repeating": "doing nearly the same thing again without a new result",
+                "stuck": "hitting errors it is not resolving"
             }
         }
     })

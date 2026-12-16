@@ -286,10 +286,8 @@ fn secret_in_command_or_error_does_not_appear() {
 
 #[test]
 fn questions_match_the_spec() {
-    let q = questions();
-    assert_eq!(q["model"], "typed-decisions");
     assert_eq!(
-        q["questions"],
+        questions(),
         json!({
             "on_task": {
                 "type": "noul",
@@ -331,4 +329,40 @@ fn labels_match_the_spec_table() {
         );
     }
     assert_eq!(expected_for("nonsense"), None);
+}
+
+// ---- secrets split by a control character ----
+
+const SPLIT_SECRET: &str = "Authorization: Bearer\u{1b}abcdefghijklmnopqrstuvwxyz";
+
+#[test]
+fn control_split_secret_in_command_or_error_does_not_appear() {
+    let s = call(
+        ToolCallStatus::Completed,
+        json!({"command": format!("curl -H '{SPLIT_SECRET}' x")}),
+        None,
+    );
+    assert!(!describe("bash", &s).contains("abcd"));
+    let s = call(
+        ToolCallStatus::Error,
+        json!({"command": "ls"}),
+        Some(&format!("denied {SPLIT_SECRET}\nsecond line")),
+    );
+    assert!(!describe("bash", &s).contains("abcd"));
+}
+
+#[test]
+fn control_split_secret_across_request_limit_does_not_appear() {
+    for pad in 440..500 {
+        let request = format!("{}{SPLIT_SECRET} tail", "a".repeat(pad));
+        let state = build_state(&request, None, &[]);
+        assert!(!state.contains("abcd"), "pad {pad}: {state}");
+    }
+}
+
+#[test]
+fn control_split_secret_in_previous_and_actions_does_not_appear() {
+    let actions = vec![format!("bash curl {SPLIT_SECRET} -> ok")];
+    let state = build_state("continue", Some(SPLIT_SECRET), &actions);
+    assert!(!state.contains("abcd"));
 }
