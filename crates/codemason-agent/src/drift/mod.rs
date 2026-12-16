@@ -6,6 +6,10 @@
 
 use std::path::Path;
 
+mod client;
+
+pub use client::{CHECK_TIMEOUT, DriftReply, ask, loaded_model};
+
 use codemason_types::message::{ToolCallState, ToolCallStatus};
 use codemason_types::sanitize::redact_secrets;
 use serde_json::{Value, json};
@@ -64,9 +68,8 @@ fn one_line(text: &str) -> String {
 }
 
 /// Redacts secrets, makes the text one line, and redacts again. The first pass
-/// runs before collapsing so a multi-line secret (a PEM block) is recognised;
-/// the second catches a secret that collapsing joined, such as one split by a
-/// control character. Cut only the result.
+/// sees the original text; the second catches a secret that only became
+/// recognisable after control characters were collapsed. Cut only the result.
 fn clean(text: &str) -> String {
     redact_secrets(&one_line(&redact_secrets(text)))
 }
