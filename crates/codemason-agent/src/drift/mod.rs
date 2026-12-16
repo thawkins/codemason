@@ -1,14 +1,21 @@
-//! Drift watcher: the pure pieces (spec `driftwatch`).
+//! Drift watcher (spec `driftwatch`).
 //!
-//! Builds the short plain-text state that Laya is shown, the questions it is
-//! asked, the drift score computed from its answers, and the expected answers
-//! for each `/drift label`. Nothing here does I/O.
+//! This file holds the pure pieces: the short plain-text state that Laya is
+//! shown, the questions it is asked, the drift score computed from its answers,
+//! and the expected answers for each `/drift label`. `client` talks to the Laya
+//! server and `watch` runs checks in the background during a turn.
 
 use std::path::Path;
 
 mod client;
+mod watch;
 
 pub use client::{CHECK_TIMEOUT, DriftReply, ask, loaded_model};
+pub(crate) use watch::after_tool_step;
+#[doc(hidden)]
+#[cfg(any(test, feature = "test-seams"))]
+pub use watch::set_check_timeout_for_test;
+pub use watch::{resume_all, stop_all};
 
 use codemason_types::message::{ToolCallState, ToolCallStatus};
 use codemason_types::sanitize::redact_secrets;
