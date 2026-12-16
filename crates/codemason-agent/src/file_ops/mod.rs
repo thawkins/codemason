@@ -89,6 +89,20 @@ enum Staged {
     Unreadable(std::io::Error),
 }
 
+/// Whether `error` is the platform's "lock already held" error from a try-lock
+/// call.
+///
+/// On Unix the OS returns `EWOULDBLOCK`, which std maps to
+/// [`std::io::ErrorKind::WouldBlock`]. Windows returns `ERROR_LOCK_VIOLATION`
+/// (33), which std does not map to any [`std::io::ErrorKind`] (it decodes as
+/// `Uncategorized`), so compare the raw OS code against fs2's own contention
+/// error as well. Without this a locked target on Windows was reported as an
+/// unreadable error instead of a conflict.
+fn is_lock_contended(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::WouldBlock
+        || error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+}
+
 /// Re-reads `path` and compares its checksum to `original_checksum`, holding an
 /// exclusive advisory lock on the file when it is still the staged one.
 ///
@@ -113,7 +127,7 @@ fn staged_state(path: &Path, original_checksum: &str) -> Staged {
         Err(e) => return Staged::Unreadable(e),
     };
     if let Err(e) = fs2::FileExt::try_lock_exclusive(&file) {
-        return if e.kind() == std::io::ErrorKind::WouldBlock {
+        return if is_lock_contended(&e) {
             Staged::Conflict("file is locked by another writer".to_string())
         } else {
             Staged::Unreadable(e)
