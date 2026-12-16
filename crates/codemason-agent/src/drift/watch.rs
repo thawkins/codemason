@@ -99,6 +99,30 @@ pub fn resume_all() {
     }
 }
 
+/// Why no drift check starts although the configuration has the watcher on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriftStop {
+    /// [`stop_all`] has run in this process.
+    Process,
+    /// This session was stopped by repeated failures or a bad address.
+    Session,
+}
+
+/// The stop in effect for a session, or `None` when checks may run. Both kinds
+/// last until [`resume_all`].
+///
+/// # Arguments
+///
+/// * `session_id` - the session to ask about; `None` asks only about the process.
+pub fn stop_in_effect(session_id: Option<&str>) -> Option<DriftStop> {
+    let watch = WATCH.lock();
+    if watch.stopped {
+        return Some(DriftStop::Process);
+    }
+    let session = watch.sessions.get(session_id?)?;
+    session.stopped.then_some(DriftStop::Session)
+}
+
 /// Replaces [`CHECK_TIMEOUT`] for checks that start from now on.
 ///
 /// Compiled only for unit tests or with the crate's `test-seams` feature.

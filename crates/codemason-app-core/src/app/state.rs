@@ -1305,6 +1305,10 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         trigger: "security",
         description: "LLM security analyzer: /security on|off|status|revert | /security help",
     },
+    SlashCommandDef {
+        trigger: "drift",
+        description: "Drift watcher: /drift | on | off | label <value> | export <path> | help",
+    },
 ];
 /// A single entry in the slash-command autocomplete menu.
 #[derive(Debug, Clone)]

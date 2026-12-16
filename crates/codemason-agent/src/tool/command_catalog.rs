@@ -100,6 +100,7 @@ const BACKEND_SUBS: &[&str] = &["show", "local", "docker", "podman", "remote", "
 const AUTOMATION_SUBS: &[&str] = &["list", "runs", "run", "help"];
 const I18N_SUBS: &[&str] = &["on", "off", "status", "list", "help"];
 const SECURITY_SUBS: &[&str] = &["on", "off", "status", "revert", "help"];
+const DRIFT_SUBS: &[&str] = &["on", "off", "label", "export", "help"];
 const TOOLCHAIN_SUBS: &[&str] = &["list", "help"];
 const PROMPT_SUBS: &[&str] = &["help", "primary", "subagent", "list"];
 const STATUS_SUBS: &[&str] = &["clear"];
@@ -701,6 +702,12 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         trigger: "security",
         description: "LLM security analyzer: /security on|off|status|revert | /security help",
         subcommands: SECURITY_SUBS,
+        flags: EMPTY,
+    },
+    CommandCatalogEntry {
+        trigger: "drift",
+        description: "Drift watcher: /drift | on | off | label <value> | export <path> | help",
+        subcommands: DRIFT_SUBS,
         flags: EMPTY,
     },
     CommandCatalogEntry {

@@ -12,10 +12,10 @@ mod watch;
 
 pub use client::{CHECK_TIMEOUT, DriftReply, ask, loaded_model};
 pub(crate) use watch::after_tool_step;
+pub use watch::{DriftStop, resume_all, stop_all, stop_in_effect};
 #[doc(hidden)]
 #[cfg(any(test, feature = "test-seams"))]
 pub use watch::{is_idle_for_test, set_check_timeout_for_test};
-pub use watch::{resume_all, stop_all};
 
 use codemason_types::message::{ToolCallState, ToolCallStatus};
 use codemason_types::sanitize::redact_secrets;

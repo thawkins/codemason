@@ -239,6 +239,8 @@ mod test_diff_view;
 mod test_dirs_show;
 #[path = "test_dispatch_ops_deep.rs"]
 mod test_dispatch_ops_deep;
+#[path = "test_drift_command.rs"]
+mod test_drift_command;
 #[path = "test_esc_stops_agent.rs"]
 mod test_esc_stops_agent;
 #[path = "test_event_handler_more.rs"]

@@ -188,3 +188,24 @@ async fn a_panicking_task_does_not_leave_the_session_in_flight() {
     assert!(task.await.is_err());
     assert!(!has_entry());
 }
+
+#[tokio::test]
+#[serial]
+async fn stop_in_effect_tells_a_session_stop_from_a_process_stop() {
+    resume_all();
+    let storage = storage_with_message();
+    assert_eq!(stop_in_effect(Some(SESSION)), None);
+
+    let remote = "http://192.168.1.10:8000".to_string();
+    assert!(!start_check(tool_step(remote, &storage)));
+    assert_eq!(stop_in_effect(Some(SESSION)), Some(DriftStop::Session));
+    assert_eq!(stop_in_effect(Some("another-session")), None);
+    assert_eq!(stop_in_effect(None), None);
+
+    stop_all();
+    assert_eq!(stop_in_effect(Some(SESSION)), Some(DriftStop::Process));
+    assert_eq!(stop_in_effect(None), Some(DriftStop::Process));
+
+    resume_all();
+    assert_eq!(stop_in_effect(Some(SESSION)), None);
+}
