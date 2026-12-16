@@ -438,9 +438,10 @@ fn test_classify_with_video_sets_requires_vision() {
 }
 
 #[test]
-fn test_classify_safe_preserves_requires_vision_on_error() {
+fn test_classify_safe_empty_prompt_preserves_requires_vision() {
     let attachments = AttachmentInfo::new(1, 0);
-    // Even on fallback, requires_vision should be preserved
+    // An empty prompt classifies normally (SIMPLE); this does not take the
+    // FR-039 fallback arm - see the NaN-weight test below for that.
     let result = PromptClassifier::classify_safe(
         "",
         None,
@@ -450,6 +451,85 @@ fn test_classify_safe_preserves_requires_vision_on_error() {
     );
     assert!(
         result.requires_vision,
-        "requires_vision should survive classify_safe fallback"
+        "requires_vision should follow the attachments"
+    );
+}
+
+#[test]
+fn test_classify_safe_non_finite_score_falls_back_to_medium() {
+    // A NaN weight makes compute_composite return NaN, so classify_safe takes
+    // the FR-039 non-finite guard and returns the MEDIUM fallback.
+    let mut weights = default_weights();
+    weights.token_count = f64::NAN;
+    let boundaries = default_boundaries();
+    let attachments = AttachmentInfo::new(1, 0);
+    let result = PromptClassifier::classify_safe(
+        "Design a distributed cache with consistent hashing for our service",
+        Some("earlier discussion"),
+        &weights,
+        &boundaries,
+        &attachments,
+    );
+    assert_eq!(
+        result.tier,
+        Tier::Medium,
+        "non-finite composite must fall back to MEDIUM"
+    );
+    assert_eq!(
+        result.composite_score, boundaries.simple_medium,
+        "fallback composite is the simple/medium boundary"
+    );
+    assert_eq!(
+        result.dimension_scores, [0.0; 15],
+        "fallback zeroes every dimension"
+    );
+    assert_eq!(
+        result.requires_vision,
+        attachments.has_media(),
+        "fallback preserves requires_vision from the attachments"
+    );
+    assert_eq!(result.modifier_tier, None);
+}
+
+#[test]
+fn test_short_markers_do_not_match_inside_words() {
+    // "it" inside "Edit", "pi" inside "pipeline", "in" inside "explain"/"in":
+    // raw substring matching fired dimensions 6 and 14 on ordinary words.
+    let prompt = "Explain the API in a pipeline";
+    let scores = PromptClassifier::score_all_dimensions(prompt, None, &no_attachments());
+    assert!(
+        scores[13] < 0.05,
+        "no mathematical marker in {prompt:?}, got {}",
+        scores[13]
+    );
+
+    let edit = "Edit the readme";
+    let scores = PromptClassifier::score_all_dimensions(edit, None, &no_attachments());
+    assert!(
+        scores[5] < 0.05,
+        "no context-dependency marker in {edit:?}, got {}",
+        scores[5]
+    );
+
+    // The same markers still fire when they appear as real words.
+    let math = PromptClassifier::score_all_dimensions(
+        "sum the values of pi over the set",
+        None,
+        &no_attachments(),
+    );
+    assert!(
+        math[13] > 0.05,
+        "standalone math markers should still score, got {}",
+        math[13]
+    );
+    let context = PromptClassifier::score_all_dimensions(
+        "fix it so that the previous behaviour returns",
+        Some("earlier turn"),
+        &no_attachments(),
+    );
+    assert!(
+        context[5] > 0.05,
+        "standalone pronouns should still score, got {}",
+        context[5]
     );
 }

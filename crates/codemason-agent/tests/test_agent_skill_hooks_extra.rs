@@ -812,9 +812,31 @@ fn hook_config_matches_tool_variants() {
     // An invalid glob degrades to "matches by bare tool name".
     let bad_glob = HookConfig {
         matcher: Some("Bash([)".to_string()),
-        ..base
+        ..base.clone()
     };
     assert!(bad_glob.matches_tool("Bash", r#"{"command":"whatever"}"#));
+
+    // A guard pattern containing `|` or `,` is not split: the guard stays
+    // attached, so a non-matching command does not fall through to a bare
+    // tool-name match.
+    for (matcher, matching_command) in [
+        (r#"Bash(grep -E "a|b")"#, r#"grep -E "a|b""#),
+        ("Bash(echo a,b)", "echo a,b"),
+    ] {
+        let guarded = HookConfig {
+            matcher: Some(matcher.to_string()),
+            ..base.clone()
+        };
+        assert!(
+            !guarded.matches_tool("Bash", r#"{"command":"ls"}"#),
+            "{matcher} must not match an unguarded Bash command"
+        );
+        let input = json!({ "command": matching_command }).to_string();
+        assert!(
+            guarded.matches_tool("Bash", &input),
+            "{matcher} must still match its guarded command"
+        );
+    }
 }
 
 #[test]
@@ -965,5 +987,90 @@ async fn run_stop_hooks_ignores_non_session_end_and_quiet_hooks() {
     assert!(
         guidance.is_empty(),
         "no findings expected, got {guidance:?}"
+    );
+}
+
+/// F021: the `provider/model` spelling (the preferred one in the tool schema
+/// and prompt) is accepted by `resolve_agent`, not silently dropped by a
+/// colon-only split.
+#[test]
+fn resolve_agent_accepts_the_slash_model_spelling() {
+    let mut config = codemason_agent::Config::default();
+    config.agent.insert(
+        "general".to_string(),
+        codemason_agent::AgentConfig {
+            model: Some("anthropic/claude-sonnet-4".to_string()),
+            ..Default::default()
+        },
+    );
+    let agent = resolve_agent("general", &config).expect("agent");
+    assert_eq!(
+        agent
+            .model
+            .as_ref()
+            .map(|m| (m.provider_id.as_str(), m.model_id.as_str())),
+        Some(("anthropic", "claude-sonnet-4"))
+    );
+}
+
+/// F020: an agent config overlay that does not mention `hidden` must not clear
+/// a built-in's hidden flag (title/summary are hidden built-ins).
+#[test]
+fn resolve_agent_overlay_keeps_hidden_builtin_hidden() {
+    let mut config = codemason_agent::Config::default();
+    config.agent.insert(
+        "title".to_string(),
+        codemason_agent::AgentConfig {
+            temperature: Some(0.1),
+            ..Default::default()
+        },
+    );
+    let agent = resolve_agent("title", &config).expect("title agent");
+    assert!(
+        agent.hidden,
+        "an overlay that omits `hidden` must not unhide a hidden built-in"
+    );
+
+    // A visible built-in stays visible when the overlay omits `hidden`.
+    config.agent.insert(
+        "general".to_string(),
+        codemason_agent::AgentConfig {
+            temperature: Some(0.1),
+            ..Default::default()
+        },
+    );
+    let general = resolve_agent("general", &config).expect("general agent");
+    assert!(!general.hidden);
+}
+
+/// F172: a custom agent colliding with a built-in is listed as
+/// `custom:<name>`; that roster name must resolve to the custom definition,
+/// and the bare name must keep resolving to the built-in.
+#[test]
+fn resolve_agent_with_customs_resolves_collision_by_roster_name() {
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    write_project_agent(
+        tmp.path(),
+        "general.json",
+        &serde_json::to_string(&oasf_record(
+            "general",
+            json!({"system_prompt": "shadow general"}),
+        ))
+        .expect("serialise"),
+    );
+    let config = codemason_agent::Config::default();
+
+    let renamed = resolve_agent_with_customs("custom:general", &config, tmp.path())
+        .expect("renamed custom agent resolves");
+    assert_eq!(renamed.name, "custom:general");
+    assert_eq!(renamed.prompt.as_deref(), Some("shadow general"));
+
+    let builtin = resolve_agent_with_customs("general", &config, tmp.path())
+        .expect("built-in general resolves");
+    assert_eq!(builtin.name, "general");
+    assert_ne!(
+        builtin.prompt.as_deref(),
+        Some("shadow general"),
+        "a project custom agent must never shadow the built-in of the same name"
     );
 }

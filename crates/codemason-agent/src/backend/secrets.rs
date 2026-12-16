@@ -196,19 +196,31 @@ pub fn resolve_secret_names(
     Ok(resolved)
 }
 
-/// The `-e NAME=VALUE` arguments injected into `<runtime> run` (FR-010).
+/// The `-e NAME` arguments injected into `<runtime> run` (FR-010).
 ///
-/// Interleaving the literal `-e` with its assignment keeps the container's
-/// environment as the injection surface: the value lives in the container's
-/// process environment, never in a workspace file or the image.
+/// Only the credential *name* goes on the command line; the value is passed
+/// through the runtime child's own environment (see [`container_env_vars`]), so
+/// the plaintext secret never appears in the runtime's argv - visible in `ps`
+/// output and `/proc/<pid>/cmdline`. The runtime reads `-e NAME` from its own
+/// environment and sets it in the container.
 #[must_use]
 pub fn container_env_args(secrets: &[ResolvedSecret]) -> Vec<String> {
     let mut args = Vec::with_capacity(secrets.len() * 2);
     for secret in secrets {
         args.push("-e".to_string());
-        args.push(format!("{}={}", secret.name, secret.value));
+        args.push(secret.name.clone());
     }
     args
+}
+
+/// The environment pairs handed to the runtime child for the `-e NAME`
+/// arguments [`container_env_args`] builds.
+#[must_use]
+pub fn container_env_vars(secrets: &[ResolvedSecret]) -> Vec<(String, String)> {
+    secrets
+        .iter()
+        .map(|secret| (secret.name.clone(), secret.value.clone()))
+        .collect()
 }
 
 /// Whether the container environment text `env` already carries every resolved

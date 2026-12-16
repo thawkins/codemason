@@ -172,6 +172,13 @@ fn claude_list_add_remove_parse() {
         parse_marketplace_command("claude remove acme"),
         Some(Ok(MarketplaceCommand::Remove { name })) if name == "acme"
     ));
+    assert!(
+        matches!(
+            parse_marketplace_command("claude remove My Marketplace"),
+            Some(Ok(MarketplaceCommand::Remove { name })) if name == "My Marketplace"
+        ),
+        "a display name with spaces is named by the remaining tokens"
+    );
     // Malformed operations are recognised but carry the usage error.
     assert!(
         parse_marketplace_command("claude add")

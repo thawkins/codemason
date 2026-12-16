@@ -264,7 +264,9 @@ impl MarketplaceArgError {
 /// add|remove|list` operation (the caller renders usage), `Some(Err(_))` for a
 /// malformed operation, and `Some(Ok(_))` otherwise. `--force` is accepted
 /// anywhere in an `add` argument list; the remaining tokens joined by a single
-/// space form the source (so a URL or path with no spaces still resolves).
+/// space form the source (so a URL or path with no spaces still resolves). The
+/// remaining tokens of `remove` are joined the same way, so a recorded display
+/// name containing spaces can still be named.
 #[must_use]
 pub fn parse_marketplace_command(
     args: &str,
@@ -300,12 +302,15 @@ pub fn parse_marketplace_command(
                 force,
             }))
         }
-        "remove" => match tokens.next() {
-            Some(name) => Some(Ok(MarketplaceCommand::Remove {
-                name: name.to_string(),
-            })),
-            None => Some(Err(MarketplaceArgError::MissingRemoveName)),
-        },
+        "remove" => {
+            let name_tokens: Vec<&str> = tokens.collect();
+            if name_tokens.is_empty() {
+                return Some(Err(MarketplaceArgError::MissingRemoveName));
+            }
+            Some(Ok(MarketplaceCommand::Remove {
+                name: name_tokens.join(" "),
+            }))
+        }
         _ => None,
     }
 }
@@ -320,16 +325,18 @@ pub fn parse_marketplace_command(
 /// that changes no state. No network access happens here - the added URL is
 /// recorded for the browser to fetch later.
 #[must_use]
-pub fn run_marketplace_command(args: &str) -> Option<String> {
+pub fn run_marketplace_command(workdir: &Path, args: &str) -> Option<String> {
     let parsed = match parse_marketplace_command(args)? {
         Ok(command) => command,
         Err(err) => return Some(err.report()),
     };
-    let (_, config) = store_and_config(Path::new("."));
+    let (_, config) = store_and_config(workdir);
     match parsed {
         MarketplaceCommand::Show => Some(render_marketplace_show_report(&config)),
         MarketplaceCommand::List => Some(render_marketplace_list_report(&config)),
-        MarketplaceCommand::Add { source, force } => Some(run_marketplace_add(&source, force)),
+        MarketplaceCommand::Add { source, force } => {
+            Some(run_marketplace_add(workdir, &source, force))
+        }
         MarketplaceCommand::Remove { name } => Some(run_marketplace_remove(&name)),
     }
 }
@@ -431,10 +438,9 @@ pub fn render_marketplace_list_report(config: &ConnectorsConfig) -> String {
 }
 
 /// Resolve and record one added marketplace, returning the report (FR-043).
-fn run_marketplace_add(source: &str, force: bool) -> String {
+fn run_marketplace_add(workdir: &Path, source: &str, force: bool) -> String {
     let kind = CatalogueKind::Claude;
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let resolved = match crate::marketplace_ops::resolve_source(source, &cwd) {
+    let resolved = match crate::marketplace_ops::resolve_source(source, workdir) {
         Ok(resolved) => resolved,
         Err(err) => return format!("{}\n\n[err] {err}", attribution("marketplace")),
     };
@@ -642,7 +648,9 @@ pub fn run_connector_subcommand(workdir: &Path, sub: &str, rest: &str) -> Option
     // compiled default marketplace and refuses nothing (FR-042, mirroring
     // `codemason_plugins::run_plugin_subcommand`).
     if sub == "marketplace" {
-        return Some(run_marketplace_command(rest).unwrap_or_else(|| render_help("marketplace")));
+        return Some(
+            run_marketplace_command(workdir, rest).unwrap_or_else(|| render_help("marketplace")),
+        );
     }
 
     let (dirs, config) = store_and_config(workdir);

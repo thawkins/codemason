@@ -191,6 +191,7 @@ pub trait TeamManagerInterface: Send + Sync {
         teammate_model: Option<&crate::agent::ModelRef>,
         lead_model: Option<&crate::agent::ModelRef>,
         working_dir: &std::path::Path,
+        memory_scope: crate::team::MemoryScope,
     ) -> anyhow::Result<String>;
 
     /// Request shutdown of a teammate by agent ID.
@@ -772,33 +773,55 @@ fn convert_core_event(event: Event) -> Option<codemason_tools_core::event::Event
     }
 }
 
-fn spawn_extracted_to_core_forwarder(
-    tool_bus: Arc<codemason_tools_core::event::EventBus>,
-    core_bus: Arc<EventBus>,
+/// Spawns a forwarder task relaying converted events from `rx` to `dest`.
+///
+/// The caller subscribes before spawning so an event published before this
+/// task is first polled is still buffered for it. On `stop` the task drains
+/// anything already queued before exiting, so a tool that published just
+/// before returning does not lose its event to an immediate `abort()`.
+fn spawn_event_forwarder(
+    mut rx: tokio::sync::broadcast::Receiver<Event>,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
+    dest: Arc<EventBus>,
+    session_filter: Option<String>,
+    convert: fn(Event) -> Option<Event>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut rx = tool_bus.subscribe();
-        while let Ok(event) = rx.recv().await {
-            if let Some(core_event) = convert_extracted_event(event) {
-                core_bus.publish(core_event);
+        let forward = |event: Event| {
+            if let Some(expected) = session_filter.as_deref()
+                && event.session_id() != Some(expected)
+            {
+                return;
             }
-        }
-    })
-}
-
-fn spawn_core_to_extracted_forwarder(
-    core_bus: Arc<EventBus>,
-    tool_bus: Arc<codemason_tools_core::event::EventBus>,
-    session_id: String,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut rx = core_bus.subscribe();
-        while let Ok(event) = rx.recv().await {
-            if event.session_id() != Some(session_id.as_str()) {
-                continue;
+            if let Some(converted) = convert(event) {
+                dest.publish(converted);
             }
-            if let Some(tool_event) = convert_core_event(event) {
-                tool_bus.publish(tool_event);
+        };
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop => {
+                    loop {
+                        match rx.try_recv() {
+                            Ok(event) => forward(event),
+                            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(n)) => {
+                                tracing::warn!(
+                                    dropped = n,
+                                    "tool event forwarder lagged while draining"
+                                );
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    break;
+                }
+                received = rx.recv() => match received {
+                    Ok(event) => forward(event),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        tracing::warn!(dropped = n, "tool event forwarder lagged");
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                },
             }
         }
     })
@@ -828,14 +851,24 @@ impl Tool for ExtractedCoreToolAdapter {
         // forwarders are spawned per-call because the destination
         // (`ctx.event_bus`) is the *current session* bus, which changes
         // across turns; the expensive part (the bus itself + its channel)
-        // is reused.
+        // is reused. Subscribe before spawning so an event the tool publishes
+        // before the task is first polled is not missed.
         let tool_bus = self.bus().bus.clone();
-        let forward_out =
-            spawn_extracted_to_core_forwarder(tool_bus.clone(), ctx.event_bus.clone());
-        let forward_in = spawn_core_to_extracted_forwarder(
+        let (stop_out, stop_out_rx) = tokio::sync::oneshot::channel();
+        let forward_out = spawn_event_forwarder(
+            tool_bus.subscribe(),
+            stop_out_rx,
             ctx.event_bus.clone(),
+            Some(ctx.session_id.clone()),
+            convert_extracted_event,
+        );
+        let (stop_in, stop_in_rx) = tokio::sync::oneshot::channel();
+        let forward_in = spawn_event_forwarder(
+            ctx.event_bus.subscribe(),
+            stop_in_rx,
             tool_bus.clone(),
-            ctx.session_id.clone(),
+            Some(ctx.session_id.clone()),
+            convert_core_event,
         );
 
         let tool_ctx = codemason_tools_core::ToolContext {
@@ -856,8 +889,16 @@ impl Tool for ExtractedCoreToolAdapter {
                 metadata: output.metadata,
             });
 
-        forward_out.abort();
-        forward_in.abort();
+        // Signal the forwarders and wait for them to drain anything the tool
+        // queued before returning; aborting here would drop a final event.
+        let _ = stop_out.send(());
+        let _ = stop_in.send(());
+        if let Err(err) = forward_out.await {
+            tracing::debug!(error = %err, "tool event forwarder task failed to join");
+        }
+        if let Err(err) = forward_in.await {
+            tracing::debug!(error = %err, "tool event forwarder task failed to join");
+        }
 
         result
     }
@@ -1280,38 +1321,6 @@ fn convert_core_event_to_extended(event: Event) -> Option<codemason_tools_extend
     }
 }
 
-fn spawn_extracted_extended_to_core_forwarder(
-    tool_bus: Arc<codemason_tools_extended::event::EventBus>,
-    core_bus: Arc<EventBus>,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut rx = tool_bus.subscribe();
-        while let Ok(event) = rx.recv().await {
-            if let Some(core_event) = convert_extracted_extended_event(event) {
-                core_bus.publish(core_event);
-            }
-        }
-    })
-}
-
-fn spawn_core_to_extracted_extended_forwarder(
-    core_bus: Arc<EventBus>,
-    tool_bus: Arc<codemason_tools_extended::event::EventBus>,
-    session_id: String,
-) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut rx = core_bus.subscribe();
-        while let Ok(event) = rx.recv().await {
-            if event.session_id() != Some(session_id.as_str()) {
-                continue;
-            }
-            if let Some(tool_event) = convert_core_event_to_extended(event) {
-                tool_bus.publish(tool_event);
-            }
-        }
-    })
-}
-
 #[async_trait::async_trait]
 impl Tool for ExtractedExtendedToolAdapter {
     fn name(&self) -> &str {
@@ -1335,13 +1344,23 @@ impl Tool for ExtractedExtendedToolAdapter {
         // first call) instead of allocating a fresh one + spawning two
         // forwarder tasks on every call. The forwarders are still spawned
         // per-call because their destination is the current session bus.
+        // Subscribe before spawning so an early event is not missed.
         let tool_bus = self.bus();
-        let forward_out =
-            spawn_extracted_extended_to_core_forwarder(tool_bus.clone(), ctx.event_bus.clone());
-        let forward_in = spawn_core_to_extracted_extended_forwarder(
+        let (stop_out, stop_out_rx) = tokio::sync::oneshot::channel();
+        let forward_out = spawn_event_forwarder(
+            tool_bus.subscribe(),
+            stop_out_rx,
             ctx.event_bus.clone(),
+            Some(ctx.session_id.clone()),
+            convert_extracted_extended_event,
+        );
+        let (stop_in, stop_in_rx) = tokio::sync::oneshot::channel();
+        let forward_in = spawn_event_forwarder(
+            ctx.event_bus.subscribe(),
+            stop_in_rx,
             tool_bus.clone(),
-            ctx.session_id.clone(),
+            Some(ctx.session_id.clone()),
+            convert_core_event_to_extended,
         );
 
         let storage_adapter = ctx.storage.as_ref().map(
@@ -1372,8 +1391,16 @@ impl Tool for ExtractedExtendedToolAdapter {
                 metadata: output.metadata,
             });
 
-        forward_out.abort();
-        forward_in.abort();
+        // Signal the forwarders and wait for them to drain anything the tool
+        // queued before returning; aborting here would drop a final event.
+        let _ = stop_out.send(());
+        let _ = stop_in.send(());
+        if let Err(err) = forward_out.await {
+            tracing::debug!(error = %err, "tool event forwarder task failed to join");
+        }
+        if let Err(err) = forward_in.await {
+            tracing::debug!(error = %err, "tool event forwarder task failed to join");
+        }
 
         result
     }
@@ -1418,6 +1445,10 @@ impl codemason_tools_vcs::storage::StorageBackend for CoreVcsStorageAdapter {
 
     fn delete_setting(&self, key: &str) -> anyhow::Result<()> {
         self.inner.delete_setting(key)
+    }
+
+    fn cache_identity(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        Some(codemason_storage::Storage::cache_identity(&self.inner))
     }
 
     fn bind_session_request(
@@ -1678,9 +1709,10 @@ impl ToolRegistry {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         tools.insert(tool.name().to_string(), tool);
-        // PERF-012: invalidate the sorted-definition cache so the next
-        // `definitions()` call rebuilds it with the newly registered tool.
-        drop(tools);
+        // Invalidate while still holding the tools lock (cache lock is always
+        // taken after the tools lock), so a concurrent `definitions()` cannot
+        // build from the pre-insert map and then publish that stale cache
+        // after this invalidation.
         self.invalidate_definitions_cache();
     }
 
@@ -1703,8 +1735,8 @@ impl ToolRegistry {
             for name in names {
                 tools.remove(name);
             }
+            self.invalidate_definitions_cache();
         }
-        self.invalidate_definitions_cache();
     }
 
     /// Looks up a tool by name, returning a shared reference if found.
@@ -1766,22 +1798,20 @@ impl ToolRegistry {
     /// ```
     pub fn definitions(&self) -> Arc<Vec<ToolDefinition>> {
         // PERF-012 / T-008: serve the sorted-definition cache when it is valid.
-        // The cache is invalidated (set to `None`) by `register()`, so a
-        // steady-state agent loop reuses the same sorted `Arc<Vec>` across every
-        // step instead of paying an O(n log n) sort on every uncached call.
-        {
-            let guard = self
-                .definitions_cache
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(ref cached) = *guard {
-                return cached.clone();
-            }
-        }
+        // `register()`/`remove_all()` invalidate it while holding the tools
+        // write lock, and we take the tools read lock before the cache lock, so
+        // a cache entry read here cannot predate a completed register/remove.
         let tools = self
             .tools
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut guard = self
+            .definitions_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(ref cached) = *guard {
+            return cached.clone();
+        }
         let mut defs: Vec<ToolDefinition> = tools
             .values()
             .map(|t| ToolDefinition {
@@ -1792,14 +1822,7 @@ impl ToolRegistry {
             .collect();
         defs.sort_by(|a, b| a.name.cmp(&b.name));
         let defs = Arc::new(defs);
-        // Populate the cache so subsequent calls share the same `Arc`.
-        {
-            let mut guard = self
-                .definitions_cache
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *guard = Some(defs.clone());
-        }
+        *guard = Some(defs.clone());
         defs
     }
 

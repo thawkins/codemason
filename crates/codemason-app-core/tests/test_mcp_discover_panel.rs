@@ -68,6 +68,18 @@ impl Drop for EnvGuard {
     }
 }
 
+/// Restores the registered config write target on drop.
+struct WriteTargetGuard {
+    previous: Option<std::path::PathBuf>,
+}
+
+impl Drop for WriteTargetGuard {
+    fn drop(&mut self) {
+        codemason_config::Config::set_config_write_target(self.previous.take());
+        codemason_config::Config::invalidate_load_cache();
+    }
+}
+
 /// Enter an isolated tempdir project with the given project config contents.
 fn enter_project(
     config: &str,
@@ -247,4 +259,44 @@ async fn mcp_discover_space_lifts_a_hard_disabled_override() {
     assert_eq!(config["mcp"]["filesystem"]["disabled"], false);
     // The user's own command is preserved, not overwritten by the discovery.
     assert_eq!(config["mcp"]["filesystem"]["command"], "custom");
+}
+
+/// Under `--config` the process loads the registered explicit file rather than
+/// the user-global one, so enabling a discovered server must write there too.
+#[tokio::test]
+async fn mcp_discover_space_writes_to_the_registered_write_target() {
+    let (_guard, _env, temp) = enter_project("{}");
+    let target = temp.path().join("custom.json");
+    std::fs::write(&target, "{}").expect("write target config");
+    let _target_guard = WriteTargetGuard {
+        previous: codemason_config::Config::config_write_target(),
+    };
+    codemason_config::Config::set_config_write_target(Some(target.clone()));
+    // env-isolation: enter_project holds the binary-wide global_env_lock for the test
+    unsafe { std::env::set_var("CODEMASON_CONFIG", &target) };
+    codemason_config::Config::invalidate_load_cache();
+    let mut app = support::make_app();
+    app.mcp_discover = Some(dialog(vec![discovered("filesystem")]));
+
+    press(&mut app, KeyCode::Char(' ')).await;
+
+    let state = app.mcp_discover.as_ref().expect("dialog open");
+    assert!(
+        state.enabled[0],
+        "the enable succeeded through the write target: {:?}",
+        state.feedback
+    );
+    let config: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&target).expect("read target config"))
+            .expect("parse target config");
+    assert_eq!(config["mcp"]["filesystem"]["disabled"], false);
+    let global: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(temp.path().join(".config/codemason/codemason.json"))
+            .expect("read global config"),
+    )
+    .expect("parse global config");
+    assert!(
+        global.get("mcp").is_none(),
+        "the user-global file is untouched: {global}"
+    );
 }

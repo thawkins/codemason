@@ -11,6 +11,7 @@
 use codemason_agent::mcp::deck_sink::{DeckTool, select_deck_tool};
 use codemason_agent::mcp::{McpServer, McpStatus, McpToolDef};
 use codemason_config::McpServerConfig;
+use codemason_research::deck_pptx::DeckPptxOutcome;
 use serde_json::json;
 
 /// A tool definition with no parameters.
@@ -177,6 +178,26 @@ fn test_selection_is_stable_and_prefers_the_lowest_server_id() {
 }
 
 #[test]
+fn test_a_save_verb_alone_is_not_selected_as_the_creator() {
+    // `save_presentation` carries a save verb and the deck noun; it must never
+    // be chosen as the creation tool (and no creation verb exists here).
+    let servers = vec![server(
+        "save-only",
+        McpStatus::Connected,
+        vec![
+            tool("save_presentation", "Save the active presentation"),
+            tool("add_slide", "Insert a slide"),
+            tool("run_command", "Run any command by id"),
+        ],
+    )];
+    assert_eq!(
+        select_deck_tool(&servers),
+        None,
+        "save/export verbs must not qualify a tool as the presentation creator"
+    );
+}
+
+#[test]
 fn test_a_server_with_no_tools_is_skipped() {
     let servers = vec![
         server("empty", McpStatus::Connected, Vec::new()),
@@ -233,27 +254,24 @@ fn test_a_command_server_that_also_publishes_wrappers_records_both() {
     );
 }
 
-#[test]
-fn test_a_rejected_tool_call_is_not_a_success() {
+#[tokio::test]
+async fn test_a_rejected_tool_call_is_not_a_success() {
     // `McpClient::call_tool` succeeds on the transport even when the server
-    // rejects the tool; the rejection is `is_error` on the result. The sink turns
-    // that into an error, so the export must be able to see it.
-    let rejected = json!({
-        "content": [ { "type": "text", "text": "unknown command `presentation.new`" } ],
-        "is_error": true,
-    });
-    assert_eq!(
-        rejected
-            .get("is_error")
-            .and_then(serde_json::Value::as_bool),
-        Some(true),
-        "a rejected command reports is_error, which the sink must honour"
-    );
-    let accepted = json!({ "content": [], "is_error": false });
-    assert_eq!(
-        accepted
-            .get("is_error")
-            .and_then(serde_json::Value::as_bool),
-        Some(false)
-    );
+    // rejects the tool; the rejection is `is_error` on the result (the wire
+    // spelling `isError` over HTTP). The sink turns that into a failed export
+    // naming the rejected tool, driven here against a rejecting fake server.
+    let outcome = crate::test_deck_sink_drive_protocol::export_outcome_against_rejecting_server(
+        "test_a_rejected_tool_call_is_not_a_success",
+        "add_slide",
+    )
+    .await;
+    match outcome {
+        DeckPptxOutcome::Failed { reason } => {
+            assert!(
+                reason.contains("add_slide"),
+                "the failure must name the rejected tool: {reason}"
+            );
+        }
+        other => panic!("a rejected tool must fail the export, got {other:?}"),
+    }
 }

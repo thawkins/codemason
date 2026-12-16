@@ -371,6 +371,68 @@ async fn test_compact_publishes_started_and_finished_events() {
     assert!(saw_finished, "expected CompressionFinished event");
 }
 
+#[tokio::test]
+async fn test_compact_publishes_finished_when_the_summary_call_fails() {
+    // `CompressionStarted` opened the "compressing" state the UI draws; a
+    // failing summarisation must still close it with `CompressionFinished`, or
+    // the session shows "compressing" for good.
+    let messages = vec![
+        user_msg("first message"),
+        assistant_msg("second message"),
+        user_msg("third message"),
+    ];
+    let config = CompactionConfig {
+        keep: codemason_config::compaction::KeepConfig { tokens: Some(0.0) },
+        ..Default::default()
+    };
+    let client: Arc<dyn LlmClient> = Arc::new(ErrorClient);
+    let bus = EventBus::new(64);
+    let mut rx = bus.subscribe();
+
+    let result = compact(
+        "sess",
+        messages,
+        "mock-model",
+        100_000,
+        8_000,
+        &config,
+        None,
+        &client,
+        &bus,
+        "auto",
+        &StreamConfig::default(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await;
+    assert!(result.is_err(), "the failing call returns Err");
+
+    let mut saw_started = false;
+    let mut finished: Option<(bool, String)> = None;
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            codemason_types::event::Event::CompressionStarted { .. } => {
+                assert!(
+                    finished.is_none(),
+                    "CompressionStarted precedes CompressionFinished"
+                );
+                saw_started = true;
+            }
+            codemason_types::event::Event::CompressionFinished {
+                did_compress,
+                reason,
+                ..
+            } => finished = Some((did_compress, reason)),
+            _ => {}
+        }
+    }
+    assert!(saw_started, "expected CompressionStarted event");
+    assert_eq!(
+        finished,
+        Some((false, "auto".to_string())),
+        "the failed summarisation closes the pair without claiming compression"
+    );
+}
+
 #[test]
 fn test_cap_head_transcript_short_input_returned_unchanged() {
     let text = "short transcript".to_string();

@@ -625,11 +625,15 @@ async fn job_log(
     };
     match fetched {
         Ok(text) => {
-            let tail = log_tail(&text);
             // CI logs are where secrets get echoed (`set -x`, a failed
             // `curl -H "Authorization: ..."`); this text goes to the model
-            // and the session store.
-            Ok((!tail.trim().is_empty()).then(|| codemason_types::sanitize::redact_secrets(&tail)))
+            // and the session store. Redact before truncating: cutting to the
+            // tail first drops the header line of a multi-line secret (a PEM
+            // key, a `KEY=<newline><value>` block), so neither the registry's
+            // exact match nor the pattern layer recognises what is left.
+            let redacted = codemason_types::sanitize::redact_secrets(&text);
+            let tail = log_tail(&redacted);
+            Ok((!tail.trim().is_empty()).then_some(tail))
         }
         Err(e) => {
             tracing::debug!(
@@ -899,7 +903,9 @@ async fn github_thread_comments(
     let Some((has_next, cursor)) = page_info(connection) else {
         return Ok(None);
     };
-    let mut comments: Vec<Value> = connection["nodes"].as_array().cloned().unwrap_or_default();
+    let Some(mut comments) = connection["nodes"].as_array().cloned() else {
+        return Ok(None);
+    };
     let mut has_next = has_next;
     let mut cursor = cursor;
     for _ in 1..MAX_PAGES {
@@ -941,7 +947,10 @@ async fn github_thread_comments(
         let Some((next, next_cursor)) = page_info(connection) else {
             return Ok(None);
         };
-        comments.extend(connection["nodes"].as_array().cloned().unwrap_or_default());
+        let Some(nodes) = connection["nodes"].as_array() else {
+            return Ok(None);
+        };
+        comments.extend(nodes.iter().cloned());
         has_next = next;
         cursor = next_cursor;
     }
@@ -1305,11 +1314,11 @@ fn gitlab_blocked_reason(mr: &Value) -> Option<String> {
         | "preparing"
         | "approvals_syncing"
         | "ci_still_running"
-        | "ci_must_pass"
         | "conflict"
         | "discussions_not_resolved" => {
             return None;
         }
+        "ci_must_pass" => "its CI must pass",
         "need_rebase" => "the branch must be rebased onto its target",
         "not_approved" => "it needs approval",
         "requested_changes" => "a reviewer requested changes",
@@ -1345,9 +1354,13 @@ async fn github_snapshot(
     // check that is still running, a conflict, an open review thread or an
     // unreadable thread list all hold it back.
     let ci = github_ci(client, repo, &head_sha).await?;
-    // `push_kind` takes `failed`; its emptiness and the in-flight count still
-    // matter for readiness, so read them first.
+    // `push_kind` takes `failed`; its emptiness, the tally and the in-flight
+    // count still matter for readiness, so read them first.
     let ci_failed = !ci.failed.is_empty();
+    // A check that ended red without being something to wake for (`cancelled`,
+    // `action_required`, `stale`) is counted in the tally the card shows but
+    // produces no item, so the item list alone called the commit green.
+    let ci_red = ci.tally.failed > 0;
     let ci_in_flight = ci.in_flight;
     // "Nothing failed" is only a green verdict once CI has seen this commit.
     // `mergeable_state` is `clean` for a repository without required checks
@@ -1468,6 +1481,7 @@ async fn github_snapshot(
     let ready = forge_mergeable
         && !conflicted
         && !ci_failed
+        && !ci_red
         && ci_in_flight == 0
         && ci_complete
         && ci_reported
@@ -1497,6 +1511,8 @@ async fn github_snapshot(
     {
         snap.not_ready_reason = Some(if !ci_complete {
             "the CI check list is longer than one poll reads".to_string()
+        } else if ci_red {
+            format!("{} check(s) ended without passing", ci.tally.failed)
         } else if !threads.known {
             "the review-thread state could not be read in full".to_string()
         } else if !reviews_complete {
@@ -1753,7 +1769,11 @@ fn github_review_items(reviews: &[Value], me: &str) -> (Vec<TriggerItem>, usize)
         // commit the session was woken about is never reported ready, would
         // hide the ready notice for exactly the commit that was approved.
         let approved = r["state"] == "APPROVED";
-        if author == me || approved || (body.is_empty() && !changes_requested) {
+        // A dismissed review is a verdict withdrawn, not a request: its body
+        // must not wake the session either, or the ready notice for a commit
+        // whose change request was dismissed is hidden as well.
+        let dismissed = r["state"] == "DISMISSED";
+        if author == me || approved || dismissed || (body.is_empty() && !changes_requested) {
             continue;
         }
         let Some(id) = r["id"].as_u64() else {
@@ -2343,12 +2363,14 @@ impl Drop for Scanning<'_> {
 /// stops renewing, so its claim still ages out and the commit is mergeable
 /// again. This is a lease with a heartbeat, not a longer timeout: the recovery
 /// latency of a crash is unchanged.
-struct ClaimLease(tokio::task::JoinHandle<()>);
+#[doc(hidden)]
+pub struct ClaimLease(tokio::task::JoinHandle<()>);
 
 impl ClaimLease {
     /// Renews `claim` every `lease / 3` until dropped, or until the claim is no
     /// longer ours (a rebind cleared it, the sweep withdrew it).
-    fn hold(
+    #[doc(hidden)]
+    pub fn hold(
         storage: Arc<Storage>,
         claim: codemason_storage::AutofixClaim,
         lease: Duration,
@@ -2387,12 +2409,14 @@ impl Drop for ClaimLease {
 ///
 /// [`ClaimLease`] does the same for a merge claim, for the same reason: the
 /// work under the lease can outlast the lease.
-struct LeaseKeeper(tokio::task::JoinHandle<()>);
+#[doc(hidden)]
+pub struct LeaseKeeper(tokio::task::JoinHandle<()>);
 
 impl LeaseKeeper {
     /// Renews the lease every `ttl / 3` until dropped, or until another
     /// watcher holds it.
-    fn hold(storage: Arc<Storage>, holder: String, rank: u8, ttl: Duration) -> Self {
+    #[doc(hidden)]
+    pub fn hold(storage: Arc<Storage>, holder: String, rank: u8, ttl: Duration) -> Self {
         let every = (ttl / 3).max(Duration::from_millis(1));
         Self(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(every);

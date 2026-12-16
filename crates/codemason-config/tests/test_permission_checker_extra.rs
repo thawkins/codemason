@@ -156,22 +156,22 @@ fn test_checker_wildcard_rule_applies_to_every_permission() {
 #[test]
 fn test_checker_record_always_takes_precedence_over_deny() {
     let mut checker =
-        PermissionChecker::new(vec![rule(Permission::Edit, "**", PermissionAction::Ask)]);
-    assert_eq!(checker.check("edit", "src/lib.rs"), PermissionAction::Ask);
+        PermissionChecker::new(vec![rule(Permission::Edit, "**", PermissionAction::Deny)]);
+    assert_eq!(checker.check("edit", "src/lib.rs"), PermissionAction::Deny);
 
     // A recorded permanent grant short-circuits the ruleset for a match.
     checker.record_always("edit", "src/**");
     assert_eq!(checker.check("edit", "src/lib.rs"), PermissionAction::Allow);
     assert_eq!(
         checker.check("edit", "vendor/lib.rs"),
-        PermissionAction::Ask
+        PermissionAction::Deny
     );
 
     // A malformed pattern passed to `record_always` is simply ignored.
     checker.record_always("edit", "[unterminated");
     assert_eq!(
         checker.check("edit", "vendor/lib.rs"),
-        PermissionAction::Ask
+        PermissionAction::Deny
     );
 
     // Namespaced forms resolve to the same grant bucket.
@@ -240,4 +240,91 @@ fn test_checker_custom_exact_and_normalized_buckets_both_apply() {
     // An unnamespaced `read` still hits the normalized `Read` bucket.
     assert_eq!(checker.check("read", "src/x.rs"), PermissionAction::Allow);
     assert_eq!(checker.check("read", "docs/x.md"), PermissionAction::Ask);
+}
+
+#[test]
+fn test_checker_patternless_deny_is_a_catch_all() {
+    // A deny rule with no pattern matches all (the documented schema), so it
+    // must not be silently skipped after an earlier allow.
+    let checker = PermissionChecker::new(vec![
+        rule(Permission::Bash, "git *", PermissionAction::Allow),
+        PermissionRule {
+            permission: Permission::Bash,
+            pattern: None,
+            action: PermissionAction::Deny,
+        },
+    ]);
+    assert_eq!(
+        checker.check("bash", "git status"),
+        PermissionAction::Deny,
+        "the later patternless deny must override the earlier allow"
+    );
+    assert_eq!(checker.check("bash", "rm -rf /"), PermissionAction::Deny);
+    assert_eq!(checker.check("read", "src/x.rs"), PermissionAction::Ask);
+}
+
+#[test]
+fn test_checker_wildcard_and_specific_rules_keep_ruleset_order() {
+    // A later specific deny overrides an earlier wildcard allow.
+    let wildcard_first = PermissionChecker::new(vec![
+        rule(
+            Permission::Custom("*".to_string()),
+            "**",
+            PermissionAction::Allow,
+        ),
+        rule(Permission::Bash, "**", PermissionAction::Deny),
+    ]);
+    assert_eq!(
+        wildcard_first.check("bash", "rm -rf /"),
+        PermissionAction::Deny
+    );
+    assert_eq!(
+        wildcard_first.check("read", "src/x.rs"),
+        PermissionAction::Allow
+    );
+
+    // And a later wildcard allow overrides an earlier specific deny.
+    let specific_first = PermissionChecker::new(vec![
+        rule(Permission::Read, "**", PermissionAction::Deny),
+        rule(
+            Permission::Custom("*".to_string()),
+            "**",
+            PermissionAction::Allow,
+        ),
+    ]);
+    assert_eq!(
+        specific_first.check("read", "src/x.rs"),
+        PermissionAction::Allow
+    );
+}
+
+#[test]
+fn test_checker_bucket_order_follows_the_ruleset() {
+    // The exact custom bucket and the normalized bucket keep their original
+    // relative order too: the later rule wins whichever bucket it was filed in.
+    let normalized_first = PermissionChecker::new(vec![
+        rule(
+            Permission::Custom("file:read".to_string()),
+            "**",
+            PermissionAction::Allow,
+        ),
+        rule(Permission::Read, "**", PermissionAction::Deny),
+    ]);
+    assert_eq!(
+        normalized_first.check("file:read", "src/x.rs"),
+        PermissionAction::Deny
+    );
+
+    let exact_first = PermissionChecker::new(vec![
+        rule(Permission::Read, "**", PermissionAction::Deny),
+        rule(
+            Permission::Custom("file:read".to_string()),
+            "**",
+            PermissionAction::Allow,
+        ),
+    ]);
+    assert_eq!(
+        exact_first.check("file:read", "src/x.rs"),
+        PermissionAction::Allow
+    );
 }

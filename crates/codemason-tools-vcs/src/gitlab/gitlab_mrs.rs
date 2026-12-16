@@ -70,7 +70,12 @@ impl Tool for GitLabListMrsTool {
 
         let mut path = format!("/projects/{project}/merge_requests?state={state}&per_page={limit}");
         if let Some(target) = input["target_branch"].as_str() {
-            path.push_str(&format!("&target_branch={target}"));
+            // SEC: percent-encode the value so `fix&state=all` cannot inject
+            // another query parameter and `release#1` is not cut at a fragment.
+            path.push_str(&format!(
+                "&target_branch={}",
+                crate::percent::encode_component(target)
+            ));
         }
 
         let mrs = client.get(&path).await?;
@@ -261,21 +266,13 @@ impl Tool for GitLabCreateMrTool {
         let source_branch = if let Some(s) = input["source_branch"].as_str() {
             s.to_string()
         } else {
-            // FUNC-050: timeout-bounded git runner off the async runtime.
-            let out = crate::git::run_git_async(
-                vec![
-                    "rev-parse".to_string(),
-                    "--abbrev-ref".to_string(),
-                    "HEAD".to_string(),
-                ],
-                ctx.working_dir.clone(),
-            )
-            .await
-            .context("Failed to run git rev-parse")?;
-            String::from_utf8(out.0.into_bytes())
-                .context("Non-UTF8 branch name")?
-                .trim()
-                .to_string()
+            // The branch HEAD is on, by its unambiguous short name; `rev-parse
+            // --abbrev-ref` turns `fix` into `heads/fix` when a tag or remote
+            // ref is also named `fix`.
+            crate::git::current_branch_async(ctx.working_dir.clone())
+                .await
+                .context("Failed to read current git branch")?
+                .context("HEAD is detached; pass 'source_branch' explicitly")?
         };
 
         let target_branch = input["target_branch"].as_str().unwrap_or("main");

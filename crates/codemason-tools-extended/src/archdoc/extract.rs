@@ -313,9 +313,12 @@ pub fn fallback_structure(corpus: &GatheredCorpus) -> ArchitectureStructure {
 /// paths, or the last non-empty URL path segment for web URLs. Returns `None`
 /// when no usable name exists.
 fn source_component_name(locator: &str) -> Option<String> {
-    let trimmed = locator.trim().trim_end_matches('/');
+    let trimmed = locator.trim().trim_end_matches(['/', '\\']);
     let without_query = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
-    let segment = without_query.rsplit('/').next()?;
+    // Split on both separators: a Windows local path carries `\` while a URL
+    // path carries `/`, and local sources label themselves with the native
+    // path.
+    let segment = without_query.rsplit(['/', '\\']).next()?;
     let stem = segment.rsplit_once('.').map_or(segment, |(stem, _)| stem);
     let cleaned: String = stem
         .chars()

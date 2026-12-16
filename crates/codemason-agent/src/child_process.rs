@@ -23,9 +23,15 @@ use std::time::{Duration, Instant};
 /// How often the child is polled for exit.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// How long the pipes may keep draining once the deadline has passed and the
-/// tree was killed, so the output written so far is kept.
+/// How long the pipes may keep draining once the child has exited or the
+/// deadline has passed and the tree was killed, so the output written so far is
+/// kept.
 const DRAIN_GRACE: Duration = Duration::from_millis(500);
+
+/// Most bytes kept from each of stdout and stderr. Past this the bytes are read
+/// and discarded (so a chatty child still cannot block on a full pipe) and an
+/// omission marker carrying the discarded count is appended when it closes.
+const MAX_CAPTURED_BYTES: usize = 4 * 1024 * 1024;
 
 /// What a deadline-bounded child produced.
 #[derive(Debug)]
@@ -120,8 +126,9 @@ pub(crate) fn run_with_deadline(
 
     // The readers finish when every holder of the pipes has exited. A
     // grandchild that outlives the child (Windows has no process-group kill;
-    // a Unix hook may detach one) must not hold the caller past the deadline.
-    let drain_until = deadline.max(Instant::now() + DRAIN_GRACE);
+    // a Unix hook may detach one) must not hold the caller past the deadline -
+    // nor past the grace period when the child itself exited early.
+    let drain_until = Instant::now() + DRAIN_GRACE;
     for _ in 0..2 {
         let left = drain_until.saturating_duration_since(Instant::now());
         if done_rx.recv_timeout(left).is_err() {
@@ -142,16 +149,24 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>, done: mpsc::Sender<()>) -> A
     let buffer = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&buffer);
     std::thread::spawn(move || {
+        let mut dropped = 0usize;
         if let Some(mut pipe) = pipe {
             let mut chunk = [0u8; 8192];
             while let Ok(n) = pipe.read(&mut chunk) {
                 if n == 0 {
                     break;
                 }
-                sink.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .extend_from_slice(&chunk[..n]);
+                let mut buf = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                let room = MAX_CAPTURED_BYTES.saturating_sub(buf.len());
+                let keep = room.min(n);
+                buf.extend_from_slice(&chunk[..keep]);
+                dropped += n - keep;
             }
+        }
+        if dropped > 0 {
+            sink.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(format!("\n... ({dropped} bytes omitted) ...\n").as_bytes());
         }
         // INTENTIONAL: the receiver stops listening once the deadline passed
         let _ = done.send(());

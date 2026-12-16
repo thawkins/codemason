@@ -78,7 +78,10 @@ impl Provider for RecordingProvider {
 
 /// One `fake` model per tier.
 fn config() -> RouterConfig {
-    let mut config = RouterConfig::default();
+    let mut config = RouterConfig {
+        enabled: true,
+        ..RouterConfig::default()
+    };
     for tier in Tier::all() {
         config.tiers.insert(
             tier.to_string(),

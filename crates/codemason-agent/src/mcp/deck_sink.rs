@@ -87,8 +87,10 @@ const DECK_NOUNS: [&str; 6] = [
 /// tool names (spec `uniformtools` FR-026), and a bare `"write"` literal here is
 /// exactly the erosion FR-027 forbids. Keeping the set in one named constant,
 /// spelled with the verbs a presentation server actually publishes, is what stops
-/// the next edit from reaching for the retired spelling by accident.
-const DECK_VERBS: [&str; 6] = ["create", "new", "add", "save", "export", "generate"];
+/// the next edit from reaching for the retired spelling by accident. Save/export
+/// verbs are deliberately excluded: they pick the write-file tool, never the
+/// creator.
+const CREATE_VERBS: [&str; 3] = ["create", "new", "generate"];
 
 /// The verbs that mean "write the file" in a save-tool predicate.
 ///
@@ -119,7 +121,7 @@ fn looks_like_deck_server(server: &McpServer) -> Option<DeckTool> {
     let mentions_deck = |tool: &McpToolDef| {
         let haystack = format!("{} {}", tool.name, tool.description).to_lowercase();
         DECK_NOUNS.iter().any(|noun| haystack.contains(noun))
-            && DECK_VERBS.iter().any(|verb| haystack.contains(verb))
+            && CREATE_VERBS.iter().any(|verb| haystack.contains(verb))
     };
 
     let create_tool = find(&mentions_deck)?;
@@ -138,7 +140,8 @@ fn looks_like_deck_server(server: &McpServer) -> Option<DeckTool> {
     });
     let save_tool = find(&|tool| {
         let haystack = format!("{} {}", tool.name, tool.description).to_lowercase();
-        SAVE_VERBS.iter().any(|verb| haystack.contains(verb))
+        tool.name != create_tool.name
+            && SAVE_VERBS.iter().any(|verb| haystack.contains(verb))
             && DECK_NOUNS.iter().any(|noun| haystack.contains(noun))
     });
 
@@ -266,8 +269,10 @@ impl McpDeckSink {
         let save_wrapper = has_tool("save_presentation").then_some("save_presentation");
         // The individual slide-building commands. A command channel without them
         // still gets a readable deck (title and body), just without the layout
-        // refinements; `slide_builder` reports whether they are usable.
-        let builder = has_tool("run_command").then(|| SlideBuilder {
+        // refinements; `SlideBuilder` gates styling on the server's answers. The
+        // builder is created for whichever command tool the selector chose -
+        // `write_via_command` only runs when the server advertises it.
+        let builder = Some(SlideBuilder {
             tool: command_tool,
             can_style: self.supports_styling(&tool.server_id),
         });
@@ -282,8 +287,11 @@ impl McpDeckSink {
             .await?;
         // Only a styled run reuses the default slide: without a builder the slide
         // cannot be re-laid-out or written, so a fresh one is added instead.
-        let keep_default =
-            builder.is_some() && created.get("slides").and_then(Value::as_u64) != Some(0);
+        let keep_default = builder.is_some()
+            && created
+                .get("slides")
+                .and_then(Value::as_u64)
+                .is_some_and(|slides| slides > 0);
 
         if let (true, Some(builder), Some(cover)) = (
             keep_default,
@@ -417,7 +425,7 @@ impl McpDeckSink {
                 && server.tools.iter().any(|tool| {
                     matches!(
                         tool.name.to_lowercase().as_str(),
-                        "run_command" | "execute_command" | "execute" | "batch"
+                        "run_command" | "execute_command" | "execute" | "batch" | "deckcraft_batch"
                     )
                 })
         })
@@ -511,7 +519,8 @@ impl SlideRender for DeckSlide {
     fn plain_body(&self) -> String {
         // The body is a bullet list, not a paragraph: a slide's text is read at a
         // glance, and a block of prose is skimmed past. The lead opens as its own
-        // line, and the items follow as bullets so each one is a separate glance.
+        // line, and the items follow as bullets, each carrying its own bullet
+        // glyph (the styled body box does not add bullet formatting on top).
         let mut lines = Vec::new();
         if !self.lead.is_empty() {
             lines.push(self.lead.clone());
@@ -747,15 +756,9 @@ impl SlideBuilder<'_> {
                 json!({ "left": 8.0, "right": 8.0, "top": 6.0, "bottom": 6.0 }),
             )
             .await?;
-            if !slide.bullets.is_empty() || slide.table.is_some() {
-                self.command(
-                    client,
-                    server_id,
-                    "format.bullets",
-                    json!({ "on": true, "char": "\u{2022}" }),
-                )
-                .await?;
-            }
+            // The body text already carries its bullet glyph (see
+            // `plain_body`), so applying `format.bullets` as well would draw a
+            // second bullet in front of every line.
             self.command(
                 client,
                 server_id,
@@ -1204,6 +1207,13 @@ impl DeckSlideSink for McpDeckSink {
                 reason: format!("{} already exists", plan.path.display()),
             };
         }
+        // The modification time of an existing target, so a forced rewrite can
+        // still tell a real save from a server that answered success without
+        // writing anything (`--force` would otherwise make the existence check
+        // below vacuous).
+        let previous_modified = std::fs::metadata(&plan.path)
+            .ok()
+            .and_then(|metadata| metadata.modified().ok());
         if let Some(parent) = plan.path.parent() {
             if let Err(e) = tokio::fs::create_dir_all(parent).await {
                 return DeckPptxOutcome::Failed {
@@ -1237,11 +1247,27 @@ impl DeckSlideSink for McpDeckSink {
         }
 
         // The server wrote it; confirm the file is actually there so a silent
-        // protocol mismatch is reported rather than claimed as success.
-        if !plan.path.exists() {
+        // protocol mismatch is reported rather than claimed as success. When the
+        // target already existed (a forced rewrite) existence alone proves
+        // nothing, so it must also have been modified.
+        let metadata = match std::fs::metadata(&plan.path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                return DeckPptxOutcome::Failed {
+                    reason: format!(
+                        "server '{}' reported success but {} was not created",
+                        tool.server_id,
+                        plan.path.display()
+                    ),
+                };
+            }
+        };
+        if let Some(before) = previous_modified
+            && metadata.modified().ok() == Some(before)
+        {
             return DeckPptxOutcome::Failed {
                 reason: format!(
-                    "server '{}' reported success but {} was not created",
+                    "server '{}' reported success but {} was not rewritten",
                     tool.server_id,
                     plan.path.display()
                 ),

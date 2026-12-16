@@ -46,7 +46,7 @@ use codemason_agent::event::{Event, EventBus};
 use codemason_agent::llm::{
     ChatContent, ChatRequest, ContentPart, LlmClient, LlmFinishReason, StreamEvent,
 };
-use codemason_agent::message::{ImageData, Message, MessagePart, Role};
+use codemason_agent::message::{ImageData, Message, MessagePart, Role, ToolCallStatus};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
 use codemason_agent::session::SessionManager;
@@ -829,8 +829,9 @@ async fn test_cancel_flag_pre_set() -> Result<()> {
 // Tool-repeat guard
 // ---------------------------------------------------------------------------
 
-/// Six identical tool calls: the first five pass, the sixth is auto-denied by
-/// the repeat guard (auto-approve run), then a final text step ends the turn.
+/// Seven identical tool calls: the first five pass, the sixth and seventh are
+/// auto-denied by the repeat guard (auto-approve run), then a final text step
+/// ends the turn.
 #[tokio::test]
 async fn test_tool_repeat_guard_auto_denies() -> Result<()> {
     let event_bus = Arc::new(EventBus::new(4096));
@@ -869,11 +870,45 @@ async fn test_tool_repeat_guard_auto_denies() -> Result<()> {
         )
         .await
         .expect("repeat-guard turn succeeds");
-    assert!(
-        captured_count(&captured) >= 8,
-        "the loop kept running after denial"
+    assert_eq!(
+        captured_count(&captured),
+        8,
+        "seven tool steps plus the final text step"
     );
     assert!(reply.text_content().contains("guard done"));
+
+    let think_states: Vec<&codemason_agent::message::ToolCallState> = reply
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            MessagePart::ToolCall { tool, state, .. } if tool == "think" => Some(state.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(think_states.len(), 7, "all seven think calls are recorded");
+    for (index, state) in think_states.iter().enumerate() {
+        if index < 5 {
+            assert_eq!(
+                state.status,
+                ToolCallStatus::Completed,
+                "call {} passes the repeat guard",
+                index + 1
+            );
+        } else {
+            assert_eq!(
+                state.status,
+                ToolCallStatus::Error,
+                "call {} is auto-denied by the repeat guard",
+                index + 1
+            );
+            let error = state.error.as_deref().unwrap_or_default();
+            assert!(
+                error.contains("identical arguments") && error.contains("auto-denied"),
+                "call {} denial must name the repeat guard: {error}",
+                index + 1
+            );
+        }
+    }
 
     let seen = collect_events(&mut rx);
     assert!(

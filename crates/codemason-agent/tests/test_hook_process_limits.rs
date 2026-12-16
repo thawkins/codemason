@@ -70,6 +70,25 @@ fn test_hook_process_limits_large_input_still_runs_the_guard() {
 }
 
 #[test]
+fn test_hook_process_limits_large_input_fails_closed_when_guard_does_not_check_marker() {
+    // A guard that ignores the truncation marker and allows everything must
+    // not turn an uninspectable input into an allowed one.
+    let hooks = hook(HookTrigger::PreToolUse, "exit 0", 30);
+    let result = run_pre_tool_use_hooks(
+        &hooks,
+        &crate::test_temp_root(),
+        "Write",
+        &big_input(200 * 1024),
+        "sess",
+        None,
+    );
+    assert!(
+        matches!(result, PreToolUseResult::Blocked { .. }),
+        "an oversized guard input must fail closed when the guard does not: {result:?}"
+    );
+}
+
+#[test]
 fn test_hook_process_limits_hook_ignoring_stdin_while_printing_does_not_deadlock() {
     let hooks = hook(HookTrigger::PreToolUse, "head -c 300000 /dev/zero", 30);
     let started = Instant::now();
@@ -85,6 +104,35 @@ fn test_hook_process_limits_hook_ignoring_stdin_while_printing_does_not_deadlock
         started.elapsed() < Duration::from_secs(20),
         "returned after {:?}",
         started.elapsed()
+    );
+    assert!(
+        matches!(result, PreToolUseResult::Blocked { .. }),
+        "an oversized env-only guard input fails closed after the hook returns: {result:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_hook_process_limits_grandchild_holding_pipes_does_not_outlive_its_grace() {
+    // The hook itself exits at once and leaves a detached grandchild holding
+    // stdout/stderr open. The caller must wait at most the drain grace for the
+    // pipes, not the whole remaining timeout: with a 5 s timeout the old drain
+    // waited out the deadline.
+    let hooks = hook(HookTrigger::PreToolUse, "setsid sleep 5 & echo ok", 5);
+    let started = Instant::now();
+    let result = run_pre_tool_use_hooks(
+        &hooks,
+        &crate::test_temp_root(),
+        "Write",
+        "{}",
+        "sess",
+        None,
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "a grandchild holding the pipes must not hold the caller to the \
+         deadline: returned after {elapsed:?}"
     );
     assert!(matches!(result, PreToolUseResult::NoDecision), "{result:?}");
 }

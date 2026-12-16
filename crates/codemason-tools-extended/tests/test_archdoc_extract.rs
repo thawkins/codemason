@@ -260,6 +260,14 @@ fn test_fallback_names_components_from_sources() {
 }
 
 #[test]
+fn test_fallback_windows_path_uses_file_stem() {
+    let populated = corpus(vec![source(r"C:\docs\arch.md", "one", "")]);
+    let structure = fallback_structure(&populated);
+    assert_eq!(structure.components.len(), 1);
+    assert_eq!(structure.components[0].name, "arch");
+}
+
+#[test]
 fn test_fallback_uses_headings_as_responsibilities() {
     let structure = fallback_structure(&populated_corpus());
     let payments = structure

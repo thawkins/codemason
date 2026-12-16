@@ -626,3 +626,114 @@ async fn test_write_tools_require_a_mutating_permission_category() {
     );
     assert_eq!(GitLabListPipelinesTool.permission_category(), "gitlab:read");
 }
+
+// ---------------------------------------------------------------------------
+// 2026-12-15 medium scan: query encoding (F168/F292/F294) and pagination
+// guards (F297)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn test_gitlab_list_pipelines_percent_encodes_ref_and_status() {
+    let _lock = crate::global_env_lock();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v4/projects/{ENC}/pipelines")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+
+    let (ctx, _env, _dir) = context_for(&server, "group/project");
+    GitLabListPipelinesTool
+        .execute(
+            json!({"status": "failed", "ref": "main&per_page=1#frag", "limit": 5}),
+            &ctx,
+        )
+        .await
+        .expect("list pipelines");
+
+    let requests = server.received_requests().await.expect("requests recorded");
+    assert_eq!(requests.len(), 1);
+    let query = requests[0].url.query().unwrap_or_default();
+    assert!(
+        query.contains("ref=main%26per_page%3D1%23frag"),
+        "ref must be percent-encoded: {query}"
+    );
+    assert_eq!(
+        query.matches("per_page=").count(),
+        1,
+        "the ref value must not inject another per_page: {query}"
+    );
+    assert!(query.contains("status=failed"), "query: {query}");
+}
+
+#[tokio::test]
+async fn test_gitlab_list_jobs_stops_when_cursor_does_not_advance() {
+    let _lock = crate::global_env_lock();
+    let server = MockServer::start().await;
+    // The server keeps answering `x-next-page: 1`; the loop must stop instead
+    // of spinning on a cursor that never advances.
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v4/projects/{ENC}/pipelines/501/jobs")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-next-page", "1")
+                .set_body_json(json!([{
+                    "id": 11, "name": "build", "stage": "build", "status": "failed",
+                    "duration": 1.0, "runner": {"description": "runner-a"}
+                }])),
+        )
+        .mount(&server)
+        .await;
+
+    let (ctx, _env, _dir) = context_for(&server, "group/project");
+    GitLabListJobsTool
+        .execute(json!({"pipeline_id": 501}), &ctx)
+        .await
+        .expect("list jobs");
+
+    let requests = server.received_requests().await.expect("requests recorded");
+    assert_eq!(
+        requests.len(),
+        2,
+        "the loop must stop after the repeated cursor (first page + its repeat)"
+    );
+}
+
+#[tokio::test]
+async fn test_gitlab_list_jobs_stops_at_page_budget() {
+    let _lock = crate::global_env_lock();
+    let server = MockServer::start().await;
+    // Every page advertises the next one forever; the page cap must end it.
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v4/projects/{ENC}/pipelines/501/jobs")))
+        .respond_with(|req: &wiremock::Request| {
+            let page: u32 = req
+                .url
+                .query_pairs()
+                .find(|(k, _)| k == "page")
+                .and_then(|(_, v)| v.parse().ok())
+                .unwrap_or(1);
+            ResponseTemplate::new(200)
+                .insert_header("x-next-page", (page + 1).to_string())
+                .set_body_json(json!([{
+                    "id": page, "name": "job", "stage": "test", "status": "failed",
+                    "duration": 1.0, "runner": {"description": "runner-a"}
+                }]))
+        })
+        .mount(&server)
+        .await;
+
+    let (ctx, _env, _dir) = context_for(&server, "group/project");
+    let out = GitLabListJobsTool
+        .execute(json!({"pipeline_id": 501}), &ctx)
+        .await
+        .expect("list jobs");
+
+    let requests = server.received_requests().await.expect("requests recorded");
+    assert_eq!(requests.len(), 50, "at most MAX_JOB_PAGES pages");
+    assert_eq!(
+        out.metadata.expect("metadata")["count"],
+        50,
+        "the partial result must be returned"
+    );
+}

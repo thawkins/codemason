@@ -888,21 +888,26 @@ impl CatalogueBrowser {
     /// The `ALL` sentinel counts every entry; the `Installed` pseudo-category
     /// counts the loaded entries whose id is in the store scan, independent of the
     /// category they declare; a category with no entry (or an unknown label) counts
-    /// `0`. The count composes the same predicates [`Self::apply_filter`] applies,
-    /// so it always agrees with the result set selecting that row would show.
+    /// `0`. The count composes the same predicates [`Self::apply_filter`] applies
+    /// (the query and the active marketplace filter), so it always agrees with the
+    /// result set selecting that row would show.
     #[must_use]
     pub fn category_entry_count(&self, label: &str) -> usize {
-        if is_installed_row_label(label) {
-            return self
-                .all
-                .iter()
-                .filter(|entry| self.installed.contains(entry.id.as_str()))
-                .count();
-        }
+        let needle = self.query.to_lowercase();
         let filter = CategoryFilter::of(label);
+        let installed_only = is_installed_row_label(label);
+        let marketplace = self.marketplaces.filter();
         self.all
             .iter()
-            .filter(|entry| filter.matches_category(Some(entry.category.as_str())))
+            .filter(|entry| entry_matches(entry, &needle))
+            .filter(|entry| {
+                if installed_only {
+                    self.installed.contains(entry.id.as_str())
+                } else {
+                    filter.matches_category(Some(entry.category.as_str()))
+                }
+            })
+            .filter(|entry| marketplace.matches_category(marketplace_of(entry)))
             .count()
     }
 
@@ -1003,12 +1008,26 @@ impl CatalogueBrowser {
     ///
     /// The `ALL` sentinel counts every entry; a blank label degrades to `ALL`
     /// through [`CategoryFilter::of`], so passing a row label always counts the
-    /// entries that row would show.
+    /// entries that row would show. The count composes the same predicates
+    /// [`Self::apply_filter`] applies (the query and the active category or
+    /// `Installed` filter), so it always agrees with the result set selecting that
+    /// row would show.
     #[must_use]
     pub fn marketplace_entry_count(&self, label: &str) -> usize {
+        let needle = self.query.to_lowercase();
+        let category = self.categories.filter();
+        let installed_only = is_installed_row_label(category.label());
         let filter = CategoryFilter::of(label);
         self.all
             .iter()
+            .filter(|entry| entry_matches(entry, &needle))
+            .filter(|entry| {
+                if installed_only {
+                    self.installed.contains(entry.id.as_str())
+                } else {
+                    category.matches_category(Some(entry.category.as_str()))
+                }
+            })
             .filter(|entry| filter.matches_category(marketplace_of(entry)))
             .count()
     }
@@ -1234,8 +1253,16 @@ impl CatalogueBrowser {
     }
 
     /// Replace the derived installed-connector-id set.
+    ///
+    /// When the `Installed` pseudo-category is the active filter, the result
+    /// list is re-derived from the new set (preserving the cursor) so a
+    /// just-installed connector appears and a removed one disappears without the
+    /// user re-selecting the row (FR-054).
     pub fn set_installed(&mut self, installed: BTreeSet<String>) {
         self.installed = installed;
+        if is_installed_row_label(self.categories.filter().label()) {
+            self.reapply_filter_preserving_cursor();
+        }
     }
 
     /// Whether `id` is present in the store scan.
@@ -1282,6 +1309,7 @@ impl CatalogueBrowser {
     pub fn select_category(&mut self, name: &str) -> bool {
         let applied = self.categories.select_when_known(name);
         if applied {
+            self.sync_category_cursor_from_filter();
             self.apply_filter();
         }
         applied
@@ -1313,9 +1341,12 @@ impl CatalogueBrowser {
         let Some(category) = self.pending_category.take() else {
             return;
         };
-        if !self.select_category(category.label()) {
-            self.last_install = Some(format!("unknown category `{}`", category.label()));
+        let row = self.category_row_of(category.label());
+        let known = row > 0 || category.is_all();
+        if known && self.category_select_row(row) {
+            return;
         }
+        self.last_install = Some(format!("unknown category `{}`", category.label()));
     }
 
     /// Apply one enrichment update ([`crate::catalogue_enrich::ManifestUpdate`]) to

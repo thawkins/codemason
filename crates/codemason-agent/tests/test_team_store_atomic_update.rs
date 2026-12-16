@@ -88,3 +88,83 @@ async fn test_team_store_update_failed_closure_writes_nothing() {
     assert!(err.to_string().contains("refused"));
     assert_eq!(std::fs::read_to_string(&path).expect("read"), before);
 }
+
+#[tokio::test]
+async fn test_team_store_update_rejects_invalid_loaded_config() {
+    let (manager, _tmp, _bus) = team_manager("invalid-load", "lead-sess", true);
+    let mut store = TeamStore::load(&manager.team_dir).expect("load");
+    store
+        .add_member(TeamMember::new("bob", "tm-002", "general"))
+        .expect("add tm-002");
+    let path = manager.team_dir.join("config.json");
+    let mut config = store.config.clone();
+    config
+        .members
+        .push(TeamMember::new("dup", "tm-002", "general"));
+    let invalid = serde_json::to_string_pretty(&config).expect("serialize invalid config");
+    std::fs::write(&path, &invalid).expect("write invalid config");
+
+    let err = TeamStore::update(&manager.team_dir, |_| Ok(()))
+        .expect_err("an invalid config must not be operated on");
+    assert!(
+        err.to_string().contains("duplicate agent_id"),
+        "unexpected error: {err:#}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        invalid,
+        "the invalid file must be left as it was"
+    );
+}
+
+#[tokio::test]
+async fn test_team_store_refuses_to_write_duplicate_members() {
+    let (manager, _tmp, _bus) = team_manager("invalid-write", "lead-sess", true);
+    let path = manager.team_dir.join("config.json");
+    let before = std::fs::read_to_string(&path).expect("read");
+
+    let err = TeamStore::update(&manager.team_dir, |config| {
+        config.members.clear();
+        config
+            .members
+            .push(TeamMember::new("a", "tm-001", "general"));
+        config
+            .members
+            .push(TeamMember::new("b", "tm-001", "general"));
+        Ok(())
+    })
+    .expect_err("a duplicate roster must be refused before writing");
+    assert!(
+        err.to_string().contains("duplicate agent_id"),
+        "unexpected error: {err:#}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        before,
+        "an invalid mutation must not change config.json"
+    );
+
+    // The direct save path goes through the same write_config validation.
+    let mut store = TeamStore::load(&manager.team_dir).expect("load");
+    store.config.members.clear();
+    store
+        .config
+        .members
+        .push(TeamMember::new("a", "tm-001", "general"));
+    store
+        .config
+        .members
+        .push(TeamMember::new("b", "tm-001", "general"));
+    let err = store
+        .save()
+        .expect_err("save must refuse to write an invalid config");
+    assert!(
+        err.to_string().contains("duplicate agent_id"),
+        "unexpected error: {err:#}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        before,
+        "save must leave config.json untouched"
+    );
+}

@@ -408,3 +408,55 @@ async fn test_compact_session_fires_on_compaction_hook() {
         "the on_compaction hook fires once with the reason and token counts: {line:?}"
     );
 }
+
+/// Manual compaction must clear the cached provider token count and anchor:
+/// leaving the pre-compaction report cached makes the next turn's pre-send
+/// check fire another automatic compaction on the history just compacted.
+#[tokio::test]
+async fn test_compact_session_clears_cached_reported_input_tokens() {
+    let captured_requests = Arc::new(Mutex::new(Vec::new()));
+    let mut provider_registry = ProviderRegistry::new();
+    provider_registry.register(Box::new(CompactSessionMockProvider {
+        captured_requests: Arc::clone(&captured_requests),
+    }));
+
+    let event_bus = Arc::new(EventBus::new(32));
+    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    let processor = make_processor(provider_registry, storage.clone(), event_bus);
+
+    let working_dir = crate::test_temp_dir().expect("tempdir");
+    let session = processor
+        .session_manager
+        .create_session(working_dir.path().to_path_buf())
+        .expect("session should be created");
+    seed_long_history(&storage, &session.id);
+    processor
+        .session_manager
+        .session_state_cache(&session.id)
+        .lock()
+        .expect("session state lock")
+        .set_reported_input_tokens(90_000, Some(80_000));
+
+    let model_ref = ModelRef {
+        provider_id: "ollama".to_string(),
+        model_id: "qwen3:latest".to_string(),
+    };
+    let cancel = AtomicBool::new(false);
+    processor
+        .compact_session(&session.id, &model_ref, "manual", &cancel)
+        .await
+        .expect("compact_session should succeed");
+
+    let state = processor.session_manager.session_state_cache(&session.id);
+    let guard = state.lock().expect("session state lock");
+    assert_eq!(
+        guard.last_reported_input_tokens(),
+        0,
+        "the pre-compaction provider count must be cleared"
+    );
+    assert_eq!(
+        guard.reported_anchor_estimate(),
+        None,
+        "the pre-compaction anchor must be cleared"
+    );
+}

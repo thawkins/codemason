@@ -93,6 +93,30 @@ pub fn recover_poisoned<'a, T>(
     }
 }
 
+/// Fails the in-flight plugin-store slot if a background fetch ends without
+/// filling it.
+///
+/// The fetch runs on a plain OS thread; a panic unwinds out of its closure
+/// before `fill_plugins`, which would otherwise leave `in_flight` latched and
+/// the browser stuck in Loading with no error and no retry.
+struct FetchSlotGuard {
+    cache: crate::app::SharedStoreCache,
+    key: StoreCacheKey,
+    generation: u64,
+}
+
+impl Drop for FetchSlotGuard {
+    fn drop(&mut self) {
+        // `fail` is a no-op when the slot is no longer in flight (the success
+        // path cleared it), so an explicit failure and a panic both end here.
+        recover_poisoned(self.cache.lock(), "store_cache").fail(
+            self.key,
+            self.generation,
+            "plugin-store fetch ended without completing".to_string(),
+        );
+    }
+}
+
 /// What an open store browser should take from its cache slot on one poll.
 enum CacheRead<E, U> {
     /// Nothing new: leave the browser as it is.
@@ -785,7 +809,14 @@ impl App {
         tokio::task::spawn_blocking(move || {
             let config = match codemason_agent::Config::load_for(&config_dir) {
                 Ok(cfg) => cfg,
-                Err(_) => codemason_agent::Config::default(),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        cwd = %config_dir.display(),
+                        "config could not be read; context snapshot uses defaults"
+                    );
+                    codemason_agent::Config::default()
+                }
             };
             let disk = compute_disk_context_partitions(
                 &working_dir,
@@ -939,7 +970,17 @@ impl App {
         {
             return false;
         }
-        let config = self.current_config();
+        let config = match codemason_agent::Config::load_for(&self.cwd_path) {
+            Ok(config) => config,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    cwd = %self.cwd_path.display(),
+                    "config could not be read; skipping auto-compaction"
+                );
+                return false;
+            }
+        };
         if !config.compaction.auto {
             return false;
         }
@@ -2411,50 +2452,67 @@ impl App {
                 (endpoint, marketplace)
             })
             .collect();
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        if tokio::runtime::Handle::try_current().is_err() {
             // Without an async reactor (headless/unit-test contexts) the fetch
-            // cannot run off-loop, so it is not attempted at all: running it
-            // inline would block the caller and violate FR-016/FR-026. The panel
-            // stays in its loading state and the cache slot is not left in flight.
+            // is not attempted: running it inline would block the caller and
+            // violate FR-016/FR-026. The panel stays in its loading state and
+            // the cache slot is not left in flight.
             tracing::debug!(
                 store = kind.token(),
                 "plugin-store fetch skipped: no async runtime available"
             );
             recover_poisoned(self.store_cache.lock(), "store_cache").cancel(key, generation);
             return;
-        };
+        }
         let cache = Arc::clone(&self.store_cache);
         let fetcher = Arc::clone(&self.plugin_store_fetcher);
         let source = Arc::clone(&self.store_manifest_source);
-        handle.spawn_blocking(move || {
-            let (outcome, failed) =
-                fetch_merged_plugin_index(fetcher.as_ref(), kind, &endpoints, &limits);
-            let index = match outcome {
-                Ok(index) => index,
-                Err(err) => {
-                    recover_poisoned(cache.lock(), "store_cache").fail(
-                        key,
-                        generation,
-                        err.panel_detail(kind),
-                    );
-                    return;
-                }
-            };
-            recover_poisoned(cache.lock(), "store_cache").fill_plugins(
-                kind,
-                generation,
-                index.entries.clone(),
-                index.skipped,
-                failed,
-                warnings,
-            );
-            let sink = |update: codemason_plugins::ManifestUpdate| {
-                recover_poisoned(cache.lock(), "store_cache")
-                    .push_plugin_update(kind, generation, update);
-            };
-            codemason_plugins::enrich_into(&index.entries, kind, source.as_ref(), &sink);
-            recover_poisoned(cache.lock(), "store_cache").finish_enrichment(key, generation);
-        });
+        // Run on a plain OS thread, never `tokio::task::spawn_blocking`: the
+        // default fetcher is `reqwest::blocking`, which builds and drops its
+        // own tokio runtime and therefore cannot run on the async blocking
+        // pool (the connector catalogue path documents the same constraint).
+        // A drop guard clears the in-flight slot even if the fetch panics, so
+        // the panel never sits in Loading with no error and no retry.
+        let spawned = std::thread::Builder::new()
+            .name("plugin-store-fetch".to_string())
+            .spawn(move || {
+                let _guard = FetchSlotGuard {
+                    cache: Arc::clone(&cache),
+                    key,
+                    generation,
+                };
+                let (outcome, failed) =
+                    fetch_merged_plugin_index(fetcher.as_ref(), kind, &endpoints, &limits);
+                let index = match outcome {
+                    Ok(index) => index,
+                    Err(err) => {
+                        recover_poisoned(cache.lock(), "store_cache").fail(
+                            key,
+                            generation,
+                            err.panel_detail(kind),
+                        );
+                        return;
+                    }
+                };
+                recover_poisoned(cache.lock(), "store_cache").fill_plugins(
+                    kind,
+                    generation,
+                    index.entries.clone(),
+                    index.skipped,
+                    failed,
+                    warnings,
+                );
+                let sink = |update: codemason_plugins::ManifestUpdate| {
+                    recover_poisoned(cache.lock(), "store_cache")
+                        .push_plugin_update(kind, generation, update);
+                };
+                codemason_plugins::enrich_into(&index.entries, kind, source.as_ref(), &sink);
+                recover_poisoned(cache.lock(), "store_cache").finish_enrichment(key, generation);
+            });
+        if let Err(err) = spawned {
+            tracing::warn!(error = %err, "plugin-store fetch thread could not start");
+            recover_poisoned(self.store_cache.lock(), "store_cache").cancel(key, generation);
+        }
     }
 
     /// Fetch the connector catalogue into [`App::store_cache`] on a plain OS
@@ -4378,6 +4436,9 @@ impl App {
             Ok(deleted) => {
                 if let Ok(messages) = self.storage.get_messages(&session_id) {
                     self.session.messages = messages;
+                    // Structural change: the pruned list replaced the timeline,
+                    // so the positional per-message render cache must be rebuilt.
+                    self.reset_message_cache();
                 }
                 self.append_assistant_text(&format!(
                     "From: /compact prune{}\n\nDeleted **{deleted}** superseded \
@@ -5099,6 +5160,9 @@ impl App {
         if self.code_index_graph_spawned {
             return Err("a graph build is already running".into());
         }
+        if self.code_index_reindex_spawned {
+            return Err("a reindex is already running".into());
+        }
         self.code_index_graph_spawned = true;
         let results = self.code_index_bg_result.clone();
         let spawn_result = std::thread::Builder::new()
@@ -5169,6 +5233,9 @@ impl App {
         };
         if self.code_index_reindex_spawned {
             return Err("a reindex is already running".into());
+        }
+        if self.code_index_graph_spawned {
+            return Err("a graph build is already running".into());
         }
         self.code_index_reindex_spawned = true;
         let results = self.code_index_bg_result.clone();
@@ -5406,12 +5473,14 @@ impl App {
         // is where the MCP client reads server definitions from, so discovery
         // writes there. A project-local file is used only when no global config
         // directory can be resolved.
-        let config_path = codemason_config::Config::global_config_path().unwrap_or_else(|| {
-            self.cwd_path
-                .clone()
-                .join(".codemason")
-                .join("codemason.json")
-        });
+        let config_path = codemason_config::Config::config_write_target()
+            .or_else(codemason_config::Config::global_config_path)
+            .unwrap_or_else(|| {
+                self.cwd_path
+                    .clone()
+                    .join(".codemason")
+                    .join("codemason.json")
+            });
         if let Some(parent) = config_path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {e}", parent.display()))?;
@@ -5763,7 +5832,17 @@ impl App {
     }
 
     pub(crate) fn current_config(&self) -> codemason_agent::Config {
-        codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default()
+        match codemason_agent::Config::load_for(&self.cwd_path) {
+            Ok(config) => config,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    cwd = %self.cwd_path.display(),
+                    "config could not be read; using defaults"
+                );
+                codemason_agent::Config::default()
+            }
+        }
     }
 
     /// Compute an [`LlmStatsSummary`] (averages of elapsed time, prompt and
@@ -5932,7 +6011,15 @@ impl App {
                 // Insert file path into the input and close the menu.
                 let path = entry.display.clone();
                 if let Some(active) = self.active_mention_span() {
-                    let replacement = format!("@{path}");
+                    let token = if path.chars().any(char::is_whitespace) {
+                        // A path with a space would end an unquoted mention at
+                        // the space: write it in the quoted form the parser reads.
+                        let escaped = path.replace('\\', "\\\\").replace('"', "\\\"");
+                        format!("\"{escaped}\"")
+                    } else {
+                        path
+                    };
+                    let replacement = format!("@{token}");
                     self.session
                         .input
                         .replace_range(active.at_start..active.token_end, &replacement);
@@ -6765,6 +6852,7 @@ impl App {
         use std::io::Write;
         let level_str = crate::app::helpers::log_level_str(level);
         let ts = chrono::Utc::now().to_rfc3339();
+        let message = codemason_types::sanitize::redact_secrets(message);
         let line = format!("{ts} {level_str} {message}\n");
         // SEC-codemason-tui-005 (SECTASKS T-066): every log line (raw tool output,
         // command output, stderr) was appended to a file created at the process
@@ -6879,7 +6967,8 @@ impl App {
         for entry in &self.log_entries {
             let level_str = crate::app::helpers::log_level_str(entry.level);
             let ts = chrono::Utc::now().to_rfc3339();
-            let line = format!("{ts} {level_str} {}\n", entry.message);
+            let message = codemason_types::sanitize::redact_secrets(&entry.message);
+            let line = format!("{ts} {level_str} {message}\n");
             if let Err(e) = file.write_all(line.as_bytes()) {
                 tracing::warn!(error = %e, "failed to spool log entry");
                 break;

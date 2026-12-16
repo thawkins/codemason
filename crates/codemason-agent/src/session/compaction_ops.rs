@@ -207,6 +207,11 @@ impl SessionProcessor {
         self.persist_compacted_history(session_id, new_messages.clone())
             .await
             .context("failed to persist compacted history")?;
+        // The stored history was replaced: the provider count and its anchor
+        // describe the pre-compaction request, so leaving them cached would
+        // make the next turn's pre-send check fire another automatic
+        // compaction on the history just compacted.
+        self.persist_reported_input_tokens(session_id, 0, None);
         let outcome = CompactionOutcome {
             new_messages,
             compaction_message,

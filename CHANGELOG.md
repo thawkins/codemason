@@ -195,6 +195,60 @@
   resolution failures fail closed instead of caching a keyless adapter;
   `relay_turn`'s deadline and cancellation cover `open_turn`; and container
   provisioning resolves credentials before removing a sandbox.
+- Remaining 2026-12-15 scan medium findings: permission rules keep their
+  declaration order across wildcard and permission-specific buckets (last match
+  wins) and a patternless deny fails closed; a session-search limit is capped
+  and defaults to the current workspace; remote permission replies and message
+  attachments are relayed, cancelled turns report cancellation, and the SSE
+  relay has a frame cap; the MCP orphan sweep no longer treats shared
+  interpreters or systemd user services as orphans; container secrets are
+  passed by environment variable and container Write no longer embeds the
+  payload in argv; tool event forwarders subscribe before spawning and drain
+  queued events; archive imports keep cron schedules and reject symlinked or
+  escaping paths; loop scope covers bare names, `dd of=`, `bg` and patch
+  payloads; hook output is redacted and matcher/stop-hook contracts hold;
+  research resume advances the router, applies synthesis caps and evaluation
+  to both pipelines, and keeps its brief; router logging drops the raw prompt
+  and honours timeout/context/disable settings; and the git/GitHub/GitLab,
+  masterfetch, archdoc, template, autofix, file-ops and GUI findings reported
+  in the scan are fixed with regression tests.
+- Validated remaining 2026-12-15 scan findings: archive extraction never
+  unpacks symlink or special-file entries; per-project `/undo` shadow git
+  snapshots serialize on one lock; plugin-store fetches run on a plain OS
+  thread and clear the in-flight slot if they panic; remote turn text is capped
+  (8 MiB); loop tracker/spec/interrupt updates are atomic and a terminated run
+  cannot be resurrected; a malformed project `codemason.json` falls back to
+  the user-global config instead of defaults; provider error text is redacted
+  before transcript/log/hook publication; transcript cache entries record the
+  history version they were built for; connector credentials are namespaced in
+  the credential store so a descriptor cannot read provider-auth secrets; the
+  remaining git tools honour exit status with both streams; GitLab READMEs
+  fetched through the raw endpoint are read as text and tree listings follow
+  pagination with `per_page=100`; the Research list opens folders with
+  `file_uri`; govcreate containment compares volume prefixes; and the live
+  sandbox test probes Docker with `image inspect`.
+- Remaining 2026-12-15 scan low-severity findings: the sidebar's launch project
+  is captured at startup and no longer follows the focused session's directory;
+  project command discovery stops at the project root and refuses symlinked
+  command files; GitLab `ci_must_pass` reports a reason, comment lists without a
+  `nodes` array are treated as unread, and the GitLab token cache is keyed by
+  handle identity so a reused handle address cannot alias the previous store;
+  the deck sink no longer double-bullets slide bodies, keeps save verbs out of
+  creator selection, only reuses a default slide when one is reported, and a
+  create answer without a slide count adds every planned slide; oversized
+  guard-hook inputs fail closed; batch edits are contained to the workspace
+  root (symlinks and `..` included), join failures roll back, and a target
+  locked by another writer is reported as a conflict on Windows too (its
+  `ERROR_LOCK_VIOLATION` does not decode to `ErrorKind::WouldBlock`); compaction
+  keeps tool results for non-assistant tool calls; the usage listener survives
+  lagged broadcasts; cron ids are validated before loop-state paths are built;
+  adapter event forwarders filter by session; the pinned config cache honours
+  its recorded env-override flag; research cancel-restore only resets an item
+  that is still `InProgress`; malformed team-leader records are preserved; fork
+  uses the busy guard and restore skips sub-agent sessions; OpenRouter
+  tolerates an id-less model row; the GUI gates the image viewer under the quit
+  dialog and bounds per-frame event draining; and the sandbox probe uses each
+  runtime's own image verb.
 - The activity log now records permission decisions: every permission prompt
   you answer, every prompt that times out (logged as a policy denial), and
   every call a rule or the directory denylist refuses. The Permissions column

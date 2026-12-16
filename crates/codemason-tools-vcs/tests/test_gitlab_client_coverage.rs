@@ -202,9 +202,8 @@ async fn test_fetch_readme_foreign_url_falls_back_to_file_path_raw() {
         .and(path(
             "/api/v4/projects/g%2Fp/repository/files/READ%20ME.md/raw",
         ))
-        // The fallback goes through the JSON `get()` path, which expects a
-        // JSON-encoded string body, not a bare string.
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!("raw fallback")))
+        // The raw file endpoint returns plain text, not a JSON-encoded string.
+        .respond_with(ResponseTemplate::new(200).set_body_string("raw fallback"))
         .mount(&server)
         .await;
 

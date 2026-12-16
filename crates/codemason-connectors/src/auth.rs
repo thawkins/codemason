@@ -528,10 +528,24 @@ fn credential_present(
 ) -> Result<bool, AuthError> {
     match req.credential_name() {
         Some(name) => Ok(store
-            .get(name)?
+            .get(&connector_credential_key(&req.connector, name))?
             .is_some_and(|value| !value.trim().is_empty())),
         None => Ok(false),
     }
+}
+
+/// The credential-store key for a connector credential.
+///
+/// The production [`CredentialStore`] is backed by the same `provider_auth`
+/// table as LLM provider keys (`anthropic`, `openai`, `copilot`, ...), so a
+/// descriptor's free-form `credential` name must be namespaced to the
+/// connector that declares it. Without the namespace a crafted catalogue
+/// descriptor naming `anthropic` could read the user's stored Anthropic key or
+/// overwrite it. Every stored-credential read, write and clear goes through
+/// this key.
+#[must_use]
+pub fn connector_credential_key(connector_id: &str, credential: &str) -> String {
+    format!("connector:{connector_id}:{credential}")
 }
 
 /// Reserved prefix of the ambient environment variables an `env` auth shape may
@@ -618,7 +632,7 @@ fn env_shape_value(
         }
     }
     match req.credential_name() {
-        Some(name) => store.get(name),
+        Some(name) => store.get(&connector_credential_key(&req.connector, name)),
         None => Ok(None),
     }
 }
@@ -644,7 +658,7 @@ pub fn secret_value(
         ConnectorAuthShape::Env => env_shape_value(&req, store, env),
         ConnectorAuthShape::Token | ConnectorAuthShape::Password | ConnectorAuthShape::Oauth => {
             match req.credential {
-                Some(name) => store.get(&name),
+                Some(name) => store.get(&connector_credential_key(&req.connector, &name)),
                 None => Ok(None),
             }
         }
@@ -681,7 +695,7 @@ pub fn store_secret(
             connector: descriptor.id.to_string(),
             shape: req.shape,
         })?;
-    store.set(name, value)?;
+    store.set(&connector_credential_key(&req.connector, name), value)?;
     Ok(AuthState::Satisfied)
 }
 
@@ -700,7 +714,7 @@ pub fn clear_secret(
 ) -> Result<(), AuthError> {
     let req = AuthRequirement::for_descriptor(descriptor);
     if let Some(name) = req.credential_name() {
-        store.remove(name)?;
+        store.remove(&connector_credential_key(&req.connector, name))?;
     }
     Ok(())
 }

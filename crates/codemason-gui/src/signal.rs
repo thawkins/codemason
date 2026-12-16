@@ -49,20 +49,46 @@ pub fn spawn_shutdown_signal_task(ctx: egui::Context) -> (Arc<AtomicBool>, JoinH
 #[cfg(unix)]
 async fn wait_for_signal() -> bool {
     use tokio::signal::unix::{SignalKind, signal};
-    let handlers = signal(SignalKind::interrupt())
-        .and_then(|int| signal(SignalKind::terminate()).map(|term| (int, term)));
-    let (mut sigint, mut sigterm) = match handlers {
-        Ok(handlers) => handlers,
+    let mut sigint = match signal(SignalKind::interrupt()) {
+        Ok(handler) => Some(handler),
         Err(e) => {
-            tracing::warn!(error = %e, "could not install shutdown signal handlers");
-            return false;
+            tracing::warn!(error = %e, "could not install the SIGINT handler");
+            None
         }
     };
-    tokio::select! {
-        _ = sigint.recv() => tracing::info!("SIGINT received, initiating graceful shutdown"),
-        _ = sigterm.recv() => tracing::info!("SIGTERM received, initiating graceful shutdown"),
+    let mut sigterm = match signal(SignalKind::terminate()) {
+        Ok(handler) => Some(handler),
+        Err(e) => {
+            tracing::warn!(error = %e, "could not install the SIGTERM handler");
+            None
+        }
+    };
+    match (sigint.as_mut(), sigterm.as_mut()) {
+        (Some(int), Some(term)) => {
+            tokio::select! {
+                _ = int.recv() => tracing::info!("SIGINT received, initiating graceful shutdown"),
+                _ = term.recv() => tracing::info!("SIGTERM received, initiating graceful shutdown"),
+            }
+            true
+        }
+        (Some(int), None) => {
+            if int.recv().await.is_some() {
+                tracing::info!("SIGINT received, initiating graceful shutdown");
+                true
+            } else {
+                false
+            }
+        }
+        (None, Some(term)) => {
+            if term.recv().await.is_some() {
+                tracing::info!("SIGTERM received, initiating graceful shutdown");
+                true
+            } else {
+                false
+            }
+        }
+        (None, None) => false,
     }
-    true
 }
 
 /// Wait for Ctrl+C.

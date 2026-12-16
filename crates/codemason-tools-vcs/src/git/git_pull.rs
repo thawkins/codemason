@@ -63,17 +63,22 @@ impl Tool for GitPullTool {
             args.push("--rebase".to_string());
         }
 
+        // One `--` ends option parsing for every following operand; a second
+        // one would be read as a literal ref named `--`.
         args.push("--".to_string());
         args.push(remote.to_string());
 
         if let Some(b) = branch {
-            args.push("--".to_string());
             args.push(b.to_string());
         }
 
-        let (stdout, stderr) = crate::git::run_git_async(args, ctx.working_dir.clone()).await?;
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = crate::git::run_git_checked_async(args, ctx.working_dir.clone()).await?;
 
-        if !stderr.is_empty() && stdout.trim().is_empty() {
+        if !success {
             return Ok(ToolOutput {
                 content: format!("git pull error: {}", stderr.trim()),
                 metadata: None,

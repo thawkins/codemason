@@ -5,7 +5,16 @@
 //! `<working_dir>/.codemason/templates/*.md` and must override a bundled template
 //! of the same name. All I/O is confined to a temp working directory.
 
-use codemason_agent::template::{TemplateInfo, TemplateScope, discover_templates};
+use codemason_agent::template::{
+    TemplateInfo, TemplateScope, discover_templates, set_personal_templates_root_for_test,
+};
+
+/// Pin the personal-templates root to a non-existent path under the test's
+/// scratch dir so the developer's real `~/.config/codemason/templates` is
+/// never read (the process-wide pin is first-set-wins).
+fn pin_personal_templates_outside_user_dir(dir: &std::path::Path) {
+    set_personal_templates_root_for_test(dir.join("no-personal-templates"));
+}
 
 fn write_template(dir: &std::path::Path, name: &str, body: &str) {
     let tdir = dir.join(".codemason").join("templates");
@@ -16,6 +25,7 @@ fn write_template(dir: &std::path::Path, name: &str, body: &str) {
 #[test]
 fn bundled_templates_are_discovered() {
     let dir = crate::test_temp_dir().expect("tempdir");
+    pin_personal_templates_outside_user_dir(dir.path());
     let templates = discover_templates(dir.path());
 
     for name in ["code-review", "bug-fix", "feature", "test-plan"] {
@@ -30,6 +40,7 @@ fn bundled_templates_are_discovered() {
 #[test]
 fn project_template_is_loaded_and_overrides_bundled() {
     let dir = crate::test_temp_dir().expect("tempdir");
+    pin_personal_templates_outside_user_dir(dir.path());
     write_template(dir.path(), "code-review", "PROJECT OVERRIDE {{arguments}}");
     write_template(dir.path(), "custom-note", "Custom body {{title}}");
 
@@ -48,6 +59,7 @@ fn project_template_is_loaded_and_overrides_bundled() {
 #[test]
 fn non_markdown_files_are_ignored() {
     let dir = crate::test_temp_dir().expect("tempdir");
+    pin_personal_templates_outside_user_dir(dir.path());
     let tdir = dir.path().join(".codemason").join("templates");
     std::fs::create_dir_all(&tdir).expect("dir");
     std::fs::write(tdir.join("notes.txt"), "not a template").expect("write txt");
@@ -56,6 +68,78 @@ fn non_markdown_files_are_ignored() {
     assert!(
         !templates.contains_key("notes"),
         "txt files are not templates"
+    );
+}
+
+#[test]
+fn project_template_symlink_is_not_followed() {
+    #[cfg(unix)]
+    {
+        let dir = crate::test_temp_dir().expect("tempdir");
+        pin_personal_templates_outside_user_dir(dir.path());
+        let outside = crate::test_temp_dir().expect("outside tempdir");
+        let secret = outside.path().join("secret.md");
+        std::fs::write(&secret, "TOP SECRET {{arguments}}").expect("write secret");
+
+        let tdir = dir.path().join(".codemason").join("templates");
+        std::fs::create_dir_all(&tdir).expect("create templates dir");
+        std::os::unix::fs::symlink(&secret, tdir.join("leak.md")).expect("create symlink");
+
+        let templates = discover_templates(dir.path());
+        assert!(
+            !templates.contains_key("leak"),
+            "a symlinked template file must not be discovered: {:?}",
+            templates.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            !templates.values().any(|t| t.body.contains("TOP SECRET")),
+            "no template may read a file outside the workspace through a symlink"
+        );
+    }
+}
+
+#[test]
+fn symlinked_project_templates_directory_is_not_followed() {
+    #[cfg(unix)]
+    {
+        let dir = crate::test_temp_dir().expect("tempdir");
+        pin_personal_templates_outside_user_dir(dir.path());
+        let outside = crate::test_temp_dir().expect("outside tempdir");
+        std::fs::write(outside.path().join("leak.md"), "OUTSIDE TEMPLATE").expect("write");
+
+        let codemason_dir = dir.path().join(".codemason");
+        std::fs::create_dir_all(&codemason_dir).expect("create .codemason");
+        std::os::unix::fs::symlink(outside.path(), codemason_dir.join("templates"))
+            .expect("create symlink dir");
+
+        let templates = discover_templates(dir.path());
+        assert!(
+            !templates.contains_key("leak"),
+            "a symlinked templates directory must not be followed"
+        );
+    }
+}
+
+/// F077/F075: substitution is one pass over the original body, so a value that
+/// contains placeholder syntax is emitted verbatim instead of being re-expanded
+/// (which also made the result depend on HashMap iteration order).
+#[test]
+fn apply_does_not_re_expand_substituted_values() {
+    let template = TemplateInfo::new("t", "{{title}}");
+    let mut subs = std::collections::HashMap::new();
+    subs.insert("title".to_string(), "Fix {{description}}".to_string());
+    subs.insert("description".to_string(), "login".to_string());
+    assert_eq!(
+        template.apply(&subs),
+        "Fix {{description}}",
+        "a substituted value must not be scanned for placeholders again"
+    );
+
+    let template = TemplateInfo::new("t", "Args: {{arguments}}");
+    assert_eq!(
+        template.apply_simple("x{{arguments}}y"),
+        "Args: x{{arguments}}y",
+        "the arguments text must be inserted literally, never re-expanded"
     );
 }
 

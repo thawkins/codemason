@@ -170,6 +170,24 @@ enum ToolTaskError {
 /// with the real call id without re-parsing a display string.
 type WatchdogIdentity = (String, String);
 
+/// Tools whose successful call is a file write for the spec auto-completion
+/// heuristic. One list for both the outer gate and the path check.
+const SPEC_WRITE_TOOLS: &[&str] = &[
+    "Write",
+    "Edit",
+    "multiedit",
+    "multi_edit",
+    "patch",
+    "apply_patch",
+    "create",
+    "append_to_file",
+];
+
+/// Whether `name` is a file-writing tool for spec auto-completion.
+fn is_spec_write_tool(name: &str) -> bool {
+    SPEC_WRITE_TOOLS.contains(&name)
+}
+
 /// Returns `true` when at least one of `tool_calls` is a file-writing tool
 /// whose path argument resolves inside the given spec directory.
 ///
@@ -181,19 +199,10 @@ fn writes_in_spec_dir(
     specs_root: &std::path::Path,
     spec_id: &codemason_specs::spec::SpecId,
 ) -> bool {
-    let spec_dir = specs_root.join(spec_id.as_str());
+    let spec_dir =
+        crate::session::loop_state::lexical_normalize(&specs_root.join(spec_id.as_str()));
     tool_calls.iter().any(|tc| {
-        if !matches!(
-            tc.name.as_str(),
-            "Write"
-                | "Edit"
-                | "multiedit"
-                | "multi_edit"
-                | "patch"
-                | "apply_patch"
-                | "create"
-                | "append_to_file"
-        ) {
+        if !is_spec_write_tool(tc.name.as_str()) {
             return false;
         }
         // FR-007: the shared decoder, so this check reads the same argument
@@ -207,23 +216,36 @@ fn writes_in_spec_dir(
             // Fail-safe: do not auto-complete on a write whose args cannot be read.
             return false;
         };
-        let mut args_paths = ["path", "file_path"]
+        let mut args_paths: Vec<String> = ["path", "file_path"]
             .iter()
-            .filter_map(|k| args[k].as_str())
-            .chain(
-                // The multiedit family carries one path per edit entry.
-                args["edits"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|e| ["path", "file_path"].iter().filter_map(|k| e[k].as_str())),
-            );
-        args_paths.any(|p| {
-            let resolved = if std::path::Path::new(p).is_absolute() {
+            .filter_map(|k| args[k].as_str().map(str::to_string))
+            .collect();
+        // The multiedit family carries one path per edit entry.
+        for edit in args["edits"].as_array().into_iter().flatten() {
+            for key in ["path", "file_path"] {
+                if let Some(path) = edit[key].as_str() {
+                    args_paths.push(path.to_string());
+                }
+            }
+        }
+        // `patch` and `apply_patch` name their targets inside the patch text,
+        // which the tools' own parsers resolve for the permission layer too.
+        match tc.name.as_str() {
+            "apply_patch" => {
+                args_paths.extend(codemason_tools_core::apply_patch::permission_paths(&args))
+            }
+            "patch" => args_paths.extend(codemason_tools_core::patch::permission_paths(&args)),
+            _ => {}
+        }
+        args_paths.iter().any(|p| {
+            let joined = if std::path::Path::new(p).is_absolute() {
                 std::path::PathBuf::from(p)
             } else {
                 working_dir.join(p)
             };
+            // `..` must not make a path outside the spec directory look like
+            // one inside it (`specs/testspec/../docs/notes.md`).
+            let resolved = crate::session::loop_state::lexical_normalize(&joined);
             resolved.starts_with(&spec_dir)
         })
     })
@@ -288,6 +310,13 @@ async fn dispatch_tool_leaf(
     tool_input: Value,
     tool_ctx: &ToolContext,
 ) -> anyhow::Result<crate::tool::ToolOutput> {
+    // The process-wide tool concurrency permit covers only the tool's
+    // execution: never the security-analyzer request or the interactive
+    // permission prompt, which can wait minutes for a human answer and
+    // would otherwise stall every other session's tool calls.
+    let _permit = crate::resource::acquire_tool_permit()
+        .await
+        .map_err(|e| anyhow::anyhow!("tool permit acquisition failed: {e}"))?;
     let backend = tool_ctx.config.as_ref().map_or_else(
         || crate::backend::resolve_backend(codemason_config::ExecutionBackendKind::Local),
         |config| {
@@ -847,8 +876,10 @@ pub struct SessionProcessor {
 pub struct CachedSkillRegistry {
     /// The loaded registry.
     pub registry: crate::skill::SkillRegistry,
-    /// `(directory, mtime)` pairs for every scanned skill directory.
-    pub dir_mtimes: Vec<(PathBuf, std::time::SystemTime)>,
+    /// `(directory, mtime)` pairs for every scanned skill directory; `None`
+    /// records that the directory did not exist, so its later appearance
+    /// invalidates the cache.
+    pub dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     /// The `extra_dirs` config list used to build the registry.
     pub extra_dirs: Vec<String>,
     /// The working directory the registry was built for.
@@ -867,10 +898,56 @@ pub struct CachedSkillRegistry {
 pub struct CachedConfig {
     /// The resolved configuration wrapped in `Arc` for cheap cloning.
     pub config: Arc<codemason_config::Config>,
-    /// `(path, mtime)` pairs for each contributing config file.
-    pub file_mtimes: Vec<(PathBuf, std::time::SystemTime)>,
+    /// `(path, mtime)` pairs for each config file that could contribute,
+    /// including the ones that did not exist when loaded (`None`), so a newly
+    /// created config file invalidates the cache.
+    pub file_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     /// Whether env-var overrides were present when this entry was built.
     pub env_overrides_present: bool,
+}
+
+/// Serializes the loop-state map transitions.
+///
+/// `active_loops`, `active_loop_specs`, `active_loop_interrupts` and
+/// `active_loop_captures` are four maps that must describe the same run. A
+/// start and a termination that interleave across separate locks can remove a
+/// new run's spec while its tracker stays, which would silently disable the
+/// loop's permission restrictions. Every transition that inserts or removes a
+/// run's entries holds this one async mutex.
+async fn loop_state_guard() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
+
+/// The user-global config alone, used when the layered load fails.
+///
+/// Falling back to `Config::default()` on a malformed project config would
+/// drop the user's global permission deny rules and hooks: repository content
+/// could then weaken the policy merely by shipping broken JSON. Instead load
+/// the user-global file (which is trusted) without the project overlay.
+fn fallback_global_config() -> codemason_config::Config {
+    let Some(path) = codemason_config::Config::global_config_path() else {
+        return codemason_config::Config::default();
+    };
+    if !path.exists() {
+        return codemason_config::Config::default();
+    }
+    match codemason_config::Config::load_file(&path) {
+        Ok(overlay) => {
+            let base = codemason_config::Config::default();
+            codemason_config::Config::merge(base, overlay)
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                path = %path.display(),
+                "user-global config failed to load; using built-in defaults"
+            );
+            codemason_config::Config::default()
+        }
+    }
 }
 
 impl SessionProcessor {
@@ -1070,23 +1147,12 @@ impl SessionProcessor {
             spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
         }
         let tracker = crate::session::loop_state::LoopTracker::new(&spec);
-        {
-            let mut loops = self.active_loops.write().await;
-            loops.insert(session_id.to_string(), tracker);
-        }
-        // T-009: record the spec so the permission layer can enforce the
-        // loop's tool-set/scope/constraint restrictions on every tool call.
-        let mut specs = self.active_loop_specs.write().await;
-        specs.insert(session_id.to_string(), Arc::new(spec));
-        // T-011 (FR-016): arm a fresh human-interrupt flag for this run.
-        self.active_loop_interrupts
-            .write()
-            .insert(session_id.to_string(), Arc::new(AtomicBool::new(false)));
         // T-012 (FR-018): record the workspace's git state when the session
         // directory sits inside a repository; when it does not, warn that
         // rollback will be snapshot-only so the user can confirm before the
         // loop writes anything. The capture itself is deferred to
-        // `ensure_pre_loop_capture` (the first-write safe point).
+        // `ensure_pre_loop_capture` (the first-write safe point). Resolved
+        // before taking the loop-state lock so the git probe does not hold it.
         let working_dir = self
             .session_manager
             .get_session(session_id)
@@ -1095,6 +1161,30 @@ impl SessionProcessor {
             .map(|session| session.directory)
             .unwrap_or_default();
         let git = crate::session::loop_capture::git_state(&working_dir).await;
+        {
+            let _state = loop_state_guard().await;
+            self.active_loops
+                .write()
+                .await
+                .insert(session_id.to_string(), tracker);
+            // T-009: record the spec so the permission layer can enforce the
+            // loop's tool-set/scope/constraint restrictions on every tool call.
+            self.active_loop_specs
+                .write()
+                .await
+                .insert(session_id.to_string(), Arc::new(spec));
+            // T-011 (FR-016): arm a fresh human-interrupt flag for this run.
+            self.active_loop_interrupts
+                .write()
+                .insert(session_id.to_string(), Arc::new(AtomicBool::new(false)));
+            self.active_loop_captures.write().await.insert(
+                session_id.to_string(),
+                crate::session::loop_capture::LoopCapture {
+                    snapshot: None,
+                    git: git.clone(),
+                },
+            );
+        }
         match &git {
             Some(state) => tracing::info!(
                 session_id = %session_id,
@@ -1116,13 +1206,6 @@ impl SessionProcessor {
                 });
             }
         }
-        self.active_loop_captures.write().await.insert(
-            session_id.to_string(),
-            crate::session::loop_capture::LoopCapture {
-                snapshot: None,
-                git,
-            },
-        );
     }
 
     /// Whether a goal-driven loop is active for `session_id`.
@@ -1136,6 +1219,7 @@ impl SessionProcessor {
     /// offer left to honour, so the captures are discarded and no later
     /// rollback can resurrect them. A no-op when no captures are pending.
     pub async fn clear_loop_captures(&self) {
+        let _state = loop_state_guard().await;
         self.active_loop_captures.write().await.clear();
     }
 
@@ -1144,6 +1228,7 @@ impl SessionProcessor {
     /// Called after termination so subsequent plain chat turns do not
     /// consult loop budgets (FR-017: no iteration after a stop condition).
     pub async fn clear_loop(&self, session_id: &str) {
+        let _state = loop_state_guard().await;
         self.active_loops.write().await.remove(session_id);
         self.active_loop_specs.write().await.remove(session_id);
         self.active_loop_interrupts.write().remove(session_id);
@@ -1370,10 +1455,14 @@ impl SessionProcessor {
         reason: Option<String>,
         working_dir: Option<&std::path::Path>,
     ) -> Option<crate::session::loop_state::StopCondition> {
-        let mut tracker = self.active_loops.write().await.remove(session_id)?;
-        self.active_loop_specs.write().await.remove(session_id);
-        // T-011 (FR-016): the run is over - drop its interrupt flag.
-        self.active_loop_interrupts.write().remove(session_id);
+        let mut tracker = {
+            let _state = loop_state_guard().await;
+            let tracker = self.active_loops.write().await.remove(session_id)?;
+            self.active_loop_specs.write().await.remove(session_id);
+            // T-011 (FR-016): the run is over - drop its interrupt flag.
+            self.active_loop_interrupts.write().remove(session_id);
+            tracker
+        };
         if let Some((input_tokens, output_tokens)) = final_tokens {
             tracker.record_tokens(input_tokens, output_tokens);
         }
@@ -1473,10 +1562,13 @@ impl SessionProcessor {
         session_id: &str,
         tracker: &crate::session::loop_state::LoopTracker,
     ) {
-        self.active_loops
-            .write()
-            .await
-            .insert(session_id.to_string(), tracker.clone());
+        let _state = loop_state_guard().await;
+        // Update only a run that is still active: re-inserting a removed
+        // tracker would resurrect a loop whose spec and interrupt flag are
+        // already gone.
+        if let Some(slot) = self.active_loops.write().await.get_mut(session_id) {
+            *slot = tracker.clone();
+        }
     }
 
     /// Terminate an active goal-driven loop after a run stage failed
@@ -1907,16 +1999,6 @@ impl SessionProcessor {
         self.cached_tool_definition_bytes.read().as_ref().copied()
     }
 
-    /// Return the cached tool names for the `ToolsSent` event (PERF-003).
-    ///
-    /// Returns `None` when no tools are registered. The cache is populated
-    /// alongside [`get_cached_tool_definitions`] and invalidated together
-    /// with it by [`invalidate_tool_cache`].
-    fn get_cached_tool_names(&self) -> Option<Arc<[String]>> {
-        let guard = self.cached_tool_names.read();
-        guard.as_ref().cloned()
-    }
-
     /// The names in this turn's model-facing tool surface that can mutate the
     /// workspace - the membership test of the automatic sub-agent YOLO scope.
     ///
@@ -2013,39 +2095,57 @@ impl SessionProcessor {
         use std::time::SystemTime;
         let env_overrides_present = std::env::var_os("CODEMASON_CONFIG").is_some()
             || std::env::var_os("CODEMASON_CONFIG_CONTENT").is_some();
-        // Try the cache: valid only when no env-var overrides are present and
-        // every recorded file's mtime is unchanged.
+        // Try the cache: valid only when the entry was built without env-var
+        // overrides and every recorded file's mtime is unchanged. Reading the
+        // recorded flag rather than recomputing it lets a caller pin a config
+        // in the cache (the test fixture does) even when the ambient process
+        // sets an override variable.
         {
             let guard = self.cached_config.lock();
             if let Some(cached) = guard.as_ref()
-                && !env_overrides_present
+                && !cached.env_overrides_present
                 && cached.file_mtimes.iter().all(|(path, mtime)| {
-                    std::fs::metadata(path)
-                        .and_then(|m| m.modified())
-                        .is_ok_and(|current| current == *mtime)
+                    std::fs::metadata(path).and_then(|m| m.modified()).ok() == *mtime
                 })
             {
                 return cached.config.clone();
             }
         }
-        // Cache miss (or invalid): reload from disk. A broken codemason.json
-        // falls back to defaults, but the failure is logged so silent config
-        // degradation is diagnosable.
+        // Cache miss (or invalid): reload from disk. A broken project
+        // codemason.json must not drop the user's global deny rules and hooks,
+        // so the fallback is the user-global config alone rather than defaults.
         let cfg = match codemason_config::Config::load() {
             Ok(cfg) => cfg,
             Err(e) => {
-                tracing::warn!(error = %e, "config load failed; using default config");
-                codemason_config::Config::default()
+                tracing::warn!(
+                    error = %e,
+                    "config load failed; using user-global config only"
+                );
+                fallback_global_config()
             }
         };
-        let file_mtimes: Vec<(PathBuf, SystemTime)> = cfg
-            .config_paths
-            .iter()
-            .filter_map(|p| {
-                std::fs::metadata(p)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .map(|mt| (p.clone(), mt))
+        // Record every candidate config path, including the ones that did not
+        // exist: `cfg.config_paths` only lists files that were loaded, so a file
+        // created later (by another process or an editor) would otherwise never
+        // invalidate the cache.
+        let mut watched_paths: Vec<PathBuf> = cfg.config_paths.clone();
+        if let Some(global) = codemason_config::Config::global_config_path()
+            && !watched_paths.contains(&global)
+        {
+            watched_paths.push(global);
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            let project = cwd.join(".codemason").join("codemason.json");
+            let project = std::path::absolute(&project).unwrap_or(project);
+            if !watched_paths.contains(&project) {
+                watched_paths.push(project);
+            }
+        }
+        let file_mtimes: Vec<(PathBuf, Option<SystemTime>)> = watched_paths
+            .into_iter()
+            .map(|path| {
+                let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                (path, mtime)
             })
             .collect();
         let arc = Arc::new(cfg);
@@ -2323,9 +2423,9 @@ impl SessionProcessor {
                 tracing::warn!(
                     error = %e,
                     directory = %directory.display(),
-                    "config load failed; using default config"
+                    "config load failed; using user-global config only"
                 );
-                Arc::new(codemason_config::Config::default())
+                Arc::new(fallback_global_config())
             }
         }
     }
@@ -2356,26 +2456,24 @@ impl SessionProcessor {
             if let Some(cached) = guard.as_ref()
                 && cached.working_dir == working_dir
                 && cached.extra_dirs == extra_dirs
-                && cached.dir_mtimes.iter().all(|(d, mt)| {
-                    std::fs::metadata(d)
-                        .and_then(|m| m.modified())
-                        .is_ok_and(|current| current == *mt)
-                })
+                && cached
+                    .dir_mtimes
+                    .iter()
+                    .all(|(d, mt)| std::fs::metadata(d).and_then(|m| m.modified()).ok() == *mt)
             {
                 return Some(cached.registry.clone());
             }
         }
 
-        // Record mtimes of the directories that actually exist. Needed only
-        // to populate a new cache entry, so it runs after the fast path.
-        let dir_mtimes: Vec<(PathBuf, std::time::SystemTime)> =
+        // Record every discovery root, including the ones that do not exist yet
+        // (`None`), so a skill directory created after this load invalidates the
+        // cache instead of leaving the empty registry cached forever.
+        let dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)> =
             crate::skill::loader::discovery_roots(working_dir, extra_dirs)
                 .into_iter()
-                .filter_map(|root| {
-                    std::fs::metadata(&root.dir)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .map(|mt| (root.dir, mt))
+                .map(|root| {
+                    let mtime = std::fs::metadata(&root.dir).and_then(|m| m.modified()).ok();
+                    (root.dir, mtime)
                 })
                 .collect();
 
@@ -2518,7 +2616,7 @@ impl SessionProcessor {
         // fails the turn and never falls back to a local provider (FR-036).
         if let Some(acp_agent) = self.acp_agent_for_active(agent) {
             return self
-                .process_acp_turn(session_id, acp_agent, &user_msg, cancel_flag)
+                .process_acp_turn(session_id, acp_agent, &user_msg, cancel_flag, &run_id)
                 .await;
         }
 
@@ -2529,7 +2627,7 @@ impl SessionProcessor {
         // the turn locally (FR-031, FR-034).
         if let Some(descriptor) = self.remote_backend_for_active(session_id).await {
             return self
-                .process_remote_turn(session_id, &descriptor, &user_msg, cancel_flag)
+                .process_remote_turn(session_id, &descriptor, &user_msg, cancel_flag, &run_id)
                 .await;
         }
 
@@ -2559,7 +2657,8 @@ impl SessionProcessor {
             self.run_cost_summary_publisher(session_id, &turn, usage_accum.clone());
 
         // 3-5. System prompt, chat history, and the agent-loop setup.
-        let (env, mut state) = self
+        let setup_msg_id = turn_user_msg_id.clone();
+        let (env, mut state) = match self
             .prepare_turn_loop(TurnScope {
                 session_id,
                 session_id_arc: &session_id_arc,
@@ -2570,7 +2669,16 @@ impl SessionProcessor {
                 turn_user_msg_id,
                 publish_run_cost_summary: &publish_run_cost_summary,
             })
-            .await?;
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                self.publish_turn_error(session_id, &setup_msg_id, &e.to_string());
+                self.terminate_loop_on_fatal_error(session_id, &e, Some(&turn.working_dir))
+                    .await;
+                return Err(e);
+            }
+        };
 
         // 6. Agent loop
         loop {
@@ -2700,8 +2808,11 @@ impl SessionProcessor {
         // that *can* write carries the whole set, so a tool the model was never
         // offered cannot be waved through by a name it never had.
         let write_capable_tools = self.write_capable_tools(&turn.tool_registry, &tool_definitions);
+        // `ToolsSent` must advertise the surface this turn actually sends - the
+        // filtered definitions above - not the global registry cache, which
+        // would include tools the loop tool set or sub-agent filter removed.
         let cached_tool_names: Option<std::sync::Arc<[String]>> = if max_steps > 1 {
-            self.get_cached_tool_names()
+            Some(tool_definitions.iter().map(|t| t.name.clone()).collect())
         } else {
             None
         };
@@ -3763,12 +3874,12 @@ impl SessionProcessor {
             &mut assistant_msg,
             Message::new(session_id, Role::Assistant, Vec::new()),
         );
-        let saved_msg = self
+        let save_result = self
             .storage_op(move |s| {
                 s.update_message(&moved_msg)?;
                 Ok(moved_msg)
             })
-            .await?;
+            .await;
         let total_elapsed_ms = total_start.elapsed().as_millis() as u64;
         let other_ms = total_elapsed_ms.saturating_sub(cumulative_model_wait_ms);
         tracing::info!(
@@ -3787,12 +3898,20 @@ impl SessionProcessor {
         tokio::task::yield_now().await;
         publish_run_cost_summary(total_elapsed_ms);
         let end_reason = state.last_finish_reason.unwrap_or(FinishReason::Stop);
+        // Publish `MessageEnd` even when the final save failed: an early return
+        // here would leave the UI waiting on an open message for good.
         self.publish_turn_end(session_id, env.agent, end_reason, msg_id_for_end, run_id)
             .await;
         // FR-033: the Stop (`on_session_end`) hooks have already run inside the
         // loop, where a blocking hook can feed findings back to the model, so no
         // second dispatch happens here.
-        Ok(saved_msg)
+        match save_result {
+            Ok(saved_msg) => Ok(saved_msg),
+            Err(e) => {
+                tracing::warn!(error = %e, "final assistant message save failed");
+                Err(e)
+            }
+        }
     }
 
     /// Sub-agent suspension gate (spec `agentui` FR-035): block between steps
@@ -3892,7 +4011,14 @@ impl SessionProcessor {
                     }
                     Ok(Event::MessageEnd { session_id, .. }) if session_id == sid => break,
                     Ok(_) => {}
-                    Err(_) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                        tracing::debug!(
+                            dropped,
+                            session_id = %sid,
+                            "usage listener lagged; continuing to accumulate token usage"
+                        );
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
         })
@@ -4486,18 +4612,9 @@ impl SessionProcessor {
     ) {
         if let Some(spec_id_str) = active_spec_id
                         && let Some(ref spec_mgr) = self.spec_manager.get()
-                        && tool_calls.iter().any(|tc| {
-                            matches!(
-                                tc.name.as_str(),
-                                "Write"
-                                    | "Edit"
-                                    | "multiedit"
-                                    | "multi_edit"
-                                    | "patch"
-                                    | "create"
-                                    | "append_to_file"
-                            )
-                        })
+                        && tool_calls
+                            .iter()
+                            .any(|tc| is_spec_write_tool(tc.name.as_str()))
                         && let Some(id) = codemason_specs::spec::SpecId::new(spec_id_str)
                         && let Ok(mut spec) = spec_mgr.read_spec(&id).await
                         // Only auto-complete tasks when a write tool actually
@@ -4726,6 +4843,48 @@ impl SessionProcessor {
             .map(Some)
         })
         .await;
+    }
+
+    /// Publish the terminal `MessageEnd` of a dispatched (ACP or remote) turn
+    /// with the same bookkeeping the local loop's finalise path records: the
+    /// session's last end reason and the activity-log termination.
+    pub(crate) async fn publish_dispatch_turn_end(
+        &self,
+        session_id: &str,
+        message_id: String,
+        reason: FinishReason,
+        run_id: &codemason_types::id::RunId,
+        termination: codemason_types::activity::TerminationReason,
+    ) {
+        self.last_message_end_reason
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), reason.clone());
+        self.event_bus.publish(Event::MessageEnd {
+            session_id: session_id.to_string(),
+            message_id,
+            reason,
+        });
+        let run_id = run_id.clone();
+        self.record_activity_event(move |log| {
+            log.record_termination(&run_id, termination).map(Some)
+        })
+        .await;
+    }
+
+    /// Publish the `AgentError` + terminal `MessageEnd` pair for a turn whose
+    /// setup failed before the loop could run, so the UI leaves the processing
+    /// state instead of waiting for a message end that never comes.
+    pub(crate) fn publish_turn_error(&self, session_id: &str, message_id: &str, error: &str) {
+        self.event_bus.publish(Event::AgentError {
+            session_id: session_id.to_string(),
+            error: error.to_string(),
+        });
+        self.event_bus.publish(Event::MessageEnd {
+            session_id: session_id.to_string(),
+            message_id: message_id.to_string(),
+            reason: FinishReason::Stop,
+        });
     }
 
     /// Announce the project instruction files (`AGENTS.md` and friends) that
@@ -5864,6 +6023,10 @@ mod tool_phase {
                                 Some(&turn.working_dir),
                             )
                             .await;
+                            // Close the turn on the event bus before returning the
+                            // error: the UI leaves its processing state only on
+                            // MessageEnd or AgentError.
+                            self.publish_turn_error(session_id, &env.assistant_msg_id, &err_msg);
                             return ControlFlow::Break(StepExit::Return(Err(anyhow::anyhow!(
                                 err_msg
                             ))));
@@ -6215,10 +6378,22 @@ mod tool_phase {
             }
             // Auto task status updates (P-10: reuse the `active_spec_id`
             // already read above for the `ToolContext`, and short-circuit
-            // when no spec is active or no file-write tool was called).
+            // when no spec is active or no file-write tool was called). Only
+            // calls that actually succeeded count: a refused, denied or
+            // non-executed call must not complete spec tasks for work that
+            // never happened.
+            let completed_calls: Vec<crate::session::history::PendingToolCall> = batch_entries
+                .iter()
+                .filter(|entry| entry.success)
+                .map(|entry| crate::session::history::PendingToolCall {
+                    id: entry.call_id.clone(),
+                    name: entry.tool.clone(),
+                    args_json: entry.args.clone(),
+                })
+                .collect();
             self.auto_complete_spec_tasks(
                 active_spec_id.as_deref(),
-                &llm_result.tool_calls,
+                &completed_calls,
                 &turn.working_dir,
             )
             .await;

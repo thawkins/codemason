@@ -472,8 +472,142 @@ async fn relay_turn_reuses_the_remote_session_across_turns() {
         .expect("relay succeeds");
     }
     assert_eq!(
-        cached_remote_session(&backend.id(), "local-reuse").as_deref(),
+        cached_remote_session(backend.url().unwrap_or(""), "local-reuse").as_deref(),
         Some("remote-session-1")
+    );
+    handle.abort();
+}
+
+/// The remote-session cache is keyed by the server URL, not by the backend
+/// descriptor id: two descriptors sharing an id (or a descriptor whose URL was
+/// edited) must not send one server's session id to another.
+#[tokio::test]
+async fn remote_session_cache_is_keyed_by_url_not_backend_id() {
+    let body =
+        "event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n".to_string();
+    let (url, handle) = start_mock_server(body).await;
+    let mut desc = descriptor(Some(&url));
+    desc.id = "shared-remote-id".to_string();
+    let first = RemoteBackend::from_descriptor(&desc);
+    let id = first
+        .create_session("local-url-key", std::path::Path::new("/work"))
+        .await
+        .expect("the first server creates a session");
+    assert_eq!(id, "remote-session-1");
+
+    // Reserve and release a port so nothing is listening at the second URL.
+    let reserved = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve port");
+    let addr = reserved.local_addr().expect("addr");
+    drop(reserved);
+    let mut other = desc.clone();
+    other.url = Some(format!("http://{addr}"));
+    let second = RemoteBackend::from_descriptor(&other);
+    let err = second
+        .create_session("local-url-key", std::path::Path::new("/work"))
+        .await
+        .expect_err("a different URL must not reuse the first server's cached session");
+    assert_eq!(err.kind(), RemoteErrorKind::Unreachable);
+    handle.abort();
+}
+
+/// A cached remote session the server no longer knows (404 on the turn) is
+/// forgotten, so the next turn creates a fresh remote session instead of
+/// repeating the same protocol failure forever.
+#[tokio::test]
+async fn relay_turn_forgets_a_cached_remote_session_the_server_rejected() {
+    let app = Router::new()
+        .route("/sessions", post(mock_create_session))
+        .route("/sessions/{id}/messages", post(mock_messages_not_found));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock server");
+    let addr = listener.local_addr().expect("local addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let url = format!("http://{addr}");
+    let backend = RemoteBackend::from_descriptor(&descriptor(Some(&url)));
+    assert!(cached_remote_session(&url, "local-stale").is_none());
+
+    let cancel = AtomicBool::new(false);
+    let mut on_update = |_u: RemoteUpdate| {};
+    let err = relay_turn(
+        &backend,
+        "local-stale",
+        std::path::Path::new("/work"),
+        "hi",
+        &cancel,
+        &mut on_update,
+    )
+    .await
+    .expect_err("a 404 on the turn must fail");
+    assert_eq!(err.kind(), RemoteErrorKind::Protocol);
+    assert_eq!(err.status(), Some(404));
+    assert!(
+        cached_remote_session(&url, "local-stale").is_none(),
+        "the rejected remote session id must be forgotten"
+    );
+    handle.abort();
+}
+
+async fn mock_messages_not_found() -> impl IntoResponse {
+    (axum::http::StatusCode::NOT_FOUND, "no such session").into_response()
+}
+
+/// A server streaming bytes with no frame boundary is cut off at the frame cap
+/// rather than growing the local buffer without limit.
+#[tokio::test]
+async fn relay_turn_caps_an_unbounded_sse_frame() {
+    let body = "x".repeat(2 * 1024 * 1024);
+    let (url, handle) = start_mock_server(body).await;
+    let backend = RemoteBackend::from_descriptor(&descriptor(Some(&url)));
+    let cancel = AtomicBool::new(false);
+    let mut on_update = |_u: RemoteUpdate| {};
+    let err = relay_turn(
+        &backend,
+        "local-oversized-frame",
+        std::path::Path::new("/work"),
+        "hi",
+        &cancel,
+        &mut on_update,
+    )
+    .await
+    .expect_err("an oversized frame must fail");
+    assert_eq!(err.kind(), RemoteErrorKind::Protocol);
+    assert!(
+        err.message().contains("exceeded"),
+        "the failure names the cap: {err}"
+    );
+    handle.abort();
+}
+
+/// A server streaming endless well-formed text deltas is cut off at the
+/// accumulated-text cap instead of growing `RemoteTurnOutcome::text` forever.
+#[tokio::test]
+async fn relay_turn_caps_accumulated_text() {
+    // 512 KiB per frame keeps each frame under the 1 MiB frame cap; 18 frames
+    // total 9 MiB, over the 8 MiB accumulated-text cap.
+    let chunk = "y".repeat(512 * 1024);
+    let frame = format!("event: text_delta\ndata: {{\"text\":\"{chunk}\"}}\n\n");
+    let body = frame.repeat(18);
+    let (url, handle) = start_mock_server(body).await;
+    let backend = RemoteBackend::from_descriptor(&descriptor(Some(&url)));
+    let cancel = AtomicBool::new(false);
+    let mut on_update = |_u: RemoteUpdate| {};
+    let err = relay_turn(
+        &backend,
+        "local-unbounded-text",
+        std::path::Path::new("/work"),
+        "hi",
+        &cancel,
+        &mut on_update,
+    )
+    .await
+    .expect_err("unbounded accumulated text must fail");
+    assert_eq!(err.kind(), RemoteErrorKind::Protocol);
+    assert!(
+        err.message().contains("text exceeded"),
+        "the failure names the text cap: {err}"
     );
     handle.abort();
 }

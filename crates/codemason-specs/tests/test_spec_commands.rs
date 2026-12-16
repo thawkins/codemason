@@ -575,3 +575,21 @@ fn build_add_prompt_includes_spec_md_and_plan_md_content() {
     assert!(!prompt.contains("---NEW REQUIREMENTS---"));
     assert!(!prompt.contains("---END---"));
 }
+
+#[test]
+fn parse_impl_unknown_flag_is_a_usage_error() {
+    // A typo of `--dry-run` must not be ignored: ignoring it turned a preview
+    // into a real implementation run.
+    let cmd = SpecCommand::parse("impl myspec --dry-runn");
+    assert!(
+        cmd.is_usage_error(),
+        "an unknown /spec impl flag must be a usage error, got {cmd:?}"
+    );
+    let SpecCommand::Unknown(reason) = cmd else {
+        panic!("expected Unknown(impl-usage)");
+    };
+    assert!(
+        reason.contains("--dry-runn"),
+        "the offending flag must be named: {reason}"
+    );
+}

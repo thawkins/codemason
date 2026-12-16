@@ -698,20 +698,43 @@ impl SessionState {
     }
 
     /// Store the rebuilt chat-message list and a serialised snapshot for
-    /// the FR-007 fast path.  Companion to
-    /// [`Self::cached_chat_messages_for_version`].
+    /// the FR-007 fast path, stamped with the history version it was built
+    /// from.
+    ///
+    /// The caller passes the version it computed before the rebuild rather
+    /// than relying on shared pending state: two concurrent rebuilds for one
+    /// session would otherwise stamp the earlier transcript with the later
+    /// version, so a request for the later history would be served the wrong
+    /// transcript.
     ///
     /// PERF-032: takes the `Arc<Vec<ChatMessage>>` the caller already holds so
     /// the just-built list is shared by refcount instead of deep-cloned.
+    pub fn store_chat_messages_for_version(
+        &mut self,
+        messages: Arc<Vec<ChatMessage>>,
+        serialised: Option<Vec<u8>>,
+        history_version: u64,
+    ) {
+        self.last_message_count = messages.len();
+        self.cached_chat_messages = messages;
+        self.last_history_version = history_version;
+        self.cached_serialised = serialised;
+    }
+
+    /// Store the rebuilt chat-message list using the version recorded by the
+    /// preceding [`Self::cached_chat_messages_for_version`] miss.
+    ///
+    /// Kept for callers and tests that miss then store under one lock; the
+    /// production transcript path uses
+    /// [`Self::store_chat_messages_for_version`] with the version it actually
+    /// built for.
     pub fn store_chat_messages(
         &mut self,
         messages: Arc<Vec<ChatMessage>>,
         serialised: Option<Vec<u8>>,
     ) {
-        self.last_message_count = messages.len();
-        self.cached_chat_messages = messages;
-        self.last_history_version = self.pending_history_version;
-        self.cached_serialised = serialised;
+        let version = self.pending_history_version;
+        self.store_chat_messages_for_version(messages, serialised, version);
     }
 
     /// Return the cached serialised `ChatRequest` body from the previous

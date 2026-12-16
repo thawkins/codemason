@@ -283,6 +283,36 @@ async fn test_multisession_restart_skips_archived_sessions() {
 }
 
 #[tokio::test]
+async fn test_multisession_restart_skips_subagent_sessions() {
+    let (mut app, a, b) = app_with_two_sessions().await;
+    let sub = app
+        .session_processor
+        .session_manager
+        .create_child_session(
+            app.cwd_path.clone(),
+            &b,
+            codemason_storage::SessionKind::Subagent,
+        )
+        .expect("subagent session")
+        .id;
+    let saved = serde_json::to_string(&[sub.as_str(), b.as_str(), a.as_str()]).expect("json");
+    app.storage
+        .set_setting("tui.sessions.open", &saved)
+        .expect("save open list");
+    simulate_restart(&mut app);
+
+    assert_eq!(app.restore_open_sessions(), 2);
+    assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
+    assert_eq!(app.background.position(&a), Some(0));
+    assert!(
+        app.background
+            .iter()
+            .all(|v| v.session_id.as_deref() != Some(sub.as_str())),
+        "a sub-agent session must not be reopened as a top-level view"
+    );
+}
+
+#[tokio::test]
 async fn test_multisession_restore_without_saved_list_reopens_nothing() {
     let mut app = support::make_app();
     assert_eq!(app.restore_open_sessions(), 0);

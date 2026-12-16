@@ -751,3 +751,36 @@ async fn test_openrouter_metadata_skips_empty_id_entries() {
     let _ = shutdown_tx.send(());
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), server).await;
 }
+
+#[tokio::test]
+async fn test_openrouter_metadata_skips_entries_missing_id() {
+    let _guard = lock_and_clear_env();
+
+    let body = serde_json::json!({
+        "data": [
+            {
+                "name": "No ID Model",
+                "context_length": 1000,
+            },
+            {
+                "id": "valid/entry",
+                "name": "Valid Entry",
+                "context_length": 4096,
+            }
+        ]
+    })
+    .to_string();
+
+    let (local_addr, server, shutdown_tx) = spawn_json_server(body).await;
+    let provider = OpenRouterProvider::with_url(&format!("http://{}", local_addr));
+    let models = provider
+        .discover_models()
+        .await
+        .expect("an id-less row must not fail the whole response");
+
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, "valid/entry");
+
+    let _ = shutdown_tx.send(());
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), server).await;
+}

@@ -380,3 +380,75 @@ fn test_update_inbox_preserves_other_entries() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn test_update_inbox_preserves_malformed_lines() {
+    let dir = target_temp::test_temp_root().join(format!(
+        "codemason-inbox-malformed-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let entry = InboxEntry::new("event-1", "valid finding");
+    let entry_id = entry.id.clone();
+    write_inbox_entries(&dir, &[entry]).unwrap();
+
+    // A line a concurrent crash (or older build) left behind that does not
+    // parse as an InboxEntry.
+    let malformed = "{not valid json";
+    let mut raw = std::fs::read_to_string(inbox_path(&dir)).unwrap();
+    raw.push_str(malformed);
+    raw.push('\n');
+    std::fs::write(inbox_path(&dir), raw).unwrap();
+
+    assert!(update_inbox_entry_status(&dir, &entry_id, "claimed").unwrap());
+
+    let rewritten = std::fs::read_to_string(inbox_path(&dir)).unwrap();
+    assert!(
+        rewritten.lines().any(|line| line == malformed),
+        "malformed line must be carried through verbatim, got: {rewritten}"
+    );
+    let read = read_inbox(&dir).unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].status, "claimed");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn test_inbox_mutations_hold_the_shared_lock_and_leave_no_temp_file() {
+    let dir = target_temp::test_temp_root().join(format!(
+        "codemason-inbox-lock-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let entry = InboxEntry::new("event-1", "locked finding");
+    let entry_id = entry.id.clone();
+    write_inbox_entries(&dir, &[entry]).unwrap();
+    assert!(update_inbox_entry_status(&dir, &entry_id, "claimed").unwrap());
+
+    let inbox_dir = inbox_path(&dir).parent().unwrap().to_path_buf();
+    assert!(
+        inbox_dir.join("inbox.jsonl.lock").exists(),
+        "inbox mutations must serialise on the companion lock file"
+    );
+    let leftovers: Vec<String> = std::fs::read_dir(&inbox_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+        })
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "atomic rewrite must not leave temp files: {leftovers:?}"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -54,6 +54,13 @@ struct Recorded {
     slides: usize,
     /// A tool name or command id the fake refuses with `isError: true`.
     reject: Option<String>,
+    /// The command-channel tool name the fake advertises (default `run_command`).
+    command_tool: Option<String>,
+    /// When true, `save_presentation` answers success without writing a file.
+    silent_save: bool,
+    /// When true, `new_presentation` answers without a `slides` count and
+    /// leaves the presentation with no default slide.
+    omit_create_slides: bool,
 }
 
 /// A fake deck server: a presentation with one default slide, a command channel,
@@ -71,7 +78,14 @@ async fn handler(State(state): State<Arc<Mutex<Recorded>>>, body: String) -> imp
 
     let result = match method {
         "initialize" => json!({ "protocolVersion": "2024-11-05" }),
-        "tools/list" => json!({ "tools": tool_manifest() }),
+        "tools/list" => {
+            let command_tool = state
+                .lock()
+                .expect("the fake's state is not poisoned")
+                .command_tool
+                .clone();
+            json!({ "tools": tool_manifest(command_tool.as_deref()) })
+        }
         "tools/call" => {
             let params = request.get("params").cloned().unwrap_or_default();
             let tool = params
@@ -97,12 +111,13 @@ async fn handler(State(state): State<Arc<Mutex<Recorded>>>, body: String) -> imp
 
 /// The tool manifest a DeckCraft-shaped server advertises: the three wrappers the
 /// sink prefers and the generic command channel it styles through.
-fn tool_manifest() -> Vec<Value> {
+fn tool_manifest(command_tool: Option<&str>) -> Vec<Value> {
+    let command_tool = command_tool.unwrap_or("run_command");
     vec![
         json!({ "name": "new_presentation", "description": "Start a new presentation", "inputSchema": { "type": "object" } }),
         json!({ "name": "add_slide", "description": "Insert a slide", "inputSchema": { "type": "object" } }),
         json!({ "name": "save_presentation", "description": "Save the presentation to a path", "inputSchema": { "type": "object" } }),
-        json!({ "name": "run_command", "description": "Run any command by id with JSON parameters", "inputSchema": { "type": "object" } }),
+        json!({ "name": command_tool, "description": "Run any command by id with JSON parameters", "inputSchema": { "type": "object" } }),
     ]
 }
 
@@ -122,10 +137,15 @@ fn call_tool(state: &Arc<Mutex<Recorded>>, tool: &str, arguments: Value) -> Valu
     }
     let payload = match tool {
         "new_presentation" => {
-            // A new presentation arrives with one blank title slide, which is the
-            // behaviour the sink's "reuse the default slide" branch exists for.
-            recorded.slides = 1;
-            json!({ "document": 1, "slides": recorded.slides })
+            if recorded.omit_create_slides {
+                recorded.slides = 0;
+                json!({ "document": 1 })
+            } else {
+                // A new presentation arrives with one blank title slide, which is the
+                // behaviour the sink's "reuse the default slide" branch exists for.
+                recorded.slides = 1;
+                json!({ "document": 1, "slides": recorded.slides })
+            }
         }
         "add_slide" => {
             recorded.slides += 1;
@@ -139,7 +159,9 @@ fn call_tool(state: &Arc<Mutex<Recorded>>, tool: &str, arguments: Value) -> Valu
         "save_presentation" => {
             // The sink confirms the file exists after the save, so the fake writes
             // it: a save that only answered would fail that check, not the protocol.
-            if let Some(path) = arguments.get("path").and_then(Value::as_str) {
+            if !recorded.silent_save
+                && let Some(path) = arguments.get("path").and_then(Value::as_str)
+            {
                 if let Some(parent) = std::path::Path::new(path).parent() {
                     std::fs::create_dir_all(parent).expect("create the save directory");
                 }
@@ -152,7 +174,7 @@ fn call_tool(state: &Arc<Mutex<Recorded>>, tool: &str, arguments: Value) -> Valu
             });
             json!({ "saved": true })
         }
-        "run_command" => {
+        _ if tool == recorded.command_tool.as_deref().unwrap_or("run_command") => {
             let command = arguments
                 .get("command")
                 .and_then(Value::as_str)
@@ -197,9 +219,13 @@ fn call_tool(state: &Arc<Mutex<Recorded>>, tool: &str, arguments: Value) -> Valu
     })
 }
 
-/// Boot the fake deck server and return its address.
-async fn spawn_server() -> (SocketAddr, Arc<Mutex<Recorded>>) {
-    let state = Arc::new(Mutex::new(Recorded::default()));
+/// Boot the fake deck server with the state configured before any call.
+async fn spawn_server_with(
+    configure: impl FnOnce(&mut Recorded),
+) -> (SocketAddr, Arc<Mutex<Recorded>>) {
+    let mut initial = Recorded::default();
+    configure(&mut initial);
+    let state = Arc::new(Mutex::new(initial));
     let router = Router::new()
         .route("/mcp", post(handler))
         .with_state(state.clone());
@@ -248,7 +274,14 @@ fn plan(path: PathBuf) -> DeckSlidePlan {
 /// resolved against the process cwd, which other tests in this binary change,
 /// so the sink's "the file exists" check could look in the wrong directory.
 async fn connected_sink(name: &str) -> (McpDeckSink, Arc<Mutex<Recorded>>, PathBuf) {
-    let (addr, state) = spawn_server().await;
+    connected_sink_with(name, |_| {}).await
+}
+
+async fn connected_sink_with(
+    name: &str,
+    configure: impl FnOnce(&mut Recorded),
+) -> (McpDeckSink, Arc<Mutex<Recorded>>, PathBuf) {
+    let (addr, state) = spawn_server_with(configure).await;
     let config = McpServerConfig {
         type_: McpTransport::Http,
         url: Some(format!("http://{addr}/mcp")),
@@ -273,6 +306,18 @@ async fn connected_sink(name: &str) -> (McpDeckSink, Arc<Mutex<Recorded>>, PathB
         state,
         target,
     )
+}
+
+/// Run one export against a fake deck server that rejects `reject` with
+/// `isError: true`, returning the sink's outcome.
+///
+/// Shared with `test_deck_pptx_sink.rs` so its rejection-contract test drives
+/// the production sink instead of asserting on its own JSON literal.
+pub async fn export_outcome_against_rejecting_server(name: &str, reject: &str) -> DeckPptxOutcome {
+    let (sink, state, target) = connected_sink(name).await;
+    let plan = plan(target);
+    state.lock().expect("state").reject = Some(reject.to_string());
+    sink.write_deck(&plan).await
 }
 
 /// The plan's first slide reuses the presentation's default slide at index 0.
@@ -311,6 +356,45 @@ async fn test_the_cover_reuses_the_default_slide_at_index_zero() {
         first.params.get("index").and_then(Value::as_u64),
         Some(0),
         "the default slide is index 0, not the 1-based number `slide.new` answers with"
+    );
+    assert!(
+        !recorded
+            .sent
+            .iter()
+            .any(|sent| sent.command.as_deref() == Some("format.bullets")),
+        "the body text already carries its bullet glyph; format.bullets would double it"
+    );
+}
+
+/// A create answer that does not report a positive slide count must not reuse
+/// slide 0 as if a default slide existed.
+#[tokio::test]
+async fn test_create_without_a_slide_count_adds_every_planned_slide() {
+    let (sink, state, target) = connected_sink_with(
+        "test_create_without_a_slide_count_adds_every_planned_slide",
+        |recorded| recorded.omit_create_slides = true,
+    )
+    .await;
+    let plan = plan(target);
+
+    let outcome = sink.write_deck(&plan).await;
+    assert!(
+        matches!(outcome, DeckPptxOutcome::Written { .. }),
+        "the export must succeed: {outcome:?}"
+    );
+
+    let recorded = state.lock().expect("state").clone();
+    assert_eq!(
+        recorded.slides, 3,
+        "with no default slide the plan's 3 slides must all be added"
+    );
+    assert!(
+        !recorded
+            .sent
+            .iter()
+            .any(|sent| sent.command.as_deref() == Some("slide.layout")
+                && sent.params.get("index").and_then(Value::as_u64) == Some(0)),
+        "there was no default slide to re-lay-out"
     );
 }
 
@@ -595,4 +679,102 @@ async fn test_server_tool_rejection_fails_the_export() {
         }
         other => panic!("a rejected tool must fail the export, got {other:?}"),
     }
+}
+
+/// An existing deck path is refused unless `force` is set: the sink reports the
+/// failure and sends the server nothing.
+#[tokio::test]
+async fn test_existing_deck_path_is_refused_without_force() {
+    let (sink, state, target) =
+        connected_sink("test_existing_deck_path_is_refused_without_force").await;
+    std::fs::create_dir_all(target.parent().expect("parent")).expect("deck dir");
+    std::fs::write(&target, b"earlier deck").expect("seed existing deck");
+    let mut plan = plan(target.clone());
+    plan.force = false;
+
+    let outcome = sink.write_deck(&plan).await;
+    match outcome {
+        DeckPptxOutcome::Failed { reason } => {
+            assert!(
+                reason.contains(&target.display().to_string()),
+                "the refusal names the existing path: {reason}"
+            );
+            assert!(reason.contains("already exists"), "reason: {reason}");
+        }
+        other => panic!("an existing deck without force must fail, got {other:?}"),
+    }
+    assert!(
+        state.lock().expect("state").sent.is_empty(),
+        "the server must not be called when the write is refused"
+    );
+}
+
+/// With `force`, a server that answers success without writing must fail the
+/// export: the pre-existing deck being there proves nothing.
+#[tokio::test]
+async fn test_forced_write_fails_when_the_server_silently_writes_nothing() {
+    let (sink, _state, target) = connected_sink_with(
+        "test_forced_write_fails_when_the_server_silently_writes_nothing",
+        |recorded| recorded.silent_save = true,
+    )
+    .await;
+    std::fs::create_dir_all(target.parent().expect("parent")).expect("deck dir");
+    std::fs::write(&target, b"earlier deck").expect("seed existing deck");
+    let plan = plan(target.clone());
+
+    let outcome = sink.write_deck(&plan).await;
+    match outcome {
+        DeckPptxOutcome::Failed { reason } => {
+            assert!(
+                reason.contains("not rewritten") && reason.contains(&target.display().to_string()),
+                "the failure names the unrewritten path: {reason}"
+            );
+        }
+        other => panic!("a silent non-write on a forced rewrite must fail, got {other:?}"),
+    }
+}
+
+/// A server whose command channel is `batch` (not literally `run_command`) is
+/// still styled through it and reuses the default cover slide, rather than
+/// producing a plain unstyled deck one slide longer than the plan.
+#[tokio::test]
+async fn test_batch_command_channel_still_uses_the_slide_builder() {
+    let (sink, state, target) = connected_sink_with(
+        "test_batch_command_channel_still_uses_the_slide_builder",
+        |recorded| recorded.command_tool = Some("batch".to_string()),
+    )
+    .await;
+    let plan = plan(target);
+
+    let outcome = sink.write_deck(&plan).await;
+    assert!(
+        matches!(outcome, DeckPptxOutcome::Written { .. }),
+        "the fake answers every command, so the export must succeed: {outcome:?}"
+    );
+
+    let recorded = state.lock().expect("state").clone();
+    assert_eq!(
+        recorded.slides, 3,
+        "the cover reuses the default slide instead of leaving a blank lead slide"
+    );
+    let first = recorded
+        .sent
+        .first()
+        .expect("the sink sends at least one command");
+    assert_eq!(
+        first.tool, "batch",
+        "commands go through the chosen channel"
+    );
+    assert_eq!(
+        first.command.as_deref(),
+        Some("slide.layout"),
+        "the reused default slide is the first builder command"
+    );
+    assert!(
+        recorded
+            .sent
+            .iter()
+            .any(|sent| sent.command.as_deref() == Some("shape.insert")),
+        "the slide builder styles slides through the batch channel"
+    );
 }

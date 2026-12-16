@@ -371,6 +371,34 @@ async fn auto_compact_respects_the_auto_flag() {
     );
 }
 
+/// An unreadable config must not become `Config::default()` (whose default
+/// `compaction.auto` is true) and start a compaction on the next send.
+#[tokio::test]
+async fn auto_compact_does_not_start_when_config_is_unreadable() {
+    let (_g, _e, temp, mut app) =
+        isolated(r#"{ "defaultAgent": "general", "compaction": { "auto": false } }"#);
+    configure_provider(&mut app, "ollama", "ollama/qwen3:latest");
+    app.session
+        .messages
+        .push(Message::user_text("slash-support", "earlier turn"));
+    app.session.selected_model_ctx_window = Some(1_000);
+    app.session.last_input_tokens = 10_000;
+    std::fs::write(
+        temp.path().join(".codemason").join("codemason.json"),
+        "{ not json",
+    )
+    .expect("break project config");
+    codemason_config::Config::invalidate_load_cache();
+
+    type_and_enter(&mut app, "next turn").await;
+
+    assert!(
+        app.session.pending_send_after_compact.is_none() && !app.session.compact_in_progress,
+        "an unreadable config must not start auto-compaction: {}",
+        app.status
+    );
+}
+
 #[tokio::test]
 async fn resume_continuation_via_slash_command() {
     let (_g, _e, _t, mut app) = isolated_app();
@@ -567,6 +595,38 @@ async fn codeindex_reindex_refuses_a_second_run() {
 
     assert_eq!(app.status, "codeindex: reindex failed");
     assert!(last_message(&app).contains("already running"));
+}
+
+#[tokio::test]
+async fn codeindex_graph_build_refuses_while_a_reindex_runs() {
+    let (_g, _e, temp, mut app) = isolated_app();
+    attach_index(&mut app, temp.path());
+    app.code_index_reindex_spawned = true;
+
+    app.execute_slash_command("/codeindex graph build").await;
+
+    assert_eq!(app.status, "codeindex: graph build failed");
+    assert!(last_message(&app).contains("already running"));
+    assert!(
+        !app.code_index_graph_spawned,
+        "the refused graph build takes no latch"
+    );
+}
+
+#[tokio::test]
+async fn codeindex_reindex_refuses_while_a_graph_build_runs() {
+    let (_g, _e, temp, mut app) = isolated_app();
+    attach_index(&mut app, temp.path());
+    app.code_index_graph_spawned = true;
+
+    app.execute_slash_command("/codeindex reindex").await;
+
+    assert_eq!(app.status, "codeindex: reindex failed");
+    assert!(last_message(&app).contains("already running"));
+    assert!(
+        !app.code_index_reindex_spawned,
+        "the refused reindex takes no latch"
+    );
 }
 
 // ===========================================================================
@@ -833,6 +893,33 @@ async fn spool_log_window_history_writes_the_visible_log() {
 }
 
 #[tokio::test]
+async fn log_window_spool_redacts_secrets() {
+    let (_g, _e, temp, mut app) = isolated_app();
+    let spool = temp.path().join("logwindow.log");
+    app.log_window_path = Some(spool.clone());
+    let secret = "sk-abcdefghijklmnopqrstuvwx123456";
+    let mut entry = log_entry(1);
+    entry.message = format!("prompt sent: {secret}");
+    app.log_entries.push(entry);
+
+    // Alt+L toggles the log panel on, spooling the full history.
+    app.handle_key_event(key_mod(KeyCode::Char('l'), KeyModifiers::ALT))
+        .await;
+    // A new entry while the panel is open appends to the spool.
+    app.push_log(LogLevel::Info, format!("bang command: {secret}"), None);
+
+    let body = std::fs::read_to_string(&spool).expect("spool written");
+    assert!(
+        !body.contains(secret),
+        "secret leaked into the spool: {body}"
+    );
+    assert!(
+        body.matches("[REDACTED]").count() >= 2,
+        "both spool writers redact the entry: {body}"
+    );
+}
+
+#[tokio::test]
 async fn log_entries_are_trimmed_to_the_cap() {
     let (_g, _e, _t, mut app) = isolated_app();
     for seq in 0..1_200 {
@@ -916,6 +1003,30 @@ fn accept_file_menu_selection_inserts_the_mention() {
     assert_eq!(app.session.input, "@notes.txt");
     assert_eq!(app.session.input_cursor, app.input_len_chars());
     assert!(app.file_menu.is_none());
+}
+
+#[test]
+fn accept_file_menu_selection_quotes_a_path_with_spaces() {
+    let mut app = support::make_app();
+    app.session.input = "@not".to_string();
+    app.session.input_cursor = app.input_len_chars();
+    app.file_menu = Some(FileMenuState {
+        matches: vec![FileMenuEntry {
+            display: "notes/weekly report.md".to_string(),
+            path: std::path::PathBuf::from("notes/weekly report.md"),
+            is_dir: false,
+        }],
+        selected: 0,
+        scroll_offset: 0,
+        query: "not".to_string(),
+        current_dir: None,
+    });
+
+    assert!(app.accept_file_menu_selection());
+    assert_eq!(app.session.input, r#"@"notes/weekly report.md""#);
+    let refs = codemason_agent::reference::parse::parse_refs(&app.session.input);
+    assert_eq!(refs.len(), 1, "the whole path is one reference");
+    assert_eq!(refs[0].raw, "notes/weekly report.md");
 }
 
 #[test]

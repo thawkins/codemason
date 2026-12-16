@@ -397,6 +397,7 @@ pub fn request_landing(app: &App, id: &str) -> RequestLanding {
         .request_history
         .get(id)
         .and_then(|requests| requests.first())
+        .filter(|request| request.state == "open")
         .and_then(|request| {
             app.sidebar.request_problems.get(&(
                 request.host.clone(),
@@ -1824,12 +1825,15 @@ fn request_entries(app: &App, session_id: &str) -> Vec<RequestEntry> {
                 } else {
                     AutofixMode::Off
                 },
-                problem: app
-                    .sidebar
-                    .request_problems
-                    .get(&key)
-                    .copied()
-                    .unwrap_or_default(),
+                problem: if request.state == "open" {
+                    app.sidebar
+                        .request_problems
+                        .get(&key)
+                        .copied()
+                        .unwrap_or_default()
+                } else {
+                    codemason_storage::RequestProblem::default()
+                },
                 request: request.clone(),
             }
         })
@@ -2237,6 +2241,7 @@ pub fn supporting_line(
     // Where the first row's content ends, which is where the number starts.
     let mut first_end = pill_run.width;
     for (index, width) in labels.iter().enumerate() {
+        let width = width.min(avail);
         if x > 0.0 && x + width > limit {
             // The last row the entry has room for: a reason that does not fit
             // there is left to the ellipsis rather than drawn over the request
@@ -2252,7 +2257,7 @@ pub fn supporting_line(
         placed.push(PlacedRun {
             row,
             left: x,
-            width: *width,
+            width,
         });
         x += width + gap;
         if row == 0 {
@@ -2260,10 +2265,11 @@ pub fn supporting_line(
         }
     }
     // The repository and number close the first row. They are never nudged
-    // right by a reason that wrapped away from it, and never left of the badge.
+    // right by a reason that wrapped away from it, and never drawn past the
+    // line's right edge.
     let place_run = PlacedRun {
         row: 0,
-        left: (first_end + gap).min((avail - place_width).max(pill_run.width + gap)),
+        left: (first_end + gap).min((avail - place_width).max(0.0)),
         width: place_width,
     };
     SupportingLine {
@@ -2516,7 +2522,7 @@ impl SessionsView {
             .id_salt("sessions_rows")
             .auto_shrink([false, false]);
         if focused && self.last_cursor != Some(cursor) {
-            scroll = scroll_to_row(scroll, ui, &layout, cursor, visible_rows);
+            scroll = scroll_to_row(scroll, ui, &layout, cursor);
         }
         self.last_cursor = focused.then_some(cursor);
         let mut clicked = None;
@@ -3014,20 +3020,19 @@ impl SessionsView {
 
 /// `scroll` set to bring row `index` into view, given this frame's viewport
 
-/// `scroll` set to bring row `index` into view, given this frame's viewport
-/// of `visible_rows` full rows.
+/// `scroll` set to bring row `index` into view, using this frame's available
+/// viewport height.
 fn scroll_to_row(
     scroll: ScrollArea,
     ui: &egui::Ui,
     layout: &RowLayout,
     index: usize,
-    visible_rows: f32,
 ) -> ScrollArea {
     let stride = layout.height(index) + layout.spacing;
     let top = layout.top(index);
     let id = ui.make_persistent_id("sessions_rows");
     let offset = egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |s| s.clamped_offset().y);
-    let view = visible_rows * stride;
+    let view = ui.available_height().max(stride);
     if top < offset {
         scroll.vertical_scroll_offset(top)
     } else if top + stride > offset + view {

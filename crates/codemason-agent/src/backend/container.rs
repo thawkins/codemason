@@ -72,8 +72,8 @@ use codemason_config::{BackendConfig, ExecutionBackendKind};
 
 use super::detection::ContainerRuntime;
 use super::secrets::{
-    MapSecretResolver, ResolvedSecret, SecretResolver, container_env_args, credential_names,
-    resolve_secret_names, secret_names_match,
+    MapSecretResolver, ResolvedSecret, SecretResolver, container_env_args, container_env_vars,
+    credential_names, resolve_secret_names, secret_names_match,
 };
 use super::{BackendError, BackendErrorKind, BackendToolCall, ExecutionBackend};
 
@@ -353,7 +353,13 @@ impl ContainerBackend {
         // container environment variables (FR-010). A missing credential fails
         // the provision rather than starting a sandbox without it - and before
         // any removal, so a failed provision cannot destroy a running sandbox.
-        let env = self.resolve_env()?;
+        let secrets = self.resolve_env()?;
+        // The values travel through the runtime child's own environment, not
+        // through its argv, so a plaintext secret never appears in `ps` or
+        // `/proc/<pid>/cmdline`; only the credential *name* is on the command
+        // line (`-e NAME`, which the runtime reads from its environment).
+        let env_args = container_env_args(&secrets);
+        let env_vars = container_env_vars(&secrets);
 
         // Remove a stale stopped container with the same name (best effort - a
         // missing container is expected and not an error).
@@ -376,10 +382,17 @@ impl ContainerBackend {
             "-w",
             self.workspace.as_str(),
         ];
-        run_args.extend(env.iter().map(String::as_str));
+        run_args.extend(env_args.iter().map(String::as_str));
         run_args.extend([image.as_str(), "sleep", "infinity"]);
 
-        let started = Self::run(&bin, &run_args, Duration::from_secs(PROVISION_TIMEOUT_SECS)).await;
+        let started = Self::run_with(
+            &bin,
+            &run_args,
+            None,
+            &env_vars,
+            Duration::from_secs(PROVISION_TIMEOUT_SECS),
+        )
+        .await;
         match started {
             Ok(output) if output.status.success() => {
                 if let Ok(mut guard) = self.state.lock() {
@@ -419,17 +432,15 @@ impl ContainerBackend {
         }
     }
 
-    /// Resolve the descriptor's credentials from the encrypted store and render
-    /// them as container `-e NAME=VALUE` arguments (FR-010).
+    /// Resolve the descriptor's credentials from the encrypted store (FR-010).
     ///
     /// Resolution happens here, at spawn time, so a value never travels through
     /// the descriptor or the workspace. A miss is a
     /// [`BackendErrorKind::Provision`] failure so the sandbox is not started
     /// without a required credential. Each resolved value is registered with the
     /// shared redaction registry by [`resolve_secret_names`].
-    fn resolve_env(&self) -> Result<Vec<String>, BackendError> {
+    fn resolve_env(&self) -> Result<Vec<ResolvedSecret>, BackendError> {
         self.resolved_secrets()
-            .map(|secrets| container_env_args(&secrets))
             .map_err(|error| self.fail(error.to_string()))
     }
 
@@ -502,9 +513,14 @@ impl ContainerBackend {
     }
 
     /// Run one `<runtime> exec <container> ...` command.
+    ///
+    /// `stdin` carries a routed file-write payload (base64) so the content is
+    /// not embedded in the `exec` argument list, which Linux caps at 128 KiB
+    /// (`MAX_ARG_STRLEN`).
     async fn exec_in_container(
         &self,
         script: &str,
+        stdin: Option<&str>,
         timeout: Duration,
     ) -> anyhow::Result<std::process::Output> {
         let bin = self
@@ -512,29 +528,59 @@ impl ContainerBackend {
             .as_ref()
             .context("container runtime binary is not available")?;
         let args = ["exec", self.container.as_str(), "sh", "-lc", script];
-        Self::run(bin, &args, timeout).await
+        Self::run_with(bin, &args, stdin, &[], timeout).await
     }
 
     /// Spawn `bin args...` and capture its output, bounded by `timeout`.
-    ///
-    /// `kill_on_drop` plus the `timeout` race means a hung runtime (a stalled image
-    /// pull, a wedged `exec`) is killed with the future rather than leaking a
-    /// process for the rest of the session.
     async fn run(
         bin: &Path,
         args: &[&str],
         timeout: Duration,
     ) -> anyhow::Result<std::process::Output> {
+        Self::run_with(bin, args, None, &[], timeout).await
+    }
+
+    /// Spawn `bin args...`, optionally writing `stdin` to it and adding `env`
+    /// to its environment, and capture its output bounded by `timeout`.
+    ///
+    /// `kill_on_drop` plus the `timeout` race means a hung runtime (a stalled image
+    /// pull, a wedged `exec`) is killed with the future rather than leaking a
+    /// process for the rest of the session.
+    async fn run_with(
+        bin: &Path,
+        args: &[&str],
+        stdin: Option<&str>,
+        env: &[(String, String)],
+        timeout: Duration,
+    ) -> anyhow::Result<std::process::Output> {
+        use tokio::io::AsyncWriteExt as _;
+
         let mut command = tokio::process::Command::new(bin);
         command
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child = command
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        let mut child = command
             .spawn()
             .with_context(|| format!("failed to spawn container runtime '{}'", bin.display()))?;
+        if let Some(input) = stdin {
+            if let Some(mut pipe) = child.stdin.take() {
+                if let Err(error) = pipe.write_all(input.as_bytes()).await {
+                    tracing::debug!(%error, "container runtime closed stdin before the payload was written");
+                }
+                // Dropping the pipe closes it, so the child sees EOF.
+                drop(pipe);
+            }
+        }
         match tokio::time::timeout(timeout, child.wait_with_output()).await {
             Ok(result) => result.with_context(|| {
                 format!(
@@ -570,11 +616,18 @@ impl ExecutionBackend for ContainerBackend {
                 .as_str()
                 .context("Missing required 'command' parameter")?
                 .to_string();
-            codemason_tools_core::bash::validate_shell_command(&command, &call.ctx.working_dir)
-                .await
-                .map_err(|error| {
-                    anyhow::anyhow!("bash command rejected by the 7-layer validator: {error}")
-                })?;
+            // The command runs inside the sandbox with the workspace as its
+            // directory, so the validator's directory-escape layer must judge
+            // `cd`/`pushd` against that container path, not the host directory
+            // the command never touches.
+            codemason_tools_core::bash::validate_shell_command(
+                &command,
+                Path::new(&self.workspace),
+            )
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!("bash command rejected by the 7-layer validator: {error}")
+            })?;
             self.ensure_ready(&call.ctx.session_id).await?;
 
             let timeout_secs = call.input["timeout"].as_u64().unwrap_or(120).max(1);
@@ -588,6 +641,7 @@ impl ExecutionBackend for ContainerBackend {
             let output = self
                 .exec_in_container(
                     &script,
+                    None,
                     Duration::from_secs(timeout_secs.saturating_add(SANDBOX_TIMEOUT_GRACE_SECS)),
                 )
                 .await
@@ -610,7 +664,11 @@ impl ExecutionBackend for ContainerBackend {
         if let Some(script) = container_script(&tool_name, &call.input, &self.workspace)? {
             self.ensure_ready(&call.ctx.session_id).await?;
             let output = self
-                .exec_in_container(&script, Duration::from_secs(FILE_EXEC_TIMEOUT_SECS))
+                .exec_in_container(
+                    &script.script,
+                    script.stdin.as_deref(),
+                    Duration::from_secs(FILE_EXEC_TIMEOUT_SECS),
+                )
                 .await
                 .with_context(|| {
                     format!(
@@ -763,12 +821,46 @@ fn sandbox_timeout_error(
     )
 }
 
+/// A routed tool's sandbox `sh -lc` script plus the optional stdin payload it
+/// consumes.
+///
+/// File content travels on stdin (base64-encoded) rather than inside the `exec`
+/// argument list: Linux caps a single argument at 128 KiB (`MAX_ARG_STRLEN`), so
+/// an embedded payload failed with `Argument list too long` above ~96 KiB of
+/// content.
+pub struct ContainerScript {
+    /// The `sh -lc` script text.
+    pub script: String,
+    /// Base64 payload fed to the script's stdin, when it reads one.
+    pub stdin: Option<String>,
+}
+
+/// Build the sandbox script a routed tool would run, for tests.
+///
+/// `#[doc(hidden)]` seam so the integration tests can assert the exact script
+/// text (quoting, line ranges, glob predicates) and stdin payload without a
+/// container runtime.
+#[doc(hidden)]
+#[must_use]
+pub fn container_script_for_test(
+    tool: &str,
+    input: &Value,
+    workspace: &str,
+) -> anyhow::Result<Option<ContainerScript>> {
+    container_script(tool, input, workspace)
+}
+
 /// Translate a core file/search tool into a sandbox `sh -lc` script.
 ///
 /// Returns `Ok(None)` when the tool is not routable through the sandbox, in which
 /// case the caller refuses it. Every path is confined to `workspace`, so a routed
 /// tool cannot read or write a host path (FR-020, FR-035).
-fn container_script(tool: &str, input: &Value, workspace: &str) -> anyhow::Result<Option<String>> {
+fn container_script(
+    tool: &str,
+    input: &Value,
+    workspace: &str,
+) -> anyhow::Result<Option<ContainerScript>> {
+    let mut stdin: Option<String> = None;
     let script = match tool {
         "read" => {
             let path = container_path(workspace, required_str(input, "path")?)?;
@@ -797,19 +889,19 @@ fn container_script(tool: &str, input: &Value, workspace: &str) -> anyhow::Resul
         "create" | "Write" => {
             let path = container_path(workspace, required_str(input, "path")?)?;
             let content = required_str(input, "content")?;
+            stdin = Some(base64_std(content.as_bytes()));
             format!(
-                "f={path}; mkdir -p \"$(dirname \"$f\")\"; printf '%s' {payload} | base64 -d > \"$f\" && echo \"wrote $f\"",
+                "f={path}; mkdir -p \"$(dirname \"$f\")\"; base64 -d > \"$f\" && echo \"wrote $f\"",
                 path = sq(&path),
-                payload = sq(&base64_std(content.as_bytes())),
             )
         }
         "append_to_file" => {
             let path = container_path(workspace, required_str(input, "path")?)?;
             let content = required_str(input, "content")?;
+            stdin = Some(base64_std(content.as_bytes()));
             format!(
-                "f={path}; mkdir -p \"$(dirname \"$f\")\"; printf '%s' {payload} | base64 -d >> \"$f\" && echo \"appended to $f\"",
+                "f={path}; mkdir -p \"$(dirname \"$f\")\"; base64 -d >> \"$f\" && echo \"appended to $f\"",
                 path = sq(&path),
-                payload = sq(&base64_std(content.as_bytes())),
             )
         }
         "rm" => {
@@ -882,7 +974,7 @@ fn container_script(tool: &str, input: &Value, workspace: &str) -> anyhow::Resul
         }
         _ => return Ok(None),
     };
-    Ok(Some(script))
+    Ok(Some(ContainerScript { script, stdin }))
 }
 
 /// Map an absolute or relative path to its container-side location, confined to

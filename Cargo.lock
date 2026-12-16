@@ -1341,6 +1341,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "chrono",
+ "codemason-agent",
  "codemason-codeindex",
  "codemason-config",
  "codemason-llm",

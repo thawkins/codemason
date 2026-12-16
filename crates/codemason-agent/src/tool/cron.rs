@@ -109,7 +109,14 @@ impl Tool for CronAddTool {
         let id = input["id"]
             .as_str()
             .context("Missing required 'id' parameter")?
+            .trim()
             .to_string();
+        if !codemason_types::valid_cron_id(&id) {
+            anyhow::bail!(
+                "`{id}` is not a usable name: use letters, digits, - _ or . (at most {} characters)",
+                codemason_types::CRON_ID_MAX_LEN
+            );
+        }
         let agent = input["agent"]
             .as_str()
             .context("Missing required 'agent' parameter")?

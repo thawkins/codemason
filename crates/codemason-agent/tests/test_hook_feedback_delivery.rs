@@ -406,6 +406,7 @@ async fn the_trait_default_refuses_rather_than_completing() {
             _teammate_model: Option<&codemason_agent::agent::ModelRef>,
             _lead_model: Option<&codemason_agent::agent::ModelRef>,
             _working_dir: &Path,
+            _memory_scope: codemason_agent::team::MemoryScope,
         ) -> anyhow::Result<String> {
             anyhow::bail!("not implemented")
         }

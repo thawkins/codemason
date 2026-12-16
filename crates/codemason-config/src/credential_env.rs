@@ -63,7 +63,7 @@ pub fn provider_credential_env_vars(provider_id: &str) -> &'static [&'static str
         "ollama_cloud" => &["OLLAMA_CLOUD_API_KEY", "OLLAMA_API_KEY"],
         "azure_foundry" => &["AZURE_AI_FOUNDRY_API_KEY"],
         "openrouter" => &["OPENROUTER_API_KEY"],
-        "copilot" => &["GITHUB_COPILOT_TOKEN", "GITHUB_TOKEN"],
+        "copilot" => &["GITHUB_COPILOT_TOKEN"],
         _ => &[],
     }
 }

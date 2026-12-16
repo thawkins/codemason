@@ -191,6 +191,69 @@ async fn test_govcreate_runner_reports_stages_in_fr012_order() {
     }
 }
 
+#[tokio::test]
+async fn test_govcreate_runner_scaffold_runs_off_the_async_worker() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ProbeStages {
+        inner: FakeStages,
+        task_ran: Arc<AtomicBool>,
+        ran_before_acquire: Arc<AtomicBool>,
+    }
+    impl GovCreateStages for ProbeStages {
+        async fn acquire(
+            &self,
+            reference: &ContentRef,
+        ) -> Result<GatheredCorpus, GovCreateRunError> {
+            self.ran_before_acquire
+                .store(self.task_ran.load(Ordering::SeqCst), Ordering::SeqCst);
+            self.inner.acquire(reference).await
+        }
+        async fn extract(
+            &self,
+            corpus: &GatheredCorpus,
+        ) -> Result<ArchitectureStructure, GovCreateRunError> {
+            self.inner.extract(corpus).await
+        }
+        async fn author(
+            &self,
+            structure: &ArchitectureStructure,
+            run: &GovCreateRun,
+        ) -> Result<AuthoredSpec, GovCreateRunError> {
+            self.inner.author(structure, run).await
+        }
+        async fn write_spec(
+            &self,
+            run: &GovCreateRun,
+            authored: &AuthoredSpec,
+        ) -> Result<(), GovCreateRunError> {
+            self.inner.write_spec(run, authored).await
+        }
+    }
+
+    let (_temp, run) = make_run();
+    let task_ran = Arc::new(AtomicBool::new(false));
+    let ran_before_acquire = Arc::new(AtomicBool::new(false));
+    let task_flag = Arc::clone(&task_ran);
+    let spawned = tokio::spawn(async move {
+        task_flag.store(true, Ordering::SeqCst);
+    });
+    let stages = ProbeStages {
+        inner: FakeStages::default(),
+        task_ran,
+        ran_before_acquire: Arc::clone(&ran_before_acquire),
+    };
+
+    let report = run_govcreate(&run, &stages, &CancellationToken::none()).await;
+    spawned.await.expect("probe task joins");
+
+    assert!(report.succeeded(), "run succeeds: {:?}", report.outcome);
+    assert!(
+        ran_before_acquire.load(Ordering::SeqCst),
+        "the async worker stayed free while the scaffold ran"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // FR-006 pre-scaffold validation
 // ---------------------------------------------------------------------------
@@ -254,15 +317,31 @@ async fn test_govcreate_runner_fr006_empty_corpus_aborts_after_acquisition() {
         "empty corpus aborts after acquisition (guard+scaffold completed)",
     );
     match &report.outcome {
-        GovCreateOutcome::NoUsableContent { cause } => {
+        GovCreateOutcome::EmptyCorpus { cause } => {
             assert!(cause.contains("empty corpus"), "{cause}");
         }
-        other => panic!("expected NoUsableContent, got {other:?}"),
+        other => panic!("expected EmptyCorpus, got {other:?}"),
     }
     assert_eq!(
         stages.calls(),
         vec!["acquire"],
         "extraction and authoring never ran",
+    );
+    // The scaffold really ran, so the report must not claim otherwise.
+    assert!(run.target_folder.join("Cargo.toml").is_file());
+    let rendered = report.render();
+    assert!(
+        rendered.contains("scaffolded project remains"),
+        "post-scaffold empty corpus report names the remaining scaffold: {rendered}"
+    );
+    assert!(
+        !rendered.contains("no scaffold was applied"),
+        "report must not deny the scaffold it ran: {rendered}"
+    );
+    let terminal = GovCreateProgress::Terminal(report.outcome.clone()).render();
+    assert!(
+        !terminal.contains("content reference unusable"),
+        "streamed terminal line does not call a usable reference unusable: {terminal}"
     );
 }
 
@@ -510,6 +589,54 @@ async fn test_govcreate_runner_fr019_cancel_at_write_boundary_leaves_no_spec() {
     );
     // Scaffold persisted - cancellation does not roll back what completed.
     assert!(run.target_folder.join("Cargo.toml").is_file());
+}
+
+#[tokio::test]
+async fn test_govcreate_runner_fr019_cancel_at_each_stage_boundary() {
+    // Flipping the token when a stage completes stops the run before the next
+    // stage: the outcome names that next stage and it never runs.
+    let cases: [(&str, &str, &[&str]); 5] = [
+        ("guard", "scaffold", &[]),
+        ("scaffold", "acquire", &[]),
+        ("acquire", "extract", &["acquire"]),
+        ("extract", "author", &["acquire", "extract"]),
+        ("author", "write", &["acquire", "extract", "author"]),
+    ];
+    for (completed_id, stopped_before, expected_calls) in cases {
+        let (_temp, run) = make_run();
+        let stages = FakeStages::default();
+        let cancel = CancellationToken::none();
+        let trigger = cancel.clone();
+
+        let report =
+            run_govcreate_with_progress(&run, &stages, &cancel, &mut |event: GovCreateProgress| {
+                if let GovCreateProgress::StageCompleted(stage) = &event
+                    && stage.id == completed_id
+                {
+                    trigger.cancel();
+                }
+            })
+            .await;
+
+        assert!(
+            matches!(
+                &report.outcome,
+                GovCreateOutcome::Cancelled { stopped_before: s } if *s == stopped_before
+            ),
+            "cancel after {completed_id} stops before {stopped_before}: {:?}",
+            report.outcome
+        );
+        assert_eq!(
+            completed_ids(&report).last().copied(),
+            Some(completed_id),
+            "completed stages end at {completed_id}"
+        );
+        assert_eq!(
+            stages.calls(),
+            expected_calls.to_vec(),
+            "stage after {completed_id} never ran"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

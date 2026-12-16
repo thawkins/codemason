@@ -224,6 +224,24 @@ fn test_unsupported_files_are_excluded_not_fatal() {
 }
 
 #[test]
+fn test_excluded_entries_are_capped() {
+    use codemason_tools_extended::archdoc::local_source::MAX_LOCAL_EXCLUDED_ENTRIES;
+
+    let root = fixture_dir("excluded-cap");
+    let total = MAX_LOCAL_EXCLUDED_ENTRIES + 10;
+    for index in 0..total {
+        write_file(&root, &format!("file-{index:04}.bin"), "not a document");
+    }
+
+    let corpus = acquire_local(&root, &LocalAcquisitionBudget::default());
+
+    assert!(corpus.is_empty());
+    assert_eq!(corpus.excluded.len(), MAX_LOCAL_EXCLUDED_ENTRIES);
+
+    tear_down(&root);
+}
+
+#[test]
 fn test_empty_supported_file_yields_empty_corpus() {
     let root = fixture_dir("empty");
     write_file(&root, "arch.md", "   \n  \n");

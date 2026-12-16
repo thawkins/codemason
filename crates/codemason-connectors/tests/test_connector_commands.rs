@@ -652,3 +652,40 @@ fn parses_add_with_a_server_url() {
         Some(Err(ConnectorArgError::MissingAddSource))
     );
 }
+
+#[test]
+fn marketplace_add_resolves_a_relative_source_against_the_given_workdir() {
+    let _lock = cwd_test_lock();
+    let (_guard, tree) = enter_temp_dir("marketplace-workdir");
+    let workdir = TempTree::new("marketplace-workdir-project");
+    let marketplace = workdir.path().join("local-marketplace");
+    std::fs::create_dir_all(marketplace.join(".claude-plugin")).expect("marketplace dir");
+    std::fs::write(
+        marketplace.join(".claude-plugin/marketplace.json"),
+        r#"{ "name": "Local Marketplace", "plugins": [] }"#,
+    )
+    .expect("marketplace manifest writable");
+
+    let report = run_connector_subcommand(
+        workdir.path(),
+        "marketplace",
+        "claude add ./local-marketplace --force",
+    )
+    .expect("marketplace add renders");
+    assert!(
+        report.contains("[ok]") && report.contains("Local Marketplace"),
+        "the relative source must resolve against the workdir: {report}"
+    );
+
+    let removed = run_connector_subcommand(
+        workdir.path(),
+        "marketplace",
+        "claude remove Local Marketplace",
+    )
+    .expect("marketplace remove renders");
+    assert!(
+        removed.contains("[ok] removed") && removed.contains("Local Marketplace"),
+        "a multi-word display name must be removable: {removed}"
+    );
+    let _ = tree;
+}

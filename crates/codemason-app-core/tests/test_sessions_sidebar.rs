@@ -627,3 +627,81 @@ async fn test_sessions_sidebar_flags_a_scheduled_runs_session() {
         "a session the user made is not marked"
     );
 }
+
+/// Header keys of the sidebar as currently cached (caller refreshes first).
+fn header_keys(app: &App) -> Vec<String> {
+    codemason_app_core::sessions_sidebar_state::build_rows(app)
+        .into_iter()
+        .filter_map(|row| match row {
+            codemason_app_core::sessions_sidebar_state::SidebarRow::Header { key, .. } => Some(key),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The launch project's leading position and hidden exemption come from the
+/// directory codemason was launched in, not the focused session's directory.
+#[tokio::test]
+async fn test_sessions_sidebar_launch_project_does_not_follow_focus() {
+    let mut app = support::make_app();
+    app.sidebar.visible = true;
+    let a_dir = fixture_dir("launch_order_a");
+    std::fs::create_dir_all(a_dir.join(".git")).expect("git marker a");
+    let b_dir = fixture_dir("launch_order_b");
+    std::fs::create_dir_all(b_dir.join(".git")).expect("git marker b");
+    let a_dir = a_dir.canonicalize().expect("canonical a");
+    let b_dir = b_dir.canonicalize().expect("canonical b");
+
+    let sa = app
+        .session_processor
+        .session_manager
+        .create_session(a_dir.clone())
+        .expect("session a")
+        .id;
+    let sb = app
+        .session_processor
+        .session_manager
+        .create_session(b_dir.clone())
+        .expect("session b")
+        .id;
+    let pa = app
+        .storage
+        .get_session(&sa)
+        .expect("get a")
+        .expect("row a")
+        .project_id;
+    let pb = app
+        .storage
+        .get_session(&sb)
+        .expect("get b")
+        .expect("row b")
+        .project_id;
+    assert_ne!(pa, pb, "two project directories make two projects");
+
+    // Load the groups once (the refresh derives its own hidden set), then
+    // launch in A, focus B, and mark both projects hidden by hand.
+    app.launch_root = a_dir.display().to_string();
+    app.cwd_path = b_dir.clone();
+    app.sidebar.dirty = true;
+    codemason_app_core::sessions_sidebar_state::refresh_if_dirty(&mut app);
+    app.sidebar.hidden.insert(pa.clone());
+    app.sidebar.hidden.insert(pb.clone());
+    let hidden_headers = header_keys(&app);
+    assert!(
+        hidden_headers.contains(&pa),
+        "the launch project stays listed while hidden: {hidden_headers:?}"
+    );
+    assert!(
+        !hidden_headers.contains(&pb),
+        "a hidden non-launch project stays hidden: {hidden_headers:?}"
+    );
+
+    app.sidebar.hidden.clear();
+    let ordered = header_keys(&app);
+    let ia = ordered.iter().position(|k| k == &pa).expect("a heading");
+    let ib = ordered.iter().position(|k| k == &pb).expect("b heading");
+    assert!(
+        ia < ib,
+        "the launch project still leads although focus moved to B: {ordered:?}"
+    );
+}

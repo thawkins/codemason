@@ -777,3 +777,28 @@ fn test_os_info_probe_runner_keeps_a_verbose_probe() {
     assert!(output.status.success());
     assert_eq!(output.stdout.len(), 1_048_576);
 }
+
+#[test]
+fn test_os_info_probe_runner_caps_an_unbounded_probe_output() {
+    // A probe that keeps printing until it exits must not be buffered without
+    // limit: the cap keeps the head, reads and discards the rest (so the child
+    // cannot block on a full pipe) and records how many bytes were dropped.
+    let mut command = std::process::Command::new(codemason_tools_core::bash::posix_shell());
+    command.arg("-c").arg("head -c 6000000 /dev/zero");
+    let output = codemason_agent::tool::os_info::run_with_timeout(
+        &mut command,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("the probe completes");
+    assert!(output.status.success());
+    assert!(
+        output.stdout.len() < 5_000_000,
+        "output past the cap must be discarded, kept {} bytes",
+        output.stdout.len()
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("bytes omitted"),
+        "the elision is recorded with the dropped byte count"
+    );
+}

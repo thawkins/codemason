@@ -171,6 +171,38 @@ fn test_messages_to_chat_messages_emits_tool_result_followup() {
 }
 
 #[test]
+fn test_tool_call_in_a_non_assistant_message_keeps_its_tool_result() {
+    // The compaction Message recorded a ToolCall under a non-assistant role;
+    // its ToolResult must still be emitted as a follow-up so the pair is not
+    // silently dropped.
+    let msg = Message {
+        id: "m1".to_string(),
+        session_id: "s1".to_string(),
+        role: Role::User,
+        parts: vec![MessagePart::ToolCall {
+            tool: "Bash".to_string(),
+            call_id: "call_9".to_string(),
+            state: Box::new(ToolCallState {
+                status: ToolCallStatus::Completed,
+                input: serde_json::json!({"command": "pwd"}),
+                output: Some(serde_json::json!("/home/user")),
+                error: None,
+                duration_ms: None,
+            }),
+        }],
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        edit_seq: 0,
+    };
+    let chat = messages_to_chat_messages(&[msg]);
+    assert_eq!(chat.len(), 2, "tool result follow-up missing: {chat:?}");
+    let has_tool_result = matches!(&chat[1].content, ChatContent::Parts(parts) if parts
+        .iter()
+        .any(|p| matches!(p, ContentPart::ToolResult { tool_use_id, .. } if tool_use_id == "call_9")));
+    assert!(has_tool_result, "follow-up must carry the ToolResult");
+}
+
+#[test]
 fn test_messages_to_chat_messages_tool_use_input_is_always_an_object() {
     // A refused call whose arguments could not be decoded records `null`;
     // Anthropic rejects a tool_use whose input is not an object.

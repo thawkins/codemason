@@ -41,7 +41,9 @@ pub fn split_authored_sections(body: &str) -> (String, String, String) {
         [(idx, which)] => {
             let (a, b) = body.split_at(*idx);
             match which {
-                1 => (b.to_owned(), plan_placeholder, testplan_placeholder),
+                // The preamble before a lone SPEC.md marker still belongs to
+                // SPEC.md, so keep both halves together.
+                1 => (format!("{a}{b}"), plan_placeholder, testplan_placeholder),
                 2 => (a.to_owned(), b.to_owned(), testplan_placeholder),
                 _ => (a.to_owned(), plan_placeholder, b.to_owned()),
             }
@@ -53,7 +55,7 @@ pub fn split_authored_sections(body: &str) -> (String, String, String) {
             // identity decides the slot, so a reordered response still
             // assigns the right content to the right file.
             let (prefix, _) = body.split_at(first.0);
-            let mut spec_md = prefix.to_owned();
+            let mut spec_section: Option<String> = None;
             let mut plan_md = plan_placeholder;
             let mut testplan_md = testplan_placeholder;
             let mut windows: Vec<((usize, usize), (usize, usize))> =
@@ -63,11 +65,17 @@ pub fn split_authored_sections(body: &str) -> (String, String, String) {
             for ((start, which_a), (end, _)) in windows {
                 let section = &body[start..end];
                 match which_a {
-                    1 => spec_md = section.to_owned(),
+                    1 => spec_section = Some(section.to_owned()),
                     2 => plan_md = section.to_owned(),
                     _ => testplan_md = section.to_owned(),
                 }
             }
+            // The preamble before the first marker always folds into SPEC.md,
+            // whether or not SPEC.md was the first marker seen.
+            let spec_md = match spec_section {
+                Some(section) => format!("{prefix}{section}"),
+                None => prefix.to_owned(),
+            };
             (spec_md, plan_md, testplan_md)
         }
     }
@@ -80,8 +88,9 @@ pub fn split_authored_sections(body: &str) -> (String, String, String) {
 /// can change a string's byte length (`\u{1E9E}` is 3 bytes, its lowercase
 /// 2), so an offset found in the copy can land inside a character of the
 /// original. The word-start rule stops `PLAN.md` matching inside
-/// `TESTPLAN.md`. Because `name` is ASCII, any match starts on a char
-/// boundary.
+/// `TESTPLAN.md` or a filename like `rollout-plan.md` (the filename
+/// characters `-` and `_` count as word characters). Because `name` is ASCII,
+/// any match starts on a char boundary.
 fn find_marker(body: &str, name: &str) -> Option<usize> {
     let bytes = body.as_bytes();
     bytes
@@ -89,7 +98,13 @@ fn find_marker(body: &str, name: &str) -> Option<usize> {
         .enumerate()
         .find(|&(i, window)| {
             window.eq_ignore_ascii_case(name.as_bytes())
-                && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+                && (i == 0 || !is_marker_word_byte(bytes[i - 1]))
         })
         .map(|(i, _)| i)
+}
+
+/// Whether `byte` continues a path/filename word, so a marker name starting
+/// after it is not a marker of its own (`MY_SPEC.md`, `rollout-plan.md`).
+fn is_marker_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }

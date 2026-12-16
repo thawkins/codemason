@@ -71,6 +71,16 @@ const ERROR_DETAIL_MAX_BYTES: usize = 4 * 1024;
 /// small JSON object carrying the remote session `id`.
 const SESSION_BODY_MAX_BYTES: usize = 64 * 1024;
 
+/// Maximum bytes of a single SSE frame buffered from the remote stream before
+/// it is treated as a protocol failure. A broken or hostile server streaming
+/// bytes with no frame boundary would otherwise grow the buffer without limit.
+const SSE_FRAME_MAX_BYTES: usize = 1024 * 1024;
+
+/// Maximum bytes of `text_delta` content accumulated for one remote turn.
+/// A server streaming unbounded text updates would otherwise grow
+/// [`RemoteTurnOutcome::text`] for up to the whole turn budget.
+const TURN_TEXT_MAX_BYTES: usize = 8 * 1024 * 1024;
+
 /// Read at most `limit` bytes of `response`'s body, stopping the read at the
 /// cap so a hostile or broken server cannot force an unbounded buffer
 /// (AG-11). Returns the bytes kept and whether the body ran past `limit`.
@@ -557,7 +567,8 @@ impl RemoteBackend {
         directory: &Path,
     ) -> Result<String, RemoteError> {
         self.ensure_credentials()?;
-        if let Some(remote_id) = cached_remote_session(self.id.as_str(), local_session_id) {
+        let cache_key = self.url.as_deref().unwrap_or("");
+        if let Some(remote_id) = cached_remote_session(cache_key, local_session_id) {
             return Ok(remote_id);
         }
         let base = self.base_url()?;
@@ -620,7 +631,7 @@ impl RemoteBackend {
                 )
             })?
             .to_string();
-        remember_remote_session(self.id.as_str(), local_session_id, &remote_id);
+        remember_remote_session(cache_key, local_session_id, &remote_id);
         Ok(remote_id)
     }
 
@@ -723,6 +734,10 @@ impl ExecutionBackend for RemoteBackend {
         ExecutionBackendKind::Remote
     }
 
+    fn credential_resolution_error(&self) -> Option<String> {
+        self.credential_error.clone()
+    }
+
     /// Refuse every local tool dispatch.
     ///
     /// A session on the remote backend does not execute tools locally at all:
@@ -813,7 +828,20 @@ pub async fn relay_turn(
             }
             match tokio::time::timeout(POLL_INTERVAL, &mut open).await {
                 Err(_elapsed) => continue,
-                Ok(result) => break result?,
+                Ok(Ok(response)) => break response,
+                Ok(Err(error)) => {
+                    // A non-2xx/protocol failure on the opening request means the
+                    // cached remote session may be gone (404 after a remote reset
+                    // or delete); forget it so the next turn opens a fresh one
+                    // instead of repeating the same failure forever.
+                    if error.kind() == RemoteErrorKind::Protocol {
+                        forget_remote_session(
+                            backend.url.as_deref().unwrap_or(""),
+                            local_session_id,
+                        );
+                    }
+                    return Err(error);
+                }
             }
         }
     };
@@ -861,12 +889,30 @@ pub async fn relay_turn(
             Ok(Some(Ok(bytes))) => {
                 pending.extend_from_slice(&bytes);
                 buffer.push_str(&take_complete_utf8(&mut pending));
+                if buffer.len() > SSE_FRAME_MAX_BYTES {
+                    return Err(RemoteError::new(
+                        RemoteErrorKind::Protocol,
+                        format!(
+                            "the remote event stream frame exceeded the \
+                             {SSE_FRAME_MAX_BYTES}-byte cap"
+                        ),
+                    ));
+                }
                 for frame in drain_frames(&mut buffer) {
                     let Some((name, data)) = parse_sse_frame(&frame) else {
                         continue;
                     };
                     let update = decode_update(&name, &data);
                     if let RemoteUpdate::TextDelta { text } = &update {
+                        if outcome.text.len().saturating_add(text.len()) > TURN_TEXT_MAX_BYTES {
+                            return Err(RemoteError::new(
+                                RemoteErrorKind::Protocol,
+                                format!(
+                                    "the remote turn text exceeded the \
+                                     {TURN_TEXT_MAX_BYTES}-byte cap"
+                                ),
+                            ));
+                        }
                         outcome.text.push_str(text);
                     }
                     let terminal = match &update {

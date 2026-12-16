@@ -1,10 +1,12 @@
 //! Integration tests for the dry-run readiness report (T-022).
 //!
 //! These tests exercise the public [`run_dry_run`] function against temporary
-//! configuration directories so that global/project config files in the
-//! repository do not influence the verdict. Each test asserts both the
-//! reported [`ReadinessVerdict`] and the suggested exit code.
+//! configuration directories, with the ambient global config and environment
+//! overrides cleared so the verdict does not depend on the host. Each test
+//! asserts both the reported [`ReadinessVerdict`] and the suggested exit code.
+#![allow(unsafe_code, clippy::await_holding_lock)]
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,6 +16,51 @@ use codemason_agent::{
     tool::create_default_registry as create_tool_registry,
 };
 use tempfile::TempDir;
+
+/// Saves an environment variable and restores it (or removes it) on drop.
+struct EnvGuard {
+    key: &'static str,
+    prev: Option<OsString>,
+}
+
+impl EnvGuard {
+    fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let prev = std::env::var_os(key);
+        // SAFETY: process-global mutation, serialised by `global_env_lock`.
+        unsafe { std::env::set_var(key, value) };
+        Self { key, prev }
+    }
+
+    fn remove(key: &'static str) -> Self {
+        let prev = std::env::var_os(key);
+        // SAFETY: process-global mutation, serialised by `global_env_lock`.
+        unsafe { std::env::remove_var(key) };
+        Self { key, prev }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: restoring the value saved in `set`/`remove`.
+        unsafe {
+            match &self.prev {
+                Some(v) => std::env::set_var(self.key, v),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+}
+
+/// Clear the ambient configuration sources `run_dry_run` layers on top of the
+/// explicit `--config` file: the global config under `XDG_CONFIG_HOME` and the
+/// two `CODEMASON_CONFIG*` environment overrides.
+fn isolate_config() -> (TempDir, EnvGuard, EnvGuard, EnvGuard) {
+    let xdg = crate::test_temp_dir().expect("failed to create temp dir");
+    let g1 = EnvGuard::set("XDG_CONFIG_HOME", xdg.path());
+    let g2 = EnvGuard::remove("CODEMASON_CONFIG");
+    let g3 = EnvGuard::remove("CODEMASON_CONFIG_CONTENT");
+    (xdg, g1, g2, g3)
+}
 
 /// Write `contents` to `dir/codemason.json` and return the file path.
 fn write_config(dir: &TempDir, contents: &str) -> PathBuf {
@@ -36,6 +83,8 @@ fn dry_run_inputs(dir: &TempDir, config_path: Option<PathBuf>) -> DryRunInputs {
 
 #[tokio::test]
 async fn test_dry_run_known_good_ready_exit_0() {
+    let _env = crate::global_env_lock();
+    let (_xdg, _g1, _g2, _g3) = isolate_config();
     let dir = crate::test_temp_dir().expect("failed to create temp dir");
     // Use an explicit provider config with no required environment variables so
     // the provider section is READY regardless of the host environment.
@@ -65,6 +114,8 @@ async fn test_dry_run_known_good_ready_exit_0() {
 
 #[tokio::test]
 async fn test_dry_run_broken_mcp_blocked_exit_1() {
+    let _env = crate::global_env_lock();
+    let (_xdg, _g1, _g2, _g3) = isolate_config();
     let dir = crate::test_temp_dir().expect("failed to create temp dir");
     // A reachable loopback address on a port that is almost certainly closed.
     let config = r#"
@@ -107,6 +158,8 @@ async fn test_dry_run_broken_mcp_blocked_exit_1() {
 
 #[tokio::test]
 async fn test_dry_run_missing_skill_warning_exit_0() {
+    let _env = crate::global_env_lock();
+    let (_xdg, _g1, _g2, _g3) = isolate_config();
     let dir = crate::test_temp_dir().expect("failed to create temp dir");
     let missing_dir = dir.path().join("missing-skills");
     // The directory is intentionally absent.

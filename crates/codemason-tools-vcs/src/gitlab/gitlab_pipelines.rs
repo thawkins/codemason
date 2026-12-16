@@ -107,10 +107,16 @@ impl Tool for GitLabListPipelinesTool {
         let mut path =
             format!("/projects/{project}/pipelines?per_page={limit}&order_by=id&sort=desc");
         if let Some(status) = input["status"].as_str() {
-            path.push_str(&format!("&status={status}"));
+            path.push_str(&format!(
+                "&status={}",
+                crate::percent::encode_component(status)
+            ));
         }
         if let Some(git_ref) = input["ref"].as_str() {
-            path.push_str(&format!("&ref={git_ref}"));
+            path.push_str(&format!(
+                "&ref={}",
+                crate::percent::encode_component(git_ref)
+            ));
         }
 
         let pipelines = client.get(&path).await?;

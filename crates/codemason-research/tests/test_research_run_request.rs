@@ -53,7 +53,8 @@ fn build_session_config_applies_defaults_with_no_overrides() {
     );
 
     // Local
-    assert!(cfg.local.max_local_sources > 0);
+    assert_eq!(cfg.local.max_local_sources, 0);
+    assert!(cfg.effective_local_budget() > 0);
     assert!(cfg.local.disable_local); // use_local defaults false -> disabled
     assert!(cfg.local.disable_specs); // use_specs defaults false -> disabled
 
@@ -781,7 +782,7 @@ fn zero_source_caps_in_config_fall_back_to_the_defaults() {
     cfg.research.limits.max_local_sources = Some(0);
     cfg.research.limits.max_synthesis_sources = Some(0);
     let session = build_session_config(&ResearchRunRequest::default(), Some(&cfg));
-    assert!(session.local.max_local_sources > 0);
+    assert!(session.effective_local_budget() > 0);
     assert_eq!(session.analysis.max_synthesis_sources, None);
 }
 

@@ -359,9 +359,7 @@ fn build_web_gatherer(
     let query_limit = codemason_research::effective_limit(max_queries);
     let decomposer: Arc<dyn QueryDecomposer> = match (provider_registry, active_model) {
         (Some(registry), Some(model_ref)) => {
-            let api_key = storage
-                .as_deref()
-                .and_then(|s| s.get_provider_auth(&model_ref.provider_id).ok().flatten());
+            let api_key = resolve_api_key(&model_ref.provider_id, storage.as_deref());
             let base_url = resolve_base_url(
                 &model_ref.provider_id,
                 storage.as_deref(),

@@ -134,17 +134,22 @@ fn publish_update(bus: &EventBus, session_id: &str, update: RemoteUpdate) {
         RemoteUpdate::QuestionRequested {
             request_id,
             question,
-            options,
-            default_index,
-            secret,
+            ..
         } => {
-            bus.publish(Event::QuestionRequested {
+            // The remote server exposes no route for answering a question, so
+            // mirroring it as a local `QuestionRequested` would show a prompt
+            // whose answer can never reach the server. Report it instead.
+            tracing::warn!(
+                request_id = %request_id,
+                "remote question cannot be answered: no remote question route"
+            );
+            bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),
-                request_id,
-                question,
-                options,
-                default_index,
-                secret,
+                message: format!(
+                    "The remote server asked a question ({}); this remote backend cannot \
+                     answer questions, so it was not shown.",
+                    question.trim()
+                ),
             });
         }
         RemoteUpdate::MessageEnd { .. } => {}
@@ -194,6 +199,7 @@ impl SessionProcessor {
         descriptor: &BackendConfig,
         user_msg: &Message,
         cancel_flag: Arc<AtomicBool>,
+        run_id: &codemason_types::id::RunId,
     ) -> anyhow::Result<Message> {
         // 1. Persist an assistant placeholder so the turn is visible/resumable
         //    while the remote server streams.
@@ -216,6 +222,78 @@ impl SessionProcessor {
             .get_session(session_id)?
             .map_or_else(|| PathBuf::from("."), |session| session.directory);
 
+        // A message carrying an image or any other non-text part cannot be
+        // relayed: the remote API carries text only, so dropping the part
+        // silently would answer as if nothing had been attached.
+        if user_msg
+            .parts
+            .iter()
+            .any(|part| !matches!(part, MessagePart::Text { .. }))
+        {
+            let error = RemoteError::new(
+                remote::RemoteErrorKind::Protocol,
+                "the remote execution backend relays text only; this message carries an \
+                 image or other attachment that cannot be sent",
+            );
+            return Err(self
+                .fail_turn(
+                    session_id,
+                    &assistant_msg_id,
+                    error,
+                    &display_name,
+                    FinishReason::Stop,
+                    run_id,
+                )
+                .await);
+        }
+
+        // A goal loop's read-only, scope and tool-set restrictions are enforced
+        // by the local loop engine, which does not run on a remote turn: refuse
+        // such a turn rather than letting the remote server run tools the loop
+        // forbids, and end the local tracker either way so it is not left armed.
+        // Bind the clone before the `if let`: a temporary read guard in the
+        // scrutinee lives for the whole block, and `terminate_loop` below takes
+        // the write lock on the same map.
+        let active_spec = self.active_loop_specs.read().await.get(session_id).cloned();
+        if let Some(spec) = active_spec {
+            if !spec.read_only.is_empty() || spec.has_scope() || spec.has_tool_set() {
+                let message = format!(
+                    "the active goal loop's restrictions (read_only {:?}, scope {:?}, \
+                     tool_set {:?}) cannot be enforced on the remote execution backend",
+                    spec.read_only, spec.scope, spec.tool_set
+                );
+                self.terminate_loop(
+                    session_id,
+                    crate::session::loop_state::StopCondition::UnrecoverableError,
+                    None,
+                    Some(message.clone()),
+                )
+                .await;
+                let error = RemoteError::new(remote::RemoteErrorKind::Protocol, message);
+                return Err(self
+                    .fail_turn(
+                        session_id,
+                        &assistant_msg_id,
+                        error,
+                        &display_name,
+                        FinishReason::Stop,
+                        run_id,
+                    )
+                    .await);
+            }
+            self.terminate_loop(
+                session_id,
+                crate::session::loop_state::StopCondition::UnrecoverableError,
+                None,
+                Some(
+                    "goal loop relayed to the remote execution backend; the local loop \
+                     engine cannot drive it"
+                        .to_string(),
+                ),
+            )
+            .await;
+        }
+
         // 3. Relay the turn, mirroring each streamed update through the bus. The
         //    bearer key is resolved from the session's encrypted credential store
         //    at spawn time (FR-010) rather than read from the descriptor; a named
@@ -223,25 +301,100 @@ impl SessionProcessor {
         //    it unauthenticated (FR-010, FR-031).
         let resolver =
             crate::backend::StorageSecretResolver::new(self.session_manager.storage().clone());
-        let backend = match remote::RemoteBackend::resolve_credentials(descriptor, &resolver) {
-            Ok(backend) => backend,
+        let backend = Arc::new(
+            match remote::RemoteBackend::resolve_credentials(descriptor, &resolver) {
+                Ok(backend) => backend,
+                Err(error) => {
+                    return Err(self
+                        .fail_turn(
+                            session_id,
+                            &assistant_msg_id,
+                            error,
+                            &display_name,
+                            FinishReason::Stop,
+                            run_id,
+                        )
+                        .await);
+                }
+            },
+        );
+        let remote_session = match backend.create_session(session_id, &working_dir).await {
+            Ok(id) => id,
             Err(error) => {
-                return Err(self.fail_turn(
-                    session_id,
-                    &assistant_msg_id,
-                    error,
-                    &display_name,
-                    FinishReason::Stop,
-                ));
+                return Err(self
+                    .fail_turn(
+                        session_id,
+                        &assistant_msg_id,
+                        error,
+                        &display_name,
+                        FinishReason::Stop,
+                        run_id,
+                    )
+                    .await);
             }
         };
+
+        // Remote permission requests are mirrored locally, so a local reply must
+        // be forwarded back to the remote server. The listener only forwards
+        // answers for the request ids this stream announced.
+        let pending_permissions: Arc<std::sync::Mutex<std::collections::HashSet<String>>> =
+            Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+        let pending_for_update = Arc::clone(&pending_permissions);
         let prompt = user_msg.text_content();
         let bus = self.event_bus.clone();
         let sid = session_id.to_string();
-        let mut on_update = move |update: RemoteUpdate| publish_update(&bus, &sid, update);
+        let mut on_update = move |update: RemoteUpdate| {
+            if let RemoteUpdate::PermissionRequested { request_id, .. } = &update {
+                pending_for_update
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(request_id.clone());
+            }
+            publish_update(&bus, &sid, update);
+        };
+        let forwarder = {
+            let bus = self.event_bus.clone();
+            let backend = Arc::clone(&backend);
+            let remote_session = remote_session.clone();
+            let local_session = session_id.to_string();
+            let pending = Arc::clone(&pending_permissions);
+            tokio::spawn(async move {
+                let mut rx = bus.subscribe();
+                loop {
+                    match rx.recv().await {
+                        Ok(Event::PermissionReplied {
+                            session_id,
+                            request_id,
+                            allowed,
+                            ..
+                        }) if session_id == local_session => {
+                            let known = pending
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .remove(&request_id);
+                            if known
+                                && let Err(error) = backend
+                                    .reply_permission(&remote_session, &request_id, allowed)
+                                    .await
+                            {
+                                tracing::warn!(
+                                    request_id = %request_id,
+                                    error = %error,
+                                    "failed to forward the permission reply to the remote server"
+                                );
+                            }
+                        }
+                        Ok(_) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+        };
+        let _forwarder_guard = crate::session::AbortOnDrop(forwarder);
 
         let outcome = remote::relay_turn(
-            &backend,
+            backend.as_ref(),
             session_id,
             &working_dir,
             &prompt,
@@ -267,11 +420,19 @@ impl SessionProcessor {
         // 5. Publish the terminal event and, on failure, the error.
         match failure {
             None => {
-                self.event_bus.publish(Event::MessageEnd {
-                    session_id: session_id.to_string(),
-                    message_id: assistant_msg_id,
+                let termination = if matches!(reason, FinishReason::Cancelled) {
+                    codemason_types::activity::TerminationReason::Interrupted
+                } else {
+                    codemason_types::activity::TerminationReason::Completed
+                };
+                self.publish_dispatch_turn_end(
+                    session_id,
+                    assistant_msg_id,
                     reason,
-                });
+                    run_id,
+                    termination,
+                )
+                .await;
                 // Return the persisted reply, as the local loop does: a
                 // sub-agent task or forked skill reads its result from this
                 // message's text, so an empty message would lose the mirrored
@@ -280,37 +441,57 @@ impl SessionProcessor {
             }
             Some(error) => {
                 // The turn is cancelled, not failed: the user asked to stop, so
-                // report it as a cancellation and do not shout an error.
-                let reason = if error.kind() == remote::RemoteErrorKind::Cancelled {
-                    FinishReason::Cancelled
-                } else {
-                    FinishReason::Stop
-                };
-                Err(self.fail_turn(session_id, &assistant_msg_id, error, &display_name, reason))
+                // report it as a cancellation (the same shape as the local
+                // cancel path) and do not shout an error.
+                if error.kind() == remote::RemoteErrorKind::Cancelled {
+                    self.publish_dispatch_turn_end(
+                        session_id,
+                        assistant_msg_id,
+                        FinishReason::Cancelled,
+                        run_id,
+                        codemason_types::activity::TerminationReason::Interrupted,
+                    )
+                    .await;
+                    return Ok(assistant_msg);
+                }
+                Err(self
+                    .fail_turn(
+                        session_id,
+                        &assistant_msg_id,
+                        error,
+                        &display_name,
+                        FinishReason::Stop,
+                        run_id,
+                    )
+                    .await)
             }
         }
     }
 
     /// Publish the `AgentError` + terminal `MessageEnd` for a failed remote relay,
     /// then return the backend error (FR-034).
-    fn fail_turn(
+    async fn fail_turn(
         &self,
         session_id: &str,
         assistant_msg_id: &str,
         error: RemoteError,
         display_name: &str,
         reason: FinishReason,
+        run_id: &codemason_types::id::RunId,
     ) -> anyhow::Error {
         let backend_error = BackendError::from(error);
         self.event_bus.publish(Event::AgentError {
             session_id: session_id.to_string(),
             error: describe(&backend_error, display_name),
         });
-        self.event_bus.publish(Event::MessageEnd {
-            session_id: session_id.to_string(),
-            message_id: assistant_msg_id.to_string(),
+        self.publish_dispatch_turn_end(
+            session_id,
+            assistant_msg_id.to_string(),
             reason,
-        });
+            run_id,
+            codemason_types::activity::TerminationReason::Interrupted,
+        )
+        .await;
         backend_error.into()
     }
 }

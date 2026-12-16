@@ -53,6 +53,7 @@ use codemason_agent::tool;
 use codemason_config::permission::PermissionRule;
 use codemason_config::{Capabilities, Config as CodemasonConfig, Cost, StreamConfig};
 use futures::stream;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 const MODEL_ID: &str = "qwen3:latest";
 const PROVIDER_ID: &str = "ollama";
@@ -387,6 +388,58 @@ fn collect_events(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> SeenEvent
 
 fn captured_count(captured: &Arc<Mutex<Vec<ChatRequest>>>) -> usize {
     captured.lock().expect("captured lock").len()
+}
+
+/// Receives every event the scoped `tracing` subscriber sees while installed,
+/// formatted as one line of `field=value` pairs.
+struct CaptureLayer {
+    events: Arc<Mutex<Vec<String>>>,
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureLayer {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let mut visitor = FieldVisitor { out: String::new() };
+        event.record(&mut visitor);
+        if let Ok(mut guard) = self.events.lock() {
+            guard.push(visitor.out);
+        }
+    }
+}
+
+/// Renders an event's fields, message included, into one line.
+struct FieldVisitor {
+    out: String,
+}
+
+impl tracing::field::Visit for FieldVisitor {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.out.push_str(&format!(" {}={value}", field.name()));
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.out.push_str(&format!(" {}={value:?}", field.name()));
+    }
+}
+
+/// Runs `body` with a scoped subscriber installed and returns both its value
+/// and the lines every event emitted meanwhile produced.
+async fn with_event_capture<F, T>(body: F) -> (T, Vec<String>)
+where
+    F: std::future::Future<Output = T>,
+{
+    let events: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(CaptureLayer {
+        events: Arc::clone(&events),
+    });
+    let guard = tracing::subscriber::set_default(subscriber);
+    let value = body.await;
+    drop(guard);
+    let lines = events.lock().map(|guard| guard.clone()).unwrap_or_default();
+    (value, lines)
 }
 
 fn captured_requests(captured: &Arc<Mutex<Vec<ChatRequest>>>) -> Vec<ChatRequest> {
@@ -1590,17 +1643,43 @@ async fn test_tool_call_args_cap_truncates_and_recovers() -> Result<()> {
         .create_session(working_dir)
         .expect("session created");
 
-    let reply = processor
-        .process_message(
-            &session.id,
-            "oversized args",
-            &make_agent(),
-            Arc::new(AtomicBool::new(false)),
-        )
-        .await
-        .expect("capped-args turn does not fail");
+    let (result, logs) = Box::pin(with_event_capture(processor.process_message(
+        &session.id,
+        "oversized args",
+        &make_agent(),
+        Arc::new(AtomicBool::new(false)),
+    )))
+    .await;
+    let reply = result.expect("capped-args turn does not fail");
     assert_eq!(captured_count(&captured), 2);
     assert!(reply.text_content().contains("recovered after cap"));
+    // The cap itself must trip: the oversized delta is dropped and the once
+    // per-call warning records that the accumulation was truncated.
+    assert!(
+        logs.iter()
+            .any(|line| line.contains("tool-call arguments exceeded the accumulation cap")),
+        "the 1 MiB args cap must drop the oversized delta; logs: {logs:?}"
+    );
+    // The truncated args must fail the dispatch parse and reach the model as a
+    // corrective error on the refused `read` call.
+    let state = reply
+        .parts
+        .iter()
+        .find_map(|part| match part {
+            MessagePart::ToolCall { tool, state, .. } if tool == "read" => Some(state.as_ref()),
+            _ => None,
+        })
+        .expect("the refused read call is recorded");
+    assert_eq!(state.status, ToolCallStatus::Error);
+    assert!(
+        state
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Invalid arguments"),
+        "the refusal must be the corrective parse error: {:?}",
+        state.error
+    );
     Ok(())
 }
 

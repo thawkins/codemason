@@ -11,7 +11,7 @@
 use anyhow::{Context, Result};
 use codemason_config::user_dirs::legacy_home_dir;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::storage::Storage;
 use codemason_config::Config;
@@ -26,26 +26,11 @@ const DB_SETTING_KEY: &str = "gitlab_config";
 /// The token is encrypted at rest and decrypted on read, so resolving it on
 /// every request costs a database round-trip plus a decryption. Caching it per
 /// storage handle means the read happens once per process (until a save or
-/// delete invalidates the entry). The key is the storage trait object's data
-/// address, which is stable for the lifetime of the concrete store.
-static TOKEN_CACHE: Mutex<Option<(usize, String)>> = Mutex::new(None);
-
-/// Cache key standing for "the token is present but the store identity is not
-/// tracked". Used when the caller passes a reference to a store we cannot
-/// derive a stable identity for; caching under a constant key still collapses
-/// the repeated decrypts within one flow.
-const UNKNOWN_STORE_KEY: usize = usize::MAX;
-
-/// Compute a stable identity key for a storage handle.
-///
-/// Uses only the data pointer of the trait object (never a dereference), so no
-/// `unsafe` is required and the address is valid to compare while the caller
-/// holds the same handle.
-fn storage_cache_key(storage: &Storage) -> usize {
-    let ptr: *const dyn crate::storage::StorageBackend = storage;
-    let key = ptr.cast::<()>() as usize;
-    if key == 0 { UNKNOWN_STORE_KEY } else { key }
-}
+/// delete invalidates the entry). The key is a weak reference to the handle's
+/// identity token, so a new store that happens to occupy a freed handle's
+/// address can never alias the previous store's cached token.
+static TOKEN_CACHE: Mutex<Option<(Weak<dyn std::any::Any + Send + Sync>, String)>> =
+    Mutex::new(None);
 
 /// Drop the cached token (called on save/delete so a changed credential is
 /// re-read immediately).
@@ -120,23 +105,26 @@ pub fn load_token_checked(storage: &Storage) -> Result<Option<String>> {
     }
 
     // 3. Encrypted database, cached by storage handle identity
-    let key = storage_cache_key(storage);
-    {
+    let identity = storage.cache_identity();
+    if let Some(identity) = identity.as_ref() {
         let cache = TOKEN_CACHE
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((cached_key, token)) = cache.as_ref()
-            && *cached_key == key
+        if let Some((cached, token)) = cache.as_ref()
+            && cached
+                .upgrade()
+                .is_some_and(|cached| Arc::ptr_eq(&cached, identity))
         {
             return Ok(Some(token.clone()));
         }
     }
 
     let token = storage.get_provider_auth(DB_PROVIDER_ID)?;
-    if let Some(ref value) = token {
+    if let (Some(value), Some(identity)) = (token.as_ref(), identity.as_ref()) {
         *TOKEN_CACHE
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((key, value.clone()));
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((Arc::downgrade(identity), value.clone()));
     }
     Ok(token)
 }
@@ -221,8 +209,9 @@ pub fn load_config(storage: &Storage) -> Option<GitLabConfig> {
         cfg.username = user;
     }
 
-    // Only return if both fields are populated
-    config.filter(|c| !c.instance_url.is_empty() && !c.username.is_empty())
+    // Only return if the instance URL is populated: it is the only field the
+    // client needs besides the token (which `load_token_checked` resolves).
+    config.filter(|c| !c.instance_url.is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -244,8 +233,20 @@ pub fn delete_token(storage: &Storage) -> Result<()> {
 }
 
 /// Save the GitLab configuration (instance URL + username) to the database.
+///
+/// # Errors
+///
+/// Returns an error when `instance_url` is refused by
+/// [`codemason_types::url_validation::validate_instance_url`] (the token is
+/// sent to that URL), or when the store write fails.
 pub fn save_config(storage: &Storage, config: &GitLabConfig) -> Result<()> {
-    let json = serde_json::to_string(config)?;
+    let instance_url =
+        codemason_types::url_validation::validate_instance_url(&config.instance_url)?;
+    let stored = GitLabConfig {
+        instance_url,
+        username: config.username.clone(),
+    };
+    let json = serde_json::to_string(&stored)?;
     storage.set_setting(DB_SETTING_KEY, &json)
 }
 
@@ -255,12 +256,30 @@ pub fn delete_config(storage: &Storage) -> Result<()> {
 }
 
 /// Load GitLab configuration from the database only.
+///
+/// The stored `instance_url` is validated like the environment and
+/// `codemason.json` layers (the `PRIVATE-TOKEN` header goes to it); a refused
+/// value is dropped with a warning rather than used.
 fn load_config_from_db(storage: &Storage) -> Option<GitLabConfig> {
-    storage
+    let mut config: GitLabConfig = storage
         .get_setting(DB_SETTING_KEY)
         .ok()
         .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
+        .and_then(|json| serde_json::from_str(&json).ok())?;
+    match codemason_types::url_validation::validate_instance_url(&config.instance_url) {
+        Ok(validated) => {
+            config.instance_url = validated;
+            Some(config)
+        }
+        Err(e) => {
+            tracing::warn!(
+                raw = %codemason_types::sanitize::mask_url_credentials(&config.instance_url),
+                error = %e,
+                "ignoring invalid GitLab instance URL stored in settings"
+            );
+            None
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

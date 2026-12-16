@@ -54,14 +54,17 @@ impl Tool for GitRemoteTool {
         let name = input["name"].as_str();
         let url = input["url"].as_str();
 
-        let (stdout, stderr) = match action {
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = match action {
             "list" => {
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     vec!["remote".to_string(), "-v".to_string()],
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             "add" => {
                 let remote_name =
@@ -72,7 +75,7 @@ impl Tool for GitRemoteTool {
                 // LLM-supplied and reach git argv positionally.
                 crate::git::reject_option_like(remote_name, "name")?;
                 crate::git::reject_option_like(remote_url, "url")?;
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     vec![
                         "remote".to_string(),
                         "add".to_string(),
@@ -81,14 +84,13 @@ impl Tool for GitRemoteTool {
                     ],
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             "remove" => {
                 let remote_name =
                     name.ok_or_else(|| anyhow::anyhow!("Remote name is required for 'remove'"))?;
                 crate::git::reject_option_like(remote_name, "name")?;
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     vec![
                         "remote".to_string(),
                         "remove".to_string(),
@@ -96,8 +98,7 @@ impl Tool for GitRemoteTool {
                     ],
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             "set-url" => {
                 let remote_name =
@@ -106,7 +107,7 @@ impl Tool for GitRemoteTool {
                     url.ok_or_else(|| anyhow::anyhow!("Remote URL is required for 'set-url'"))?;
                 crate::git::reject_option_like(remote_name, "name")?;
                 crate::git::reject_option_like(remote_url, "url")?;
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     vec![
                         "remote".to_string(),
                         "set-url".to_string(),
@@ -115,8 +116,7 @@ impl Tool for GitRemoteTool {
                     ],
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             other => {
                 return Err(anyhow::anyhow!(
@@ -125,9 +125,12 @@ impl Tool for GitRemoteTool {
             }
         };
 
-        if !stderr.is_empty() && stdout.trim().is_empty() {
+        if !success {
             return Ok(ToolOutput {
-                content: format!("git remote error: {}", stderr.trim()),
+                content: format!(
+                    "git remote error: {}",
+                    crate::git::failure_output(&stdout, &stderr)
+                ),
                 metadata: None,
             });
         }

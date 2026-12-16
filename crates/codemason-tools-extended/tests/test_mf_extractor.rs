@@ -156,12 +156,14 @@ fn test_readability_extracts_long_article() {
     let html = article_html("This is a substantial article paragraph that should be extracted. ");
     let opts = ExtractOptions::default();
     let result = extract(&html, "https://example.com", "text/html", &opts).unwrap();
-    // Readability should succeed on article-length content.
-    if result.method == ExtractMethod::Readability {
-        assert!(result.title.is_some());
-        assert!(result.content.contains("substantial"));
-    }
-    // Either way, content should not be empty.
+    // The article fixture must actually take the primary readability stage.
+    assert_eq!(
+        result.method,
+        ExtractMethod::Readability,
+        "article fixture must be extracted by readability"
+    );
+    assert!(result.title.is_some());
+    assert!(result.content.contains("substantial"));
     assert_ne!(result.content, "");
 }
 
@@ -392,6 +394,110 @@ fn test_noise_tags_stripped_preserves_other_tags() {
     assert!(result.content.contains("<p>Paragraph</p>"));
     assert!(result.content.contains("<li>Item</li>"));
     assert!(!result.content.contains("bad"));
+}
+
+#[test]
+fn test_bare_less_than_in_text_is_not_a_tag() {
+    let html = r"<html><body><p>if x < 5 and y > 3</p><p>5 < 10</p></body></html>";
+    let opts = ExtractOptions {
+        format: OutputFormat::Html,
+        ..Default::default()
+    };
+    let result = extract(html, "https://example.com", "text/html", &opts).unwrap();
+    assert!(
+        result.content.contains("if x < 5 and y > 3"),
+        "less-than prose kept intact: {}",
+        result.content
+    );
+    assert!(
+        result.content.contains("5 < 10"),
+        "less-than prose kept intact: {}",
+        result.content
+    );
+}
+
+#[test]
+fn test_less_than_inside_script_body_does_not_swallow_content() {
+    let html = r"<html><body><p>Before</p><script>if (a<b) x();</script><p>After</p></body></html>";
+    let opts = ExtractOptions {
+        format: OutputFormat::Html,
+        ..Default::default()
+    };
+    let result = extract(html, "https://example.com", "text/html", &opts).unwrap();
+    assert!(result.content.contains("Before"), "{}", result.content);
+    assert!(
+        result.content.contains("After"),
+        "content after the script survives: {}",
+        result.content
+    );
+    assert!(!result.content.contains("x()"), "{}", result.content);
+}
+
+#[test]
+fn test_uppercase_noise_and_selector_tags_are_lowercased() {
+    let html = r#"<html><head><SCRIPT>alert(1)</SCRIPT></head><body><DIV class="x">Main content here.</DIV><div class="y">Outside</div></body></html>"#;
+    let opts = ExtractOptions {
+        format: OutputFormat::Html,
+        ..Default::default()
+    };
+    let result = extract(html, "https://example.com", "text/html", &opts).unwrap();
+    assert!(
+        !result.content.contains("alert(1)"),
+        "uppercase SCRIPT is noise: {}",
+        result.content
+    );
+
+    let opts = ExtractOptions {
+        format: OutputFormat::Text,
+        css_selector: Some("div.x".to_string()),
+        ..Default::default()
+    };
+    let result = extract(html, "https://example.com", "text/html", &opts).unwrap();
+    assert!(
+        result.content.contains("Main content"),
+        "{}",
+        result.content
+    );
+    assert!(
+        !result.content.contains("Outside"),
+        "uppercase DIV matches the lowercase selector: {}",
+        result.content
+    );
+}
+
+#[test]
+fn test_unclosed_paragraph_inside_selected_element_stops_at_its_close_tag() {
+    let html = r#"<html><body><div class="body"><p>one<p>two</div><div class="after">Outside chrome</div></body></html>"#;
+    let opts = ExtractOptions {
+        format: OutputFormat::Text,
+        css_selector: Some("div.body".to_string()),
+        ..Default::default()
+    };
+    let result = extract(html, "https://example.com", "text/html", &opts).unwrap();
+    assert!(result.content.contains("one"), "{}", result.content);
+    assert!(result.content.contains("two"), "{}", result.content);
+    assert!(
+        !result.content.contains("Outside chrome"),
+        "omitted </p> must not keep the selection open: {}",
+        result.content
+    );
+}
+
+#[test]
+fn test_noise_with_omitted_li_end_tags_does_not_drop_rest_of_page() {
+    let html =
+        r"<html><body><nav><ul><li>Home<li>About</ul></nav><p>Article body here</p></body></html>";
+    let opts = ExtractOptions {
+        format: OutputFormat::Html,
+        ..Default::default()
+    };
+    let result = extract(html, "https://example.com", "text/html", &opts).unwrap();
+    assert!(
+        result.content.contains("Article body here"),
+        "content after nav survives omitted </li>: {}",
+        result.content
+    );
+    assert!(!result.content.contains("Home"), "{}", result.content);
 }
 
 // ---------------------------------------------------------------------------

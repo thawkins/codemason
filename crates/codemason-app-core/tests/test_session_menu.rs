@@ -7,8 +7,12 @@
 use crate::term_events::CrosstermAppExt;
 use crate::term_events::{KeyCode, KeyEvent, KeyModifiers};
 use codemason_agent::event::{Event, FinishReason};
+use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_app_core::app::App;
 use codemason_app_core::app::SpecImplState;
+use codemason_storage::SessionKind;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -27,6 +31,29 @@ async fn app_with_sidebar() -> (App, String, String) {
 
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+/// A running task of `agent` in `child`, spawned by `parent`.
+fn running_task(id: &str, parent: &str, child: &str) -> TaskEntry {
+    TaskEntry {
+        id: id.to_string(),
+        parent_session_id: parent.to_string(),
+        child_session_id: child.to_string(),
+        agent_name: "general".to_string(),
+        task_prompt: "x".to_string(),
+        background: true,
+        detached: false,
+        status: TaskStatus::Running,
+        result: None,
+        error: None,
+        created_at: chrono::Utc::now(),
+        completed_at: None,
+        reported: false,
+        waiter_count: 0,
+        output_file: None,
+        report_status: ReportStatus::default(),
+        time_bound_secs: None,
+    }
 }
 
 /// Write the two-task spec `sample` under `root`, and return the specs root and
@@ -72,6 +99,18 @@ async fn test_session_menu_fork_refuses_a_running_session() {
     assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
     assert!(app.status.contains("running"), "{}", app.status);
     app.session.is_processing = false;
+}
+
+#[tokio::test]
+async fn test_session_menu_fork_refuses_a_session_with_a_compacting_turn() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.compact_in_progress = true;
+
+    app.execute_slash_command("/session fork").await;
+
+    assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
+    assert!(app.status.contains("running"), "{}", app.status);
+    app.session.compact_in_progress = false;
 }
 
 #[tokio::test]
@@ -260,7 +299,7 @@ async fn test_session_menu_reset_refuses_a_busy_session() {
     let busy: [(
         &str,
         fn(&mut codemason_app_core::app::App, &std::sync::Arc<std::sync::atomic::AtomicBool>),
-    ); 5] = [
+    ); 6] = [
         ("a turn processing", |app, _| {
             app.session.is_processing = true
         }),
@@ -275,6 +314,9 @@ async fn test_session_menu_reset_refuses_a_busy_session() {
         }),
         ("a dispatched turn that has not started", |app, f| {
             app.session.cancel_flag = Some(f.clone());
+        }),
+        ("a send parked behind a compaction", |app, _| {
+            app.session.pending_send_after_compact = Some(("queued".to_string(), Vec::new()));
         }),
     ];
     for (what, set) in busy {
@@ -300,6 +342,7 @@ async fn test_session_menu_reset_refuses_a_busy_session() {
         app.session.auto_compact_in_progress = false;
         app.session.compress_in_progress = false;
         app.session.cancel_flag = None;
+        app.session.pending_send_after_compact = None;
     }
 }
 
@@ -639,5 +682,229 @@ async fn test_session_menu_delete_closes_an_opened_cron_session_that_is_running(
         app.session.session_id.as_deref(),
         Some(run),
         "the deleted session's view was closed"
+    );
+}
+
+/// A run executing in a closed session (a cron run in its own session) is
+/// still busy: resetting would delete the transcript the run writes back.
+#[tokio::test]
+async fn test_session_menu_reset_refuses_a_run_in_a_closed_session() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let run = "test2-run-0100";
+    app.storage
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .expect("cron session");
+    app.storage
+        .create_message(&codemason_agent::message::Message::user_text(run, "hello"))
+        .expect("message");
+    app.active_tasks
+        .push(running_task("t-reset", "cron-scheduler", run));
+
+    app.execute_slash_command(&format!("/session reset {run}"))
+        .await;
+
+    assert!(
+        !app.row_action_confirm_open(),
+        "no dialog while the run is in flight"
+    );
+    assert!(
+        app.status.contains("still working"),
+        "the refusal says what to wait for: {}",
+        app.status
+    );
+    assert_eq!(
+        app.storage.get_messages(run).expect("stored").len(),
+        1,
+        "nothing is removed while the run is in flight"
+    );
+}
+
+/// The registry is the live record for a run this window's mirror never saw:
+/// a reset must refuse while it holds a task in the session.
+#[tokio::test]
+async fn test_session_menu_reset_refuses_a_registry_run_in_a_closed_session() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let manager = support::attach_runtime(&mut app, 30);
+    let run = "test2-run-0101";
+    app.storage
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .expect("cron session");
+    app.active_tasks.clear();
+    let _flag = manager.insert_task_for_test(running_task("t-reset-reg", "cron-scheduler", run));
+
+    app.execute_slash_command(&format!("/session reset {run}"))
+        .await;
+
+    assert!(
+        !app.row_action_confirm_open(),
+        "no dialog while the registry run is in flight"
+    );
+    assert!(app.status.contains("still working"), "{}", app.status);
+}
+
+/// The started-elsewhere exemption applies only to the run itself: a user
+/// turn running in the same session is not exempt.
+#[tokio::test]
+async fn test_session_menu_delete_refuses_a_user_turn_beside_a_cron_run() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let run = "test2-run-0102";
+    app.storage
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .expect("cron session");
+    app.execute_slash_command(&format!("/session switch {run}"))
+        .await;
+    assert_eq!(app.session.session_id.as_deref(), Some(run));
+    // A turn this window dispatched carries a cancel flag; the exempt cron
+    // run merely bound to the view does not.
+    app.session.is_processing = true;
+    app.session.cancel_flag = Some(Arc::new(AtomicBool::new(false)));
+    app.active_tasks
+        .push(running_task("t4", "cron-scheduler", run));
+
+    app.execute_slash_command(&format!("/session delete {run}"))
+        .await;
+
+    assert!(
+        !app.row_action_confirm_open(),
+        "the user's own running turn is not exempt from the delete guard"
+    );
+    assert!(app.status.contains("running"), "{}", app.status);
+}
+
+/// Deleting a parent closes the focused view of a child in the same tree too,
+/// instead of leaving a view naming a session whose rows are gone.
+#[tokio::test]
+async fn test_session_menu_delete_closes_a_focused_child_view() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    let child = format!("{b}-child");
+    app.storage
+        .create_session_with(&child, "/nonexistent/menu", Some(&b), SessionKind::Subagent)
+        .expect("child");
+    app.switch_to_session(&child).expect("focus child");
+    assert_eq!(app.session.session_id.as_deref(), Some(child.as_str()));
+
+    app.execute_slash_command(&format!("/session delete {b}"))
+        .await;
+    assert!(app.row_action_confirm_open(), "{}", app.status);
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(app.storage.get_session(&b).expect("get").is_none());
+    assert!(app.storage.get_session(&child).expect("get").is_none());
+    assert_ne!(
+        app.session.session_id.as_deref(),
+        Some(child.as_str()),
+        "the deleted child's focused view was closed"
+    );
+}
+
+/// Single-session archive refuses a session with a running sub-agent, the
+/// same guard the bulk archive applies.
+#[tokio::test]
+async fn test_session_menu_archive_refuses_a_session_with_a_running_child() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    let child = format!("{b}-child");
+    app.storage
+        .create_session_with(&child, "/nonexistent/menu", Some(&b), SessionKind::Subagent)
+        .expect("child");
+    app.active_tasks.push(running_task("t-child", &b, &child));
+
+    app.execute_slash_command("/session archive").await;
+
+    assert!(app.status.contains("still running"), "{}", app.status);
+    let row = app
+        .storage
+        .get_session(&b)
+        .expect("get")
+        .expect("the session stays");
+    assert!(row.archived_at.is_none(), "the session stays unarchived");
+    assert!(
+        app.storage
+            .list_archived_sessions()
+            .expect("archived")
+            .iter()
+            .all(|r| r.id != b)
+    );
+}
+
+/// Archiving the focused session stops a cron run started in it on someone
+/// else's behalf, as deleting it does, and closes the view.
+#[tokio::test]
+async fn test_session_menu_archive_stops_a_cron_run_in_the_focused_session() {
+    let (mut app, _a, _b) = app_with_sidebar().await;
+    let manager = support::attach_runtime(&mut app, 30);
+    let run = "test2-run-0103";
+    app.storage
+        .create_session_with(run, "/nonexistent/menu", None, SessionKind::Cron)
+        .expect("cron session");
+    app.execute_slash_command(&format!("/session switch {run}"))
+        .await;
+    assert_eq!(app.session.session_id.as_deref(), Some(run));
+    app.session.is_processing = true;
+    let cancel_flag = manager.insert_task_for_test(running_task("t-arch", "cron-scheduler", run));
+
+    app.execute_slash_command("/session archive").await;
+
+    let row = app
+        .storage
+        .get_session(run)
+        .expect("get")
+        .expect("the session stays");
+    assert!(row.archived_at.is_some(), "archived: {}", app.status);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !cancel_flag.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        cancel_flag.load(Ordering::Relaxed),
+        "the cron run was told to stop"
+    );
+    assert_ne!(
+        app.session.session_id.as_deref(),
+        Some(run),
+        "the archived session's view was closed"
+    );
+}
+
+/// Once the transcript is deleted, a failure clearing the unread mark must not
+/// skip the rest of the reset: the view, the processor cache and the remote
+/// mapping go with the deleted history.
+#[tokio::test]
+async fn test_session_menu_reset_finishes_when_the_unread_clear_fails() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.storage
+        .create_message(&codemason_agent::message::Message::user_text(&b, "hello"))
+        .expect("message");
+    app.session
+        .messages
+        .push(codemason_agent::message::Message::user_text(&b, "hello"));
+    codemason_agent::backend::remember_remote_session("remote-a", &b, "remote-session-1");
+    {
+        let conn = app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch(
+            "CREATE TRIGGER fail_unread BEFORE UPDATE OF unread ON sessions \
+             BEGIN SELECT RAISE(ABORT, 'unread write failed'); END;",
+        )
+        .expect("failing trigger");
+    }
+
+    app.execute_slash_command(&format!("/session reset {b}"))
+        .await;
+    app.handle_key_event(key(KeyCode::Right)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+
+    assert!(
+        app.storage.get_messages(&b).expect("stored").is_empty(),
+        "the transcript is deleted"
+    );
+    assert!(
+        app.session.messages.is_empty(),
+        "the view is cleared even though clearing unread failed: {}",
+        app.status
+    );
+    assert_eq!(
+        codemason_agent::backend::cached_remote_session("remote-a", &b),
+        None,
+        "the remote mapping goes with the deleted history"
     );
 }

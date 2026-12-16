@@ -2457,6 +2457,32 @@ impl TeamManager {
         lead_model: Option<&crate::agent::ModelRef>,
         working_dir: &Path,
     ) -> Result<String> {
+        self.spawn_teammate_internal_with_memory(
+            teammate_name,
+            agent_type,
+            prompt,
+            teammate_model,
+            lead_model,
+            working_dir,
+            super::config::MemoryScope::None,
+        )
+        .await
+    }
+
+    /// Like [`Self::spawn_teammate_internal`] but records `memory_scope` on
+    /// the member before its context is built, so the teammate's prompt sees
+    /// the requested team memory block on this spawn.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn spawn_teammate_internal_with_memory(
+        self: &Arc<Self>,
+        teammate_name: &str,
+        agent_type: &str,
+        prompt: &str,
+        teammate_model: Option<&crate::agent::ModelRef>,
+        lead_model: Option<&crate::agent::ModelRef>,
+        working_dir: &Path,
+        memory_scope: super::config::MemoryScope,
+    ) -> Result<String> {
         if self.stopped.load(Ordering::SeqCst) {
             anyhow::bail!(
                 "team '{}' runtime is stopped; teammate '{teammate_name}' was not spawned",
@@ -2467,7 +2493,12 @@ impl TeamManager {
             self.resolve_spawn_agent_type(teammate_name, agent_type, working_dir);
 
         let agent_id = self
-            .reserve_member(teammate_name, &resolved_agent_type, teammate_model)
+            .reserve_member(
+                teammate_name,
+                &resolved_agent_type,
+                teammate_model,
+                memory_scope,
+            )
             .await?;
         // spawn_lock released here - concurrent spawns may proceed.
 
@@ -2661,6 +2692,7 @@ impl TeamManager {
         teammate_name: &str,
         resolved_agent_type: &str,
         teammate_model: Option<&crate::agent::ModelRef>,
+        memory_scope: super::config::MemoryScope,
     ) -> Result<String> {
         let _guard = self.spawn_lock.lock().await;
         // The roster read, the cap check, the id allocation and the
@@ -2728,12 +2760,18 @@ impl TeamManager {
             // Spawning` against the transition table instead of bypassing it.
             let id = if let Some(existing) = existing {
                 tracing::debug!(team = %self.team_name, teammate = %teammate_name, agent_id = %existing.agent_id, "Reusing existing member record for spawn");
+                if memory_scope != super::config::MemoryScope::None
+                    && let Some(member) = config.member_by_id_mut(&existing.agent_id)
+                {
+                    member.memory_scope = memory_scope;
+                }
                 existing.agent_id.clone()
             } else {
                 let id = config.next_agent_id();
                 tracing::info!(team = %self.team_name, teammate = %teammate_name, agent_id = %id, "Allocating new agent id and recording Spawning member");
                 let mut member = TeamMember::new(teammate_name, &id, resolved_agent_type);
                 member.model_override = teammate_model.cloned();
+                member.memory_scope = memory_scope;
                 config.members.push(member);
                 id
             };
@@ -4203,6 +4241,7 @@ impl TeamManagerInterface for TeamManager {
         teammate_model: Option<&crate::agent::ModelRef>,
         lead_model: Option<&crate::agent::ModelRef>,
         working_dir: &Path,
+        memory_scope: crate::team::MemoryScope,
     ) -> Result<String> {
         // A manager drives exactly one team; a spawn for another team would
         // be written into this team's roster while reported as the other's.
@@ -4217,13 +4256,14 @@ impl TeamManagerInterface for TeamManager {
         // strong handle on the manager; the trait gives only `&self`.
         let manager = self.self_handle()?;
         manager
-            .spawn_teammate_internal(
+            .spawn_teammate_internal_with_memory(
                 teammate_name,
                 agent_type,
                 prompt,
                 teammate_model,
                 lead_model,
                 working_dir,
+                memory_scope,
             )
             .await
     }

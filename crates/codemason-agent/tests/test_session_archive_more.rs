@@ -9,7 +9,7 @@
 //! the global-state directory is redirected to a temp dir so the loop-state
 //! paths never touch the real `~/.config/codemason`.
 
-#![allow(unsafe_code)]
+#![allow(unsafe_code, clippy::await_holding_lock)]
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -26,8 +26,8 @@ use serde_json::json;
 
 // ---------------------------------------------------------------------------
 // Global-state isolation: redirect XDG_CONFIG_HOME so loop-state I/O lands in
-// a temp dir. Process-global mutation is serialised with `serial_test::serial`
-// and the guard restores the previous value on drop.
+// a temp dir. Process-global mutation is serialised with the crate-wide
+// `global_env_lock` and the guard restores the previous value on drop.
 // ---------------------------------------------------------------------------
 
 struct EnvGuard {
@@ -38,7 +38,7 @@ struct EnvGuard {
 impl EnvGuard {
     fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
         let prev = std::env::var_os(key);
-        // SAFETY: process-global mutation, serialised by `serial_test::serial`.
+        // SAFETY: process-global mutation, serialised by `global_env_lock`.
         unsafe { std::env::set_var(key, value) };
         Self { key, prev }
     }
@@ -164,8 +164,8 @@ fn manifest_json(session_directory: &str, files: serde_json::Value) -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-#[serial_test::serial]
 async fn export_and_import_round_trip_all_sidecars() {
+    let _lock = crate::global_env_lock();
     let config_root = crate::test_temp_dir().expect("config root");
     let _env = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
 
@@ -240,7 +240,8 @@ async fn export_and_import_round_trip_all_sidecars() {
         "the loop state is restored"
     );
     assert!(result.checksums_verified);
-    assert_eq!(target.list_cron_events().expect("list cron").len(), 1);
+    let imported_cron = target.list_cron_events().expect("list cron");
+    assert_eq!(imported_cron.len(), 1);
     let imported = target
         .list_trigger_rules_for(&result.session_id)
         .expect("list rules");
@@ -249,8 +250,11 @@ async fn export_and_import_round_trip_all_sidecars() {
         imported[0].rule.enabled,
         "activate_triggers keeps the rule on"
     );
+    // Import re-keys the restored loop state under the imported job's fresh id;
+    // reading `cron-1.txt` back would only see the file the test seeded.
     assert_eq!(
-        std::fs::read_to_string(loop_state_dir.join("cron-1.txt")).expect("restored"),
+        std::fs::read_to_string(loop_state_dir.join(format!("{}.txt", imported_cron[0].id)))
+            .expect("loop state under the imported job's id"),
         "loop state body"
     );
 }
@@ -263,7 +267,6 @@ async fn export_and_import_round_trip_all_sidecars() {
 /// back out of an archive still keeping its session history, rather than
 /// silently reverting to a restart-each-run event.
 #[tokio::test]
-#[serial_test::serial]
 async fn export_and_import_preserves_a_keep_session_cron_job() {
     let (storage, session_id) = seeded_storage();
     let mut cron = CronEvent::new(
@@ -358,7 +361,6 @@ async fn import_defaults_a_cron_job_without_a_reset_session_key_to_restart() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn export_triggers_without_an_engine_yields_no_rules() {
     // `include_triggers` with `None` for the engine maps to an empty list.
     let (storage, session_id) = seeded_storage();
@@ -682,8 +684,8 @@ async fn import_keeps_cron_schedule_form_start_and_enabled_flag() {
 /// job got a fresh id and `stateful = false`, so no job ever read it. The
 /// state must land under the imported job's id, and the job stay stateful.
 #[tokio::test]
-#[serial_test::serial]
 async fn import_rekeys_loop_state_to_the_imported_cron_job() {
+    let _lock = crate::global_env_lock();
     let config_root = crate::test_temp_dir().expect("config root");
     let _env = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
 
@@ -895,8 +897,8 @@ async fn import_rejects_manifest_checksum_keys_outside_the_extraction_dir() {
 /// A symlinked loop-state entry in an archive is not restored: copying through
 /// it would pull a local file into the imported job's prompt.
 #[tokio::test]
-#[serial_test::serial]
 async fn import_skips_symlinked_loop_state_entries() {
+    let _lock = crate::global_env_lock();
     let config_root = crate::test_temp_dir().expect("config root");
     let _env = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
 
@@ -940,5 +942,125 @@ async fn import_skips_symlinked_loop_state_entries() {
     assert!(
         restored.is_empty(),
         "no loop-state file may be created from the link: {restored:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Import rollback and zip-bomb bounds
+// ---------------------------------------------------------------------------
+
+/// A raw tar entry whose header declares `declared_size` bytes without carrying
+/// them, for exercising the decompressed-size bound (a crafted zip bomb).
+fn raw_entry_with_declared_size(name: &str, declared_size: u64) -> Vec<u8> {
+    let mut header = [0u8; 512];
+    let nb = name.as_bytes();
+    header[..nb.len()].copy_from_slice(nb);
+    header[100..108].copy_from_slice(b"0000644\0");
+    header[108..116].copy_from_slice(b"0000000\0");
+    header[116..124].copy_from_slice(b"0000000\0");
+    let size = format!("{declared_size:011o}\0");
+    header[124..136].copy_from_slice(size.as_bytes());
+    let mtime = format!("{:011o}\0", 0u64);
+    header[136..148].copy_from_slice(mtime.as_bytes());
+    header[148..156].copy_from_slice(b"        ");
+    header[156] = b'0';
+    let sum: u32 = header.iter().map(|&b| u32::from(b)).sum();
+    let checksum = format!("{sum:06o}\0 ");
+    header[148..156].copy_from_slice(checksum.as_bytes());
+    header.to_vec()
+}
+
+/// When the loop-state destination cannot be created, the import must fail
+/// before storing anything: a partial session with enabled cron jobs would be
+/// duplicated on retry and no `ImportResult` exists to clean it up from.
+#[tokio::test]
+#[serial_test::serial]
+async fn import_with_unwritable_loop_state_destination_persists_nothing() {
+    let config_root = crate::test_temp_dir().expect("config root");
+    let _env = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
+    // A regular file where the global `codemason` directory must be created
+    // makes `create_dir_all(codemason/loop-state)` fail.
+    std::fs::write(config_root.path().join("codemason"), b"not a directory").expect("blocker file");
+
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("unwritable-loop-state.tar.gz");
+    let cron_jobs = serde_json::to_vec(&json!([cron_export(
+        "cron-stateful",
+        "every 5m",
+        true,
+        true
+    )]))
+    .expect("cron json");
+    write_crafted_archive(
+        &archive_path,
+        &[
+            ("manifest.json", &manifest_json("/tmp", json!({}))),
+            ("transcript.json", b"[]"),
+            ("cron_jobs.json", &cron_jobs[..]),
+            ("loop-state/cron-stateful.txt", b"state"),
+        ],
+    );
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let config = ImportConfig {
+        activate_cron: true,
+        restore_loop_state: true,
+        verify_checksums: false,
+        ..Default::default()
+    };
+    let err = import_session_archive(&storage, &archive_path, &config)
+        .await
+        .expect_err("an unwritable loop-state destination must fail the import");
+    assert!(
+        format!("{err:#}").contains("loop-state"),
+        "error names the loop-state destination: {err:#}"
+    );
+    assert!(
+        storage.list_sessions().expect("sessions").is_empty(),
+        "no session may be stored when the loop-state restore cannot run"
+    );
+    assert!(
+        storage.list_cron_events().expect("cron").is_empty(),
+        "no cron job may be stored when the import fails"
+    );
+}
+
+/// The SEC-codemason-agent-002 guard refuses an archive with more entries than
+/// the limit rather than extracting without bound.
+#[tokio::test]
+async fn import_refuses_an_archive_over_the_entry_limit() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("too-many-entries.tar.gz");
+    let entries: Vec<Vec<u8>> = (0..10_001).map(|_| raw_entry("x", b"")).collect();
+    write_crafted_raw_archive(&archive_path, &entries);
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let err = import_session_archive(&storage, &archive_path, &ImportConfig::default())
+        .await
+        .expect_err("an archive over the entry limit must be refused");
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("refusing to extract") && text.contains("entries"),
+        "error reports the entry bound: {text}"
+    );
+}
+
+/// The SEC-codemason-agent-002 guard refuses an archive whose declared
+/// decompressed size exceeds the limit, without decompressing it.
+#[tokio::test]
+async fn import_refuses_an_archive_over_the_decompressed_size_limit() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let archive_path = dir.path().join("declared-size-bomb.tar.gz");
+    let bomb = raw_entry_with_declared_size("big.bin", 512 * 1024 * 1024 + 1);
+    write_crafted_raw_archive(&archive_path, &[bomb]);
+
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let err = import_session_archive(&storage, &archive_path, &ImportConfig::default())
+        .await
+        .expect_err("an archive over the declared-size limit must be refused");
+    let text = format!("{err:#}");
+    assert!(
+        text.contains("refusing to extract") && text.contains("decompresses"),
+        "error reports the size bound: {text}"
     );
 }

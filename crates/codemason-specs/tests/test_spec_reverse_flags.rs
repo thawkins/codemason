@@ -373,3 +373,30 @@ fn test_spec_help_reverse_row_shows_a_crate_example() {
         "the example must say where the spec lands: {help}"
     );
 }
+
+#[test]
+fn test_reverse_hosting_flag_before_scaffold_flags_is_kept() {
+    // A hosting flag given *before* `--language`/`--type` used to be collected
+    // as "hosting only" and dropped once the scaffold flags arrived, so the
+    // scaffold silently lost `--github` / `--gitlab`.
+    for (flag, expected) in [
+        (
+            "--github",
+            codemason_tools_extended::project_scaffold::HostingTarget::GitHub,
+        ),
+        (
+            "--gitlab",
+            codemason_tools_extended::project_scaffold::HostingTarget::GitLab,
+        ),
+    ] {
+        let cmd = parse_reverse(&format!("owner/repo {flag} --language rust --type cmdline"));
+        let SpecCommand::Reverse { scaffold, .. } = cmd else {
+            panic!("{flag} before the scaffold flags must still parse as Reverse");
+        };
+        assert_eq!(
+            scaffold.expect("scaffold request").hosting(),
+            Some(expected),
+            "{flag} given before --language/--type must reach the scaffold request"
+        );
+    }
+}

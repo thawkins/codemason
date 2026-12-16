@@ -25,8 +25,7 @@ use crate::web_gatherer::{
     DEFAULT_SEARCH_RETRY_BASE_DELAY_MS,
 };
 use crate::{
-    DEFAULT_LOCAL_CONCURRENCY, DEFAULT_MAX_LOCAL_SOURCES, DEFAULT_OA_MIN_FULL_TEXT_CHARS,
-    DEFAULT_WEB_PHASE_TIMEOUT_SECS,
+    DEFAULT_LOCAL_CONCURRENCY, DEFAULT_OA_MIN_FULL_TEXT_CHARS, DEFAULT_WEB_PHASE_TIMEOUT_SECS,
 };
 
 /// Front-end-agnostic inputs for a single research run.
@@ -474,7 +473,7 @@ pub fn effective_research_settings(
     limits.max_search_calls = session.web.max_search_calls;
     limits.local_concurrency = Some(session.local.local_concurrency);
     limits.local_phase_timeout_secs = session.local.local_phase_timeout_secs;
-    limits.max_local_sources = Some(session.local.max_local_sources);
+    limits.max_local_sources = Some(session.effective_local_budget());
     limits.max_synthesis_sources = session.analysis.max_synthesis_sources;
     limits.search_max_retries = Some(session.resilience.search_max_retries);
     limits.search_retry_base_delay_ms = Some(session.resilience.search_retry_base_delay_ms);
@@ -590,10 +589,13 @@ pub fn build_session_config(
         local: LocalConfig {
             // A configured 0 reads as unset: it would keep no local source
             // (the gatherer refuses a zero limit) rather than lift the cap.
+            // 0 = derive the effective budget from the selected depth (see
+            // `SessionConfig::effective_local_budget`); an explicit
+            // `--max-local-sources` always wins.
             max_local_sources: req
                 .max_local_sources
                 .or(limits.max_local_sources.filter(|n| *n > 0))
-                .unwrap_or(DEFAULT_MAX_LOCAL_SOURCES),
+                .unwrap_or(0),
             disable_local: !req.use_local,
             disable_specs: !req.use_specs,
             local_concurrency: req

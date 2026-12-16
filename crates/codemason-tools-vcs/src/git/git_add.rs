@@ -78,9 +78,13 @@ impl Tool for GitAddTool {
             ));
         }
 
-        let (stdout, stderr) = crate::git::run_git_async(args, ctx.working_dir.clone()).await?;
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = crate::git::run_git_checked_async(args, ctx.working_dir.clone()).await?;
 
-        if !stderr.is_empty() && stdout.trim().is_empty() {
+        if !success {
             return Ok(ToolOutput {
                 content: format!("git add error: {}", stderr.trim()),
                 metadata: None,

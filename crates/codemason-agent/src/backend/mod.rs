@@ -51,7 +51,7 @@ pub use remote::{
 };
 pub use secrets::{
     MapSecretResolver, ResolvedSecret, SecretResolver, StorageSecretResolver, container_env_args,
-    credential_names, resolve_descriptor_secrets,
+    container_env_vars, credential_names, resolve_descriptor_secrets,
 };
 
 use std::sync::Arc;
@@ -171,6 +171,14 @@ pub trait ExecutionBackend: Send + Sync {
     /// backend cannot run the call, or the tool's own error when the tool
     /// itself fails.
     async fn execute_tool(&self, call: BackendToolCall<'_>) -> anyhow::Result<ToolOutput>;
+
+    /// The credential-resolution failure that made this adapter fail closed,
+    /// when it was built from one (a remote credential miss is carried on the
+    /// adapter and reported at provisioning).
+    #[doc(hidden)]
+    fn credential_resolution_error(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The host-execution adapter: runs the tool exactly as today (FR-019).

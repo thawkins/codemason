@@ -492,11 +492,29 @@ impl HttpMcpClient {
     }
 }
 
+impl HttpMcpClient {
+    /// Query `tools/list` and report a failure instead of treating it as an
+    /// empty manifest.
+    ///
+    /// The trait's infallible [`McpClientBackend::list_tools`] keeps its
+    /// `Vec`-returning signature for callers that only want a best-effort view;
+    /// the connect and refresh paths use this so a transient failure fails the
+    /// operation (or keeps the cached tools) rather than wiping them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport/protocol error from `tools/list`.
+    pub async fn list_tools_result(&self) -> Result<Vec<McpToolDef>> {
+        let value = self.post("tools/list", serde_json::json!({})).await?;
+        Ok(parse_tool_list(value))
+    }
+}
+
 #[async_trait]
 impl McpClientBackend for HttpMcpClient {
     async fn list_tools(&self) -> Vec<McpToolDef> {
-        match self.post("tools/list", serde_json::json!({})).await {
-            Ok(value) => parse_tool_list(value),
+        match self.list_tools_result().await {
+            Ok(tools) => tools,
             Err(error) => {
                 tracing::warn!(error = %error, "failed to list HTTP MCP tools");
                 Vec::new()
@@ -515,7 +533,7 @@ impl McpClientBackend for HttpMcpClient {
     }
 
     async fn refresh_tools_for_server(&mut self, _server_id: &str) -> Result<Vec<McpToolDef>> {
-        Ok(self.list_tools().await)
+        self.list_tools_result().await
     }
 
     async fn call_tool(&self, _server_id: &str, tool_name: &str, input: Value) -> Result<Value> {

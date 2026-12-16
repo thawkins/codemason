@@ -599,49 +599,55 @@ fn narrow_by_selector(html: &str, selector: &str) -> Result<String, ExtractError
 /// between the first matching opening tag and its corresponding closing tag.
 fn extract_element_inner(html: &str, selector: &ParsedSelector) -> String {
     let tokens = tokenize_tags(html);
-    let mut depth = 0i32;
-    let mut matching_depth = -1i32;
+    let mut stack: Vec<String> = Vec::new();
+    let mut matched = false;
     let mut result = String::new();
 
     for token in &tokens {
         match token {
             HtmlToken::OpenTag { name, attrs } => {
-                if matching_depth < 0 && element_matches(name, attrs, selector) {
-                    matching_depth = depth;
-                    // Start capturing after this opening tag.
+                if !matched {
+                    if element_matches(name, attrs, selector) {
+                        matched = true;
+                        stack.push(name.clone());
+                    }
+                    continue;
                 }
-                if matching_depth >= 0 && depth > matching_depth {
-                    // Re-emit nested opening tags inside the matched element.
-                    result.push('<');
-                    result.push_str(name);
-                    emit_attrs(&mut result, attrs);
-                    result.push('>');
-                }
-                depth += 1;
+                // Re-emit nested opening tags inside the matched element.
+                result.push('<');
+                result.push_str(name);
+                emit_attrs(&mut result, attrs);
+                result.push('>');
+                stack.push(name.clone());
             }
             HtmlToken::SelfClosingTag { name, attrs } => {
-                if matching_depth >= 0 && depth > matching_depth {
+                if matched {
                     result.push('<');
                     result.push_str(name);
                     emit_attrs(&mut result, attrs);
                     result.push_str(" />");
                 }
-                // Self-closing tags don't affect depth.
             }
             HtmlToken::CloseTag { name } => {
-                depth -= 1;
-                if matching_depth >= 0 && depth == matching_depth {
-                    // We've reached the closing tag of the matched element.
+                if !matched {
+                    continue;
+                }
+                // Match the close tag to the element it actually closes, so
+                // omitted end tags (HTML5 `<p>`, `<li>`, ...) do not keep the
+                // matched element open past its own closing tag.
+                let Some(idx) = stack.iter().rposition(|open| open == name) else {
+                    continue;
+                };
+                stack.truncate(idx);
+                if stack.is_empty() {
                     return result;
                 }
-                if matching_depth >= 0 && depth > matching_depth {
-                    result.push_str("</");
-                    result.push_str(name);
-                    result.push('>');
-                }
+                result.push_str("</");
+                result.push_str(name);
+                result.push('>');
             }
             HtmlToken::Text(text) => {
-                if matching_depth >= 0 && depth > matching_depth {
+                if matched {
                     result.push_str(text);
                 }
             }
@@ -694,11 +700,11 @@ fn emit_attrs(result: &mut String, attrs: &[HtmlAttr]) {
 #[derive(Debug, Clone)]
 pub(crate) enum HtmlToken<'a> {
     /// An opening tag: `<div class="foo">`.
-    OpenTag { name: &'a str, attrs: Vec<HtmlAttr> },
+    OpenTag { name: String, attrs: Vec<HtmlAttr> },
     /// A self-closing tag: `<br />`, `<img ... />`.
-    SelfClosingTag { name: &'a str, attrs: Vec<HtmlAttr> },
+    SelfClosingTag { name: String, attrs: Vec<HtmlAttr> },
     /// A closing tag: `</div>`.
-    CloseTag { name: &'a str },
+    CloseTag { name: String },
     /// Raw text content between tags.
     Text(&'a str),
 }
@@ -722,7 +728,13 @@ pub(crate) fn tokenize_tags(html: &str) -> Vec<HtmlToken<'_>> {
     let mut text_start = 0;
 
     while pos < bytes.len() {
-        if bytes[pos] == b'<' {
+        // Only `<` followed by a tag-start byte opens a tag; a bare `<` in
+        // prose or code (`1 < 2`) stays part of the surrounding text.
+        if bytes[pos] == b'<' && is_tag_start(bytes.get(pos + 1).copied()) {
+            // No closing '>' - treat the rest as text.
+            let Some(end) = find_tag_end(html, pos) else {
+                break;
+            };
             // Emit any accumulated text.
             if pos > text_start {
                 let text = &html[text_start..pos];
@@ -730,17 +742,30 @@ pub(crate) fn tokenize_tags(html: &str) -> Vec<HtmlToken<'_>> {
                     tokens.push(HtmlToken::Text(text));
                 }
             }
-            // Find the closing '>'.
-            if let Some(end) = find_tag_end(html, pos) {
-                let tag_content = &html[pos + 1..end];
-                if let Some(token) = parse_tag(tag_content) {
+            let tag_content = &html[pos + 1..end];
+            let raw_text_name = parse_tag(tag_content).map(|token| match token {
+                HtmlToken::OpenTag { ref name, .. } if is_raw_text_tag(name) => {
+                    let name = name.clone();
                     tokens.push(token);
+                    Some(name)
                 }
-                pos = end + 1;
+                _ => {
+                    tokens.push(token);
+                    None
+                }
+            });
+            pos = end + 1;
+            text_start = pos;
+            if let Some(name) = raw_text_name.flatten() {
+                // Raw-text elements (script/style) may contain `<` that is not
+                // markup; skip straight to their closing tag.
+                if let Some(close_end) = find_raw_text_close(html, pos, &name) {
+                    tokens.push(HtmlToken::CloseTag { name });
+                    pos = close_end + 1;
+                } else {
+                    pos = html.len();
+                }
                 text_start = pos;
-            } else {
-                // No closing '>' - treat the rest as text.
-                break;
             }
         } else {
             pos += 1;
@@ -753,6 +778,40 @@ pub(crate) fn tokenize_tags(html: &str) -> Vec<HtmlToken<'_>> {
         }
     }
     tokens
+}
+
+/// Whether `next` can start an HTML tag after `<`.
+fn is_tag_start(next: Option<u8>) -> bool {
+    matches!(next, Some(b) if b.is_ascii_alphabetic() || b == b'/' || b == b'!' || b == b'?')
+}
+
+/// Whether `name` is an HTML raw-text element whose body is not markup.
+fn is_raw_text_tag(name: &str) -> bool {
+    name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style")
+}
+
+/// Find the `>` ending the closing tag for raw-text element `name`, starting
+/// the search at `start`.
+fn find_raw_text_close(html: &str, start: usize, name: &str) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let needle = name.as_bytes();
+    let mut pos = start;
+    while pos + 2 + needle.len() <= bytes.len() {
+        if bytes[pos] == b'<'
+            && bytes[pos + 1] == b'/'
+            && bytes[pos + 2..pos + 2 + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            let after = pos + 2 + needle.len();
+            let boundary = bytes
+                .get(after)
+                .is_none_or(|b| *b == b'>' || b.is_ascii_whitespace() || *b == b'/');
+            if boundary && let Some(end) = find_tag_end(html, pos) {
+                return Some(end);
+            }
+        }
+        pos += 1;
+    }
+    None
 }
 
 /// Find the position of the `>` that closes the tag starting at `start`.
@@ -788,9 +847,7 @@ fn parse_tag(content: &str) -> Option<HtmlToken<'_>> {
         if name.is_empty() {
             return None;
         }
-        return Some(HtmlToken::CloseTag {
-            name: leak_str(&name, rest),
-        });
+        return Some(HtmlToken::CloseTag { name });
     }
     // Comment or doctype: skip.
     if trimmed.starts_with("!--") || trimmed.starts_with('!') || trimmed.starts_with('?') {
@@ -823,36 +880,10 @@ fn parse_tag(content: &str) -> Option<HtmlToken<'_>> {
             | "wbr"
     );
     if is_self_closing || void {
-        Some(HtmlToken::SelfClosingTag {
-            name: leak_str(&name, name_part),
-            attrs,
-        })
+        Some(HtmlToken::SelfClosingTag { name, attrs })
     } else {
-        Some(HtmlToken::OpenTag {
-            name: leak_str(&name, name_part),
-            attrs,
-        })
+        Some(HtmlToken::OpenTag { name, attrs })
     }
-}
-
-/// Return a `&'a str` referencing the original slice that matches `value`.
-///
-/// We need the token to borrow from the input HTML, but we've computed a
-/// lowercased name. We search the original tag-name slice for a match - since
-/// tag names are ASCII, the lowercased version will appear in the original if
-/// it was already lowercase, or we fall back to a case-insensitive search.
-fn leak_str<'a>(value: &str, original: &'a str) -> &'a str {
-    // Try exact match first (common case: already lowercase).
-    if let Some(pos) = original.find(value) {
-        return &original[pos..pos + value.len()];
-    }
-    // Case-insensitive search.
-    let original_lower = original.to_ascii_lowercase();
-    if let Some(pos) = original_lower.find(value) {
-        return &original[pos..pos + value.len()];
-    }
-    // Fallback: return the original (shouldn't happen for valid HTML).
-    original
 }
 
 /// Split a tag's inner content into the tag name and the attribute string.
@@ -953,24 +984,26 @@ const NOISE_TAGS: &[&str] = &[
 fn strip_noise_tags(html: &str) -> String {
     let tokens = tokenize_tags(html);
     let mut result = String::with_capacity(html.len());
-    let mut skip_depth = 0i32;
+    let mut skip_stack: Vec<String> = Vec::new();
 
     for token in &tokens {
         match token {
             HtmlToken::OpenTag { name, attrs } => {
-                if skip_depth > 0 {
-                    skip_depth += 1;
-                } else if NOISE_TAGS.contains(name) {
-                    skip_depth = 1;
+                if skip_stack.is_empty() {
+                    if NOISE_TAGS.contains(&name.as_str()) {
+                        skip_stack.push(name.clone());
+                    } else {
+                        result.push('<');
+                        result.push_str(name);
+                        emit_attrs(&mut result, attrs);
+                        result.push('>');
+                    }
                 } else {
-                    result.push('<');
-                    result.push_str(name);
-                    emit_attrs(&mut result, attrs);
-                    result.push('>');
+                    skip_stack.push(name.clone());
                 }
             }
             HtmlToken::SelfClosingTag { name, attrs } => {
-                if skip_depth == 0 && !NOISE_TAGS.contains(name) {
+                if skip_stack.is_empty() && !NOISE_TAGS.contains(&name.as_str()) {
                     result.push('<');
                     result.push_str(name);
                     emit_attrs(&mut result, attrs);
@@ -978,16 +1011,19 @@ fn strip_noise_tags(html: &str) -> String {
                 }
             }
             HtmlToken::CloseTag { name } => {
-                if skip_depth > 0 {
-                    skip_depth -= 1;
-                } else {
+                if skip_stack.is_empty() {
                     result.push_str("</");
                     result.push_str(name);
                     result.push('>');
+                } else if let Some(idx) = skip_stack.iter().rposition(|open| open == name) {
+                    // Only the close tag matching an element opened inside the
+                    // skipped region ends the skip; an omitted end tag such as
+                    // `<li>` no longer leaves the rest of the page skipped.
+                    skip_stack.truncate(idx);
                 }
             }
             HtmlToken::Text(text) => {
-                if skip_depth == 0 {
+                if skip_stack.is_empty() {
                     result.push_str(text);
                 }
             }

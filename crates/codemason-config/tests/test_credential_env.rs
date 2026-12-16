@@ -39,6 +39,19 @@ fn test_read_credential_env_trims_and_rejects_blank() {
 #[test]
 #[serial_test::serial]
 fn test_first_credential_env_precedence_and_blank_skip() {
+    // Both non-blank: the first name wins even though the second has a value.
+    set_var("CODEMASON_TEST_CRED_PRIMARY", "first");
+    set_var("CODEMASON_TEST_CRED_SECONDARY", "second");
+    assert_eq!(
+        first_credential_env(&[
+            "CODEMASON_TEST_CRED_PRIMARY",
+            "CODEMASON_TEST_CRED_SECONDARY"
+        ])
+        .as_deref(),
+        Some("first"),
+        "the higher-precedence variable must win when both are set"
+    );
+
     set_var("CODEMASON_TEST_CRED_PRIMARY", "   ");
     set_var("CODEMASON_TEST_CRED_SECONDARY", "secondary-token");
     assert_eq!(
@@ -62,6 +75,12 @@ fn test_provider_credential_env_vars_known_ids() {
     assert_eq!(
         provider_credential_env_vars("ollama_cloud"),
         &["OLLAMA_CLOUD_API_KEY", "OLLAMA_API_KEY"]
+    );
+    // Copilot's canonical env list must agree with the provider's resolver: it
+    // reads GITHUB_COPILOT_TOKEN only, so a bare GITHUB_TOKEN is not listed.
+    assert_eq!(
+        provider_credential_env_vars("copilot"),
+        &["GITHUB_COPILOT_TOKEN"]
     );
     // Ollama local keyless provider has no env key.
     assert_eq!(provider_credential_env_vars("ollama").len(), 0);

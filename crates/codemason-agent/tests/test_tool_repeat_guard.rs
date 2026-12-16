@@ -610,3 +610,73 @@ async fn test_auto_approve_run_denies_without_prompting() -> Result<()> {
     assert_eq!(prompt_count, 0, "auto-approve runs must not prompt");
     Ok(())
 }
+
+/// A permission reply carrying another session's id must not answer the
+/// repeat-guard prompt: the guard keeps waiting and times out to a denial.
+#[tokio::test]
+async fn test_cross_session_reply_is_ignored_by_the_repeat_guard() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(64));
+    let repeats = std::iter::repeat_n(think_call(), 6).collect::<Vec<_>>();
+    let (processor, working_dir, _captured, _dir) = make_processor(
+        event_bus.clone(),
+        [repeats, vec![ScriptedReply::TextOnly("done")]].concat(),
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    let answer_bus = event_bus.clone();
+    let responder = tokio::spawn(async move {
+        let mut rx = answer_bus.subscribe();
+        loop {
+            match rx.recv().await {
+                Ok(Event::PermissionRequested {
+                    request_id,
+                    permission,
+                    ..
+                }) if permission == "tool:repeat" => {
+                    answer_bus.publish(Event::PermissionReplied {
+                        session_id: "another-session".to_string(),
+                        request_id,
+                        allowed: true,
+                        decision: codemason_agent::permission::PermissionDecision::Once,
+                    });
+                }
+                Ok(_) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+
+    let timeout_config: CodemasonConfig =
+        serde_json::from_str(r#"{"loop":{"checkpoint_timeout_secs":2}}"#)
+            .expect("valid timeout config JSON");
+    *processor.cached_config.lock() = Some(CachedConfig {
+        config: Arc::new(timeout_config),
+        file_mtimes: Vec::new(),
+        env_overrides_present: false,
+    });
+
+    let reply = processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn completes");
+    responder.abort();
+
+    let texts = tool_result_texts(&reply);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("identical arguments")
+                && t.contains("no user reply arrived in time")),
+        "the forged reply must not approve the call; expected a timeout denial, got: {texts:?}"
+    );
+    Ok(())
+}

@@ -287,6 +287,66 @@ fn test_request_token_tracker_matches_full_estimate() {
     );
 }
 
+/// PERF-036: an image part costs `IMAGE_TOKEN_ESTIMATE` whatever its URL length,
+/// so the tracker's memo key must carry the image count as well as the byte
+/// length. Swapping an image for equal-length text (or two images for one of
+/// the same total URL length) leaves the byte length unchanged while the cost
+/// moves by a whole image; the tracker must recompute rather than return the
+/// stale total.
+#[test]
+fn test_request_token_tracker_matches_full_estimate_across_image_edits() {
+    let tools: Vec<ToolDefinition> = vec![];
+    let system = Some("you are a coding agent");
+    let url = "data:image/png;base64,AAAA"; // 26 bytes
+    let image_message = |urls: &[&str]| ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(
+            urls.iter()
+                .map(|url| ContentPart::ImageUrl {
+                    url: (*url).to_string(),
+                })
+                .collect(),
+        ),
+    };
+    let text_message = |text: &str| ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(vec![ContentPart::Text {
+            text: text.to_string(),
+        }]),
+    };
+
+    let mut tracker = RequestTokenTracker::new();
+    let mut messages = vec![image_message(&[url])];
+    assert_eq!(
+        tracker.estimate(system, &messages, &tools, None),
+        estimate_request_tokens(system, &messages, &tools)
+    );
+
+    // Equal-byte-length swap: the image's URL is replaced by text of the same
+    // length, so the byte detector alone would see no change.
+    messages[0] = text_message(url);
+    assert_eq!(
+        tracker.estimate(system, &messages, &tools, None),
+        estimate_request_tokens(system, &messages, &tools),
+        "an image swapped for equal-length text must be re-costed"
+    );
+
+    // Same total URL length, one image becomes two.
+    let half_a = &url[..13];
+    let half_b = &url[13..];
+    messages[0] = image_message(&[url]);
+    assert_eq!(
+        tracker.estimate(system, &messages, &tools, None),
+        estimate_request_tokens(system, &messages, &tools)
+    );
+    messages[0] = image_message(&[half_a, half_b]);
+    assert_eq!(
+        tracker.estimate(system, &messages, &tools, None),
+        estimate_request_tokens(system, &messages, &tools),
+        "toggling the image count at the same byte length must be re-costed"
+    );
+}
+
 // --- anchored_request_tokens -------------------------------------------------
 
 use crate::compaction::estimator::anchored_request_tokens;

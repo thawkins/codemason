@@ -4,7 +4,8 @@
 //! `.codemason/commands/` directory of the project defines the slash command
 //! `/<name>`. The file body is a prompt template that is sent to the agent as a
 //! user turn; an optional `---` frontmatter block may carry a `description`.
-//! A project file replaces a user-global file of the same name.
+//! A project file replaces a user-global file of the same name, and the
+//! replacement is reported as a diagnostic naming both files.
 //!
 //! Placeholders in the body:
 //!
@@ -46,12 +47,30 @@ pub fn global_commands_dir() -> Option<PathBuf> {
 }
 
 /// Walks up from `working_dir` to the nearest `.codemason/commands/` directory.
+///
+/// The walk stops at the project root (a directory holding `.git`) and never
+/// checks the user's home directory or anything above it, so a project cannot
+/// pick up a legacy `~/.codemason/commands/` directory as if it were part of
+/// the checkout.
 #[must_use]
 pub fn find_project_commands_dir(working_dir: &Path) -> Option<PathBuf> {
-    working_dir
-        .ancestors()
-        .map(|dir| dir.join(".codemason").join(COMMANDS_DIR))
-        .find(|candidate| candidate.is_dir())
+    let home = codemason_config::user_dirs::home_dir();
+    for dir in working_dir.ancestors() {
+        if home
+            .as_deref()
+            .is_some_and(|h| h == dir || h.starts_with(dir))
+        {
+            break;
+        }
+        let candidate = dir.join(".codemason").join(COMMANDS_DIR);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+        if dir.join(".git").exists() || dir.parent().is_none() {
+            break;
+        }
+    }
+    None
 }
 
 /// Loads the user-defined commands visible from `working_dir`.
@@ -73,7 +92,8 @@ pub fn load_user_commands(
 
 /// Loads commands from `dirs`, lowest priority first.
 ///
-/// A later directory replaces a same-named command from an earlier one.
+/// A later directory replaces a same-named command from an earlier one and
+/// emits a diagnostic naming both files so the shadowing is visible.
 /// Subdirectories and non-`.md` files are ignored. See [`load_user_commands`]
 /// for the collision rule and the return value.
 #[must_use]
@@ -90,12 +110,51 @@ pub fn load_user_commands_from(
         let mut paths: Vec<PathBuf> = entries
             .filter_map(Result::ok)
             .map(|entry| entry.path())
-            .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "md"))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
             .collect();
         paths.sort();
         for path in paths {
+            // A symlinked command file would make the loader read a file from
+            // outside the commands directory and hand its contents to the
+            // model as a prompt; refuse it (and anything that canonicalises
+            // outside the directory) with a diagnostic.
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    diagnostics.push(format!(
+                        "{}: refusing a symlinked command file",
+                        path.display()
+                    ));
+                    continue;
+                }
+                Ok(meta) if !meta.is_file() => continue,
+                Err(e) => {
+                    diagnostics.push(format!("{}: {e}", path.display()));
+                    continue;
+                }
+                Ok(_) => {}
+            }
+            if let (Ok(canon_dir), Ok(canon_path)) =
+                (std::fs::canonicalize(dir), std::fs::canonicalize(&path))
+                && !canon_path.starts_with(&canon_dir)
+            {
+                diagnostics.push(format!(
+                    "{}: command file resolves outside its directory",
+                    path.display()
+                ));
+                continue;
+            }
             match load_command_file(&path, existing) {
                 Ok(command) => {
+                    if let Some(shadowed) = commands.get(&command.name) {
+                        // A project checkout must not silently replace a
+                        // command the user trusted from their global config.
+                        diagnostics.push(format!(
+                            "`/{}` from {} shadows {}",
+                            command.name,
+                            command.path.display(),
+                            shadowed.path.display()
+                        ));
+                    }
                     commands.insert(command.name.clone(), command);
                 }
                 Err(reason) => diagnostics.push(format!("{}: {reason}", path.display())),

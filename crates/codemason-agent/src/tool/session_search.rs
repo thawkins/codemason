@@ -44,7 +44,9 @@ impl Tool for SessionSearchTool {
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum total results to return (default: 10)"
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Maximum total results to return (default: 10, max: 200)"
                 },
                 "max_per_session": {
                     "type": "integer",
@@ -60,7 +62,7 @@ impl Tool for SessionSearchTool {
                 },
                 "working_dir": {
                     "type": "string",
-                    "description": "Filter to sessions created in this working directory"
+                    "description": "Filter to sessions created in this working directory (default: the current session's working directory)"
                 },
                 "roles": {
                     "type": "array",
@@ -102,46 +104,41 @@ impl Tool for SessionSearchTool {
             .as_deref()
             .context("session_search requires storage (SQLite) but none is available")?;
 
+        let limit = input["limit"].as_u64().unwrap_or(10).clamp(
+            1,
+            codemason_storage::storage::SESSION_SEARCH_MAX_LIMIT as u64,
+        ) as usize;
+        let roles: Option<Vec<String>> = input["roles"].as_array().map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        });
+        // Explicitly asking for the compaction role honours it even when
+        // `include_system` is left at its default (false).
+        let wants_compaction = roles
+            .as_ref()
+            .is_some_and(|roles| roles.iter().any(|r| r == "compaction"));
+        // Default the search scope to this session's workspace so another
+        // project's transcripts are only searched when explicitly named.
+        let working_dir = input["working_dir"]
+            .as_str()
+            .map(|s| s.to_string())
+            .or_else(|| Some(ctx.working_dir.to_string_lossy().into_owned()));
+
         let params = codemason_storage::SessionSearchParams {
             query: query.to_string(),
-            limit: input["limit"].as_u64().unwrap_or(10) as usize,
+            limit,
             max_per_session: input["max_per_session"].as_u64().map(|v| v as usize),
             since: input["since"].as_str().map(|s| s.to_string()),
             until: input["until"].as_str().map(|s| s.to_string()),
-            working_dir: input["working_dir"].as_str().map(|s| s.to_string()),
-            roles: input["roles"].as_array().map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect()
-            }),
+            working_dir,
+            roles,
             include_tools: input["include_tools"].as_bool().unwrap_or(true),
-            include_system: input["include_system"].as_bool().unwrap_or(false),
+            include_system: input["include_system"].as_bool().unwrap_or(false) || wants_compaction,
             session_id: input["session_id"].as_str().map(|s| s.to_string()),
         };
 
-        // Role-based compaction filtering: treat compaction as system content.
-        if !params.include_system {
-            if let Some(ref roles) = params.roles {
-                if roles.iter().any(|r| r == "compaction") {
-                    // User explicitly asked for compaction; respect it.
-                } else {
-                    // Keep requested roles but still exclude compaction.
-                }
-            }
-        }
-
-        let mut results = storage.search_session_messages(&params)?;
-
-        // Post-filter tool/system content when SQLite cannot express it.
-        results.retain(|r| {
-            if !params.include_system && r.role == "compaction" {
-                return false;
-            }
-            if !params.include_tools && r.content.contains("[tool:") {
-                return false;
-            }
-            true
-        });
+        let results = storage.search_session_messages(&params)?;
 
         let context_turns = input["context_turns"].as_u64().unwrap_or(0) as usize;
         let output = format_session_results(storage, &results, query, context_turns)?;

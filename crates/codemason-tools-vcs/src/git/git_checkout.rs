@@ -82,16 +82,23 @@ impl Tool for GitCheckoutTool {
 
             let create = input["create_branch"].as_bool().unwrap_or(false);
 
+            // `git switch` never falls back to restoring paths when its
+            // operand names no branch, so a file path passed in `branch`
+            // cannot silently discard that file's uncommitted changes.
             if create {
-                args = vec!["checkout".to_string(), "-b".to_string(), branch.to_string()];
+                args = vec!["switch".to_string(), "-c".to_string(), branch.to_string()];
             } else {
-                args = vec!["checkout".to_string(), branch.to_string()];
+                args = vec!["switch".to_string(), branch.to_string()];
             }
         }
 
-        let (stdout, stderr) = crate::git::run_git_async(args, ctx.working_dir.clone()).await?;
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = crate::git::run_git_checked_async(args, ctx.working_dir.clone()).await?;
 
-        if !stderr.is_empty() && stdout.trim().is_empty() {
+        if !success {
             return Ok(ToolOutput {
                 content: format!("git checkout error: {}", stderr.trim()),
                 metadata: None,

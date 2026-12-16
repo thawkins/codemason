@@ -14,11 +14,19 @@ use anyhow::{Context, Result, bail};
 use futures::Stream;
 
 use super::router_classifier::{AttachmentInfo, ClassificationResult, PromptClassifier};
-use super::router_config::{RouterConfig, TierConfig, TierEntry};
+use super::router_config::{RouterConfig, Tier, TierConfig, TierEntry};
 use super::router_modifiers;
 use crate::llm::{ChatRequest, LlmClient, StreamEvent};
 use crate::provider::ProviderRegistry;
 use codemason_types::provider_auth::ProviderAuthSource;
+
+/// Routing decision reused by continuation calls: the selected tier entry and
+/// the request timeout resolved for the tier it came from.
+#[derive(Clone)]
+struct CachedDecision {
+    entry: TierEntry,
+    timeout_ms: u64,
+}
 
 /// LLM client that routes requests based on prompt classification.
 ///
@@ -40,7 +48,7 @@ pub struct RouterClient {
     /// Cached routing decision from the most recent fresh-prompt classification.
     /// Reused for continuation calls (tool-result messages) so the router does
     /// not re-classify or re-log after every tool execution.
-    cached_entry: Mutex<Option<TierEntry>>,
+    cached_entry: Mutex<Option<CachedDecision>>,
     /// Cache of downstream `(provider, model)` -> client so a delegated call
     /// reuses a warm client (and its connection pool) instead of rebuilding
     /// one - and re-establishing TLS/keep-alive - on every loop step (H2).
@@ -200,53 +208,87 @@ impl LlmClient for RouterClient {
         if is_continuation
             && let Some(cached) = self.cached_entry.lock().ok().and_then(|g| g.clone())
         {
-            return self.delegate_downstream(cached, request).await;
+            return self
+                .delegate_downstream(cached.entry, request, cached.timeout_ms)
+                .await;
         }
 
-        // Build history text from the messages before the current user prompt.
-        // The prompt itself is classified separately, so including it would
-        // make every request look like it has prior context.
+        let needs_tools = !request.tools.is_empty();
+
+        // FR-026: a disabled router passes the request straight to the MEDIUM
+        // tier without classifying it.
+        if !self.config.enabled {
+            let medium = self.config.tier_config(Tier::Medium);
+            let entry = select_tier_entry(
+                &medium,
+                attachments.has_media(),
+                needs_tools,
+                self.registry.as_deref(),
+            )
+            .cloned()
+            .or_else(|| {
+                select_tier_entry_with_fallback(
+                    &self.config,
+                    Tier::Medium,
+                    attachments.has_media(),
+                    needs_tools,
+                    self.registry.as_deref(),
+                )
+                .map(|(entry, _)| entry)
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Router is disabled and no suitable model is configured for the MEDIUM tier."
+                )
+            })?;
+            let timeout_ms = self.timeout_ms_for_tier(Tier::Medium);
+            return self.delegate_downstream(entry, request, timeout_ms).await;
+        }
+
+        // The prompt is the most recent real user message. A continuation
+        // whose cached decision was lost (client eviction, credential
+        // rotation or a resumed session) ends on a tool-results message, which
+        // carries no text: classifying it would score every dimension to zero
+        // and cache the SIMPLE tier for the rest of the loop, so use the last
+        // real user message instead.
         let prompt_idx = request
             .messages
             .iter()
-            .rposition(|m| m.role == "user")
+            .rposition(|m| m.role == "user" && !message_is_tool_results(m))
             .unwrap_or(request.messages.len());
-        let history_text = request.messages[..prompt_idx]
+        let prompt = request
+            .messages
+            .get(prompt_idx)
+            .map(message_text)
+            .unwrap_or_default();
+
+        // Build history text from the messages before the current user prompt,
+        // limited to the configured number of recent messages (`context_messages`).
+        // The prompt itself is classified separately, so including it would
+        // make every request look like it has prior context.
+        let history_start = prompt_idx.saturating_sub(self.config.context_messages);
+        let history_text = request.messages[history_start..prompt_idx]
             .iter()
-            .map(|m| match &m.content {
-                crate::llm::ChatContent::Text(t) => t.as_str(),
-                crate::llm::ChatContent::Parts(parts) => parts
-                    .iter()
-                    .find_map(|p| match p {
-                        crate::llm::ContentPart::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .unwrap_or(""),
-            })
+            .map(message_text)
             .collect::<Vec<_>>()
             .join(" ");
 
-        // Extract the prompt from the last user message.
-        let prompt = request
-            .messages
-            .iter()
-            .rev()
-            .find(|m| m.role == "user")
-            .map(|m| match &m.content {
-                crate::llm::ChatContent::Text(t) => t.clone(),
-                crate::llm::ChatContent::Parts(parts) => parts
-                    .iter()
-                    .find_map(|p| match p {
-                        crate::llm::ContentPart::Text { text } => Some(text.clone()),
-                        _ => None,
-                    })
-                    .unwrap_or_default(),
-            })
-            .unwrap_or_default();
-
-        let result = self.classify_prompt(&prompt, Some(&history_text), &attachments);
+        // A continuation with no real user text anywhere in the request has
+        // nothing to classify: use the FR-039 MEDIUM fallback and do not cache
+        // it, so the next real prompt is still classified.
+        let classify = !(is_continuation && prompt.is_empty());
+        let result = if classify {
+            self.classify_prompt(&prompt, Some(&history_text), &attachments)
+        } else {
+            ClassificationResult {
+                dimension_scores: [0.0; 15],
+                composite_score: self.config.boundaries.simple_medium,
+                tier: Tier::Medium,
+                requires_vision: attachments.has_media(),
+                modifier_tier: None,
+            }
+        };
         let tier_config = self.config.tier_config(result.tier);
-        let needs_tools = !request.tools.is_empty();
 
         // For image/video requests, make sure the registry knows about each
         // candidate model's capabilities before selecting. Dynamic providers
@@ -322,7 +364,8 @@ impl LlmClient for RouterClient {
             prompt_len = prompt.chars().count(),
             "router classified prompt"
         );
-        if let Some(ref bus) = self.event_bus
+        if !is_continuation
+            && let Some(ref bus) = self.event_bus
             && let Some(ref session_id) = request.session_id
         {
             // Only publish dimensions above the reporting threshold so the TUI
@@ -342,36 +385,59 @@ impl LlmClient for RouterClient {
                     )
                 })
                 .collect();
+            // SEC: the raw prompt is user-supplied and may carry secrets, so the
+            // event carries only its length (as the tracing log records
+            // `prompt_len`) - never the prompt text.
+            let prompt_summary = format!("<{} chars>", prompt.chars().count());
             let _ = bus.publish(codemason_types::event::Event::RouterClassification {
                 session_id: session_id.clone(),
                 tier: selected_tier.to_string(),
                 requested_tier: Some(result.tier.to_string()),
                 model: selected_model.clone(),
                 composite_score: result.composite_score,
-                prompt: prompt.clone(),
+                prompt: prompt_summary,
                 dimensions,
             });
         }
 
+        // Resolve the timeout for the tier actually chosen (a fallback tier's
+        // `timeout_ms` overrides `default_timeout_ms`).
+        let timeout_ms = self.timeout_ms_for_tier(selected_tier);
+
         // Cache the selected entry so continuation calls (tool-result messages)
-        // reuse it instead of re-classifying and re-logging.
-        if let Ok(mut guard) = self.cached_entry.lock() {
-            *guard = Some(entry.clone());
+        // reuse it instead of re-classifying and re-logging. A fallback with no
+        // real user text is not cached, so the next real prompt is classified.
+        if classify && let Ok(mut guard) = self.cached_entry.lock() {
+            *guard = Some(CachedDecision {
+                entry: entry.clone(),
+                timeout_ms,
+            });
         }
 
-        self.delegate_downstream(entry, request).await
+        self.delegate_downstream(entry, request, timeout_ms).await
     }
 }
 
 impl RouterClient {
+    /// Request timeout in milliseconds for `tier`: the tier's own `timeout_ms`
+    /// when set, otherwise the router-wide `default_timeout_ms`.
+    fn timeout_ms_for_tier(&self, tier: Tier) -> u64 {
+        self.config
+            .tier_config(tier)
+            .timeout_ms
+            .unwrap_or(self.config.default_timeout_ms)
+    }
+
     /// Delegate the chat request to the downstream provider/model identified by
     /// `entry`, stripping tier modifiers from the user messages (FR-020),
     /// rewriting `request.model` and creating a fresh downstream client for
-    /// each call.
+    /// each call. The downstream call is bounded by `timeout_ms` (0 disables
+    /// the bound).
     async fn delegate_downstream(
         &self,
         entry: TierEntry,
         mut request: ChatRequest,
+        timeout_ms: u64,
     ) -> Result<Pin<Box<dyn Stream<Item = StreamEvent> + Send>>> {
         // FR-020: the tier modifier routed this request; the model must not
         // see it. Done here so cached continuations are stripped too.
@@ -466,7 +532,22 @@ impl RouterClient {
         // Route the request to the downstream model.
         request.model = entry.model.clone();
         let downstream_model = entry.model.clone();
-        let downstream_stream = downstream.chat(request).await?;
+        let downstream_stream = if timeout_ms == 0 {
+            downstream.chat(request).await?
+        } else {
+            tokio::time::timeout(
+                std::time::Duration::from_millis(timeout_ms),
+                downstream.chat(request),
+            )
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "Router request to {} timed out after {}ms",
+                    selected_model,
+                    timeout_ms
+                )
+            })??
+        };
 
         // Guarantee terminal-signal delivery: if the downstream provider's
         // stream ends without yielding `StreamEvent::Finish` (provider bug,
@@ -509,13 +590,33 @@ fn last_user_message_is_tool_results(messages: &[crate::llm::ChatMessage]) -> bo
     let Some(last_user) = messages.iter().rev().find(|m| m.role == "user") else {
         return false;
     };
-    let crate::llm::ChatContent::Parts(parts) = &last_user.content else {
+    message_is_tool_results(last_user)
+}
+
+/// Returns `true` when `message` consists only of tool results.
+fn message_is_tool_results(message: &crate::llm::ChatMessage) -> bool {
+    let crate::llm::ChatContent::Parts(parts) = &message.content else {
         return false;
     };
     !parts.is_empty()
         && parts
             .iter()
             .all(|p| matches!(p, crate::llm::ContentPart::ToolResult { .. }))
+}
+
+/// The text of a message: its text body, or the text parts of a multimodal
+/// message (empty for a tool-results message).
+fn message_text(message: &crate::llm::ChatMessage) -> String {
+    match &message.content {
+        crate::llm::ChatContent::Text(t) => t.clone(),
+        crate::llm::ChatContent::Parts(parts) => parts
+            .iter()
+            .find_map(|p| match p {
+                crate::llm::ContentPart::Text { text } => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default(),
+    }
 }
 
 /// Build a concise, TUI-log-friendly summary of a router classification.

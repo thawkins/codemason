@@ -47,8 +47,8 @@ pub struct ScriptedProvider {
     pub shared_captured: Arc<Mutex<Vec<ChatRequest>>>,
     /// Sent one `()` per `chat` call, after the reply is chosen.
     pub notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
-    /// How long `chat` blocks before returning its stream, so a test can
-    /// act while the turn is still inside the LLM stage.
+    /// How long `chat` waits (yielding to the runtime) before returning its
+    /// stream, so a test can act while the turn is still inside the LLM stage.
     pub chat_delay: Option<Duration>,
     /// The thinking config advertised on the one model.
     pub thinking_config: Option<ThinkingConfig>,
@@ -72,9 +72,6 @@ impl LlmClient for ScriptedClient {
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
         self.captured.lock().expect("captured lock").push(request);
         self.call_count.fetch_add(1, Ordering::SeqCst);
-        if let Some(tx) = &self.notify_chat {
-            let _ = tx.send(()); // INTENTIONAL: a test that stopped listening is fine
-        }
         let reply = {
             let mut replies = self.replies.lock().expect("replies lock");
             if replies.len() > 1 {
@@ -86,8 +83,14 @@ impl LlmClient for ScriptedClient {
                     .unwrap_or(ScriptedReply::TextOnly("done"))
             }
         };
+        if let Some(tx) = &self.notify_chat {
+            let _ = tx.send(()); // INTENTIONAL: a test that stopped listening is fine
+        }
         if let Some(delay) = self.chat_delay {
-            std::thread::sleep(delay);
+            // Yield to the runtime: a blocking sleep would stall the
+            // current-thread runtime the loop tests use, so the window this
+            // delay exists to open would never occur.
+            tokio::time::sleep(delay).await;
         }
         let events: Vec<StreamEvent> = match reply {
             ScriptedReply::TextOnly(text) => vec![

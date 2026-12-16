@@ -433,6 +433,11 @@ pub fn tool_result_content_for_llm(
     if fits_head_and_tail(content) {
         return Arc::from(content);
     }
+    Arc::from(head_tail_truncated(tool, content, metadata))
+}
+
+/// The head+tail summary used when an oversized result cannot be sent whole.
+fn head_tail_truncated(tool: &str, content: &str, metadata: Option<&Value>) -> String {
     let head = truncate_at_char_boundary(content, TOOL_RESULT_HEAD_CHARS_FOR_LLM);
     let tail = trailing_at_char_boundary(content, TOOL_RESULT_TAIL_CHARS_FOR_LLM);
     let total_chars = content.chars().count();
@@ -448,7 +453,7 @@ pub fn tool_result_content_for_llm(
         .map(|lines| format!(", {lines} lines"))
         .unwrap_or_default();
 
-    let s = format!(
+    format!(
         "[tool result truncated for context: tool={tool}, {total_chars} chars{line_info}. \
          For `wait_agents` the full per-agent reports are kept in the tool's metadata \
          `\"results\"` array (one object per agent with its complete `\"output\"`) AND \
@@ -456,8 +461,7 @@ pub fn tool_result_content_for_llm(
          `\"output_file\"`) - read that file with the `read` tool if the middle \
          segment below omitted findings you need.]\n\n\
          {head}\n\n[... {omitted_chars} chars omitted ...]\n\n{tail}"
-    );
-    Arc::from(s)
+    )
 }
 
 /// Attempt to GCF-encode a tool-result observation (spec `gcf` FR-004).
@@ -521,17 +525,19 @@ fn exempt_tool_result_for_llm(
         return Arc::from(content);
     }
 
-    let batch_path = persist_exempt_batch(content);
+    let Some(batch_path) = persist_exempt_batch(content) else {
+        // The full payload could not be written to disk. Fall back to the
+        // head+tail summary rather than previews that point at a file that
+        // does not exist and drop every finding past them.
+        return Arc::from(head_tail_truncated(tool, content, metadata));
+    };
     let mut index = String::with_capacity(1024);
     index.push_str(&format!(
         "[{tool} output ({chars} chars) exceeded the inline budget; full text was written \
          to {path}. Use `read` on that file (or on the per-agent `output_file` paths below) \
          to recover any finding. The per-task summaries follow.]\n\n",
         chars = content.len(),
-        path = batch_path
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "(unavailable - filesystem error)".to_string())
+        path = batch_path.display(),
     ));
 
     if let Some(meta) = metadata
@@ -555,10 +561,7 @@ fn exempt_tool_result_for_llm(
             let preview = entry
                 .get("output")
                 .and_then(Value::as_str)
-                .map(|s| {
-                    let head = truncate_at_char_boundary(s, 1_000);
-                    head.to_string()
-                })
+                .map(|s| truncate_at_char_boundary(s, 1_000).to_string())
                 .unwrap_or_default();
             index.push_str(&format!(
                 "- {} `{}` - {} - report {} - full text: {}\n  preview: {}\n\n",

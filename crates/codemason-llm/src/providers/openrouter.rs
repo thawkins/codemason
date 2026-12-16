@@ -251,6 +251,7 @@ struct OpenRouterModelsResponse {
 /// even when OpenRouter adds or omits metadata keys (FR-022).
 #[derive(Debug, Deserialize)]
 struct OpenRouterModelEntry {
+    #[serde(default)]
     id: String,
     #[serde(default)]
     name: Option<String>,

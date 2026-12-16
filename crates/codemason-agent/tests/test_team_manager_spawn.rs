@@ -18,13 +18,19 @@ use codemason_agent::team::{
     MAX_MESSAGE_BYTES, Mailbox, MailboxMessage, MemberStatus, MemoryScope, MessageType, TeamConfig,
     TeamManager, TeamMember, TeamSettings, TeamStatus, TeamStore, resolve_memory_dir,
 };
-use codemason_agent::tool::{TeamManagerInterface, Tool, ToolContext, create_default_registry};
+use codemason_agent::tool::{
+    TeamManagerInterface, Tool, ToolContext, ToolOutput, create_default_registry, team_caller,
+};
 use serde_json::json;
 use tempfile::TempDir;
 
 #[path = "manager_support/mod.rs"]
 mod manager_support;
 use manager_support::team_manager;
+
+#[path = "../src/tool/team_spawn.rs"]
+#[allow(dead_code)]
+mod team_spawn_impl;
 
 // -- helpers -----------------------------------------------------------------
 
@@ -678,5 +684,158 @@ async fn spawn_is_refused_once_the_runtime_is_stopped() {
             .member_by_name("bob")
             .is_none(),
         "no member was recorded for the refused spawn"
+    );
+}
+
+#[test]
+fn detect_multi_item_list_covers_each_structural_branch() {
+    use team_spawn_impl::detect_multi_item_list;
+
+    assert!(detect_multi_item_list("1. first\n2. second\n3. third"));
+    assert!(detect_multi_item_list("- first\n- second\n- third"));
+    assert!(detect_multi_item_list("* first\n* second\n* third"));
+    assert!(detect_multi_item_list("a) first\nb) second\nc) third"));
+
+    assert!(!detect_multi_item_list(
+        "write the tests and the docs or notes"
+    ));
+    assert!(!detect_multi_item_list("1. only a single numbered item"));
+    assert!(!detect_multi_item_list("1. first\n2. second"));
+    assert!(!detect_multi_item_list("3.14 is pi\nanother prose line"));
+}
+
+#[tokio::test]
+async fn team_spawn_multi_item_prompt_requests_override_and_honours_deny() {
+    let (manager, _tmp, _proc) = live_team_manager("override-team", "lead-sess");
+    let ws = workspace_of(&manager.team_dir);
+    let bus = Arc::new(EventBus::new(64));
+    let mut ctx = tool_ctx(
+        bus.clone(),
+        ws,
+        Arc::clone(&manager) as Arc<dyn TeamManagerInterface>,
+    );
+    ctx.team_context = Some(Arc::new(codemason_agent::tool::TeamContext {
+        team_name: "override-team".to_string(),
+        agent_id: "lead".to_string(),
+        is_lead: true,
+    }));
+    let session = ctx.session_id.clone();
+    let mut rx = bus.subscribe();
+    let responder_bus = bus.clone();
+    let responder = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(codemason_agent::event::Event::PermissionRequested {
+                    session_id,
+                    request_id,
+                    permission,
+                    ..
+                }) if session_id == session => {
+                    assert_eq!(permission, "team:spawn_override");
+                    responder_bus.publish(codemason_agent::event::Event::PermissionReplied {
+                        session_id: session.clone(),
+                        request_id,
+                        allowed: false,
+                        decision: codemason_agent::permission::PermissionDecision::Deny,
+                    });
+                    return;
+                }
+                Ok(_) => {}
+                Err(_) => return,
+            }
+        }
+    });
+
+    let err = spawn_tool()
+        .execute(
+            json!({
+                "team_name": "override-team",
+                "teammate_name": "multi",
+                "agent_type": "general",
+                "prompt": "1. first task\n2. second task\n3. third task"
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("denied spawn must fail");
+    responder.await.expect("responder task joins");
+    assert!(err.to_string().contains("denied"), "err: {err}");
+    assert!(
+        load_config(&manager.team_dir)
+            .member_by_name("multi")
+            .is_none()
+    );
+}
+
+struct RecordingScopeManager {
+    seen: Arc<std::sync::Mutex<Option<MemoryScope>>>,
+}
+
+#[async_trait::async_trait]
+impl TeamManagerInterface for RecordingScopeManager {
+    async fn spawn_teammate(
+        &self,
+        _team_name: &str,
+        _teammate_name: &str,
+        _agent_type: &str,
+        _prompt: &str,
+        _teammate_model: Option<&codemason_agent::agent::ModelRef>,
+        _lead_model: Option<&codemason_agent::agent::ModelRef>,
+        _working_dir: &std::path::Path,
+        memory_scope: MemoryScope,
+    ) -> anyhow::Result<String> {
+        *self.seen.lock().expect("seen") = Some(memory_scope);
+        Ok("tm-001".to_string())
+    }
+
+    async fn shutdown_teammate(&self, _agent_id: &str, _graceful: bool) -> anyhow::Result<()> {
+        anyhow::bail!("not implemented")
+    }
+
+    fn lead_session_id(&self) -> Option<&str> {
+        Some("lead-sess")
+    }
+
+    fn is_plan_pending(&self, _agent_id: &str) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn team_spawn_forwards_memory_scope_to_spawn_teammate() {
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    std::fs::create_dir_all(tmp.path().join(".codemason")).expect("create .codemason");
+    TeamStore::create("scope-team", "lead-sess", tmp.path(), true).expect("create team");
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let manager = Arc::new(RecordingScopeManager { seen: seen.clone() });
+    let mut ctx = tool_ctx(
+        Arc::new(EventBus::new(64)),
+        tmp.path().to_path_buf(),
+        manager as Arc<dyn TeamManagerInterface>,
+    );
+    ctx.team_context = Some(Arc::new(codemason_agent::tool::TeamContext {
+        team_name: "scope-team".to_string(),
+        agent_id: "lead".to_string(),
+        is_lead: true,
+    }));
+
+    spawn_tool()
+        .execute(
+            json!({
+                "team_name": "scope-team",
+                "teammate_name": "carol",
+                "agent_type": "general",
+                "prompt": "do exactly one thing",
+                "memory": "project"
+            }),
+            &ctx,
+        )
+        .await
+        .expect("spawn succeeds");
+
+    assert_eq!(
+        *seen.lock().expect("seen"),
+        Some(MemoryScope::Project),
+        "remembered scope must reach spawn_teammate, not be patched afterwards"
     );
 }

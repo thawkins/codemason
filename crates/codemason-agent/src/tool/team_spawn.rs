@@ -279,6 +279,7 @@ impl Tool for TeamSpawnTool {
                 teammate_model.as_ref(),
                 ctx.active_model.as_ref(),
                 &ctx.working_dir,
+                memory_scope,
             )
             .await?;
 
@@ -312,19 +313,6 @@ impl Tool for TeamSpawnTool {
                         format!("\n[!] Failed to pre-assign task '{task_id}': {e}");
                 }
             }
-        }
-
-        // Persist memory scope on the member record.
-        if memory_scope != crate::team::MemoryScope::None
-            && let Some(team_dir) = crate::team::find_team_dir(&ctx.working_dir, team_name)
-            && let Err(e) = crate::team::TeamStore::update(&team_dir, |config| {
-                if let Some(member) = config.member_by_id_mut(&agent_id) {
-                    member.memory_scope = memory_scope;
-                }
-                Ok(())
-            })
-        {
-            tracing::warn!(agent_id = %agent_id, error = %e, "team_spawn: could not persist memory scope");
         }
 
         let model_display = teammate_model
@@ -362,7 +350,7 @@ impl Tool for TeamSpawnTool {
 /// items (e.g. "1. ... 2. ... 3. ...") or 3+ bullet items (lines starting with
 /// "- " or "* "). Single connectives like "and" / "or" in prose do **not**
 /// trigger detection - those caused rampant false positives previously.
-fn detect_multi_item_list(prompt: &str) -> bool {
+pub fn detect_multi_item_list(prompt: &str) -> bool {
     // Count numbered list items: digits followed by a dot and a space at line start.
     let numbered_count = prompt
         .lines()

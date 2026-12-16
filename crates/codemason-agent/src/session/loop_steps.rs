@@ -888,7 +888,11 @@ impl SessionProcessor {
                     .session_state_cache(session_id);
                 match session_state_lock.lock() {
                     Ok(mut state_guard) => {
-                        state_guard.store_chat_messages(Arc::clone(&built), None);
+                        state_guard.store_chat_messages_for_version(
+                            Arc::clone(&built),
+                            None,
+                            history_version,
+                        );
                         state_guard.record_history_base(&history);
                     }
                     Err(_) => {
@@ -1246,11 +1250,11 @@ impl SessionProcessor {
                             });
                         }
                         StreamEvent::Error { message } => {
-                            debug!(
-                                "Stream error (attempt {}): {}",
-                                attempt + 1,
-                                crate::sanitize::redact_secrets(&message)
-                            );
+                            // Redact once at receipt: the message is published
+                            // as AgentNotice/AgentError and passed as
+                            // CODEMASON_ERROR to OnError hooks, not only logged.
+                            let message = crate::sanitize::redact_secrets(&message);
+                            debug!("Stream error (attempt {}): {}", attempt + 1, message);
                             let has_meaningful_partial_output =
                                 stream_has_meaningful_partial_output(
                                     &text_buffer,
@@ -1425,11 +1429,15 @@ impl SessionProcessor {
         attempt: u32,
         error_message: String,
     ) -> Result<()> {
+        // Redact once at receipt: the same text is published to the
+        // transcript/log (AgentNotice/AgentError) and passed as CODEMASON_ERROR
+        // to OnError hooks, not only logged.
+        let error_message = crate::sanitize::redact_secrets(&error_message);
         let max_retries = self.stream_config.max_retries;
         debug!(
             "LLM call failed (attempt {}): {}",
             attempt + 1,
-            crate::sanitize::redact_secrets(&error_message)
+            error_message
         );
         if attempt < max_retries && !is_permanent_llm_api_error(&error_message) {
             // FR-004 / FR-008: emergency overflow compaction is

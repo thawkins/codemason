@@ -76,8 +76,45 @@ const MAX_PROMPT_CONTEXT_CACHE_ENTRIES: usize = 64;
 /// insert (the token estimate is cheap to recompute).
 const MAX_ENTRY_TOKENS_CACHE_ENTRIES: usize = 4096;
 
+/// Memoised token cost of a rendered memory entry, keyed by memory row id and
+/// paired with a fingerprint of the fields it was computed from (PERF-039).
+type EntryTokensMemo = HashMap<i64, (u64, usize)>;
+
+/// Process-wide memory-entry token memo (see [`MAX_ENTRY_TOKENS_CACHE_ENTRIES`]).
+static ENTRY_TOKENS: OnceLock<Mutex<EntryTokensMemo>> = OnceLock::new();
+
+fn entry_tokens_memo() -> &'static Mutex<EntryTokensMemo> {
+    ENTRY_TOKENS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Number of entries currently held in the memory-entry token memo.
+///
+/// Test-only: the M6.6 eviction cap can only be observed through the
+/// process-wide map that [`build_memory_prompt_section`] writes.
+#[doc(hidden)]
+#[must_use]
+pub fn entry_tokens_cache_len_for_test() -> usize {
+    entry_tokens_memo()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
+}
+
 fn prompt_context_cache() -> &'static Mutex<HashMap<String, PromptContextCache>> {
     PROMPT_CONTEXT_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Number of entries currently held in [`PROMPT_CONTEXT_CACHE`].
+///
+/// Test-only: the M6.6 eviction cap can only be observed through the
+/// process-wide cache that [`collect_prompt_context`] writes.
+#[doc(hidden)]
+#[must_use]
+pub fn prompt_context_cache_len_for_test() -> usize {
+    prompt_context_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
 }
 
 /// Evict entries from the prompt-context cache so its size stays bounded (M6.6).
@@ -283,33 +320,39 @@ async fn collect_readme_context(working_dir: &Path) -> String {
 
     let path_for_read = path.clone();
 
-    tokio::task::spawn_blocking(move || {
-        std::fs::read_to_string(&path_for_read).ok().map(|content| {
-            let mut lines = content.lines();
-            let mut preview = Vec::new();
-            for _ in 0..500 {
-                if let Some(line) = lines.next() {
-                    preview.push(line);
-                } else {
-                    break;
-                }
-            }
-            let truncated = lines.next().is_some();
-            let mut output = format!(
-                "**File:** {}\n```\n{}\n```",
-                path.display(),
-                preview.join("\n")
-            );
-            if truncated {
-                output.push_str("\n*(truncated to first 500 lines)*");
-            }
-            output
-        })
-    })
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or_default()
+    tokio::task::spawn_blocking(move || read_readme_preview(&path_for_read))
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// Format the first 500 lines of a README file as the prompt's README section.
+///
+/// Shared by [`collect_readme_context`] (the agent loop's cached path) and
+/// [`read_readme`] (the synchronous fallback) so both emit the identical
+/// section for a project.
+fn read_readme_preview(path: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let mut lines = content.lines();
+    let mut preview = Vec::new();
+    for _ in 0..500 {
+        if let Some(line) = lines.next() {
+            preview.push(line);
+        } else {
+            break;
+        }
+    }
+    let truncated = lines.next().is_some();
+    let mut output = format!(
+        "**File:** {}\n```\n{}\n```",
+        path.display(),
+        preview.join("\n")
+    );
+    if truncated {
+        output.push_str("\n*(truncated to first 500 lines)*");
+    }
+    Some(output)
 }
 
 /// Collect git, README, and agents-md context snippets for prompt injection.
@@ -1342,7 +1385,9 @@ pub fn resolve_agent_with_customs_and_model(
 ///
 /// # Errors
 ///
-/// Returns an error if config overlay parsing fails (e.g. invalid model string format).
+/// This function is currently infallible; the `Result` is kept for callers. An
+/// unparsable `model` override (no `provider/model` or `provider:model`
+/// separator) is ignored with a warning and the agent keeps its model.
 ///
 /// # Examples
 ///
@@ -1380,12 +1425,17 @@ pub fn resolve_agent(name: &str, config: &crate::Config) -> anyhow::Result<Arc<A
             agent.top_p = Some(top_p);
         }
         if let Some(ref model_str) = agent_config.model {
-            // Parse "provider:model" format
-            if let Some((provider, model)) = model_str.split_once(':') {
-                agent.model = Some(ModelRef {
-                    provider_id: provider.to_string(),
-                    model_id: model.to_string(),
-                });
+            // Accept both documented spellings: "provider/model" (preferred)
+            // and "provider:model".
+            if let Some(model_ref) = ModelRef::split_slash_or_colon(model_str) {
+                agent.model = Some(model_ref);
+            } else {
+                // Keep an unparsable override from silently changing nothing.
+                tracing::warn!(
+                    agent = %agent.name,
+                    model = %model_str,
+                    "agent model override has no `provider/model` or `provider:model` separator; ignored"
+                );
             }
         }
         if let Some(max_steps) = agent_config.max_steps {
@@ -1394,7 +1444,11 @@ pub fn resolve_agent(name: &str, config: &crate::Config) -> anyhow::Result<Arc<A
         if !agent_config.permission.is_empty() {
             agent.permission = agent_config.permission.clone();
         }
-        agent.hidden = agent_config.hidden;
+        // `hidden` is a plain bool with a serde default of false, so an overlay
+        // that does not mention it must not clear a built-in's hidden flag.
+        if agent_config.hidden {
+            agent.hidden = true;
+        }
         if !agent_config.skills.is_empty() {
             agent.skills = agent_config.skills.clone();
         }
@@ -1432,8 +1486,24 @@ pub fn resolve_agent_with_customs(
     working_dir: &Path,
 ) -> anyhow::Result<Arc<AgentInfo>> {
     let (custom_defs, _) = custom::load_custom_agents(working_dir);
-    if let Some(def) = custom_defs.into_iter().find(|d| d.agent_info.name == name) {
-        return Ok(def.agent_info);
+    // A custom agent whose raw name collides with a built-in is listed under
+    // `custom:<name>` (see [`load_all_agents`]); resolve that roster name back
+    // to the custom definition.
+    if let Some(raw_name) = name.strip_prefix("custom:")
+        && let Some(def) = custom_defs.iter().find(|d| d.agent_info.name == raw_name)
+    {
+        let mut info = Arc::unwrap_or_clone(Arc::clone(&def.agent_info));
+        info.name = name.to_string();
+        return Ok(Arc::new(info));
+    } else if let Some(def) = custom_defs.iter().find(|d| {
+        d.agent_info.name == name
+            && !builtin_agents()
+                .iter()
+                .any(|builtin| builtin.name == d.agent_info.name)
+    }) {
+        // A custom file must never shadow a built-in: the built-in keeps its
+        // bare name and the custom definition is reachable as `custom:<name>`.
+        return Ok(Arc::clone(&def.agent_info));
     }
     resolve_agent(name, config)
 }
@@ -1545,11 +1615,16 @@ fn read_git_status(working_dir: &Path) -> String {
     }))
 }
 
-/// Read README.md from the working directory.
-/// Returns file contents or empty string if not found.
+/// Read the project README through the same discovery and 500-line preview
+/// [`collect_readme_context`] uses, so a prompt built without a cached README
+/// section carries the identical section for the project.
 fn read_readme(working_dir: &Path) -> String {
-    let readme_path = working_dir.join("README.md");
-    std::fs::read_to_string(&readme_path).unwrap_or_default()
+    if NO_README_CONTEXT.load(Ordering::Relaxed) {
+        return String::new();
+    }
+    find_readme_path(working_dir)
+        .and_then(|path| read_readme_preview(&path))
+        .unwrap_or_default()
 }
 
 /// Information about discovered instruction files.
@@ -2162,9 +2237,7 @@ pub fn build_memory_prompt_section(
             // section is rebuilt every step; on a hit the entry is not
             // re-rendered or re-tokenised. A content or confidence update
             // (which changes the fingerprint) invalidates the entry.
-            type EntryMemo = HashMap<i64, (u64, usize)>;
-            static ENTRY_TOKENS: OnceLock<Mutex<EntryMemo>> = OnceLock::new();
-            let entry_tokens_cache = ENTRY_TOKENS.get_or_init(|| Mutex::new(HashMap::new()));
+            let entry_tokens_cache = entry_tokens_memo();
 
             out.push_str("## Relevant Memories\n");
             // M-002: fetch all tags for these memories in one batched query
@@ -3298,16 +3371,20 @@ fn push_project_context(prompt: &mut String, agent: &AgentInfo, context: &Projec
     }
 }
 
-/// Whether an agent's permission rules explicitly allow editing files and
-/// running shell commands, in that order.
+/// Whether an agent's permission rules permit editing files and running shell
+/// commands, in that order.
+///
+/// An `ask` rule permits the capability as well: the call is confirmed by the
+/// user rather than refused, so a ruleset whose Edit/Bash rules are `ask` (the
+/// default permissions of `build` and `general`) is not read-only.
 fn write_and_bash_allowed(permission: &PermissionRuleset) -> (bool, bool) {
-    let can_write = permission
-        .iter()
-        .any(|r| r.permission == Permission::Edit && r.action == PermissionAction::Allow);
-    let can_bash = permission
-        .iter()
-        .any(|r| r.permission == Permission::Bash && r.action == PermissionAction::Allow);
-    (can_write, can_bash)
+    let permits = |wanted: Permission| {
+        permission.iter().any(|r| {
+            r.permission == wanted
+                && matches!(r.action, PermissionAction::Allow | PermissionAction::Ask)
+        })
+    };
+    (permits(Permission::Edit), permits(Permission::Bash))
 }
 
 /// The primary agent's "Sub-Agent Spawning" section. The agent list is

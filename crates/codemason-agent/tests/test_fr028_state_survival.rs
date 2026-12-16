@@ -54,7 +54,6 @@
 use codemason_agent::hooks::{
     HookConfig, HookTrigger, report_retired_matcher_spellings_once,
     reset_retired_matcher_spellings_for_test, retired_matcher_report,
-    retired_matcher_spellings_for_test,
 };
 use codemason_agent::message::{Message, MessagePart, Role, ToolCallState, ToolCallStatus};
 use codemason_agent::session::history::history_to_chat_messages;
@@ -154,7 +153,11 @@ fn hook_with_matcher(matcher: &str) -> HookConfig {
 /// Goes through the public accessor the warning is built on, so a change to the
 /// splitting or the lookup shows up here rather than only in a log line.
 fn reported_pairs(matcher: &str) -> Vec<(String, String)> {
-    retired_matcher_spellings_for_test(&hook_with_matcher(matcher))
+    hook_with_matcher(matcher)
+        .retired_matcher_spellings()
+        .into_iter()
+        .map(|(before, after)| (before.to_string(), after.to_string()))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -275,9 +278,8 @@ fn test_a_hook_matcher_naming_the_adopted_spelling_or_no_matcher_is_silent() {
         matcher: None,
         ..hook_with_matcher("unused")
     };
-    assert_eq!(
-        retired_matcher_spellings_for_test(&no_matcher),
-        Vec::new(),
+    assert!(
+        no_matcher.retired_matcher_spellings().is_empty(),
         "a hook with no matcher names no spelling"
     );
     // A name the rename never touched is not a rename problem either, and nor is

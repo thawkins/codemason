@@ -7,8 +7,9 @@
 //!
 //! - **FR-006**: an unreadable/empty content reference aborts the run *before*
 //!   any scaffold write, with the specific cause from
-//!   [`classify_content_ref`]/[`validate_local_path`] (T-003), or as
-//!   `NoUsableContent` after an acquisition that gathered zero usable sources.
+//!   [`classify_content_ref`]/[`validate_local_path`] (T-003), as
+//!   `NoUsableContent`; or as `EmptyCorpus` after an acquisition that gathered
+//!   zero usable sources.
 //! - **FR-011**: the shared empty-directory guard refuses a non-empty target
 //!   before anything else; the report names the blocking entries and no
 //!   extraction, generation, or writing follows.
@@ -82,11 +83,16 @@ pub enum GovCreateOutcome {
         /// Populated when acquisition exhausted a budget (FR-016 reporting).
         budget_note: Option<String>,
     },
-    /// FR-006: the content reference was unreadable, unreadable-valid, or
-    /// produced zero usable text. No scaffold write, no spec.
+    /// FR-006: the content reference was unreadable or invalid, before any
+    /// scaffold write. No scaffold write, no spec.
     NoUsableContent {
-        /// The specific cause (T-003 error Display, or an acquisition
-        /// budget/format exclusion note).
+        /// The specific cause (T-003 error Display).
+        cause: String,
+    },
+    /// FR-006 post-acquisition half: acquisition succeeded but gathered zero
+    /// usable sources. The scaffold completed and remains on disk; no spec.
+    EmptyCorpus {
+        /// Why the corpus held no usable text.
         cause: String,
     },
     /// FR-011: the target folder was not empty; nothing was written.
@@ -167,6 +173,7 @@ impl GovCreateProgress {
                 GovCreateOutcome::NoUsableContent { .. } => {
                     "[fail] content reference unusable".to_owned()
                 }
+                GovCreateOutcome::EmptyCorpus { .. } => "[fail] no usable text gathered".to_owned(),
                 GovCreateOutcome::NonEmptyTarget { .. } => {
                     "[fail] target folder is not empty".to_owned()
                 }
@@ -224,6 +231,12 @@ impl GovCreateRunReport {
                 lines.push(format!("[err] {cause}"));
                 lines.push("[note] no scaffold was applied; no spec was generated".to_owned());
             }
+            GovCreateOutcome::EmptyCorpus { cause } => {
+                lines.push(format!("[err] {cause}"));
+                lines.push(
+                    "[note] the scaffolded project remains; no spec was generated".to_owned(),
+                );
+            }
             GovCreateOutcome::NonEmptyTarget { blocking } => {
                 lines.push("[err] target folder is not empty".to_owned());
                 for entry in blocking {
@@ -273,7 +286,7 @@ pub enum GovCreateRunError {
     /// Acquisition failed beyond retry (URL unreachable and crawl gave up,
     /// local root unreadable mid-walk). The empty-corpus refusal is *not*
     /// signalled this way - an empty `GatheredCorpus` is a successful
-    /// acquisition the runner converts to `NoUsableContent`.
+    /// acquisition the runner converts to `EmptyCorpus`.
     Acquire(String),
     /// Extraction failed (model error with no usable fallback).
     Extract(String),
@@ -472,18 +485,33 @@ pub async fn run_govcreate_with_progress<S: GovCreateStages, P: ProgressSink>(
         return cancelled(completed, "scaffold", progress);
     }
     progress.emit(GovCreateProgress::Started { id: "scaffold" });
-    let outcome = match run_govcreate_scaffold(&run.scaffold, &run.target_folder) {
-        Ok(o) => o,
-        Err(GovCreateScaffoldError::Guard(err)) => {
+    // The scaffold writes the tree and runs git/forge commands; keep that
+    // blocking work off the async worker (matching the acquire stage).
+    let scaffold_request = run.scaffold.clone();
+    let target_folder = run.target_folder.clone();
+    let scaffold_result = tokio::task::spawn_blocking(move || {
+        run_govcreate_scaffold(&scaffold_request, &target_folder)
+    })
+    .await;
+    let outcome = match scaffold_result {
+        Ok(Ok(o)) => o,
+        Ok(Err(GovCreateScaffoldError::Guard(err))) => {
             let outcome = GovCreateOutcome::NonEmptyTarget {
                 blocking: vec![err.to_string()],
             };
             progress.emit(GovCreateProgress::Terminal(outcome.clone()));
             return GovCreateRunReport { completed, outcome };
         }
-        Err(other) => {
+        Ok(Err(other)) => {
             let outcome = GovCreateOutcome::ScaffoldFailed {
                 cause: other.to_string(),
+            };
+            progress.emit(GovCreateProgress::Terminal(outcome.clone()));
+            return GovCreateRunReport { completed, outcome };
+        }
+        Err(join_err) => {
+            let outcome = GovCreateOutcome::ScaffoldFailed {
+                cause: format!("scaffold task failed: {join_err}"),
             };
             progress.emit(GovCreateProgress::Terminal(outcome.clone()));
             return GovCreateRunReport { completed, outcome };
@@ -513,7 +541,7 @@ pub async fn run_govcreate_with_progress<S: GovCreateStages, P: ProgressSink>(
     // FR-006 post-acquisition half: a successful acquisition that gathered no
     // usable text still terminates the run before extraction/spec authoring.
     if corpus.is_empty() {
-        let outcome = GovCreateOutcome::NoUsableContent {
+        let outcome = GovCreateOutcome::EmptyCorpus {
             cause: "empty corpus: no usable text gathered".to_owned(),
         };
         progress.emit(GovCreateProgress::Terminal(outcome.clone()));

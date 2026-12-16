@@ -716,10 +716,8 @@ impl Shell {
                     }
                     dialogs::research_list::ResearchActionKind::OpenFolder => {
                         let folder = self.app.cwd_path.join("research").join(&action.name);
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
-                            "file://{}",
-                            folder.display()
-                        )));
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(crate::image_load::file_uri(&folder)));
                     }
                     dialogs::research_list::ResearchActionKind::CopyPath => {
                         let folder = self.app.cwd_path.join("research").join(&action.name);
@@ -745,7 +743,9 @@ impl Shell {
         if !quit_asking && !self.pump_cleanup(ui.ctx()) {
             dialogs::cleanup_progress::show(ui.ctx(), &palette);
         }
-        dialogs::image_view::show(ui.ctx(), &palette);
+        if !quit_asking {
+            dialogs::image_view::show(ui.ctx(), &palette);
+        }
         if matches!(self.frame, craft_window::policy::Frame::Integrated(_)) {
             crate::title_bar::resize_edges(ui.ctx());
         }
@@ -1386,7 +1386,7 @@ impl Shell {
         // App actions run on this thread; their clipboard writes go to the
         // window's clipboard (`forward_copies`).
         clipboard::route_copies_to_window();
-        self.drain_sources();
+        self.drain_sources(ctx);
         self.apply_file_answers(ctx);
         self.housekeeping(ctx);
         self.poll_timers(ctx);
@@ -1726,12 +1726,22 @@ impl Shell {
     }
 
     /// Move pending agent events and log records into the [`App`].
-    fn drain_sources(&mut self) {
+    fn drain_sources(&mut self, ctx: &egui::Context) {
         let Some(sources) = self.sources.as_mut() else {
             return;
         };
-        while let Ok(event) = sources.events.try_recv() {
+        let mut drained = 0usize;
+        while drained < LOG_DRAIN_LIMIT {
+            let Ok(event) = sources.events.try_recv() else {
+                break;
+            };
             sources.runtime.block_on(self.app.handle_event(event));
+            drained += 1;
+        }
+        if drained == LOG_DRAIN_LIMIT {
+            // More may be queued; keep painting so the rest are handled on the
+            // next frames instead of stalling this one.
+            ctx.request_repaint();
         }
         for record in sources.logs.try_iter().take(LOG_DRAIN_LIMIT) {
             if record.message.is_empty() {

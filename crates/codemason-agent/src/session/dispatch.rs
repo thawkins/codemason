@@ -412,19 +412,6 @@ impl ToolDispatchPipeline {
             return Self::denial(tc, &guard_reason, repeat_guard_input, event_bus, session_id);
         }
 
-        // Stage 10: concurrency permit. Acquiring it after every guard means a
-        // refused call never holds one.
-        let _permit = match crate::resource::acquire_tool_permit().await {
-            Ok(permit) => permit,
-            Err(e) => {
-                let err_msg = format!("tool permit acquisition failed: {e}");
-                // C3: close out the UI tool call - no `ToolCallEnd` is published
-                // on this path, which used to leave the TUI spinner stuck on the
-                // in-flight call.
-                return Self::denial(tc, &err_msg, tool_input, event_bus, session_id);
-            }
-        };
-
         let start = std::time::Instant::now();
         // One serialisation of the resolved input, reused by the security
         // analyzer and by the hooks' `CODEMASON_TOOL_INPUT` environment variable.
@@ -567,15 +554,24 @@ impl ToolDispatchPipeline {
                 additional_contexts.extend(additional_context);
                 modified_output
             }
-            crate::hooks::PostToolUseResult::Flagged { reason } => {
+            crate::hooks::PostToolUseResult::Flagged {
+                reason,
+                modified_output,
+                additional_context,
+            } => {
                 tracing::info!(
                     tool = %tc.name,
-                    reason = %reason,
+                    reason = %codemason_types::sanitize::redact_secrets(&reason),
                     "PostToolUse hook flagged tool result as policy-violated"
                 );
-                None
+                additional_contexts.extend(additional_context);
+                modified_output
             }
-            crate::hooks::PostToolUseResult::Warn { message } => {
+            crate::hooks::PostToolUseResult::Warn {
+                message,
+                modified_output,
+                additional_context,
+            } => {
                 // SEC: hook-supplied text can echo user/tool data; redact before
                 // logging.
                 tracing::info!(
@@ -583,7 +579,8 @@ impl ToolDispatchPipeline {
                     message = %codemason_types::sanitize::redact_secrets(&message),
                     "PostToolUse hook emitted warning"
                 );
-                None
+                additional_contexts.extend(additional_context);
+                modified_output
             }
         };
         let result = match modified_output {

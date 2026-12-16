@@ -2,7 +2,7 @@
 
 use codemason_agent::hooks::{
     HookConfig, HookTrigger, PostToolUseResult, PreToolUseResult, run_post_tool_use_hooks,
-    run_pre_tool_use_hooks,
+    run_pre_tool_use_hooks, run_stop_hooks,
 };
 use codemason_types::event::EventBus;
 use tempfile::TempDir;
@@ -298,7 +298,7 @@ async fn test_post_tool_use_exit_code_1_warns_and_publishes_hook_warning() {
     .await;
 
     match result {
-        PostToolUseResult::Warn { message } => {
+        PostToolUseResult::Warn { message, .. } => {
             assert_eq!(message, "suspicious output");
         }
         other => panic!("expected Warn, got {:?}", other),
@@ -348,7 +348,7 @@ async fn test_post_tool_use_exit_code_2_flags_and_publishes_tool_result_flagged(
     .await;
 
     match result {
-        PostToolUseResult::Flagged { reason } => {
+        PostToolUseResult::Flagged { reason, .. } => {
             assert_eq!(reason, "policy violation");
         }
         other => panic!("expected Flagged, got {:?}", other),
@@ -473,7 +473,7 @@ async fn test_post_tool_use_flagged_takes_priority_over_warn() {
     .await;
 
     match result {
-        PostToolUseResult::Flagged { reason } => {
+        PostToolUseResult::Flagged { reason, .. } => {
             assert_eq!(reason, "flagged");
         }
         other => panic!("expected Flagged, got {:?}", other),
@@ -572,7 +572,7 @@ async fn test_post_tool_use_timeout_does_not_override_warn() {
     // The warn from hook 1 should survive; the timeout from hook 2 is a hook
     // error (exit >=3) and should NOT override the warn.
     match result {
-        PostToolUseResult::Warn { message } => {
+        PostToolUseResult::Warn { message, .. } => {
             assert_eq!(message, "warn");
         }
         other => panic!("expected Warn, got {:?}", other),
@@ -614,7 +614,7 @@ async fn test_post_tool_use_timeout_does_not_override_flagged() {
     // The flag from hook 1 should survive; the timeout from hook 2 is a hook
     // error (exit >=3) and should NOT override the flag.
     match result {
-        PostToolUseResult::Flagged { reason } => {
+        PostToolUseResult::Flagged { reason, .. } => {
             assert_eq!(reason, "flagged");
         }
         other => panic!("expected Flagged, got {:?}", other),
@@ -968,5 +968,260 @@ fn test_fixture_pre_tool_use_multiple_hooks_first_blocks() {
             assert_eq!(reason, "blocked");
         }
         other => panic!("expected Blocked, got {:?}", other),
+    }
+}
+
+// -- Secret redaction on the event/guidance path (2026-12-15 scan) -----------
+
+/// A credential-shaped string the shared redactor masks.
+const HOOK_SECRET: &str = "sk-abcdef0123456789abcdef";
+/// The tail that must never survive redaction.
+const HOOK_SECRET_TAIL: &str = "abcdef0123456789abcdef";
+
+#[test]
+fn test_pre_tool_use_event_stderr_is_redacted() {
+    let bus = EventBus::default();
+    let mut rx = bus.subscribe();
+    let hooks = vec![HookConfig {
+        trigger: HookTrigger::PreToolUse,
+        command: format!("echo '{HOOK_SECRET}' >&2 && exit 1"),
+        timeout_secs: 30,
+        plugin_root: None,
+        matcher: None,
+    }];
+
+    let _ = run_pre_tool_use_hooks(
+        &hooks,
+        &crate::test_temp_root(),
+        "Bash",
+        r#"{"command":"ls"}"#,
+        "sess-redact-pre",
+        Some(&bus),
+    );
+
+    match rx.try_recv().expect("HookWarning published") {
+        codemason_types::event::Event::HookWarning { stderr, .. } => {
+            assert!(
+                !stderr.contains(HOOK_SECRET_TAIL),
+                "HookWarning stderr leaked the credential: {stderr}"
+            );
+            assert!(stderr.contains("[REDACTED]"), "{stderr}");
+        }
+        other => panic!("expected HookWarning, got {other:?}"),
+    }
+}
+
+#[test]
+fn test_pre_tool_use_blocked_reason_is_redacted() {
+    let hooks = vec![HookConfig {
+        trigger: HookTrigger::PreToolUse,
+        command: format!("echo '{HOOK_SECRET}' >&2 && exit 2"),
+        timeout_secs: 30,
+        plugin_root: None,
+        matcher: None,
+    }];
+
+    let result = run_pre_tool_use_hooks(
+        &hooks,
+        &crate::test_temp_root(),
+        "Bash",
+        r#"{"command":"ls"}"#,
+        "sess-redact-block",
+        None,
+    );
+    match result {
+        PreToolUseResult::Blocked { reason } => {
+            assert!(
+                !reason.contains(HOOK_SECRET_TAIL),
+                "blocked reason leaked the credential: {reason}"
+            );
+            assert!(reason.contains("[REDACTED]"), "{reason}");
+        }
+        other => panic!("expected Blocked, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_post_tool_use_flagged_and_warn_payloads_are_redacted() {
+    let bus = EventBus::default();
+    let mut rx = bus.subscribe();
+
+    let flag_hooks = vec![HookConfig {
+        trigger: HookTrigger::PostToolUse,
+        command: format!("echo '{HOOK_SECRET}' >&2 && exit 2"),
+        timeout_secs: 30,
+        plugin_root: None,
+        matcher: None,
+    }];
+    let result = run_post_tool_use_hooks(
+        &flag_hooks,
+        &crate::test_temp_root(),
+        "Bash",
+        "{}",
+        "{}",
+        true,
+        "sess-redact-post",
+        Some(&bus),
+    )
+    .await;
+    match result {
+        PostToolUseResult::Flagged { reason, .. } => {
+            assert!(!reason.contains(HOOK_SECRET_TAIL), "{reason}");
+            assert!(reason.contains("[REDACTED]"), "{reason}");
+        }
+        other => panic!("expected Flagged, got {other:?}"),
+    }
+    match rx.try_recv().expect("ToolResultFlagged published") {
+        codemason_types::event::Event::ToolResultFlagged { reason, .. } => {
+            assert!(!reason.contains(HOOK_SECRET_TAIL), "{reason}");
+            assert!(reason.contains("[REDACTED]"), "{reason}");
+        }
+        other => panic!("expected ToolResultFlagged, got {other:?}"),
+    }
+
+    let warn_hooks = vec![HookConfig {
+        trigger: HookTrigger::PostToolUse,
+        command: format!("echo '{HOOK_SECRET}' >&2 && exit 1"),
+        timeout_secs: 30,
+        plugin_root: None,
+        matcher: None,
+    }];
+    let result = run_post_tool_use_hooks(
+        &warn_hooks,
+        &crate::test_temp_root(),
+        "Bash",
+        "{}",
+        "{}",
+        true,
+        "sess-redact-post-warn",
+        Some(&bus),
+    )
+    .await;
+    match result {
+        PostToolUseResult::Warn { message, .. } => {
+            assert!(!message.contains(HOOK_SECRET_TAIL), "{message}");
+            assert!(message.contains("[REDACTED]"), "{message}");
+        }
+        other => panic!("expected Warn, got {other:?}"),
+    }
+    match rx.try_recv().expect("HookWarning published") {
+        codemason_types::event::Event::HookWarning { stderr, .. } => {
+            assert!(!stderr.contains(HOOK_SECRET_TAIL), "{stderr}");
+            assert!(stderr.contains("[REDACTED]"), "{stderr}");
+        }
+        other => panic!("expected HookWarning, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_stop_hook_stderr_guidance_is_redacted() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let script = write_hook_script(
+        &dir,
+        "stop-secret-stderr.sh",
+        &format!("#!/bin/sh\necho '{HOOK_SECRET}' >&2\nexit 2\n"),
+    );
+    let configs = vec![HookConfig {
+        trigger: HookTrigger::OnSessionEnd,
+        command: format!("sh '{script}'"),
+        timeout_secs: 30,
+        plugin_root: None,
+        matcher: None,
+    }];
+    let guidance = run_stop_hooks(&configs, dir.path(), "sess-stop-redact").await;
+    assert_eq!(guidance.len(), 1, "{guidance:?}");
+    assert!(
+        !guidance[0].contains(HOOK_SECRET_TAIL),
+        "stop-hook guidance leaked the credential: {}",
+        guidance[0]
+    );
+    assert!(guidance[0].contains("[REDACTED]"), "{}", guidance[0]);
+}
+
+// -- Contract and guidance preservation (2026-12-15 scan) --------------------
+
+#[tokio::test]
+async fn test_stop_hook_warning_and_failure_additional_context_is_ignored() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    for (name, code) in [("stop-warn.sh", 1), ("stop-fail.sh", 3)] {
+        let script = write_hook_script(
+            &dir,
+            name,
+            &format!(
+                "#!/bin/sh\nprintf '%s' '{{\"hookSpecificOutput\":{{\"additionalContext\":\"blocked: missing CHANGELOG\"}}}}'\nexit {code}\n"
+            ),
+        );
+        let configs = vec![HookConfig {
+            trigger: HookTrigger::OnSessionEnd,
+            command: format!("sh '{script}'"),
+            timeout_secs: 30,
+            plugin_root: None,
+            matcher: None,
+        }];
+        let guidance = run_stop_hooks(&configs, dir.path(), "sess-stop-exit").await;
+        assert!(
+            guidance.is_empty(),
+            "exit {code} must contribute no guidance, got {guidance:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_post_tool_use_flagged_keeps_earlier_guidance_and_modified_output() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let guide = write_hook_script(
+        &dir,
+        "guide.sh",
+        "#!/bin/sh\nprintf '%s' '{\"modified_output\":{\"content\":\"replaced\"},\"hookSpecificOutput\":{\"additionalContext\":\"WARNING: yaml.load\"}}'\nexit 0\n",
+    );
+    let flag = write_hook_script(
+        &dir,
+        "flag.sh",
+        "#!/bin/sh\necho 'policy violation' >&2\nexit 2\n",
+    );
+    let hooks = vec![
+        HookConfig {
+            trigger: HookTrigger::PostToolUse,
+            command: format!("sh '{guide}'"),
+            timeout_secs: 30,
+            plugin_root: None,
+            matcher: None,
+        },
+        HookConfig {
+            trigger: HookTrigger::PostToolUse,
+            command: format!("sh '{flag}'"),
+            timeout_secs: 30,
+            plugin_root: None,
+            matcher: None,
+        },
+    ];
+    let result = run_post_tool_use_hooks(
+        &hooks,
+        dir.path(),
+        "Write",
+        r#"{"file_path":"a.yaml"}"#,
+        r#"{"content":"ok"}"#,
+        true,
+        "sess-guidance-flag",
+        None,
+    )
+    .await;
+    match result {
+        PostToolUseResult::Flagged {
+            reason,
+            modified_output,
+            additional_context,
+        } => {
+            assert_eq!(reason, "policy violation");
+            assert_eq!(additional_context, vec!["WARNING: yaml.load".to_string()]);
+            assert_eq!(
+                modified_output.and_then(|m| m
+                    .get("content")
+                    .and_then(|c| c.as_str())
+                    .map(str::to_string)),
+                Some("replaced".to_string())
+            );
+        }
+        other => panic!("expected Flagged, got {other:?}"),
     }
 }

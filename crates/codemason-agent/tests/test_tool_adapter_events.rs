@@ -198,16 +198,20 @@ async fn core_adapter_forwards_reasoning_delta_from_think() {
         .await
         .expect("think executes");
 
-    // Best-effort: the forwarder races the post-execute `abort()`, so only
-    // assert the payload when the event wins.
-    if let Some(Event::ReasoningDelta { session_id, text }) =
-        drain_until(&mut rx, Duration::from_secs(2), |ev| {
-            matches!(ev, Event::ReasoningDelta { .. })
-        })
-        .await
-    {
-        assert_eq!(session_id, ctx.session_id);
-        assert!(text.contains("planning"));
+    // `think` publishes synchronously and returns without an await; the
+    // forwarder is subscribed before it is spawned and drained before the
+    // adapter returns, so the event must always arrive.
+    let got = drain_until(&mut rx, Duration::from_secs(2), |ev| {
+        matches!(ev, Event::ReasoningDelta { .. })
+    })
+    .await
+    .expect("forwarded ReasoningDelta observed on the session bus");
+    match got {
+        Event::ReasoningDelta { session_id, text } => {
+            assert_eq!(session_id, ctx.session_id);
+            assert!(text.contains("planning"));
+        }
+        other => panic!("expected ReasoningDelta, got {}", other.type_name()),
     }
 }
 
@@ -225,17 +229,20 @@ async fn core_adapter_forwards_task_completed_from_agent_complete() {
         .await
         .expect("agent_complete executes");
 
-    // Best-effort (see the `think` test).
-    if let Some(Event::TaskCompleted {
-        session_id,
-        summary,
-    }) = drain_until(&mut rx, Duration::from_secs(2), |ev| {
+    let got = drain_until(&mut rx, Duration::from_secs(2), |ev| {
         matches!(ev, Event::TaskCompleted { .. })
     })
     .await
-    {
-        assert_eq!(session_id, ctx.session_id);
-        assert!(summary.contains("adapter coverage"));
+    .expect("forwarded TaskCompleted observed on the session bus");
+    match got {
+        Event::TaskCompleted {
+            session_id,
+            summary,
+        } => {
+            assert_eq!(session_id, ctx.session_id);
+            assert!(summary.contains("adapter coverage"));
+        }
+        other => panic!("expected TaskCompleted, got {}", other.type_name()),
     }
 }
 

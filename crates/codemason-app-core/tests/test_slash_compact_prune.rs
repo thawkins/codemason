@@ -96,6 +96,37 @@ async fn test_compact_prune_keeps_newest_summary() {
 }
 
 #[tokio::test]
+async fn test_compact_prune_resets_the_message_line_cache() {
+    let mut app = make_app();
+    app.session.session_id = Some("test-session".to_string());
+    let storage = Arc::clone(&app.storage);
+    seed_summaries(&storage, "test-session", &["oldest", "newest"]);
+    app.session.messages = vec![Message::user_text("test-session", "stale transcript")];
+    app.session
+        .message_line_cache
+        .push(codemason_app_core::app::MessageLineGroup {
+            lines: Vec::new(),
+            wrapped_lines: Vec::new(),
+            content_lines: vec!["stale rendered row".to_string()],
+            wrapped_count: 0,
+            edit_seq: 0,
+        });
+    app.session.message_content_lines = vec!["stale rendered row".to_string()];
+
+    app.run_compaction_prune(1, false);
+
+    assert!(
+        app.session.message_line_cache.is_empty(),
+        "the pruned list must drop the positional render cache"
+    );
+    assert_eq!(
+        app.session.message_content_lines,
+        Vec::<String>::new(),
+        "the pruned list must drop the stale rendered rows"
+    );
+}
+
+#[tokio::test]
 async fn test_compact_prune_relabels_when_nothing_to_do() {
     let mut app = make_app();
     app.session.session_id = Some("test-session".to_string());

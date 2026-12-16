@@ -249,3 +249,34 @@ fn no_runtime_does_not_leave_in_flight() {
 
     assert_eq!(slot(&app, StoreKind::Codex).in_flight, None);
 }
+
+/// A fetch that panics on its background thread must still clear the in-flight
+/// slot (showing Failed), never leaving the browser stuck in Loading forever.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the config env for the whole test
+async fn panicking_fetcher_clears_in_flight() {
+    let _lock = crate::global_env_lock();
+    let _config = ConfigContentGuard::set(r#"{"connectors":{"enabled":false}}"#);
+    let mut app = support::make_app();
+    app.set_plugin_store_fetcher(Arc::new(
+        |_kind: StoreKind,
+         _endpoint: &codemason_plugins::store_index::StoreEndpoint,
+         _limits: &codemason_plugins::store_fetch::FetchLimits|
+         -> Result<codemason_plugins::store_fetch::StoreIndex, StoreError> {
+            panic!("fetcher exploded");
+        },
+    ));
+    app.start_store_fetch(StoreCacheKey::Plugins(StoreKind::Codex));
+    let codex = wait_for(&app, StoreKind::Codex, |s| {
+        matches!(s.data, SlotData::Failed { .. })
+    })
+    .await;
+    assert_eq!(codex.in_flight, None, "the in-flight slot must be cleared");
+    match &codex.data {
+        SlotData::Failed { cause, .. } => assert!(
+            cause.contains("ended without completing"),
+            "the guard reports the panic cause: {cause}"
+        ),
+        other => panic!("expected a Failed slot, got {other:?}"),
+    }
+}

@@ -18,8 +18,9 @@
 //!
 //! Depends on the `git` executable and on `tokio` for the subprocesses.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
@@ -29,6 +30,29 @@ const GIT_TIMEOUT: Duration = Duration::from_mins(2);
 
 /// Process-wide snapshot store root; unset means snapshots are disabled.
 static STORE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// One async mutex per shadow repository directory.
+///
+/// Every session in a project shares one shadow `GIT_DIR` and its single
+/// index file, but `git add` + `git write-tree` and `git read-tree --reset -u`
+/// are multi-step sequences over that index. Without a lock two concurrent
+/// turns lose each other's snapshot to `index.lock` contention, and a restore
+/// can land between another turn's `add` and `write-tree` so its snapshot
+/// records the restored tree instead of the real pre-turn state. The mutex is
+/// per `git_dir`, so sessions in different projects do not serialize.
+fn repo_lock(git_dir: &Path) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<StdMutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let locks = LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
+    let mut guard = locks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(
+        guard
+            .entry(git_dir.to_path_buf())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+    )
+}
 
 /// Turns per-turn snapshots on, storing shadow repositories under `store_root`.
 ///
@@ -96,6 +120,11 @@ impl SnapshotRepo {
         &self.root
     }
 
+    /// Serializes multi-step index operations on this shadow repository.
+    async fn lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        repo_lock(&self.git_dir).lock_owned().await
+    }
+
     /// Runs `git <args>` against the shadow repository and returns its stdout.
     async fn git(&self, args: &[&str]) -> Result<String> {
         let child = tokio::process::Command::new("git")
@@ -133,6 +162,12 @@ impl SnapshotRepo {
     ///
     /// Returns an error when git is missing, fails or times out.
     pub async fn track(&self) -> Result<String> {
+        let _guard = self.lock().await;
+        self.track_unlocked().await
+    }
+
+    /// [`Self::track`] with the caller already holding [`Self::lock`].
+    async fn track_unlocked(&self) -> Result<String> {
         if !self.git_dir.join("HEAD").exists() {
             tokio::fs::create_dir_all(&self.git_dir)
                 .await
@@ -150,10 +185,11 @@ impl SnapshotRepo {
     ///
     /// Returns an error when git is missing, fails or times out.
     pub async fn record_turn(&self, session_id: &str, message_id: &str) -> Result<()> {
+        let _guard = self.lock().await;
         if self.turn_tree(session_id, message_id).await.is_some() {
             return Ok(());
         }
-        let tree = self.track().await?;
+        let tree = self.track_unlocked().await?;
         self.git(&["update-ref", &turn_ref(session_id, message_id), &tree])
             .await?;
         Ok(())
@@ -185,7 +221,8 @@ impl SnapshotRepo {
     ///
     /// Returns an error when git is missing, fails or times out.
     pub async fn restore(&self, tree: &str) -> Result<(String, Vec<String>)> {
-        let current = self.track().await?;
+        let _guard = self.lock().await;
+        let current = self.track_unlocked().await?;
         let changed = self
             .git(&["diff-tree", "-r", "--name-only", &current, tree])
             .await?

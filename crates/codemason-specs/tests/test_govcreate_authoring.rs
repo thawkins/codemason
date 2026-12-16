@@ -428,3 +428,73 @@ async fn test_write_govcreate_spec_accepts_a_contained_target_folder() {
             .starts_with(root.canonicalize().expect("canonical root"))
     );
 }
+
+/// A symlinked parent directory of a target folder that does not exist yet must
+/// be refused: the lexical check passes, and canonicalising only the (missing)
+/// candidate left the write to follow the link out of the invoking root.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_write_govcreate_spec_refuses_symlinked_parent_of_missing_target() {
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let root = temp.path().join("project");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir_all(&root).expect("project dir");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    std::os::unix::fs::symlink(&outside, root.join("escape")).expect("symlink");
+
+    let target = root.join("escape").join("nested");
+    let err = SpecCommand::write_govcreate_spec(
+        &target,
+        &root,
+        "payments-arch",
+        "SPEC",
+        "PLAN",
+        "TESTPLAN",
+        false,
+    )
+    .await
+    .expect_err("a symlinked parent escaping the root must be refused");
+    assert!(
+        err.to_string().contains("escapes the invoking root"),
+        "refusal must name the containment failure, got: {err}"
+    );
+    assert!(
+        !outside.join("nested/specs/payments-arch").exists(),
+        "nothing may be written outside the invoking root"
+    );
+}
+
+/// A pre-existing `specs` symlink below an otherwise contained target folder
+/// must be refused too: the candidate exists and is inside the root, but the
+/// write resolves through the symlink to an outside directory.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_write_govcreate_spec_refuses_symlinked_specs_dir_inside_target() {
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let root = temp.path().join("project");
+    let target = root.join("docs");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir_all(&target).expect("target dir");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    std::os::unix::fs::symlink(&outside, target.join("specs")).expect("symlink");
+
+    let err = SpecCommand::write_govcreate_spec(
+        &target,
+        &root,
+        "payments-arch",
+        "SPEC",
+        "PLAN",
+        "TESTPLAN",
+        false,
+    )
+    .await
+    .expect_err("a symlinked specs/ inside the target must be refused");
+    assert!(
+        err.to_string().contains("escapes the invoking root"),
+        "refusal must name the containment failure, got: {err}"
+    );
+    assert!(
+        !outside.join("payments-arch").exists(),
+        "nothing may be written outside the invoking root"
+    );
+}

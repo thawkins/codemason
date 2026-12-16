@@ -106,7 +106,10 @@ fn model_info(id: &str, vision: bool) -> ModelInfo {
 /// Build a `RouterConfig` with a single known model per tier so the selected
 /// model is deterministic and easy to assert against.
 fn config_with_known_models() -> RouterConfig {
-    let mut config = RouterConfig::default();
+    let mut config = RouterConfig {
+        enabled: true,
+        ..RouterConfig::default()
+    };
     let make_tier = |tier: Tier, provider: &str, model: &str| {
         (
             tier.to_string(),
@@ -716,7 +719,10 @@ fn image_request_with_prompt(text: &str) -> ChatRequest {
 /// configured".
 #[tokio::test]
 async fn test_router_vision_fallback_warms_all_tiers_for_dynamic_providers() {
-    let mut config = RouterConfig::default();
+    let mut config = RouterConfig {
+        enabled: true,
+        ..RouterConfig::default()
+    };
     // Force the prompt into MEDIUM so the router has to fall back to SIMPLE.
     config.boundaries.simple_medium = 0.99;
     config.tiers.insert(
@@ -1016,5 +1022,270 @@ async fn test_router_rotated_aws_secret_rebuilds_bedrock_downstream_client() {
         create_count.load(Ordering::SeqCst),
         2,
         "a rotated AWS secret must rebuild the Bedrock downstream client"
+    );
+}
+
+// -- Continuation cache, event redaction and RouterConfig knobs -------------
+
+/// A user-role message carrying only a tool result, as the agent loop sends
+/// after every tool execution.
+fn tool_results_message() -> ChatMessage {
+    ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(vec![ContentPart::ToolResult {
+            tool_use_id: "call-1".to_string(),
+            content: "tool output".into(),
+            is_error: false,
+        }]),
+    }
+}
+
+fn text_message(role: &str, text: &str) -> ChatMessage {
+    ChatMessage {
+        role: role.to_string(),
+        content: ChatContent::Text(text.to_string()),
+    }
+}
+
+/// A continuation whose decision cache is empty (client evicted or rebuilt
+/// mid-turn) must classify the real user prompt, not the empty tool-results
+/// message - which would route to SIMPLE and cache that for every later step.
+#[tokio::test]
+async fn test_router_continuation_with_empty_cache_keeps_classified_tier() {
+    let (registry, seen_model) = registry_with_fake_provider();
+    let client = RouterClient::new(config_with_known_models(), Some(registry), None);
+    for step in 0..2 {
+        let mut req = request_with_prompt("unused");
+        req.messages = Arc::new(vec![
+            text_message("user", "/reasoning prove the lemma"),
+            tool_results_message(),
+        ]);
+        let stream = client
+            .chat(req)
+            .await
+            .unwrap_or_else(|e| panic!("router chat step {step} failed: {e}"));
+        collect_events(stream).await;
+        assert_eq!(
+            seen_model.lock().unwrap().as_deref(),
+            Some("claude-opus-4-20250514"),
+            "step {step}: a continuation with an empty cache must keep the real prompt's tier"
+        );
+    }
+}
+
+/// A continuation with no user text anywhere falls back to the MEDIUM tier and
+/// is not cached, so the next real prompt is still classified.
+#[tokio::test]
+async fn test_router_continuation_without_user_text_uses_medium_and_does_not_cache() {
+    let (registry, seen_model) = registry_with_fake_provider();
+    let client = RouterClient::new(config_with_known_models(), Some(registry), None);
+    let mut req = request_with_prompt("unused");
+    req.messages = Arc::new(vec![tool_results_message()]);
+    let stream = client.chat(req).await.expect("router chat");
+    collect_events(stream).await;
+    assert_eq!(
+        seen_model.lock().unwrap().as_deref(),
+        Some("gpt-4.1-mini"),
+        "a continuation with no user text routes to the MEDIUM tier"
+    );
+
+    let stream = client
+        .chat(request_with_prompt("/reasoning prove the lemma"))
+        .await
+        .expect("router chat");
+    collect_events(stream).await;
+    assert_eq!(
+        seen_model.lock().unwrap().as_deref(),
+        Some("claude-opus-4-20250514"),
+        "the uncached MEDIUM fallback must not decide the next real prompt"
+    );
+}
+
+/// The published classification event must not carry the raw prompt: it can
+/// hold secrets and reaches the log panel and SSE stream.
+#[tokio::test]
+async fn test_router_classification_event_does_not_carry_the_prompt() {
+    let bus = Arc::new(codemason_types::event::EventBus::new(8));
+    let mut rx = bus.subscribe();
+    let (registry, _seen_model) = registry_with_fake_provider();
+    let client = RouterClient::new(config_with_known_models(), Some(registry), None)
+        .with_event_bus(Some(Arc::clone(&bus)));
+    let secret = "sk-ant-api03-TOPSECRET";
+    let mut req = request_with_prompt(&format!("my key is {secret} please explain"));
+    req.session_id = Some("s1".to_string());
+    let stream = client.chat(req).await.expect("router chat");
+    collect_events(stream).await;
+    let published = rx.try_recv().expect("classification event");
+    let codemason_types::event::Event::RouterClassification { prompt, .. } = published else {
+        panic!("expected RouterClassification event");
+    };
+    assert!(
+        !prompt.contains(secret),
+        "event leaked prompt text: {prompt}"
+    );
+    assert!(
+        !prompt.contains("please explain"),
+        "event carried prompt text: {prompt}"
+    );
+    assert!(
+        prompt.contains("chars"),
+        "event should name only the prompt length, got {prompt}"
+    );
+}
+
+/// `enabled: false` passes the request through to the MEDIUM tier without
+/// classifying it or publishing a classification event (FR-026).
+#[tokio::test]
+async fn test_router_disabled_passes_through_to_medium_without_classification() {
+    let mut config = config_with_known_models();
+    config.enabled = false;
+    let bus = Arc::new(codemason_types::event::EventBus::new(8));
+    let mut rx = bus.subscribe();
+    let (registry, seen_model) = registry_with_fake_provider();
+    let client =
+        RouterClient::new(config, Some(registry), None).with_event_bus(Some(Arc::clone(&bus)));
+    // The modifier would route to REASONING if the router classified.
+    let mut req = request_with_prompt("/reasoning prove the lemma");
+    req.session_id = Some("s1".to_string());
+    let stream = client.chat(req).await.expect("router chat");
+    collect_events(stream).await;
+    assert_eq!(
+        seen_model.lock().unwrap().as_deref(),
+        Some("gpt-4.1-mini"),
+        "a disabled router passes through to the MEDIUM tier"
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "a disabled router must not publish a classification event"
+    );
+}
+
+/// `context_messages` bounds the history handed to the classifier.
+#[tokio::test]
+async fn test_router_context_messages_limits_classification_history() {
+    let bus = Arc::new(codemason_types::event::EventBus::new(8));
+    let mut rx = bus.subscribe();
+    let mut config = config_with_known_models();
+    config.context_messages = 0;
+    let (registry, _seen_model) = registry_with_fake_provider();
+    let client =
+        RouterClient::new(config, Some(registry), None).with_event_bus(Some(Arc::clone(&bus)));
+    let mut req = request_with_prompt("unused");
+    req.messages = Arc::new(vec![
+        text_message("user", "hey"),
+        text_message("assistant", "hello"),
+        text_message("user", "hi"),
+    ]);
+    req.session_id = Some("s1".to_string());
+    let stream = client.chat(req).await.expect("router chat");
+    collect_events(stream).await;
+    let published = rx.try_recv().expect("classification event");
+    let codemason_types::event::Event::RouterClassification { dimensions, .. } = published else {
+        panic!("expected RouterClassification event");
+    };
+    assert!(
+        !dimensions
+            .iter()
+            .any(|(name, _)| name == "context_dependency"),
+        "context_messages = 0 must pass no history, got dimensions {dimensions:?}"
+    );
+}
+
+/// A slow downstream call is bounded by the selected tier's `timeout_ms`, or
+/// by `default_timeout_ms` when the tier sets none.
+#[tokio::test]
+async fn test_router_timeout_bounds_downstream_chat() {
+    use std::pin::Pin;
+
+    struct SlowClient;
+
+    #[async_trait::async_trait]
+    impl LlmClient for SlowClient {
+        async fn chat(
+            &self,
+            _request: ChatRequest,
+        ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+            tokio::time::sleep(std::time::Duration::from_millis(2_000)).await;
+            Ok(Box::pin(futures::stream::empty()))
+        }
+    }
+
+    struct SlowProvider;
+
+    #[async_trait::async_trait]
+    impl Provider for SlowProvider {
+        fn id(&self) -> &'static str {
+            "slow"
+        }
+        fn name(&self) -> &'static str {
+            "Slow Provider"
+        }
+        fn default_models(&self) -> Vec<ModelInfo> {
+            Vec::new()
+        }
+        fn as_any_static(&self) -> &dyn std::any::Any {
+            self
+        }
+        async fn create_client(
+            &self,
+            _api_key: &str,
+            _base_url: Option<&str>,
+            _options: &HashMap<String, Value>,
+        ) -> Result<Box<dyn LlmClient>> {
+            Ok(Box::new(SlowClient))
+        }
+    }
+
+    let mut registry = ProviderRegistry::new();
+    registry.register(Box::new(SlowProvider));
+    let slow_simple_tier = || TierConfig {
+        models: vec![TierEntry {
+            provider_id: "slow".to_string(),
+            model: "slow-model".to_string(),
+        }],
+        timeout_ms: None,
+    };
+
+    // Tier timeout: 50 ms on the SIMPLE tier, which "hi" classifies into.
+    let mut config = config_with_known_models();
+    let mut simple = slow_simple_tier();
+    simple.timeout_ms = Some(50);
+    config.tiers.insert(Tier::Simple.to_string(), simple);
+    let client = RouterClient::new(config, Some(Arc::new(registry)), None);
+    let started = std::time::Instant::now();
+    let err = match client.chat(request_with_prompt("hi")).await {
+        Ok(_) => panic!("a downstream chat slower than the tier timeout must fail"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("timed out"),
+        "expected a timeout error, got: {err}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1_000),
+        "the tier timeout must fire before the slow call returns"
+    );
+
+    // Router-wide default_timeout_ms when the tier sets no timeout.
+    let mut registry = ProviderRegistry::new();
+    registry.register(Box::new(SlowProvider));
+    let mut config = config_with_known_models();
+    config.default_timeout_ms = 50;
+    config
+        .tiers
+        .insert(Tier::Simple.to_string(), slow_simple_tier());
+    let client = RouterClient::new(config, Some(Arc::new(registry)), None);
+    let started = std::time::Instant::now();
+    let err = match client.chat(request_with_prompt("hi")).await {
+        Ok(_) => panic!("a downstream chat slower than default_timeout_ms must fail"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("timed out"),
+        "expected a timeout error, got: {err}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(1_000),
+        "default_timeout_ms must fire before the slow call returns"
     );
 }

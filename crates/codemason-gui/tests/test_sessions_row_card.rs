@@ -547,6 +547,29 @@ fn test_sessions_card_supporting_line_stops_at_the_rows_the_entry_has() {
     );
     assert_eq!(line.labels.len(), 1, "the reason that fits is placed");
     assert_eq!(line.elided, 1, "the one that does not is counted as cut");
+    assert!(
+        line.place.left + line.place.width <= width,
+        "the number stays inside the line: {line:?}"
+    );
+    assert!(
+        line.labels.iter().all(|run| run.left + run.width <= width),
+        "every placed reason stays inside the line: {line:?}"
+    );
+
+    // A column narrower than badge + gap + number cannot fit both side by
+    // side; neither run may be drawn past the line's right edge.
+    let tiny_width = 60.0;
+    let tiny = supporting_line(tiny_width, 44.0, &[70.0, 100.0], 78.0, 6.0);
+    assert!(
+        tiny.place.left + tiny.place.width <= tiny_width,
+        "the number is clamped: {tiny:?}"
+    );
+    assert!(
+        tiny.labels
+            .iter()
+            .all(|run| run.left + run.width <= tiny_width),
+        "every placed reason is clamped: {tiny:?}"
+    );
 }
 
 #[test]
@@ -957,5 +980,52 @@ fn test_sessions_row_badge_puts_a_paused_binding_before_a_failing_one() {
     assert!(
         requests.contains("cannot land: CI failed"),
         "the reason it cannot land is named too: {requests}"
+    );
+}
+
+#[test]
+fn test_sessions_card_merged_request_ignores_a_stale_problem() {
+    let mut rig = rig_with_requests(1);
+    let id = rig
+        .harness
+        .state()
+        .app()
+        .session
+        .session_id
+        .clone()
+        .expect("the session");
+    rig.harness
+        .state_mut()
+        .app_mut()
+        .sidebar
+        .request_problems
+        .insert(
+            ("github.com".to_string(), "acme/app".to_string(), 1),
+            codemason_storage::RequestProblem {
+                conflict: false,
+                ci_failed: true,
+            },
+        );
+    rig.harness.run();
+    let app = rig.harness.state().app();
+    assert_eq!(
+        codemason_gui::panels::sessions::request_landing(app, &id),
+        codemason_gui::panels::sessions::RequestLanding::Clean,
+        "a merged request keeps no stale CI failure"
+    );
+
+    let row = rig.harness.get_by_label(&rig.title).rect();
+    rig.harness.hover_at(row.center());
+    rig.harness.run_steps(60);
+    let wanted = entry_label(1);
+    let entry = rig.harness.get_by_label_contains(&wanted);
+    let label = entry
+        .accesskit_node()
+        .label()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        !label.contains("cannot land"),
+        "a merged request must not read as unable to land: {label}"
     );
 }

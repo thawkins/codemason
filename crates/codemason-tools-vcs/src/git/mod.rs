@@ -317,6 +317,53 @@ pub async fn run_git_async(args: Vec<String>, cwd: std::path::PathBuf) -> Result
     Ok((stdout, stderr))
 }
 
+/// Decoded output of a single `git` invocation plus its exit status.
+pub struct GitTextOutput {
+    /// Captured stdout, decoded lossily as UTF-8.
+    pub stdout: String,
+    /// Captured stderr, decoded lossily as UTF-8.
+    pub stderr: String,
+    /// Whether the child exited with a zero status.
+    pub success: bool,
+}
+
+/// Async wrapper around [`run_git_output_async`] yielding decoded stdout,
+/// stderr and the exit status.
+///
+/// Tools decide failure from [`GitTextOutput::success`]: git writes progress
+/// to stderr on success (`git clone`) and conflict notices to stdout on
+/// failure (`git cherry-pick`), so neither stream being empty says whether the
+/// command worked (F157).
+///
+/// # Errors
+///
+/// As [`run_git_output_async`].
+pub async fn run_git_checked_async(
+    args: Vec<String>,
+    cwd: std::path::PathBuf,
+) -> Result<GitTextOutput> {
+    let output = run_git_output_async(args, cwd).await?;
+    Ok(GitTextOutput {
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        success: output.success,
+    })
+}
+
+/// The message text for a failed git invocation, keeping both captured streams.
+///
+/// Git writes diagnostics to stderr for most commands but some failures (a
+/// merge conflict, a rejected push) put useful text on stdout too, so an error
+/// result must not hide either non-empty stream.
+#[must_use]
+pub fn failure_output(stdout: &str, stderr: &str) -> String {
+    match (stdout.trim(), stderr.trim()) {
+        ("", err) => err.to_string(),
+        (out, "") => out.to_string(),
+        (out, err) => format!("{out}\n{err}"),
+    }
+}
+
 /// Run a git command in the given working directory and return stdout and stderr.
 pub fn run_git(args: &[&str], cwd: &std::path::Path) -> Result<(String, String)> {
     let output = run_git_output(args, cwd)?;

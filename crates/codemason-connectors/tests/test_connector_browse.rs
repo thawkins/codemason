@@ -679,3 +679,124 @@ fn confirming_either_navigator_returns_focus_to_the_results() {
     browser.marketplace_confirm();
     assert_eq!(browser.focus, CataloguePane::Results);
 }
+
+#[test]
+fn navigator_counts_agree_with_the_other_active_filters_and_query() {
+    let mut browser = CatalogueBrowser::new("", false);
+    browser.set_installed(BTreeSet::from(["github".to_string()]));
+    browser.set_entries(
+        vec![
+            attributed("github", "developer", "acme"),
+            attributed("slack", "communication", "acme"),
+            attributed("codex", "developer", "official"),
+        ],
+        0,
+    );
+
+    // A query narrows every navigator count the same way apply_filter does.
+    browser.set_query("git".to_string());
+    assert_eq!(browser.category_entry_count("ALL"), 1);
+    assert_eq!(browser.category_entry_count("Installed"), 1);
+    assert_eq!(browser.category_entry_count("developer"), 1);
+    assert_eq!(browser.category_entry_count("communication"), 0);
+    assert_eq!(browser.marketplace_entry_count("acme"), 1);
+    assert_eq!(browser.marketplace_entry_count("official"), 0);
+
+    browser.set_query(String::new());
+    assert!(browser.marketplace_select_row(1)); // acme
+    assert_eq!(
+        browser.category_entry_count("communication"),
+        1,
+        "category counts must honour the active marketplace filter"
+    );
+    assert_eq!(browser.category_entry_count("developer"), 1);
+    assert_eq!(browser.category_entry_count("Installed"), 1);
+    assert_eq!(
+        browser.category_entry_count("ALL"),
+        2,
+        "ALL only counts entries in the selected marketplace"
+    );
+
+    assert!(browser.category_select_row(3)); // developer
+    assert_eq!(
+        browser.marketplace_entry_count("acme"),
+        1,
+        "marketplace counts must honour the active category filter"
+    );
+    assert_eq!(browser.marketplace_entry_count("official"), 1);
+}
+
+#[test]
+fn replacing_the_installed_set_refreshes_the_installed_filter() {
+    let mut browser = CatalogueBrowser::new("", false);
+    browser.set_installed(BTreeSet::from(["github".to_string()]));
+    browser.set_entries(
+        vec![
+            attributed("github", "developer", "acme"),
+            attributed("slack", "communication", "acme"),
+        ],
+        0,
+    );
+
+    assert!(browser.category_select_row(1)); // Installed
+    assert_eq!(browser.filtered.len(), 1);
+    assert_eq!(browser.all[browser.filtered[0]].id.as_str(), "github");
+
+    browser.set_installed(BTreeSet::from(["slack".to_string()]));
+    assert_eq!(browser.active_category(), "Installed");
+    assert_eq!(browser.filtered.len(), 1);
+    assert_eq!(
+        browser.all[browser.filtered[0]].id.as_str(),
+        "slack",
+        "the installed filter must show the new store scan"
+    );
+}
+
+#[test]
+fn applying_a_pending_category_moves_the_navigator_cursor() {
+    let mut browser = CatalogueBrowser::new("", false);
+    browser.set_pending_category(CategoryFilter::parse("developer"));
+    browser.set_entries(
+        vec![
+            attributed("github", "developer", "acme"),
+            attributed("slack", "communication", "acme"),
+        ],
+        0,
+    );
+    browser.apply_pending_category();
+
+    assert_eq!(browser.active_category(), "developer");
+    assert_eq!(
+        browser.category_cursor_row(),
+        3,
+        "the navigator must highlight the launched category"
+    );
+    assert!(
+        browser.last_install.is_none(),
+        "a known launch category installs no error"
+    );
+}
+
+#[test]
+fn applying_the_installed_pending_category_selects_the_pseudo_row() {
+    let mut browser = CatalogueBrowser::new("", false);
+    browser.set_pending_category(CategoryFilter::parse("installed"));
+    browser.set_installed(BTreeSet::from(["local-thing".to_string()]));
+    browser.set_entries(
+        vec![
+            attributed("github", "developer", "acme"),
+            attributed("local-thing", "", "acme"),
+        ],
+        0,
+    );
+    browser.apply_pending_category();
+
+    assert_eq!(browser.active_category(), "Installed");
+    assert_eq!(browser.category_cursor_row(), 1);
+    assert_eq!(browser.filtered.len(), 1);
+    assert_eq!(browser.all[browser.filtered[0]].id.as_str(), "local-thing");
+    assert!(
+        browser.last_install.is_none(),
+        "the pinned Installed row is a known category"
+    );
+}

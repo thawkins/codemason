@@ -308,6 +308,48 @@ fn test_second_rotation_replaces_the_previous_generation() {
 }
 
 #[test]
+fn test_ledger_rotates_at_exactly_the_cap() {
+    let (_tmp, team_dir) = team("ledger-rotate-exact");
+
+    // Exactly MAX_LEDGER_BYTES, no trailing newline: the `>=` boundary rotates,
+    // so a strict `>` would leave this filler in place alongside the new record.
+    let filler = "z".repeat(MAX_LEDGER_BYTES as usize);
+    std::fs::write(ledger_path(&team_dir), &filler).expect("write filler");
+    assert_eq!(
+        std::fs::metadata(ledger_path(&team_dir))
+            .expect("metadata")
+            .len(),
+        MAX_LEDGER_BYTES
+    );
+
+    let record = HookFailure::new(
+        HookEvent::TaskCompleted,
+        "exact-cap.sh",
+        HookFailureReason::Timeout,
+        "hook exceeded the 30s timeout",
+    );
+    try_record_hook_failure(&team_dir, &record).expect("append after rotation");
+
+    let rotated =
+        std::fs::read_to_string(team_dir.join(HOOK_FAILURES_ROTATED_FILE)).expect("rotated file");
+    assert_eq!(
+        rotated.len(),
+        filler.len(),
+        "the previous generation is kept whole"
+    );
+    let live = read_hook_failures(&team_dir);
+    assert_eq!(live.len(), 1, "the live file restarted with one record");
+    assert_eq!(live[0].hook, "exact-cap.sh");
+    assert!(
+        std::fs::metadata(ledger_path(&team_dir))
+            .expect("metadata")
+            .len()
+            < MAX_LEDGER_BYTES,
+        "the live file is back under the cap"
+    );
+}
+
+#[test]
 fn test_ledger_appends_without_rewriting_existing_records() {
     let (_tmp, team_dir) = team("ledger-append");
 

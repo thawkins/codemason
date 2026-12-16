@@ -218,15 +218,15 @@ fn test_load_config_only_url_env_fills_from_store() {
 }
 
 #[test]
-fn test_load_config_none_when_only_one_field_present() {
+fn test_load_config_url_without_username_is_usable() {
     with_isolated_env(|_home| {
         let store = MemStore::default();
-        // Only a URL, no username anywhere: the filter drops the partial config.
+        // Only a URL, no username anywhere: the client only needs the instance
+        // URL and the token, so the config is returned with an empty username.
         let _env = EnvRestore::apply(&[("GITLAB_URL", Some("https://lonely.example".to_string()))]);
-        assert!(
-            load_config(&store).is_none(),
-            "a partial config (no username) must not be returned"
-        );
+        let cfg = load_config(&store).expect("URL-only config must be returned");
+        assert_eq!(cfg.instance_url, "https://lonely.example");
+        assert_eq!(cfg.username, "");
     });
 }
 
@@ -332,5 +332,121 @@ fn test_migrate_legacy_files_ignores_blank_and_missing_files() {
 
         assert_eq!(store.get_provider_auth("gitlab").unwrap(), None);
         assert!(legacy.join("gitlab_token").exists(), "blank file untouched");
+    });
+}
+
+// ---------------------------------------------------------------------------
+// 2026-12-15 medium scan: F293, F166, F167
+// ---------------------------------------------------------------------------
+
+/// A store whose credential read always fails (FUNC-011 regression guard).
+struct ErrStore;
+
+impl StorageBackend for ErrStore {
+    fn get_provider_auth(&self, _provider_id: &str) -> anyhow::Result<Option<String>> {
+        anyhow::bail!("credential store is unreadable")
+    }
+    fn set_provider_auth(&self, _provider_id: &str, _api_key: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn delete_provider_auth(&self, _provider_id: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn get_setting(&self, _key: &str) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+    fn set_setting(&self, _key: &str, _value: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    fn delete_setting(&self, _key: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn test_load_token_checked_propagates_store_read_error() {
+    with_isolated_env(|_home| {
+        let store = ErrStore;
+        let err = load_token_checked(&store)
+            .expect_err("a failed credential-store read must be an error, not None");
+        assert!(
+            err.to_string().contains("unreadable"),
+            "the store error must be propagated, got: {err}"
+        );
+    });
+}
+
+#[test]
+fn test_client_new_reports_store_error_not_not_configured() {
+    with_isolated_env(|_home| {
+        let store = ErrStore;
+        let _env =
+            EnvRestore::apply(&[("GITLAB_URL", Some("https://gitlab.example.com".to_string()))]);
+        let err = codemason_tools_vcs::gitlab::GitLabClient::new(&store)
+            .err()
+            .expect("client construction must fail on a broken store");
+        let msg = format!("{err:#}");
+        assert!(
+            !msg.contains("not configured"),
+            "a broken store must not read as 'not configured': {msg}"
+        );
+        assert!(
+            msg.contains("credentials") || msg.contains("unreadable"),
+            "expected the store error, got: {msg}"
+        );
+    });
+}
+
+#[test]
+fn test_load_config_drops_insecure_env_url() {
+    with_isolated_env(|_home| {
+        let store = MemStore::default();
+        // Cleartext to a non-loopback host must be refused even when a username
+        // is supplied alongside it.
+        let _env = EnvRestore::apply(&[
+            ("GITLAB_URL", Some("http://gitlab.example.com".to_string())),
+            ("GITLAB_USERNAME", Some("alice".to_string())),
+        ]);
+        assert!(
+            load_config(&store).is_none(),
+            "a non-loopback http:// GITLAB_URL must be dropped"
+        );
+    });
+}
+
+#[test]
+fn test_save_config_refuses_insecure_instance_url() {
+    with_isolated_env(|_home| {
+        let store = MemStore::default();
+        let err = save_config(
+            &store,
+            &GitLabConfig {
+                instance_url: "http://gitlab.example.com".to_string(),
+                username: "alice".to_string(),
+            },
+        )
+        .expect_err("an http:// instance URL must be refused at write time");
+        assert!(err.to_string().contains("http://"), "got: {err}");
+        assert!(
+            store.get_setting("gitlab_config").unwrap().is_none(),
+            "nothing may be stored for a refused URL"
+        );
+    });
+}
+
+#[test]
+fn test_load_config_drops_insecure_instance_url_stored_in_db() {
+    with_isolated_env(|_home| {
+        let store = MemStore::default();
+        store
+            .set_setting(
+                "gitlab_config",
+                r#"{"instance_url":"http://gitlab.example.com","username":"alice"}"#,
+            )
+            .unwrap();
+        assert!(
+            load_config(&store).is_none(),
+            "a stored http:// instance URL must be dropped like the env layer"
+        );
     });
 }

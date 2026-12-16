@@ -1649,3 +1649,42 @@ async fn test_turn_end_hook_fires_when_an_agent_switch_ends_the_loop() -> Result
     );
     Ok(())
 }
+
+/// The process-wide tool concurrency permit must cover only tool execution:
+/// holding it across the security-analyzer request or an interactive
+/// permission prompt lets five waiting calls starve every session.
+#[test]
+fn tool_concurrency_permit_is_acquired_around_execution_only() {
+    let dispatch_source = read_workspace_file("crates/codemason-agent/src/session/dispatch.rs");
+    let run_start = dispatch_source
+        .find("pub(crate) async fn run(")
+        .expect("the pipeline entry point");
+    let run_end = dispatch_source
+        .find("pub(crate) fn denial(")
+        .expect("the refusal constructor that follows `run`");
+    let run_body = &dispatch_source[run_start..run_end];
+    assert!(
+        !run_body.contains("acquire_tool_permit("),
+        "the dispatch pipeline must not acquire the tool permit before the \
+         security analyzer and permission prompt"
+    );
+
+    let processor_source = read_workspace_file("crates/codemason-agent/src/session/processor.rs");
+    let leaf_start = processor_source
+        .find("async fn dispatch_tool_leaf(")
+        .expect("the tool execution leaf");
+    let leaf_end = processor_source
+        .find("pub(crate) async fn dispatch_tool_with_permissions(")
+        .expect("the permission wrapper that follows the leaf");
+    let leaf = &processor_source[leaf_start..leaf_end];
+    let permit_position = leaf
+        .find("acquire_tool_permit(")
+        .expect("the execution leaf acquires the concurrency permit");
+    let execute_position = leaf
+        .find(".execute_tool(")
+        .expect("the execution leaf runs the backend tool");
+    assert!(
+        permit_position < execute_position,
+        "the permit is held across the backend execution itself"
+    );
+}

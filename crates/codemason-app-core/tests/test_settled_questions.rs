@@ -8,8 +8,8 @@
 //! findable there rather than drawn as a widget.
 
 use codemason_app_core::app::{
-    PendingQuestion, QuestionOutcome, QuestionRequest, SETTLED_QUESTIONS_MAX, SessionView,
-    SettledQuestion,
+    Attention, PendingQuestion, PlanApprovalState, QuestionOutcome, QuestionRequest,
+    SETTLED_QUESTIONS_MAX, SessionView, SettledQuestion,
 };
 
 /// A pending question with `id`, `options` and `secret`.
@@ -218,5 +218,42 @@ fn test_attention_ignores_settled_records() {
         view.attention(),
         codemason_app_core::app::Attention::Idle,
         "a settled record is not a pending attention request"
+    );
+}
+
+#[test]
+fn test_attention_plan_pending_is_waiting() {
+    let mut view = view();
+    assert!(!view.is_processing);
+    view.plan_approval_pending = Some(PlanApprovalState {
+        plan_text: "the plan".to_string(),
+        anchor: None,
+    });
+
+    assert_eq!(
+        view.attention(),
+        Attention::Waiting,
+        "a plan awaiting review blocks the session like a question"
+    );
+}
+
+#[test]
+fn test_attention_running_while_processing() {
+    let mut view = view();
+    view.is_processing = true;
+
+    assert_eq!(view.attention(), Attention::Running);
+}
+
+#[test]
+fn test_attention_error_beats_unread() {
+    let mut view = view();
+    view.errored = true;
+    view.unread = true;
+
+    assert_eq!(
+        view.attention(),
+        Attention::Error,
+        "a failed background run reads Error, not Unread"
     );
 }
