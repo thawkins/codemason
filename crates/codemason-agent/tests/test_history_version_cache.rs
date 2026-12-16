@@ -97,6 +97,36 @@ fn cached_chat_messages_for_version_misses_on_version_change() {
     assert!(cached.is_some());
 }
 
+/// Two interleaved rebuilds for one session must each stamp the transcript
+/// with the version it was built for: an earlier rebuild that stores after a
+/// later miss must not be labelled with the later version.
+#[test]
+fn store_for_version_labels_the_transcript_it_was_built_for() {
+    let mut state = SessionState::new("s1");
+    let msgs = [user_message("m1", "hello")];
+    let built = std::sync::Arc::new(
+        msgs.iter()
+            .map(|m| codemason_llm::llm::ChatMessage {
+                role: "user".to_string(),
+                content: codemason_llm::llm::ChatContent::Text(m.parts[0].text_clone()),
+            })
+            .collect(),
+    );
+    // Rebuild A misses version 1, then rebuild B misses version 2 before A
+    // stores. A stores its version-1 transcript.
+    assert!(state.cached_chat_messages_for_version(1).is_none());
+    assert!(state.cached_chat_messages_for_version(2).is_none());
+    state.store_chat_messages_for_version(std::sync::Arc::clone(&built), None, 1);
+    assert!(
+        state.cached_chat_messages_for_version(1).is_some(),
+        "version 1's transcript is current for version 1"
+    );
+    assert!(
+        state.cached_chat_messages_for_version(2).is_none(),
+        "version 2 must not be served version 1's transcript"
+    );
+}
+
 /// A miss whose rebuild never stores (the turn was dropped mid-rebuild) must
 /// not mark the old transcript as current. Recording the version on the miss
 /// made the next lookup for that version return the stale transcript built

@@ -2914,17 +2914,36 @@ fn date_from_days_since_epoch(days: i64) -> String {
 /// dropped; `..` pops one component, and popping past the root fails.
 #[must_use]
 fn lexically_within(candidate: &std::path::Path, root: &std::path::Path) -> bool {
-    fn normalise(path: &std::path::Path) -> Option<Vec<std::ffi::OsString>> {
-        let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    /// One lexical path token: a volume prefix (`C:`), the root marker, or a
+    /// normal component. Prefixes participate in the comparison so a path on
+    /// another drive is not treated as lying under the root.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Part {
+        Prefix(std::ffi::OsString),
+        Root,
+        Normal(std::ffi::OsString),
+    }
+
+    fn normalise(path: &std::path::Path) -> Option<Vec<Part>> {
+        let mut parts: Vec<Part> = Vec::new();
         for component in path.components() {
             match component {
-                std::path::Component::Normal(name) => parts.push(name.to_os_string()),
+                std::path::Component::Prefix(prefix) => {
+                    parts.push(Part::Prefix(prefix.as_os_str().to_os_string()));
+                }
+                std::path::Component::RootDir => parts.push(Part::Root),
+                std::path::Component::Normal(name) => {
+                    parts.push(Part::Normal(name.to_os_string()));
+                }
                 std::path::Component::CurDir => {}
                 std::path::Component::ParentDir => {
-                    parts.pop()?;
-                }
-                std::path::Component::RootDir | std::path::Component::Prefix(_) => {
-                    parts.clear();
+                    // A `..` may pop a normal component only: climbing above
+                    // the root (or a relative path) is refused.
+                    if matches!(parts.last(), Some(Part::Normal(_))) {
+                        parts.pop();
+                    } else {
+                        return None;
+                    }
                 }
             }
         }

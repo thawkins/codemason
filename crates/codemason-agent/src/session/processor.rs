@@ -906,6 +906,50 @@ pub struct CachedConfig {
     pub env_overrides_present: bool,
 }
 
+/// Serializes the loop-state map transitions.
+///
+/// `active_loops`, `active_loop_specs`, `active_loop_interrupts` and
+/// `active_loop_captures` are four maps that must describe the same run. A
+/// start and a termination that interleave across separate locks can remove a
+/// new run's spec while its tracker stays, which would silently disable the
+/// loop's permission restrictions. Every transition that inserts or removes a
+/// run's entries holds this one async mutex.
+async fn loop_state_guard() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
+
+/// The user-global config alone, used when the layered load fails.
+///
+/// Falling back to `Config::default()` on a malformed project config would
+/// drop the user's global permission deny rules and hooks: repository content
+/// could then weaken the policy merely by shipping broken JSON. Instead load
+/// the user-global file (which is trusted) without the project overlay.
+fn fallback_global_config() -> codemason_config::Config {
+    let Some(path) = codemason_config::Config::global_config_path() else {
+        return codemason_config::Config::default();
+    };
+    if !path.exists() {
+        return codemason_config::Config::default();
+    }
+    match codemason_config::Config::load_file(&path) {
+        Ok(overlay) => {
+            let base = codemason_config::Config::default();
+            codemason_config::Config::merge(base, overlay)
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                path = %path.display(),
+                "user-global config failed to load; using built-in defaults"
+            );
+            codemason_config::Config::default()
+        }
+    }
+}
+
 impl SessionProcessor {
     /// Bind a [`TeamManager`](crate::team::TeamManager) for the team this
     /// session leads, if no manager is bound yet.
@@ -1103,23 +1147,12 @@ impl SessionProcessor {
             spec.checkpoint_timeout_secs = Some(loop_defaults.checkpoint_timeout_secs);
         }
         let tracker = crate::session::loop_state::LoopTracker::new(&spec);
-        {
-            let mut loops = self.active_loops.write().await;
-            loops.insert(session_id.to_string(), tracker);
-        }
-        // T-009: record the spec so the permission layer can enforce the
-        // loop's tool-set/scope/constraint restrictions on every tool call.
-        let mut specs = self.active_loop_specs.write().await;
-        specs.insert(session_id.to_string(), Arc::new(spec));
-        // T-011 (FR-016): arm a fresh human-interrupt flag for this run.
-        self.active_loop_interrupts
-            .write()
-            .insert(session_id.to_string(), Arc::new(AtomicBool::new(false)));
         // T-012 (FR-018): record the workspace's git state when the session
         // directory sits inside a repository; when it does not, warn that
         // rollback will be snapshot-only so the user can confirm before the
         // loop writes anything. The capture itself is deferred to
-        // `ensure_pre_loop_capture` (the first-write safe point).
+        // `ensure_pre_loop_capture` (the first-write safe point). Resolved
+        // before taking the loop-state lock so the git probe does not hold it.
         let working_dir = self
             .session_manager
             .get_session(session_id)
@@ -1128,6 +1161,30 @@ impl SessionProcessor {
             .map(|session| session.directory)
             .unwrap_or_default();
         let git = crate::session::loop_capture::git_state(&working_dir).await;
+        {
+            let _state = loop_state_guard().await;
+            self.active_loops
+                .write()
+                .await
+                .insert(session_id.to_string(), tracker);
+            // T-009: record the spec so the permission layer can enforce the
+            // loop's tool-set/scope/constraint restrictions on every tool call.
+            self.active_loop_specs
+                .write()
+                .await
+                .insert(session_id.to_string(), Arc::new(spec));
+            // T-011 (FR-016): arm a fresh human-interrupt flag for this run.
+            self.active_loop_interrupts
+                .write()
+                .insert(session_id.to_string(), Arc::new(AtomicBool::new(false)));
+            self.active_loop_captures.write().await.insert(
+                session_id.to_string(),
+                crate::session::loop_capture::LoopCapture {
+                    snapshot: None,
+                    git: git.clone(),
+                },
+            );
+        }
         match &git {
             Some(state) => tracing::info!(
                 session_id = %session_id,
@@ -1149,13 +1206,6 @@ impl SessionProcessor {
                 });
             }
         }
-        self.active_loop_captures.write().await.insert(
-            session_id.to_string(),
-            crate::session::loop_capture::LoopCapture {
-                snapshot: None,
-                git,
-            },
-        );
     }
 
     /// Whether a goal-driven loop is active for `session_id`.
@@ -1169,6 +1219,7 @@ impl SessionProcessor {
     /// offer left to honour, so the captures are discarded and no later
     /// rollback can resurrect them. A no-op when no captures are pending.
     pub async fn clear_loop_captures(&self) {
+        let _state = loop_state_guard().await;
         self.active_loop_captures.write().await.clear();
     }
 
@@ -1177,6 +1228,7 @@ impl SessionProcessor {
     /// Called after termination so subsequent plain chat turns do not
     /// consult loop budgets (FR-017: no iteration after a stop condition).
     pub async fn clear_loop(&self, session_id: &str) {
+        let _state = loop_state_guard().await;
         self.active_loops.write().await.remove(session_id);
         self.active_loop_specs.write().await.remove(session_id);
         self.active_loop_interrupts.write().remove(session_id);
@@ -1403,10 +1455,14 @@ impl SessionProcessor {
         reason: Option<String>,
         working_dir: Option<&std::path::Path>,
     ) -> Option<crate::session::loop_state::StopCondition> {
-        let mut tracker = self.active_loops.write().await.remove(session_id)?;
-        self.active_loop_specs.write().await.remove(session_id);
-        // T-011 (FR-016): the run is over - drop its interrupt flag.
-        self.active_loop_interrupts.write().remove(session_id);
+        let mut tracker = {
+            let _state = loop_state_guard().await;
+            let tracker = self.active_loops.write().await.remove(session_id)?;
+            self.active_loop_specs.write().await.remove(session_id);
+            // T-011 (FR-016): the run is over - drop its interrupt flag.
+            self.active_loop_interrupts.write().remove(session_id);
+            tracker
+        };
         if let Some((input_tokens, output_tokens)) = final_tokens {
             tracker.record_tokens(input_tokens, output_tokens);
         }
@@ -1506,10 +1562,13 @@ impl SessionProcessor {
         session_id: &str,
         tracker: &crate::session::loop_state::LoopTracker,
     ) {
-        self.active_loops
-            .write()
-            .await
-            .insert(session_id.to_string(), tracker.clone());
+        let _state = loop_state_guard().await;
+        // Update only a run that is still active: re-inserting a removed
+        // tracker would resurrect a loop whose spec and interrupt flag are
+        // already gone.
+        if let Some(slot) = self.active_loops.write().await.get_mut(session_id) {
+            *slot = tracker.clone();
+        }
     }
 
     /// Terminate an active goal-driven loop after a run stage failed
@@ -2049,14 +2108,17 @@ impl SessionProcessor {
                 return cached.config.clone();
             }
         }
-        // Cache miss (or invalid): reload from disk. A broken codemason.json
-        // falls back to defaults, but the failure is logged so silent config
-        // degradation is diagnosable.
+        // Cache miss (or invalid): reload from disk. A broken project
+        // codemason.json must not drop the user's global deny rules and hooks,
+        // so the fallback is the user-global config alone rather than defaults.
         let cfg = match codemason_config::Config::load() {
             Ok(cfg) => cfg,
             Err(e) => {
-                tracing::warn!(error = %e, "config load failed; using default config");
-                codemason_config::Config::default()
+                tracing::warn!(
+                    error = %e,
+                    "config load failed; using user-global config only"
+                );
+                fallback_global_config()
             }
         };
         // Record every candidate config path, including the ones that did not
@@ -2358,9 +2420,9 @@ impl SessionProcessor {
                 tracing::warn!(
                     error = %e,
                     directory = %directory.display(),
-                    "config load failed; using default config"
+                    "config load failed; using user-global config only"
                 );
-                Arc::new(codemason_config::Config::default())
+                Arc::new(fallback_global_config())
             }
         }
     }

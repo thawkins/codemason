@@ -154,6 +154,9 @@ mod test_compaction_serializer;
 #[path = "test_compaction_session_ops.rs"]
 mod test_compaction_session_ops;
 
+#[path = "test_config_fallback.rs"]
+mod test_config_fallback;
+
 #[path = "test_concurrent_store_writes.rs"]
 mod test_concurrent_store_writes;
 

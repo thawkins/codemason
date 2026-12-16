@@ -60,14 +60,17 @@ impl Tool for GitTagTool {
         let message = input["message"].as_str();
         let git_ref = input["ref"].as_str().unwrap_or("HEAD");
 
-        let (stdout, stderr) = match action {
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = match action {
             "list" => {
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     vec!["tag".to_string(), "-l".to_string()],
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             "show" => {
                 let tag_name =
@@ -76,12 +79,11 @@ impl Tool for GitTagTool {
                 crate::git::reject_option_like(tag_name, "name")?;
                 // No `--` here: for `git show`, a trailing `--` starts a
                 // pathspec list, which would filter the tag name as a path.
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     vec!["show".to_string(), tag_name.to_string()],
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             "create" => {
                 let tag_name =
@@ -102,12 +104,11 @@ impl Tool for GitTagTool {
                 // No `--` before the target ref: for `git tag <name>`, a `--`
                 // separator would make the following token a pathspec.
                 args.push(git_ref);
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     args.into_iter().map(ToString::to_string).collect(),
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             "delete" => {
                 let tag_name =
@@ -116,12 +117,11 @@ impl Tool for GitTagTool {
                 crate::git::reject_option_like(tag_name, "name")?;
                 // `git tag -d -- <name>` does not resolve the tag, so the
                 // validated name is passed directly (no `--` separator).
-                let (out, err) = crate::git::run_git_async(
+                crate::git::run_git_checked_async(
                     vec!["tag".to_string(), "-d".to_string(), tag_name.to_string()],
                     ctx.working_dir.clone(),
                 )
-                .await?;
-                (out, err)
+                .await?
             }
             other => {
                 return Err(anyhow::anyhow!(
@@ -130,9 +130,12 @@ impl Tool for GitTagTool {
             }
         };
 
-        if !stderr.is_empty() && stdout.trim().is_empty() {
+        if !success {
             return Ok(ToolOutput {
-                content: format!("git tag error: {}", stderr.trim()),
+                content: format!(
+                    "git tag error: {}",
+                    crate::git::failure_output(&stdout, &stderr)
+                ),
                 metadata: None,
             });
         }

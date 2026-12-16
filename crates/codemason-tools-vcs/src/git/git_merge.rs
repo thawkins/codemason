@@ -86,7 +86,11 @@ impl Tool for GitMergeTool {
         args.push("--".to_string());
         args.push(branch.to_string());
 
-        let (stdout, stderr) = crate::git::run_git_async(args, ctx.working_dir.clone()).await?;
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = crate::git::run_git_checked_async(args, ctx.working_dir.clone()).await?;
 
         let combined = format!("{stdout}\n{stderr}").trim().to_string();
 
@@ -95,6 +99,16 @@ impl Tool for GitMergeTool {
         let mut conflicted: Vec<String> = Vec::new();
         let has_conflicts =
             combined.contains("CONFLICT") || combined.contains("Automatic merge failed");
+
+        if !success && !has_conflicts {
+            return Ok(ToolOutput {
+                content: format!(
+                    "git merge error: {}",
+                    crate::git::failure_output(&stdout, &stderr)
+                ),
+                metadata: None,
+            });
+        }
 
         if has_conflicts {
             for line in combined.lines() {

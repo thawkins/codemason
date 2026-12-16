@@ -686,3 +686,89 @@ async fn test_gitlab_recursive_tree_encodes_directory_path() {
         child.url
     );
 }
+
+// ===========================================================================
+// 2026-12-15 medium scan: GitLab tree pagination (F869)
+// ===========================================================================
+
+/// `fetch_repository_tree` follows `x-next-page` and asks for 100 entries per
+/// page, so a directory with more than GitLab's default 20 children is complete.
+#[tokio::test]
+async fn test_gitlab_repository_tree_follows_pagination() {
+    let server = MockServer::start().await;
+
+    // Page 2 mounted first: it matches only the ?page=2 request.
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/group%2Fproject/repository/tree"))
+        .and(query_param("per_page", "100"))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {"name": "b.rs", "type": "blob"}
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/group%2Fproject/repository/tree"))
+        .and(query_param("per_page", "100"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-next-page", "2")
+                .set_body_json(serde_json::json!([{"name": "a.rs", "type": "blob"}])),
+        )
+        .mount(&server)
+        .await;
+
+    let client = gitlab_client(&server);
+    let tree = client.fetch_repository_tree("group/project").await.unwrap();
+    assert_eq!(tree, vec!["a.rs".to_string(), "b.rs".to_string()]);
+    let requests = server.received_requests().await.expect("recorded");
+    assert_eq!(requests.len(), 2, "both pages are fetched");
+    for request in &requests {
+        assert!(
+            request
+                .url
+                .query()
+                .unwrap_or_default()
+                .contains("per_page=100"),
+            "each page must request per_page=100: {}",
+            request.url
+        );
+    }
+}
+
+/// The recursive walk follows pagination for each directory too.
+#[tokio::test]
+async fn test_gitlab_recursive_tree_follows_pagination() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/group%2Fproject/repository/tree"))
+        .and(query_param("per_page", "100"))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {"name": "dir", "type": "tree"}
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v4/projects/group%2Fproject/repository/tree"))
+        .and(query_param("per_page", "100"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-next-page", "2")
+                .set_body_json(serde_json::json!([{"name": "a.rs", "type": "blob"}])),
+        )
+        .mount(&server)
+        .await;
+
+    let client = gitlab_client(&server);
+    let tree = client
+        .fetch_repository_tree_recursive("group/project", 1)
+        .await
+        .unwrap();
+    assert_eq!(tree, vec!["a.rs".to_string(), "dir/".to_string()]);
+    let requests = server.received_requests().await.expect("recorded");
+    assert_eq!(requests.len(), 2, "both pages are fetched");
+}

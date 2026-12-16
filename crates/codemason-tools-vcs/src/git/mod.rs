@@ -350,6 +350,20 @@ pub async fn run_git_checked_async(
     })
 }
 
+/// The message text for a failed git invocation, keeping both captured streams.
+///
+/// Git writes diagnostics to stderr for most commands but some failures (a
+/// merge conflict, a rejected push) put useful text on stdout too, so an error
+/// result must not hide either non-empty stream.
+#[must_use]
+pub fn failure_output(stdout: &str, stderr: &str) -> String {
+    match (stdout.trim(), stderr.trim()) {
+        ("", err) => err.to_string(),
+        (out, "") => out.to_string(),
+        (out, err) => format!("{out}\n{err}"),
+    }
+}
+
 /// Run a git command in the given working directory and return stdout and stderr.
 pub fn run_git(args: &[&str], cwd: &std::path::Path) -> Result<(String, String)> {
     let output = run_git_output(args, cwd)?;

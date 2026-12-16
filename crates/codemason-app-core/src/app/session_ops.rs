@@ -93,6 +93,30 @@ pub fn recover_poisoned<'a, T>(
     }
 }
 
+/// Fails the in-flight plugin-store slot if a background fetch ends without
+/// filling it.
+///
+/// The fetch runs on a plain OS thread; a panic unwinds out of its closure
+/// before `fill_plugins`, which would otherwise leave `in_flight` latched and
+/// the browser stuck in Loading with no error and no retry.
+struct FetchSlotGuard {
+    cache: crate::app::SharedStoreCache,
+    key: StoreCacheKey,
+    generation: u64,
+}
+
+impl Drop for FetchSlotGuard {
+    fn drop(&mut self) {
+        // `fail` is a no-op when the slot is no longer in flight (the success
+        // path cleared it), so an explicit failure and a panic both end here.
+        recover_poisoned(self.cache.lock(), "store_cache").fail(
+            self.key,
+            self.generation,
+            "plugin-store fetch ended without completing".to_string(),
+        );
+    }
+}
+
 /// What an open store browser should take from its cache slot on one poll.
 enum CacheRead<E, U> {
     /// Nothing new: leave the browser as it is.
@@ -2428,50 +2452,67 @@ impl App {
                 (endpoint, marketplace)
             })
             .collect();
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        if tokio::runtime::Handle::try_current().is_err() {
             // Without an async reactor (headless/unit-test contexts) the fetch
-            // cannot run off-loop, so it is not attempted at all: running it
-            // inline would block the caller and violate FR-016/FR-026. The panel
-            // stays in its loading state and the cache slot is not left in flight.
+            // is not attempted: running it inline would block the caller and
+            // violate FR-016/FR-026. The panel stays in its loading state and
+            // the cache slot is not left in flight.
             tracing::debug!(
                 store = kind.token(),
                 "plugin-store fetch skipped: no async runtime available"
             );
             recover_poisoned(self.store_cache.lock(), "store_cache").cancel(key, generation);
             return;
-        };
+        }
         let cache = Arc::clone(&self.store_cache);
         let fetcher = Arc::clone(&self.plugin_store_fetcher);
         let source = Arc::clone(&self.store_manifest_source);
-        handle.spawn_blocking(move || {
-            let (outcome, failed) =
-                fetch_merged_plugin_index(fetcher.as_ref(), kind, &endpoints, &limits);
-            let index = match outcome {
-                Ok(index) => index,
-                Err(err) => {
-                    recover_poisoned(cache.lock(), "store_cache").fail(
-                        key,
-                        generation,
-                        err.panel_detail(kind),
-                    );
-                    return;
-                }
-            };
-            recover_poisoned(cache.lock(), "store_cache").fill_plugins(
-                kind,
-                generation,
-                index.entries.clone(),
-                index.skipped,
-                failed,
-                warnings,
-            );
-            let sink = |update: codemason_plugins::ManifestUpdate| {
-                recover_poisoned(cache.lock(), "store_cache")
-                    .push_plugin_update(kind, generation, update);
-            };
-            codemason_plugins::enrich_into(&index.entries, kind, source.as_ref(), &sink);
-            recover_poisoned(cache.lock(), "store_cache").finish_enrichment(key, generation);
-        });
+        // Run on a plain OS thread, never `tokio::task::spawn_blocking`: the
+        // default fetcher is `reqwest::blocking`, which builds and drops its
+        // own tokio runtime and therefore cannot run on the async blocking
+        // pool (the connector catalogue path documents the same constraint).
+        // A drop guard clears the in-flight slot even if the fetch panics, so
+        // the panel never sits in Loading with no error and no retry.
+        let spawned = std::thread::Builder::new()
+            .name("plugin-store-fetch".to_string())
+            .spawn(move || {
+                let _guard = FetchSlotGuard {
+                    cache: Arc::clone(&cache),
+                    key,
+                    generation,
+                };
+                let (outcome, failed) =
+                    fetch_merged_plugin_index(fetcher.as_ref(), kind, &endpoints, &limits);
+                let index = match outcome {
+                    Ok(index) => index,
+                    Err(err) => {
+                        recover_poisoned(cache.lock(), "store_cache").fail(
+                            key,
+                            generation,
+                            err.panel_detail(kind),
+                        );
+                        return;
+                    }
+                };
+                recover_poisoned(cache.lock(), "store_cache").fill_plugins(
+                    kind,
+                    generation,
+                    index.entries.clone(),
+                    index.skipped,
+                    failed,
+                    warnings,
+                );
+                let sink = |update: codemason_plugins::ManifestUpdate| {
+                    recover_poisoned(cache.lock(), "store_cache")
+                        .push_plugin_update(kind, generation, update);
+                };
+                codemason_plugins::enrich_into(&index.entries, kind, source.as_ref(), &sink);
+                recover_poisoned(cache.lock(), "store_cache").finish_enrichment(key, generation);
+            });
+        if let Err(err) = spawned {
+            tracing::warn!(error = %err, "plugin-store fetch thread could not start");
+            recover_poisoned(self.store_cache.lock(), "store_cache").cancel(key, generation);
+        }
     }
 
     /// Fetch the connector catalogue into [`App::store_cache`] on a plain OS

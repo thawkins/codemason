@@ -76,6 +76,11 @@ const SESSION_BODY_MAX_BYTES: usize = 64 * 1024;
 /// bytes with no frame boundary would otherwise grow the buffer without limit.
 const SSE_FRAME_MAX_BYTES: usize = 1024 * 1024;
 
+/// Maximum bytes of `text_delta` content accumulated for one remote turn.
+/// A server streaming unbounded text updates would otherwise grow
+/// [`RemoteTurnOutcome::text`] for up to the whole turn budget.
+const TURN_TEXT_MAX_BYTES: usize = 8 * 1024 * 1024;
+
 /// Read at most `limit` bytes of `response`'s body, stopping the read at the
 /// cap so a hostile or broken server cannot force an unbounded buffer
 /// (AG-11). Returns the bytes kept and whether the body ran past `limit`.
@@ -899,6 +904,15 @@ pub async fn relay_turn(
                     };
                     let update = decode_update(&name, &data);
                     if let RemoteUpdate::TextDelta { text } = &update {
+                        if outcome.text.len().saturating_add(text.len()) > TURN_TEXT_MAX_BYTES {
+                            return Err(RemoteError::new(
+                                RemoteErrorKind::Protocol,
+                                format!(
+                                    "the remote turn text exceeded the \
+                                     {TURN_TEXT_MAX_BYTES}-byte cap"
+                                ),
+                            ));
+                        }
                         outcome.text.push_str(text);
                     }
                     let terminal = match &update {

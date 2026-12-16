@@ -716,10 +716,8 @@ impl Shell {
                     }
                     dialogs::research_list::ResearchActionKind::OpenFolder => {
                         let folder = self.app.cwd_path.join("research").join(&action.name);
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
-                            "file://{}",
-                            folder.display()
-                        )));
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(crate::image_load::file_uri(&folder)));
                     }
                     dialogs::research_list::ResearchActionKind::CopyPath => {
                         let folder = self.app.cwd_path.join("research").join(&action.name);

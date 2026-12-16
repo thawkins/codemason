@@ -212,6 +212,21 @@
   and honours timeout/context/disable settings; and the git/GitHub/GitLab,
   masterfetch, archdoc, template, autofix, file-ops and GUI findings reported
   in the scan are fixed with regression tests.
+- Validated remaining 2026-12-15 scan findings: archive extraction never
+  unpacks symlink or special-file entries; per-project `/undo` shadow git
+  snapshots serialize on one lock; plugin-store fetches run on a plain OS
+  thread and clear the in-flight slot if they panic; remote turn text is capped
+  (8 MiB); loop tracker/spec/interrupt updates are atomic and a terminated run
+  cannot be resurrected; a malformed project `codemason.json` falls back to
+  the user-global config instead of defaults; provider error text is redacted
+  before transcript/log/hook publication; transcript cache entries record the
+  history version they were built for; connector credentials are namespaced in
+  the credential store so a descriptor cannot read provider-auth secrets; the
+  remaining git tools honour exit status with both streams; GitLab READMEs
+  fetched through the raw endpoint are read as text and tree listings follow
+  pagination with `per_page=100`; the Research list opens folders with
+  `file_uri`; govcreate containment compares volume prefixes; and the live
+  sandbox test probes Docker with `image inspect`.
 - The activity log now records permission decisions: every permission prompt
   you answer, every prompt that times out (logged as a policy denial), and
   every call a rule or the directory denylist refuses. The Permissions column

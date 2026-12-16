@@ -379,6 +379,62 @@ async fn test_provider_error_without_loop_unchanged() -> Result<()> {
     Ok(())
 }
 
+/// Provider error text is redacted before it reaches the transcript events:
+/// a credential echoed in an API error must not be published raw.
+#[tokio::test]
+async fn test_provider_error_is_redacted_before_publication() -> Result<()> {
+    const TOKEN: &str = "abcdefghijklmnopqrstuvwxyz1234567890";
+    let event_bus = Arc::new(EventBus::new(64));
+    let mut rx = event_bus.subscribe();
+    let (mut processor, working_dir, _captured, _dir_guard) = make_processor(
+        event_bus.clone(),
+        vec![ScriptedReply::ProviderError(
+            "provider error: Authorization: Bearer abcdefghijklmnopqrstuvwxyz1234567890",
+        )],
+    )?;
+    processor.stream_config.max_retries = 0;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    let outcome = processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+    assert!(outcome.is_err(), "the provider failure still surfaces");
+
+    let mut published_errors = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            Event::AgentError { error, .. } => published_errors.push(error),
+            Event::AgentNotice { message, .. } => published_errors.push(message),
+            _ => {}
+        }
+    }
+    assert!(
+        !published_errors.is_empty(),
+        "the failure must be published to the transcript"
+    );
+    for text in &published_errors {
+        assert!(
+            !text.contains(TOKEN),
+            "a provider error must not publish a raw secret: {text}"
+        );
+    }
+    assert!(
+        published_errors
+            .iter()
+            .any(|text| text.contains(codemason_types::sanitize::REDACTION_PLACEHOLDER)),
+        "the secret is replaced with the redaction placeholder: {published_errors:?}"
+    );
+    Ok(())
+}
+
 /// FR-012: consecutive recoverable tool failures are appended as error
 /// observations each round, and the loop terminates with status `error` once
 /// the consecutive count exceeds the retry allowance (3) - before a fifth

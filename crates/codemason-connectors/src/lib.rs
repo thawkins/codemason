@@ -61,7 +61,7 @@ pub use add::{AddError, InstallSource, add, add_with_server_url, classify_source
 pub use auth::{
     AuthAction, AuthError, AuthRequirement, AuthState, CredentialStore, EnvSource,
     InMemoryCredentialStore, MapEnv, NullCredentialStore, ProcessEnv, clear_secret,
-    record_auth_failure, resolve, secret_value, store_secret,
+    connector_credential_key, record_auth_failure, resolve, secret_value, store_secret,
 };
 pub use bridge::{
     BridgePlan, BridgeRefusal, BridgedServer, RefusedServer, resolve_servers, scanned_bridge,

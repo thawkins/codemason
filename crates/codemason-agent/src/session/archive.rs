@@ -784,6 +784,19 @@ fn unpack_archive_checked<R: std::io::Read>(
                 path.display()
             ));
         }
+        // Only regular files and directories are extracted. A symlink or
+        // hardlink entry would be created in the temp dir and then followed by
+        // a later read (`manifest.json`, `transcript.json`, `loop-state/*`),
+        // pulling an arbitrary local file into the import. Refusing to unpack
+        // them leaves the entry absent, so any reader sees a missing file.
+        let entry_type = entry.header().entry_type();
+        if !entry_type.is_file() && !entry_type.is_dir() {
+            tracing::warn!(
+                entry = %path.display(),
+                "ignoring non-regular archive entry (symlink or special file)"
+            );
+            continue;
+        }
         entry
             .unpack_in(dest)
             .with_context(|| format!("Failed to extract archive entry '{}'", path.display()))?;

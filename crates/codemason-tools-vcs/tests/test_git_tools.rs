@@ -1890,3 +1890,19 @@ async fn test_git_cherry_pick_conflict_reports_the_error() {
         out.content
     );
 }
+
+#[test]
+fn test_failure_output_keeps_both_non_empty_streams() {
+    assert_eq!(
+        codemason_tools_vcs::git::failure_output("out line", "err line"),
+        "out line\nerr line"
+    );
+    assert_eq!(
+        codemason_tools_vcs::git::failure_output("  ", "err line"),
+        "err line"
+    );
+    assert_eq!(
+        codemason_tools_vcs::git::failure_output("out line", "\n"),
+        "out line"
+    );
+}

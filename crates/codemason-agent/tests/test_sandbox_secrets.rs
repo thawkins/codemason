@@ -496,8 +496,15 @@ fn a_literal_remote_api_key_still_wins() {
 /// Whether the detected runtime has `image` locally.
 fn image_available(runtime: ContainerRuntime, image: &str) -> bool {
     let binary = runtime.binary();
+    // Podman supports `image exists`; Docker does not (its probe is
+    // `image inspect`), so a Docker-only host must use its own verb or every
+    // live sandbox test silently skips.
+    let args: [&str; 3] = match runtime {
+        ContainerRuntime::Podman => ["image", "exists", image],
+        ContainerRuntime::Docker => ["image", "inspect", image],
+    };
     std::process::Command::new(binary)
-        .args(["image", "exists", image])
+        .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()

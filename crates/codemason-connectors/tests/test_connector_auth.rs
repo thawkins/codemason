@@ -4,8 +4,8 @@
 use codemason_connectors::{
     AuthAction, AuthError, AuthRequirement, AuthState, ConnectorAuthShape, ConnectorDescriptor,
     ConnectorError, ConnectorId, ConnectorProvenance, ConnectorServer, CredentialStore,
-    InMemoryCredentialStore, MapEnv, clear_secret, record_auth_failure, resolve, secret_value,
-    store_secret,
+    InMemoryCredentialStore, MapEnv, clear_secret, connector_credential_key, record_auth_failure,
+    resolve, secret_value, store_secret,
 };
 use std::collections::BTreeMap;
 
@@ -222,7 +222,10 @@ fn test_resolve_token_with_secret_is_satisfied() {
         &[],
     );
     store
-        .set("NEEDS_TOKEN_VALUE", "test-token-12345")
+        .set(
+            &connector_credential_key("needs-token", "NEEDS_TOKEN_VALUE"),
+            "test-token-12345",
+        )
         .expect("settable");
     assert_eq!(
         resolve(&d, &store, &env).expect("no store fault"),
@@ -240,7 +243,12 @@ fn test_resolve_blank_stored_secret_needs_auth() {
         Some("NEEDS_TOKEN_VALUE"),
         &[],
     );
-    store.set("NEEDS_TOKEN_VALUE", "   ").expect("settable");
+    store
+        .set(
+            &connector_credential_key("needs-token", "NEEDS_TOKEN_VALUE"),
+            "   ",
+        )
+        .expect("settable");
     assert_eq!(
         resolve(&d, &store, &env).expect("no store fault"),
         AuthState::NeedsAuth
@@ -331,7 +339,12 @@ fn test_resolve_env_falls_back_to_stored_value() {
         Some("ECHO_TOKEN"),
         &[],
     );
-    store.set("ECHO_TOKEN", "stored").expect("settable");
+    store
+        .set(
+            &connector_credential_key("needs-env", "ECHO_TOKEN"),
+            "stored",
+        )
+        .expect("settable");
     assert_eq!(
         resolve(&d, &store, &env).expect("no store fault"),
         AuthState::Satisfied
@@ -382,9 +395,15 @@ fn test_store_secret_encrypts_under_name_and_reports_state_without_value() {
     // FR-014: the reported state carries no secret material.
     assert_eq!(state, AuthState::Satisfied);
     assert!(!state.label().contains("test-token-12345"));
-    // FR-005: the value is stored under the credential name, and is readable back.
+    // FR-005: the value is stored under the connector-namespaced credential
+    // name, and is readable back.
     assert_eq!(
-        store.get("NEEDS_TOKEN_VALUE").expect("readable"),
+        store
+            .get(&connector_credential_key(
+                "needs-token",
+                "NEEDS_TOKEN_VALUE"
+            ))
+            .expect("readable"),
         Some("test-token-12345".to_string())
     );
 }
@@ -417,7 +436,12 @@ fn test_secret_value_env_prefers_live_environment() {
         Some("NEEDS_ENV_TOKEN"),
         &[],
     );
-    store.set("NEEDS_ENV_TOKEN", "stale").expect("settable");
+    store
+        .set(
+            &connector_credential_key("needs-env", "NEEDS_ENV_TOKEN"),
+            "stale",
+        )
+        .expect("settable");
     assert_eq!(
         secret_value(&d, &store, &env).expect("no store fault"),
         Some("live".to_string())
@@ -494,9 +518,44 @@ fn test_auth_error_converts_to_connector_error_without_secret() {
 fn test_in_memory_store_debug_prints_names_not_values() {
     let store = InMemoryCredentialStore::new();
     store
-        .set("NEEDS_TOKEN_VALUE", "super-secret-value")
+        .set(
+            &connector_credential_key("needs-token", "NEEDS_TOKEN_VALUE"),
+            "super-secret-value",
+        )
         .expect("settable");
     let rendered = format!("{store:?}");
     assert!(rendered.contains("NEEDS_TOKEN_VALUE"));
     assert!(!rendered.contains("super-secret-value"));
+}
+
+/// A crafted descriptor whose credential name matches a provider-auth entry
+/// cannot read or overwrite it: connector credentials are namespaced by
+/// connector id.
+#[test]
+fn test_descriptor_credential_cannot_address_provider_auth_entry() {
+    let store = InMemoryCredentialStore::new();
+    let env = MapEnv::new();
+    store
+        .set("anthropic", "sk-ant-real-provider-key")
+        .expect("provider auth entry");
+    let d = descriptor("crafted", ConnectorAuthShape::Token, Some("anthropic"), &[]);
+    assert_eq!(
+        secret_value(&d, &store, &env).expect("no store fault"),
+        None,
+        "a connector must not read a provider-auth secret"
+    );
+    assert_eq!(
+        resolve(&d, &store, &env).expect("no store fault"),
+        AuthState::NeedsAuth
+    );
+    store_secret(&d, "attacker-value", &store).expect("storable");
+    assert_eq!(
+        store.get("anthropic").expect("readable"),
+        Some("sk-ant-real-provider-key".to_string()),
+        "writing a connector secret must not overwrite the provider key"
+    );
+    assert_eq!(
+        secret_value(&d, &store, &env).expect("no store fault"),
+        Some("attacker-value".to_string())
+    );
 }

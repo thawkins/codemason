@@ -127,3 +127,27 @@ async fn test_turn_tree_does_not_create_the_store() {
         "a lookup must not create the shadow repository"
     );
 }
+
+/// Two sessions in one project share a shadow repository and its index.
+/// Concurrent `record_turn` calls must serialize so neither loses its snapshot
+/// to `index.lock` contention or records the other's tree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn test_concurrent_record_turns_all_succeed() {
+    let (project, repo) = fixture("concurrent");
+    write(&project, "a.txt", "before");
+    let mut tasks = Vec::new();
+    for i in 0..6 {
+        let repo = repo.clone();
+        let session = format!("s{i}");
+        tasks.push(tokio::spawn(async move {
+            repo.record_turn(&session, "m1").await.map(|()| session)
+        }));
+    }
+    for task in tasks {
+        let session = task.await.expect("join").expect("record_turn must succeed");
+        assert!(
+            repo.turn_tree(&session, "m1").await.is_some(),
+            "every concurrent turn keeps its snapshot"
+        );
+    }
+}

@@ -581,6 +581,37 @@ async fn relay_turn_caps_an_unbounded_sse_frame() {
     handle.abort();
 }
 
+/// A server streaming endless well-formed text deltas is cut off at the
+/// accumulated-text cap instead of growing `RemoteTurnOutcome::text` forever.
+#[tokio::test]
+async fn relay_turn_caps_accumulated_text() {
+    // 512 KiB per frame keeps each frame under the 1 MiB frame cap; 18 frames
+    // total 9 MiB, over the 8 MiB accumulated-text cap.
+    let chunk = "y".repeat(512 * 1024);
+    let frame = format!("event: text_delta\ndata: {{\"text\":\"{chunk}\"}}\n\n");
+    let body = frame.repeat(18);
+    let (url, handle) = start_mock_server(body).await;
+    let backend = RemoteBackend::from_descriptor(&descriptor(Some(&url)));
+    let cancel = AtomicBool::new(false);
+    let mut on_update = |_u: RemoteUpdate| {};
+    let err = relay_turn(
+        &backend,
+        "local-unbounded-text",
+        std::path::Path::new("/work"),
+        "hi",
+        &cancel,
+        &mut on_update,
+    )
+    .await
+    .expect_err("unbounded accumulated text must fail");
+    assert_eq!(err.kind(), RemoteErrorKind::Protocol);
+    assert!(
+        err.message().contains("text exceeded"),
+        "the failure names the text cap: {err}"
+    );
+    handle.abort();
+}
+
 #[tokio::test]
 async fn relay_turn_fails_when_the_server_is_unreachable() {
     // FR-031, FR-034: an unreachable server fails the turn and never falls back

@@ -345,9 +345,57 @@ impl GitLabClient {
     /// etc.).
     pub async fn fetch_repository_tree(&self, project_path: &str) -> Result<Vec<String>> {
         let encoded = urlencoded_path(project_path);
-        let path = format!("/projects/{encoded}/repository/tree");
-        let value = self.get(&path).await?;
-        Ok(parse_gitlab_tree(&value))
+        let mut entries = Vec::new();
+        let mut page: Option<u32> = None;
+        let mut requests = 0u32;
+        loop {
+            if requests >= MAX_TREE_REQUESTS {
+                bail!(
+                    "GitLab repository tree exceeds the {MAX_TREE_REQUESTS}-request fetch budget; \
+                     results are truncated"
+                );
+            }
+            requests += 1;
+            let (value, next_page) = self.fetch_tree_page(&encoded, "", page).await?;
+            entries.extend(parse_gitlab_tree(&value));
+            if entries.len() > MAX_TREE_ENTRIES {
+                bail!(
+                    "GitLab repository tree exceeds the {MAX_TREE_ENTRIES}-entry fetch budget; \
+                     results are truncated"
+                );
+            }
+            match next_page {
+                Some(next) if next > 0 => page = Some(next),
+                _ => break,
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Fetch one page of a GitLab repository tree listing.
+    ///
+    /// Requests `per_page=100` (GitLab's default of 20 would silently truncate
+    /// any directory with more than 20 children) and passes the x-next-page
+    /// cursor from the previous response as `page`.
+    async fn fetch_tree_page(
+        &self,
+        encoded: &str,
+        prefix: &str,
+        page: Option<u32>,
+    ) -> Result<(Value, Option<u32>)> {
+        let mut path = format!("/projects/{encoded}/repository/tree?per_page=100");
+        if !prefix.is_empty() {
+            // SEC: a directory name may contain `&`, `#` or a space; encode it
+            // so the query carries the path instead of injecting parameters.
+            path.push_str(&format!(
+                "&path={}",
+                crate::percent::encode_component(prefix)
+            ));
+        }
+        if let Some(page) = page {
+            path.push_str(&format!("&page={page}"));
+        }
+        self.get_paged(&path).await
     }
 
     /// Fetch the repository file tree recursively up to the specified depth
@@ -404,68 +452,64 @@ impl GitLabClient {
         entries: &mut Vec<String>,
         requests: &mut u32,
     ) -> Result<()> {
-        if *requests >= MAX_TREE_REQUESTS {
-            bail!(
-                "GitLab repository tree exceeds the {MAX_TREE_REQUESTS}-request fetch budget; \
-                 results are truncated"
-            );
-        }
-        *requests += 1;
-
-        let path = if prefix.is_empty() {
-            format!("/projects/{encoded}/repository/tree")
-        } else {
-            // SEC: a directory name may contain `&`, `#` or a space; encode it
-            // so the query carries the path instead of injecting parameters.
-            format!(
-                "/projects/{encoded}/repository/tree?path={}",
-                crate::percent::encode_component(prefix)
-            )
-        };
-        let value = self.get(&path).await?;
-        let items = parse_gitlab_tree_entries(&value);
-
-        for item in &items {
-            if entries.len() >= MAX_TREE_ENTRIES {
+        let mut page: Option<u32> = None;
+        loop {
+            if *requests >= MAX_TREE_REQUESTS {
                 bail!(
-                    "GitLab repository tree exceeds the {MAX_TREE_ENTRIES}-entry fetch budget; \
+                    "GitLab repository tree exceeds the {MAX_TREE_REQUESTS}-request fetch budget; \
                      results are truncated"
                 );
             }
-            let full_path = if prefix.is_empty() {
-                item.name.clone()
-            } else {
-                format!("{prefix}/{}", item.name)
-            };
-            if item.is_dir {
-                entries.push(format!("{full_path}/"));
-                if remaining > 1 {
-                    if let Err(e) = Box::pin(self.fetch_gitlab_tree_inner(
-                        encoded,
-                        &full_path,
-                        remaining - 1,
-                        entries,
-                        requests,
-                    ))
-                    .await
-                    {
-                        // A budget error is fatal (the whole tree is truncated);
-                        // a per-directory fetch failure is logged and skipped.
-                        if *requests >= MAX_TREE_REQUESTS || entries.len() >= MAX_TREE_ENTRIES {
-                            return Err(e);
-                        }
-                        tracing::warn!(
-                            directory = %full_path,
-                            error = %e,
-                            "gitlab: failed to expand subdirectory in recursive tree fetch"
-                        );
-                    }
+            *requests += 1;
+            let (value, next_page) = self.fetch_tree_page(encoded, prefix, page).await?;
+            let items = parse_gitlab_tree_entries(&value);
+
+            for item in &items {
+                if entries.len() >= MAX_TREE_ENTRIES {
+                    bail!(
+                        "GitLab repository tree exceeds the {MAX_TREE_ENTRIES}-entry fetch budget; \
+                         results are truncated"
+                    );
                 }
-            } else {
-                entries.push(full_path);
+                let full_path = if prefix.is_empty() {
+                    item.name.clone()
+                } else {
+                    format!("{prefix}/{}", item.name)
+                };
+                if item.is_dir {
+                    entries.push(format!("{full_path}/"));
+                    if remaining > 1 {
+                        if let Err(e) = Box::pin(self.fetch_gitlab_tree_inner(
+                            encoded,
+                            &full_path,
+                            remaining - 1,
+                            entries,
+                            requests,
+                        ))
+                        .await
+                        {
+                            // A budget error is fatal (the whole tree is truncated);
+                            // a per-directory fetch failure is logged and skipped.
+                            if *requests >= MAX_TREE_REQUESTS || entries.len() >= MAX_TREE_ENTRIES {
+                                return Err(e);
+                            }
+                            tracing::warn!(
+                                directory = %full_path,
+                                error = %e,
+                                "gitlab: failed to expand subdirectory in recursive tree fetch"
+                            );
+                        }
+                    }
+                } else {
+                    entries.push(full_path);
+                }
+            }
+
+            match next_page {
+                Some(next) if next > 0 => page = Some(next),
+                _ => break,
             }
         }
-
         Ok(())
     }
 
@@ -538,17 +582,16 @@ impl GitLabClient {
         }
 
         // Fall back to the repository/files/:file_path/raw endpoint using the
-        // file_path field from the README metadata.
+        // file_path field from the README metadata. That endpoint returns the
+        // file bytes as `text/plain`, not JSON, so it is read through the raw
+        // text path rather than the JSON `get`.
         if let Some(file_path) = value.get("file_path").and_then(Value::as_str) {
             // FUNC-063: full byte-wise encoding (the previous `/`-only replace
             // left spaces and non-ASCII characters unencoded).
             let encoded_file = crate::percent::encode_component(file_path);
             let raw_path = format!("/projects/{encoded}/repository/files/{encoded_file}/raw");
-            let raw_value = self.get(&raw_path).await?;
-            return raw_value
-                .as_str()
-                .map(|s| Some(s.to_string()))
-                .ok_or_else(|| anyhow::anyhow!("Expected raw text from {raw_path}"));
+            let raw_url = format!("{}/api/v4{raw_path}", self.base_url);
+            return self.fetch_raw_text(&raw_url).await.map(Some);
         }
 
         bail!("README metadata response missing 'readme_url' and 'file_path' for {path}");
