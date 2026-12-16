@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use codemason_agent::drift;
+use codemason_agent::event::Event;
 use codemason_app_core::app::App;
 use codemason_storage::NewDriftCheck;
 use serde_json::{Value, json};
@@ -311,6 +312,85 @@ async fn test_off_that_cannot_save_is_off_until_restart() {
 }
 
 #[tokio::test]
+async fn test_off_overridden_by_the_environment_is_off_until_restart() {
+    let mut f = Fixture::new(&json!({"mode": "log"}));
+    let content = json!({"drift_watch": {"mode": "log"}}).to_string();
+    // env-isolation: the fixture holds the env lock and restores this variable.
+    unsafe { std::env::set_var("CODEMASON_CONFIG_CONTENT", content) };
+
+    let reply = f.run("/drift off").await;
+
+    assert!(
+        reply.contains("off only until codemason restarts"),
+        "{reply}"
+    );
+    assert!(reply.contains("CODEMASON_CONFIG_CONTENT"), "{reply}");
+    assert_eq!(f.saved_section()["mode"], "off");
+    assert_eq!(drift::stop_in_effect(None), Some(drift::DriftStop::Process));
+}
+
+/// AC-11, and the reply must not run into the answer being streamed.
+#[tokio::test]
+async fn test_off_runs_during_a_turn_in_a_message_of_its_own() {
+    let mut f = Fixture::new(&json!({"mode": "log"}));
+    let delta = |text: &str| Event::TextDelta {
+        session_id: SESSION.to_string(),
+        text: text.to_string(),
+    };
+    f.app.session.is_processing = true;
+    f.app.handle_event(delta("The answer ")).await;
+    f.app.handle_event(delta("starts here")).await;
+
+    let rejected = f
+        .app
+        .run_or_queue_slash_command("/drift  Off".to_string())
+        .await;
+
+    assert_eq!(rejected, None);
+    assert!(f.app.session.input_queue.is_empty(), "not queued");
+    assert_eq!(drift::stop_in_effect(None), Some(drift::DriftStop::Process));
+    assert_eq!(f.saved_section()["mode"], "off");
+    assert!(f.app.session.is_processing, "the turn goes on");
+    let reply = last_message(&f.app);
+    assert!(reply.starts_with("From: /drift"), "{reply}");
+
+    f.app.handle_event(delta(" and goes ")).await;
+    f.app.handle_event(delta("on")).await;
+
+    let texts: Vec<String> = f
+        .app
+        .session
+        .messages
+        .iter()
+        .map(codemason_types::message::Message::text_content)
+        .collect();
+    assert_eq!(
+        texts,
+        ["The answer starts here", reply.as_str(), " and goes on"]
+    );
+}
+
+#[tokio::test]
+async fn test_other_drift_commands_queue_during_a_turn() {
+    let mut f = Fixture::new(&json!({"mode": "off"}));
+    f.app.session.is_processing = true;
+
+    for command in ["/drift on", "/drift", "/drift label ok"] {
+        let _ = f.app.run_or_queue_slash_command(command.to_string()).await;
+    }
+
+    let queued: Vec<&str> = f
+        .app
+        .session
+        .input_queue
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(queued, ["/drift on", "/drift", "/drift label ok"]);
+    assert_eq!(f.saved_section()["mode"], "off");
+}
+
+#[tokio::test]
 async fn test_on_clears_an_earlier_off() {
     let mut f = Fixture::new(&json!({"base_url": dead_address()}));
     f.run("/drift off").await;
@@ -372,6 +452,27 @@ async fn test_status_shows_settings_counts_and_the_last_five_checks() {
     );
     assert!(!reply.contains("777"), "another session's check: {reply}");
     assert_eq!(hits.load(Ordering::SeqCst), 0, "the server is not asked");
+}
+
+#[tokio::test]
+async fn test_status_with_an_unusable_address_says_no_check_can_run() {
+    let mut f = Fixture::new(&json!({"mode": "log", "base_url": "http://192.168.1.10:8000"}));
+
+    // Being stopped as well does not make `/drift on` alone enough.
+    for stopped in [false, true] {
+        if stopped {
+            drift::stop_all();
+        }
+        let reply = f.run("/drift").await;
+        assert!(
+            reply.contains(
+                "watcher is on, but no check can run until the address is changed. \
+                 Then run `/drift on`."
+            ),
+            "{reply}"
+        );
+        assert!(!reply.contains("starts it again"), "{reply}");
+    }
 }
 
 #[tokio::test]

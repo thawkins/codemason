@@ -133,6 +133,20 @@ fn full_length_request_leaves_no_room_for_previous() {
 }
 
 #[test]
+fn request_limit_holds_for_every_small_room() {
+    for length in 490..=500 {
+        let request = "q".repeat(length);
+        let state = build_state(&request, Some(&"p".repeat(50)), &[]);
+        let request_line = state.lines().next().expect("a line");
+        assert!(request_line.ends_with(&request), "{length}");
+        assert!(
+            request_line.chars().count() <= "REQUEST: ".len() + 500,
+            "{length}: {request_line}"
+        );
+    }
+}
+
+#[test]
 fn multibyte_request_does_not_panic() {
     let request = "日本語のテキスト".repeat(700);
     let actions = vec![format!("bash echo {} -> ok", "日本".repeat(100)); 8];
@@ -238,7 +252,7 @@ fn long_target_is_shortened_and_outcome_stays() {
     );
     let text = describe("bash", &s);
     assert_eq!(text.chars().count(), 115);
-    assert!(text.ends_with("… -> ok"), "{text}");
+    assert!(text.ends_with("... -> ok"), "{text}");
     let s = call(
         ToolCallStatus::Error,
         json!({"command": "x".repeat(400)}),
@@ -247,6 +261,21 @@ fn long_target_is_shortened_and_outcome_stays() {
     let text = describe("bash", &s);
     assert!(text.chars().count() <= 115);
     assert!(text.ends_with(" -> error: boom"), "{text}");
+}
+
+/// The shared cut ends in `...`, which alone can be longer than the room left.
+#[test]
+fn outcome_and_limit_hold_for_every_small_room() {
+    let s = call(
+        ToolCallStatus::Completed,
+        json!({"command": "x".repeat(400)}),
+        None,
+    );
+    for length in 100..=109 {
+        let text = describe(&"t".repeat(length), &s);
+        assert!(text.chars().count() <= 115, "{length}: {text}");
+        assert!(text.ends_with(" -> ok"), "{length}: {text}");
+    }
 }
 
 #[test]

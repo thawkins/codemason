@@ -210,7 +210,7 @@ Counts re-derived at `b445f2d` (2026-11-28). Tests are named by function; line n
 | O-01 | **Decided: honour them** (W-04, `96c08e2`). |
 | O-02 | AG-14. **Decided 2026-11-29: keep the agent's pinned model** (car 26); an explicit per-teammate model still wins. |
 | O-03 | CO-19. **Decided 2026-11-29: enforce.** Car 26 enforces the `deny` rules only, at a new dispatch stage 8b ahead of every prompt, auto-approve and YOLO path; `allow`/`ask` rules stay prompt hints so a project file cannot widen the session policy. |
-| O-04 | UI-01. **Decided 2026-11-29: `/quit`, `/exit`, `/cancel` run at once; everything else queues**, from every entry point (car 26). There is no top-level `/stop` command, so it is not in the list. |
+| O-04 | UI-01. **Decided 2026-11-29: `/quit`, `/exit`, `/cancel` run at once; everything else queues**, from every entry point (car 26). There is no top-level `/stop` command, so it is not in the list. Amended by spec `driftwatch` FR-022: `/drift off` also runs at once. |
 | O-05 | CO-03 / CO-04: run Bedrock and Gemini against live endpoints. The parsers may not match the real wire formats (binary eventstream; multi-line JSON without `alt=sse`). **Still open:** needs live credentials, which this session does not have. |
 | O-06 | AG-20. **Decided 2026-11-29: remove.** Correction: the orchestrator itself is live (the server's `/orchestrator` routes and `main.rs` build a `Coordinator`); the 621 dead lines are `leader.rs`, `policy.rs` and `transport.rs`, removed in car 26 with the unused `Coordinator::with_policy`. RS-21 is left as it is. |
 | O-07 | **Decided 2026-11-29: both** (car 26): `* text=auto eol=lf` in `.gitattributes` (one CRLF file renormalised) and a `windows-test` CI job running the nextest suite. |

@@ -1,6 +1,8 @@
 //! UI-01 (owner decision O-04): every way of issuing a slash command follows
-//! one rule while a turn runs. `/quit`, `/exit` and `/cancel` run at once;
-//! every other command is queued for the next turn boundary.
+//! one rule while a turn runs. `/quit`, `/exit`, `/cancel` and, since spec
+//! `driftwatch` FR-022, `/drift off` run at once; every other command is
+//! queued for the next turn boundary. `test_drift_command.rs` covers what
+//! `/drift off` does mid-turn.
 
 use codemason_app_core::app::{App, slash_runs_mid_turn};
 
@@ -16,7 +18,7 @@ fn app_mid_turn() -> App {
 }
 
 #[test]
-fn test_slash_runs_mid_turn_names_only_quit_exit_and_cancel() {
+fn test_slash_runs_mid_turn_names_only_quit_exit_cancel_and_drift_off() {
     for line in [
         "/quit",
         "/exit",
@@ -24,10 +26,27 @@ fn test_slash_runs_mid_turn_names_only_quit_exit_and_cancel() {
         "/cancel abc",
         "  /quit",
         "cancel",
+        "/drift off",
+        "/drift   OFF ",
+        "drift off",
     ] {
         assert!(slash_runs_mid_turn(line), "{line} must run mid-turn");
     }
-    for line in ["/help", "/model", "/queue next", "/quitter", ""] {
+    for line in [
+        "/help",
+        "/model",
+        "/queue next",
+        "/quitter",
+        "",
+        "/drift",
+        "/drift on",
+        "/drift label ok",
+        "/drift label off",
+        "/drift offline",
+        "/drifter off",
+        "/codeindex off",
+        "off",
+    ] {
         assert!(!slash_runs_mid_turn(line), "{line} must queue mid-turn");
     }
 }

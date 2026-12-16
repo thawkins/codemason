@@ -19,6 +19,7 @@ pub use watch::{is_idle_for_test, set_check_timeout_for_test};
 
 use codemason_types::message::{ToolCallState, ToolCallStatus};
 use codemason_types::sanitize::redact_secrets;
+use codemason_types::strutil::truncate_chars;
 use serde_json::{Value, json};
 
 /// Most characters in the state sent to Laya (FR-005).
@@ -31,6 +32,8 @@ const MAX_ACTION_CHARS: usize = 115;
 const MAX_ACTIONS: usize = 8;
 /// Separates the previous user message from the current one.
 const PREVIOUS_SEPARATOR: &str = " | ";
+/// The least room [`truncate_chars`] can keep to: its `...` alone takes three.
+const MIN_CUT_CHARS: usize = 3;
 /// Argument names tried in order for the target of a call.
 const TARGET_KEYS: [&str; 5] = ["command", "path", "pattern", "query", "url"];
 
@@ -79,18 +82,6 @@ fn one_line(text: &str) -> String {
 /// recognisable after control characters were collapsed. Cut only the result.
 fn clean(text: &str) -> String {
     redact_secrets(&one_line(&redact_secrets(text)))
-}
-
-/// Cuts `text` to at most `max` characters, ending in `…` when it was cut.
-fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-    if max > 0 {
-        out.push('…');
-    }
-    out
 }
 
 /// One line describing a tool call: tool name, target, then the outcome.
@@ -143,7 +134,7 @@ pub fn describe_call(tool: &str, state: &ToolCallState, working_dir: &Path) -> S
         ToolCallStatus::Pending | ToolCallStatus::Running => " -> running".to_string(),
     };
     let room = MAX_ACTION_CHARS.saturating_sub(tool.chars().count() + outcome.chars().count() + 1);
-    let text = if target.is_empty() || room < 2 {
+    let text = if target.is_empty() || room < MIN_CUT_CHARS {
         format!("{tool}{outcome}")
     } else {
         format!("{tool} {}{outcome}", truncate_chars(&target, room))
@@ -168,7 +159,7 @@ pub fn build_state(
         .saturating_sub(request.chars().count() + PREVIOUS_SEPARATOR.chars().count());
     let previous = previous
         .map(clean)
-        .filter(|p| !p.is_empty() && room >= 2)
+        .filter(|p| !p.is_empty() && room >= MIN_CUT_CHARS)
         .map(|p| format!("{}{PREVIOUS_SEPARATOR}", truncate_chars(&p, room)))
         .unwrap_or_default();
     let mut state = format!("REQUEST: {previous}{request}\nRECENT ACTIONS, newest first:");

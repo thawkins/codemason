@@ -178,7 +178,9 @@ impl App {
                 "drift: usage",
             ),
         };
-        self.append_assistant_text(&format!("From: /drift\n\n{text}"));
+        // `/drift off` also runs during a turn, so the answer being streamed must
+        // not run into the reply.
+        self.on_report_block(&format!("From: /drift\n\n{text}"));
         self.status = status.to_string();
     }
 
@@ -263,22 +265,41 @@ impl App {
     /// `/drift off` (FR-022): stop every session first, then save the mode.
     async fn drift_off(&mut self) -> Reply {
         stop_all();
-        match blocking(|| persist_mode(DriftWatchMode::Off)).await {
-            Ok(_) => {
-                self.session_processor.invalidate_config_cache();
-                (
-                    "The drift watcher is off. It has stopped at once, also in turns that are \
-                     already running. Stored checks and labels are kept."
-                        .to_string(),
-                    "drift: off",
-                )
+        let path = match blocking(|| persist_mode(DriftWatchMode::Off)).await {
+            Ok(path) => path,
+            Err(e) => {
+                return (
+                    format!(
+                        "[warn] The drift watcher is off only until codemason restarts: the \
+                         setting could not be saved. {e:#}"
+                    ),
+                    "drift: off until restart",
+                );
             }
-            Err(e) => (
+        };
+        self.session_processor.invalidate_config_cache();
+        match self.drift_config().await {
+            Ok(config) if config.mode == DriftWatchMode::Off => (
+                "The drift watcher is off. It has stopped at once, also in turns that are \
+                 already running. Stored checks and labels are kept."
+                    .to_string(),
+                "drift: off",
+            ),
+            Ok(_) => (
                 format!(
-                    "[warn] The drift watcher is off only until codemason restarts: the setting \
-                     could not be saved. {e:#}"
+                    "[warn] The drift watcher is off only until codemason restarts: `off` is \
+                     saved in `{}`, but the environment sets the mode to `log`. Check the \
+                     environment variables CODEMASON_CONFIG and CODEMASON_CONFIG_CONTENT.",
+                    path.display()
                 ),
                 "drift: off until restart",
+            ),
+            Err(e) => (
+                format!(
+                    "[warn] The drift watcher is off and the setting is saved, but it could not \
+                     be read back. {e:#}"
+                ),
+                "drift: off",
             ),
         }
     }
@@ -296,14 +317,19 @@ impl App {
 
     async fn drift_status_text(&mut self) -> Result<String> {
         let config = self.drift_config().await?;
+        let address = loopback_base_url(&config.base_url);
         let session_id = self.session.session_id.clone();
-        let state = match (config.mode, stop_in_effect(session_id.as_deref())) {
-            (DriftWatchMode::Off, _) => "off.",
-            (DriftWatchMode::Log, None) => "on.",
-            (DriftWatchMode::Log, Some(DriftStop::Process)) => {
+        let stop = stop_in_effect(session_id.as_deref());
+        let state = match (config.mode, &address, stop) {
+            (DriftWatchMode::Off, _, _) => "off.",
+            (DriftWatchMode::Log, None, _) => {
+                "on, but no check can run until the address is changed. Then run `/drift on`."
+            }
+            (DriftWatchMode::Log, Some(_), None) => "on.",
+            (DriftWatchMode::Log, Some(_), Some(DriftStop::Process)) => {
                 "on in the configuration, but stopped in this process. `/drift on` starts it again."
             }
-            (DriftWatchMode::Log, Some(DriftStop::Session)) => {
+            (DriftWatchMode::Log, Some(_), Some(DriftStop::Session)) => {
                 "on, but stopped for this session after repeated failures or a bad address. \
                  `/drift on` starts it again."
             }
@@ -317,8 +343,7 @@ impl App {
         })
         .await?;
 
-        let address = loopback_base_url(&config.base_url)
-            .unwrap_or_else(|| format!("not usable: {ADDRESS_RULE}"));
+        let address = address.unwrap_or_else(|| format!("not usable: {ADDRESS_RULE}"));
         let mut text = format!(
             "The drift watcher is {state}\n\n\
              - Address: {address}\n\
