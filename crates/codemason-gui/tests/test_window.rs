@@ -276,6 +276,85 @@ fn test_shutdown_signal_flag_runs_the_quit_path() {
 }
 
 #[test]
+fn test_app_on_exit_runs_the_quit_path_and_saves_history() {
+    let dir = scratch("on-exit");
+    let history = dir.join("history");
+    let path = history.clone();
+    let (_runtime, mut harness) = rig(move |app| {
+        app.history_file_path = Some(path);
+        app.input_history = vec!["typed before on_exit".to_string()];
+        app.history_dirty = true;
+        app.history_save_deadline =
+            Some(std::time::Instant::now() + std::time::Duration::from_hours(1));
+    });
+    harness.run();
+    assert!(harness.state().app().is_running);
+
+    eframe::App::on_exit(harness.state_mut());
+
+    assert!(
+        !harness.state().app().is_running,
+        "the eframe exit path quits the app"
+    );
+    let saved = std::fs::read_to_string(&history).expect("history saved on exit");
+    assert!(saved.contains("typed before on_exit"), "got {saved:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_shutdown_signal_task_sets_its_flag_for_sigint_and_sigterm() {
+    use codemason_gui::signal::spawn_shutdown_signal_task;
+    use std::process::Command;
+
+    fn send(signal: &str) {
+        let status = Command::new("sh")
+            .arg("-c")
+            .arg(format!("kill -{signal} {}", std::process::id()))
+            .status()
+            .expect("kill runs");
+        assert!(status.success(), "kill -{signal} delivered");
+    }
+
+    fn wait_set(flag: &AtomicBool) -> bool {
+        for _ in 0..500 {
+            if flag.load(Ordering::Relaxed) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    }
+
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let (sigint_flag, sigint_task) = {
+        let _enter = runtime.enter();
+        spawn_shutdown_signal_task(egui::Context::default())
+    };
+    // Let the spawned task install its handlers before the signal arrives.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    send("INT");
+    assert!(
+        wait_set(&sigint_flag),
+        "SIGINT must set the shutdown flag the task returned"
+    );
+    runtime.block_on(sigint_task).expect("SIGINT task finishes");
+
+    let (sigterm_flag, sigterm_task) = {
+        let _enter = runtime.enter();
+        spawn_shutdown_signal_task(egui::Context::default())
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    send("TERM");
+    assert!(
+        wait_set(&sigterm_flag),
+        "SIGTERM must set the shutdown flag the task returned"
+    );
+    runtime
+        .block_on(sigterm_task)
+        .expect("SIGTERM task finishes");
+}
+
+#[test]
 fn test_quit_command_asks_then_closes() {
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&cancel);

@@ -1354,13 +1354,14 @@ fn refresh_teams(app: &mut App) {
     resolve_leader_agents(app);
     let mut leaders = std::mem::take(&mut app.sidebar.leaders);
     let known = load_known_leaders(&app.storage);
+    let mut read_failed = false;
     // Leaders recorded before a restart, finished or not.
     for (session_id, record) in &known {
         if leaders.iter().any(|l| &l.session_id == session_id) {
             continue;
         }
-        if let Some(parent_id) = parent_of(app, session_id) {
-            leaders.push(SidebarLeader {
+        match parent_of(app, session_id) {
+            Ok(Some(parent_id)) => leaders.push(SidebarLeader {
                 session_id: session_id.clone(),
                 parent_id: top_level_of(app, &parent_id),
                 agent_name: Some(record.agent_name.clone()),
@@ -1368,10 +1369,14 @@ fn refresh_teams(app: &mut App) {
                 task: String::new(),
                 team_active: false,
                 teammates: Vec::new(),
-            });
+            }),
+            Ok(None) => {}
+            Err(_) => read_failed = true,
         }
     }
-    push_stored_leaders(app, &mut leaders);
+    if !push_stored_leaders(app, &mut leaders) {
+        read_failed = true;
+    }
     for task in &app.active_tasks {
         let is_leader = app
             .sidebar
@@ -1408,8 +1413,8 @@ fn refresh_teams(app: &mut App) {
         if leaders.iter().any(|l| l.session_id == team.lead_session_id) {
             continue;
         }
-        if let Some(parent_id) = parent_of(app, &team.lead_session_id) {
-            leaders.push(SidebarLeader {
+        match parent_of(app, &team.lead_session_id) {
+            Ok(Some(parent_id)) => leaders.push(SidebarLeader {
                 session_id: team.lead_session_id.clone(),
                 parent_id: top_level_of(app, &parent_id),
                 agent_name: None,
@@ -1417,7 +1422,9 @@ fn refresh_teams(app: &mut App) {
                 task: String::new(),
                 team_active: false,
                 teammates: Vec::new(),
-            });
+            }),
+            Ok(None) => {}
+            Err(_) => read_failed = true,
         }
     }
     for leader in &mut leaders {
@@ -1473,7 +1480,7 @@ fn refresh_teams(app: &mut App) {
             ))
         })
         .collect();
-    if recorded != known {
+    if !read_failed && recorded != known {
         save_known_leaders(&app.storage, &recorded);
     }
     leaders.retain(|l| listed.contains(l.parent_id.as_str()) && !dismissed.contains(&l.session_id));
@@ -1488,12 +1495,15 @@ fn refresh_teams(app: &mut App) {
 /// teammate children) that `leaders` lacks, so a leader whose team was
 /// cleaned up and whose record was lost is still listed. Its agent is taken
 /// to be the built-in `team-leader`.
-fn push_stored_leaders(app: &App, leaders: &mut Vec<SidebarLeader>) {
+///
+/// Returns `false` when storage could not be read, so the caller knows the
+/// list is incomplete and must not rewrite the recorded leaders from it.
+fn push_stored_leaders(app: &App, leaders: &mut Vec<SidebarLeader>) -> bool {
     let stored = match app.storage.list_leader_sessions() {
         Ok(stored) => stored,
         Err(e) => {
             tracing::warn!(error = %e, "session sidebar: leader sessions not read");
-            return;
+            return false;
         }
     };
     for row in stored {
@@ -1513,6 +1523,7 @@ fn push_stored_leaders(app: &App, leaders: &mut Vec<SidebarLeader>) {
             session_id: row.id,
         });
     }
+    true
 }
 
 /// Settings key holding the team leaders the sidebar has seen, so a
@@ -1584,7 +1595,7 @@ fn restore_subagent_parents(app: &mut App) {
                 session = up.clone();
                 continue;
             }
-            let Some(up) = parent_of(app, &session) else {
+            let Ok(Some(up)) = parent_of(app, &session) else {
                 break;
             };
             app.subagent_parents.insert(session, up.clone());
@@ -1599,11 +1610,12 @@ fn restore_subagent_parents(app: &mut App) {
 fn top_level_of(app: &App, session_id: &str) -> String {
     let mut session = session_id.to_string();
     for _ in 0..MAX_SUBAGENT_DEPTH {
-        let up = app
-            .subagent_parents
-            .get(&session)
-            .cloned()
-            .or_else(|| parent_of(app, &session));
+        let up = app.subagent_parents.get(&session).cloned().or_else(|| {
+            match parent_of(app, &session) {
+                Ok(parent) => parent,
+                Err(_) => None,
+            }
+        });
         match up {
             Some(up) => session = up,
             None => break,
@@ -1613,12 +1625,17 @@ fn top_level_of(app: &App, session_id: &str) -> String {
 }
 
 /// The parent of session `session_id`, from storage.
-fn parent_of(app: &App, session_id: &str) -> Option<String> {
+///
+/// # Errors
+///
+/// Returns a message when storage cannot be read, so a caller can tell a
+/// storage failure from a session that has no parent.
+fn parent_of(app: &App, session_id: &str) -> Result<Option<String>, String> {
     match app.storage.get_session(session_id) {
-        Ok(row) => row.and_then(|row| row.parent_id),
+        Ok(row) => Ok(row.and_then(|row| row.parent_id)),
         Err(e) => {
             tracing::warn!(error = %e, "session sidebar: team leader session not read");
-            None
+            Err(e.to_string())
         }
     }
 }

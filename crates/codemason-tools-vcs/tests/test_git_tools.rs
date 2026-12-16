@@ -1506,3 +1506,387 @@ async fn test_git_merge_ff_only_abort() {
         out.content
     );
 }
+
+// ---------------------------------------------------------------------------
+// 2026-12-15 medium scan regressions (F285, F154, F159, F286, F158, F153,
+// F155, F287, F288, F156, F157)
+// ---------------------------------------------------------------------------
+
+/// Run a git command and return its trimmed stdout.
+fn git_stdout(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[tokio::test]
+async fn test_git_branch_worktree_held_branch_has_plain_name() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    setup_git_repo(tmp.path());
+    run_shell("git branch feat", tmp.path());
+    let wt = crate::test_temp_dir().unwrap();
+    run_shell(
+        &format!(
+            "git worktree add '{}' feat",
+            wt.path().join("checkout").display()
+        ),
+        tmp.path(),
+    );
+
+    let out = GitBranchTool
+        .execute(json!({}), &make_ctx(tmp.path()))
+        .await
+        .unwrap();
+    let meta = out.metadata.expect("metadata should be present");
+    let names: Vec<String> = meta["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["name"].as_str().map(str::to_string))
+        .collect();
+
+    assert!(names.contains(&"feat".to_string()), "got: {names:?}");
+    assert!(!names.contains(&"+".to_string()), "got: {names:?}");
+}
+
+#[tokio::test]
+async fn test_git_branch_detached_head_has_no_current_branch() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    setup_git_repo(tmp.path());
+    run_shell("git checkout -q --detach HEAD", tmp.path());
+
+    let out = GitBranchTool
+        .execute(json!({}), &make_ctx(tmp.path()))
+        .await
+        .unwrap();
+    let meta = out.metadata.expect("metadata should be present");
+    assert!(
+        meta["current_branch"].is_null(),
+        "detached HEAD must leave current_branch unset: {meta:?}"
+    );
+    let names: Vec<String> = meta["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["name"].as_str().map(str::to_string))
+        .collect();
+    assert!(
+        !names.iter().any(|n| n.starts_with('(')),
+        "detached HEAD pseudo-entry must not be listed: {names:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_git_branch_verbose_ignores_brackets_in_subject_and_name() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    setup_git_repo(tmp.path());
+    // A branch whose tip subject contains brackets, with no upstream.
+    run_shell("git checkout -q -b bracket-subject", tmp.path());
+    fs::write(tmp.path().join("b.txt"), "b").unwrap();
+    run_shell("git add b.txt", tmp.path());
+    run_shell("git commit -q -m 'fix [ci] cache'", tmp.path());
+    run_shell("git checkout -q main", tmp.path());
+    // A legal branch name containing `]` (git check-ref-format accepts it),
+    // pointing at the commit whose subject holds the `[`: the `]` in the name
+    // precedes the `[` in the subject on the `git branch -vv` line.
+    run_shell("git branch 'a]b' bracket-subject", tmp.path());
+
+    let out = GitBranchTool
+        .execute(json!({"format": "verbose"}), &make_ctx(tmp.path()))
+        .await
+        .unwrap();
+    let meta = out.metadata.expect("metadata should be present");
+    let branches = meta["branches"].as_array().unwrap();
+
+    let subject_branch = branches
+        .iter()
+        .find(|b| b["name"] == "bracket-subject")
+        .expect("bracket-subject listed");
+    assert!(
+        subject_branch["tracking"].is_null(),
+        "a subject bracket is not an upstream: {subject_branch:?}"
+    );
+
+    let odd_branch = branches
+        .iter()
+        .find(|b| b["name"] == "a]b")
+        .expect("a]b listed");
+    assert!(
+        odd_branch["tracking"].is_null(),
+        "a `]` in the branch name must not slice backwards: {odd_branch:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_git_commit_root_commit_hash_is_the_commit_id() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    run_shell("git init -q", tmp.path());
+    run_shell("git config user.email 'test@example.com'", tmp.path());
+    run_shell("git config user.name 'Test User'", tmp.path());
+    fs::write(tmp.path().join("root.txt"), "root").unwrap();
+    run_shell("git add root.txt", tmp.path());
+
+    let out = GitCommitTool
+        .execute(json!({"message": "root commit"}), &make_ctx(tmp.path()))
+        .await
+        .unwrap();
+    let meta = out.metadata.expect("metadata should be present");
+    let hash = meta["commit_hash"]
+        .as_str()
+        .expect("commit_hash should be a string");
+    let expected = git_stdout(tmp.path(), &["rev-parse", "--short", "HEAD"]);
+
+    assert_eq!(hash, expected, "root commit hash must be the commit id");
+    assert!(
+        hash.chars().all(|c| c.is_ascii_hexdigit()),
+        "commit_hash must be hex, got: {hash}"
+    );
+}
+
+#[tokio::test]
+async fn test_git_checkout_branch_mode_refuses_a_file_path_and_keeps_edits() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    setup_git_repo(tmp.path());
+    fs::write(tmp.path().join("README.md"), "# Modified").unwrap();
+
+    let out = GitCheckoutTool
+        .execute(json!({"branch": "README.md"}), &make_ctx(tmp.path()))
+        .await
+        .unwrap();
+
+    assert!(
+        out.content.contains("invalid reference") || out.content.contains("error"),
+        "a file path is not a branch: {}",
+        out.content
+    );
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("README.md")).unwrap(),
+        "# Modified",
+        "the uncommitted edit must not be discarded"
+    );
+}
+
+#[tokio::test]
+async fn test_git_fetch_named_branch_fetches_the_ref() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    let bare = tmp.path().join("remote.git");
+    fs::create_dir_all(&bare).unwrap();
+    run_shell("git init -q --bare", &bare);
+
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    setup_git_repo(&repo);
+    run_shell(
+        &format!("git push -q '{}' main:refs/heads/main", bare.display()),
+        &repo,
+    );
+    run_shell("git checkout -q -b dev", &repo);
+    fs::write(repo.join("dev.txt"), "dev").unwrap();
+    run_shell("git add dev.txt", &repo);
+    run_shell("git commit -q -m 'Dev commit'", &repo);
+    run_shell(
+        &format!("git push -q '{}' dev:refs/heads/dev", bare.display()),
+        &repo,
+    );
+    let dev_sha = git_stdout(&repo, &["rev-parse", "dev"]);
+    run_shell("git checkout -q main", &repo);
+    run_shell(
+        &format!("git remote add origin '{}'", bare.display()),
+        &repo,
+    );
+
+    let out = GitFetchTool
+        .execute(
+            json!({"remote": "origin", "branch": "dev"}),
+            &make_ctx(&repo),
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        !out.content.starts_with("git fetch error"),
+        "fetching a named branch must succeed: {}",
+        out.content
+    );
+    assert_eq!(
+        git_stdout(&repo, &["rev-parse", "FETCH_HEAD"]),
+        dev_sha,
+        "the named branch commit must have been fetched"
+    );
+}
+
+#[tokio::test]
+async fn test_git_pull_named_branch_pulls_the_ref() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    let bare = tmp.path().join("remote.git");
+    fs::create_dir_all(&bare).unwrap();
+    run_shell("git init -q --bare", &bare);
+
+    let repo_a = tmp.path().join("repo_a");
+    fs::create_dir_all(&repo_a).unwrap();
+    setup_git_repo(&repo_a);
+    run_shell(
+        &format!("git push -q --set-upstream '{}' main", bare.display()),
+        &repo_a,
+    );
+
+    let repo_b = tmp.path().join("repo_b");
+    run_shell(
+        &format!(
+            "git clone -q --branch main '{}' '{}'",
+            bare.display(),
+            repo_b.display()
+        ),
+        tmp.path(),
+    );
+    run_shell("git config user.email 'b@example.com'", &repo_b);
+    run_shell("git config user.name 'User B'", &repo_b);
+
+    fs::write(repo_a.join("pulled.txt"), "pulled").unwrap();
+    run_shell("git add pulled.txt", &repo_a);
+    run_shell("git commit -q -m 'Pull me'", &repo_a);
+    run_shell(&format!("git push -q '{}' main", bare.display()), &repo_a);
+
+    let out = GitPullTool
+        .execute(
+            json!({"remote": "origin", "branch": "main"}),
+            &make_ctx(&repo_b),
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        !out.content.starts_with("git pull error"),
+        "pulling a named branch must succeed: {}",
+        out.content
+    );
+    assert!(
+        repo_b.join("pulled.txt").exists(),
+        "the remote branch commit must be pulled"
+    );
+}
+
+#[tokio::test]
+async fn test_git_merge_conflict_is_detected_from_stdout() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    setup_git_repo(tmp.path());
+    fs::write(tmp.path().join("conf.txt"), "base").unwrap();
+    run_shell("git add conf.txt", tmp.path());
+    run_shell("git commit -q -m 'Base'", tmp.path());
+
+    run_shell("git checkout -q -b other", tmp.path());
+    fs::write(tmp.path().join("conf.txt"), "other").unwrap();
+    run_shell("git add conf.txt", tmp.path());
+    run_shell("git commit -q -m 'Other'", tmp.path());
+
+    run_shell("git checkout -q main", tmp.path());
+    fs::write(tmp.path().join("conf.txt"), "main").unwrap();
+    run_shell("git add conf.txt", tmp.path());
+    run_shell("git commit -q -m 'Main'", tmp.path());
+
+    let out = GitMergeTool
+        .execute(json!({"branch": "other"}), &make_ctx(tmp.path()))
+        .await
+        .unwrap();
+    let meta = out.metadata.expect("metadata should be present");
+    assert_eq!(meta["conflicts"], json!(true), "meta: {meta:?}");
+    assert_eq!(
+        meta["conflicted_files"],
+        json!(["conf.txt"]),
+        "meta: {meta:?}"
+    );
+    assert!(
+        out.content.contains("Merge conflicts detected"),
+        "guidance must be shown: {}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn test_git_clone_success_returns_metadata_not_error() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    let bare = tmp.path().join("source.git");
+    fs::create_dir_all(&bare).unwrap();
+    run_shell("git init -q --bare", &bare);
+
+    let origin = tmp.path().join("origin");
+    fs::create_dir_all(&origin).unwrap();
+    setup_git_repo(&origin);
+    run_shell(
+        &format!("git push -q '{}' main:refs/heads/main", bare.display()),
+        &origin,
+    );
+
+    let out = GitCloneTool
+        .execute(
+            json!({"url": bare.to_str().unwrap(), "directory": "cloned", "branch": "main"}),
+            &make_ctx(tmp.path()),
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        !out.content.starts_with("git clone error"),
+        "a successful clone must not be reported as an error: {}",
+        out.content
+    );
+    assert!(
+        out.metadata.is_some(),
+        "successful clone metadata must be present"
+    );
+    assert!(tmp.path().join("cloned").exists());
+}
+
+#[tokio::test]
+async fn test_git_cherry_pick_conflict_reports_the_error() {
+    let _env_lock = crate::global_env_lock();
+    let tmp = crate::test_temp_dir().unwrap();
+    setup_git_repo(tmp.path());
+    fs::write(tmp.path().join("pick.txt"), "base").unwrap();
+    run_shell("git add pick.txt", tmp.path());
+    run_shell("git commit -q -m 'Base'", tmp.path());
+
+    run_shell("git checkout -q -b side", tmp.path());
+    fs::write(tmp.path().join("pick.txt"), "side").unwrap();
+    run_shell("git add pick.txt", tmp.path());
+    run_shell("git commit -q -m 'Side'", tmp.path());
+    let side_sha = git_stdout(tmp.path(), &["rev-parse", "HEAD"]);
+
+    run_shell("git checkout -q main", tmp.path());
+    fs::write(tmp.path().join("pick.txt"), "main").unwrap();
+    run_shell("git add pick.txt", tmp.path());
+    run_shell("git commit -q -m 'Main'", tmp.path());
+
+    let out = GitCherryPickTool
+        .execute(json!({"commits": [side_sha]}), &make_ctx(tmp.path()))
+        .await
+        .unwrap();
+
+    assert!(
+        out.content.starts_with("git cherry-pick error"),
+        "a conflicting cherry-pick must report stderr as the error: {}",
+        out.content
+    );
+    assert!(
+        out.content.contains("could not apply"),
+        "the applied-commit error must be kept: {}",
+        out.content
+    );
+}

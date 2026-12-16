@@ -72,6 +72,11 @@ default = []
 # FR-022, FR-028). Off by default; the endpoint is additionally gated at
 # runtime by the `acp.server_enabled` config key.
 acp-server = []
+# Integration-test only: compiles in test-only seams (e.g.
+# `hooks::reset_retired_matcher_spellings_for_test`) that reach the library
+# from a separate test crate. Never enabled by a release build, so the shipped
+# public API carries no test-only helpers.
+test-seams = []
 
 [package.metadata.cargo-machete]
 # readability-rs is used via its lib name `readability` (research_adapter.rs);
@@ -114,6 +119,10 @@ tracing-subscriber = { workspace = true }
 # Forces a session insert to fail (`tests/test_session_worktree.rs`) so the
 # worktree rollback in `ProjectManager::create_session` can be exercised.
 rusqlite = { workspace = true }
+# Self-reference with the test-only seams enabled so integration tests can use
+# them (e.g. resetting the process-wide FR-028 retired-matcher ledger). They are
+# absent from `default` and from release builds.
+codemason-agent = { path = ".", features = ["test-seams"] }
 
 [[bench]]
 name = "agent_loop"
@@ -125,6 +134,10 @@ harness = false
 
 [[bench]]
 name = "m3_hot_paths"
+harness = false
+
+[[bench]]
+name = "hot_paths"
 harness = false
 
 [[test]]

@@ -297,7 +297,14 @@ async fn remote_turn_mirrors_every_update_kind() {
         Event::AgentNotice { message, .. } if message == "a remote notice"
     )));
     assert!(has_permission_request(&events, "p1"));
-    assert!(has_question_request(&events, "q1"));
+    assert!(
+        !has_question_request(&events, "q1"),
+        "an unanswerable remote question must not be mirrored as a local prompt"
+    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::AgentNotice { message, .. } if message.contains("cannot answer questions")
+    )));
     assert!(events.iter().any(|e| matches!(
         e,
         Event::AgentError { error, .. } if error == "a remote warning"
@@ -315,6 +322,11 @@ async fn remote_turn_mirrors_every_update_kind() {
 
     // The final assistant text is persisted from the mirrored deltas.
     assert_eq!(assistant_text(&processor, &session_id), "Hello world");
+    assert_eq!(
+        processor.last_message_end_reason(&session_id),
+        Some(FinishReason::Stop),
+        "a relayed remote turn records its terminal reason like the local loop"
+    );
     handle.abort();
 }
 
@@ -446,11 +458,10 @@ async fn remote_turn_cancellation_reports_the_cancelled_reason() {
 
     let mut rx = processor.event_bus.subscribe();
     let cancel = Arc::new(AtomicBool::new(true));
-    let error = processor
+    processor
         .process_message(&session_id, "go", &agent, cancel)
         .await
-        .expect_err("a cancelled turn must not report success");
-    assert!(error.downcast_ref::<BackendError>().is_some());
+        .expect("a cancelled remote turn takes the same success shape as a local cancel");
 
     let events = drain(&mut rx);
     assert!(events.iter().any(|e| matches!(
@@ -460,6 +471,14 @@ async fn remote_turn_cancellation_reports_the_cancelled_reason() {
             ..
         }
     )));
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::AgentError { .. })),
+        "a user-requested cancel must not be reported as an error"
+    );
+    assert_eq!(
+        processor.last_message_end_reason(&session_id),
+        Some(FinishReason::Cancelled)
+    );
     handle.abort();
 }
 
@@ -658,7 +677,7 @@ for line in sys.stdin:
         update({"sessionUpdate": "tool_call_update", "toolCallId": "tc-2",
                 "title": "build", "status": "in_progress"})
         update({"sessionUpdate": "tool_call_update", "toolCallId": "tc-2",
-                "title": "build", "status": "completed"})
+                "status": "completed"})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         sys.stdout.flush()
 "#;
@@ -918,4 +937,244 @@ async fn test_acp_turn_returns_the_persisted_assistant_reply() {
         "Hello from ACP",
         "the returned message carries the relayed reply"
     );
+    assert_eq!(
+        processor.last_message_end_reason(&session_id),
+        Some(FinishReason::Stop),
+        "a relayed ACP turn records its terminal reason like the local loop"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Remote permission forwarding, attachment refusal and loop restrictions
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct PermissionRelayMock {
+    replies: Arc<std::sync::Mutex<Vec<(String, String, Value)>>>,
+    reply_notify: Arc<tokio::sync::Notify>,
+}
+
+async fn mock_permission_reply(
+    State(state): State<PermissionRelayMock>,
+    axum::extract::Path((id, req_id)): axum::extract::Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    state
+        .replies
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((id, req_id, body));
+    state.reply_notify.notify_one();
+    Json(json!({ "ok": true }))
+}
+
+async fn mock_permission_stream(State(state): State<PermissionRelayMock>) -> Response {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<String, std::io::Error>>();
+    tokio::spawn(async move {
+        let _ = tx.send(Ok(
+            "event: permission_requested\ndata: {\"request_id\":\"p1\",\"permission\":\"file:write\",\"description\":\"write a file\",\"options\":[\"allow\",\"deny\"]}\n\n"
+                .to_string(),
+        ));
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            state.reply_notify.notified(),
+        )
+        .await;
+        let _ = tx.send(Ok(
+            "event: text_delta\ndata: {\"text\":\"approved\"}\n\n".to_string()
+        ));
+        let _ = tx.send(Ok(
+            "event: message_end\ndata: {\"message_id\":\"m1\",\"reason\":\"stop\"}\n\n".to_string(),
+        ));
+    });
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .body(axum::body::Body::from_stream(stream))
+        .expect("sse response")
+}
+
+#[tokio::test]
+async fn remote_permission_reply_is_forwarded_to_the_remote_server() {
+    let state = PermissionRelayMock {
+        replies: Arc::new(std::sync::Mutex::new(Vec::new())),
+        reply_notify: Arc::new(tokio::sync::Notify::new()),
+    };
+    let app = Router::new()
+        .route("/sessions", post(mock_create_session))
+        .route("/sessions/{id}/messages", post(mock_permission_stream))
+        .route(
+            "/sessions/{id}/permission/{req_id}",
+            post(mock_permission_reply),
+        )
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock server");
+    let addr = listener.local_addr().expect("local addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let url = format!("http://{addr}");
+
+    let processor = make_processor(remote_config(&uid(), &url));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("general", "General");
+
+    let mut rx = processor.event_bus.subscribe();
+    let answer_bus = processor.event_bus.clone();
+    let responder = tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Ok(Event::PermissionRequested {
+                    session_id,
+                    request_id,
+                    permission,
+                    ..
+                })) if permission == "file:write" => {
+                    answer_bus.publish(Event::PermissionReplied {
+                        session_id,
+                        request_id,
+                        allowed: true,
+                        decision: codemason_agent::permission::PermissionDecision::Once,
+                    });
+                    break;
+                }
+                Ok(Ok(_)) => continue,
+                _ => break,
+            }
+        }
+    });
+
+    let outcome = processor
+        .process_message(&session_id, "go", &agent, Arc::new(AtomicBool::new(false)))
+        .await;
+    responder.abort();
+    assert!(outcome.is_ok(), "the turn should finish: {outcome:?}");
+
+    let replies = state
+        .replies
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(replies.len(), 1, "one permission reply must be forwarded");
+    assert_eq!(replies[0].0, "remote-session-1");
+    assert_eq!(replies[0].1, "p1");
+    assert_eq!(replies[0].2["decision"], json!("allow"));
+    handle.abort();
+}
+
+#[tokio::test]
+async fn remote_turn_refuses_a_message_with_an_image_attachment() {
+    use codemason_agent::message::{ImageData, Message, MessagePart};
+
+    let processor = make_processor(remote_config(&uid(), &dead_url()));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("general", "General");
+
+    let mut message = Message::user_text(&session_id, "see attached");
+    message.parts.push(MessagePart::Image(Box::new(ImageData {
+        mime_type: "image/png".to_string(),
+        path: PathBuf::from("/nonexistent/picture.png"),
+    })));
+
+    let mut rx = processor.event_bus.subscribe();
+    let error = processor
+        .process_user_message(
+            &session_id,
+            message,
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect_err("a remote turn cannot relay an attachment");
+    assert!(
+        error.to_string().contains("relays text only"),
+        "clear error naming the unsupported attachment: {error}"
+    );
+    let events = drain(&mut rx);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::AgentError { error, .. } if error.contains("relays text only")
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::MessageEnd {
+            reason: FinishReason::Stop,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
+async fn remote_turn_refuses_a_restricted_goal_loop() {
+    let processor = make_processor(remote_config(&uid(), &dead_url()));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("general", "General");
+
+    let mut spec = codemason_agent::session::loop_state::LoopSpec::new("general", "fix tests");
+    spec.read_only = vec!["tests/**".to_string()];
+    processor.start_loop(&session_id, spec).await;
+
+    let mut rx = processor.event_bus.subscribe();
+    let error = processor
+        .process_message(&session_id, "go", &agent, Arc::new(AtomicBool::new(false)))
+        .await
+        .expect_err("a restricted loop must not be relayed with its restrictions dropped");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot be enforced on the remote execution backend"),
+        "error explains why the loop is refused: {error}"
+    );
+    assert!(
+        !processor.loop_active(&session_id).await,
+        "the local loop tracker must not be left armed after the refusal"
+    );
+    let events = drain(&mut rx);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::LoopTerminated { status, .. } if status == "error"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::AgentError { error, .. } if error.contains("cannot be enforced")
+    )));
+}
+
+#[tokio::test]
+async fn remote_turn_terminates_an_unrestricted_goal_loop() {
+    let (url, handle) = start_mock_server(REMOTE_ALL_UPDATES.to_string()).await;
+    let processor = make_processor(remote_config(&uid(), &url));
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let session_id = new_session(&processor, dir.path());
+    let agent = AgentInfo::new("general", "General");
+
+    processor
+        .start_loop(
+            &session_id,
+            codemason_agent::session::loop_state::LoopSpec::new("general", "finish the task"),
+        )
+        .await;
+    let mut rx = processor.event_bus.subscribe();
+    processor
+        .process_message(&session_id, "go", &agent, Arc::new(AtomicBool::new(false)))
+        .await
+        .expect("an unrestricted loop turn is still relayed");
+    assert!(
+        !processor.loop_active(&session_id).await,
+        "the local tracker is ended instead of left armed"
+    );
+    assert!(
+        drain(&mut rx)
+            .iter()
+            .any(|e| matches!(e, Event::LoopTerminated { .. }))
+    );
+    handle.abort();
 }

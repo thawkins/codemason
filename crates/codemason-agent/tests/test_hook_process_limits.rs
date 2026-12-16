@@ -89,6 +89,32 @@ fn test_hook_process_limits_hook_ignoring_stdin_while_printing_does_not_deadlock
     assert!(matches!(result, PreToolUseResult::NoDecision), "{result:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn test_hook_process_limits_grandchild_holding_pipes_does_not_outlive_its_grace() {
+    // The hook itself exits at once and leaves a detached grandchild holding
+    // stdout/stderr open. The caller must wait at most the drain grace for the
+    // pipes, not the whole remaining timeout: with a 5 s timeout the old drain
+    // waited out the deadline.
+    let hooks = hook(HookTrigger::PreToolUse, "setsid sleep 5 & echo ok", 5);
+    let started = Instant::now();
+    let result = run_pre_tool_use_hooks(
+        &hooks,
+        &crate::test_temp_root(),
+        "Write",
+        "{}",
+        "sess",
+        None,
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "a grandchild holding the pipes must not hold the caller to the \
+         deadline: returned after {elapsed:?}"
+    );
+    assert!(matches!(result, PreToolUseResult::NoDecision), "{result:?}");
+}
+
 #[tokio::test]
 async fn test_hook_process_limits_post_tool_hook_does_not_outlive_its_timeout() {
     let dir = crate::test_temp_dir().expect("tempdir");

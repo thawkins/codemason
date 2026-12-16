@@ -1204,3 +1204,43 @@ async fn test_tool_set_any_offers_every_tool() -> Result<()> {
     );
     Ok(())
 }
+
+/// A workspace symlink is resolved for loop path checks: writing through
+/// `src/helper -> ../tests/golden.rs` targets a read-only (and out-of-scope)
+/// file and must be denied even though the spelling looks like `src/helper`.
+#[cfg(unix)]
+#[test]
+fn test_deny_reason_follows_symlinks_for_read_only_and_scope() {
+    let dir = crate::test_temp_dir().expect("dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("tests")).expect("tests dir");
+    std::fs::write(root.join("tests/golden.rs"), "golden").expect("golden file");
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::os::unix::fs::symlink("../tests/golden.rs", root.join("src/helper"))
+        .expect("workspace symlink");
+
+    let mut spec = LoopSpec::new("coder", "goal");
+    spec.read_only = vec!["tests/**".to_string()];
+    let reason = spec
+        .deny_reason(
+            "Write",
+            &serde_json::json!({"path": "src/helper", "content": "boom"}),
+            root,
+        )
+        .expect("a symlink into a read-only file is denied");
+    assert!(reason.contains("read-only"), "reason: {reason}");
+
+    let mut scoped = LoopSpec::new("coder", "goal");
+    scoped.scope = vec!["src/**".to_string()];
+    let scope_reason = scoped
+        .deny_reason(
+            "Write",
+            &serde_json::json!({"path": "src/helper", "content": "boom"}),
+            root,
+        )
+        .expect("writing through the link escapes the src/** scope");
+    assert!(
+        scope_reason.contains("scope violation"),
+        "the resolved target (tests/golden.rs) is outside src/**: {scope_reason}"
+    );
+}

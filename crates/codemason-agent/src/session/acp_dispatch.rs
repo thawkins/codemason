@@ -41,7 +41,16 @@ fn is_terminal_status(status: &str) -> bool {
 }
 
 /// Translate one streamed ACP update into a local event-bus publication.
-fn publish_update(bus: &EventBus, session_id: &str, update: AcpUpdate) {
+///
+/// `titles` remembers the title each `tool_call` announced, keyed by call id,
+/// so a later status-only `tool_call_update` closes the call with the title
+/// its start carried instead of an empty tool name.
+fn publish_update(
+    bus: &EventBus,
+    session_id: &str,
+    titles: &mut std::collections::HashMap<String, String>,
+    update: AcpUpdate,
+) {
     match update {
         AcpUpdate::AgentMessageChunk { text } => {
             bus.publish(Event::TextDelta {
@@ -60,6 +69,7 @@ fn publish_update(bus: &EventBus, session_id: &str, update: AcpUpdate) {
             title,
             status,
         } => {
+            titles.insert(tool_call_id.clone(), title.clone());
             bus.publish(Event::ToolCallStart {
                 session_id: session_id.to_string(),
                 call_id: tool_call_id.clone(),
@@ -68,6 +78,7 @@ fn publish_update(bus: &EventBus, session_id: &str, update: AcpUpdate) {
             if is_terminal_status(&status) {
                 // A UI pairs start and end by call id, so the end must carry
                 // the same id and title as the start it closes.
+                titles.remove(&tool_call_id);
                 bus.publish(Event::ToolCallEnd {
                     session_id: session_id.to_string(),
                     call_id: tool_call_id,
@@ -85,10 +96,14 @@ fn publish_update(bus: &EventBus, session_id: &str, update: AcpUpdate) {
             // Only a terminal status ends the call: `pending`/`in_progress`
             // updates arrive while the tool is still running.
             if let Some(status) = status.filter(|s| is_terminal_status(s)) {
+                let remembered = titles.remove(&tool_call_id);
+                // A terminal update for a call whose start we never saw is named
+                // by its id rather than published with an empty tool name.
+                let tool = title.or(remembered).unwrap_or_else(|| tool_call_id.clone());
                 bus.publish(Event::ToolCallEnd {
                     session_id: session_id.to_string(),
                     call_id: tool_call_id,
-                    tool: title.unwrap_or_default(),
+                    tool,
                     error: (status == "failed").then(|| "tool call failed".to_string()),
                     duration_ms: 0,
                 });
@@ -135,6 +150,7 @@ impl SessionProcessor {
         acp_agent: AcpAgentConfig,
         user_msg: &Message,
         cancel_flag: Arc<AtomicBool>,
+        run_id: &codemason_types::id::RunId,
     ) -> anyhow::Result<Message> {
         // 1. Persist an assistant placeholder so the turn is visible/resumable
         //    while the external agent streams.
@@ -162,7 +178,9 @@ impl SessionProcessor {
         let prompt = user_msg.text_content();
         let bus = self.event_bus.clone();
         let sid = session_id.to_string();
-        let mut on_update = move |update: AcpUpdate| publish_update(&bus, &sid, update);
+        let mut titles = std::collections::HashMap::new();
+        let mut on_update =
+            move |update: AcpUpdate| publish_update(&bus, &sid, &mut titles, update);
 
         let outcome = acp::relay_turn(
             &acp_agent,
@@ -190,11 +208,14 @@ impl SessionProcessor {
         // 5. Publish the terminal event and, on failure, the error.
         match failure {
             None => {
-                self.event_bus.publish(Event::MessageEnd {
-                    session_id: session_id.to_string(),
-                    message_id: assistant_msg_id,
-                    reason: FinishReason::Stop,
-                });
+                self.publish_dispatch_turn_end(
+                    session_id,
+                    assistant_msg_id,
+                    FinishReason::Stop,
+                    run_id,
+                    codemason_types::activity::TerminationReason::Completed,
+                )
+                .await;
                 // Return the persisted reply, as the local loop does: a
                 // sub-agent task or forked skill reads its result from this
                 // message's text, so an empty message would lose the relayed
@@ -207,11 +228,14 @@ impl SessionProcessor {
                     session_id: session_id.to_string(),
                     error: detail,
                 });
-                self.event_bus.publish(Event::MessageEnd {
-                    session_id: session_id.to_string(),
-                    message_id: assistant_msg_id,
-                    reason: FinishReason::Stop,
-                });
+                self.publish_dispatch_turn_end(
+                    session_id,
+                    assistant_msg_id,
+                    FinishReason::Stop,
+                    run_id,
+                    codemason_types::activity::TerminationReason::Interrupted,
+                )
+                .await;
                 Err(error.into())
             }
         }

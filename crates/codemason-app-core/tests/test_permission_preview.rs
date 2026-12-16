@@ -131,3 +131,67 @@ async fn test_permission_preview_needs_the_call() {
     let read = request("read: a", Some(("read", json!({"path": "a"})))).await;
     assert_eq!(permission_preview(&read, &dir), None);
 }
+
+/// A model-supplied path that is absolute or escapes the working directory
+/// is never read for the preview: the diff keeps the empty old side.
+#[tokio::test]
+async fn test_permission_preview_does_not_read_outside_the_working_dir() {
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/temp/test_permission_preview");
+    let base = root.join("escape");
+    let _ = std::fs::remove_dir_all(&base);
+    let work = base.join("work");
+    std::fs::create_dir_all(&work).expect("work dir");
+    let secret = base.join("secret.txt");
+    std::fs::write(&secret, "SECRET_LINE\n").expect("secret");
+
+    for (description, path) in [
+        ("Write: absolute", secret.display().to_string()),
+        ("Write: parent", "../secret.txt".to_string()),
+    ] {
+        let req = request(
+            description,
+            Some(("Write", json!({"path": path, "content": "new\n"}))),
+        )
+        .await;
+        let Some(PermissionPreview::Diffs(diffs)) = permission_preview(&req, &work) else {
+            panic!("diff preview expected for {description}");
+        };
+        assert_eq!(
+            diffs[0].removed, 0,
+            "{description}: the outside file must not be read as the old side"
+        );
+        assert!(
+            diffs[0].whole_file,
+            "{description}: a refused containment check leaves the diff unchanged"
+        );
+    }
+}
+
+/// The preview is cached for the request it was computed for, so a dialog
+/// redrawn every frame does not re-read and re-diff the file each time.
+#[tokio::test]
+async fn test_permission_preview_is_cached_for_the_same_request() {
+    let dir = scratch("cache");
+    let file = dir.join("stale.txt");
+    std::fs::write(&file, "keep\ndrop\n").expect("write");
+    let req = request(
+        "Write: stale.txt",
+        Some(("Write", json!({"path": "stale.txt", "content": "keep\n"}))),
+    )
+    .await;
+    let first = permission_preview(&req, &dir);
+    assert!(matches!(
+        &first,
+        Some(PermissionPreview::Diffs(diffs)) if (diffs[0].added, diffs[0].removed) == (0, 1)
+    ));
+
+    // The file changes after the preview was computed; the same request still
+    // answers from the cached preview instead of re-reading it.
+    std::fs::write(&file, "completely different\nsecond line\n").expect("rewrite");
+    assert_eq!(
+        permission_preview(&req, &dir),
+        first,
+        "the cached preview is reused for the same request"
+    );
+}

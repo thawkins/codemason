@@ -1096,3 +1096,322 @@ async fn container_credential_miss_does_not_remove_the_sandbox() {
     );
     assert_eq!(runs.load(Ordering::SeqCst), 0, "no host execution");
 }
+
+/// The credential-reuse gate compares both the credential name and its value:
+/// a container carrying a rotated or absent value must be replaced, never
+/// reused (FR-010).
+#[test]
+fn secret_names_match_requires_the_exact_name_and_value() {
+    use codemason_agent::backend::{ResolvedSecret, secrets::secret_names_match};
+    let secret = |name: &str, value: &str| ResolvedSecret {
+        name: name.to_string(),
+        value: value.to_string(),
+    };
+
+    let secrets = vec![secret("API_KEY", "value-1")];
+    assert!(secret_names_match(
+        "PATH=/usr/bin\nAPI_KEY=value-1\nHOME=/root\n",
+        &secrets
+    ));
+    assert!(
+        !secret_names_match("API_KEY=value-old\n", &secrets),
+        "a stale value must not be reused"
+    );
+    assert!(
+        !secret_names_match("API_KEY_EXTRA=value-1\n", &secrets),
+        "a name that is a prefix of another name must not match"
+    );
+    assert!(
+        !secret_names_match("PATH=/usr/bin\n", &secrets),
+        "an absent credential must not match"
+    );
+}
+
+/// A running container whose environment lacks the descriptor's credential is
+/// replaced (rm then run), while one that already carries it is reused.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_credential_reuse_gate_replaces_a_stale_container() {
+    use codemason_agent::backend::MapSecretResolver;
+
+    let run_case = |name: &'static str, env_line: &'static str| async move {
+        let dir = scratch_dir(name);
+        let log = dir.join("calls.log");
+        let runtime = scripted_runtime(
+            &dir,
+            &format!(
+                "  container) case \"$4\" in '{{{{.State.Running}}}}') echo true ;; \
+                   *) printf '%s\\n' '{env_line}' ;; esac; exit 0 ;;\n  \
+                   rm) echo rm >> '{log}'; exit 0 ;;\n  \
+                   run) echo run >> '{log}'; echo cid; exit 0 ;;\n  \
+                   exec) echo hi; exit 0 ;;",
+                log = log.display()
+            ),
+        );
+        let ctx = ctx();
+        let mut desc = descriptor("podman", Some("example/image:latest"));
+        desc.credentials = vec!["EXAMPLE_API_KEY".to_string()];
+        let resolver = MapSecretResolver::default().with("EXAMPLE_API_KEY", "fresh-value");
+        let backend = ContainerBackend::from_descriptor(&desc, &ctx.working_dir)
+            .with_runtime_path(runtime)
+            .with_secret_resolver(Arc::new(resolver));
+        let (bash, _) = NamedTool::new("Bash");
+        dispatch_bash(&backend, &bash, &ctx)
+            .await
+            .expect("the dispatch must succeed");
+        std::fs::read_to_string(&log).unwrap_or_default()
+    };
+
+    let stale = run_case("container-cred-gate-stale", "EXAMPLE_API_KEY=stale-value").await;
+    assert!(
+        stale.lines().any(|line| line == "rm") && stale.lines().any(|line| line == "run"),
+        "a container with a stale credential must be replaced: {stale:?}"
+    );
+
+    let matching = run_case("container-cred-gate-match", "EXAMPLE_API_KEY=fresh-value").await;
+    assert!(
+        !matching.lines().any(|line| line == "rm") && !matching.lines().any(|line| line == "run"),
+        "a container already carrying the credential must be reused: {matching:?}"
+    );
+}
+
+/// The 7-layer validator's directory-escape check judges `cd` against the
+/// container workspace the command actually runs in, not the host working dir.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_bash_validates_against_the_sandbox_workspace() {
+    let dir = scratch_dir("container-validator-workspace");
+    let runtime = scripted_runtime(
+        &dir,
+        "  container) echo true; exit 0 ;;\n  exec) echo hi; exit 0 ;;",
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(workspace.join("sub")).expect("workspace subdir");
+    let host_dir = scratch_dir("container-validator-host");
+    std::fs::create_dir_all(host_dir.join("sub")).expect("host subdir");
+
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+    let (bash, _) = NamedTool::new("Bash");
+
+    let in_workspace = format!("cd {}/sub && ls", workspace.display());
+    let result = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &bash,
+            input: json!({ "command": in_workspace }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+    assert!(
+        result.is_ok(),
+        "an in-container `cd` into the workspace must be allowed: {result:?}"
+    );
+
+    let on_host = format!("cd {}/sub && ls", host_dir.display());
+    let err = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &bash,
+            input: json!({ "command": on_host }),
+            ctx: &ctx,
+        },
+    )
+    .await
+    .expect_err("a host path outside the sandbox workspace must be rejected");
+    assert!(
+        err.to_string().contains("7-layer"),
+        "the rejection comes from the 7-layer validator: {err}"
+    );
+}
+
+/// The resolved secret reaches the runtime's environment, never its argv.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_provision_passes_secret_through_the_runtime_environment() {
+    use codemason_agent::backend::MapSecretResolver;
+
+    let dir = scratch_dir("container-secret-env");
+    let argv_log = dir.join("argv.log");
+    let env_log = dir.join("env.log");
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) exit 1 ;;\n  \
+               rm) exit 0 ;;\n  \
+               run) for a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{argv}'; \
+                    printf '%s' \"$EXAMPLE_API_KEY\" > '{env}'; echo cid; exit 0 ;;\n  \
+               exec) echo hi; exit 0 ;;",
+            argv = argv_log.display(),
+            env = env_log.display()
+        ),
+    );
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.credentials = vec!["EXAMPLE_API_KEY".to_string()];
+    let resolver = MapSecretResolver::default().with("EXAMPLE_API_KEY", "top-secret-value");
+    let backend = ContainerBackend::from_descriptor(&desc, &ctx.working_dir)
+        .with_runtime_path(runtime)
+        .with_secret_resolver(Arc::new(resolver));
+    let (bash, _) = NamedTool::new("Bash");
+    dispatch_bash(&backend, &bash, &ctx)
+        .await
+        .expect("provisioning must succeed");
+
+    let argv = std::fs::read_to_string(&argv_log).expect("argv log");
+    assert!(
+        !argv.contains("top-secret-value"),
+        "the secret value must never be on the runtime's command line: {argv:?}"
+    );
+    assert!(
+        argv.lines().any(|line| line == "-e") && argv.lines().any(|line| line == "EXAMPLE_API_KEY"),
+        "the runtime is told the credential's name: {argv:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&env_log).expect("env log"),
+        "top-secret-value",
+        "the value is passed through the runtime child's environment"
+    );
+}
+
+/// A large routed `Write` sends its base64 payload on stdin so the `exec`
+/// argument list stays bounded; inline content exceeded Linux's 128 KiB
+/// `MAX_ARG_STRLEN` and failed to spawn.
+#[cfg(unix)]
+#[tokio::test]
+async fn container_write_transports_large_content_on_stdin() {
+    let script = codemason_agent::backend::container::container_script_for_test(
+        "Write",
+        &json!({ "path": "big.txt", "content": "payload" }),
+        CONTAINER_WORKSPACE,
+    )
+    .expect("the Write script builds")
+    .expect("Write is routed");
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b"payload");
+    assert!(
+        !script.script.contains(&encoded),
+        "the payload must not be embedded in the exec script: {}",
+        script.script
+    );
+    assert_eq!(
+        script.stdin.as_deref(),
+        Some(encoded.as_str()),
+        "the payload travels on stdin"
+    );
+
+    let dir = scratch_dir("container-write-stdin");
+    let len_log = dir.join("script-len.log");
+    let runtime = scripted_runtime(
+        &dir,
+        &format!(
+            "  container) echo true; exit 0 ;;\n  \
+               exec) shift 2; printf '%s' \"${{#3}}\" > '{log}'; exec \"$@\" ;;",
+            log = len_log.display()
+        ),
+    );
+    let workspace = dir.join("ws");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let ctx = ctx();
+    let mut desc = descriptor("podman", Some("example/image:latest"));
+    desc.workspace = Some(workspace.display().to_string());
+    let backend =
+        ContainerBackend::from_descriptor(&desc, &ctx.working_dir).with_runtime_path(runtime);
+    let (write, _) = NamedTool::new("Write");
+    let content = "x".repeat(200 * 1024);
+    let result = ExecutionBackend::execute_tool(
+        &backend,
+        BackendToolCall {
+            tool: &write,
+            input: json!({ "path": "big.txt", "content": content }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+    assert!(
+        result.is_ok(),
+        "a 200 KiB write must not exceed the argument limit: {result:?}"
+    );
+    let script_len: usize = std::fs::read_to_string(&len_log)
+        .expect("script length log")
+        .parse()
+        .expect("script length");
+    assert!(
+        script_len < 4096,
+        "the exec script must stay bounded, got {script_len} bytes"
+    );
+    let written = std::fs::read_to_string(workspace.join("big.txt")).expect("the file was written");
+    assert_eq!(written.len(), content.len());
+}
+
+/// The generated sandbox scripts are asserted directly: the exact `sed` range,
+/// the `-name` vs `-path` glob predicate, and POSIX single-quote escaping for a
+/// path containing a quote.
+#[test]
+fn routed_tool_scripts_are_exact() {
+    use codemason_agent::backend::container::container_script_for_test;
+
+    let read = container_script_for_test(
+        "read",
+        &json!({ "path": "src/lib.rs", "start_line": 2, "num_lines": 3 }),
+        CONTAINER_WORKSPACE,
+    )
+    .expect("read script builds")
+    .expect("read is routed");
+    assert_eq!(
+        read.script,
+        "f='/projects/src/lib.rs'; if [ ! -e \"$f\" ]; then echo \"Error: no such file: $f\"; exit 1; fi; if [ -d \"$f\" ]; then echo \"Error: $f is a directory\"; exit 1; fi; total=$(wc -l < \"$f\"); echo \"File: $f (lines 2-4 of $total)\"; sed -n '2,4p' \"$f\""
+    );
+    assert!(read.stdin.is_none());
+
+    // A quote in a path is escaped for `sh -lc` so it cannot break out of the
+    // single-quoted argument.
+    let quoted = container_script_for_test(
+        "Glob",
+        &json!({ "pattern": "*.rs", "path": "src/o'brien" }),
+        CONTAINER_WORKSPACE,
+    )
+    .expect("glob script builds")
+    .expect("Glob is routed");
+    assert!(
+        quoted.script.contains("-name '*.rs'"),
+        "a bare final segment selects -name: {}",
+        quoted.script
+    );
+    assert!(
+        quoted.script.contains("'/projects/src/o'\\''brien'"),
+        "the single quote is escaped: {}",
+        quoted.script
+    );
+
+    // A pattern whose tail has a separator selects -path, matched from the base.
+    let path_glob = container_script_for_test(
+        "Glob",
+        &json!({ "pattern": "src/**/sub/*.ts", "path": "src" }),
+        CONTAINER_WORKSPACE,
+    )
+    .expect("glob script builds")
+    .expect("Glob is routed");
+    assert!(
+        path_glob.script.contains("-path '/projects/src/sub/*.ts'"),
+        "a tail with `/` selects -path: {}",
+        path_glob.script
+    );
+
+    let grep = container_script_for_test(
+        "Grep",
+        &json!({ "pattern": "needle", "path": "src", "case_insensitive": true, "include": "*.rs" }),
+        CONTAINER_WORKSPACE,
+    )
+    .expect("grep script builds")
+    .expect("Grep is routed");
+    assert!(
+        grep.script
+            .contains("grep -rIni --include='*.rs' -e 'needle' '/projects/src'"),
+        "grep flags, include and pattern are quoted as expected: {}",
+        grep.script
+    );
+}

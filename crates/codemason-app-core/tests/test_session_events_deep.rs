@@ -213,6 +213,7 @@ fn connector_catalogue_install_selected_on_empty_results_is_neutral() {
 #[test]
 fn connector_catalogue_poll_install_result_applies_success_and_failure() {
     let mut app = open_connector_catalogue(vec![connector("github", "developer")]);
+    app.session.session_id = Some("s".to_string());
 
     *app.connector_catalogue_install_result.lock().expect("slot") =
         Some(ConnectorCatalogueInstallResult {
@@ -222,6 +223,21 @@ fn connector_catalogue_poll_install_result_applies_success_and_failure() {
             succeeded: false,
         });
     app.poll_connector_catalogue_install_result();
+    assert_eq!(
+        app.connector_store
+            .as_ref()
+            .expect("panel")
+            .last_install
+            .as_deref(),
+        Some("install failed: boom")
+    );
+    assert!(
+        app.session
+            .messages
+            .iter()
+            .any(|m| m.text_content().contains("[err] install failed: boom")),
+        "the failure report is appended to the transcript"
+    );
 
     *app.connector_catalogue_install_result.lock().expect("slot") =
         Some(ConnectorCatalogueInstallResult {
@@ -1154,9 +1170,12 @@ async fn background_task_completed_updates_status() {
         exit_code: Some(0),
     })
     .await;
-    if let Some(task) = app.bg_tasks.iter().find(|t| t.id == "bg-1") {
-        assert_eq!(task.status, "completed");
-    }
+    let task = app
+        .bg_tasks
+        .iter()
+        .find(|t| t.id == "bg-1")
+        .expect("BackgroundTaskSpawned records the background task");
+    assert_eq!(task.status, "completed");
 }
 
 // ===========================================================================

@@ -4748,3 +4748,236 @@ async fn test_autofix_watcher_gitlab_status_is_unknown_while_computing_and_skips
         "a thread of only the token user's notes is not counted"
     );
 }
+
+#[tokio::test]
+async fn test_autofix_watcher_ci_log_redacts_a_multiline_secret_before_truncating() {
+    // The log tail keeps the last 40 lines. A registered secret longer than
+    // that (a 60-line PEM key) loses its header line at the cut, so redacting
+    // the tail could no longer match it by exact substring and the surviving
+    // key material reached the wake-up prompt. Redact first, then truncate.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/acme/app/commits/{SHA_A}/check-runs")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "check_runs": [{
+                "id": 9001, "name": "test", "status": "completed", "conclusion": "failure",
+                "app": { "slug": "github-actions" },
+                "details_url": "https://github.com/acme/app/actions/runs/55/job/777"
+            }]})),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let mut secret_lines = vec!["-----BEGIN PRIVATE KEY-----".to_string()];
+    for i in 0..58 {
+        secret_lines.push(format!("MIIEvQIBADANBgkqhkiG9w0B{i:010}"));
+    }
+    secret_lines.push("-----END PRIVATE KEY-----".to_string());
+    let secret = secret_lines.join("\n");
+    let mut log = secret.clone();
+    for i in 0..20 {
+        log.push_str(&format!("\ntrailing line {i}"));
+    }
+    codemason_types::sanitize::register_secret(&secret);
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/actions/jobs/777/logs"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(log))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    codemason_types::sanitize::unregister_secret(&secret);
+    let prompt = &fired
+        .iter()
+        .find(|(kind, _, _)| kind == "ci")
+        .expect("a ci wake-up")
+        .2;
+    assert!(
+        !prompt.contains("MIIEvQIBADANBgkqhkiG9w0B"),
+        "no fragment of a multi-line secret survives the tail cut: {prompt}"
+    );
+    assert!(
+        prompt.contains("[REDACTED]"),
+        "the redaction marker replaces it: {prompt}"
+    );
+    assert!(
+        prompt.contains("trailing line 19"),
+        "the tail the reader needs is still quoted: {prompt}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_ready_waits_for_a_red_check_run() {
+    // A completed check run whose conclusion is `cancelled` (also
+    // `action_required` or `stale`) counts as failed in the tally the card
+    // shows, but produces no wake-up item. It must still hold readiness back:
+    // the card reading "1 failed" must never sit beside "ready to merge".
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll {
+        checks: &[(1, "completed", "cancelled")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a cancelled check is neither ready to merge nor something to wake for"
+    );
+    let beat = watcher_heartbeat(&storage).expect("the tick is recorded");
+    assert!(
+        beat.problems
+            .iter()
+            .any(|p| p.contains("ended without passing")),
+        "the report says why it cannot be ready: {:?}",
+        beat.problems
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_dismissed_review_body_is_not_work_to_do() {
+    // A dismissed review is a verdict withdrawn, not a request: its body must
+    // not wake the session (spending a review attempt) and, because a commit
+    // the session was woken about never gets its ready notice, must not hide
+    // the ready notice either.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 900, "state": "DISMISSED", "user": { "login": "alice" },
+              "body": "please rename X" }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready"],
+        "a dismissed review wakes nothing and does not block readiness"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_github_dismissed_changes_request_clears_the_block() {
+    // A reviewer's change request blocks readiness until it is dismissed; once
+    // the review reads DISMISSED the request is ready again.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll {
+        reviews: &[("alice", "CHANGES_REQUESTED")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["review"],
+        "the request changes wakes the session"
+    );
+
+    GithubPoll {
+        sha: SHA_B,
+        reviews: &[("alice", "DISMISSED")],
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready"],
+        "a dismissed change request no longer blocks readiness"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_claim_lease_keeps_a_merge_claim_younger_than_the_sweep_window() {
+    // The stale-claim sweep withdraws a claim older than one poll period. A
+    // merge can take longer than that, so ClaimLease renews the claim while it
+    // runs: without it a second watcher withdrew the live claim and could merge
+    // the same commit again.
+    use codemason_agent::autofix::{ClaimLease, READY_KIND};
+
+    let storage = storage_with_binding("github", "acme/app");
+    let binding = storage.session_request("s").expect("read").expect("bound");
+    let claim = storage
+        .claim_autofix_merge(&binding, SHA_A, READY_KIND, "merge", "auto-merge started")
+        .expect("claim")
+        .expect("no wake-up at this commit");
+    let lease = std::time::Duration::from_millis(30);
+    let window = chrono::Duration::milliseconds(30);
+    let renewal = ClaimLease::hold(Arc::clone(&storage), claim.clone(), lease);
+
+    // Several sweep windows pass while the merge is in flight.
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        !storage
+            .reclaim_stale_autofix_claim(&binding, SHA_A, READY_KIND, "merge", window)
+            .expect("sweep"),
+        "a renewed claim is not withdrawn as stale"
+    );
+    assert!(
+        storage.renew_autofix_claim(&claim).expect("renew"),
+        "the claim is still this poll's"
+    );
+
+    // Once nothing renews it, the claim ages out exactly as before.
+    drop(renewal);
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert!(
+        storage
+            .reclaim_stale_autofix_claim(&binding, SHA_A, READY_KIND, "merge", window)
+            .expect("sweep"),
+        "a claim left by a dead process is still swept"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_lease_keeper_renews_the_poll_lease_past_its_ttl() {
+    // A tick that outruns the poll lease's TTL must keep it through
+    // LeaseKeeper: without renewal another watcher takes the lease mid-tick
+    // and polls the same bindings on its own bus.
+    use codemason_agent::autofix::{LEASE_KEY, LEASE_RANK_HEADLESS, LeaseKeeper};
+
+    let storage = storage_with_binding("github", "acme/app");
+    let ttl = std::time::Duration::from_millis(30);
+    assert!(
+        storage
+            .try_take_lease(LEASE_KEY, "holder", LEASE_RANK_HEADLESS, ttl)
+            .expect("take")
+    );
+    let keeper = LeaseKeeper::hold(
+        Arc::clone(&storage),
+        "holder".to_string(),
+        LEASE_RANK_HEADLESS,
+        ttl,
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        !storage
+            .try_take_lease(LEASE_KEY, "other", LEASE_RANK_HEADLESS, ttl)
+            .expect("take"),
+        "a renewed lease is still live past its TTL"
+    );
+
+    drop(keeper);
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert!(
+        storage
+            .try_take_lease(LEASE_KEY, "other", LEASE_RANK_HEADLESS, ttl)
+            .expect("take"),
+        "the lease ages out once nothing renews it"
+    );
+}

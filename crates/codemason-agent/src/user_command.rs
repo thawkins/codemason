@@ -4,7 +4,8 @@
 //! `.codemason/commands/` directory of the project defines the slash command
 //! `/<name>`. The file body is a prompt template that is sent to the agent as a
 //! user turn; an optional `---` frontmatter block may carry a `description`.
-//! A project file replaces a user-global file of the same name.
+//! A project file replaces a user-global file of the same name, and the
+//! replacement is reported as a diagnostic naming both files.
 //!
 //! Placeholders in the body:
 //!
@@ -73,7 +74,8 @@ pub fn load_user_commands(
 
 /// Loads commands from `dirs`, lowest priority first.
 ///
-/// A later directory replaces a same-named command from an earlier one.
+/// A later directory replaces a same-named command from an earlier one and
+/// emits a diagnostic naming both files so the shadowing is visible.
 /// Subdirectories and non-`.md` files are ignored. See [`load_user_commands`]
 /// for the collision rule and the return value.
 #[must_use]
@@ -96,6 +98,16 @@ pub fn load_user_commands_from(
         for path in paths {
             match load_command_file(&path, existing) {
                 Ok(command) => {
+                    if let Some(shadowed) = commands.get(&command.name) {
+                        // A project checkout must not silently replace a
+                        // command the user trusted from their global config.
+                        diagnostics.push(format!(
+                            "`/{}` from {} shadows {}",
+                            command.name,
+                            command.path.display(),
+                            shadowed.path.display()
+                        ));
+                    }
                     commands.insert(command.name.clone(), command);
                 }
                 Err(reason) => diagnostics.push(format!("{}: {reason}", path.display())),

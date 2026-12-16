@@ -1487,18 +1487,11 @@ impl App {
     ///
     /// Returns a message when the session is running or storage fails.
     pub(crate) fn archive_session_by_id(&mut self, id: &str) -> Result<(), String> {
+        let cancelled = self.guard_archive_tree(id)?;
         if self.session.session_id.as_deref() == Some(id) {
-            return self.archive_focused_session();
+            return self.archive_focused_checked(cancelled);
         }
         if let Some(index) = self.background.position(id) {
-            if self
-                .background
-                .iter()
-                .nth(index)
-                .is_some_and(|v| v.is_processing)
-            {
-                return Err("that session is running; stop it first".to_string());
-            }
             self.background.remove(index);
         }
         self.storage
@@ -1510,6 +1503,23 @@ impl App {
         self.release_unused_projects();
         self.sidebar.dirty = true;
         Ok(())
+    }
+
+    /// Refuses archiving `id` while a sub-agent or teammate of its tree is
+    /// still running, and cancels any run started in the tree on someone
+    /// else's behalf, as a delete does. Returns whether such a run was
+    /// cancelled.
+    fn guard_archive_tree(&mut self, id: &str) -> Result<bool, String> {
+        let tree = self
+            .storage
+            .session_tree_ids(id)
+            .map_err(|e| e.to_string())?;
+        let started_elsewhere = self.runs_started_elsewhere(&tree);
+        self.check_tree_idle_with(id, &tree, &started_elsewhere)?;
+        for (task_id, session) in &started_elsewhere {
+            self.dispatch_task_cancel(task_id, session);
+        }
+        Ok(!started_elsewhere.is_empty())
     }
 
     /// Cancels every running team-leader task that session `parent_id`
@@ -1566,16 +1576,7 @@ impl App {
     /// Returns a message naming how many could not be archived, and the
     /// first reason.
     pub(crate) fn archive_sessions_by_id(&mut self, ids: &[String]) -> Result<(), String> {
-        self.for_each_session(ids, "archived", |app, id| {
-            // A running sub-agent or teammate would keep writing into an
-            // archived tree, as it would into a deleted one.
-            let tree = app
-                .storage
-                .session_tree_ids(id)
-                .map_err(|e| e.to_string())?;
-            app.check_tree_idle(id, &tree)?;
-            app.archive_session_by_id(id)
-        })
+        self.for_each_session(ids, "archived", Self::archive_session_by_id)
     }
 
     /// Runs `action` on every session in `ids` (the project and selection
@@ -1884,7 +1885,7 @@ impl App {
     /// `persist_compacted_history`, which would put the conversation the reset
     /// had just deleted straight back into the session.
     fn session_is_busy(&self, id: &str) -> bool {
-        std::iter::once(&self.session)
+        let busy_view = std::iter::once(&self.session)
             .chain(self.background.iter())
             .filter(|v| v.session_id.as_deref() == Some(id))
             .any(|v| {
@@ -1894,6 +1895,28 @@ impl App {
                     || v.compress_in_progress
                     || v.cancel_flag.is_some()
                     || v.pending_send_after_compact.is_some()
+            });
+        if busy_view {
+            return true;
+        }
+        // A run executing in a session with no open view (a cron schedule's
+        // run in a closed session, say) persists its turn when it finishes, so
+        // a reset would have that turn written back into the emptied history.
+        if self
+            .active_tasks
+            .iter()
+            .any(|task| !task.status.is_terminal() && task.child_session_id == id)
+        {
+            return true;
+        }
+        self.session_processor
+            .agent_manager
+            .get()
+            .is_some_and(|registry| {
+                registry
+                    .tasks_now()
+                    .iter()
+                    .any(|task| !task.status.is_terminal() && task.child_session_id == id)
             })
     }
 
@@ -2018,8 +2041,10 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns a message when the session is busy or storage fails; the
-    /// stored history is then left as it was.
+    /// Returns a message when the session is busy or deleting its messages
+    /// fails; the stored history is then left as it was. Clearing the unread
+    /// mark is best-effort once the transcript is gone, so a failure there is
+    /// logged and the rest of the reset still runs.
     pub(crate) fn reset_session_by_id(&mut self, id: &str) -> Result<(), String> {
         if self.session_is_busy(id) {
             return Err(reset_busy_message());
@@ -2028,9 +2053,9 @@ impl App {
             .storage
             .delete_messages(id)
             .map_err(|e| e.to_string())?;
-        self.storage
-            .set_session_unread(id, false)
-            .map_err(|e| e.to_string())?;
+        if let Err(e) = self.storage.set_session_unread(id, false) {
+            tracing::warn!(session_id = id, error = %e, "could not clear the reset session's unread mark");
+        }
         // The processor's cached chat messages and token figures describe the
         // history just deleted; a stale count would have the next turn compact
         // from a conversation the session no longer holds. `clear` drops them
@@ -2292,7 +2317,37 @@ impl App {
         tree: &[String],
         started_elsewhere: &[(String, String)],
     ) -> Result<(), String> {
-        if self.session_is_running(id) && started_elsewhere.is_empty() {
+        let is_started_elsewhere =
+            |task_id: &str| started_elsewhere.iter().any(|(tid, _)| tid == task_id);
+        // A run not in `started_elsewhere` belongs to the tree itself and must
+        // be refused, even when another run in the same session was started
+        // elsewhere and is exempt from the refusal.
+        let other_run = self.active_tasks.iter().any(|task| {
+            !task.status.is_terminal()
+                && task.child_session_id == id
+                && !is_started_elsewhere(&task.id)
+        }) || self
+            .session_processor
+            .agent_manager
+            .get()
+            .is_some_and(|registry| {
+                registry.tasks_now().iter().any(|task| {
+                    !task.status.is_terminal()
+                        && task.child_session_id == id
+                        && !is_started_elsewhere(&task.id)
+                })
+            });
+        // A turn this window dispatched carries a cancel flag; a run started
+        // elsewhere and merely bound to the view does not. So a processing
+        // view with a cancel flag is the user's own turn, not the exempt run.
+        let own_view_turn = std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .filter(|v| v.session_id.as_deref() == Some(id))
+            .any(|v| v.is_processing && v.cancel_flag.is_some());
+        if self.session_is_busy(id) && started_elsewhere.is_empty() {
+            return Err("that session is running; stop it first".to_string());
+        }
+        if own_view_turn || other_run {
             return Err("that session is running; stop it first".to_string());
         }
         let busy = tree
@@ -2486,6 +2541,16 @@ impl App {
             .delete_session(id)
             .map_err(|e| e.to_string())?;
         for gone in &deleted {
+            // The tree's other deleted sessions lose their views too: a child
+            // that was focused (or parked) must not keep drawing a transcript
+            // whose rows are gone.
+            if gone != id {
+                if self.session.session_id.as_deref() == Some(gone.as_str()) {
+                    self.close_focused_session_allowing(cancelled)?;
+                } else if let Some(index) = self.background.position(gone) {
+                    self.background.remove(index);
+                }
+            }
             self.forget_session_step_state(gone);
         }
         self.persist_open_sessions();
@@ -2563,7 +2628,16 @@ impl App {
     /// `/session archive`: archives the focused session and closes it
     /// (FR-08). A running session must be stopped first.
     fn archive_focused_session(&mut self) -> Result<(), String> {
-        if self.session.is_processing {
+        let id = self.focused_session_id()?;
+        let cancelled = self.guard_archive_tree(&id)?;
+        self.archive_focused_checked(cancelled)
+    }
+
+    /// Archives and closes the focused session once its tree has been checked
+    /// by [`Self::guard_archive_tree`]; `cancelled` says a run started in it
+    /// elsewhere was cancelled, which makes its processing state closable.
+    fn archive_focused_checked(&mut self, cancelled: bool) -> Result<(), String> {
+        if self.session.is_processing && !cancelled {
             return Err("this session is running; press Esc to stop it first".to_string());
         }
         let id = self.focused_session_id()?;
@@ -2571,7 +2645,11 @@ impl App {
             .archive_session(&id)
             .map_err(|e| e.to_string())?;
         self.cancel_running_leaders_of(&id);
-        self.close_focused_session()?;
+        if cancelled {
+            self.close_focused_session_allowing(true)?;
+        } else {
+            self.close_focused_session()?;
+        }
         Ok(())
     }
 

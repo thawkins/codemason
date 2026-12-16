@@ -9,7 +9,8 @@
 //! documented TTL.
 
 use codemason_agent::agent::{
-    PromptContextComponent, collect_prompt_context, prompt_context_component,
+    PromptContextComponent, collect_prompt_context, prompt_context_cache_len_for_test,
+    prompt_context_component,
 };
 
 #[tokio::test]
@@ -81,4 +82,41 @@ fn disable_git_prompt_context_is_idempotent() {
     codemason_agent::agent::disable_git_prompt_context();
     codemason_agent::agent::disable_readme_prompt_context();
     codemason_agent::agent::disable_readme_prompt_context();
+}
+
+/// M6.6: the process-lifetime prompt-context cache is capped, so opening more
+/// distinct projects than the cap evicts the oldest instead of growing without
+/// bound.
+// The env lock is held across the awaited calls on purpose: another test
+// flips the process-wide context switches, which are part of the cache key.
+#[allow(clippy::await_holding_lock)]
+#[tokio::test]
+async fn prompt_context_cache_evicts_past_the_entry_cap() {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            codemason_agent::agent::enable_prompt_context_for_test();
+            codemason_agent::agent::clear_prompt_context_cache();
+        }
+    }
+    let _lock = crate::global_env_lock();
+    let _restore = Restore;
+    // Git and README context are irrelevant here and the switches' values are
+    // part of the cache key; turn them off so every directory is cheap.
+    codemason_agent::agent::disable_git_prompt_context();
+    codemason_agent::agent::disable_readme_prompt_context();
+    codemason_agent::agent::clear_prompt_context_cache();
+
+    // One more distinct working directory than the cap (64) must leave the
+    // cache at, or below, the cap.
+    for _ in 0..65 {
+        let tmp = crate::test_temp_dir().expect("tempdir");
+        let _ = collect_prompt_context(tmp.path()).await;
+    }
+
+    let len = prompt_context_cache_len_for_test();
+    assert!(
+        len <= 64,
+        "the prompt-context cache must stay capped at 64 entries, got {len}"
+    );
 }

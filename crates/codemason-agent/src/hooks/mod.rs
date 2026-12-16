@@ -266,7 +266,7 @@ impl HookConfig {
         let Some(matcher) = self.matcher.as_deref() else {
             return true;
         };
-        matcher.split(['|', ',']).any(|part| {
+        split_matcher_parts(matcher).into_iter().any(|part| {
             let part = part.trim();
             let (name, guard) = match part.split_once('(') {
                 Some((name, rest)) => (name.trim(), rest.strip_suffix(')').map(str::trim)),
@@ -324,8 +324,8 @@ impl HookConfig {
         let Some(matcher) = self.matcher.as_deref() else {
             return Vec::new();
         };
-        matcher
-            .split(['|', ','])
+        split_matcher_parts(matcher)
+            .into_iter()
             .filter_map(|part| {
                 let part = part.trim();
                 let name = match part.split_once('(') {
@@ -345,6 +345,29 @@ impl HookConfig {
             })
             .collect()
     }
+}
+
+/// Split a matcher expression on `|` and `,` that appear outside a
+/// `Name(pattern)` guard, so a guard pattern containing either character stays
+/// in one part instead of being cut in half (which would drop the guard and
+/// turn the matcher into a bare tool-name match).
+fn split_matcher_parts(matcher: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in matcher.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '|' | ',' if depth == 0 => {
+                parts.push(&matcher[start..idx]);
+                start = idx + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    parts.push(&matcher[start..]);
+    parts
 }
 
 /// The `(retired spelling, adopted spelling)` pairs already reported (FR-028).
@@ -370,26 +393,16 @@ fn retired_matcher_spellings_seen() -> &'static Mutex<HashSet<(String, String)>>
 /// that asserts "the first call reports and the second is silent" has to start
 /// from a known state. Mirrors
 /// `alias_table::reset_unresolved_targets_for_test`.
+///
+/// Compiled only for unit tests or with the crate's `test-seams` feature (used
+/// by integration tests), so shipped binaries carry no public ledger-reset seam.
 #[doc(hidden)]
+#[cfg(any(test, feature = "test-seams"))]
 pub fn reset_retired_matcher_spellings_for_test() {
     retired_matcher_spellings_seen()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
-}
-
-/// The stale pairs one hook config reports, for an integration test.
-///
-/// Integration tests live in a separate crate and reach the public accessor
-/// through this `#[doc(hidden)]` alias so a test reads the derivation directly
-/// rather than re-implementing the split.
-#[doc(hidden)]
-#[must_use]
-pub fn retired_matcher_spellings_for_test(hook: &HookConfig) -> Vec<(String, String)> {
-    hook.retired_matcher_spellings()
-        .into_iter()
-        .map(|(before, after)| (before.to_string(), after.to_string()))
-        .collect()
 }
 
 /// Logs each hook whose `matcher` names only a retired spelling, once per entry
@@ -690,11 +703,23 @@ pub enum PostToolUseResult {
     Flagged {
         /// Reason for flagging, typically the hook's stderr.
         reason: String,
+        /// Last `modified_output` JSON value from a successful hook, if any.
+        modified_output: Option<serde_json::Value>,
+        /// Guidance text (`additionalContext`) contributed by hooks, in
+        /// declaration order, carried so a flag from another hook does not
+        /// discard it.
+        additional_context: Vec<String>,
     },
     /// The hook emitted a warning (exit code 1).
     Warn {
         /// Warning message, typically the hook's stderr.
         message: String,
+        /// Last `modified_output` JSON value from a successful hook, if any.
+        modified_output: Option<serde_json::Value>,
+        /// Guidance text (`additionalContext`) contributed by hooks, in
+        /// declaration order, carried so a warning from another hook does not
+        /// discard it.
+        additional_context: Vec<String>,
     },
 }
 
@@ -865,7 +890,11 @@ fn run_pre_tool_use_hook_list(
             Ok(out) => {
                 let code = out.status.code();
                 let stderr = String::from_utf8_lossy(&out.stderr);
-                let capped_stderr = cap_stderr(&stderr, 500);
+                // SEC: hook stderr is arbitrary user content. Redact once here
+                // so the tracing line, the event and the denial reason all see
+                // the same credential-free text.
+                let capped_stderr =
+                    codemason_types::sanitize::redact_secrets(&cap_stderr(&stderr, 500));
 
                 match code {
                     Some(2) => {
@@ -873,7 +902,7 @@ fn run_pre_tool_use_hook_list(
                             tool = %tool_name,
                             hook_command = %hook.command,
                             exit_code = 2,
-                            stderr = %codemason_types::sanitize::redact_secrets(&capped_stderr),
+                            stderr = %capped_stderr,
                             "PreToolUse hook blocked tool via exit code 2"
                         );
                         return PreToolUseResult::Blocked {
@@ -886,7 +915,7 @@ fn run_pre_tool_use_hook_list(
                             command = %hook.command,
                             tool = %tool_name,
                             exit_code = 1,
-                            stderr = %codemason_types::sanitize::redact_secrets(&capped_stderr),
+                            stderr = %capped_stderr,
                             "PreToolUse hook exited with code 1 - allowing with warning"
                         );
                         if let Some(bus) = event_bus {
@@ -904,7 +933,7 @@ fn run_pre_tool_use_hook_list(
                             command = %hook.command,
                             tool = %tool_name,
                             exit_code = ?code,
-                            stderr = %codemason_types::sanitize::redact_secrets(&capped_stderr),
+                            stderr = %capped_stderr,
                             "PreToolUse hook failed with exit code >=3 - falling through to normal permission flow"
                         );
                     }
@@ -997,8 +1026,9 @@ pub fn run_pre_tool_use_hooks_decoded(
 ///
 /// Returns [`PostToolUseResult::Flagged`] if any hook exited with code 2,
 /// [`PostToolUseResult::Warn`] if any hook exited with code 1 (and none with 2),
-/// or [`PostToolUseResult::Ok`] with the last `modified_output` from a
-/// successful hook.
+/// or [`PostToolUseResult::Ok`] otherwise. Every variant carries the last
+/// `modified_output` and the collected `additional_context` from successful
+/// hooks so a flag or warning from another hook does not drop them.
 pub async fn run_post_tool_use_hooks(
     hooks: &[HookConfig],
     working_dir: &Path,
@@ -1183,7 +1213,11 @@ async fn run_post_tool_use_hook_list(
             Ok(Ok(Ok(out))) => {
                 let code = out.status.code();
                 let stderr = String::from_utf8_lossy(&out.stderr);
-                let capped_stderr = cap_stderr(&stderr, 500);
+                // SEC: hook stderr is arbitrary user content. Redact once here so
+                // the tracing line, the event and the returned reason/message all
+                // carry the same credential-free text.
+                let capped_stderr =
+                    codemason_types::sanitize::redact_secrets(&cap_stderr(&stderr, 500));
 
                 match code {
                     Some(2) => {
@@ -1191,7 +1225,7 @@ async fn run_post_tool_use_hook_list(
                             tool = %tool_name,
                             hook_command = %command,
                             exit_code = 2,
-                            stderr = %codemason_types::sanitize::redact_secrets(&capped_stderr),
+                            stderr = %capped_stderr,
                             "PostToolUse hook flagged tool result as policy-violated"
                         );
                         if let Some(bus) = event_bus {
@@ -1210,7 +1244,7 @@ async fn run_post_tool_use_hook_list(
                             command = %command,
                             tool = %tool_name,
                             exit_code = ?code,
-                            stderr = %codemason_types::sanitize::redact_secrets(&capped_stderr),
+                            stderr = %capped_stderr,
                             "PostToolUse hook exited with code 1 - warning"
                         );
                         if let Some(bus) = event_bus {
@@ -1229,7 +1263,7 @@ async fn run_post_tool_use_hook_list(
                             command = %command,
                             tool = %tool_name,
                             exit_code = ?code,
-                            stderr = %codemason_types::sanitize::redact_secrets(&capped_stderr),
+                            stderr = %capped_stderr,
                             "PostToolUse hook failed with exit code >=3"
                         );
                     }
@@ -1262,9 +1296,17 @@ async fn run_post_tool_use_hook_list(
     }
 
     if let Some(reason) = flagged_reason {
-        PostToolUseResult::Flagged { reason }
+        PostToolUseResult::Flagged {
+            reason,
+            modified_output: last_modified_output,
+            additional_context: additional_contexts,
+        }
     } else if let Some(message) = warn_message {
-        PostToolUseResult::Warn { message }
+        PostToolUseResult::Warn {
+            message,
+            modified_output: last_modified_output,
+            additional_context: additional_contexts,
+        }
     } else {
         PostToolUseResult::Ok {
             modified_output: last_modified_output,
@@ -1342,20 +1384,24 @@ pub async fn run_stop_hooks(
         let json = serde_json::from_str::<serde_json::Value>(stdout.trim()).ok();
 
         // Claude's `hookSpecificOutput.additionalContext` is the primary
-        // delivery channel for a Stop hook.
-        if let Some(guidance_text) = json
-            .as_ref()
-            .and_then(|json| json.pointer("/hookSpecificOutput/additionalContext"))
-            .or_else(|| json.as_ref().and_then(|json| json.get("additionalContext")))
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            guidance.push(guidance_text.to_string());
-        }
+        // delivery channel for a Stop hook. Read it only on the outcomes the
+        // contract above names (exit 0, or exit 2 blocking) - a warning (exit
+        // 1) or failure (exit >= 3) must contribute nothing.
+        let additional_context = || {
+            json.as_ref()
+                .and_then(|json| json.pointer("/hookSpecificOutput/additionalContext"))
+                .or_else(|| json.as_ref().and_then(|json| json.get("additionalContext")))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
 
         match out.status.code() {
             Some(2) => {
+                if let Some(guidance_text) = additional_context() {
+                    guidance.push(guidance_text);
+                }
                 // Blocking Stop hook: prefer the JSON reason, then stderr.
                 let reason = json
                     .as_ref()
@@ -1364,7 +1410,9 @@ pub async fn run_stop_hooks(
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
-                    .unwrap_or_else(|| cap_stderr(&stderr, 8000));
+                    .unwrap_or_else(|| {
+                        codemason_types::sanitize::redact_secrets(&cap_stderr(&stderr, 8000))
+                    });
                 if !reason.is_empty() && !guidance.iter().any(|g| g == &reason) {
                     guidance.push(reason);
                 }
@@ -1375,6 +1423,9 @@ pub async fn run_stop_hooks(
                 );
             }
             Some(0) => {
+                if let Some(guidance_text) = additional_context() {
+                    guidance.push(guidance_text);
+                }
                 if let Some(reason) = json
                     .as_ref()
                     .filter(|json| {

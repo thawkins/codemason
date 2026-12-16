@@ -23,6 +23,8 @@
 //! - emergency overflow compaction triggered by a pre-stream `chat()` error
 //!   (the sibling of the already-covered mid-stream overflow path).
 
+#![allow(unsafe_code)]
+
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
 
@@ -1147,6 +1149,410 @@ async fn test_pre_stream_overflow_error_compacts_and_retries() -> Result<()> {
     assert!(
         requests.iter().any(|r| r.tools.is_empty()),
         "the emergency summarisation request carries no tools"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Spec auto-completion guards, loop/turn error bookkeeping and cache invalidation
+// ---------------------------------------------------------------------------
+
+/// Seed a spec with one `in_progress` task and no frontmatter, so a rewrite by
+/// the auto-complete path is observable on disk.
+async fn seed_spec_for_auto_complete(
+    processor: &SessionProcessor,
+    working_dir: &std::path::Path,
+) -> Result<std::path::PathBuf> {
+    use codemason_specs::{SpecIo, SpecManager};
+
+    let specs_root = working_dir.join("specs");
+    std::fs::create_dir_all(&specs_root).expect("specs root");
+    let id = codemason_specs::spec::SpecId::new("testspec").expect("valid id");
+    let spec_md = "# Test Spec\n";
+    let plan_md = "# Plan\n\n## Tasks\n\n\
+                   | ID | Title | Requirement | Effort | Priority | Status | Dependencies |\n\
+                   |----|-------|-------------|--------|----------|--------|--------------|\n\
+                   | T-001 | Do X | — | S | High | in_progress | — |\n";
+    SpecIo::create_spec_dir(&specs_root, &id, spec_md, plan_md)
+        .await
+        .expect("create spec dir");
+    let manager = Arc::new(SpecManager::new(&specs_root));
+    processor
+        .spec_manager
+        .set(manager)
+        .map_err(|_| anyhow::anyhow!("spec_manager already set"))?;
+    *processor.active_spec.write().await = Some("testspec".to_string());
+    Ok(specs_root.join("testspec").join("SPEC.md"))
+}
+
+/// A write whose `..` spelling lands outside the spec directory must not
+/// auto-complete the spec's tasks.
+#[tokio::test]
+async fn spec_task_not_completed_for_dotdot_path_outside_spec_dir() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    // Auto-approve so the write really runs: the test is that a completed
+    // write outside the spec directory does not complete its tasks.
+    let (processor, working_dir, _captured, _dir) = make_processor(
+        event_bus,
+        vec![
+            ScriptedReply::ToolCall {
+                name: "Write".into(),
+                args: r#"{"path": "specs/testspec/../docs/notes.md", "content": "note"}"#.into(),
+            },
+            ScriptedReply::Text("wrote".into()),
+        ],
+        true,
+        no_retry(),
+        128_000,
+        default_config(),
+    )?;
+    std::fs::create_dir_all(working_dir.join("docs")).expect("docs dir");
+    let spec_path = seed_spec_for_auto_complete(&processor, &working_dir).await?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir.clone())
+        .expect("session created");
+
+    processor
+        .process_message(
+            &session.id,
+            "write notes",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn succeeds");
+
+    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec");
+    assert!(
+        !spec_after.starts_with("---"),
+        "a `..` spelling outside the spec dir must not trigger auto-completion: {spec_after:?}"
+    );
+    Ok(())
+}
+
+/// A refused write (schema violation) never executed, so it must not
+/// auto-complete the spec's tasks.
+#[tokio::test]
+async fn spec_task_not_completed_for_refused_write() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, _captured, _dir) = make_plain(
+        event_bus,
+        vec![
+            ScriptedReply::ToolCall {
+                name: "Write".into(),
+                // Missing the required `content` parameter: the schema refuses it.
+                args: r#"{"path": "specs/testspec/notes.md"}"#.into(),
+            },
+            ScriptedReply::Text("done".into()),
+        ],
+    )?;
+    let spec_path = seed_spec_for_auto_complete(&processor, &working_dir).await?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    processor
+        .process_message(
+            &session.id,
+            "write notes",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn completes after the refusal");
+
+    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec");
+    assert!(
+        !spec_after.starts_with("---"),
+        "a refused write must not auto-complete spec tasks: {spec_after:?}"
+    );
+    Ok(())
+}
+
+/// An `apply_patch` call that adds a file inside the spec directory is a
+/// spec-dir write and auto-completes the spec's tasks.
+#[tokio::test]
+async fn spec_task_auto_completed_for_apply_patch_in_spec_dir() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let patch_args = serde_json::json!({
+        "patch": "*** Begin Patch\n*** Add File: specs/testspec/notes.md\n+hello\n*** End Patch"
+    })
+    .to_string();
+    let (processor, working_dir, _captured, _dir) = make_processor(
+        event_bus,
+        vec![
+            ScriptedReply::ToolCall {
+                name: "apply_patch".into(),
+                args: patch_args,
+            },
+            ScriptedReply::Text("patched".into()),
+        ],
+        true,
+        no_retry(),
+        128_000,
+        default_config(),
+    )?;
+    let spec_path = seed_spec_for_auto_complete(&processor, &working_dir).await?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    processor
+        .process_message(
+            &session.id,
+            "work the spec",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn succeeds");
+
+    let spec_after = std::fs::read_to_string(&spec_path).expect("read spec");
+    assert!(
+        spec_after.starts_with("---\nstatus:"),
+        "an apply_patch write inside the spec dir must auto-complete: {spec_after:?}"
+    );
+    Ok(())
+}
+
+/// A failure preparing the turn loop publishes `AgentError` + `MessageEnd`,
+/// terminates the active loop and leaves no tracker armed.
+#[tokio::test]
+async fn turn_setup_error_publishes_error_and_end_and_clears_loop() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let mut rx = event_bus.subscribe();
+    let (processor, working_dir, _captured, _dir) =
+        make_plain(event_bus, vec![ScriptedReply::Text("unused".into())])?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+    processor
+        .start_loop(&session.id, LoopSpec::new("general", "finish the goal"))
+        .await;
+
+    // Poison this session's state cache so `prepare_turn_loop` fails at the
+    // history build, after `prepare_client` has succeeded.
+    let state = processor
+        .session_manager
+        .as_ref()
+        .session_state_cache(&session.id);
+    let _ = std::thread::spawn(move || {
+        let _guard = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        panic!("poison session state lock");
+    })
+    .join();
+
+    let error = processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect_err("a poisoned session state cache fails turn setup");
+    assert!(
+        error.to_string().contains("poisoned"),
+        "setup error is reported: {error}"
+    );
+
+    let mut seen_agent_error = false;
+    let mut seen_message_end = false;
+    let mut seen_loop_terminated = false;
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            Event::AgentError { .. } => seen_agent_error = true,
+            Event::MessageEnd { .. } => seen_message_end = true,
+            Event::LoopTerminated { .. } => seen_loop_terminated = true,
+            _ => {}
+        }
+    }
+    assert!(
+        seen_agent_error,
+        "AgentError must be published on setup failure"
+    );
+    assert!(
+        seen_message_end,
+        "MessageEnd must be published on setup failure"
+    );
+    assert!(
+        seen_loop_terminated,
+        "the active loop must terminate on setup failure"
+    );
+    assert!(
+        !processor.loop_active(&session.id).await,
+        "the loop tracker must not stay armed after a setup failure"
+    );
+    Ok(())
+}
+
+/// A skill directory created after the first load must invalidate the skill
+/// registry cache instead of leaving the empty registry cached forever.
+#[tokio::test]
+async fn skill_registry_cache_reloads_when_a_skill_dir_appears() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(16));
+    let (processor, working_dir, _captured, _dir) = make_plain(event_bus, Vec::new())?;
+    let first = processor
+        .skill_registry(&working_dir, &[])
+        .expect("first registry load");
+    assert!(first.get("late-skill").is_none());
+
+    let pack = working_dir
+        .join(".agents")
+        .join("skills")
+        .join("late-skill");
+    std::fs::create_dir_all(&pack).expect("pack dir");
+    std::fs::write(
+        pack.join("SKILL.md"),
+        "---\nname: late-skill\ndescription: late skill\n---\n\nBody.\n",
+    )
+    .expect("skill file");
+
+    let second = processor
+        .skill_registry(&working_dir, &[])
+        .expect("second registry load");
+    assert!(
+        second.get("late-skill").is_some(),
+        "a skill directory created after the first load must invalidate the cache"
+    );
+    Ok(())
+}
+
+/// Restores the cwd and `XDG_CONFIG_HOME` when the config-cache test ends.
+struct CwdXdgRestore {
+    previous_xdg: Option<std::ffi::OsString>,
+    previous_cwd: std::path::PathBuf,
+}
+
+impl Drop for CwdXdgRestore {
+    fn drop(&mut self) {
+        // SAFETY: process-global mutation, serialised by the global env lock.
+        unsafe {
+            match &self.previous_xdg {
+                Some(value) => std::env::set_var("XDG_CONFIG_HOME", value),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
+            }
+        }
+        let _ = std::env::set_current_dir(&self.previous_cwd);
+    }
+}
+
+/// A global config file created after the first load must invalidate the
+/// processor's config cache: it only recorded the paths that existed.
+#[test]
+#[serial_test::serial]
+fn config_cache_invalidates_when_a_config_file_appears() -> Result<()> {
+    let _env_lock = crate::global_env_lock();
+    let xdg = crate::test_temp_dir().expect("xdg dir");
+    let project = crate::test_temp_dir().expect("project dir");
+    let previous_xdg = std::env::var_os("XDG_CONFIG_HOME");
+    let previous_cwd = std::env::current_dir()?;
+    let _restore = CwdXdgRestore {
+        previous_xdg,
+        previous_cwd,
+    };
+    // SAFETY: process-global mutation, serialised by the global env lock.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", xdg.path()) };
+    std::env::set_current_dir(project.path())?;
+    // An (empty) project config exists from the start: without one the first
+    // load writes a default `.codemason/codemason.json` holding
+    // `default_agent: "general"`, which would then override the global layer.
+    std::fs::create_dir_all(project.path().join(".codemason"))?;
+    std::fs::write(
+        project.path().join(".codemason").join("codemason.json"),
+        "{}",
+    )?;
+
+    let event_bus = Arc::new(EventBus::new(16));
+    let (processor, _wd, _captured, _dir) = make_plain(event_bus, Vec::new())?;
+    *processor.cached_config.lock() = None;
+    let first = processor.load_config_cached();
+    assert_ne!(first.default_agent, "coder");
+
+    let global_dir = xdg.path().join("codemason");
+    std::fs::create_dir_all(&global_dir)?;
+    std::fs::write(
+        global_dir.join("codemason.json"),
+        r#"{"default_agent": "coder"}"#,
+    )?;
+
+    let second = processor.load_config_cached();
+    assert_eq!(
+        second.default_agent, "coder",
+        "a newly created global config file must invalidate the processor config cache"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// ToolsSent advertises the turn's filtered tool surface
+// ---------------------------------------------------------------------------
+
+/// `ToolsSent` must advertise the tool surface the turn actually sends, not
+/// the process-wide registry cache: a goal loop restricted to `tool_set:
+/// ["read"]` must never tell the UI the model was offered `Bash`.
+#[tokio::test]
+async fn tools_sent_advertises_the_loop_filtered_tool_surface() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let (processor, working_dir, _captured, _dir) = make_plain(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::Text("first".into()),
+            ScriptedReply::Text("second".into()),
+        ],
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    // An unrestricted turn first: this populates the global tool-name cache
+    // with the whole registry, which the loop turn must not reuse.
+    processor
+        .process_message(
+            &session.id,
+            "hello",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("the plain turn succeeds");
+
+    let mut spec = LoopSpec::new("general", "finish the goal");
+    spec.tool_set = vec!["read".to_string()];
+    processor.start_loop(&session.id, spec).await;
+
+    let mut rx = event_bus.subscribe();
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("the loop turn succeeds");
+
+    let mut sent: Option<Vec<String>> = None;
+    while let Ok(event) = rx.try_recv() {
+        if let Event::ToolsSent { tools, .. } = event {
+            sent = Some(tools);
+        }
+    }
+    let tools = sent.expect("the loop turn publishes ToolsSent");
+    assert!(
+        tools.iter().any(|t| t == "read"),
+        "the loop tool set must still be advertised: {tools:?}"
+    );
+    assert!(
+        !tools.iter().any(|t| t == "Bash"),
+        "ToolsSent must not advertise a tool the loop tool set filtered out: {tools:?}"
     );
     Ok(())
 }

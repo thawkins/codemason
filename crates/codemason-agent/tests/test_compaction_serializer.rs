@@ -113,6 +113,57 @@ fn test_serialize_messages_empty_returns_none() {
 }
 
 #[test]
+fn test_serialize_tool_call_truncates_a_large_input_and_error() {
+    // A write/edit call carries the whole file body, and an error can be just
+    // as long: both are capped like the tool result so one recent call cannot
+    // bloat the summary prompt (or overcharge the estimate past the cap).
+    let big_input = "x".repeat(200_000);
+    let big_error = "e".repeat(200_000);
+    let message = Message {
+        id: "a4".to_string(),
+        session_id: "s1".to_string(),
+        role: Role::Assistant,
+        parts: vec![MessagePart::ToolCall {
+            tool: "Write".to_string(),
+            call_id: "call_3".to_string(),
+            state: Box::new(ToolCallState {
+                status: ToolCallStatus::Error,
+                input: serde_json::json!({ "content": big_input }),
+                output: None,
+                error: Some(big_error),
+                duration_ms: None,
+            }),
+        }],
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        edit_seq: 0,
+    };
+    let result = serialize_message(&message, TOOL_OUTPUT_MAX_CHARS);
+    assert!(
+        result.contains("[Assistant tool call]: Write("),
+        "{result:.200}"
+    );
+    assert!(
+        result.contains("[truncated]"),
+        "the oversized input is marked truncated"
+    );
+    assert!(
+        result.contains("[Tool error]: eee"),
+        "the error is still reported: {result:.200}"
+    );
+    assert_eq!(
+        result.matches("[truncated]").count(),
+        2,
+        "both the input and the error are capped: {result:.200}"
+    );
+    assert!(
+        result.chars().count() < 2 * (TOOL_OUTPUT_MAX_CHARS + 32) + 200,
+        "the serialised call stays bounded: {} chars",
+        result.chars().count()
+    );
+}
+
+#[test]
 fn test_truncate() {
     assert_eq!(truncate("short", 100), "short");
     let long = "a".repeat(10_000);

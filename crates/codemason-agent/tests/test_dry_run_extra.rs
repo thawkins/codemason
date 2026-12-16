@@ -285,6 +285,119 @@ async fn test_config_explicit_missing_file_blocked() {
 
 #[tokio::test]
 #[serial_test::serial]
+async fn test_explicit_config_skips_the_global_project_and_env_layers() {
+    // `--config <file>` is the only config the real run loads (`src/main.rs`
+    // `load_startup_config`): a broken global, project or environment config
+    // must not block or change the readiness report computed for it.
+    let (xdg, _g1, _g2, _g3, _cwd) = isolate();
+    std::fs::create_dir_all(xdg.path().join("codemason")).expect("mkdir global");
+    std::fs::write(
+        xdg.path().join("codemason").join("codemason.json"),
+        "{ broken global",
+    )
+    .expect("write global");
+    let work = crate::test_temp_dir().expect("work");
+    std::fs::create_dir_all(work.path().join(".codemason")).expect("mkdir project");
+    std::fs::write(
+        work.path().join(".codemason").join("codemason.json"),
+        "{ broken project",
+    )
+    .expect("write project");
+    let _content = EnvGuard::set("CODEMASON_CONFIG_CONTENT", "{ broken inline");
+
+    let explicit_dir = crate::test_temp_dir().expect("explicit dir");
+    let explicit = write_json(
+        &explicit_dir,
+        &json!({"provider": {"anthropic": {"env": []}}}),
+    );
+
+    let (report, exit) = codemason_agent::dry_run::run_dry_run(inputs(
+        work.path().to_path_buf(),
+        Some(explicit.clone()),
+    ))
+    .await;
+
+    let cfg = section(&report, "config");
+    assert_eq!(
+        cfg.status,
+        ReadinessStatus::Ready,
+        "the excluded layers must not block the report: {cfg:?}"
+    );
+    assert_eq!(
+        cfg.items.len(),
+        1,
+        "only the explicit file is read: {cfg:?}"
+    );
+    assert_eq!(cfg.items[0].name, explicit.display().to_string());
+    assert_eq!(cfg.items[0].message, "Config loaded");
+    assert_eq!(report.verdict, ReadinessVerdict::Ready);
+    assert_eq!(exit, 0);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn test_config_parse_error_redacts_a_credential_in_the_serde_message() {
+    // serde_json echoes the unexpected value in its invalid_type message, so a
+    // credential in a wrongly-typed field reached stdout and the CI report
+    // unless the whole diagnostic is redacted, not only the echoed line.
+    let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
+    let dir = crate::test_temp_dir().expect("dir");
+    let path = dir.path().join("codemason.json");
+    let secret = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAA";
+    std::fs::write(&path, format!(r#"{{"provider": "{secret}"}}"#)).expect("write bad config");
+
+    let (report, exit) =
+        codemason_agent::dry_run::run_dry_run(inputs(dir.path().to_path_buf(), Some(path))).await;
+
+    let cfg = section(&report, "config");
+    assert_eq!(cfg.status, ReadinessStatus::Blocked);
+    let message = &cfg
+        .items
+        .iter()
+        .find(|i| i.status == ReadinessStatus::Blocked)
+        .expect("a blocked item")
+        .message;
+    assert!(
+        !message.contains(secret),
+        "the credential is redacted from the whole diagnostic: {message}"
+    );
+    assert!(
+        message.contains("[REDACTED]"),
+        "the redaction marker is present: {message}"
+    );
+    assert_eq!(exit, 1);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn test_config_parse_error_strips_terminal_escapes_from_the_echo() {
+    // The echoed offending line is raw file content: an ESC sequence in it must
+    // not reach the terminal that prints the readiness report (SEC-078).
+    let (_xdg, _g1, _g2, _g3, _cwd) = isolate();
+    let dir = crate::test_temp_dir().expect("dir");
+    let path = dir.path().join("codemason.json");
+    std::fs::write(&path, "\u{1b}]0;evil\u{07} not json").expect("write bad config");
+
+    let (report, exit) =
+        codemason_agent::dry_run::run_dry_run(inputs(dir.path().to_path_buf(), Some(path))).await;
+
+    let cfg = section(&report, "config");
+    assert_eq!(cfg.status, ReadinessStatus::Blocked);
+    let message = &cfg
+        .items
+        .iter()
+        .find(|i| i.status == ReadinessStatus::Blocked)
+        .expect("a blocked item")
+        .message;
+    assert!(
+        !message.contains('\u{1b}') && !message.contains("evil"),
+        "terminal escapes from the echoed line are stripped: {message}"
+    );
+    assert_eq!(exit, 1);
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn test_global_config_loaded_from_xdg() {
     let xdg = crate::test_temp_dir().expect("xdg");
     std::fs::create_dir_all(xdg.path().join("codemason")).expect("mkdir");
@@ -682,7 +795,7 @@ async fn test_tools_unknown_category_warning() {
     let mut ins = inputs(dir.path().to_path_buf(), Some(path));
     ins.tool_registry = Arc::new(registry);
 
-    let (report, _exit) = codemason_agent::dry_run::run_dry_run(ins).await;
+    let (report, exit) = codemason_agent::dry_run::run_dry_run(ins).await;
 
     let tools = section(&report, "tools");
     let uncategorized = item(tools, "uncategorized");
@@ -690,6 +803,17 @@ async fn test_tools_unknown_category_warning() {
     assert!(uncategorized.message.contains("no family prefix"));
     let total = item(tools, "total");
     assert_eq!(total.message, "1 registered tools");
+    assert_eq!(
+        tools.status,
+        ReadinessStatus::Warning,
+        "the section takes the worst item status, not a hardcoded Ready"
+    );
+    assert_eq!(
+        report.verdict,
+        ReadinessVerdict::Warning,
+        "an uncategorized tool makes the report WARNING, not READY"
+    );
+    assert_eq!(exit, 0, "WARNING still exits 0");
 }
 
 // ---------------------------------------------------------------------------

@@ -132,6 +132,22 @@ pub trait AnalysisEngine: Send + Sync {
         let result = self.analyze(topic, sources).await?;
         Ok((result, AnalysisOutcome::Llm))
     }
+
+    /// Condense one fetched page body for the page summarizer.
+    ///
+    /// The default implementation reports that the engine cannot summarize
+    /// pages; [`LlmAnalysisEngine`] overrides it. Having this on the trait
+    /// lets a per-provider engine built by the session's
+    /// [`AnalysisEngineFactory`](crate::AnalysisEngineFactory) be summarised
+    /// with its own provider's credentials.
+    async fn summarize_page(
+        &self,
+        _url: &str,
+        _body: &str,
+        _max_tokens: u32,
+    ) -> anyhow::Result<String> {
+        anyhow::bail!("this analysis engine cannot summarize pages")
+    }
 }
 
 /// Outcome of an analysis pass, surfaced by
@@ -453,6 +469,15 @@ impl AnalysisEngine for LlmAnalysisEngine {
     async fn analyze(&self, topic: &str, sources: &[SourceBody]) -> anyhow::Result<AnalysisResult> {
         let (result, _) = self.analyze_with_outcome(topic, sources).await?;
         Ok(result)
+    }
+
+    async fn summarize_page(
+        &self,
+        url: &str,
+        body: &str,
+        max_tokens: u32,
+    ) -> anyhow::Result<String> {
+        Self::summarize_page(self, url, body, max_tokens).await
     }
 
     /// Override [`AnalysisEngine::analyze_with_outcome`] so the LLM engine

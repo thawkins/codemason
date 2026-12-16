@@ -32,8 +32,15 @@ fn test_run_status_everything_else_is_failed() {
     assert_eq!(run_status(Some("timed_out"), "completed"), "Failed");
     assert_eq!(run_status(Some("action_required"), "completed"), "Failed");
     assert_eq!(run_status(Some("stale"), "completed"), "Failed");
-    // A completed run with no conclusion (unknown state) is reported failed.
-    assert_eq!(run_status(None, "completed"), "Failed");
+}
+
+#[test]
+fn test_run_status_missing_conclusion_is_running_for_unstarted_statuses() {
+    // waiting / pending / requested have no conclusion yet: they have not run.
+    assert_eq!(run_status(None, "waiting"), "Running");
+    assert_eq!(run_status(None, "pending"), "Running");
+    assert_eq!(run_status(None, "requested"), "Running");
+    assert_eq!(run_status(None, "completed"), "Running");
 }
 
 #[test]

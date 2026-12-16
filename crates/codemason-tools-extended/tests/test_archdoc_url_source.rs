@@ -12,7 +12,8 @@
 use std::collections::HashMap;
 
 use codemason_tools_extended::archdoc::{
-    AcquisitionBudget, AcquisitionStats, BudgetReason, ExclusionReason, acquire_url_with_fetcher,
+    AcquisitionBudget, AcquisitionStats, BudgetReason, ExclusionReason, RobotsGate,
+    UrlAcquisitionError, acquire_url_with_fetcher, acquire_url_with_fetcher_and_gate,
     budget_exhausted,
 };
 use codemason_tools_extended::masterfetch::CrawlPage;
@@ -367,4 +368,117 @@ async fn test_acquire_empty_page_yields_empty_corpus() {
     assert_eq!(corpus.text, "");
     assert_eq!(corpus.excluded.len(), 1);
     assert_eq!(corpus.excluded[0].reason, ExclusionReason::NoContent);
+}
+
+// ===========================================================================
+// Credential masking and the robots gate
+// ===========================================================================
+
+/// A fetcher that answers every requested URL with one page, recording calls.
+struct EchoFetcher {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl CrawlFetcher for EchoFetcher {
+    async fn fetch_page(&self, url: &str) -> Option<FetchedPage> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(FetchedPage {
+            page: CrawlPage {
+                url: url.to_string(),
+                content_ok: true,
+                summary: "Doc".to_owned(),
+                content: "Architecture body.".to_owned(),
+                ..Default::default()
+            },
+            discovered_links: Vec::new(),
+        })
+    }
+}
+
+struct DenyRobots;
+
+#[async_trait::async_trait]
+impl RobotsGate for DenyRobots {
+    async fn allows(&self, _url: &str) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn test_acquire_url_masks_credentials_in_errors_and_corpus() {
+    let fetcher = EchoFetcher {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let secret_url = url("https://user:pass@example.com/arch?access_token=secret-token");
+    let corpus = acquire_url_with_fetcher_and_gate(
+        &secret_url,
+        &AcquisitionBudget::default(),
+        false,
+        &fetcher,
+        &DenyRobots,
+    )
+    .await
+    .expect("acquisition should succeed");
+
+    assert_eq!(corpus.reference, "https://example.com/arch");
+    assert_eq!(corpus.sources.len(), 1);
+    assert_eq!(corpus.sources[0].url, "https://example.com/arch");
+    for rendered in [&corpus.reference, &corpus.sources[0].url, &corpus.text] {
+        assert!(
+            !rendered.contains("secret-token"),
+            "leaked token: {rendered}"
+        );
+        assert!(
+            !rendered.contains("user:pass"),
+            "leaked password: {rendered}"
+        );
+    }
+
+    let blocked = acquire_url_with_fetcher(
+        &url("http://127.0.0.1/arch?access_token=secret-token"),
+        &AcquisitionBudget::default(),
+        false,
+        &fetcher,
+    )
+    .await
+    .expect_err("private host should be refused");
+    let rendered = blocked.to_string();
+    assert!(
+        !rendered.contains("secret-token"),
+        "error leaked token: {rendered}"
+    );
+    match blocked {
+        UrlAcquisitionError::Blocked { url, .. } => {
+            assert!(!url.contains("secret-token"), "error url leaked: {url}");
+        }
+        other => panic!("expected Blocked, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn test_acquire_url_robots_gate_refusal_never_calls_fetcher() {
+    let fetcher = EchoFetcher {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let error = acquire_url_with_fetcher_and_gate(
+        &url("https://example.com/arch"),
+        &AcquisitionBudget::default(),
+        true,
+        &fetcher,
+        &DenyRobots,
+    )
+    .await
+    .expect_err("robots gate refusal must fail the acquisition");
+    match error {
+        UrlAcquisitionError::RobotsDisallowed { url } => {
+            assert!(url.contains("https://example.com/arch"), "{url}");
+        }
+        other => panic!("expected RobotsDisallowed, got {other:?}"),
+    }
+    assert_eq!(
+        fetcher.calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a robots refusal must not fetch the page"
+    );
 }

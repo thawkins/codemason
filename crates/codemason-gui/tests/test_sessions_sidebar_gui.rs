@@ -628,6 +628,108 @@ async fn test_sessions_sidebar_says_when_the_request_state_could_not_be_read() {
     assert_eq!(request_landing(&app, &b), RequestLanding::Clean);
 }
 
+#[tokio::test]
+async fn test_sessions_sidebar_closed_or_merged_request_ignores_a_stale_problem() {
+    use codemason_gui::panels::sessions::{RequestLanding, request_landing};
+
+    let (mut app, a, _b) = app_with_sidebar().await;
+    app.sidebar.request_totals.insert(a.clone(), 1);
+    app.sidebar.bound_paused.insert(a.clone(), false);
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "merged")]);
+    app.sidebar.request_problems.insert(
+        ("github.com".to_string(), "o/r".to_string(), 12),
+        codemason_storage::RequestProblem {
+            conflict: true,
+            ci_failed: true,
+        },
+    );
+    assert_eq!(
+        request_landing(&app, &a),
+        RequestLanding::Clean,
+        "a merged request has no CI left to fail"
+    );
+
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "closed")]);
+    assert_eq!(
+        request_landing(&app, &a),
+        RequestLanding::Clean,
+        "a closed request has no CI left to fail"
+    );
+
+    app.sidebar
+        .request_history
+        .insert(a.clone(), vec![history_request(&a, 12, "open")]);
+    assert!(
+        matches!(request_landing(&app, &a), RequestLanding::Blocked(_)),
+        "an open request still reports its problem"
+    );
+}
+
+#[test]
+fn test_sessions_sidebar_scrolls_the_focused_cursor_row_into_view() {
+    use codemason_app_core::sessions_sidebar_state::{SidebarRow, build_rows, refresh_if_dirty};
+    use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
+    use codemason_gui::palette::Palette;
+    use codemason_gui::panels::sessions::SessionsView;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    struct State {
+        app: App,
+        view: SessionsView,
+    }
+
+    let mut app = support::make_app();
+    app.sidebar.visible = true;
+    let directory = app.cwd_path.display().to_string();
+    for number in 0..20 {
+        let id = format!("scroll-{number:02}");
+        app.storage
+            .create_session(&id, &directory)
+            .expect("session created");
+        app.storage
+            .update_session(&id, &format!("Session {number:02}"))
+            .expect("session titled");
+    }
+    app.sidebar.dirty = true;
+    refresh_if_dirty(&mut app);
+    let rows = build_rows(&app);
+    let cursor = rows
+        .iter()
+        .rposition(|row| matches!(row, SidebarRow::Session { .. }))
+        .expect("a final session row");
+    let last_title = match &rows[cursor] {
+        SidebarRow::Session { title, .. } => title.clone(),
+        _ => unreachable!("the cursor row is a session"),
+    };
+    app.sidebar.focused = true;
+    app.sidebar.cursor = cursor;
+
+    let palette =
+        Palette::from_tokens(&ThemeCatalog::builtin().resolve(&ThemeSelection::System, true));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(400.0, 300.0))
+        .build_ui_state(
+            move |ui, state: &mut State| {
+                state.view.show(ui, &mut state.app, &palette);
+            },
+            State {
+                app,
+                view: SessionsView::default(),
+            },
+        );
+    harness.run();
+
+    assert!(
+        harness.query_by_label_contains(&last_title).is_some(),
+        "the focused cursor row {last_title:?} must be scrolled into the viewport"
+    );
+}
+
 #[test]
 fn test_sessions_sidebar_backend_names() {
     use codemason_config::ExecutionBackendKind;

@@ -17,7 +17,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::extract::State;
@@ -34,6 +34,8 @@ use serde_json::json;
 #[derive(Clone, Default)]
 struct Mock {
     lists: Arc<AtomicUsize>,
+    /// When true, `tools/list` answers HTTP 500 instead of a manifest.
+    fail_tools: Arc<AtomicBool>,
 }
 
 async fn handler(State(mock): State<Mock>, headers: HeaderMap, body: String) -> impl IntoResponse {
@@ -64,6 +66,13 @@ async fn handler(State(mock): State<Mock>, headers: HeaderMap, body: String) -> 
                 headers.contains_key("mcp-session-id"),
                 "every request after initialize must replay the negotiated session"
             );
+            if mock.fail_tools.load(Ordering::SeqCst) {
+                return (
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    "tools unavailable",
+                )
+                    .into_response();
+            }
             let n = mock.lists.fetch_add(1, Ordering::SeqCst) + 1;
             sse(json!({
                 "jsonrpc": "2.0",
@@ -250,4 +259,68 @@ async fn discover_hits_path_row_for_fake_executable() {
     let config = filesystem.to_config();
     assert!(config.disabled);
     assert_eq!(config.type_, McpTransport::Stdio);
+}
+
+/// A failed HTTP `tools/list` is not an empty manifest: connect fails rather
+/// than reporting Connected with none, and a refresh keeps the cached tools
+/// instead of wiping them.
+#[tokio::test]
+async fn failing_tools_list_does_not_report_connected_or_wipe_cached_tools() {
+    // Connect: initialize succeeds but tools/list is refused -> the connect
+    // must fail, not register a Connected server with zero tools.
+    let broken = Mock {
+        fail_tools: Arc::new(AtomicBool::new(true)),
+        ..Mock::default()
+    };
+    let broken_addr = spawn_server(broken).await;
+    let mut client = McpClient::new();
+    let err = client
+        .connect("broken", http_config(broken_addr))
+        .await
+        .expect_err("a failing tools/list must fail the connect");
+    assert!(
+        !err.to_string().is_empty(),
+        "the failure names the tools/list error: {err}"
+    );
+    assert!(
+        client
+            .servers()
+            .iter()
+            .all(|s| s.id != "broken" || s.status != codemason_agent::mcp::McpStatus::Connected),
+        "no server may be recorded as Connected without a manifest"
+    );
+
+    // Refresh: a connected server whose tools/list later fails keeps its tools.
+    let mock = Mock::default();
+    let addr = spawn_server(mock.clone()).await;
+    let mut client = McpClient::new();
+    client
+        .connect("refreshable", http_config(addr))
+        .await
+        .expect("connect");
+    assert_eq!(
+        client.list_tools_for_server("refreshable")[0].name,
+        "tool-1"
+    );
+    mock.fail_tools.store(true, Ordering::SeqCst);
+
+    client
+        .refresh_tools_for_server("refreshable")
+        .await
+        .expect_err("a failing tools/list must be an error, not an empty manifest");
+    assert_eq!(
+        client.list_tools_for_server("refreshable")[0].name,
+        "tool-1",
+        "refresh_tools_for_server must keep the cached manifest on failure"
+    );
+
+    client
+        .refresh_tools()
+        .await
+        .expect("refresh_tools logs per-server failures");
+    assert_eq!(
+        client.list_tools_for_server("refreshable")[0].name,
+        "tool-1",
+        "refresh_tools must keep the existing list when a server fails to respond"
+    );
 }

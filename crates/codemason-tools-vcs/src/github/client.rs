@@ -639,6 +639,12 @@ impl GitHubClient {
         let mut parts = path.splitn(2, '/');
         let owner = parts.next()?.to_string();
         let repo = parts.next()?.to_string();
+        // SEC-codemason-tools-vcs-00x (ANTIPAT A-2): the issue, PR and actions
+        // tools interpolate this owner/repo into API request paths, so a
+        // traversal or route-changing segment is rejected at the single
+        // producer instead of reaching those call sites.
+        Self::validate_repo_segment(&owner, "owner").ok()?;
+        Self::validate_repo_segment(&repo, "repo").ok()?;
         Some((owner, repo))
     }
 
@@ -712,6 +718,11 @@ impl GitHubClient {
             return None;
         }
 
+        // SEC-codemason-tools-vcs-00x (ANTIPAT A-2): `.`, `..` and a leading
+        // `-` would address a different API route once interpolated.
+        Self::validate_repo_segment(owner, "owner").ok()?;
+        Self::validate_repo_segment(repo, "repo").ok()?;
+
         Some((owner.to_string(), repo.to_string()))
     }
 
@@ -763,15 +774,20 @@ impl GitHubClient {
     ///
     /// # Errors
     ///
-    /// Returns an error naming `label` when the segment is empty or contains a
-    /// character outside `[A-Za-z0-9._~-]`.
+    /// Returns an error naming `label` when the segment is empty, is `.` or
+    /// `..`, starts with `-`, or contains a character outside `[A-Za-z0-9._~-]`.
     fn validate_repo_segment(value: &str, label: &str) -> Result<()> {
         if value.is_empty()
+            || value == "."
+            || value == ".."
+            || value.starts_with('-')
             || !value
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '-'))
         {
-            bail!("Invalid GitHub {label} '{value}': only [A-Za-z0-9._~-] characters are allowed");
+            bail!(
+                "Invalid GitHub {label} '{value}': must not be '.', '..' or start with '-', and only [A-Za-z0-9._~-] characters are allowed"
+            );
         }
         Ok(())
     }

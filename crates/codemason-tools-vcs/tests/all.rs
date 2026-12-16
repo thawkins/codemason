@@ -68,6 +68,9 @@ mod test_github_actions;
 #[path = "test_github_actions_extra.rs"]
 mod test_github_actions_extra;
 
+#[path = "test_github_issue_comments.rs"]
+mod test_github_issue_comments;
+
 #[path = "test_github_auth_coverage.rs"]
 mod test_github_auth_coverage;
 
@@ -97,6 +100,9 @@ mod test_gitlab_helpers_coverage;
 
 #[path = "test_gitlab_pipeline_tools.rs"]
 mod test_gitlab_pipeline_tools;
+
+#[path = "test_gitlab_issue_mr_tools.rs"]
+mod test_gitlab_issue_mr_tools;
 
 #[path = "test_gitlab_legacy_migration.rs"]
 mod test_gitlab_legacy_migration;

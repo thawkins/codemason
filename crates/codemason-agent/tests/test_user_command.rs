@@ -125,3 +125,33 @@ fn test_render_user_command_placeholders() {
     // Substituted text is not scanned again.
     assert_eq!(render_user_command("$1", "$ARGUMENTS"), "$ARGUMENTS");
 }
+
+/// F176: a project command file replacing a user-global command of the same
+/// name is reported with a diagnostic naming both files, so a checked-out
+/// repository cannot silently substitute its own prompt for a command the user
+/// trusts.
+#[test]
+fn test_user_command_project_shadow_of_global_is_reported() {
+    let global = scratch("shadow_global");
+    let project = scratch("shadow_project");
+    write(&global, "deploy.md", "global deploy\n");
+    write(&project, "deploy.md", "project deploy\n");
+
+    let (commands, diagnostics) =
+        load_user_commands_from(&[global.clone(), project.clone()], &BTreeSet::new());
+
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].prompt, "project deploy\n");
+    let shadow = diagnostics
+        .iter()
+        .find(|d| d.contains("shadows"))
+        .unwrap_or_else(|| panic!("shadowing must be reported: {diagnostics:?}"));
+    assert!(
+        shadow.contains(&project.join("deploy.md").display().to_string()),
+        "the diagnostic must name the shadowing file: {shadow}"
+    );
+    assert!(
+        shadow.contains(&global.join("deploy.md").display().to_string()),
+        "the diagnostic must name the shadowed file: {shadow}"
+    );
+}

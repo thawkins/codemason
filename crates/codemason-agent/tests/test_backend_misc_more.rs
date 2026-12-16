@@ -611,6 +611,30 @@ async fn mock_permission() -> StatusCode {
     StatusCode::OK
 }
 
+/// Start a mock whose permission route answers with `status`, for the
+/// non-2xx branch of `reply_permission`.
+async fn start_mock_permission_failing(
+    state: MockState,
+    status: StatusCode,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let app = Router::new()
+        .route("/sessions", post(mock_create))
+        .route("/sessions/{id}/messages", post(mock_messages))
+        .route(
+            "/sessions/{id}/permission/{req}",
+            post(move || async move { status }),
+        )
+        .with_state(Arc::new(state));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock server");
+    let addr = listener.local_addr().expect("local addr");
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), handle)
+}
+
 async fn start_mock(state: MockState) -> (String, tokio::task::JoinHandle<()>) {
     let app = Router::new()
         .route("/sessions", post(mock_create))
@@ -759,22 +783,27 @@ async fn remote_reply_permission_success_and_failure() {
         .expect("deny reply delivered");
     handle.abort();
 
-    // A server whose /sessions is broken: the permission route is still present,
-    // so exercise the non-2xx path with a URL that has no such route at all.
-    let (url, handle) = start_mock(MockState {
-        create: CreateReply::Status(StatusCode::INTERNAL_SERVER_ERROR),
-        stream_status: StatusCode::OK,
-        stream_body: String::new(),
-    })
+    // Non-2xx: the server refused the permission reply, so the call must report
+    // a Protocol failure rather than claiming the decision was delivered.
+    let (url, handle) = start_mock_permission_failing(
+        MockState {
+            create: CreateReply::Id,
+            stream_status: StatusCode::OK,
+            stream_body: String::new(),
+        },
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
     .await;
     let backend = RemoteBackend::from_descriptor(&remote_descriptor(&url));
-    // 404 (route exists but the shape is fixed) -> any route mismatch is a
-    // Protocol failure; a route match returns 200. Either way the call must not
-    // error with a transport failure.
-    let result = backend
+    let err = backend
         .reply_permission("remote-session-1", "p3", true)
-        .await;
-    assert!(result.is_ok() || result.unwrap_err().kind() == RemoteErrorKind::Protocol);
+        .await
+        .expect_err("a non-2xx permission reply must fail");
+    assert_eq!(err.kind(), RemoteErrorKind::Protocol);
+    assert!(
+        err.message().contains("HTTP 500"),
+        "the failure names the status: {err}"
+    );
     handle.abort();
 }
 

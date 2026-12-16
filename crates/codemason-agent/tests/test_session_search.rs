@@ -3,7 +3,7 @@
 use codemason_agent::event::EventBus;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::{Tool, ToolContext, session_search::SessionSearchTool};
-use codemason_types::message::Message;
+use codemason_types::message::{Message, MessagePart, Role, ToolCallState, ToolCallStatus};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,12 +38,8 @@ fn ctx_with_storage(storage: Arc<Storage>, session_id: &str) -> ToolContext {
 #[tokio::test]
 async fn test_session_search_finds_messages_across_sessions() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
-    storage
-        .create_session("sess-a", "target/temp/project-a")
-        .unwrap();
-    storage
-        .create_session("sess-b", "target/temp/project-b")
-        .unwrap();
+    storage.create_session("sess-a", "target/temp").unwrap();
+    storage.create_session("sess-b", "target/temp").unwrap();
     storage
         .create_message(&Message::user_text("sess-a", "database migration plan"))
         .unwrap();
@@ -78,12 +74,8 @@ async fn test_session_search_finds_messages_across_sessions() {
 #[tokio::test]
 async fn test_session_search_filters_by_session_id() {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
-    storage
-        .create_session("sess-a", "target/temp/project-a")
-        .unwrap();
-    storage
-        .create_session("sess-b", "target/temp/project-b")
-        .unwrap();
+    storage.create_session("sess-a", "target/temp").unwrap();
+    storage.create_session("sess-b", "target/temp").unwrap();
     storage
         .create_message(&Message::user_text("sess-a", "database migration"))
         .unwrap();
@@ -170,4 +162,164 @@ async fn test_session_search_no_match() {
 
     assert!(out.content.contains("No messages"));
     assert_eq!(out.metadata.expect("metadata")["result_count"], 0);
+}
+
+fn tool_call_message(session_id: &str, text: &str) -> Message {
+    Message::new(
+        session_id,
+        Role::Assistant,
+        vec![
+            MessagePart::Text {
+                text: text.to_string(),
+            },
+            MessagePart::ToolCall {
+                tool: "Bash".to_string(),
+                call_id: "call-1".to_string(),
+                state: Box::new(ToolCallState {
+                    status: ToolCallStatus::Completed,
+                    input: json!({}),
+                    output: None,
+                    error: None,
+                    duration_ms: None,
+                }),
+            },
+        ],
+    )
+}
+
+#[tokio::test]
+async fn test_session_search_defaults_to_current_workspace() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage
+        .create_session("sess-here", "target/temp/here")
+        .unwrap();
+    storage
+        .create_session("sess-other", "target/temp/other")
+        .unwrap();
+    storage
+        .create_message(&Message::user_text("sess-here", "workspace migration here"))
+        .unwrap();
+    storage
+        .create_message(&Message::user_text(
+            "sess-other",
+            "workspace migration elsewhere",
+        ))
+        .unwrap();
+
+    let tool = SessionSearchTool;
+    let mut ctx = ctx_with_storage(storage, "current");
+    ctx.working_dir = PathBuf::from("target/temp/here");
+
+    let out = tool
+        .execute(json!({"query": "migration"}), &ctx)
+        .await
+        .expect("execute");
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(
+        meta["result_count"], 1,
+        "default scope must be the current workspace: {}",
+        out.content
+    );
+    assert!(out.content.contains("sess-here"));
+    assert!(!out.content.contains("sess-other"));
+
+    // An explicit workspace still searches that workspace.
+    let out = tool
+        .execute(
+            json!({"query": "migration", "working_dir": "target/temp/other"}),
+            &ctx,
+        )
+        .await
+        .expect("execute explicit");
+    assert_eq!(out.metadata.expect("metadata")["result_count"], 1);
+    assert!(out.content.contains("sess-other"));
+    assert!(!out.content.contains("sess-here"));
+}
+
+#[tokio::test]
+async fn test_session_search_clamps_oversized_limit() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("sess-a", "target/temp").unwrap();
+    for i in 0..205 {
+        storage
+            .create_message(&Message::user_text("sess-a", format!("needle item {i}")))
+            .unwrap();
+    }
+
+    let tool = SessionSearchTool;
+    let ctx = ctx_with_storage(storage, "current");
+    let out = tool
+        .execute(
+            json!({"query": "needle", "limit": 18_446_744_073_709_551_615u64}),
+            &ctx,
+        )
+        .await
+        .expect("execute");
+    assert_eq!(out.metadata.expect("metadata")["result_count"], 200);
+}
+
+#[tokio::test]
+async fn test_session_search_explicit_compaction_role_is_returned() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("sess-a", "target/temp").unwrap();
+    storage
+        .create_message(&Message::new(
+            "sess-a",
+            Role::Compaction,
+            vec![MessagePart::Text {
+                text: "compaction summary zebra".to_string(),
+            }],
+        ))
+        .unwrap();
+
+    let tool = SessionSearchTool;
+    let ctx = ctx_with_storage(storage, "current");
+    let out = tool
+        .execute(json!({"query": "zebra", "roles": ["compaction"]}), &ctx)
+        .await
+        .expect("execute");
+    assert_eq!(out.metadata.expect("metadata")["result_count"], 1);
+    assert!(
+        out.content.contains("compaction"),
+        "compaction row must be returned: {}",
+        out.content
+    );
+
+    let out = tool
+        .execute(json!({"query": "zebra"}), &ctx)
+        .await
+        .expect("execute default");
+    assert_eq!(out.metadata.expect("metadata")["result_count"], 0);
+}
+
+#[tokio::test]
+async fn test_session_search_filters_tool_rows_before_limit() {
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    storage.create_session("sess-a", "target/temp").unwrap();
+    for _ in 0..10 {
+        let text = format!("filtneedle {}", "filtneedle ".repeat(20));
+        storage
+            .create_message(&tool_call_message("sess-a", &text))
+            .unwrap();
+    }
+    storage
+        .create_message(&Message::user_text("sess-a", "filtneedle plain"))
+        .unwrap();
+
+    let tool = SessionSearchTool;
+    let ctx = ctx_with_storage(storage, "current");
+    let out = tool
+        .execute(
+            json!({"query": "filtneedle", "limit": 1, "include_tools": false}),
+            &ctx,
+        )
+        .await
+        .expect("execute");
+    assert_eq!(
+        out.metadata.expect("metadata")["result_count"],
+        1,
+        "limit must apply after excluding tool rows: {}",
+        out.content
+    );
+    assert!(out.content.contains("plain"));
 }

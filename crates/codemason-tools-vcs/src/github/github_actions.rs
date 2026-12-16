@@ -54,17 +54,19 @@ const MAX_ACTION_RUNS: u64 = 30;
 
 /// Normalise a GitHub run conclusion into a short status label.
 ///
-/// `OK` covers a successful conclusion; everything else (failure,
-/// cancelled, timed_out, action_required, neutral, skipped, stale) is
-/// reported as `Failed`. A run still in progress (no conclusion) is
-/// reported as `Running`.
+/// `OK` covers a successful, neutral or skipped conclusion; every other
+/// conclusion (failure, cancelled, timed_out, action_required, stale) is
+/// reported as `Failed`. A run with no conclusion yet (whatever its status,
+/// including `waiting`, `pending` and `requested`) is reported as `Running`.
 pub fn run_status(conclusion: Option<&str>, status: &str) -> &'static str {
     if status == "in_progress" || status == "queued" {
         return "Running";
     }
+    let Some(conclusion) = conclusion else {
+        return "Running";
+    };
     match conclusion {
-        Some("success") => "OK",
-        Some("neutral") | Some("skipped") => "OK",
+        "success" | "neutral" | "skipped" => "OK",
         _ => "Failed",
     }
 }

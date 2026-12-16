@@ -2063,9 +2063,30 @@ impl TaskStore {
             return Err(anyhow!("task '{task_id}' not found"));
         };
         if existing.status != TaskStatus::Pending {
-            let unchanged = existing.clone();
+            let status = existing.status;
+            let owner = existing.assigned_to.as_deref().unwrap_or("nobody");
             drop(lock);
-            return Ok(unchanged);
+            return Err(anyhow!(
+                "{} and cannot be assigned: only pending tasks can be assigned. Current owner: \
+                 {owner}",
+                crate::team::task_status_clause(task_id, status)
+            ));
+        }
+        if let Some(in_flight) = list.in_progress_for(agent_id).map(|t| t.id.clone()) {
+            drop(lock);
+            return Err(anyhow!(claim_in_flight_refusal(
+                agent_id, &in_flight, task_id
+            )));
+        }
+        let done = list.completed_ids();
+        if !existing.is_claimable(&done) {
+            let deps = existing.depends_on.join(", ");
+            drop(lock);
+            return Err(anyhow!(
+                "task '{task_id}' cannot be assigned: it is in status pending but its \
+                 dependencies are unmet - depends on [{deps}]. Wait for those tasks to be \
+                 completed, then assign it again"
+            ));
         }
 
         let transition = match transition_task(&mut list, task_id, TaskStatus::InProgress, agent_id)

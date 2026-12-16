@@ -196,25 +196,12 @@ impl Tool for GitHubGetIssueTool {
         md.push_str(&format!("\n## Body\n\n{body}\n"));
 
         if let Some(comments) = comments_val.as_array() {
-            let notes_cap = NOTES_PER_PAGE as usize;
-            let shown = comments.iter().take(notes_cap);
-            let total = comments.len();
-            if total > 0 {
-                md.push_str(&format!(
-                    "\n## Comments ({total}{})\n",
-                    if total > notes_cap {
-                        ", showing first 10"
-                    } else {
-                        ""
-                    }
-                ));
-                for comment in shown {
-                    let commenter = comment["user"]["login"].as_str().unwrap_or("?");
-                    let created = comment["created_at"].as_str().unwrap_or("");
-                    let cbody = comment["body"].as_str().unwrap_or("");
-                    md.push_str(&format!("\n**{commenter}** ({created}):\n{cbody}\n"));
-                }
-            }
+            // The issue object carries the real comment total; the fetched
+            // page holds at most `NOTES_PER_PAGE` of them.
+            let total = issue["comments"]
+                .as_u64()
+                .map_or(comments.len(), |n| n as usize);
+            md.push_str(&render_issue_comments(total, comments));
         }
 
         Ok(ToolOutput {
@@ -222,6 +209,34 @@ impl Tool for GitHubGetIssueTool {
             metadata: Some(json!({ "number": number, "owner": owner, "repo": repo })),
         })
     }
+}
+
+/// Render the comments section of `github_get_issue`.
+///
+/// `total` is the issue's own comment count (falling back to the fetched page
+/// length when the API omits it), so the heading reports the real total and
+/// notes when the list is truncated rather than reporting the capped page size.
+#[must_use]
+pub fn render_issue_comments(total: usize, comments: &[Value]) -> String {
+    let notes_cap = NOTES_PER_PAGE as usize;
+    let mut md = String::new();
+    if total > 0 || !comments.is_empty() {
+        md.push_str(&format!(
+            "\n## Comments ({total}{})\n",
+            if total > notes_cap {
+                ", showing first 10"
+            } else {
+                ""
+            }
+        ));
+        for comment in comments.iter().take(notes_cap) {
+            let commenter = comment["user"]["login"].as_str().unwrap_or("?");
+            let created = comment["created_at"].as_str().unwrap_or("");
+            let cbody = comment["body"].as_str().unwrap_or("");
+            md.push_str(&format!("\n**{commenter}** ({created}):\n{cbody}\n"));
+        }
+    }
+    md
 }
 
 // ---------------------------------------------------------------------------

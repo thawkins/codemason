@@ -47,8 +47,8 @@ pub struct ScriptedProvider {
     pub shared_captured: Arc<Mutex<Vec<ChatRequest>>>,
     /// Sent one `()` per `chat` call, after the reply is chosen.
     pub notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
-    /// How long `chat` blocks before returning its stream, so a test can
-    /// act while the turn is still inside the LLM stage.
+    /// How long `chat` waits (yielding to the runtime) before returning its
+    /// stream, so a test can act while the turn is still inside the LLM stage.
     pub chat_delay: Option<Duration>,
     /// The thinking config advertised on the one model.
     pub thinking_config: Option<ThinkingConfig>,
@@ -87,7 +87,10 @@ impl LlmClient for ScriptedClient {
             }
         };
         if let Some(delay) = self.chat_delay {
-            std::thread::sleep(delay);
+            // Yield to the runtime: a blocking sleep would stall the
+            // current-thread runtime the loop tests use, so the window this
+            // delay exists to open would never occur.
+            tokio::time::sleep(delay).await;
         }
         let events: Vec<StreamEvent> = match reply {
             ScriptedReply::TextOnly(text) => vec![

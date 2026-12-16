@@ -1389,6 +1389,93 @@ async fn test_agent_row_actions_teammate_actions_use_its_own_leader() {
 }
 
 #[tokio::test]
+async fn test_agent_row_actions_leader_cascade_uses_its_own_team() {
+    let ws_a = workspace("leader_cascade_a");
+    let ws_b = workspace("leader_cascade_b");
+    let (mut app, primary_b) = app_with_primary(&ws_b);
+    // Project B (the launch project) has team alpha with an idle tm-001 and
+    // the manager bound under that name.
+    let (leader_b, dir_b) = add_leader(
+        &mut app,
+        &ws_b,
+        &primary_b,
+        "alpha",
+        &[("rev-b", MemberStatus::Idle)],
+    );
+    let _manager_b = bind(&app, "alpha", &leader_b, &dir_b);
+    // Project A has its own team alpha, led by a different leader.
+    let primary_a = app
+        .session_processor
+        .session_manager
+        .create_session(ws_a.clone())
+        .expect("project A session")
+        .id;
+    let (leader_a, dir_a) = add_leader(
+        &mut app,
+        &ws_a,
+        &primary_a,
+        "alpha",
+        &[("rev-a", MemberStatus::Idle)],
+    );
+
+    // Pausing project A's leader cascades on its own members only; project
+    // B's same-named team and bound manager are left alone.
+    let rows = fresh_rows(&mut app);
+    let at = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::TeamLeader { session_id, .. } if *session_id == leader_a),
+    );
+    assert!(request_row(&mut app, at, RowRequest::Toggle));
+    app.row_action_confirm_accept();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(
+        disk_status(&dir_b, "tm-001"),
+        MemberStatus::Idle,
+        "project B's idle teammate must not be suspended by project A's pause"
+    );
+
+    // Resume the same way: project B's suspended teammate must stay suspended.
+    {
+        let mut store = TeamStore::load(&dir_a).expect("load A");
+        store
+            .config
+            .members
+            .iter_mut()
+            .find(|m| m.agent_id == "tm-001")
+            .expect("A member")
+            .status = MemberStatus::Suspended;
+        store.save().expect("save A");
+        let mut store = TeamStore::load(&dir_b).expect("load B");
+        store
+            .config
+            .members
+            .iter_mut()
+            .find(|m| m.agent_id == "tm-001")
+            .expect("B member")
+            .status = MemberStatus::Suspended;
+        store.save().expect("save B");
+    }
+    app.active_tasks
+        .iter_mut()
+        .find(|t| t.child_session_id == leader_a)
+        .expect("leader A task")
+        .status = TaskStatus::Suspended;
+    let rows = fresh_rows(&mut app);
+    let at = row_at(
+        &rows,
+        |r| matches!(r, SidebarRow::TeamLeader { session_id, .. } if *session_id == leader_a),
+    );
+    assert!(request_row(&mut app, at, RowRequest::Toggle));
+    app.row_action_confirm_accept();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(
+        disk_status(&dir_b, "tm-001"),
+        MemberStatus::Suspended,
+        "project B's suspended teammate must not be resumed by project A's run"
+    );
+}
+
+#[tokio::test]
 async fn test_agent_row_actions_message_events_refresh_team_rows() {
     let ws = workspace("message_counts");
     let (mut app, _primary) = app_with_primary(&ws);

@@ -111,7 +111,10 @@ fn serialize_tool_call(
     tool_output_max_chars: usize,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    let input = serialize_json_value(&state.input);
+    // The input and the error are capped like the tool result: a write or edit
+    // carries the whole file body, and one unbounded tool call would overcharge
+    // the estimate and evict every earlier message from the summary prompt.
+    let input = truncate(&serialize_json_value(&state.input), tool_output_max_chars);
     lines.push(format!("[Assistant tool call]: {tool}({input})"));
     match state.status {
         ToolCallStatus::Pending | ToolCallStatus::Running => {
@@ -125,7 +128,10 @@ fn serialize_tool_call(
         }
         ToolCallStatus::Error => {
             if let Some(error) = &state.error {
-                lines.push(format!("[Tool error]: {error}"));
+                lines.push(format!(
+                    "[Tool error]: {}",
+                    truncate(error, tool_output_max_chars)
+                ));
             }
         }
     }

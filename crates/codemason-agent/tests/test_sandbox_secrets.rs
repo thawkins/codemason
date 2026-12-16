@@ -3,6 +3,8 @@
 //!
 //! The tests split into two groups:
 //!
+#![allow(clippy::await_holding_lock)]
+
 //! - **Hermetic** cases that need no container runtime: credential resolution
 //!   from a store, the fail-without-provisioning path for a missing credential,
 //!   the deterministic naming that keeps the *volume* stable while the
@@ -13,16 +15,45 @@
 //!   credential is present as an environment variable inside the sandbox, the
 //!   secret is absent from every workspace file, and a file created in the
 //!   workspace survives replacing the container (FR-010, FR-023).
+#![allow(unsafe_code)]
 
+use std::ffi::OsString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Restores an environment variable on drop.
+struct EnvGuard {
+    key: &'static str,
+    prev: Option<OsString>,
+}
+
+impl EnvGuard {
+    fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let prev = std::env::var_os(key);
+        // SAFETY: process-global mutation, serialised by `global_env_lock`.
+        unsafe { std::env::set_var(key, value) };
+        Self { key, prev }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: restoring the value saved in `set`.
+        unsafe {
+            match &self.prev {
+                Some(v) => std::env::set_var(self.key, v),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+}
 
 use async_trait::async_trait;
 use codemason_agent::backend::{
     BackendError, BackendErrorKind, BackendToolCall, CONTAINER_WORKSPACE, ContainerBackend,
     ContainerRuntime, ExecutionBackend, MapSecretResolver, RemoteBackend, SecretResolver,
-    StorageSecretResolver, container_env_args, credential_names, detect_container_runtime,
-    resolve_backend_with_secrets, resolve_descriptor_secrets,
+    StorageSecretResolver, container_env_args, container_env_vars, credential_names,
+    detect_container_runtime, resolve_backend_with_secrets, resolve_descriptor_secrets,
 };
 use codemason_agent::event::EventBus;
 use codemason_agent::storage::Storage;
@@ -115,7 +146,13 @@ fn ctx() -> ToolContext {
 /// A container descriptor with a distinct id per call and the given credentials.
 fn container_descriptor(image: Option<&str>, credentials: Vec<String>) -> BackendConfig {
     static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-    let id = format!("secret-{}", NEXT_ID.fetch_add(1, Ordering::SeqCst));
+    // The counter restarts at 0 in every test process, so fold in the pid:
+    // live tests run in parallel processes and must not share a sandbox name.
+    let id = format!(
+        "secret-{}-{}",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::SeqCst)
+    );
     BackendConfig {
         id,
         name: Some("Test sandbox".to_string()),
@@ -140,7 +177,8 @@ fn resolver_with_example() -> MapSecretResolver {
 #[test]
 fn named_credentials_are_resolved_and_rendered_as_env_args() {
     // FR-010: a descriptor names a credential; the value comes from the store and
-    // is rendered as an `-e NAME=VALUE` argument, never from the descriptor.
+    // reaches the runtime through its own environment, never from the descriptor
+    // and never on the runtime's command line (argv is world-readable).
     let descriptor = container_descriptor(Some(TEST_IMAGE), vec![EXAMPLE_KEY.to_string()]);
     let secrets = resolve_descriptor_secrets(&descriptor, &resolver_with_example())
         .expect("the named credential must resolve");
@@ -149,7 +187,20 @@ fn named_credentials_are_resolved_and_rendered_as_env_args() {
     assert_eq!(secrets[0].value, EXAMPLE_VALUE);
 
     let args = container_env_args(&secrets);
-    assert_eq!(args, vec!["-e", "EXAMPLE_API_KEY=sandbox-secret-value-123"]);
+    assert_eq!(
+        args,
+        vec!["-e".to_string(), EXAMPLE_KEY.to_string()],
+        "only the credential name goes on the runtime's argv"
+    );
+    assert!(
+        !args.iter().any(|arg| arg.contains(EXAMPLE_VALUE)),
+        "the secret value must not appear in any argv element: {args:?}"
+    );
+    assert_eq!(
+        container_env_vars(&secrets),
+        vec![(EXAMPLE_KEY.to_string(), EXAMPLE_VALUE.to_string())],
+        "the value is handed to the runtime child as its environment"
+    );
 }
 
 #[test]
@@ -276,8 +327,36 @@ fn the_storage_resolver_reads_the_encrypted_store() {
     assert_eq!(resolver.resolve("NOT_STORED").expect("read"), None);
 }
 
-#[test]
-fn resolve_backend_with_secrets_wires_the_store_into_a_container_adapter() {
+/// A podman on `PATH` that answers every provisioning call and records the
+/// environment it was started with, so the test can observe credential
+/// injection through `resolve_backend_with_secrets`.
+#[cfg(unix)]
+#[tokio::test]
+async fn resolve_backend_with_secrets_wires_the_store_into_a_container_adapter() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let scratch = crate::test_temp_dir().expect("temp dir");
+    let env_log = scratch.path().join("run-env.txt");
+    let runtime = scratch.path().join("podman");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  container) exit 1 ;;\n  rm) exit 0 ;;\n  \
+         run) env > '{}'; echo fake-container-id; exit 0 ;;\n  exec) echo hi; exit 0 ;;\n\
+         esac\nexit 0\n",
+        env_log.display()
+    );
+    std::fs::write(&runtime, script).expect("write scripted runtime");
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
+        .expect("make scripted runtime executable");
+
+    let _lock = crate::global_env_lock();
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut new_path = scratch.path().as_os_str().to_os_string();
+    if !old_path.is_empty() {
+        new_path.push(":");
+        new_path.push(&old_path);
+    }
+    let _path = EnvGuard::set("PATH", new_path);
+
     // FR-010: the config-level resolution path carries the store into the
     // container adapter, so a session's encrypted credentials reach the sandbox.
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
@@ -293,6 +372,59 @@ fn resolve_backend_with_secrets_wires_the_store_into_a_container_adapter() {
     }))
     .expect("parse config");
 
+    let backend = resolve_backend_with_secrets(
+        &config,
+        std::path::Path::new("/tmp/project"),
+        Some(Arc::clone(&storage)),
+    );
+    assert_eq!(
+        backend.kind(),
+        codemason_config::ExecutionBackendKind::Podman
+    );
+
+    // Provision through the resolved backend: a dropped store would fail the
+    // provision with a missing-credential error, while the wired store passes
+    // EXAMPLE_API_KEY into the runtime's environment.
+    let (tool, _) = NamedTool::new("Bash");
+    let ctx = ctx();
+    let output = ExecutionBackend::execute_tool(
+        backend.as_ref(),
+        BackendToolCall {
+            tool: &tool,
+            input: json!({ "command": "echo hi" }),
+            ctx: &ctx,
+        },
+    )
+    .await;
+    assert!(
+        output.is_ok(),
+        "provisioning through the wired store must succeed: {output:?}"
+    );
+    let recorded =
+        std::fs::read_to_string(&env_log).expect("the runtime run call recorded its environment");
+    assert!(
+        recorded
+            .lines()
+            .any(|line| line == format!("{EXAMPLE_KEY}={EXAMPLE_VALUE}")),
+        "the stored credential must be injected into the sandbox environment: {recorded}"
+    );
+}
+
+#[cfg(not(unix))]
+#[test]
+fn resolve_backend_with_secrets_wires_the_store_into_a_container_adapter() {
+    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    storage
+        .set_provider_auth(EXAMPLE_KEY, EXAMPLE_VALUE)
+        .expect("store the credential");
+    let config: Config = serde_json::from_value(json!({
+        "execution_backend": "podman",
+        "backends": [
+            { "id": "box", "kind": "podman", "image": TEST_IMAGE,
+              "credentials": [EXAMPLE_KEY] }
+        ]
+    }))
+    .expect("parse config");
     let backend = resolve_backend_with_secrets(
         &config,
         std::path::Path::new("/tmp/project"),
@@ -373,6 +505,21 @@ fn image_available(runtime: ContainerRuntime, image: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The live cases are `#[ignore]`d so a default test run reports them as
+/// skipped rather than passing vacuously. Running them with `--ignored` opts
+/// in and fails loudly when the runtime or the image is missing.
+fn require_live_sandbox() -> ContainerRuntime {
+    let Some(runtime) = detect_container_runtime() else {
+        panic!("live sandbox tests need podman or docker on PATH");
+    };
+    assert!(
+        image_available(runtime, TEST_IMAGE),
+        "live sandbox tests need the image {TEST_IMAGE}; pull it first: {} pull {TEST_IMAGE}",
+        runtime.binary()
+    );
+    runtime
+}
+
 /// Remove a test sandbox container and its backing volume (best effort).
 fn remove_sandbox(runtime: ContainerRuntime, container: &str, volume: &str) {
     let _ = std::process::Command::new(runtime.binary())
@@ -403,16 +550,11 @@ async fn run_bash(backend: &ContainerBackend, ctx: &ToolContext, command: &str) 
 }
 
 #[tokio::test]
+#[ignore = "needs podman/docker and the alpine image"]
 async fn the_sandbox_receives_the_credential_as_an_env_var_not_a_file() {
     // FR-010, FR-035: the credential is injected as an environment variable and
     // is never written into the workspace.
-    let Some(runtime) = detect_container_runtime() else {
-        eprintln!("skipping: no container runtime on PATH");
-        return;
-    };
-    if !image_available(runtime, TEST_IMAGE) {
-        return;
-    }
+    let runtime = require_live_sandbox();
 
     let ctx = ctx();
     let descriptor = container_descriptor(Some(TEST_IMAGE), vec![EXAMPLE_KEY.to_string()]);
@@ -421,16 +563,18 @@ async fn the_sandbox_receives_the_credential_as_an_env_var_not_a_file() {
     let container = backend.container_name().to_string();
     let volume = backend.volume_name().to_string();
 
-    // 1. The variable is present exactly once (FR-010).
+    // 1. The variable is present exactly once (FR-010). The command's count is
+    //    the last output line; the backend's header carries digits of its own.
     let count = run_bash(
         &backend,
         &ctx,
         &format!("env | grep -c {EXAMPLE_KEY} || true"),
     )
     .await;
-    assert!(
-        count.content.contains('1'),
-        "the credential must be present as an env var: {}",
+    assert_eq!(
+        count.content.lines().last().map(str::trim),
+        Some("1"),
+        "the credential must be present as an env var exactly once: {}",
         count.content
     );
 
@@ -451,17 +595,12 @@ async fn the_sandbox_receives_the_credential_as_an_env_var_not_a_file() {
 }
 
 #[tokio::test]
+#[ignore = "needs podman/docker and the alpine image"]
 async fn the_workspace_survives_replacing_the_container() {
     // FR-023: a file created in the sandbox workspace is still there after the
     // container is removed and a fresh one is provisioned from the same
     // descriptor - the named volume persists.
-    let Some(runtime) = detect_container_runtime() else {
-        eprintln!("skipping: no container runtime on PATH");
-        return;
-    };
-    if !image_available(runtime, TEST_IMAGE) {
-        return;
-    }
+    let runtime = require_live_sandbox();
 
     let ctx = ctx();
     let descriptor = container_descriptor(Some(TEST_IMAGE), vec![EXAMPLE_KEY.to_string()]);
@@ -507,16 +646,11 @@ async fn the_workspace_survives_replacing_the_container() {
 }
 
 #[tokio::test]
+#[ignore = "needs podman/docker and the alpine image"]
 async fn a_missing_live_credential_fails_provisioning_without_host_execution() {
     // FR-010, FR-031: a named credential the store does not hold fails the
     // provision; the tool is never executed on the host.
-    let Some(runtime) = detect_container_runtime() else {
-        eprintln!("skipping: no container runtime on PATH");
-        return;
-    };
-    if !image_available(runtime, TEST_IMAGE) {
-        return;
-    }
+    let _runtime = require_live_sandbox();
 
     let (tool, runs) = NamedTool::new("Bash");
     let ctx = ctx();
@@ -581,5 +715,87 @@ async fn remote_credential_resolution_error_fails_closed_at_use() {
     assert!(
         error.message().contains(EXAMPLE_KEY),
         "the failure names the missing credential: {error}"
+    );
+}
+
+/// `resolve_backend_with_secrets` on a `remote` config resolves the named
+/// credential from the store and caches the authenticated adapter.
+#[test]
+fn resolve_backend_with_secrets_remote_arm_resolves_and_caches_the_credential() {
+    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    storage
+        .set_provider_auth(EXAMPLE_KEY, EXAMPLE_VALUE)
+        .expect("store the credential");
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let url = format!(
+        "http://127.0.0.1:9/remote-resolved-{}",
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    );
+    let config: Config = serde_json::from_value(json!({
+        "execution_backend": {
+            "id": "remote-resolved", "kind": "remote", "url": url,
+            "credentials": [EXAMPLE_KEY]
+        }
+    }))
+    .expect("parse remote config");
+
+    let dir = std::path::Path::new("/tmp/project");
+    let first = resolve_backend_with_secrets(&config, dir, Some(Arc::clone(&storage)));
+    assert_eq!(first.kind(), codemason_config::ExecutionBackendKind::Remote);
+    assert_eq!(
+        first.credential_resolution_error(),
+        None,
+        "the stored credential must resolve"
+    );
+    let second = resolve_backend_with_secrets(&config, dir, Some(storage));
+    assert!(
+        Arc::ptr_eq(&first, &second),
+        "a resolved remote adapter is reused for the same descriptor"
+    );
+}
+
+/// A `remote` config whose named credential is missing fails closed through the
+/// config path: the adapter carries the credential error and is not cached, so
+/// storing the credential later is picked up by the next resolution.
+#[test]
+fn resolve_backend_with_secrets_remote_arm_fails_closed_without_caching() {
+    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let url = format!(
+        "http://127.0.0.1:9/remote-missing-{}",
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    );
+    let config: Config = serde_json::from_value(json!({
+        "execution_backend": {
+            "id": "remote-missing", "kind": "remote", "url": url,
+            "credentials": [EXAMPLE_KEY]
+        }
+    }))
+    .expect("parse remote config");
+    let dir = std::path::Path::new("/tmp/project");
+
+    let failed = resolve_backend_with_secrets(&config, dir, Some(Arc::clone(&storage)));
+    let error = failed
+        .credential_resolution_error()
+        .expect("a missing credential must produce a fail-closed adapter");
+    assert!(
+        error.contains(EXAMPLE_KEY),
+        "the failure names the missing credential: {error}"
+    );
+    let failed_again = resolve_backend_with_secrets(&config, dir, Some(Arc::clone(&storage)));
+    assert!(
+        !Arc::ptr_eq(&failed, &failed_again),
+        "a failed resolution must not be cached"
+    );
+
+    // Once the credential is stored, the next resolution succeeds.
+    storage
+        .set_provider_auth(EXAMPLE_KEY, EXAMPLE_VALUE)
+        .expect("store the credential");
+    let resolved = resolve_backend_with_secrets(&config, dir, Some(storage));
+    assert_eq!(
+        resolved.credential_resolution_error(),
+        None,
+        "a credential stored later must be picked up"
     );
 }

@@ -266,8 +266,10 @@ impl McpDeckSink {
         let save_wrapper = has_tool("save_presentation").then_some("save_presentation");
         // The individual slide-building commands. A command channel without them
         // still gets a readable deck (title and body), just without the layout
-        // refinements; `slide_builder` reports whether they are usable.
-        let builder = has_tool("run_command").then(|| SlideBuilder {
+        // refinements; `SlideBuilder` gates styling on the server's answers. The
+        // builder is created for whichever command tool the selector chose -
+        // `write_via_command` only runs when the server advertises it.
+        let builder = Some(SlideBuilder {
             tool: command_tool,
             can_style: self.supports_styling(&tool.server_id),
         });
@@ -417,7 +419,7 @@ impl McpDeckSink {
                 && server.tools.iter().any(|tool| {
                     matches!(
                         tool.name.to_lowercase().as_str(),
-                        "run_command" | "execute_command" | "execute" | "batch"
+                        "run_command" | "execute_command" | "execute" | "batch" | "deckcraft_batch"
                     )
                 })
         })
@@ -1204,6 +1206,13 @@ impl DeckSlideSink for McpDeckSink {
                 reason: format!("{} already exists", plan.path.display()),
             };
         }
+        // The modification time of an existing target, so a forced rewrite can
+        // still tell a real save from a server that answered success without
+        // writing anything (`--force` would otherwise make the existence check
+        // below vacuous).
+        let previous_modified = std::fs::metadata(&plan.path)
+            .ok()
+            .and_then(|metadata| metadata.modified().ok());
         if let Some(parent) = plan.path.parent() {
             if let Err(e) = tokio::fs::create_dir_all(parent).await {
                 return DeckPptxOutcome::Failed {
@@ -1237,11 +1246,27 @@ impl DeckSlideSink for McpDeckSink {
         }
 
         // The server wrote it; confirm the file is actually there so a silent
-        // protocol mismatch is reported rather than claimed as success.
-        if !plan.path.exists() {
+        // protocol mismatch is reported rather than claimed as success. When the
+        // target already existed (a forced rewrite) existence alone proves
+        // nothing, so it must also have been modified.
+        let metadata = match std::fs::metadata(&plan.path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                return DeckPptxOutcome::Failed {
+                    reason: format!(
+                        "server '{}' reported success but {} was not created",
+                        tool.server_id,
+                        plan.path.display()
+                    ),
+                };
+            }
+        };
+        if let Some(before) = previous_modified
+            && metadata.modified().ok() == Some(before)
+        {
             return DeckPptxOutcome::Failed {
                 reason: format!(
-                    "server '{}' reported success but {} was not created",
+                    "server '{}' reported success but {} was not rewritten",
                     tool.server_id,
                     plan.path.display()
                 ),

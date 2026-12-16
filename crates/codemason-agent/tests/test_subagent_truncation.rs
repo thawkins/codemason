@@ -158,3 +158,49 @@ fn test_wait_agents_back_to_back_batches_do_not_overwrite_each_other() {
         second
     );
 }
+
+/// When the full payload cannot be persisted to disk, the exempt path must
+/// fall back to the head+tail summary instead of previews pointing at a file
+/// that does not exist and dropping every finding past them.
+#[test]
+fn test_wait_agents_unwritable_batch_falls_back_to_head_and_tail() {
+    use sha2::Digest;
+
+    sandbox_log_root();
+    let mut content = String::from("HEAD-MARKER ");
+    content.push_str(&"middle filler text ".repeat(2_500));
+    content.push_str(" TAIL-MARKER");
+    assert!(
+        content.len() > 32_000,
+        "content must exceed the inline budget"
+    );
+
+    // A directory where the batch file must be written makes the atomic rename
+    // fail (a file cannot replace a directory).
+    let digest = hex::encode(sha2::Sha256::digest(content.as_bytes()));
+    let subagents = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("target/temp/log/subagents");
+    std::fs::create_dir_all(&subagents).expect("subagents dir");
+    std::fs::create_dir_all(subagents.join(format!("wait-batch-{}.md", &digest[..16])))
+        .expect("blocker directory");
+
+    let metadata = json!({
+        "results": [{
+            "task_id": "t1",
+            "agent": "explore",
+            "success": true,
+            "output": "only a short preview",
+            "output_file": "log/subagents/t1.md",
+            "report_status": "complete",
+        }]
+    });
+    let out = tool_result_content_for_llm("wait_agents", &content, Some(&metadata));
+    assert!(
+        out.contains("tool result truncated for context"),
+        "must fall back to the head+tail summary: {}",
+        &out[..out.len().min(400)]
+    );
+    assert!(out.contains("HEAD-MARKER"), "the head must be kept");
+    assert!(out.contains("TAIL-MARKER"), "the tail must be kept");
+}

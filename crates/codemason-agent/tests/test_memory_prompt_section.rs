@@ -238,3 +238,33 @@ fn test_memory_instructions_survive_an_absent_config() {
     assert!(prompt.contains("## Memory Tools"));
     assert!(prompt.contains("Notes written now save a rediscovery later."));
 }
+
+/// M6.6: the process-wide memory-entry token memo is capped. Rendering more
+/// memory rows than the cap clears the memo (the estimate is recomputed on the
+/// next pass) instead of retaining an entry for every row ever rendered.
+#[test]
+fn test_entry_token_memo_is_cleared_at_its_cap() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let storage = make_storage_with_memories(dir.path(), 4097, 8);
+    let config = make_config(5000, None);
+
+    let section = build_memory_prompt_section(dir.path(), Some(&storage), Some(&config.memory));
+    assert!(
+        section.contains("## Relevant Memories"),
+        "section should have header: {section}"
+    );
+    assert_eq!(
+        section
+            .lines()
+            .filter(|l| l.starts_with("- [fact]"))
+            .count(),
+        4097,
+        "all rows fit without a token budget or row cap"
+    );
+
+    let len = codemason_agent::agent::entry_tokens_cache_len_for_test();
+    assert!(
+        len <= 4096,
+        "the memory-entry token memo must not hold more than its 4096-entry cap, got {len}"
+    );
+}

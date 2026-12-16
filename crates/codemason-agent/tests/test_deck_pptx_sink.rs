@@ -11,6 +11,7 @@
 use codemason_agent::mcp::deck_sink::{DeckTool, select_deck_tool};
 use codemason_agent::mcp::{McpServer, McpStatus, McpToolDef};
 use codemason_config::McpServerConfig;
+use codemason_research::deck_pptx::DeckPptxOutcome;
 use serde_json::json;
 
 /// A tool definition with no parameters.
@@ -233,27 +234,24 @@ fn test_a_command_server_that_also_publishes_wrappers_records_both() {
     );
 }
 
-#[test]
-fn test_a_rejected_tool_call_is_not_a_success() {
+#[tokio::test]
+async fn test_a_rejected_tool_call_is_not_a_success() {
     // `McpClient::call_tool` succeeds on the transport even when the server
-    // rejects the tool; the rejection is `is_error` on the result. The sink turns
-    // that into an error, so the export must be able to see it.
-    let rejected = json!({
-        "content": [ { "type": "text", "text": "unknown command `presentation.new`" } ],
-        "is_error": true,
-    });
-    assert_eq!(
-        rejected
-            .get("is_error")
-            .and_then(serde_json::Value::as_bool),
-        Some(true),
-        "a rejected command reports is_error, which the sink must honour"
-    );
-    let accepted = json!({ "content": [], "is_error": false });
-    assert_eq!(
-        accepted
-            .get("is_error")
-            .and_then(serde_json::Value::as_bool),
-        Some(false)
-    );
+    // rejects the tool; the rejection is `is_error` on the result (the wire
+    // spelling `isError` over HTTP). The sink turns that into a failed export
+    // naming the rejected tool, driven here against a rejecting fake server.
+    let outcome = crate::test_deck_sink_drive_protocol::export_outcome_against_rejecting_server(
+        "test_a_rejected_tool_call_is_not_a_success",
+        "add_slide",
+    )
+    .await;
+    match outcome {
+        DeckPptxOutcome::Failed { reason } => {
+            assert!(
+                reason.contains("add_slide"),
+                "the failure must name the rejected tool: {reason}"
+            );
+        }
+        other => panic!("a rejected tool must fail the export, got {other:?}"),
+    }
 }

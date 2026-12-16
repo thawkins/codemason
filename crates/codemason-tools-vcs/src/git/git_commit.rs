@@ -74,20 +74,28 @@ impl Tool for GitCommitTool {
             args.push("--no-verify".to_string());
         }
 
-        let (stdout, stderr) = crate::git::run_git_async(args, ctx.working_dir.clone()).await?;
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = crate::git::run_git_checked_async(args, ctx.working_dir.clone()).await?;
 
-        if !stderr.is_empty() && stdout.trim().is_empty() {
+        if !success {
             return Ok(ToolOutput {
                 content: format!("git commit error: {}", stderr.trim()),
                 metadata: None,
             });
         }
 
-        // Extract commit hash from output like "[main abc1234] message"
+        // Extract commit hash from the bracket header, e.g. "[main abc1234]"
+        // or "[master (root-commit) abc1234]": the hash is the last token
+        // before the closing `]`.
         let commit_hash = stdout.lines().find(|l| l.starts_with('[')).and_then(|l| {
-            l.split(')')
-                .next()
-                .and_then(|s| s.split_whitespace().nth(1))
+            let (header, _) = l.split_once(']')?;
+            header
+                .strip_prefix('[')?
+                .split_whitespace()
+                .last()
                 .map(std::string::ToString::to_string)
         });
 

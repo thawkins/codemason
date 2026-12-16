@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 
-use crate::analysis::LlmAnalysisEngine;
+use crate::analysis::AnalysisEngine;
 
 /// Default maximum tokens for a page summary.
 pub const DEFAULT_PAGE_SUMMARY_MAX_TOKENS: u32 = 1024;
@@ -33,15 +33,23 @@ pub trait PageSummarizer: Send + Sync {
 }
 
 /// LLM-backed page summarizer (FR-002, FR-010).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LlmPageSummarizer {
-    engine: Arc<LlmAnalysisEngine>,
+    engine: Arc<dyn AnalysisEngine>,
     max_tokens: u32,
+}
+
+impl std::fmt::Debug for LlmPageSummarizer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LlmPageSummarizer")
+            .field("max_tokens", &self.max_tokens)
+            .finish_non_exhaustive()
+    }
 }
 
 impl LlmPageSummarizer {
     /// Build a summarizer around an existing analysis engine.
-    pub fn new(engine: Arc<LlmAnalysisEngine>) -> Self {
+    pub fn new(engine: Arc<dyn AnalysisEngine>) -> Self {
         Self {
             engine,
             max_tokens: DEFAULT_PAGE_SUMMARY_MAX_TOKENS,

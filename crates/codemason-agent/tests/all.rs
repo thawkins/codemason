@@ -38,6 +38,9 @@ pub mod session {
         pub use codemason_agent::session::loop_state::*;
     }
 }
+pub use codemason_agent::agent;
+pub use codemason_agent::readable_names;
+pub use codemason_agent::team;
 pub use codemason_agent::tool;
 
 /// The process-wide cwd/env lock of this test binary (see AGENTS.md, "Test
@@ -459,6 +462,9 @@ mod test_prompt_builders_more;
 
 #[path = "test_prompt_context_cache.rs"]
 mod test_prompt_context_cache;
+
+#[path = "test_prompt_readme_section.rs"]
+mod test_prompt_readme_section;
 
 #[path = "test_codemason_info_tool.rs"]
 mod test_codemason_info_tool;

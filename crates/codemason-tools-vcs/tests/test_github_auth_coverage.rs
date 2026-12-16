@@ -10,7 +10,9 @@
 use std::path::PathBuf;
 
 use codemason_tools_vcs::github::GitHubClient;
-use codemason_tools_vcs::github::auth::{delete_token, load_token, save_token};
+use codemason_tools_vcs::github::auth::{
+    delete_token, load_token, next_poll_interval, parse_poll_response, save_token,
+};
 
 /// Serialises every test in this binary that mutates the environment or the
 /// process-global token cache.
@@ -190,4 +192,34 @@ fn test_client_id_env_override_and_default() {
     // Restored default after the guard drops.
     let default_again = GitHubClient::client_id();
     assert_ne!(default_again, "");
+}
+
+#[test]
+fn test_parse_poll_response_slow_down_is_an_error_not_pending() {
+    // `slow_down` must reach the backoff arm in `device_flow_login`, so it is
+    // an error carrying the GitHub error code rather than `Ok(None)`.
+    let err = parse_poll_response(&serde_json::json!({"error": "slow_down"}))
+        .expect_err("slow_down must not be reported as pending");
+    assert!(err.to_string().contains("slow_down"), "got: {err}");
+
+    assert_eq!(
+        parse_poll_response(&serde_json::json!({"error": "authorization_pending"})).unwrap(),
+        None
+    );
+    assert_eq!(
+        parse_poll_response(&serde_json::json!({"access_token": "gho_x"}))
+            .unwrap()
+            .as_deref(),
+        Some("gho_x")
+    );
+}
+
+#[test]
+fn test_next_poll_interval_adds_five_seconds_on_slow_down() {
+    let base = std::time::Duration::from_secs(5);
+    assert_eq!(
+        next_poll_interval(base, true),
+        std::time::Duration::from_secs(10)
+    );
+    assert_eq!(next_poll_interval(base, false), base);
 }

@@ -119,20 +119,26 @@ impl TemplateInfo {
     /// assert_eq!(result, "Hello, World!");
     /// ```
     pub fn apply(&self, substitutions: &HashMap<String, String>) -> String {
-        let mut result = self.body.clone();
-        for (key, value) in substitutions {
-            let placeholder = format!("{{{{{}}}}}", key);
-            result = result.replace(&placeholder, value);
-        }
-        // Handle {{arguments}} specially - replace with empty string if not provided
-        result = result.replace(
-            "{{arguments}}",
-            substitutions
-                .get("arguments")
-                .map(|s| s.as_str())
-                .unwrap_or(""),
-        );
-        result
+        // Substitute in one pass over the original body: a value that happens
+        // to contain `{{name}}` is emitted verbatim, never re-scanned, so the
+        // output does not depend on map iteration order.
+        PLACEHOLDER_RE
+            .replace_all(&self.body, |caps: &regex::Captures<'_>| {
+                let token = caps.get(0).map_or("", |m| m.as_str());
+                match caps.get(1).map(|m| m.as_str()) {
+                    Some(name) => substitutions.get(name).cloned().unwrap_or_else(|| {
+                        if name == "arguments" {
+                            // `{{arguments}}` with no provided value collapses
+                            // to empty, as apply_simple's callers rely on.
+                            String::new()
+                        } else {
+                            token.to_string()
+                        }
+                    }),
+                    None => token.to_string(),
+                }
+            })
+            .into_owned()
     }
 
     /// Apply substitutions with a simple key=value string for arguments.
@@ -172,6 +178,30 @@ fn extract_placeholders(body: &str) -> Vec<String> {
     placeholders
 }
 
+/// Test override for the personal-templates root.
+///
+/// When set, [`discover_templates`] reads this directory instead of the user's
+/// real `global_templates_dir()`, so a test never inherits the developer's
+/// personal templates.
+static PERSONAL_TEMPLATES_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Pin the personal-templates root for the rest of this process.
+///
+/// Test-only: the binary never calls it, so production reads the real user
+/// directory. The first call wins.
+#[doc(hidden)]
+pub fn set_personal_templates_root_for_test(root: impl Into<PathBuf>) {
+    let _ = PERSONAL_TEMPLATES_ROOT.set(root.into());
+}
+
+/// The personal-templates directory [`discover_templates`] reads.
+fn personal_templates_dir() -> Option<PathBuf> {
+    PERSONAL_TEMPLATES_ROOT
+        .get()
+        .cloned()
+        .or_else(codemason_config::user_dirs::global_templates_dir)
+}
+
 /// Discovers and loads templates from all known directories.
 ///
 /// Returns a map of template name -> TemplateInfo, with higher-priority scopes
@@ -187,7 +217,7 @@ pub fn discover_templates(working_dir: &Path) -> HashMap<String, TemplateInfo> {
     }
 
     // Load personal templates from ~/.config/codemason/templates/
-    if let Some(personal_dir) = codemason_config::user_dirs::global_templates_dir()
+    if let Some(personal_dir) = personal_templates_dir()
         && personal_dir.exists()
     {
         for template in load_templates_from_dir(&personal_dir, TemplateScope::Personal) {
@@ -383,6 +413,11 @@ fn load_templates_from_dir(dir: &Path, scope: TemplateScope) -> Vec<TemplateInfo
     if !dir.exists() {
         return templates;
     }
+    // A repository can commit `.codemason/templates` itself as a symlink to a
+    // directory outside the workspace; refuse to follow it.
+    if codemason_types::guard::reject_symlink_components(dir, "template directory").is_err() {
+        return templates;
+    }
 
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -392,6 +427,11 @@ fn load_templates_from_dir(dir: &Path, scope: TemplateScope) -> Vec<TemplateInfo
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            // Repository content is untrusted: a committed symlink must not
+            // read a file from outside the workspace into a template body.
+            if codemason_types::guard::reject_symlink_components(&path, "template").is_err() {
+                continue;
+            }
             if let Ok(template) = load_template_from_file(&path, scope) {
                 templates.push(template);
             }
@@ -406,6 +446,8 @@ fn load_template_from_file(
     path: &Path,
     scope: TemplateScope,
 ) -> Result<TemplateInfo, std::io::Error> {
+    codemason_types::guard::reject_symlink_components(path, "template")
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg))?;
     let content = std::fs::read_to_string(path)?;
     let name = path
         .file_stem()

@@ -9,12 +9,18 @@
 //! returns before any HTTP client is built) and every tool is an in-process stub
 //! returning canned `ToolOutput`.
 
+// One test pins an env-only provider key (Rust 2024 `std::env::set_var` is
+// `unsafe`); it takes the crate-wide `global_env_lock`.
+#![allow(unsafe_code)]
+
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use codemason_agent::agent::ModelRef;
 use codemason_agent::event::EventBus;
+use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
 use codemason_agent::research_adapter::build_research_session;
 use codemason_agent::tool::{Tool, ToolContext, ToolOutput, ToolRegistry};
 use codemason_agent::{Config, create_default_registry};
@@ -343,5 +349,119 @@ async fn web_gather_rejects_paywalled_fetch() {
     assert!(
         sources.is_empty(),
         "a paywalled fetch is refused: {sources:?}"
+    );
+}
+
+// -- Env-only provider key reaches the query decomposer (2026-12-15 scan) ----
+
+/// Provider that records the API key `create_client` was handed.
+struct RecordingKeyProvider {
+    recorded: Arc<Mutex<Option<String>>>,
+}
+
+#[async_trait::async_trait]
+impl Provider for RecordingKeyProvider {
+    fn id(&self) -> &'static str {
+        "anthropic"
+    }
+    fn name(&self) -> &'static str {
+        "Recording"
+    }
+    fn default_models(&self) -> Vec<ModelInfo> {
+        Vec::new()
+    }
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+    async fn create_client(
+        &self,
+        api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, serde_json::Value>,
+    ) -> anyhow::Result<Box<dyn codemason_agent::llm::LlmClient>> {
+        *self
+            .recorded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(api_key.to_string());
+        Ok(Box::new(FailingChatClient))
+    }
+}
+
+/// Client whose `chat` fails immediately: the test only needs `create_client`.
+struct FailingChatClient;
+
+#[async_trait::async_trait]
+impl codemason_agent::llm::LlmClient for FailingChatClient {
+    async fn chat(
+        &self,
+        _request: codemason_agent::llm::ChatRequest,
+    ) -> anyhow::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = codemason_agent::llm::StreamEvent> + Send>>,
+    > {
+        anyhow::bail!("no scripted reply")
+    }
+}
+
+#[tokio::test]
+async fn decomposer_receives_env_only_provider_key() {
+    let recorded = Arc::new(Mutex::new(None));
+    let mut providers = ProviderRegistry::new();
+    providers.register(Box::new(RecordingKeyProvider {
+        recorded: recorded.clone(),
+    }));
+    let provider_registry = Arc::new(providers);
+    let registry = Arc::new(codemason_agent::tool::create_default_registry());
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    let model = ModelRef {
+        provider_id: "anthropic".to_string(),
+        model_id: "claude-test".to_string(),
+    };
+
+    let var = "ANTHROPIC_API_KEY";
+    let session = {
+        let _guard = crate::global_env_lock();
+        let prev = std::env::var_os(var);
+        // SAFETY: process-global mutation serialised by `global_env_lock`.
+        unsafe { std::env::set_var(var, "sk-env-only-test-key") };
+        let session = build_research_session(
+            &registry,
+            ResearchManager::new("research"),
+            "test-session".into(),
+            tmp.path().to_path_buf(),
+            Arc::new(EventBus::new(16)),
+            None,
+            None,
+            Some(provider_registry),
+            Some(model),
+            None,
+            codemason_research::DEFAULT_MAX_QUERIES,
+        );
+        // SAFETY: restore the value saved while the lock is still held.
+        unsafe {
+            match prev {
+                Some(value) => std::env::set_var(var, value),
+                None => std::env::remove_var(var),
+            }
+        }
+        session
+    };
+
+    let decomposer = session
+        .web()
+        .expect("web gatherer")
+        .decomposer()
+        .expect("LLM decomposer");
+    // The request fails (no scripted chat), but the client has already been
+    // created with the key the decomposer resolved.
+    let _ = decomposer.decompose("rust async runtimes").await;
+
+    let key = recorded
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(
+        key.as_deref(),
+        Some("sk-env-only-test-key"),
+        "the decomposer must use the env-first resolver, not storage alone"
     );
 }

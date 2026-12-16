@@ -220,6 +220,140 @@ async fn test_team_assign_task_rejects_dead_assignee() {
     );
 }
 
+#[tokio::test]
+async fn test_team_assign_task_refuses_non_pending_task_without_notifying() {
+    let (_tmp, dir) = setup_workspace();
+    let mut store =
+        TeamStore::create("assign-busy-team", "lead-sess", &dir, true).expect("create team");
+    add_member(&mut store, "alice", "tm-001", MemberStatus::Idle);
+    add_member(&mut store, "bob", "tm-002", MemberStatus::Idle);
+    let team_dir = dir.join("assign-busy-team");
+    drop(store);
+
+    use codemason_agent::team::{Task, TaskStore};
+    let task_store = TaskStore::open(&team_dir).expect("open task store");
+    task_store
+        .add_task(Task::new("task-001", "Write tests"))
+        .await
+        .expect("add task");
+    task_store
+        .assign("task-001", "tm-001")
+        .await
+        .expect("assign to alice");
+    drop(task_store);
+
+    let bus = Arc::new(EventBus::new(16));
+    let ctx = make_ctx(&dir, "lead-sess", bus);
+    let tool = codemason_agent::tool::team_assign_task::TeamAssignTaskTool;
+    let input = json!({ "team_name": "assign-busy-team", "task_id": "task-001", "to": "bob" });
+    let err = tool
+        .execute(input, &ctx)
+        .await
+        .expect_err("an in-progress task cannot be reassigned");
+
+    let msg = format!("{err}");
+    assert!(msg.contains("in_progress"), "names the status: {msg}");
+    assert!(msg.contains("tm-001"), "names the current owner: {msg}");
+
+    let task_store = TaskStore::open(&team_dir).expect("open task store");
+    let list = task_store.read().expect("read tasks");
+    let task = list.get("task-001").expect("task");
+    assert_eq!(task.assigned_to.as_deref(), Some("tm-001"));
+    assert_eq!(task.status, codemason_agent::team::TaskStatus::InProgress);
+
+    let mailbox = Mailbox::open(&team_dir, "tm-002").expect("open bob mailbox");
+    assert!(
+        mailbox.read_all().expect("read mailbox").is_empty(),
+        "a refused assignment must not notify the wrong teammate"
+    );
+}
+
+#[tokio::test]
+async fn test_team_assign_task_refuses_task_with_unmet_dependency() {
+    let (_tmp, dir) = setup_workspace();
+    let mut store =
+        TeamStore::create("assign-dep-team", "lead-sess", &dir, true).expect("create team");
+    add_member(&mut store, "alice", "tm-001", MemberStatus::Idle);
+    let team_dir = dir.join("assign-dep-team");
+    drop(store);
+
+    use codemason_agent::team::{Task, TaskStore};
+    let task_store = TaskStore::open(&team_dir).expect("open task store");
+    task_store
+        .add_task(Task::new("task-001", "Prerequisite"))
+        .await
+        .expect("add prerequisite");
+    let mut dependent = Task::new("task-002", "Depends on task-001");
+    dependent.depends_on = vec!["task-001".to_string()];
+    task_store.add_task(dependent).await.expect("add dependent");
+    drop(task_store);
+
+    let bus = Arc::new(EventBus::new(16));
+    let ctx = make_ctx(&dir, "lead-sess", bus);
+    let tool = codemason_agent::tool::team_assign_task::TeamAssignTaskTool;
+    let input = json!({ "team_name": "assign-dep-team", "task_id": "task-002", "to": "alice" });
+    let err = tool
+        .execute(input, &ctx)
+        .await
+        .expect_err("a task with unmet dependencies cannot be assigned");
+    let msg = format!("{err}");
+    assert!(msg.contains("dependencies"), "names the dependency: {msg}");
+    assert!(
+        msg.contains("task-001"),
+        "names the unmet dependency: {msg}"
+    );
+
+    let task_store = TaskStore::open(&team_dir).expect("open task store");
+    let list = task_store.read().expect("read tasks");
+    let task = list.get("task-002").expect("task");
+    assert_eq!(task.status, codemason_agent::team::TaskStatus::Pending);
+    assert_eq!(task.assigned_to, None);
+}
+
+#[tokio::test]
+async fn test_team_assign_task_refuses_second_in_flight_task_for_member() {
+    let (_tmp, dir) = setup_workspace();
+    let mut store =
+        TeamStore::create("assign-inflight-team", "lead-sess", &dir, true).expect("create team");
+    add_member(&mut store, "alice", "tm-001", MemberStatus::Idle);
+    let team_dir = dir.join("assign-inflight-team");
+    drop(store);
+
+    use codemason_agent::team::{Task, TaskStatus, TaskStore};
+    let task_store = TaskStore::open(&team_dir).expect("open task store");
+    task_store
+        .add_task(Task::new("task-001", "Already running"))
+        .await
+        .expect("add task-001");
+    task_store
+        .add_task(Task::new("task-002", "Second task"))
+        .await
+        .expect("add task-002");
+    task_store
+        .assign("task-001", "tm-001")
+        .await
+        .expect("put task-001 in flight");
+    drop(task_store);
+
+    let bus = Arc::new(EventBus::new(16));
+    let ctx = make_ctx(&dir, "lead-sess", bus);
+    let tool = codemason_agent::tool::team_assign_task::TeamAssignTaskTool;
+    let input =
+        json!({ "team_name": "assign-inflight-team", "task_id": "task-002", "to": "alice" });
+    let err = tool
+        .execute(input, &ctx)
+        .await
+        .expect_err("one task at a time");
+    let msg = format!("{err}");
+    assert!(msg.contains("task-001"), "names the in-flight task: {msg}");
+
+    let task_store = TaskStore::open(&team_dir).expect("open task store");
+    let list = task_store.read().expect("read tasks");
+    let task = list.get("task-002").expect("task");
+    assert_eq!(task.status, TaskStatus::Pending);
+    assert_eq!(task.assigned_to, None);
+}
+
 // -- M4-T3: team_broadcast per-recipient results ---------------------------
 
 #[tokio::test]

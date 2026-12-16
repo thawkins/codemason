@@ -58,9 +58,13 @@ impl Tool for GitBranchTool {
 
         let args: Vec<String> = args.into_iter().map(ToString::to_string).collect();
 
-        let (stdout, stderr) = crate::git::run_git_async(args, ctx.working_dir.clone()).await?;
+        let crate::git::GitTextOutput {
+            stdout,
+            stderr,
+            success,
+        } = crate::git::run_git_checked_async(args, ctx.working_dir.clone()).await?;
 
-        if !stderr.is_empty() && stdout.trim().is_empty() {
+        if !success {
             return Ok(ToolOutput {
                 content: format!("git branch error: {}", stderr.trim()),
                 metadata: None,
@@ -76,32 +80,51 @@ impl Tool for GitBranchTool {
             if trimmed.is_empty() {
                 continue;
             }
-            let is_current = trimmed.starts_with("* ");
-            let name = if is_current {
-                current_branch = Some(
-                    trimmed[2..]
-                        .split_whitespace()
-                        .next()
-                        .unwrap_or("")
-                        .to_string(),
-                );
-                trimmed[2..].to_string()
+            // `git branch` prefixes each entry with a two-character status
+            // column: `* ` for the checked-out branch, `+ ` for a branch
+            // checked out in another worktree, and `  ` otherwise. Strip it
+            // before reading the name.
+            let (is_current, rest) = if let Some(rest) = trimmed.strip_prefix("* ") {
+                (true, rest)
+            } else if let Some(rest) = trimmed.strip_prefix("+ ") {
+                (false, rest)
             } else {
-                trimmed.to_string()
+                (false, trimmed)
             };
+            let name = rest.split_whitespace().next().unwrap_or("");
+            // A detached HEAD is reported as `* (HEAD detached at <sha>)`; it
+            // is not a branch, so it is not listed and leaves `current_branch`
+            // unset.
+            if name.is_empty() || name.starts_with('(') {
+                continue;
+            }
 
             let mut tracking = None;
             if verbose {
                 // Parse tracking info from verbose output: "  main                1234abcd [origin/main: ahead 1] ..."
-                if let Some(open) = trimmed.find('[')
-                    && let Some(close) = trimmed.find(']')
+                // Only a bracket opening the field directly after the sha is
+                // the upstream, so a commit subject containing brackets is
+                // not mistaken for one, and a `]` earlier in the line cannot
+                // slice backwards.
+                let after_sha = rest
+                    .split_once(char::is_whitespace)
+                    .and_then(|(_, r)| r.trim_start().split_once(char::is_whitespace))
+                    .map(|(_, r)| r.trim_start());
+                if let Some(field) = after_sha
+                    && let Some(inner) = field.strip_prefix('[')
+                    && let Some(close) = inner.find(']')
+                    && close > 0
                 {
-                    tracking = Some(trimmed[open + 1..close].to_string());
+                    tracking = Some(inner[..close].to_string());
                 }
             }
 
+            if is_current {
+                current_branch = Some(name.to_string());
+            }
+
             branches.push(json!({
-                "name": name.split_whitespace().next().unwrap_or(""),
+                "name": name,
                 "current": is_current,
                 "tracking": tracking,
             }));

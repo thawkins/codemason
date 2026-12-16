@@ -221,8 +221,9 @@ pub fn load_config(storage: &Storage) -> Option<GitLabConfig> {
         cfg.username = user;
     }
 
-    // Only return if both fields are populated
-    config.filter(|c| !c.instance_url.is_empty() && !c.username.is_empty())
+    // Only return if the instance URL is populated: it is the only field the
+    // client needs besides the token (which `load_token_checked` resolves).
+    config.filter(|c| !c.instance_url.is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -244,8 +245,20 @@ pub fn delete_token(storage: &Storage) -> Result<()> {
 }
 
 /// Save the GitLab configuration (instance URL + username) to the database.
+///
+/// # Errors
+///
+/// Returns an error when `instance_url` is refused by
+/// [`codemason_types::url_validation::validate_instance_url`] (the token is
+/// sent to that URL), or when the store write fails.
 pub fn save_config(storage: &Storage, config: &GitLabConfig) -> Result<()> {
-    let json = serde_json::to_string(config)?;
+    let instance_url =
+        codemason_types::url_validation::validate_instance_url(&config.instance_url)?;
+    let stored = GitLabConfig {
+        instance_url,
+        username: config.username.clone(),
+    };
+    let json = serde_json::to_string(&stored)?;
     storage.set_setting(DB_SETTING_KEY, &json)
 }
 
@@ -255,12 +268,30 @@ pub fn delete_config(storage: &Storage) -> Result<()> {
 }
 
 /// Load GitLab configuration from the database only.
+///
+/// The stored `instance_url` is validated like the environment and
+/// `codemason.json` layers (the `PRIVATE-TOKEN` header goes to it); a refused
+/// value is dropped with a warning rather than used.
 fn load_config_from_db(storage: &Storage) -> Option<GitLabConfig> {
-    storage
+    let mut config: GitLabConfig = storage
         .get_setting(DB_SETTING_KEY)
         .ok()
         .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
+        .and_then(|json| serde_json::from_str(&json).ok())?;
+    match codemason_types::url_validation::validate_instance_url(&config.instance_url) {
+        Ok(validated) => {
+            config.instance_url = validated;
+            Some(config)
+        }
+        Err(e) => {
+            tracing::warn!(
+                raw = %codemason_types::sanitize::mask_url_credentials(&config.instance_url),
+                error = %e,
+                "ignoring invalid GitLab instance URL stored in settings"
+            );
+            None
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

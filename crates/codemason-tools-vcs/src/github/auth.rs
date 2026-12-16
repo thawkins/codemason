@@ -205,7 +205,22 @@ pub async fn poll_device_flow(client_id: &str, state: &DeviceFlowState) -> Resul
         .context("Failed to poll device flow")?;
 
     let body: serde_json::Value = resp.json().await?;
+    parse_poll_response(&body)
+}
 
+/// Interpret a device-flow poll response body.
+///
+/// Returns `Ok(Some(token))` once the user has authorised the device,
+/// `Ok(None)` while the user has not finished (`authorization_pending`), and
+/// an error otherwise. `slow_down` is returned as an error rather than
+/// `Ok(None)` so [`device_flow_login`] can widen the poll interval instead of
+/// polling faster than GitHub allows.
+///
+/// # Errors
+///
+/// Returns an error for `slow_down`, an expired token, a denied
+/// authorisation, or any other OAuth error reported in `error`.
+pub fn parse_poll_response(body: &serde_json::Value) -> Result<Option<String>> {
     if let Some(token) = body["access_token"].as_str() {
         return Ok(Some(token.to_string()));
     }
@@ -213,10 +228,22 @@ pub async fn poll_device_flow(client_id: &str, state: &DeviceFlowState) -> Resul
     let error = body["error"].as_str().unwrap_or("");
     match error {
         "authorization_pending" => Ok(None),
-        "slow_down" => Ok(None),
         "expired_token" => bail!("Device flow token expired - please try /github login again"),
         "access_denied" => bail!("GitHub authorization was denied"),
         other => bail!("Device flow error: {other}"),
+    }
+}
+
+/// Poll interval for the next device-flow attempt.
+///
+/// GitHub answers `slow_down` when the client polls faster than the issued
+/// interval and asks it to add 5 seconds; any other outcome keeps the interval.
+#[must_use]
+pub fn next_poll_interval(interval: std::time::Duration, slow_down: bool) -> std::time::Duration {
+    if slow_down {
+        interval + std::time::Duration::from_secs(5)
+    } else {
+        interval
     }
 }
 
@@ -244,7 +271,7 @@ where
             Ok(Some(token)) => return Ok(token),
             Ok(None) => {}
             Err(e) if e.to_string().contains("slow_down") => {
-                interval += std::time::Duration::from_secs(5);
+                interval = next_poll_interval(interval, true);
             }
             Err(e) => return Err(e),
         }

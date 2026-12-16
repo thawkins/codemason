@@ -86,7 +86,11 @@ pub const ROBOTS_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 ///
 /// Matches the masterfetch HTTP client's `User-Agent` (FR-025) so that
 /// `robots.txt` rules targeting the fetcher's UA are evaluated correctly.
-pub const DEFAULT_USER_AGENT: &str = "*";
+pub const DEFAULT_USER_AGENT: &str = crate::masterfetch::http::USER_AGENT;
+
+/// Maximum `robots.txt` pattern length accepted for matching, so a
+/// hostile-origin rule cannot make matching unbounded work.
+pub const MAX_ROBOTS_PATTERN_LEN: usize = 8 * 1024;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -236,11 +240,11 @@ impl RobotsRules {
     ///
     /// Returns the first exact-match group, or the first `*` group, or `None`.
     fn find_group(&self, ua_lower: &str) -> Option<&RuleGroup> {
-        // First pass: exact match (case-insensitive).
+        // First pass: exact or product-token match (case-insensitive).
         let mut wildcard_group: Option<&RuleGroup> = None;
         for group in &self.groups {
             for agent in &group.user_agents {
-                if agent == ua_lower {
+                if agent_matches(agent, ua_lower) {
                     return Some(group);
                 }
                 if agent == "*" && wildcard_group.is_none() {
@@ -286,6 +290,19 @@ impl RobotsRules {
     pub const fn group_count(&self) -> usize {
         self.groups.len()
     }
+}
+
+/// Whether a `robots.txt` user-agent token (`agent`) matches a full
+/// user-agent string (`ua_lower`): exact, or the UA's product token followed
+/// by `/version` (RFC 9309 product-token matching).
+fn agent_matches(agent: &str, ua_lower: &str) -> bool {
+    if agent.is_empty() || agent == "*" {
+        return false;
+    }
+    ua_lower == agent
+        || ua_lower
+            .strip_prefix(agent)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +424,7 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
                         allow: true,
                         pattern: String::new(),
                     });
-                } else {
+                } else if value.len() <= MAX_ROBOTS_PATTERN_LEN {
                     current_rules.push(PathRule {
                         allow: false,
                         pattern: value.to_string(),
@@ -417,10 +434,12 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
                 have_directives = true;
             }
             "allow" => {
-                current_rules.push(PathRule {
-                    allow: true,
-                    pattern: value.to_string(),
-                });
+                if value.len() <= MAX_ROBOTS_PATTERN_LEN {
+                    current_rules.push(PathRule {
+                        allow: true,
+                        pattern: value.to_string(),
+                    });
+                }
                 current_group_started = true;
                 have_directives = true;
             }
@@ -487,7 +506,7 @@ pub fn parse_robots_txt(raw: &str) -> RobotsRules {
 /// ```
 #[must_use]
 pub fn path_matches(pattern: &str, path: &str) -> bool {
-    if pattern.is_empty() {
+    if pattern.is_empty() || pattern.len() > MAX_ROBOTS_PATTERN_LEN {
         return false;
     }
 
@@ -502,46 +521,46 @@ pub fn path_matches(pattern: &str, path: &str) -> bool {
 
 /// Wildcard match implementing `*` (any sequence) and `$` (end anchor).
 ///
-/// Uses a standard two-pointer dynamic-programming approach for glob-style
-/// matching with a single wildcard character.
+/// Splits the pattern on `*` and searches the path segment by segment (linear
+/// work, no O(pattern x path) table). Without a trailing `$` the pattern is a
+/// prefix match per RFC 9309 S. 2.2.2.
 fn wildcard_match(pattern: &str, path: &str) -> bool {
-    let pat: Vec<char> = pattern.chars().collect();
-    let s: Vec<char> = path.chars().collect();
-    let (m, n) = (pat.len(), s.len());
-
-    // dp[i][j] = true if pattern[0..i] matches path[0..j].
-    let mut dp = vec![vec![false; n + 1]; m + 1];
-    dp[0][0] = true;
-
-    // Pattern prefixes that are all `*` match empty string.
-    for i in 1..=m {
-        if pat[i - 1] == '*' {
-            dp[i][0] = dp[i - 1][0];
-        } else {
-            break;
+    let (body, anchored) = match pattern.strip_suffix('$') {
+        Some(body) => (body, true),
+        None => (pattern, false),
+    };
+    let mut segments = body.split('*');
+    let first = segments.next().unwrap_or("");
+    let mut pos = 0;
+    if !first.is_empty() {
+        if !path.starts_with(first) {
+            return false;
         }
+        pos = first.len();
     }
-
-    for i in 1..=m {
-        for j in 1..=n {
-            match pat[i - 1] {
-                '*' => {
-                    // `*` matches zero chars (dp[i-1][j]) or more (dp[i][j-1]).
-                    dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
-                }
-                '$' if i == m => {
-                    // `$` only at end of pattern: matches only if we've
-                    // consumed the entire path.
-                    dp[i][j] = j == n && dp[i - 1][j];
-                }
-                c => {
-                    dp[i][j] = dp[i - 1][j - 1] && c == s[j - 1];
-                }
-            }
+    let rest: Vec<&str> = segments.collect();
+    let Some((last, middle)) = rest.split_last() else {
+        // No `*` in the pattern (only a trailing `$` reached here).
+        return anchored && path.len() == pos;
+    };
+    for segment in middle {
+        if segment.is_empty() {
+            continue;
         }
+        let Some(found) = path[pos..].find(segment) else {
+            return false;
+        };
+        pos += found + segment.len();
     }
-
-    dp[m][n]
+    if last.is_empty() {
+        // Trailing `*` (or `*$` with nothing after it) consumes the rest.
+        return true;
+    }
+    if anchored {
+        path[pos..].ends_with(last)
+    } else {
+        path[pos..].contains(last)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -863,6 +882,18 @@ impl RobotsChecker {
         }
     }
 
+    /// Create a new checker with a pre-populated cache and an explicit HTTP
+    /// client (used by tests that drive `robots.txt` fetches against a local
+    /// stub server).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_client(cache: RobotsCache, client: reqwest::Client) -> Self {
+        Self {
+            cache: Arc::new(Mutex::new(cache)),
+            client: Some(client),
+        }
+    }
+
     /// Check whether `url` is allowed for `user_agent` per `robots.txt`.
     ///
     /// This is the primary entry point (FR-028). It:
@@ -898,6 +929,10 @@ impl RobotsChecker {
     /// ```
     pub async fn is_allowed(&self, url: &str, user_agent: &str) -> Result<bool, RobotsError> {
         let parsed = Url::parse(url).map_err(|e| RobotsError::Parse(e.to_string()))?;
+        let scheme = parsed.scheme();
+        if scheme != "http" && scheme != "https" {
+            return Err(RobotsError::UnsupportedScheme(scheme.to_string()));
+        }
         let domain = parsed
             .host_str()
             .ok_or(RobotsError::NoHost)?

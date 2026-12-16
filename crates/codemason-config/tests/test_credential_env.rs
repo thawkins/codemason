@@ -39,6 +39,19 @@ fn test_read_credential_env_trims_and_rejects_blank() {
 #[test]
 #[serial_test::serial]
 fn test_first_credential_env_precedence_and_blank_skip() {
+    // Both non-blank: the first name wins even though the second has a value.
+    set_var("CODEMASON_TEST_CRED_PRIMARY", "first");
+    set_var("CODEMASON_TEST_CRED_SECONDARY", "second");
+    assert_eq!(
+        first_credential_env(&[
+            "CODEMASON_TEST_CRED_PRIMARY",
+            "CODEMASON_TEST_CRED_SECONDARY"
+        ])
+        .as_deref(),
+        Some("first"),
+        "the higher-precedence variable must win when both are set"
+    );
+
     set_var("CODEMASON_TEST_CRED_PRIMARY", "   ");
     set_var("CODEMASON_TEST_CRED_SECONDARY", "secondary-token");
     assert_eq!(

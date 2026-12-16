@@ -56,6 +56,6 @@ pub use local_source::{
 pub use runner::{GovCreateScaffoldError, ScaffoldStageOutcome, run_govcreate_scaffold};
 pub use url_source::{
     AcquisitionBudget, AcquisitionStats, BudgetReason, ExcludedSource, ExclusionReason,
-    GatheredCorpus, GatheredSource, UrlAcquisitionError, acquire_url, acquire_url_with_fetcher,
-    budget_exhausted,
+    GatheredCorpus, GatheredSource, RobotsGate, UrlAcquisitionError, acquire_url,
+    acquire_url_with_fetcher, acquire_url_with_fetcher_and_gate, budget_exhausted,
 };

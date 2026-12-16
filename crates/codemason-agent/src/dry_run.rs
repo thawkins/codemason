@@ -220,12 +220,15 @@ fn load_config_section(
     let mut items: Vec<ReadinessItem> = Vec::new();
     let mut loaded = false;
 
-    // Optional explicit file passed via `--config`.
+    // Optional explicit file passed via `--config`. When it is given the real
+    // loader (`src/main.rs` `load_startup_config`) reads that file and nothing
+    // else - no global, project or environment layer - so the report must be
+    // computed from the same config the run would use. Return here without
+    // reading the ambient layers.
     if let Some(path) = config_path {
         match load_config_file(path) {
             Ok(overlay) => {
                 config = Config::merge(config, overlay);
-                loaded = true;
                 items.push(ReadinessItem {
                     name: path.display().to_string(),
                     status: ReadinessStatus::Ready,
@@ -238,6 +241,16 @@ fn load_config_section(
                 message: e,
             }),
         }
+        config.config_paths.clear();
+        let status = section_status_from_items(&items);
+        return (
+            config,
+            ReadinessSection {
+                name: "config".to_string(),
+                status,
+                items,
+            },
+        );
     }
 
     // Global config: ~/.config/codemason/codemason.json
@@ -367,11 +380,16 @@ fn parse_config_str(content: &str, source: &str) -> Result<Config, String> {
             .unwrap_or("<line not found>");
         // The echoed line is whatever the user pasted into the file, so a
         // `"tavily_api_key": "..."` or a `"token": "..."` would be printed
-        // verbatim to stdout. Redact before it reaches the report.
+        // verbatim to stdout. Redact before it reaches the report. serde_json's
+        // own error message can echo the value too (a credential in a
+        // wrongly-typed field), so the whole diagnostic is redacted and then
+        // made terminal-safe, as `main.rs` does for the same parse (SEC-078).
         let problematic_line = crate::sanitize::redact_secrets(problematic_line);
-        format!(
+        let msg = format!(
             "Failed to parse {source} at line {line}, column {column}: {e}\nProblematic line: {problematic_line}"
-        )
+        );
+        let msg = crate::sanitize::redact_secrets(&msg);
+        codemason_types::sanitize_terminal::sanitize_terminal(&msg).into_owned()
     })?;
     // FR-031 (T-042): the readiness report parses the same files the real
     // loader reads, so it applies the same `tools.aliases` spelling check.
@@ -582,7 +600,7 @@ fn tools_section(tool_registry: &ToolRegistry) -> ReadinessSection {
 
     ReadinessSection {
         name: "tools".to_string(),
-        status: ReadinessStatus::Ready,
+        status: section_status_from_items(&items),
         items,
     }
 }

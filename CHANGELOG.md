@@ -195,6 +195,23 @@
   resolution failures fail closed instead of caching a keyless adapter;
   `relay_turn`'s deadline and cancellation cover `open_turn`; and container
   provisioning resolves credentials before removing a sandbox.
+- Remaining 2026-12-15 scan medium findings: permission rules keep their
+  declaration order across wildcard and permission-specific buckets (last match
+  wins) and a patternless deny fails closed; a session-search limit is capped
+  and defaults to the current workspace; remote permission replies and message
+  attachments are relayed, cancelled turns report cancellation, and the SSE
+  relay has a frame cap; the MCP orphan sweep no longer treats shared
+  interpreters or systemd user services as orphans; container secrets are
+  passed by environment variable and container Write no longer embeds the
+  payload in argv; tool event forwarders subscribe before spawning and drain
+  queued events; archive imports keep cron schedules and reject symlinked or
+  escaping paths; loop scope covers bare names, `dd of=`, `bg` and patch
+  payloads; hook output is redacted and matcher/stop-hook contracts hold;
+  research resume advances the router, applies synthesis caps and evaluation
+  to both pipelines, and keeps its brief; router logging drops the raw prompt
+  and honours timeout/context/disable settings; and the git/GitHub/GitLab,
+  masterfetch, archdoc, template, autofix, file-ops and GUI findings reported
+  in the scan are fixed with regression tests.
 - The activity log now records permission decisions: every permission prompt
   you answer, every prompt that times out (logged as a policy denial), and
   every call a rule or the directory denylist refuses. The Permissions column

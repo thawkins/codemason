@@ -557,25 +557,39 @@ impl McpClient {
                 client = client.with_client(http_client);
             }
             client = client.with_session_id(endpoint.session_id);
-            let tool_defs = client.list_tools().await;
-            let tool_count = tool_defs.len();
-            self.servers.push(McpServer {
-                id: id.to_string(),
-                config,
-                status: McpStatus::Connected,
-                tools: tool_defs,
-            });
-            self.rebuild_tool_index();
-            self.connections
-                .write()
-                .await
-                .insert(id.to_string(), McpConnection::Http(Arc::new(client)));
-            tracing::info!(
-                server_id = id,
-                tool_count,
-                "Already-running MCP server adopted and tools discovered"
-            );
-            return Ok(());
+            // A tools/list failure is not an adoption: registering the server as
+            // Connected with no tools would silently hide every tool of it. Fall
+            // through to a normal spawn instead.
+            match client.list_tools_result().await {
+                Ok(tool_defs) => {
+                    let tool_count = tool_defs.len();
+                    self.servers.push(McpServer {
+                        id: id.to_string(),
+                        config,
+                        status: McpStatus::Connected,
+                        tools: tool_defs,
+                    });
+                    self.rebuild_tool_index();
+                    self.connections
+                        .write()
+                        .await
+                        .insert(id.to_string(), McpConnection::Http(Arc::new(client)));
+                    tracing::info!(
+                        server_id = id,
+                        tool_count,
+                        "Already-running MCP server adopted and tools discovered"
+                    );
+                    return Ok(());
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        server_id = id,
+                        url = %crate::sanitize::redact_secrets(&endpoint.url),
+                        error = %error,
+                        "Already-running MCP server answered initialize but not tools/list; spawning our own"
+                    );
+                }
+            }
         }
 
         // Acquire a spawn permit to limit concurrent MCP connections.
@@ -846,7 +860,9 @@ impl McpClient {
                 client.initialize().await.map_err(|error| {
                     anyhow::anyhow!("HTTP MCP server at '{url}' failed to initialize: {error}")
                 })?;
-                let tool_defs = client.list_tools().await;
+                let tool_defs = client.list_tools_result().await.map_err(|error| {
+                    anyhow::anyhow!("HTTP MCP server at '{url}' failed to list tools: {error}")
+                })?;
 
                 tracing::info!(
                     server_id = id,
@@ -946,13 +962,10 @@ impl McpClient {
                     McpConnection::Rmcp(service, _) => {
                         match service.peer().list_all_tools().await {
                             Ok(tools) => Ok(rmcp_tools_to_defs(&tools)),
-                            Err(e) => Err(e),
+                            Err(e) => Err(anyhow::Error::from(e)),
                         }
                     }
-                    McpConnection::Http(client) => {
-                        // list_tools never errors; it returns an empty vec on failure.
-                        Ok(client.list_tools().await)
-                    }
+                    McpConnection::Http(client) => client.list_tools_result().await,
                 };
 
                 match tools_result {
@@ -1023,7 +1036,7 @@ impl McpClient {
                 let tools = service.peer().list_all_tools().await?;
                 rmcp_tools_to_defs(&tools)
             }
-            McpConnection::Http(client) => client.list_tools().await,
+            McpConnection::Http(client) => client.list_tools_result().await?,
         };
 
         if let Some(server) = self.servers.iter_mut().find(|s| s.id == server_id) {

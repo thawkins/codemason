@@ -160,6 +160,7 @@ async fn test_team_binding_spawn_into_another_team_is_refused() {
             None,
             None,
             tmp.path(),
+            codemason_agent::team::MemoryScope::None,
         )
         .await
         .expect_err("wrong team refused");

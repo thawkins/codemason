@@ -29,11 +29,11 @@ use std::sync::atomic::AtomicU32;
 use anyhow::Result;
 use codemason_agent::agent::{AgentInfo, ModelRef};
 use codemason_agent::event::{Event, EventBus, FinishReason};
-use codemason_agent::llm::ChatRequest;
+use codemason_agent::llm::{ChatContent, ChatMessage, ChatRequest};
 use codemason_agent::message::MessagePart;
 use codemason_agent::message::Role;
 use codemason_agent::permission::PermissionChecker;
-use codemason_agent::provider::ProviderRegistry;
+use codemason_agent::provider::{Provider, ProviderRegistry};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::loop_state::{LoopSpec, StopCondition};
 use codemason_agent::session::processor::SessionProcessor;
@@ -530,5 +530,57 @@ async fn test_interrupted_turn_is_persisted_for_resume() -> Result<()> {
         messages.iter().any(|m| m.role == Role::Assistant),
         "the partial assistant message is persisted"
     );
+    Ok(())
+}
+
+/// The scripted mock's `chat_delay` must yield to the runtime: the loop tests
+/// run on the current-thread runtime, where a blocking sleep would keep the
+/// test task from running until the scripted reply had already returned, so
+/// the mid-LLM window the delay exists to open would never exist.
+#[tokio::test]
+async fn test_scripted_chat_delay_yields_to_the_runtime() -> Result<()> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let provider = ScriptedProvider {
+        replies: Arc::new(Mutex::new(vec![ScriptedReply::TextOnly("late")])),
+        notify_chat: Some(tx),
+        chat_delay: Some(std::time::Duration::from_millis(200)),
+        ..Default::default()
+    };
+    let finished = Arc::new(AtomicBool::new(false));
+    let chat_task = tokio::spawn({
+        let finished = Arc::clone(&finished);
+        async move {
+            let client = provider
+                .create_client("", None, &std::collections::HashMap::new())
+                .await
+                .expect("scripted client");
+            let request = ChatRequest {
+                model: "qwen3:latest".to_string(),
+                messages: Arc::new(vec![ChatMessage {
+                    role: "user".to_string(),
+                    content: ChatContent::Text("hi".to_string()),
+                }]),
+                tools: Arc::new(vec![]),
+                temperature: None,
+                top_p: None,
+                max_tokens: None,
+                system: None,
+                options: std::collections::HashMap::new(),
+                thinking: None,
+                session_id: None,
+                request_id: None,
+                stream_timeout_secs: None,
+            };
+            let _stream = client.chat(request).await.expect("scripted chat");
+            finished.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+
+    rx.recv().await.expect("the scripted client was called");
+    assert!(
+        !finished.load(std::sync::atomic::Ordering::SeqCst),
+        "chat_delay must yield to the runtime so the test can act mid-LLM"
+    );
+    chat_task.await.expect("the chat task joins");
     Ok(())
 }

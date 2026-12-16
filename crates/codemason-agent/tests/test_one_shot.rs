@@ -3,7 +3,9 @@
 //! Audit gap: `send_one_shot` had no test references. These tests exercise the
 //! synchronous validation paths that return before any provider/network call:
 //! an unknown provider is rejected deterministically.
+#![allow(unsafe_code, clippy::await_holding_lock)]
 
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use codemason_agent::agent::ModelRef;
@@ -14,6 +16,34 @@ fn model(provider: &str, model_id: &str) -> ModelRef {
     ModelRef {
         provider_id: provider.to_string(),
         model_id: model_id.to_string(),
+    }
+}
+
+/// Removes an environment variable for the test's duration and restores it on
+/// drop.
+struct EnvGuard {
+    key: &'static str,
+    prev: Option<OsString>,
+}
+
+impl EnvGuard {
+    fn remove(key: &'static str) -> Self {
+        let prev = std::env::var_os(key);
+        // SAFETY: process-global mutation, serialised by `global_env_lock`.
+        unsafe { std::env::remove_var(key) };
+        Self { key, prev }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: restoring the value saved in `remove`.
+        unsafe {
+            match &self.prev {
+                Some(v) => std::env::set_var(self.key, v),
+                None => std::env::remove_var(self.key),
+            }
+        }
     }
 }
 
@@ -60,15 +90,17 @@ async fn test_send_one_shot_virtual_router_provider_is_not_registered() {
 #[tokio::test]
 async fn test_send_one_shot_registered_provider_without_key_errors() {
     // A registered provider whose environment key is absent and with no stored
-    // key must fail at key resolution (never proceed unauthenticated). The
-    // environment variable is removed for the duration of this test.
+    // key must fail at key resolution (never proceed unauthenticated).
+    let _env = crate::global_env_lock();
+    let _key = EnvGuard::remove("ANTHROPIC_API_KEY");
     let mut registry = ProviderRegistry::new();
     registry.register(Box::new(
         codemason_llm::providers::anthropic::AnthropicProvider,
     ));
     let registry = Arc::new(registry);
 
-    // Deterministically absent key: use a provider id with no env mapping.
+    // `anthropic` maps to ANTHROPIC_API_KEY; removing it makes the key absent
+    // even on a host where it is normally exported.
     let result = send_one_shot(
         registry,
         None,

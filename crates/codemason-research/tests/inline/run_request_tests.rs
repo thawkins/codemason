@@ -81,7 +81,9 @@ fn nested_defaults_match_legacy_flat_defaults() {
         cfg.web.web_phase_timeout_secs,
         Some(DEFAULT_WEB_PHASE_TIMEOUT_SECS)
     );
-    assert_eq!(cfg.local.max_local_sources, 10);
+    // Default config uses the 0 sentinel = derive the local budget from
+    // the selected depth (`SessionConfig::effective_local_budget`).
+    assert_eq!(cfg.local.max_local_sources, 0);
     assert!(!cfg.local.disable_local);
     assert!(!cfg.local.disable_specs);
     assert_eq!(cfg.local.local_concurrency, DEFAULT_LOCAL_CONCURRENCY);

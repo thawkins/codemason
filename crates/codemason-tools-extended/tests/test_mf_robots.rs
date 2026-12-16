@@ -248,6 +248,29 @@ fn test_path_matches_multiple_wildcards() {
 }
 
 #[test]
+fn test_path_matches_wildcard_without_end_anchor_is_prefix() {
+    // RFC 9309: without a trailing `$` the pattern is a prefix match.
+    assert!(path_matches("/*.php", "/index.php?id=1"));
+    assert!(path_matches("/*.php", "/index.php"));
+    assert!(!path_matches("/*.php", "/index.html"));
+    assert!(!path_matches("/*.php$", "/index.php?id=1"));
+}
+
+#[test]
+fn test_path_matches_rejects_oversized_pattern() {
+    let huge = "*".repeat(100_000);
+    assert!(
+        !path_matches(&huge, "/x"),
+        "a pattern longer than MAX_ROBOTS_PATTERN_LEN is refused"
+    );
+    let rules = parse_robots_txt(&format!("User-agent: *\nDisallow: {huge}\n"));
+    assert!(
+        rules.is_allowed("*", "/x"),
+        "an oversized rule is not stored"
+    );
+}
+
+#[test]
 fn test_path_matches_empty_pattern_never_matches() {
     assert!(!path_matches("", "/anything"));
     assert!(!path_matches("", "/"));
@@ -597,7 +620,14 @@ async fn test_checker_invalid_url_returns_error() {
 #[tokio::test]
 async fn test_checker_non_http_url_returns_error() {
     let checker = RobotsChecker::with_cache(RobotsCache::new());
-    assert!(checker.is_allowed("file:///etc/passwd", "*").await.is_err());
+    let err = checker
+        .is_allowed("ftp://example.com/page", "*")
+        .await
+        .expect_err("a host-carrying non-HTTP URL must be refused");
+    assert!(
+        matches!(err, codemason_tools_extended::masterfetch::robots::RobotsError::UnsupportedScheme(ref scheme) if scheme == "ftp"),
+        "expected UnsupportedScheme(ftp), got {err:?}"
+    );
 }
 
 #[tokio::test]
@@ -657,8 +687,37 @@ async fn test_checker_specific_user_agent_match() {
 
 #[tokio::test]
 async fn test_checker_default_user_agent_constant() {
-    // The DEFAULT_USER_AGENT constant should be "*" for wildcard matching.
-    assert_eq!(DEFAULT_USER_AGENT, "*");
+    // The fetcher's real User-Agent, so rules targeting `codemason` match.
+    assert_eq!(
+        DEFAULT_USER_AGENT,
+        codemason_tools_extended::masterfetch::http::USER_AGENT
+    );
+    assert!(DEFAULT_USER_AGENT.starts_with("codemason/"));
+}
+
+#[test]
+fn test_rules_match_product_token_user_agent() {
+    let rules = parse_robots_txt("User-agent: codemason\nDisallow: /private/\n");
+    assert!(
+        !rules.is_allowed(DEFAULT_USER_AGENT, "/private/secret"),
+        "the codemason group applies to the fetcher's UA"
+    );
+    assert!(rules.is_allowed(DEFAULT_USER_AGENT, "/public/page"));
+}
+
+#[test]
+fn test_rules_specific_product_group_beats_wildcard() {
+    let rules = parse_robots_txt(
+        "User-agent: *\nDisallow: /all/\n\nUser-agent: codemason\nDisallow: /only-codemason/\n",
+    );
+    assert!(
+        !rules.is_allowed(DEFAULT_USER_AGENT, "/only-codemason/x"),
+        "specific product group chosen over *"
+    );
+    assert!(
+        rules.is_allowed(DEFAULT_USER_AGENT, "/all/x"),
+        "the * group does not override the specific group"
+    );
 }
 
 #[tokio::test]
@@ -703,6 +762,73 @@ async fn test_checker_multiple_domains_independent() {
             .is_allowed("https://b.com/private/secret", "*")
             .await
             .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn test_checker_fetches_robots_txt_success_and_failures() {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("test client");
+
+    // 200 with rules -> the parsed rules apply.
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/robots.txt"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_string("User-agent: *\nDisallow: /private/\n"),
+        )
+        .mount(&server)
+        .await;
+    let checker = RobotsChecker::with_client(RobotsCache::new(), client.clone());
+    let private_url = format!("{}/private/secret", server.uri());
+    assert!(
+        !checker
+            .is_allowed(&private_url, "*")
+            .await
+            .expect("robots fetch succeeded")
+    );
+    let public_url = format!("{}/public/page", server.uri());
+    assert!(
+        checker
+            .is_allowed(&public_url, "*")
+            .await
+            .expect("robots fetch succeeded")
+    );
+
+    // 404 / 500 -> no robots.txt -> allow by default.
+    for status in [404, 500] {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path("/robots.txt"))
+            .respond_with(wiremock::ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let checker = RobotsChecker::with_client(RobotsCache::new(), client.clone());
+        let url = format!("{}/private/secret", server.uri());
+        assert!(
+            checker
+                .is_allowed(&url, "*")
+                .await
+                .expect("non-2xx allows by default"),
+            "status {status} allows by default"
+        );
+    }
+
+    // Connection failure -> allow by default.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    drop(listener);
+    let checker = RobotsChecker::with_client(RobotsCache::new(), client);
+    let url = format!("http://{addr}/private/secret");
+    assert!(
+        checker
+            .is_allowed(&url, "*")
+            .await
+            .expect("connection failure allows by default")
     );
 }
 

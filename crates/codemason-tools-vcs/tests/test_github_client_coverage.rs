@@ -538,3 +538,78 @@ fn test_detect_repo_no_repo_returns_none() {
     assert_eq!(GitHubClient::detect_repo(&dir), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// --- 2026-12-15 medium scan: repo segment guard and remote validation -------
+
+#[tokio::test]
+async fn test_repo_segment_guard_rejects_dot_and_leading_dash() {
+    let server = MockServer::start().await;
+    let c = client(&server);
+    for (owner, repo) in [
+        ("..", "user"),
+        (".", "user"),
+        ("-owner", "repo"),
+        ("owner", ".."),
+        ("owner", "-repo"),
+    ] {
+        let err = c
+            .fetch_repo_metadata(owner, repo)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("Invalid GitHub"),
+            "{owner}/{repo} must be refused, got: {err}"
+        );
+    }
+    // The identifier parser rejects the same segments.
+    assert_eq!(GitHubClient::parse_repo_url("../x"), None);
+    assert_eq!(GitHubClient::parse_repo_url("-o/r"), None);
+    assert!(GitHubClient::validate_repo_input("../x").is_err());
+}
+
+#[test]
+fn test_detect_repo_rejects_traversal_and_query_remotes() {
+    let n = UNIQUE.fetch_add(1, Ordering::SeqCst);
+    let dir = crate::test_temp_root().join(format!("vcs_detect_bad_{}_{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    git_in(&dir, &["init"]);
+    git_in(
+        &dir,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/octocat/Hello-World.git",
+        ],
+    );
+
+    for url in [
+        "https://github.com/../user.git",
+        "https://github.com/o/x/../../user.git",
+        "https://github.com/o/re?po.git",
+        "https://github.com/-o/r.git",
+    ] {
+        git_in(&dir, &["remote", "set-url", "origin", url]);
+        assert_eq!(
+            GitHubClient::detect_repo(&dir),
+            None,
+            "remote {url} must not yield an owner/repo"
+        );
+
+        // The shared helper every GitHub tool calls refuses it too.
+        let ctx = codemason_tools_vcs::ToolContext {
+            session_id: "test".to_string(),
+            working_dir: dir.clone(),
+            storage: None,
+            config: None,
+        };
+        assert!(
+            codemason_tools_vcs::github::helpers::detect_repo(&ctx).is_err(),
+            "helpers::detect_repo must refuse remote {url}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

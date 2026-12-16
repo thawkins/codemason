@@ -115,6 +115,15 @@ impl Tool for TeamAssignTaskTool {
         // FR-003/FR-017: the assignment is a claim, so it moves the status
         // through the shared transition and fires the claim hook from there.
         let task = task_store.assign(task_id, &agent_id).await?;
+        if task.status != crate::team::TaskStatus::InProgress
+            || task.assigned_to.as_deref() != Some(agent_id.as_str())
+        {
+            let owner = task.assigned_to.as_deref().unwrap_or("nobody");
+            anyhow::bail!(
+                "{}; task '{task_id}' was not assigned to '{to}' (current owner: {owner})",
+                crate::team::task_status_clause(task_id, task.status)
+            );
+        }
 
         // M4-T2: notify the assigned teammate via their mailbox so they pick
         // up the task without having to poll. This is a best-effort delivery:

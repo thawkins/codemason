@@ -90,13 +90,14 @@ impl Tool for GitMergeTool {
 
         let combined = format!("{stdout}\n{stderr}").trim().to_string();
 
-        // Detect conflicts from stderr
+        // `git merge` writes its CONFLICT lines and the "Automatic merge
+        // failed" notice to stdout, not stderr, so scan the combined output.
         let mut conflicted: Vec<String> = Vec::new();
         let has_conflicts =
-            stderr.contains("CONFLICT") || stderr.contains("Automatic merge failed");
+            combined.contains("CONFLICT") || combined.contains("Automatic merge failed");
 
         if has_conflicts {
-            for line in stderr.lines() {
+            for line in combined.lines() {
                 if line.contains("CONFLICT")
                     && let Some(start) = line.rfind("in ")
                 {

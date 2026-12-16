@@ -590,6 +590,57 @@ pub async fn import_session_archive(
         }
     }
 
+    // Resolve the loop-state destination and read every file to restore before
+    // the first persistent write. A global-state directory that cannot be
+    // resolved or created, or a loop-state entry that cannot be read, must fail
+    // the import with nothing stored - a retry would otherwise duplicate the
+    // session, its messages and its jobs.
+    let imported_cron_ids: HashMap<String, String> = cron_events
+        .iter()
+        .map(|(old_id, event)| (old_id.clone(), event.id.clone()))
+        .collect();
+    let mut pending_loop_state: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    if config.restore_loop_state {
+        let loop_state_dir = temp_dir.path().join("loop-state");
+        if loop_state_dir.exists() {
+            let data_dir = codemason_data_dir()?;
+            let loop_state_target = data_dir.join("loop-state");
+            fs::create_dir_all(&loop_state_target)
+                .context("Failed to create loop-state directory")?;
+            for entry in fs::read_dir(&loop_state_dir)? {
+                let entry = entry?;
+                // A symlink in the archive would be read *through*: pulling
+                // the linked local file into the imported job's loop state.
+                // `DirEntry::file_type` does not follow symlinks, so only a
+                // regular file is restored.
+                if !entry.file_type()?.is_file() {
+                    tracing::warn!(
+                        entry = %entry.path().display(),
+                        "ignoring non-regular loop-state archive entry"
+                    );
+                    continue;
+                }
+                let path = entry.path();
+                // State is keyed by event id. Only state whose job was
+                // imported is restored, under the new id: the exported id
+                // may name a live job on this machine whose state must
+                // not be overwritten.
+                let Some(new_id) = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .and_then(|old_id| imported_cron_ids.get(old_id))
+                else {
+                    continue;
+                };
+                let contents = fs::read(&path).with_context(|| {
+                    format!("Failed to read loop state file: {}", path.display())
+                })?;
+                pending_loop_state
+                    .push((loop_state_target.join(format!("{new_id}.txt")), contents));
+            }
+        }
+    }
+
     // Generate a new session ID and create it
     let session_id = uuid::Uuid::new_v4().to_string();
     storage.create_session(&session_id, &session_dir.to_string_lossy())?;
@@ -630,60 +681,47 @@ pub async fn import_session_archive(
 
     // Import the cron jobs validated above.
     let mut cron_jobs_imported = 0;
-    // Exported event id -> id the job was imported under, so restored loop
-    // state is written where the imported job will read it.
-    let mut imported_cron_ids: HashMap<String, String> = HashMap::new();
-    for (old_id, cron_event) in cron_events {
+    let mut created_cron_ids: Vec<String> = Vec::with_capacity(cron_events.len());
+    for (_old_id, cron_event) in cron_events {
+        let new_id = cron_event.id.clone();
         storage.insert_cron_event(&cron_event)?;
         // Bind the imported job to the imported session, so it belongs to the
         // session it came from and is exported with it again.
         storage.set_cron_event_session(&cron_event.id, &session_id)?;
-        imported_cron_ids.insert(old_id, cron_event.id);
+        created_cron_ids.push(new_id);
         cron_jobs_imported += 1;
     }
 
-    // Restore loop state files if enabled
+    // Write the loop state files staged before the first write. If one cannot
+    // be written, roll the storage writes back so a failed import leaves no
+    // partial session behind.
     let mut loop_state_restored = 0;
-    if config.restore_loop_state {
-        let loop_state_dir = temp_dir.path().join("loop-state");
-        if loop_state_dir.exists() {
-            let data_dir = codemason_data_dir()?;
-            let loop_state_target = data_dir.join("loop-state");
-            fs::create_dir_all(&loop_state_target)
-                .context("Failed to create loop-state directory")?;
-
-            for entry in fs::read_dir(&loop_state_dir)? {
-                let entry = entry?;
-                // A symlink in the archive would be copied *through*: reading
-                // the linked local file into the imported job's loop state.
-                // `DirEntry::file_type` does not follow symlinks, so only a
-                // regular file is restored.
-                if !entry.file_type()?.is_file() {
+    for (target_path, contents) in pending_loop_state {
+        if let Err(error) = fs::write(&target_path, &contents).with_context(|| {
+            format!(
+                "Failed to restore loop state file: {}",
+                target_path.display()
+            )
+        }) {
+            for cron_id in &created_cron_ids {
+                if let Err(cleanup) = storage.delete_cron_event(cron_id) {
                     tracing::warn!(
-                        entry = %entry.path().display(),
-                        "ignoring non-regular loop-state archive entry"
+                        cron_id = %cron_id,
+                        error = %cleanup,
+                        "failed to roll back an imported cron job"
                     );
-                    continue;
                 }
-                let path = entry.path();
-                // State is keyed by event id. Only state whose job was
-                // imported is restored, under the new id: the exported id
-                // may name a live job on this machine whose state must
-                // not be overwritten.
-                let Some(new_id) = path
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .and_then(|old_id| imported_cron_ids.get(old_id))
-                else {
-                    continue;
-                };
-                let target_path = loop_state_target.join(format!("{new_id}.txt"));
-                fs::copy(&path, &target_path).with_context(|| {
-                    format!("Failed to restore loop state file: {}", path.display())
-                })?;
-                loop_state_restored += 1;
             }
+            if let Err(cleanup) = storage.delete_session(&session_id) {
+                tracing::warn!(
+                    session_id = %session_id,
+                    error = %cleanup,
+                    "failed to roll back an imported session"
+                );
+            }
+            return Err(error);
         }
+        loop_state_restored += 1;
     }
 
     Ok(ImportResult {

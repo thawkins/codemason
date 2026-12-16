@@ -364,6 +364,7 @@ impl TeamStore {
         let mut config: TeamConfig = serde_json::from_str(&raw)
             .with_context(|| format!("parse {}", config_path.display()))?;
         config.migrate();
+        config.validate()?;
         let before = serde_json::to_value(&config)?;
         let out = mutate(&mut config)?;
         if serde_json::to_value(&config)? != before {
@@ -384,6 +385,7 @@ impl TeamStore {
             config.schema_version = crate::team::config::TEAM_CONFIG_SCHEMA_VERSION;
         }
         config.updated_at = Some(chrono::Utc::now());
+        config.validate()?;
 
         let json = serde_json::to_string_pretty(&config)?;
         let file_name = config_path

@@ -4,14 +4,63 @@
 //! Round-trips a session through a `.tar.gz` archive with in-memory storage and
 //! no trigger engine, then exercises the missing-session and checksum-mismatch
 //! error branches. All files live under a temp directory.
+#![allow(unsafe_code, clippy::await_holding_lock)]
 
+use std::ffi::OsString;
 use std::sync::Arc;
 
 use codemason_agent::session::archive::{
     ArchiveConfig, ImportConfig, export_session_archive, import_session_archive,
 };
 use codemason_agent::storage::Storage;
+use codemason_types::cron::{CronEvent, CronSchedule};
 use codemason_types::message::Message;
+
+/// Restores `XDG_CONFIG_HOME` on drop.
+struct EnvGuard {
+    key: &'static str,
+    prev: Option<OsString>,
+}
+
+impl EnvGuard {
+    fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let prev = std::env::var_os(key);
+        // SAFETY: process-global mutation, serialised by `global_env_lock`.
+        unsafe { std::env::set_var(key, value) };
+        Self { key, prev }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: restoring the value saved in `set`.
+        unsafe {
+            match &self.prev {
+                Some(v) => std::env::set_var(self.key, v),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+}
+
+/// The entries an archive holds, in archive order.
+fn archive_entries(path: &std::path::Path) -> Vec<String> {
+    let file = std::fs::File::open(path).expect("open archive");
+    let decoder = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(decoder);
+    archive
+        .entries()
+        .expect("archive entries")
+        .map(|entry| {
+            entry
+                .expect("valid archive entry")
+                .path()
+                .expect("entry path")
+                .display()
+                .to_string()
+        })
+        .collect()
+}
 
 fn seeded_storage() -> (Arc<Storage>, String) {
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
@@ -67,7 +116,39 @@ async fn export_then_import_round_trips_messages() {
 
 #[tokio::test]
 async fn export_config_flags_omit_optional_files() {
+    let _env = crate::global_env_lock();
+    let config_root = crate::test_temp_dir().expect("config root");
+    let _xdg = EnvGuard::set("XDG_CONFIG_HOME", config_root.path());
     let (storage, session_id) = seeded_storage();
+
+    // Seed every optional sidecar: a trigger rule, a stateful cron job bound to
+    // the session, and the job's loop-state file. Exporting with the flags off
+    // must omit all three from the archive; without them the omission would be
+    // unobservable.
+    let loop_state_dir = config_root.path().join("codemason").join("loop-state");
+    std::fs::create_dir_all(&loop_state_dir).expect("loop-state dir");
+    let mut cron = CronEvent::new(
+        "cron-optional".to_string(),
+        "general".to_string(),
+        "scheduled work".to_string(),
+        CronSchedule::repeat_now(300),
+        "every 5m".to_string(),
+        chrono::Utc::now(),
+    );
+    cron.stateful = true;
+    storage.insert_cron_event(&cron).expect("insert cron event");
+    storage
+        .set_cron_event_session("cron-optional", &session_id)
+        .expect("bind cron to session");
+    std::fs::write(loop_state_dir.join("cron-optional.txt"), "loop state body")
+        .expect("loop state file");
+    storage
+        .insert_trigger_rule(
+            &session_id,
+            &codemason_types::trigger::TriggerRule::new("a.flag exists", "run the tests"),
+        )
+        .expect("store trigger rule");
+
     let dir = crate::test_temp_dir().expect("tempdir");
     let archive_path = dir.path().join("minimal.tar.gz");
 
@@ -78,6 +159,24 @@ async fn export_config_flags_omit_optional_files() {
         include_cost: false,
     };
     export_session_archive(&storage, &session_id, &archive_path, &config).expect("export");
+
+    let entries = archive_entries(&archive_path);
+    assert!(
+        !entries.iter().any(|name| name == "triggers.json"),
+        "include_triggers=false must omit triggers.json: {entries:?}"
+    );
+    assert!(
+        !entries.iter().any(|name| name == "cron_jobs.json"),
+        "include_cron=false must omit cron_jobs.json: {entries:?}"
+    );
+    assert!(
+        !entries.iter().any(|name| name.starts_with("loop-state/")),
+        "include_loop_state=false must omit loop-state files: {entries:?}"
+    );
+
+    // The archive still carries the session itself.
+    assert!(entries.iter().any(|name| name == "transcript.json"));
+    assert!(entries.iter().any(|name| name == "manifest.json"));
 
     // Re-import with all optional import features off to cover those branches.
     let import_config = ImportConfig {

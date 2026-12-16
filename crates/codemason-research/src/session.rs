@@ -573,7 +573,9 @@ const BODY_PREVIEW_CHARS: usize = 200;
 /// Local/spec gathering knobs for a research session.
 #[derive(Debug, Clone)]
 pub struct LocalConfig {
-    /// Maximum in-project local sources to capture (default `10`).
+    /// Maximum in-project local sources to capture. `0` (the default) derives
+    /// the budget from the selected depth (`SessionConfig::effective_local_budget`);
+    /// an explicit `--max-local-sources` always wins.
     pub max_local_sources: usize,
     /// When `true`, skip the local-file scanning phase entirely.
     pub disable_local: bool,
@@ -781,6 +783,19 @@ impl SessionConfig {
             Depth::Deep => 20,
         }
     }
+
+    /// Effective local-source budget for a gather pass: an explicit
+    /// `--max-local-sources` (`max_local_sources > 0`) always wins; otherwise
+    /// the budget is derived from the selected depth via
+    /// [`Self::budget_local_sources`] (mirroring [`Self::effective_web_budget`]).
+    #[must_use]
+    pub fn effective_local_budget(&self) -> usize {
+        if self.local.max_local_sources > 0 {
+            self.local.max_local_sources
+        } else {
+            self.budget_local_sources()
+        }
+    }
 }
 
 impl Default for OutputConfig {
@@ -818,7 +833,10 @@ impl Default for WebConfig {
 impl Default for LocalConfig {
     fn default() -> Self {
         Self {
-            max_local_sources: 10,
+            // 0 = derive the effective budget from the selected depth (see
+            // `SessionConfig::effective_local_budget`); an explicit
+            // `--max-local-sources` always overrides.
+            max_local_sources: 0,
             disable_local: false,
             disable_specs: false,
             local_concurrency: crate::local_gatherer::DEFAULT_LOCAL_CONCURRENCY,
@@ -1609,6 +1627,11 @@ pub(crate) struct AssembleInput<'a> {
     pub model_label: Option<String>,
     /// Concept section, already extracted alongside synthesis.
     pub concepts_section: Option<String>,
+    /// Rendered FR-020 template body, when a template is configured.
+    pub template_body: Option<String>,
+    /// Whether the run had open-access recovery enabled (persisted on the
+    /// item so a later `/research update` replays the same policy).
+    pub open_access_recovery: bool,
     /// Finding-list cap.
     pub max_findings: usize,
     /// Progress observer.
@@ -1687,6 +1710,55 @@ impl ResearchSession {
         self.concepts_engine.clone()
     }
 
+    /// Build the page-summarizer engine for a run.
+    ///
+    /// An explicit `summarization_model` override is resolved through the
+    /// engine factory, which owns the per-provider credential and base-URL
+    /// resolution (FR-013): its own provider's endpoint receives its own key,
+    /// never the run model's. With no override, the run model's engine is
+    /// built from `self.summarizer` (whose key and base URL were resolved for
+    /// the active model's provider).
+    ///
+    /// # Returns
+    /// The engine, or `None` when no model can be resolved (page
+    /// summarization is then skipped).
+    fn page_summarizer_engine(
+        &self,
+        registry: &Arc<codemason_llm::provider::ProviderRegistry>,
+        config: &SessionConfig,
+    ) -> Option<Arc<dyn crate::analysis::AnalysisEngine>> {
+        if let Some((provider_id, model_id)) = config
+            .analysis
+            .summarization_model
+            .as_deref()
+            .and_then(parse_model_ref)
+        {
+            let Some(factory) = self.engine_factory.as_ref() else {
+                tracing::warn!(
+                    provider_id,
+                    model_id,
+                    "research: summarization model override needs an engine factory; page summarization disabled"
+                );
+                return None;
+            };
+            return Some(factory(provider_id, model_id));
+        }
+        let (provider_id, model_id) = self.model.as_deref().and_then(parse_model_ref)?;
+        let api_key = self
+            .summarizer
+            .as_ref()
+            .and_then(|s| s.api_key().map(|k| k.to_string()));
+        let base_url = self
+            .summarizer
+            .as_ref()
+            .and_then(|s| s.base_url().map(|k| k.to_string()));
+        Some(Arc::new(
+            crate::analysis::LlmAnalysisEngine::new(registry.clone(), provider_id, model_id)
+                .with_api_key(api_key)
+                .with_base_url(base_url),
+        ))
+    }
+
     /// Access the optional run-scoped per-provider search-request counter.
     /// Cloning the `Arc` shares the same totals; attach it back via
     /// [`WebGatherer::with_provider_stats`] so every gather pass in the run
@@ -1711,6 +1783,7 @@ impl ResearchSession {
         item: &ResearchItem,
         config: &SessionConfig,
         brief: Option<&str>,
+        template_body: Option<String>,
         seed_sources: Vec<Source>,
         seed_queries: Vec<String>,
         observer: Arc<dyn SessionObserver>,
@@ -1725,7 +1798,19 @@ impl ResearchSession {
             .resume_supervisor_from_checkpoint(config, &observer, &name, topic)
             .await
         {
-            Some(resumed) => resumed,
+            Some(resumed) => {
+                // The resumed run skips planning and research, so the router's
+                // skipped steps are marked here; otherwise `next_step()` stays
+                // on SupervisorPlan and synthesis/finalize never run.
+                for step in [RunStep::SupervisorPlan, RunStep::SupervisorDelegate] {
+                    router.skip_step(
+                        step,
+                        Some("resumed from checkpoint".to_string()),
+                        router_observer,
+                    );
+                }
+                resumed
+            }
             None => {
                 let (state, extraction) = self
                     .collect_supervisor_research(
@@ -1800,6 +1885,10 @@ impl ResearchSession {
                 merged_sources.push(seed);
             }
         }
+        // Apply `--max-synthesis-sources` to the supervisor/competitive path
+        // too, before synthesis and assembly (the tiered path applies it in
+        // `run_analysis`).
+        let merged_sources = Self::select_synthesis_sources(config, merged_sources);
         let (final_engine, model_label) =
             self.final_report_engine(config.models.final_report_model.as_deref());
         // A synthesis failure falls back to the mechanical digest, as in the
@@ -1815,10 +1904,19 @@ impl ResearchSession {
                 config.analysis.max_concepts,
             ),
         );
+        let has_llm_engine = !final_engine.is_noop_marker();
         let (analysis, synth_outcome, synth_detail) = match synthesized {
+            // When no LLM engine is wired in (NoopAnalysisEngine), the default
+            // analyze_with_outcome reports `Llm`; override to `NoLlm` so the
+            // event and the mechanical-fallback gating agree with the tiered
+            // path (`synthesize_with_outcome`).
             Ok((analysis, engine_outcome)) => (
                 analysis,
-                map_analysis_outcome(engine_outcome),
+                if has_llm_engine {
+                    map_analysis_outcome(engine_outcome)
+                } else {
+                    SynthesizeOutcome::NoLlm
+                },
                 truncation_detail(engine_outcome),
             ),
             Err(e) => {
@@ -1867,6 +1965,8 @@ impl ResearchSession {
                 invocation: config.invocation.clone(),
                 url_cloak: config.output.url_cloak,
                 concepts_section,
+                template_body,
+                open_access_recovery: config.resilience.open_access_recovery,
                 max_findings: config.analysis.max_findings,
                 observer: observer.clone(),
                 model_label,
@@ -1976,10 +2076,12 @@ impl ResearchSession {
             .max_search_calls
             .map(|limit| Arc::new(crate::search_budget::SearchBudget::new(Some(limit))));
         let query_cache = Arc::new(crate::search_budget::SharedQueryCache::new());
-        // Per-provider search-request counter: one shared Arc so every
-        // researcher's searches roll up into a single per-run view,
-        // reported at the end of the run.
-        let provider_stats = Arc::new(crate::provider_stats::ProviderCallStats::new());
+        // Per-provider search-request counter: reuse the session's counter (the
+        // Arc `assemble_and_write` reads through `self.provider_stats()`) so
+        // every researcher's searches roll up into the run's reported view.
+        let provider_stats = self
+            .provider_stats()
+            .unwrap_or_else(|| Arc::new(crate::provider_stats::ProviderCallStats::new()));
         let researcher_web = self.web.clone().map(|w| {
             let w = researcher_web_settings(w, config);
             let w = match &search_budget {
@@ -2163,6 +2265,8 @@ impl ResearchSession {
             invocation,
             url_cloak,
             concepts_section,
+            template_body,
+            open_access_recovery,
             max_findings,
             observer,
             model_label,
@@ -2208,28 +2312,23 @@ impl ResearchSession {
             item_with_sources.output_format = Some(output_format.as_str().to_string());
         }
         item_with_sources.url_cloak = url_cloak;
+        item_with_sources.open_access_recovery = open_access_recovery;
         item_with_sources.invocation = invocation.or_else(|| item.invocation.clone());
 
         // -- Self-Evaluation Scorecard (FR-008 / T-015) -----------------------
         // Heuristically score the assembled report and either emit the scorecard
         // as a synthesis event and embed it in the document, or leave it `None`
         // when evaluation is disabled.
-        let evaluation_scorecard = if evaluate {
-            let scorecard = crate::evaluation::evaluate_report(
-                topic,
-                brief,
-                &analysis.summary,
-                &analysis.findings,
-                &sources,
-                &output_format,
-            );
-            observer.on_event(SessionEvent::Synthesis(SynthesisEvent::Evaluation {
-                scorecard: scorecard.clone(),
-            }));
-            Some(crate::evaluation::render_scorecard(&scorecard))
-        } else {
-            None
-        };
+        let evaluation_scorecard = Self::evaluate_document(
+            evaluate,
+            &observer,
+            topic,
+            brief,
+            &analysis.summary,
+            &analysis.findings,
+            &sources,
+            &output_format,
+        );
 
         let mut doc = ResearchDocument {
             item: item_with_sources,
@@ -2253,7 +2352,7 @@ impl ResearchSession {
             polish: None,
             readability_audit: None,
             concepts: concepts_section,
-            template_body: None,
+            template_body,
             brief: brief.map(String::from),
             decomposed_queries: queries,
             output_format,
@@ -2632,6 +2731,7 @@ impl ResearchSession {
                     &item,
                     config,
                     state.effective_brief.as_deref(),
+                    template_body,
                     state.sources,
                     state.web_queries,
                     observer.clone(),
@@ -2641,10 +2741,27 @@ impl ResearchSession {
                 .await;
         }
 
-        if !self
+        if self
             .resume_from_checkpoint(config, &observer, &mut state)
             .await
         {
+            // The resumed run skips gathering, so the gather steps the router
+            // would have started are skipped here; otherwise `next_step()`
+            // stays on Decompose and every later `run_step_if` is a no-op.
+            // GapFetch is another fetching pass, so resume skips it too (a
+            // continued run must not fetch after its gather checkpoint).
+            for step in [
+                RunStep::ChapterPartition,
+                RunStep::Decompose,
+                RunStep::GapFetch,
+            ] {
+                router.skip_step(
+                    step,
+                    Some("resumed from checkpoint".to_string()),
+                    &router_observer,
+                );
+            }
+        } else {
             self.review_plan(name_str, config, &mut state).await?;
             self.gather_sources(
                 &project_root,
@@ -2715,6 +2832,18 @@ impl ResearchSession {
             concepts_section,
             template_body,
             stored_invocation,
+        );
+        // FR-008: the tiered pipeline honours `--evaluate` too, using the same
+        // scorecard block the supervisor/competitive path applies.
+        doc.evaluation_scorecard = Self::evaluate_document(
+            config.evaluate,
+            &observer,
+            &state.topic,
+            state.effective_brief.as_deref(),
+            &doc.summary,
+            &doc.findings,
+            &state.sources,
+            &doc.output_format,
         );
         let final_title = self
             .choose_final_title(&observer, &mut state, synth_outcome, &doc)
@@ -4386,13 +4515,58 @@ impl ResearchSession {
                 Some(readability_audit)
             },
             template_body,
-            brief: None,
+            brief: state.effective_brief.clone(),
             decomposed_queries: state.web_queries.clone(),
             output_format: config.output.output_format,
             comparison_table: None,
             evaluation_scorecard: None,
             provider_stats: None,
         }
+    }
+
+    /// Run the deterministic self-evaluation scorecard (FR-008 / T-015) when
+    /// `evaluate` is set, emitting `SynthesisEvent::Evaluation` and returning
+    /// the rendered section for `RESEARCH.md`.
+    ///
+    /// Shared by both assembly paths: the tiered pipeline ([`Self::build_document`]
+    /// callers) and [`Self::assemble_and_write`], so `--evaluate` behaves the
+    /// same whichever mode assembled the report.
+    ///
+    /// # Arguments
+    /// * `evaluate` - whether the scorecard is requested (`--evaluate`).
+    /// * `observer` - receives the `Evaluation` synthesis event.
+    /// * `topic` / `brief` - the research question the report answers.
+    /// * `summary` / `findings` - the assembled report body and finding list.
+    /// * `sources` - the cited sources.
+    /// * `output_format` - the report format being produced.
+    ///
+    /// # Returns
+    /// The rendered scorecard section, or `None` when evaluation is off.
+    fn evaluate_document(
+        evaluate: bool,
+        observer: &Arc<dyn SessionObserver>,
+        topic: &str,
+        brief: Option<&str>,
+        summary: &str,
+        findings: &[String],
+        sources: &[Source],
+        output_format: &OutputFormat,
+    ) -> Option<String> {
+        if !evaluate {
+            return None;
+        }
+        let scorecard = crate::evaluation::evaluate_report(
+            topic,
+            brief,
+            summary,
+            findings,
+            sources,
+            output_format,
+        );
+        observer.on_event(SessionEvent::Synthesis(SynthesisEvent::Evaluation {
+            scorecard: scorecard.clone(),
+        }));
+        Some(crate::evaluation::render_scorecard(&scorecard))
     }
 
     /// Choose the frontmatter title for the assembled document.
@@ -4888,32 +5062,9 @@ impl ResearchSession {
                 let vault = open_project_vault(project_root).await;
                 let summarizer: Option<Arc<dyn crate::page_summarizer::PageSummarizer>> =
                     self.provider_registry.as_ref().and_then(|registry| {
-                        let model_ref = config
-                            .analysis
-                            .summarization_model
-                            .as_deref()
-                            .and_then(parse_model_ref)
-                            .or_else(|| self.model.as_deref().and_then(parse_model_ref))
-                            .map(|(p, m)| (p.to_string(), m.to_string()));
-                        let (provider_id, model_id) = model_ref?;
-                        let api_key = self
-                            .summarizer
-                            .as_ref()
-                            .and_then(|s| s.api_key().map(|k| k.to_string()));
-                        let base_url = self
-                            .summarizer
-                            .as_ref()
-                            .and_then(|s| s.base_url().map(|k| k.to_string()));
+                        let engine = self.page_summarizer_engine(registry, config)?;
                         Some(
-                            Arc::new(crate::page_summarizer::LlmPageSummarizer::new(Arc::new(
-                                crate::analysis::LlmAnalysisEngine::new(
-                                    registry.clone(),
-                                    provider_id,
-                                    model_id,
-                                )
-                                .with_api_key(api_key)
-                                .with_base_url(base_url),
-                            )))
+                            Arc::new(crate::page_summarizer::LlmPageSummarizer::new(engine))
                                 as Arc<dyn crate::page_summarizer::PageSummarizer>,
                         )
                     });
@@ -4973,10 +5124,7 @@ impl ResearchSession {
             let Some(local) = &self.local else {
                 return Ok::<Vec<Source>, crate::local_gatherer::LocalGatherError>(Vec::new());
             };
-            let local_budget = config
-                .local
-                .max_local_sources
-                .max(config.budget_local_sources());
+            let local_budget = config.effective_local_budget();
             let cfg = LocalGatherConfig {
                 max_local_sources: local_budget,
                 skip_specs: config.local.disable_specs,

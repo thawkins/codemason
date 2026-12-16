@@ -665,6 +665,51 @@ async fn test_sidebar_team_rows_records_kept_until_sessions_load() {
     assert!(after.contains(&a.session), "recorded: {after}");
 }
 
+/// A storage read failure during a team refresh must not rewrite the recorded
+/// leaders from an incomplete list and erase the leader's record.
+#[tokio::test]
+async fn test_sidebar_team_rows_failed_read_keeps_the_recorded_leader() {
+    let ws = workspace("failed_read_keeps_leader");
+    let (mut app, primary) = app_with_primary(&ws);
+    let leader = app
+        .session_processor
+        .session_manager
+        .create_child_session(ws.clone(), &primary, SessionKind::Subagent)
+        .expect("leader session")
+        .id;
+    let known = format!(r#"{{"{leader}":{{"agent_name":"team-leader","team_name":"alpha"}}}}"#);
+    app.storage
+        .set_setting("team.leaders", &known)
+        .expect("record leader");
+    app.sidebar.sessions_loaded = true;
+
+    // The sessions table is unreadable for this refresh pass; `parent_of`
+    // fails for the recorded leader instead of reporting it absent.
+    {
+        let conn = app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch("ALTER TABLE sessions RENAME TO sessions_unreadable")
+            .expect("make sessions unreadable");
+    }
+    app.sidebar.dirty = false;
+    app.sidebar.teams_dirty = true;
+    refresh_if_dirty(&mut app);
+    {
+        let conn = app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch("ALTER TABLE sessions_unreadable RENAME TO sessions")
+            .expect("restore sessions");
+    }
+
+    let after = app
+        .storage
+        .get_setting("team.leaders")
+        .expect("read")
+        .expect("leaders still recorded");
+    assert!(
+        after.contains(&leader),
+        "a failed read must keep the recorded leader: {after}"
+    );
+}
+
 /// Adds a member that has not started yet (no session), as a swarm subtask
 /// waiting on its dependencies is: `Blocked` until its predecessors finish.
 fn add_unstarted_member(leader: &Leader, name: &str, agent_id: &str) {

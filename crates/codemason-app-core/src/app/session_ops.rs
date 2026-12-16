@@ -785,7 +785,14 @@ impl App {
         tokio::task::spawn_blocking(move || {
             let config = match codemason_agent::Config::load_for(&config_dir) {
                 Ok(cfg) => cfg,
-                Err(_) => codemason_agent::Config::default(),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        cwd = %config_dir.display(),
+                        "config could not be read; context snapshot uses defaults"
+                    );
+                    codemason_agent::Config::default()
+                }
             };
             let disk = compute_disk_context_partitions(
                 &working_dir,
@@ -939,7 +946,17 @@ impl App {
         {
             return false;
         }
-        let config = self.current_config();
+        let config = match codemason_agent::Config::load_for(&self.cwd_path) {
+            Ok(config) => config,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    cwd = %self.cwd_path.display(),
+                    "config could not be read; skipping auto-compaction"
+                );
+                return false;
+            }
+        };
         if !config.compaction.auto {
             return false;
         }
@@ -4378,6 +4395,9 @@ impl App {
             Ok(deleted) => {
                 if let Ok(messages) = self.storage.get_messages(&session_id) {
                     self.session.messages = messages;
+                    // Structural change: the pruned list replaced the timeline,
+                    // so the positional per-message render cache must be rebuilt.
+                    self.reset_message_cache();
                 }
                 self.append_assistant_text(&format!(
                     "From: /compact prune{}\n\nDeleted **{deleted}** superseded \
@@ -5099,6 +5119,9 @@ impl App {
         if self.code_index_graph_spawned {
             return Err("a graph build is already running".into());
         }
+        if self.code_index_reindex_spawned {
+            return Err("a reindex is already running".into());
+        }
         self.code_index_graph_spawned = true;
         let results = self.code_index_bg_result.clone();
         let spawn_result = std::thread::Builder::new()
@@ -5169,6 +5192,9 @@ impl App {
         };
         if self.code_index_reindex_spawned {
             return Err("a reindex is already running".into());
+        }
+        if self.code_index_graph_spawned {
+            return Err("a graph build is already running".into());
         }
         self.code_index_reindex_spawned = true;
         let results = self.code_index_bg_result.clone();
@@ -5406,12 +5432,14 @@ impl App {
         // is where the MCP client reads server definitions from, so discovery
         // writes there. A project-local file is used only when no global config
         // directory can be resolved.
-        let config_path = codemason_config::Config::global_config_path().unwrap_or_else(|| {
-            self.cwd_path
-                .clone()
-                .join(".codemason")
-                .join("codemason.json")
-        });
+        let config_path = codemason_config::Config::config_write_target()
+            .or_else(codemason_config::Config::global_config_path)
+            .unwrap_or_else(|| {
+                self.cwd_path
+                    .clone()
+                    .join(".codemason")
+                    .join("codemason.json")
+            });
         if let Some(parent) = config_path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {e}", parent.display()))?;
@@ -5763,7 +5791,17 @@ impl App {
     }
 
     pub(crate) fn current_config(&self) -> codemason_agent::Config {
-        codemason_agent::Config::load_for(&self.cwd_path).unwrap_or_default()
+        match codemason_agent::Config::load_for(&self.cwd_path) {
+            Ok(config) => config,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    cwd = %self.cwd_path.display(),
+                    "config could not be read; using defaults"
+                );
+                codemason_agent::Config::default()
+            }
+        }
     }
 
     /// Compute an [`LlmStatsSummary`] (averages of elapsed time, prompt and
@@ -5932,7 +5970,15 @@ impl App {
                 // Insert file path into the input and close the menu.
                 let path = entry.display.clone();
                 if let Some(active) = self.active_mention_span() {
-                    let replacement = format!("@{path}");
+                    let token = if path.chars().any(char::is_whitespace) {
+                        // A path with a space would end an unquoted mention at
+                        // the space: write it in the quoted form the parser reads.
+                        let escaped = path.replace('\\', "\\\\").replace('"', "\\\"");
+                        format!("\"{escaped}\"")
+                    } else {
+                        path
+                    };
+                    let replacement = format!("@{token}");
                     self.session
                         .input
                         .replace_range(active.at_start..active.token_end, &replacement);
@@ -6765,6 +6811,7 @@ impl App {
         use std::io::Write;
         let level_str = crate::app::helpers::log_level_str(level);
         let ts = chrono::Utc::now().to_rfc3339();
+        let message = codemason_types::sanitize::redact_secrets(message);
         let line = format!("{ts} {level_str} {message}\n");
         // SEC-codemason-tui-005 (SECTASKS T-066): every log line (raw tool output,
         // command output, stderr) was appended to a file created at the process
@@ -6879,7 +6926,8 @@ impl App {
         for entry in &self.log_entries {
             let level_str = crate::app::helpers::log_level_str(entry.level);
             let ts = chrono::Utc::now().to_rfc3339();
-            let line = format!("{ts} {level_str} {}\n", entry.message);
+            let message = codemason_types::sanitize::redact_secrets(&entry.message);
+            let line = format!("{ts} {level_str} {message}\n");
             if let Err(e) = file.write_all(line.as_bytes()) {
                 tracing::warn!(error = %e, "failed to spool log entry");
                 break;

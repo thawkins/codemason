@@ -126,6 +126,11 @@ pub const SCHEMA_VERSION: u32 = 23;
 /// without bound.
 pub const SESSION_NOTICES_MAX: usize = 50;
 
+/// Hard cap on rows returned by one `search_session_messages` call. Clamped
+/// before the `usize` is bound as `i64` for SQLite `LIMIT`, so an oversized
+/// value cannot wrap negative and become SQLite's "no limit".
+pub const SESSION_SEARCH_MAX_LIMIT: usize = 200;
+
 // PERF-071: static SQL bodies hoisted to `const &str` so the session read
 // paths build no `String` and the prepared-statement cache sees a stable
 // key.  The two variants exist only for the legacy pre-`format_version`
@@ -8922,7 +8927,10 @@ impl Storage {
         // Build the SQL query with optional filters.
         // We use a CTE to apply max_per_session if requested.
         let has_max_per_session = params.max_per_session.is_some();
-        let max_per_session = params.max_per_session.unwrap_or(0);
+        let max_per_session = params
+            .max_per_session
+            .unwrap_or(0)
+            .min(SESSION_SEARCH_MAX_LIMIT);
 
         let mut where_clauses = vec!["messages_fts MATCH ?1".to_string()];
         let mut sql_params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
@@ -8965,9 +8973,18 @@ impl Storage {
             sql_params.push(Box::new(session_id.clone()));
             param_idx += 1;
         }
+        // Filter content classes before LIMIT so the limit applies to rows the
+        // caller will actually see rather than to rows discarded afterwards.
+        if !params.include_system {
+            where_clauses.push("k.role != 'compaction'".to_string());
+        }
+        if !params.include_tools {
+            where_clauses
+                .push(r#"COALESCE(m.parts, '') NOT LIKE '%"type":"tool_call"%'"#.to_string());
+        }
 
         let where_sql = where_clauses.join(" AND ");
-        let limit = params.limit;
+        let limit = params.limit.min(SESSION_SEARCH_MAX_LIMIT);
 
         let sql = if has_max_per_session {
             // Use ROW_NUMBER() to limit per session.

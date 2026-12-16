@@ -308,3 +308,28 @@ fn test_menu_quit_takes_the_close_path() {
     );
     assert!(harness.state().app().is_running);
 }
+
+#[test]
+fn test_raw_input_hook_forwards_to_the_native_menu() {
+    let (_runtime, events, mut harness) = rig(|_| {});
+    harness.run();
+    events
+        .lock()
+        .expect("events")
+        .push(Event::Key(Chord::parse("Cmd+L").expect("chord")));
+    let ctx = egui::Context::default();
+    let mut raw = egui::RawInput::default();
+    eframe::App::raw_input_hook(harness.state_mut(), &ctx, &mut raw);
+    assert!(
+        raw.events.iter().any(|event| matches!(
+            event,
+            egui::Event::Key {
+                key: egui::Key::L,
+                pressed: true,
+                ..
+            }
+        )),
+        "the hook must forward raw input to the native menu: {:?}",
+        raw.events
+    );
+}

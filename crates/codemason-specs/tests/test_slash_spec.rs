@@ -1920,3 +1920,26 @@ fn test_feedback_log_short_multibyte_note_is_not_marked_truncated() {
     assert!(log.ends_with(&note), "note must be shown whole: {log}");
     assert!(!log.ends_with("..."), "no truncation marker: {log}");
 }
+
+#[test]
+fn test_build_tasks_md_lowercase_tasks_heading_with_no_rows_is_an_error() {
+    // `PlanParser::parse_raw` finds the tasks section case-insensitively, so a
+    // malformed lowercase `## tasks` table must be reported as a plan parse
+    // error rather than silently returning `Ok(None)`.
+    let plan_md = "## tasks\n\n| ID | Title |\n|---|---|\n";
+    let result = SpecCommand::build_tasks_md("myspec", "My Spec", plan_md);
+    assert!(
+        result.is_err(),
+        "a present but malformed `## tasks` table must be an error, got {result:?}"
+    );
+}
+
+#[test]
+fn test_build_tasks_md_absent_tasks_heading_returns_none() {
+    let plan_md = "## Overview\n\nSome prose with no tasks table.\n";
+    let result = SpecCommand::build_tasks_md("myspec", "My Spec", plan_md);
+    assert!(
+        matches!(result, Ok(None)),
+        "a plan with no tasks heading is Ok(None), got {result:?}"
+    );
+}

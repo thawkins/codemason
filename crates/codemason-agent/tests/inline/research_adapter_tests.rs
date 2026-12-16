@@ -2,6 +2,11 @@
 //! via the `#[path]` delegation left in the source file
 //! (ANTIPAT M2 inline-test migration; no behaviour change).
 
+// One test pins the env-var fallback of `resolve_base_url`, which needs the
+// Rust 2024 `unsafe` `std::env::set_var`; the workspace allows this only in
+// test code, and the test is serialised by `serial_test::serial`.
+#![allow(unsafe_code)]
+
 use super::*;
 use crate::tool::ToolOutput;
 
@@ -1164,4 +1169,174 @@ async fn test_research_adapter_head_fetch_refuses_loopback() {
         0,
         "the head fetch must not reach a loopback address"
     );
+}
+
+// -- resolve_base_url arms (2026-12-15 scan) ------------------------------
+
+fn provider_config_with_base(base_url: &str) -> crate::ProviderConfig {
+    serde_json::from_value(serde_json::json!({
+        "api": { "base_url": base_url }
+    }))
+    .expect("provider config from json")
+}
+
+#[test]
+fn test_resolve_base_url_storage_config_env_precedence() {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .set_setting("copilot_api_base", "https://storage.invalid/copilot")
+        .expect("set setting");
+    storage
+        .set_setting("generic_openai_api_base", "https://storage.invalid/openai")
+        .expect("set setting");
+    storage
+        .set_setting("azure_foundry_api_base", "https://storage.invalid/azure")
+        .expect("set setting");
+
+    // Copilot reads only the storage setting.
+    assert_eq!(
+        resolve_base_url("copilot", Some(&storage), None).as_deref(),
+        Some("https://storage.invalid/copilot")
+    );
+    assert_eq!(resolve_base_url("copilot", None, None), None);
+
+    // A storage value wins over the config fallback.
+    let mut config = Config::default();
+    config.provider.insert(
+        "generic_openai".to_string(),
+        provider_config_with_base("https://config.invalid/openai"),
+    );
+    config.provider.insert(
+        "azure_foundry".to_string(),
+        provider_config_with_base("https://config.invalid/azure"),
+    );
+    assert_eq!(
+        resolve_base_url("generic_openai", Some(&storage), Some(&config)).as_deref(),
+        Some("https://storage.invalid/openai")
+    );
+    assert_eq!(
+        resolve_base_url("azure_foundry", Some(&storage), Some(&config)).as_deref(),
+        Some("https://storage.invalid/azure")
+    );
+
+    // A blank storage setting falls through to the config value.
+    storage
+        .set_setting("generic_openai_api_base", "   ")
+        .expect("blank setting");
+    storage
+        .set_setting("azure_foundry_api_base", "")
+        .expect("blank setting");
+    assert_eq!(
+        resolve_base_url("generic_openai", Some(&storage), Some(&config)).as_deref(),
+        Some("https://config.invalid/openai")
+    );
+    assert_eq!(
+        resolve_base_url("azure_foundry", Some(&storage), Some(&config)).as_deref(),
+        Some("https://config.invalid/azure")
+    );
+
+    // No storage, no config -> the environment base URL (covered separately);
+    // unknown providers have no arm even with storage and config populated.
+    assert_eq!(
+        resolve_base_url("unknown", Some(&storage), Some(&config)),
+        None
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn test_resolve_base_url_falls_back_to_environment_and_none() {
+    let var = "GENERIC_OPENAI_API_BASE";
+    let prev = std::env::var_os(var);
+    // SAFETY: test-local env mutation, serialised by `#[serial_test::serial]`
+    // and restored below.
+    unsafe { std::env::set_var(var, "https://env.invalid/openai") };
+
+    let from_env = resolve_base_url("generic_openai", None, None);
+    let none_when_absent = {
+        // SAFETY: same env mutation as above.
+        unsafe { std::env::remove_var(var) };
+        resolve_base_url("generic_openai", None, None)
+    };
+
+    // SAFETY: restore the value saved before the test ran.
+    unsafe {
+        match prev {
+            Some(value) => std::env::set_var(var, value),
+            None => std::env::remove_var(var),
+        }
+    }
+
+    assert_eq!(from_env.as_deref(), Some("https://env.invalid/openai"));
+    assert_eq!(none_when_absent, None, "no arm configured means None");
+}
+
+// -- search_with_date_bound (2026-12-15 scan) -----------------------------
+
+#[test]
+fn test_adapter_search_with_date_bound_forwards_exclusions_and_published_after() {
+    let (as_dyn, concrete) = recording_search_adapter("mf_search");
+    let adapter = AgentWebSearchTool {
+        tool: as_dyn,
+        ctx: test_tool_context(),
+        tool_name: "mf_search".to_string(),
+        supports_exclusions: true,
+    };
+
+    let rt = tokio::runtime::Runtime::new().expect("create runtime");
+    rt.block_on(adapter.search_with_date_bound("rust", 7, &["openalex"], Some("2024-01-01")))
+        .expect("search should succeed");
+
+    let inputs = concrete
+        .inputs
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(
+        inputs[0]["exclude_engines"],
+        serde_json::json!(["openalex"])
+    );
+    assert_eq!(inputs[0]["published_after"], "2024-01-01");
+    assert_eq!(inputs[0]["query"], "rust");
+    assert_eq!(inputs[0]["max_results"], 7);
+}
+
+#[test]
+fn test_adapter_date_bound_is_omitted_for_legacy_websearch_and_when_none() {
+    let (as_dyn, concrete) = recording_search_adapter("websearch");
+    let legacy = AgentWebSearchTool {
+        tool: as_dyn,
+        ctx: test_tool_context(),
+        tool_name: "websearch".to_string(),
+        supports_exclusions: false,
+    };
+    let rt = tokio::runtime::Runtime::new().expect("create runtime");
+    rt.block_on(legacy.search_with_date_bound("rust", 5, &["openalex"], Some("2024-01-01")))
+        .expect("search should succeed");
+    {
+        let inputs = concrete
+            .inputs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(inputs[0].get("exclude_engines").is_none());
+        assert!(
+            inputs[0].get("published_after").is_none(),
+            "legacy websearch rejects unknown properties, so no date bound is sent"
+        );
+    }
+
+    let (as_dyn, concrete) = recording_search_adapter("mf_search");
+    let modern = AgentWebSearchTool {
+        tool: as_dyn,
+        ctx: test_tool_context(),
+        tool_name: "mf_search".to_string(),
+        supports_exclusions: true,
+    };
+    rt.block_on(modern.search_with_date_bound("rust", 5, &["openalex"], None))
+        .expect("search should succeed");
+    let inputs = concrete
+        .inputs
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(inputs[0].get("published_after").is_none());
 }

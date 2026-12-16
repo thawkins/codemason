@@ -517,16 +517,12 @@ fn parse_reverse(rest: &str) -> SpecCommand {
             }
             // FR-026: bare hosting flags are forwarded verbatim; their value
             // and mutual-exclusion rules stay owned by the shared /new parser.
+            // They are collected separately and appended after the loop, so a
+            // hosting flag given *before* the scaffold flags
+            // (`reverse repo --github --language rust --type cmdline`) is
+            // forwarded rather than silently dropped.
             "--github" | "--gitlab" => {
-                if !scaffold_flags.is_empty() {
-                    scaffold_flags.push(token.to_string());
-                } else {
-                    // FR-026: the hosting flags are scaffold-only. Without the
-                    // /new scaffold flags there is no recipe, and the shared
-                    // parser would report "missing required flag --language"
-                    // rather than naming the flag actually supplied.
-                    hosting_flags_only.push(token.to_string());
-                }
+                hosting_flags_only.push(token.to_string());
             }
             // A bare word that is not a flag is a stray positional; surfacing
             // it keeps the invocation from being silently misinterpreted.
@@ -554,6 +550,10 @@ fn parse_reverse(rest: &str) -> SpecCommand {
                 "{flag} requires --language and --type (it scaffolds like /new)"
             ));
         }
+    } else {
+        // The scaffold flags arrived (possibly after the hosting flag), so the
+        // hosting flags are part of the `/new` recipe after all.
+        scaffold_flags.append(&mut hosting_flags_only);
     }
 
     // A flag tail that fails /new validation keeps the command parseable and
@@ -752,7 +752,16 @@ impl SpecCommand {
                             "--parallel" => {
                                 parallel = true;
                             }
-                            _ => {}
+                            // An unrecognised flag is refused rather than ignored:
+                            // silently dropping a typo such as `--dry-runn` turned
+                            // a preview into a real implementation run.
+                            other => {
+                                return Self::Unknown(format!(
+                                    "impl-usage: unknown option '{other}' for /spec impl <spec-id> \
+                                     (expected --task <ID>, --dry-run, --ignore-checklists, \
+                                     --parallel)"
+                                ));
+                            }
                         }
                         i += 1;
                     }
@@ -981,7 +990,8 @@ impl SpecCommand {
     pub fn is_usage_error(&self) -> bool {
         matches!(self, Self::GovCreateUsage(_) | Self::ReverseUsage(_))
             || matches!(self, Self::Unknown(s) if USAGE_SUBCOMMANDS.contains(&s.as_str())
-                || s.starts_with("reverse-usage"))
+                || s.starts_with("reverse-usage")
+                || s.starts_with("impl-usage"))
     }
 
     /// Build the static help message shown by `/spec help`.
@@ -1874,6 +1884,24 @@ Rules:
         )
     }
 
+    /// Returns `true` when `plan_md` contains a `## Tasks` or `### Tasks`
+    /// heading, compared case-insensitively (as [`crate::plan_parser::PlanParser`]
+    /// locates the section).
+    ///
+    /// # Arguments
+    ///
+    /// * `plan_md` - The raw `PLAN.md` content.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a tasks heading line is present.
+    fn has_tasks_heading(plan_md: &str) -> bool {
+        plan_md.lines().any(|line| {
+            let trimmed = line.trim();
+            trimmed.eq_ignore_ascii_case("## Tasks") || trimmed.eq_ignore_ascii_case("### Tasks")
+        })
+    }
+
     /// Generate the standalone `TASKS.md` content from a PLAN.md's task table.
     ///
     /// Parses the `## Tasks` section from `plan_md` using [`PlanParser`](crate::plan_parser::PlanParser) and
@@ -1908,8 +1936,11 @@ Rules:
                 // `parse` returns an error both for "zero rows in a present
                 // table" and for a genuinely absent section. Only the latter is
                 // "no tasks" - surface the former so a malformed PLAN.md is not
-                // silently treated as having no tasks (FUNC-024).
-                if plan_md.contains("## Tasks") || plan_md.contains("### Tasks") {
+                // silently treated as having no tasks (FUNC-024). The section
+                // check is case-insensitive on a heading line, matching
+                // `PlanParser::parse_raw`, so a lowercase `## tasks` table with
+                // no valid rows is reported instead of returning `Ok(None)`.
+                if Self::has_tasks_heading(plan_md) {
                     return Err(e);
                 }
                 return Ok(None);
@@ -2676,22 +2707,21 @@ Use the `Write` tool to create all three files. Ensure the spec is clear, testab
             )));
         }
 
-        // A target that already exists is additionally canonicalised and
-        // re-checked, so a symlink cannot smuggle the write out of the root.
-        if candidate.exists() {
-            let resolved = candidate
-                .canonicalize()
-                .map_err(|e| SpecError::Io(std::io::Error::other(e)))?;
-            if !resolved.starts_with(&root_canonical) {
-                return Err(SpecError::Validation(format!(
-                    "target folder {} escapes the invoking root {} (ANTIPAT H-1)",
-                    resolved.display(),
-                    root_canonical.display()
-                )));
-            }
-        }
-
+        // The write lands in `spec_dir`, so the deepest existing ancestor of
+        // that path is canonicalised - resolving every symlink on the way down
+        // - and re-checked. This catches a symlink anywhere above or below the
+        // candidate, including one whose target does not exist yet and a
+        // pre-existing `specs` symlink inside a contained candidate.
         let spec_dir = candidate.join("specs").join(spec_id);
+        let resolved_spec_dir = deepest_existing_ancestor(&spec_dir)
+            .map_err(|e| SpecError::Io(std::io::Error::other(e)))?;
+        if !resolved_spec_dir.starts_with(&root_canonical) {
+            return Err(SpecError::Validation(format!(
+                "target folder {} escapes the invoking root {} (ANTIPAT H-1)",
+                resolved_spec_dir.display(),
+                root_canonical.display()
+            )));
+        }
         let spec_dir_exists = spec_dir.is_dir();
 
         // FR-017: refuse an existing spec without --force. The pure T-003
@@ -2909,4 +2939,54 @@ fn lexically_within(candidate: &std::path::Path, root: &std::path::Path) -> bool
     };
     candidate_parts.len() >= root_parts.len()
         && candidate_parts[..root_parts.len()] == root_parts[..]
+}
+
+/// Canonicalise the deepest existing ancestor of `path` and re-append the
+/// components that do not exist yet.
+///
+/// Used by [`SpecCommand::write_govcreate_spec`] so the containment check
+/// resolves every symlink on the way to the write target even when the target
+/// itself does not exist yet (ANTIPAT H-1): canonicalising only `path` when it
+/// exists leaves a symlinked parent - or a symlinked `specs/` inside an
+/// existing, contained target - unchecked.
+///
+/// # Arguments
+///
+/// * `path` - The path about to be created or written.
+///
+/// # Returns
+///
+/// The resolved path, or the filesystem error from canonicalising the ancestor.
+///
+/// # Errors
+///
+/// Returns [`std::io::Error`] when canonicalising the deepest existing ancestor
+/// fails.
+fn deepest_existing_ancestor(path: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path.to_path_buf();
+    loop {
+        match current.canonicalize() {
+            Ok(mut resolved) => {
+                for part in missing.iter().rev() {
+                    resolved.push(part);
+                }
+                return Ok(resolved);
+            }
+            Err(err) => {
+                // An entry that exists but cannot be canonicalised (a dangling
+                // symlink, or one whose target is unreadable) is refused rather
+                // than treated as a missing directory, which `create_dir_all`
+                // would follow out of the root.
+                if current.symlink_metadata().is_ok() {
+                    return Err(err);
+                }
+                let (Some(parent), Some(name)) = (current.parent(), current.file_name()) else {
+                    return Ok(path.to_path_buf());
+                };
+                missing.push(name.to_os_string());
+                current = parent.to_path_buf();
+            }
+        }
+    }
 }

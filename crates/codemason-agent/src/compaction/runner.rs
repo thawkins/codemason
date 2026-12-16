@@ -579,6 +579,18 @@ pub async fn compact(
         Err(e) => {
             let msg = format!("LLM summarisation call failed: {e}");
             warn!(session_id, reason, "compaction bail: {msg}");
+            // Close the pair opened by `CompressionStarted`: the consumer clears
+            // its "compressing" state only on `CompressionFinished`, so a failed
+            // summarisation would otherwise leave the session compressing for
+            // good.
+            event_bus.publish(Event::CompressionFinished {
+                session_id: session_id.to_string(),
+                original_tokens: split.original_tokens,
+                compressed_tokens: split.original_tokens,
+                compression_ratio: 1.0,
+                did_compress: false,
+                reason: reason.to_string(),
+            });
             event_bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),
                 message: format!("Context compression failed: {msg}"),

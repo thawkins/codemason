@@ -828,7 +828,6 @@ impl PromptClassifier {
             "<=",
             ">=",
             "!=",
-            "in",
             "subset",
             "union",
             "intersect",
@@ -910,11 +909,42 @@ impl PromptClassifier {
     }
 }
 
+/// Return `true` when `keyword` appears in `lower_text` (already lowercased)
+/// as a word: an occurrence that starts or ends inside another word does not
+/// count, so the short markers (`"it"`, `"pi"`, `"sum"`) cannot fire from
+/// unrelated words such as `"write"`, `"api"` or `"summary"`.
+///
+/// A marker is only boundary-checked on a side that ends in an alphanumeric
+/// character, so symbol markers (`"=>"`, `"\\frac"`, `".png"`) still match;
+/// surrounding whitespace in a marker (`" if "`) is ignored.
+fn contains_keyword(lower_text: &str, keyword: &str) -> bool {
+    let kw = keyword.trim();
+    if kw.is_empty() {
+        return false;
+    }
+    let check_start = kw.chars().next().is_some_and(|c| c.is_alphanumeric());
+    let check_end = kw.chars().next_back().is_some_and(|c| c.is_alphanumeric());
+    lower_text.match_indices(kw).any(|(start, _)| {
+        let start_ok = !check_start
+            || lower_text[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+        let end = start + kw.len();
+        let end_ok = !check_end
+            || lower_text[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric());
+        start_ok && end_ok
+    })
+}
+
 /// Count how many of `keywords` appear in `lower_text` (already lowercased).
 fn count_keywords_lower(lower_text: &str, keywords: &[&str]) -> u64 {
     let mut count = 0u64;
     for kw in keywords {
-        if lower_text.contains(kw) {
+        if contains_keyword(lower_text, kw) {
             count += 1;
         }
     }
@@ -923,7 +953,7 @@ fn count_keywords_lower(lower_text: &str, keywords: &[&str]) -> u64 {
 
 /// Check if any of `keywords` appear in `lower_text` (already lowercased).
 fn contains_any(lower_text: &str, keywords: &[&str]) -> bool {
-    keywords.iter().any(|kw| lower_text.contains(kw))
+    keywords.iter().any(|kw| contains_keyword(lower_text, kw))
 }
 
 /// Maximum number of characters to scan for keyword-based dimensions.

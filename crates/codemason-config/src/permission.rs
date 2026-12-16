@@ -210,10 +210,12 @@ pub use codemason_types::permission::PermissionDecision;
 /// construction so [`check`](Self::check) is `O(rules_for_permission)` rather
 /// than `O(total_rules)`.
 pub struct PermissionChecker {
-    /// Indexed rules by permission type for efficient lookup.
-    rules_by_permission: HashMap<Permission, Vec<(globset::GlobMatcher, PermissionAction)>>,
-    /// Wildcard rules (`Permission::Custom("*")`) that apply to all permissions.
-    wildcard_rules: Vec<(globset::GlobMatcher, PermissionAction)>,
+    /// Indexed rules by permission type for efficient lookup, each paired with
+    /// its position in the original ruleset so evaluation preserves rule order.
+    rules_by_permission: HashMap<Permission, Vec<(usize, globset::GlobMatcher, PermissionAction)>>,
+    /// Wildcard rules (`Permission::Custom("*")`) that apply to all permissions,
+    /// paired with their position in the original ruleset.
+    wildcard_rules: Vec<(usize, globset::GlobMatcher, PermissionAction)>,
     /// Permanent "always allow" grants recorded at runtime.
     always_grants: HashMap<Permission, Vec<globset::GlobMatcher>>,
 }
@@ -222,10 +224,12 @@ impl PermissionChecker {
     /// Creates a new checker with the given static ruleset.
     ///
     /// The ruleset is pre-compiled into glob matchers and indexed by
-    /// permission type. A rule with no pattern is skipped; a rule whose pattern
-    /// fails to compile is dropped with a `warn!`. A malformed **deny** rule is
-    /// not dropped silently: it is recorded as a fail-closed catch-all so an
-    /// intended `deny` protection cannot be lost to a typo (SEC-023).
+    /// permission type. A rule with no pattern is skipped for `allow`/`ask`, and
+    /// a patternless **deny** is recorded as a fail-closed catch-all; a rule whose
+    /// pattern fails to compile is dropped with a `warn!`. A malformed **deny**
+    /// rule is not dropped silently either: it is recorded as a fail-closed
+    /// catch-all so an intended `deny` protection cannot be lost to a typo
+    /// (SEC-023).
     ///
     /// # Examples
     ///
@@ -244,13 +248,28 @@ impl PermissionChecker {
     pub fn new(ruleset: PermissionRuleset) -> Self {
         let mut rules_by_permission: HashMap<
             Permission,
-            Vec<(globset::GlobMatcher, PermissionAction)>,
+            Vec<(usize, globset::GlobMatcher, PermissionAction)>,
         > = HashMap::new();
-        let mut wildcard_rules: Vec<(globset::GlobMatcher, PermissionAction)> = Vec::new();
+        let mut wildcard_rules: Vec<(usize, globset::GlobMatcher, PermissionAction)> = Vec::new();
 
         // Pre-compile and index rules by permission type
-        for rule in ruleset {
+        for (index, rule) in ruleset.into_iter().enumerate() {
             let Some(pattern) = &rule.pattern else {
+                // A patternless deny is fail-closed (a missing pattern matches
+                // all), mirroring the malformed-deny handling below.
+                if rule.action == PermissionAction::Deny
+                    && let Ok(catch_all) = globset::Glob::new("**")
+                {
+                    let matcher = catch_all.compile_matcher();
+                    if matches!(rule.permission, Permission::Custom(ref s) if s == "*") {
+                        wildcard_rules.push((index, matcher, PermissionAction::Deny));
+                    } else {
+                        rules_by_permission
+                            .entry(rule.permission.clone())
+                            .or_default()
+                            .push((index, matcher, PermissionAction::Deny));
+                    }
+                }
                 continue;
             };
             let glob = match globset::Glob::new(pattern) {
@@ -274,12 +293,12 @@ impl PermissionChecker {
                     {
                         let matcher = catch_all.compile_matcher();
                         if matches!(rule.permission, Permission::Custom(ref s) if s == "*") {
-                            wildcard_rules.push((matcher, PermissionAction::Deny));
+                            wildcard_rules.push((index, matcher, PermissionAction::Deny));
                         } else {
                             rules_by_permission
                                 .entry(rule.permission.clone())
                                 .or_default()
-                                .push((matcher, PermissionAction::Deny));
+                                .push((index, matcher, PermissionAction::Deny));
                         }
                     }
                     continue;
@@ -288,12 +307,12 @@ impl PermissionChecker {
             let matcher = glob.compile_matcher();
 
             if matches!(rule.permission, Permission::Custom(ref s) if s == "*") {
-                wildcard_rules.push((matcher, rule.action));
+                wildcard_rules.push((index, matcher, rule.action));
             } else {
                 rules_by_permission
                     .entry(rule.permission.clone())
                     .or_default()
-                    .push((matcher, rule.action));
+                    .push((index, matcher, rule.action));
             }
         }
 
@@ -351,28 +370,37 @@ impl PermissionChecker {
             }
         }
 
-        // Evaluate ruleset using indexed lookup (last matching rule wins).
-        let mut result = PermissionAction::Ask;
+        // Evaluate ruleset in the original ruleset order (last matching rule
+        // wins), whether the match came from a permission bucket or a wildcard.
+        let mut matched: Option<(usize, PermissionAction)> = None;
 
         // Permission-specific rules: check both exact and normalized buckets.
         for target in &targets {
             if let Some(rules) = self.rules_by_permission.get(target) {
-                for (matcher, action) in rules {
-                    if matcher.is_match(path) {
-                        result = action.clone();
+                for (index, matcher, action) in rules {
+                    let later = match &matched {
+                        Some((best, _)) => index > best,
+                        None => true,
+                    };
+                    if later && matcher.is_match(path) {
+                        matched = Some((*index, action.clone()));
                     }
                 }
             }
         }
 
         // Wildcard rules apply to all permissions.
-        for (matcher, action) in &self.wildcard_rules {
-            if matcher.is_match(path) {
-                result = action.clone();
+        for (index, matcher, action) in &self.wildcard_rules {
+            let later = match &matched {
+                Some((best, _)) => index > best,
+                None => true,
+            };
+            if later && matcher.is_match(path) {
+                matched = Some((*index, action.clone()));
             }
         }
 
-        result
+        matched.map_or(PermissionAction::Ask, |(_, action)| action)
     }
 
     /// Records a permanent "always allow" grant for the given permission and

@@ -25,7 +25,7 @@ use super::super::language::detect_language;
 use super::super::links::classify_links;
 use super::super::metadata::extract_metadata;
 use super::super::pdf::{extract_pdf_text, extract_pdf_title};
-use super::super::robots::RobotsChecker;
+use super::super::robots::{DEFAULT_USER_AGENT, RobotsChecker};
 use super::super::security::validate_url;
 use super::super::urlnorm::normalise_url;
 use super::super::youtube::{
@@ -274,7 +274,7 @@ async fn fetch_one_url(
     // FR-028: robots.txt check (when enabled).
     if params.respect_robots {
         let checker = RobotsChecker::new();
-        match checker.is_allowed(url, "*").await {
+        match checker.is_allowed(url, DEFAULT_USER_AGENT).await {
             Ok(false) => {
                 return robots_blocked_output(url);
             }

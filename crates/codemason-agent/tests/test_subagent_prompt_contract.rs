@@ -367,3 +367,25 @@ fn the_contract_block_is_scoped_to_primary_agents() {
         "a sub-agent must still receive its completion protocol"
     );
 }
+
+/// F019: the default permissions grant Edit and Bash with `ask`, which permits
+/// the capability (confirmed by the user). `build` must not be advertised as
+/// read-only while the guide tells the model to use it to compile and run tests;
+/// a genuinely read-only agent (`explore`) still is.
+#[test]
+fn sub_agent_block_does_not_call_ask_permission_agents_read_only() {
+    let block = sub_agent_block(&Config::default());
+
+    assert!(
+        block.contains(
+            "- `build` - Build and test agent with full tool access [can run shell commands, standard]"
+        ),
+        "build's Edit/Bash rules are `ask`, not read-only: {block}"
+    );
+    assert!(
+        block.contains(
+            "- `explore` - Exploration agent for understanding codebases [read-only, standard]"
+        ),
+        "explore's Edit/Bash rules are `deny`, so it stays read-only: {block}"
+    );
+}

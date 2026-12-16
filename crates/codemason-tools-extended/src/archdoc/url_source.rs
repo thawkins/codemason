@@ -308,6 +308,26 @@ pub async fn acquire_url(
     acquire_url_with_fetcher(url, budget, true, &fetcher).await
 }
 
+/// Decide whether `robots.txt` permits crawling a URL.
+///
+/// Injected beside [`CrawlFetcher`] so tests can exercise the refusal branch
+/// without network access.
+#[async_trait::async_trait]
+pub trait RobotsGate: Send + Sync {
+    /// `true` when crawling `url` is allowed.
+    async fn allows(&self, url: &str) -> bool;
+}
+
+/// Production gate backed by the live [`RobotsChecker`].
+struct LiveRobotsGate;
+
+#[async_trait::async_trait]
+impl RobotsGate for LiveRobotsGate {
+    async fn allows(&self, url: &str) -> bool {
+        robots_allows(url).await
+    }
+}
+
 /// Acquire a URL content reference through a caller-supplied fetcher (FR-004).
 ///
 /// Validates the start URL against the SSRF rules, checks `robots.txt` when
@@ -320,17 +340,27 @@ pub async fn acquire_url_with_fetcher(
     respect_robots: bool,
     fetcher: &dyn CrawlFetcher,
 ) -> Result<GatheredCorpus, UrlAcquisitionError> {
+    acquire_url_with_fetcher_and_gate(url, budget, respect_robots, fetcher, &LiveRobotsGate).await
+}
+
+/// [`acquire_url_with_fetcher`] with an injected [`RobotsGate`].
+pub async fn acquire_url_with_fetcher_and_gate(
+    url: &Url,
+    budget: &AcquisitionBudget,
+    respect_robots: bool,
+    fetcher: &dyn CrawlFetcher,
+    robots_gate: &dyn RobotsGate,
+) -> Result<GatheredCorpus, UrlAcquisitionError> {
     let raw = url.as_str();
+    let masked = masked_url(raw);
 
     validate_url(raw).map_err(|err| UrlAcquisitionError::Blocked {
-        url: raw.to_owned(),
+        url: masked.clone(),
         detail: err.to_string(),
     })?;
 
-    if respect_robots && !robots_allows(raw).await {
-        return Err(UrlAcquisitionError::RobotsDisallowed {
-            url: raw.to_owned(),
-        });
+    if respect_robots && !robots_gate.allows(raw).await {
+        return Err(UrlAcquisitionError::RobotsDisallowed { url: masked });
     }
 
     let started = Instant::now();
@@ -373,6 +403,7 @@ fn normalise(
     elapsed_ms: u64,
 ) -> GatheredCorpus {
     let start_domain = extract_domain(reference);
+    let masked_reference = masked_url(reference);
     let mut sources: Vec<GatheredSource> = Vec::new();
     let mut excluded: Vec<ExcludedSource> = Vec::new();
     let mut seen_excluded: HashSet<String> = HashSet::new();
@@ -381,21 +412,24 @@ fn normalise(
 
     for page in &result.pages {
         fetched.insert(page.url.as_str());
+        // Credentials and query tokens belong to the fetch, not the corpus
+        // handed to the prompt or transcript.
+        let masked_page_url = masked_url(&page.url);
         let content = page.content.trim();
         if !page.content_ok || content.is_empty() {
             push_excluded(
                 &mut excluded,
                 &mut seen_excluded,
-                &page.url,
+                &masked_page_url,
                 ExclusionReason::NoContent,
             );
             continue;
         }
         total_chars += content.chars().count();
         sources.push(GatheredSource {
-            url: page.url.clone(),
+            url: masked_page_url.clone(),
             summary: if page.summary.is_empty() {
-                page.url.clone()
+                masked_page_url
             } else {
                 page.summary.clone()
             },
@@ -409,7 +443,13 @@ fn normalise(
             continue;
         }
         let reason = classify_exclusion(start_domain.as_deref(), discovered);
-        push_excluded(&mut excluded, &mut seen_excluded, discovered, reason);
+        let masked_discovered = masked_url(discovered);
+        push_excluded(
+            &mut excluded,
+            &mut seen_excluded,
+            &masked_discovered,
+            reason,
+        );
     }
 
     let text = join_text(&sources);
@@ -424,7 +464,7 @@ fn normalise(
         .or_else(|| budget_exhausted(&stats, budget));
 
     GatheredCorpus {
-        reference: reference.to_owned(),
+        reference: masked_reference,
         sources,
         excluded,
         text,

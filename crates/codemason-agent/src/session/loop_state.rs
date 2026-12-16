@@ -452,9 +452,10 @@ const PATH_PARAM_NAMES: &[&str] = &[
 
 /// A tool-call path resolved against the loop's working directory.
 ///
-/// Resolution is lexical (no filesystem access, so a path that does not exist
-/// yet resolves too): `.` is dropped and `..` removes the component before it.
-/// Symlinks are not followed.
+/// `.` is dropped and `..` removes the component before it (so a path that
+/// does not exist yet resolves too), and symlinks in the existing prefix are
+/// resolved: a workspace link `src/helper -> ../tests/golden.rs` must meet the
+/// `tests/**` read-only glob, not the spelling `src/helper`.
 struct ResolvedPath {
     /// The path as the tool call spelled it, for the denial message.
     raw: String,
@@ -476,8 +477,8 @@ impl ResolvedPath {
                 absolute: raw.to_string(),
             };
         }
-        let base = lexical_normalize(working_dir);
-        let absolute = lexical_normalize(&base.join(raw));
+        let base = resolve_existing_symlinks(&lexical_normalize(working_dir));
+        let absolute = resolve_existing_symlinks(&lexical_normalize(&base.join(raw)));
         let relative = absolute.strip_prefix(&base).ok().map(|rel| {
             let parts: Vec<_> = rel
                 .components()
@@ -513,7 +514,7 @@ impl ResolvedPath {
 
 /// Remove `.` and resolve `..` without touching the filesystem. A `..` at the
 /// root stays at the root.
-fn lexical_normalize(path: &Path) -> PathBuf {
+pub(crate) fn lexical_normalize(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -527,6 +528,31 @@ fn lexical_normalize(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// Resolve symlinks in the longest existing prefix of `path`, then append the
+/// components that do not exist yet unchanged. A path that does not exist
+/// (or cannot be canonicalised) keeps its lexical form, so the check still
+/// works for files a tool is about to create.
+fn resolve_existing_symlinks(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = path.to_path_buf();
+    while let Some(name) = cursor.file_name().map(|n| n.to_os_string()) {
+        suffix.push(name);
+        if !cursor.pop() {
+            break;
+        }
+        if let Ok(mut canonical) = cursor.canonicalize() {
+            for component in suffix.iter().rev() {
+                canonical.push(component);
+            }
+            return canonical;
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Extract candidate filesystem paths from tool input JSON for scope /

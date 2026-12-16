@@ -30,9 +30,12 @@
 //! ```
 //! This file is shared across all sessions and all stateful cron events.
 
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use fs2::FileExt as _;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
@@ -233,14 +236,8 @@ pub fn write_inbox_entries(data_dir: &Path, entries: &[InboxEntry]) -> std::io::
         return Ok(());
     }
     let path = inbox_path(data_dir);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)?;
-    use std::io::Write;
+    let _lock = acquire_inbox_lock(data_dir)?;
+    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
     for entry in entries {
         let json = serde_json::to_string(entry).map_err(std::io::Error::other)?;
         writeln!(file, "{json}")?;
@@ -283,31 +280,59 @@ pub fn read_inbox(data_dir: &Path) -> std::io::Result<Vec<InboxEntry>> {
 
 /// Update the status of a single inbox entry by ID.
 ///
-/// Reads the entire inbox JSONL file, updates the matching entry, and
-/// rewrites the file in place. Returns `true` if the entry was found and
-/// updated, `false` if no entry with the given ID exists.
+/// Reads the entire inbox JSONL file under the inbox lock, updates the first
+/// matching entry, and rewrites the file atomically (temp file + rename).
+/// Lines that are not valid [`InboxEntry`] JSON are carried through verbatim
+/// instead of being dropped. Returns `true` if the entry was found and updated,
+/// `false` if no entry with the given ID exists.
 ///
 /// # Errors
 ///
-/// Returns an error if the file cannot be read or written.
+/// Returns an error if the lock cannot be taken or the file cannot be read or
+/// written.
 pub fn update_inbox_entry_status(
     data_dir: &Path,
     entry_id: &str,
     new_status: &str,
 ) -> std::io::Result<bool> {
-    let mut entries = read_inbox(data_dir)?;
+    let _lock = acquire_inbox_lock(data_dir)?;
+    let path = inbox_path(data_dir);
+    let content = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+
     let mut found = false;
-    for entry in &mut entries {
-        if entry.id == entry_id {
-            entry.status = new_status.to_string();
-            found = true;
-            break;
+    let mut rewritten = String::with_capacity(content.len());
+    for line in content.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<InboxEntry>(line) {
+            Ok(mut entry) if !found && entry.id == entry_id => {
+                entry.status = new_status.to_string();
+                found = true;
+                let json = serde_json::to_string(&entry).map_err(std::io::Error::other)?;
+                rewritten.push_str(&json);
+                rewritten.push('\n');
+            }
+            Ok(_) => {
+                rewritten.push_str(line);
+                rewritten.push('\n');
+            }
+            Err(e) => {
+                warn!(error = %e, "preserving malformed inbox entry on rewrite");
+                rewritten.push_str(line);
+                rewritten.push('\n');
+            }
         }
     }
-    if found {
-        rewrite_inbox(data_dir, &entries)?;
+    if !found {
+        return Ok(false);
     }
-    Ok(found)
+    write_inbox_atomically(data_dir, &rewritten)?;
+    Ok(true)
 }
 
 /// Remove all inbox entries, deleting the JSONL file.
@@ -318,6 +343,7 @@ pub fn update_inbox_entry_status(
 ///
 /// Returns an error if the file exists but cannot be deleted.
 pub fn clear_inbox(data_dir: &Path) -> std::io::Result<usize> {
+    let _lock = acquire_inbox_lock(data_dir)?;
     let path = inbox_path(data_dir);
     match std::fs::read_to_string(&path) {
         Ok(content) => {
@@ -331,23 +357,30 @@ pub fn clear_inbox(data_dir: &Path) -> std::io::Result<usize> {
     }
 }
 
-/// Rewrite the entire inbox JSONL file with the given entries (overwrite mode).
-fn rewrite_inbox(data_dir: &Path, entries: &[InboxEntry]) -> std::io::Result<()> {
+/// Write the inbox JSONL content to a sibling temp file and rename it over the
+/// live path, so a crash or concurrent reader never sees a truncated inbox.
+/// The caller must hold the inbox lock.
+fn write_inbox_atomically(data_dir: &Path, content: &str) -> std::io::Result<()> {
     let path = inbox_path(data_dir);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&path)?;
-    use std::io::Write;
-    for entry in entries {
-        let json = serde_json::to_string(entry).map_err(std::io::Error::other)?;
-        writeln!(file, "{json}")?;
+    let tmp_path = path.with_file_name(format!("inbox.jsonl.{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&tmp_path)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp_path, &path)
+    })();
+    if result.is_err() {
+        // INTENTIONAL: best-effort cleanup of the temp file after a failed write
+        let _ = std::fs::remove_file(&tmp_path);
     }
-    Ok(())
+    result
 }
 
 // -- Prompt Injection --------------------------------------------------
@@ -412,6 +445,29 @@ fn loop_state_path(data_dir: &Path, event_id: &str) -> PathBuf {
 /// from the cron execution logs in `<data_dir>/log/`.
 fn inbox_path(data_dir: &Path) -> PathBuf {
     data_dir.join("log").join("inbox").join("inbox.jsonl")
+}
+
+/// Acquire an exclusive advisory `flock` on the inbox's companion lock file.
+///
+/// Every inbox mutation (append, status update, clear) holds this lock, so a
+/// read-modify-write cannot drop an entry appended by another session or cron
+/// run. The lock lives beside the inbox and is created with its directory.
+fn acquire_inbox_lock(data_dir: &Path) -> std::io::Result<File> {
+    let path = inbox_path(data_dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut lock_name = path.into_os_string();
+    lock_name.push(".lock");
+    let lock = PathBuf::from(lock_name);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock)?;
+    file.lock_exclusive()?;
+    Ok(file)
 }
 
 // -- Tests -------------------------------------------------------------

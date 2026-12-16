@@ -333,3 +333,35 @@ fn test_project_include_cannot_reach_global_config_dir() {
         "global config content must not be inlined: {content}"
     );
 }
+
+/// F174: a non-cyclic include chain deeper than `MAX_INCLUDE_DEPTH` (16) is
+/// cut at the depth cap with the rejection marker instead of recursing further.
+#[test]
+fn test_include_chain_stops_at_max_depth() {
+    let dir = crate::test_temp_dir().unwrap();
+    // n1 -> n2 -> ... -> n17, with AGENTS.md including n1. The include of n17
+    // is attempted at depth 16, so the depth guard must reject it.
+    for i in 1..=17 {
+        let body = if i < 17 {
+            format!("depth-{i}\n@n{}.md\n", i + 1)
+        } else {
+            format!("depth-{i}\n")
+        };
+        fs::write(dir.path().join(format!("n{i}.md")), body).unwrap();
+    }
+    fs::write(dir.path().join("AGENTS.md"), "root\n@n1.md\n").unwrap();
+
+    let content = load(dir.path());
+    assert!(
+        content.contains("depth-16"),
+        "content up to the depth cap must be included: {content}"
+    );
+    assert!(
+        !content.contains("depth-17"),
+        "content past the depth cap must not be expanded: {content}"
+    );
+    assert!(
+        content.contains("<!-- include rejected (max depth 16 exceeded): n17.md -->"),
+        "the depth cap must emit the rejection marker: {content}"
+    );
+}

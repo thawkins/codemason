@@ -105,6 +105,11 @@ pub const DEFAULT_MAX_FILES: usize = 100;
 /// URL and local acquisition hand similarly-sized corpora to extraction.
 pub const DEFAULT_LOCAL_MAX_TOTAL_CHARS: usize = 200_000;
 
+/// Maximum excluded-path entries kept in the corpus record, so a large ignored
+/// tree (for example `node_modules` or `target`) cannot grow the report
+/// without bound.
+pub const MAX_LOCAL_EXCLUDED_ENTRIES: usize = 256;
+
 /// The measured outcome of a local acquisition, as the pure budget check
 /// needs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -275,15 +280,23 @@ pub fn acquire_local(path: &Path, budget: &LocalAcquisitionBudget) -> GatheredCo
     // that finished the candidate list naturally.
     let mut stopped_early = false;
 
-    // Collect the candidate files first so the walk order is deterministic:
-    // a single-file reference is a one-element list, a directory reference
-    // walks depth-first with each level sorted lexically.
-    let mut candidates: Vec<PathBuf> = Vec::new();
+    // Walk the tree depth-first in lexical order, processing each file as its
+    // directory is discovered so the budget (deadline, file cap, character
+    // cap) bounds the walk itself rather than only the extraction that
+    // follows a complete enumeration.
     if path.is_file() {
-        candidates.push(path.to_path_buf());
+        stopped_early = process_local_file(
+            path,
+            budget,
+            started,
+            &mut sources,
+            &mut excluded,
+            &mut seen_excluded,
+            &mut stats,
+        );
     } else if path.is_dir() {
         let mut stack = vec![path.to_path_buf()];
-        while let Some(current) = stack.pop() {
+        'walk: while let Some(current) = stack.pop() {
             let Ok(read_dir) = std::fs::read_dir(&current) else {
                 push_local_excluded(
                     &mut excluded,
@@ -311,99 +324,25 @@ pub fn acquire_local(path: &Path, budget: &LocalAcquisitionBudget) -> GatheredCo
             }
             files.sort();
             subdirs.sort();
-            candidates.extend(files);
+            for file in &files {
+                if process_local_file(
+                    file,
+                    budget,
+                    started,
+                    &mut sources,
+                    &mut excluded,
+                    &mut seen_excluded,
+                    &mut stats,
+                ) {
+                    stopped_early = true;
+                    break 'walk;
+                }
+            }
             // Push subdirs in reverse so the lexical-first directory pops
             // first, keeping a deterministic depth-first order.
             for subdir in subdirs.into_iter().rev() {
                 stack.push(subdir);
             }
-        }
-    }
-
-    for file in candidates {
-        let elapsed_now = started.elapsed().as_millis() as u64;
-        stats.elapsed_ms = elapsed_now;
-        // The deadline is checked per file before extraction; with a zero
-        // deadline at least the first supported file is still attempted so the
-        // reason (Deadline) is reported rather than a bare empty corpus.
-        if elapsed_now >= budget.deadline_ms && !sources.is_empty() {
-            stopped_early = true;
-            break;
-        }
-        if stats.files_extracted >= budget.max_files || stats.total_chars >= budget.max_total_chars
-        {
-            // `stopped_early` marks only a walk cut short by budget pressure -
-            // reaching the end of the candidate list is natural completion,
-            // not budget exhaustion.
-            stopped_early = true;
-            break;
-        }
-
-        let label = file.display().to_string();
-        if !is_supported_document(&file) {
-            push_local_excluded(
-                &mut excluded,
-                &mut seen_excluded,
-                &file,
-                LocalExclusionReason::UnsupportedFormat,
-            );
-            continue;
-        }
-
-        stats.files_extracted += 1;
-        let document = match extract_file_as_markdown(&file) {
-            Ok(document) => document,
-            Err(_) => {
-                push_local_excluded(
-                    &mut excluded,
-                    &mut seen_excluded,
-                    &file,
-                    LocalExclusionReason::ReadFailed,
-                );
-                continue;
-            }
-        };
-        let content = document.content.trim();
-        if content.is_empty() {
-            push_local_excluded(
-                &mut excluded,
-                &mut seen_excluded,
-                &file,
-                LocalExclusionReason::NoContent,
-            );
-            continue;
-        }
-
-        let remaining = budget.max_total_chars.saturating_sub(stats.total_chars);
-        // Count characters once per document rather than scanning the
-        // (potentially ~200KB) body up to three times. Truncation slices at a
-        // char boundary via `char_indices` so no re-allocation is needed when
-        // the body fits.
-        let n_chars = content.chars().count();
-        let content: String = if n_chars > remaining {
-            let byte_end = content
-                .char_indices()
-                .nth(remaining)
-                .map_or(content.len(), |(byte_idx, _)| byte_idx);
-            content[..byte_end].to_owned()
-        } else {
-            content.to_owned()
-        };
-        stats.total_chars += n_chars.min(remaining);
-
-        sources.push(GatheredSource {
-            url: label.clone(),
-            summary: label,
-            // Local documents have no web page type; `Docs` is the nearest
-            // truthful classification for architecture documents.
-            page_type: PageType::Docs,
-            content,
-        });
-        stats.elapsed_ms = started.elapsed().as_millis() as u64;
-
-        if stats.total_chars >= budget.max_total_chars {
-            stopped_early = true;
-            break;
         }
     }
 
@@ -436,13 +375,108 @@ pub fn acquire_local(path: &Path, budget: &LocalAcquisitionBudget) -> GatheredCo
     }
 }
 
-/// Record an excluded path once, preserving first-occurrence order.
+/// Process one walked file, honouring the budget first. Returns `true` when
+/// the walk should stop under budget pressure.
+fn process_local_file(
+    file: &Path,
+    budget: &LocalAcquisitionBudget,
+    started: Instant,
+    sources: &mut Vec<GatheredSource>,
+    excluded: &mut Vec<ExcludedSource>,
+    seen_excluded: &mut HashSet<String>,
+    stats: &mut LocalAcquisitionStats,
+) -> bool {
+    let elapsed_now = started.elapsed().as_millis() as u64;
+    stats.elapsed_ms = elapsed_now;
+    // The deadline is checked per file before extraction; with a zero
+    // deadline at least the first supported file is still attempted so the
+    // reason (Deadline) is reported rather than a bare empty corpus.
+    if elapsed_now >= budget.deadline_ms && !sources.is_empty() {
+        return true;
+    }
+    if stats.files_extracted >= budget.max_files || stats.total_chars >= budget.max_total_chars {
+        // `stopped_early` marks only a walk cut short by budget pressure -
+        // reaching the end of the candidate list is natural completion, not
+        // budget exhaustion.
+        return true;
+    }
+
+    let label = file.display().to_string();
+    if !is_supported_document(file) {
+        push_local_excluded(
+            excluded,
+            seen_excluded,
+            file,
+            LocalExclusionReason::UnsupportedFormat,
+        );
+        return false;
+    }
+
+    stats.files_extracted += 1;
+    let document = match extract_file_as_markdown(file) {
+        Ok(document) => document,
+        Err(_) => {
+            push_local_excluded(
+                excluded,
+                seen_excluded,
+                file,
+                LocalExclusionReason::ReadFailed,
+            );
+            return false;
+        }
+    };
+    let content = document.content.trim();
+    if content.is_empty() {
+        push_local_excluded(
+            excluded,
+            seen_excluded,
+            file,
+            LocalExclusionReason::NoContent,
+        );
+        return false;
+    }
+
+    let remaining = budget.max_total_chars.saturating_sub(stats.total_chars);
+    // Count characters once per document rather than scanning the
+    // (potentially ~200KB) body up to three times. Truncation slices at a
+    // char boundary via `char_indices` so no re-allocation is needed when the
+    // body fits.
+    let n_chars = content.chars().count();
+    let content: String = if n_chars > remaining {
+        let byte_end = content
+            .char_indices()
+            .nth(remaining)
+            .map_or(content.len(), |(byte_idx, _)| byte_idx);
+        content[..byte_end].to_owned()
+    } else {
+        content.to_owned()
+    };
+    stats.total_chars += n_chars.min(remaining);
+
+    sources.push(GatheredSource {
+        url: label.clone(),
+        summary: label,
+        // Local documents have no web page type; `Docs` is the nearest
+        // truthful classification for architecture documents.
+        page_type: PageType::Docs,
+        content,
+    });
+    stats.elapsed_ms = started.elapsed().as_millis() as u64;
+
+    stats.total_chars >= budget.max_total_chars
+}
+
+/// Record an excluded path once, preserving first-occurrence order, up to
+/// [`MAX_LOCAL_EXCLUDED_ENTRIES`].
 fn push_local_excluded(
     excluded: &mut Vec<ExcludedSource>,
     seen: &mut HashSet<String>,
     path: &Path,
     reason: LocalExclusionReason,
 ) {
+    if excluded.len() >= MAX_LOCAL_EXCLUDED_ENTRIES {
+        return;
+    }
     let key = path.display().to_string();
     if seen.insert(key.clone()) {
         excluded.push(ExcludedSource {

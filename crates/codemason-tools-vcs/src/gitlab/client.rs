@@ -415,7 +415,12 @@ impl GitLabClient {
         let path = if prefix.is_empty() {
             format!("/projects/{encoded}/repository/tree")
         } else {
-            format!("/projects/{encoded}/repository/tree?path={prefix}")
+            // SEC: a directory name may contain `&`, `#` or a space; encode it
+            // so the query carries the path instead of injecting parameters.
+            format!(
+                "/projects/{encoded}/repository/tree?path={}",
+                crate::percent::encode_component(prefix)
+            )
         };
         let value = self.get(&path).await?;
         let items = parse_gitlab_tree_entries(&value);

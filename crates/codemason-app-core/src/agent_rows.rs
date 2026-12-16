@@ -617,7 +617,7 @@ pub fn perform(app: &mut App, verb: AgentVerb, target: &AgentTarget) {
                 app.suspend_agent_task(&task);
             }
             for agent_id in members_with(app, session_id, AgentVerb::Pause) {
-                app.dispatch_suspend_teammate(team_name, &agent_id);
+                app.dispatch_suspend_teammate_in(team_name, session_id, &agent_id);
             }
         }
         (
@@ -631,7 +631,7 @@ pub fn perform(app: &mut App, verb: AgentVerb, target: &AgentTarget) {
                 app.resume_agent_task(&task);
             }
             for agent_id in members_with(app, session_id, AgentVerb::Run) {
-                app.dispatch_resume_teammate(team_name, &agent_id);
+                app.dispatch_resume_teammate_in(team_name, session_id, &agent_id);
             }
         }
         (

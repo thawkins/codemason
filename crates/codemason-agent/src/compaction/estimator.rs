@@ -139,7 +139,7 @@ fn json_serialized_len(value: &serde_json::Value) -> usize {
 /// attached screenshot estimate as ~166 000 tokens, so pre-send compaction fired
 /// on the very first turn after `Alt+V` and summarised the conversation - and the
 /// image with it - before the model ever saw it. The image is still *detected* by
-/// its URI length (see [`message_content_bytes`]); only its cost is per-image.
+/// its URI length (see [`message_shape`]); only its cost is per-image.
 #[must_use]
 pub fn estimate_message_tokens(message: &ChatMessage) -> usize {
     let mut bytes = message.role.len();
@@ -248,10 +248,10 @@ pub fn estimate_chat_request_tokens(request: &ChatRequest) -> usize {
 /// [`estimate_request_tokens`] for the same inputs (see the unit test that
 /// drives the tracker through append / in-place-edit / shrink sequences).
 pub struct RequestTokenTracker {
-    /// `(estimated_cost, content_byte_len)` per message, in list order. The
-    /// byte length is a cheap change detector: a message whose serialised byte
-    /// length is unchanged keeps its previous cost.
-    per_message: Vec<(usize, usize)>,
+    /// `(estimated_cost, message_shape)` per message, in list order. The shape
+    /// is a cheap change detector: a message whose serialised byte length and
+    /// image count are both unchanged keeps its previous cost.
+    per_message: Vec<(usize, (usize, usize))>,
     /// Running total of the per-message costs.
     message_total: usize,
     /// Cached tool-definition token cost.
@@ -302,20 +302,20 @@ impl RequestTokenTracker {
             self.reset();
         }
         for (i, msg) in messages.iter().enumerate() {
-            let byte_len = message_content_bytes(msg);
+            let shape = message_shape(msg);
             match self.per_message.get_mut(i) {
                 Some(entry) => {
-                    if entry.1 == byte_len {
+                    if entry.1 == shape {
                         continue;
                     }
                     self.message_total -= entry.0;
                     let cost = estimate_message_tokens(msg);
-                    *entry = (cost, byte_len);
+                    *entry = (cost, shape);
                     self.message_total += cost;
                 }
                 None => {
                     let cost = estimate_message_tokens(msg);
-                    self.per_message.push((cost, byte_len));
+                    self.per_message.push((cost, shape));
                     self.message_total += cost;
                 }
             }
@@ -332,10 +332,17 @@ impl RequestTokenTracker {
     }
 }
 
-/// The serialised byte length of a message's role + content, matching the
-/// accounting in [`estimate_message_tokens`]. Used as a cheap change detector.
-fn message_content_bytes(message: &ChatMessage) -> usize {
+/// `(byte length, image count)` of a message's role + content, used as a cheap
+/// change detector for [`RequestTokenTracker`].
+///
+/// The byte length matches the accounting in [`estimate_message_tokens`]. The
+/// image count is part of the key because an image part costs a fixed
+/// [`IMAGE_TOKEN_ESTIMATE`] whatever its URL length: swapping an image for
+/// equal-length text, or two images for one of the same total length, leaves
+/// the byte length unchanged while the cost changes.
+fn message_shape(message: &ChatMessage) -> (usize, usize) {
     let mut bytes = message.role.len();
+    let mut images = 0usize;
     match &message.content {
         ChatContent::Text(text) => bytes += text.len(),
         ChatContent::Parts(parts) => {
@@ -350,13 +357,16 @@ fn message_content_bytes(message: &ChatMessage) -> usize {
                         content,
                         ..
                     } => bytes += tool_use_id.len() + content.len(),
-                    ContentPart::ImageUrl { url } => bytes += url.len(),
+                    ContentPart::ImageUrl { url } => {
+                        bytes += url.len();
+                        images += 1;
+                    }
                     ContentPart::Reasoning { text, .. } => bytes += text.len(),
                 }
             }
         }
     }
-    bytes
+    (bytes, images)
 }
 
 /// Convert a raw byte count into a token estimate using [`CHARS_PER_TOKEN`].

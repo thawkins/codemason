@@ -1004,7 +1004,8 @@ async fn session_skips_local_phase_when_disable_local_is_true() {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    /// Minimal `LocalTool` that would otherwise emit one local source.
+    /// `LocalTool` that yields one matching local source when the local phase
+    /// does run, so the `--no-local` gate is what suppresses it.
     #[derive(Default)]
     struct SingleLocalTool;
     #[async_trait::async_trait]
@@ -1012,17 +1013,20 @@ async fn session_skips_local_phase_when_disable_local_is_true() {
     // Trait impls for different mock types; cannot be deduplicated.
     impl LocalTool for SingleLocalTool {
         async fn glob(&self, _root: &Path, _pattern: &str) -> anyhow::Result<Vec<PathBuf>> {
-            Ok(Vec::new())
+            Ok(vec![PathBuf::from("src/lib.rs")])
         }
         async fn grep(
             &self,
             _path: &Path,
             _terms: &[String],
         ) -> anyhow::Result<Vec<crate::local_gatherer::GrepMatch>> {
-            Ok(Vec::new())
+            Ok(vec![crate::local_gatherer::GrepMatch {
+                line: 1,
+                text: "Rust async is great".into(),
+            }])
         }
         async fn read(&self, _path: &Path) -> anyhow::Result<String> {
-            Ok(String::new())
+            Ok("Rust async is great".into())
         }
         async fn list_specs(&self, _root: &Path) -> anyhow::Result<Vec<String>> {
             Ok(Vec::new())
@@ -1044,9 +1048,43 @@ async fn session_skips_local_phase_when_disable_local_is_true() {
         Arc::new(crate::analysis::NoopAnalysisEngine),
     );
     let observer = Arc::new(CollectObserver::default());
+    // Control: with the flag off the same tool yields a local source, so the
+    // zero below can only come from the `disable_local` gate.
+    let control_cfg = SessionConfig {
+        input: InputConfig {
+            topic: "Rust async".into(),
+            ..InputConfig::default()
+        },
+        local: LocalConfig {
+            disable_local: false,
+            disable_specs: true,
+            ..LocalConfig::default()
+        },
+        clarify: false,
+        ..SessionConfig::default()
+    };
+    let control = session
+        .run(
+            "rust-async-on",
+            "Rust Async",
+            &control_cfg,
+            Arc::new(NoopObserver),
+        )
+        .await
+        .unwrap();
+    let control_local = control
+        .sources
+        .iter()
+        .filter(|s| matches!(s, Source::Local { .. }))
+        .count();
+    assert!(
+        control_local >= 1,
+        "the fixture tool must yield a local source when the local phase runs"
+    );
+
     let cfg = SessionConfig {
         input: InputConfig {
-            topic: "well scoped research topic".into(),
+            topic: "Rust async".into(),
             ..InputConfig::default()
         },
         local: LocalConfig {
@@ -1411,13 +1449,11 @@ fn use_iterative_only_when_iterations_or_deep() {
         },
         ..SessionConfig::default()
     };
-    assert!(none.analysis.iterations.is_none() && none.analysis.depth != Some(Depth::Deep));
-    assert!(shallow.analysis.iterations.is_none() && shallow.analysis.depth != Some(Depth::Deep));
-    assert!(standard.analysis.iterations.is_none() && standard.analysis.depth != Some(Depth::Deep));
-    assert!(deep.analysis.iterations.is_some() || deep.analysis.depth == Some(Depth::Deep));
-    assert!(
-        iterations.analysis.iterations.is_some() || iterations.analysis.depth == Some(Depth::Deep)
-    );
+    assert!(!ResearchSession::uses_iterative(&none));
+    assert!(!ResearchSession::uses_iterative(&shallow));
+    assert!(!ResearchSession::uses_iterative(&standard));
+    assert!(ResearchSession::uses_iterative(&deep));
+    assert!(ResearchSession::uses_iterative(&iterations));
 }
 
 #[tokio::test]
@@ -2254,8 +2290,41 @@ async fn from_file_pdf_auto_enables_pdf_web_sources() {
         ..SessionConfig::default()
     };
 
-    // The test only needs to verify the effective flag is enabled; the
-    // actual extraction may fail due to the stub PDF content, so we allow
+    // The effective flag: a .pdf --from-file seed implies PDF web sources even
+    // with `--use-pdf` off, while a non-PDF seed (or no seed) with the flag off
+    // does not.
+    assert!(
+        cfg.allow_pdf_web_sources(),
+        "a .pdf --from-file entry must enable PDF web sources"
+    );
+    let non_pdf = SessionConfig {
+        input: InputConfig {
+            from_files: vec![tmp.path().join("notes.txt")],
+            ..InputConfig::default()
+        },
+        web: WebConfig {
+            use_pdf_web_sources: false,
+            ..WebConfig::default()
+        },
+        ..SessionConfig::default()
+    };
+    assert!(
+        !non_pdf.allow_pdf_web_sources(),
+        "a non-PDF --from-file entry must not enable PDF web sources"
+    );
+    let explicit = SessionConfig {
+        web: WebConfig {
+            use_pdf_web_sources: true,
+            ..WebConfig::default()
+        },
+        ..SessionConfig::default()
+    };
+    assert!(
+        explicit.allow_pdf_web_sources(),
+        "--use-pdf must enable PDF web sources without a PDF seed"
+    );
+
+    // The actual extraction may fail due to the stub PDF content, so we allow
     // either success or a FromFileExtractFailed error.
     let result = session
         .run("pdf-flag-test", "PDF Flag", &cfg, Arc::new(NoopObserver))
@@ -2530,7 +2599,9 @@ async fn h001_web_phase_timeout_keeps_partial_sources_and_proceeds() {
 async fn h001_local_phase_timeout_aborts_slow_local_gather() {
     use crate::local_gatherer::{GrepMatch, LocalGatherer, LocalTool};
 
-    // LocalTool that sleeps 60s on glob.
+    // LocalTool that sleeps 5s on glob and would then yield one matching
+    // source, so a run without the phase timeout takes ~5s *and* captures a
+    // local source.
     struct SlowLocal;
     #[async_trait]
     impl LocalTool for SlowLocal {
@@ -2539,18 +2610,21 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
             _root: &std::path::Path,
             _pattern: &str,
         ) -> anyhow::Result<Vec<std::path::PathBuf>> {
-            tokio::time::sleep(std::time::Duration::from_mins(1)).await;
-            Ok(Vec::new())
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            Ok(vec![std::path::PathBuf::from("src/lib.rs")])
         }
         async fn grep(
             &self,
             _path: &std::path::Path,
             _terms: &[String],
         ) -> anyhow::Result<Vec<GrepMatch>> {
-            Ok(Vec::new())
+            Ok(vec![GrepMatch {
+                line: 1,
+                text: "Rust async is great".into(),
+            }])
         }
         async fn read(&self, _path: &std::path::Path) -> anyhow::Result<String> {
-            Ok(String::new())
+            Ok("Rust async is great".into())
         }
         async fn list_specs(&self, _root: &std::path::Path) -> anyhow::Result<Vec<String>> {
             Ok(Vec::new())
@@ -2577,7 +2651,7 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
     );
     let cfg = SessionConfig {
         input: InputConfig {
-            topic: "Rust async runtime".into(),
+            topic: "Rust async".into(),
             ..InputConfig::default()
         },
         local: LocalConfig {
@@ -2588,12 +2662,19 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
         clarify: false,
         ..SessionConfig::default()
     };
+    let started = std::time::Instant::now();
     let outcome = session
         .run("h001localtimeout", "Test", &cfg, Arc::new(NoopObserver))
         .await;
+    let elapsed = started.elapsed();
     assert!(
         outcome.is_ok(),
         "run should complete even with local timeout"
+    );
+    // The 1 s phase timeout must fire well before the mock's 5 s sleep ends.
+    assert!(
+        elapsed < std::time::Duration::from_secs(3),
+        "local phase timeout must abort the gather, took {elapsed:?}"
     );
     // The local phase timed out so no local sources should be captured.
     let outcome = outcome.unwrap();
@@ -2610,18 +2691,27 @@ async fn h001_local_phase_timeout_aborts_slow_local_gather() {
 
 #[tokio::test]
 async fn h002_session_wires_search_retry_config() {
-    // Verify that the session completes successfully when search retry
-    // config is set. The search returns empty so no actual retries occur,
-    // but the config must be wired without error.
+    // Verify that the run's `--search-max-retries` reaches the web gatherer:
+    // a search that always fails must be attempted once plus one retry per
+    // configured retry, per sub-query.
     use crate::web_gatherer::{
         WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool,
     };
 
-    struct OkSearch;
+    type Calls = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+    struct FailingSearch {
+        calls: Calls,
+    }
     #[async_trait]
-    impl WebSearchTool for OkSearch {
-        async fn search(&self, _query: &str, _max: usize) -> anyhow::Result<Vec<WebSearchHit>> {
-            Ok(Vec::new())
+    impl WebSearchTool for FailingSearch {
+        async fn search(&self, query: &str, _max: usize) -> anyhow::Result<Vec<WebSearchHit>> {
+            *self
+                .calls
+                .lock()
+                .unwrap()
+                .entry(query.to_string())
+                .or_insert(0) += 1;
+            anyhow::bail!("simulated search outage")
         }
     }
     struct OkFetch;
@@ -2653,7 +2743,13 @@ async fn h002_session_wires_search_retry_config() {
             Ok(page)
         }
     }
-    let web = WebGatherer::new(Arc::new(OkSearch), Arc::new(OkFetch));
+    let calls: Calls = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    let web = WebGatherer::new(
+        Arc::new(FailingSearch {
+            calls: Arc::clone(&calls),
+        }),
+        Arc::new(OkFetch),
+    );
     let tmp = target_temp::test_temp_dir().unwrap();
     let research_root = tmp.path().join("research");
     tokio::fs::create_dir_all(&research_root).await.unwrap();
@@ -2686,6 +2782,18 @@ async fn h002_session_wires_search_retry_config() {
         .run("h002retrycfg", "Test", &cfg, Arc::new(NoopObserver))
         .await;
     assert!(outcome.is_ok(), "session with retry config should complete");
+    let calls = calls.lock().unwrap();
+    assert!(
+        !calls.is_empty(),
+        "the session must issue at least one search for the wiring to be observable"
+    );
+    for (query, count) in calls.iter() {
+        assert_eq!(
+            *count,
+            1 + 5,
+            "query {query:?} must be tried once plus search_max_retries (5) retries"
+        );
+    }
 }
 
 #[tokio::test]
@@ -3365,5 +3473,99 @@ fn read_source_body_rejects_path_outside_item_dir() {
     assert!(
         read_source_body(&research_root, &name, &absolute).is_none(),
         "an absolute body_path must not be read"
+    );
+}
+
+/// An explicit `--max-local-sources` below the depth budget must win; `0` (the
+/// default) derives the budget from the selected depth.
+#[test]
+fn effective_local_budget_explicit_wins_and_zero_derives_depth() {
+    let mut cfg = SessionConfig::default();
+    cfg.analysis.depth = Some(Depth::Deep);
+    let depth_budget = cfg.budget_local_sources();
+    assert_eq!(
+        cfg.local.max_local_sources, 0,
+        "default is the derive sentinel"
+    );
+    assert_eq!(
+        cfg.effective_local_budget(),
+        depth_budget,
+        "0 must derive the budget from the selected depth"
+    );
+
+    cfg.local.max_local_sources = 2;
+    assert!(
+        2 < depth_budget,
+        "the chosen cap must be below the depth budget for this test"
+    );
+    assert_eq!(
+        cfg.effective_local_budget(),
+        2,
+        "an explicit --max-local-sources below the depth budget must not be raised"
+    );
+}
+
+/// The default tiered pipeline honours `--evaluate` and keeps the research
+/// brief in RESEARCH.md (both used to be dropped on the tiered path).
+#[tokio::test]
+async fn tiered_run_writes_evaluation_scorecard_and_brief() {
+    let tmp = target_temp::test_temp_dir().unwrap();
+    let research_root = tmp.path().join("research");
+    tokio::fs::create_dir_all(&research_root).await.unwrap();
+    let manager = ResearchManager::new(&research_root);
+    let web = WebGatherer::new(Arc::new(NoSearch), Arc::new(NoFetch));
+    let session = ResearchSession::new(
+        manager,
+        Some(web),
+        None,
+        Arc::new(crate::analysis::NoopAnalysisEngine),
+    );
+    let cfg = SessionConfig {
+        input: InputConfig {
+            topic: "Rust async".into(),
+            ..InputConfig::default()
+        },
+        brief: Some("Assess the runtime landscape for service authors".into()),
+        evaluate: true,
+        clarify: false,
+        ..SessionConfig::default()
+    };
+    session
+        .run("tiered-eval", "Tiered Eval", &cfg, Arc::new(NoopObserver))
+        .await
+        .expect("tiered run completes");
+
+    let body = read_report(&research_root, "tiered-eval").await;
+    assert!(
+        body.contains("Self-Evaluation Scorecard"),
+        "the tiered path must render the --evaluate scorecard; got:\n{body}"
+    );
+    assert!(
+        body.contains("Assess the runtime landscape for service authors"),
+        "the research brief must be kept in RESEARCH.md; got:\n{body}"
+    );
+}
+
+/// The `--max-synthesis-sources` cap applies to the supervisor/competitive
+/// corpus as well, through the shared selector.
+#[test]
+fn select_synthesis_sources_caps_the_corpus() {
+    let spec = |id: &str| Source::Spec {
+        spec_id: id.to_string(),
+        captured_at: chrono::Utc::now(),
+        relevance: String::new(),
+    };
+    let sources: Vec<Source> = ["a", "b", "c", "d"].iter().map(|id| spec(id)).collect();
+    let mut cfg = SessionConfig::default();
+    assert_eq!(
+        ResearchSession::select_synthesis_sources(&cfg, sources.clone()).len(),
+        4,
+        "no cap configured keeps every source"
+    );
+    cfg.analysis.max_synthesis_sources = Some(2);
+    assert_eq!(
+        ResearchSession::select_synthesis_sources(&cfg, sources).len(),
+        2,
+        "a configured cap limits the synthesis corpus"
     );
 }
