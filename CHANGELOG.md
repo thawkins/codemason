@@ -4,6 +4,10 @@
 
 ### Added
 
+- New spec `prreview` (`specs/prreview/`: SPEC.md, PLAN.md, TESTPLAN.md), not
+  yet implemented: `/review` reviews a GitHub pull request the way Copilot code
+  review does, with one inline comment per finding, a persistent on/off switch
+  and its own provider/model choice, and Auto-fix acts on the findings.
 - Trigger rules: `when <path> exists|<path> changes|command <cmd> succeeds,
   <prompt>` runs the prompt as a background agent when the condition becomes
   true. Opt in with `"piegap": { "triggers": true }`. Create rules with
