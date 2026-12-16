@@ -237,7 +237,9 @@
   creator selection, only reuses a default slide when one is reported, and a
   create answer without a slide count adds every planned slide; oversized
   guard-hook inputs fail closed; batch edits are contained to the workspace
-  root (symlinks and `..` included) and join failures roll back; compaction
+  root (symlinks and `..` included), join failures roll back, and a target
+  locked by another writer is reported as a conflict on Windows too (its
+  `ERROR_LOCK_VIOLATION` does not decode to `ErrorKind::WouldBlock`); compaction
   keeps tool results for non-assistant tool calls; the usage listener survives
   lagged broadcasts; cron ids are validated before loop-state paths are built;
   adapter event forwarders filter by session; the pinned config cache honours
