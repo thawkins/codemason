@@ -48,7 +48,7 @@ use codemason_storage::CronEventRow;
 use codemason_types::{CronForm, CronSchedule};
 
 /// Longest scheduled-run name [`valid_cron_id`] accepts, in characters.
-pub const MAX_ID_LEN: usize = 64;
+pub const MAX_ID_LEN: usize = codemason_types::CRON_ID_MAX_LEN;
 
 /// Longest prompt [`prompt_summary`] returns, in characters, before it is cut
 /// and ended with `...`.
@@ -85,12 +85,7 @@ pub const SCHEDULE_REQUIRED: &str = "A schedule is required.";
 /// `true` when the name can be stored.
 #[must_use]
 pub fn valid_cron_id(id: &str) -> bool {
-    let id = id.trim();
-    !id.is_empty()
-        && id.chars().count() <= MAX_ID_LEN
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    codemason_types::valid_cron_id(id)
 }
 
 /// Why `expr` cannot be scheduled, or `None` when it parses.

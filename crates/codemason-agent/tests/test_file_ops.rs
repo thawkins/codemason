@@ -126,6 +126,7 @@ async fn apply_batch_edits_round_trips_multiple_files() {
     let b = write(dir.path(), "y.txt", "old-y\n");
 
     let result = apply_batch_edits(
+        dir.path(),
         vec![
             (a.clone(), "new-x\n".to_string()),
             (b.clone(), "new-y\n".to_string()),
@@ -146,9 +147,14 @@ async fn apply_batch_edits_dry_run_keeps_disk_unchanged() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let a = write(dir.path(), "z.txt", "keep\n");
 
-    let result = apply_batch_edits(vec![(a.clone(), "change\n".to_string())], 1, true)
-        .await
-        .expect("dry run");
+    let result = apply_batch_edits(
+        dir.path(),
+        vec![(a.clone(), "change\n".to_string())],
+        1,
+        true,
+    )
+    .await
+    .expect("dry run");
 
     assert_eq!(result.applied.len(), 1);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "keep\n");
@@ -232,9 +238,14 @@ async fn commit_all_success_removes_backups() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let a = write(dir.path(), "a.txt", "a-original\n");
 
-    let result = apply_batch_edits(vec![(a.clone(), "a-new\n".to_string())], 1, false)
-        .await
-        .expect("apply_batch_edits");
+    let result = apply_batch_edits(
+        dir.path(),
+        vec![(a.clone(), "a-new\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    .expect("apply_batch_edits");
     assert_eq!(result.applied, vec![a.clone()]);
     assert!(
         !dir.path().join("a.txt.codemason_backup").exists(),
@@ -309,6 +320,7 @@ async fn commit_all_backup_does_not_clobber_a_staged_backup_named_file() {
     let user_backup = write(dir.path(), "a.txt.codemason_backup", "user-data\n");
 
     let result = apply_batch_edits(
+        dir.path(),
         vec![
             (a.clone(), "a-new\n".to_string()),
             (user_backup.clone(), "user-new\n".to_string()),
@@ -336,9 +348,14 @@ async fn commit_all_success_keeps_an_unrelated_backup_named_file() {
     let a = write(dir.path(), "a.txt", "a-original\n");
     let user_backup = write(dir.path(), "a.txt.codemason_backup", "user-data\n");
 
-    let result = apply_batch_edits(vec![(a.clone(), "a-new\n".to_string())], 1, false)
-        .await
-        .expect("apply_batch_edits");
+    let result = apply_batch_edits(
+        dir.path(),
+        vec![(a.clone(), "a-new\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    .expect("apply_batch_edits");
     assert_eq!(result.applied, vec![a.clone()]);
     assert_eq!(
         std::fs::read_to_string(&user_backup).ok().as_deref(),
@@ -361,7 +378,7 @@ async fn apply_batch_edits_zero_concurrency_does_not_hang() {
 
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        apply_batch_edits(vec![(a.clone(), "new\n".to_string())], 0, false),
+        apply_batch_edits(dir.path(), vec![(a.clone(), "new\n".to_string())], 0, false),
     )
     .await
     .expect("apply_batch_edits hung with concurrency 0")
@@ -462,9 +479,14 @@ async fn commit_all_preserves_the_file_mode() {
     let path = write(dir.path(), "secret.json", "{\"k\":1}\n");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
 
-    let result = apply_batch_edits(vec![(path.clone(), "{\"k\":2}\n".to_string())], 1, false)
-        .await
-        .expect("apply_batch_edits");
+    let result = apply_batch_edits(
+        dir.path(),
+        vec![(path.clone(), "{\"k\":2}\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    .expect("apply_batch_edits");
     assert_eq!(result.applied, vec![path.clone()]);
     let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "the committed file kept its 0600 mode");
@@ -482,9 +504,14 @@ async fn commit_all_refuses_a_read_only_target() {
     let path = write(dir.path(), "readonly.txt", "original\n");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).expect("chmod");
 
-    let result = apply_batch_edits(vec![(path.clone(), "new\n".to_string())], 1, false)
-        .await
-        .expect("apply_batch_edits");
+    let result = apply_batch_edits(
+        dir.path(),
+        vec![(path.clone(), "new\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    .expect("apply_batch_edits");
 
     // Make the file removable again before any assertion can fail.
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
@@ -551,9 +578,14 @@ async fn commit_all_writes_through_a_symlinked_path() {
     let link = dir.path().join("link.txt");
     symlink(&target, &link).expect("symlink");
 
-    let result = apply_batch_edits(vec![(link.clone(), "new\n".to_string())], 1, false)
-        .await
-        .expect("apply_batch_edits");
+    let result = apply_batch_edits(
+        dir.path(),
+        vec![(link.clone(), "new\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    .expect("apply_batch_edits");
     assert_eq!(result.applied, vec![link.clone()]);
     assert!(
         std::fs::symlink_metadata(&link)
@@ -597,4 +629,108 @@ async fn commit_all_conflicts_when_the_target_is_locked_by_a_writer() {
         result.conflicts
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "original\n");
+}
+
+/// A batch edit whose path climbs out of the workspace root with `..` is
+/// refused before anything is staged or written.
+#[tokio::test]
+async fn apply_batch_edits_refuses_a_dotdot_escape() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let inside = write(dir.path(), "inside.txt", "original\n");
+    let outside = dir.path().parent().expect("parent").join("outside.txt");
+    std::fs::write(&outside, "outside-original\n").expect("write outside");
+
+    let err = match apply_batch_edits(
+        inside.parent().expect("root"),
+        vec![(PathBuf::from("../outside.txt"), "escaped\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    {
+        Ok(_) => panic!("an escaping path must be refused"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("outside the workspace root"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "outside-original\n"
+    );
+}
+
+/// A symlinked parent directory that points outside the workspace root cannot
+/// be used to write outside it.
+#[cfg(unix)]
+#[tokio::test]
+async fn apply_batch_edits_refuses_a_symlinked_parent_escape() {
+    use std::os::unix::fs::symlink;
+
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let root = dir.path().join("root");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::create_dir_all(&outside).expect("outside");
+    let target = outside.join("secret.txt");
+    std::fs::write(&target, "secret-original\n").expect("write secret");
+    symlink(&outside, root.join("link")).expect("symlink");
+
+    let err = match apply_batch_edits(
+        &root,
+        vec![(PathBuf::from("link/secret.txt"), "escaped\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    {
+        Ok(_) => panic!("a symlinked parent outside the root must be refused"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("outside the workspace root"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "secret-original\n"
+    );
+}
+
+/// A leaf symlink whose target lies outside the workspace root is refused too.
+#[cfg(unix)]
+#[tokio::test]
+async fn apply_batch_edits_refuses_a_leaf_symlink_outside_the_root() {
+    use std::os::unix::fs::symlink;
+
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let root = dir.path().join("root");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::create_dir_all(&outside).expect("outside");
+    let target = outside.join("secret.txt");
+    std::fs::write(&target, "secret-original\n").expect("write secret");
+    let link = root.join("link.txt");
+    symlink(&target, &link).expect("symlink");
+
+    let err = match apply_batch_edits(
+        &root,
+        vec![(link.clone(), "escaped\n".to_string())],
+        1,
+        false,
+    )
+    .await
+    {
+        Ok(_) => panic!("a leaf symlink outside the root must be refused"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("outside the workspace root"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "secret-original\n"
+    );
 }

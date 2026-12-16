@@ -107,6 +107,7 @@ impl App {
 
         let cwd_path = std::env::current_dir().unwrap_or_default();
         let cwd = Self::collapse_home_path(&cwd_path);
+        let launch_root = codemason_storage::project_root(&cwd_path.display().to_string());
 
         let t0 = Instant::now();
         let git_branch = Self::detect_git_branch(&cwd_path);
@@ -183,6 +184,7 @@ impl App {
             plugin_commands: crate::app::state::plugin_commands_for_surface(&cwd_path),
             user_commands: crate::app::state::user_commands_for_surface(&cwd_path),
             cwd_path: cwd_path.clone(),
+            launch_root,
             git_branch,
             provider_setup: None,
             configured_provider,

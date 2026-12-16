@@ -68,8 +68,8 @@ pub use activity::{
 };
 pub use automation::{AutomationRun, AutomationTrigger, RunOutcome};
 pub use cron::{
-    CronEvent, CronForm, CronSchedule, DurationParseError, ParsedSchedule, ScheduleParseError,
-    parse_duration, parse_schedule,
+    CRON_ID_MAX_LEN, CronEvent, CronForm, CronSchedule, DurationParseError, ParsedSchedule,
+    ScheduleParseError, parse_duration, parse_schedule, valid_cron_id,
 };
 pub use error::CodemasonError;
 pub use event::{Event, EventBus};

@@ -51,7 +51,7 @@ use codemason_agent::team::{MemberStatus, Task, TaskStore, TeamConfig, TeamStatu
 use codemason_config::ExecutionBackendKind;
 use codemason_storage::{
     DiffStats, ProjectSessions, RequestKey, RequestProblem, SessionCheckout, SessionRequest,
-    SidebarSection, Storage, project_root,
+    SidebarSection, Storage,
 };
 use codemason_types::caret::TextCaret;
 use serde::{Deserialize, Serialize};
@@ -895,7 +895,7 @@ struct SectionData<'a> {
 fn sections(app: &App) -> Vec<SectionData<'_>> {
     let state = &app.sidebar;
     let labels = project_labels(&state.groups);
-    let launch = project_root(&app.cwd_path.display().to_string());
+    let launch = app.launch_root.clone();
     let all = || {
         state.groups.iter().flat_map(|g| {
             let label = labels.get(&g.project_id).cloned().unwrap_or_default();
@@ -1353,8 +1353,14 @@ fn refresh_teams(app: &mut App) {
     let active = active_teams(app);
     resolve_leader_agents(app);
     let mut leaders = std::mem::take(&mut app.sidebar.leaders);
-    let known = load_known_leaders(&app.storage);
     let mut read_failed = false;
+    let known = match load_known_leaders(&app.storage) {
+        Some(known) => known,
+        None => {
+            read_failed = true;
+            BTreeMap::new()
+        }
+    };
     // Leaders recorded before a restart, finished or not.
     for (session_id, record) in &known {
         if leaders.iter().any(|l| &l.session_id == session_id) {
@@ -1541,17 +1547,22 @@ struct KnownLeader {
     team_name: String,
 }
 
-/// The recorded leaders; none when nothing is stored or it is unreadable.
-fn load_known_leaders(storage: &Storage) -> BTreeMap<String, KnownLeader> {
+/// The recorded leaders; `Some(empty)` when nothing is stored, `None` when the
+/// record could not be read or parsed (so callers must not rewrite it from an
+/// incomplete view).
+fn load_known_leaders(storage: &Storage) -> Option<BTreeMap<String, KnownLeader>> {
     match storage.get_setting(KNOWN_LEADERS_KEY) {
-        Ok(Some(json)) => serde_json::from_str(&json).unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "ignoring malformed recorded team leaders");
-            BTreeMap::new()
-        }),
-        Ok(None) => BTreeMap::new(),
+        Ok(Some(json)) => match serde_json::from_str(&json) {
+            Ok(known) => Some(known),
+            Err(e) => {
+                tracing::warn!(error = %e, "ignoring malformed recorded team leaders");
+                None
+            }
+        },
+        Ok(None) => Some(BTreeMap::new()),
         Err(e) => {
             tracing::warn!(error = %e, "recorded team leaders not read");
-            BTreeMap::new()
+            None
         }
     }
 }
@@ -1571,7 +1582,9 @@ fn save_known_leaders(storage: &Storage, leaders: &BTreeMap<String, KnownLeader>
 /// Drops the record of leader `session_id` (its Delete in the pane), so it
 /// is not listed again after a restart.
 pub(crate) fn forget_leader(app: &App, session_id: &str) {
-    let mut known = load_known_leaders(&app.storage);
+    let Some(mut known) = load_known_leaders(&app.storage) else {
+        return;
+    };
     if known.remove(session_id).is_some() {
         save_known_leaders(&app.storage, &known);
     }

@@ -903,7 +903,9 @@ async fn github_thread_comments(
     let Some((has_next, cursor)) = page_info(connection) else {
         return Ok(None);
     };
-    let mut comments: Vec<Value> = connection["nodes"].as_array().cloned().unwrap_or_default();
+    let Some(mut comments) = connection["nodes"].as_array().cloned() else {
+        return Ok(None);
+    };
     let mut has_next = has_next;
     let mut cursor = cursor;
     for _ in 1..MAX_PAGES {
@@ -945,7 +947,10 @@ async fn github_thread_comments(
         let Some((next, next_cursor)) = page_info(connection) else {
             return Ok(None);
         };
-        comments.extend(connection["nodes"].as_array().cloned().unwrap_or_default());
+        let Some(nodes) = connection["nodes"].as_array() else {
+            return Ok(None);
+        };
+        comments.extend(nodes.iter().cloned());
         has_next = next;
         cursor = next_cursor;
     }
@@ -1309,11 +1314,11 @@ fn gitlab_blocked_reason(mr: &Value) -> Option<String> {
         | "preparing"
         | "approvals_syncing"
         | "ci_still_running"
-        | "ci_must_pass"
         | "conflict"
         | "discussions_not_resolved" => {
             return None;
         }
+        "ci_must_pass" => "its CI must pass",
         "need_rebase" => "the branch must be rebased onto its target",
         "not_approved" => "it needs approval",
         "requested_changes" => "a reviewer requested changes",

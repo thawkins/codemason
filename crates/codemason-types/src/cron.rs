@@ -600,6 +600,27 @@ const fn reset_session_default() -> bool {
     true
 }
 
+/// Longest scheduled-run name [`valid_cron_id`] accepts, in characters.
+pub const CRON_ID_MAX_LEN: usize = 64;
+
+/// Whether `id` is usable as the name of a scheduled run.
+///
+/// The name is also used as the loop-state file stem, so it is confined to
+/// letters, digits, `-`, `_` and `.`: no path separators, no `..` and no
+/// absolute paths. Surrounding whitespace is ignored, matching the stored
+/// trimmed name.
+#[must_use]
+pub fn valid_cron_id(id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty()
+        && id.chars().count() <= CRON_ID_MAX_LEN
+        && id != "."
+        && id != ".."
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 impl CronEvent {
     /// Create a new cron event with the given fields, computing `created_at`
     /// as the current time and `last_fired` as `None`.

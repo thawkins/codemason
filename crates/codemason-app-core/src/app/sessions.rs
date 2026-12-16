@@ -1013,7 +1013,7 @@ impl App {
         let reopenable: Vec<String> = ids
             .into_iter()
             .filter(|id| match self.storage.get_session(id) {
-                Ok(Some(row)) => row.archived_at.is_none(),
+                Ok(Some(row)) => row.archived_at.is_none() && row.parent_id.is_none(),
                 Ok(None) => false,
                 Err(e) => {
                     tracing::warn!(error = %e, session_id = %id, "skipping unreadable session");
@@ -2157,7 +2157,7 @@ impl App {
     ///
     /// Returns a message when the session is running or storage fails.
     pub(crate) fn fork_session_by_id(&mut self, id: &str) -> Result<(), String> {
-        if self.session_is_running(id) {
+        if self.session_is_busy(id) {
             return Err("that session is running; stop it first".to_string());
         }
         let title = match self.session_title(id) {

@@ -79,7 +79,10 @@ pub enum HookTrigger {
     ///
     /// Hooks triggered by `PreToolUse` receive additional environment variables:
     /// - `CODEMASON_TOOL_NAME` - the name of the tool being invoked
-    /// - `CODEMASON_TOOL_INPUT` - JSON string of the tool arguments
+    /// - `CODEMASON_TOOL_INPUT` - JSON string of the tool arguments. If the
+    ///   arguments exceed the platform's environment-variable limit and the
+    ///   hook is not a plugin hook (which receives the full event on stdin),
+    ///   the call is blocked rather than letting a guard inspect empty input.
     ///
     /// Hooks can return a decision by writing to stdout:
     /// - `{"decision": "allow"}` - skip the UI prompt and allow the tool
@@ -785,6 +788,14 @@ pub fn run_pre_tool_use_hooks(
     )
 }
 
+/// Why a guard hook was refused when its tool input was too large to inspect.
+fn truncated_guard_reason(bytes: usize) -> String {
+    format!(
+        "tool input is {bytes} bytes, larger than the {HOOK_ENV_VALUE_MAX}-byte environment \
+         limit for a guard hook, so the guard could not inspect it; refusing the call"
+    )
+}
+
 /// Runs one already-matched list of `PreToolUse` hooks.
 ///
 /// This is the body both public entry points share, so
@@ -800,6 +811,10 @@ fn run_pre_tool_use_hook_list(
     event_bus: Option<&EventBus>,
 ) -> PreToolUseResult {
     for hook in matching {
+        // An env-only hook cannot see an argument payload over the variable
+        // limit; the marker tells a careful guard it was truncated, but a
+        // guard that does not check it must not silently allow the call.
+        let env_truncated = hook.plugin_root.is_none() && tool_input.len() > HOOK_ENV_VALUE_MAX;
         let mut cmd = std::process::Command::new(codemason_tools_core::bash::posix_shell());
         cmd.arg("-c")
             .arg(&hook.command)
@@ -828,6 +843,11 @@ fn run_pre_tool_use_hook_list(
                 let trimmed = stdout.trim();
 
                 if trimmed.is_empty() {
+                    if env_truncated {
+                        return PreToolUseResult::Blocked {
+                            reason: truncated_guard_reason(tool_input.len()),
+                        };
+                    }
                     continue;
                 }
 
@@ -837,6 +857,11 @@ fn run_pre_tool_use_hook_list(
                     if let Some(decision) = json.get("decision").and_then(|v| v.as_str()) {
                         match decision {
                             "allow" => {
+                                if env_truncated {
+                                    return PreToolUseResult::Blocked {
+                                        reason: truncated_guard_reason(tool_input.len()),
+                                    };
+                                }
                                 tracing::debug!(
                                     tool = %tool_name,
                                     hook_command = %hook.command,
@@ -866,6 +891,11 @@ fn run_pre_tool_use_hook_list(
 
                     // Check for modified_input field
                     if let Some(modified) = json.get("modified_input") {
+                        if env_truncated {
+                            return PreToolUseResult::Blocked {
+                                reason: truncated_guard_reason(tool_input.len()),
+                            };
+                        }
                         tracing::debug!(
                             tool = %tool_name,
                             hook_command = %hook.command,
@@ -947,6 +977,11 @@ fn run_pre_tool_use_hook_list(
                     "PreToolUse hook spawn failed - treating as hook error (exit >=3)"
                 );
             }
+        }
+        if env_truncated {
+            return PreToolUseResult::Blocked {
+                reason: truncated_guard_reason(tool_input.len()),
+            };
         }
     }
 

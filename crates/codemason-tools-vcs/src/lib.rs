@@ -26,6 +26,7 @@ use std::sync::Arc;
 /// Storage adapter types for GitLab-backed VCS helpers.
 pub mod storage {
     use anyhow::Result;
+    use std::sync::Arc;
 
     /// Storage backend abstraction used by GitLab auth/client helpers.
     pub trait StorageBackend: Send + Sync {
@@ -35,6 +36,11 @@ pub mod storage {
         fn set_provider_auth(&self, provider_id: &str, api_key: &str) -> Result<()>;
         /// Remove a stored provider credential by id.
         fn delete_provider_auth(&self, provider_id: &str) -> Result<()>;
+        /// A handle identity whose pointer distinguishes this backend instance
+        /// in process-local caches. Returning `None` opts out of caching.
+        fn cache_identity(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+            None
+        }
         /// Fetch a stored setting by key.
         fn get_setting(&self, key: &str) -> Result<Option<String>>;
         /// Persist a setting value by key.
@@ -77,6 +83,10 @@ pub mod storage {
 
         fn delete_provider_auth(&self, provider_id: &str) -> Result<()> {
             self.delete_provider_auth(provider_id)
+        }
+
+        fn cache_identity(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+            Some(Self::cache_identity(self))
         }
 
         fn get_setting(&self, key: &str) -> Result<Option<String>> {

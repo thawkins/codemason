@@ -261,14 +261,18 @@ pub struct CommitResult {
 /// target it was written to (the same path unless it was a symlink), a
 /// conflict, an error, and the backup this task wrote, if any (rollback and
 /// cleanup must only touch a backup written by this commit, never a file found
-/// on disk).
-type CommitTaskResult = anyhow::Result<(
-    PathBuf,
-    PathBuf,
-    Option<(PathBuf, String)>,
-    Option<(PathBuf, anyhow::Error)>,
-    Option<PathBuf>,
-)>;
+/// on disk). A fatal task error carries its staged path so the batch can report
+/// it and still roll back everything already written.
+type CommitTaskResult = std::result::Result<
+    (
+        PathBuf,
+        PathBuf,
+        Option<(PathBuf, String)>,
+        Option<(PathBuf, anyhow::Error)>,
+        Option<PathBuf>,
+    ),
+    (PathBuf, anyhow::Error),
+>;
 
 /// In-memory staging area for edits.
 pub struct EditStaging {
@@ -392,8 +396,11 @@ impl EditStaging {
                         applied.push((p, target, backup));
                     }
                 }
-                Ok(Err(e)) => return Err(e).context("commit task failed"),
-                Err(e) => return Err(anyhow::Error::new(e)).context("join error"),
+                Ok(Err((path, e))) => errors.push((path, e.context("commit task failed"))),
+                Err(e) => errors.push((
+                    PathBuf::from("<commit task>"),
+                    anyhow::Error::new(e).context("join error"),
+                )),
             }
         }
 

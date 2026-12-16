@@ -178,6 +178,26 @@ fn test_selection_is_stable_and_prefers_the_lowest_server_id() {
 }
 
 #[test]
+fn test_a_save_verb_alone_is_not_selected_as_the_creator() {
+    // `save_presentation` carries a save verb and the deck noun; it must never
+    // be chosen as the creation tool (and no creation verb exists here).
+    let servers = vec![server(
+        "save-only",
+        McpStatus::Connected,
+        vec![
+            tool("save_presentation", "Save the active presentation"),
+            tool("add_slide", "Insert a slide"),
+            tool("run_command", "Run any command by id"),
+        ],
+    )];
+    assert_eq!(
+        select_deck_tool(&servers),
+        None,
+        "save/export verbs must not qualify a tool as the presentation creator"
+    );
+}
+
+#[test]
 fn test_a_server_with_no_tools_is_skipped() {
     let servers = vec![
         server("empty", McpStatus::Connected, Vec::new()),

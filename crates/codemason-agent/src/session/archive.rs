@@ -276,6 +276,13 @@ pub fn export_session_archive(
             if loop_state_source.exists() {
                 for cron_job in &cron_exports {
                     if cron_job.stateful {
+                        if !codemason_types::valid_cron_id(&cron_job.id) {
+                            tracing::warn!(
+                                cron_id = %cron_job.id,
+                                "skipping loop state for an unsafe cron event id"
+                            );
+                            continue;
+                        }
                         let source_file = loop_state_source.join(format!("{}.txt", cron_job.id));
                         if source_file.exists() {
                             let dest_file = loop_state_dir.join(format!("{}.txt", cron_job.id));
@@ -632,6 +639,13 @@ pub async fn import_session_archive(
                 else {
                     continue;
                 };
+                if !codemason_types::valid_cron_id(new_id) {
+                    tracing::warn!(
+                        cron_id = %new_id,
+                        "skipping restore of loop state for an unsafe cron event id"
+                    );
+                    continue;
+                }
                 let contents = fs::read(&path).with_context(|| {
                     format!("Failed to read loop state file: {}", path.display())
                 })?;

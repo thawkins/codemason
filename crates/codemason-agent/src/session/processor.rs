@@ -2095,12 +2095,15 @@ impl SessionProcessor {
         use std::time::SystemTime;
         let env_overrides_present = std::env::var_os("CODEMASON_CONFIG").is_some()
             || std::env::var_os("CODEMASON_CONFIG_CONTENT").is_some();
-        // Try the cache: valid only when no env-var overrides are present and
-        // every recorded file's mtime is unchanged.
+        // Try the cache: valid only when the entry was built without env-var
+        // overrides and every recorded file's mtime is unchanged. Reading the
+        // recorded flag rather than recomputing it lets a caller pin a config
+        // in the cache (the test fixture does) even when the ambient process
+        // sets an override variable.
         {
             let guard = self.cached_config.lock();
             if let Some(cached) = guard.as_ref()
-                && !env_overrides_present
+                && !cached.env_overrides_present
                 && cached.file_mtimes.iter().all(|(path, mtime)| {
                     std::fs::metadata(path).and_then(|m| m.modified()).ok() == *mtime
                 })
@@ -4008,7 +4011,14 @@ impl SessionProcessor {
                     }
                     Ok(Event::MessageEnd { session_id, .. }) if session_id == sid => break,
                     Ok(_) => {}
-                    Err(_) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                        tracing::debug!(
+                            dropped,
+                            session_id = %sid,
+                            "usage listener lagged; continuing to accumulate token usage"
+                        );
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
         })

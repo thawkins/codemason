@@ -393,8 +393,14 @@ fn config_resolution_defaults_to_local_without_a_backend() {
 /// Whether the detected runtime has `image` locally (so a live case can run).
 fn image_available(runtime: ContainerRuntime, image: &str) -> bool {
     let binary = runtime.binary();
+    // Podman supports `image exists`; Docker does not (its probe is
+    // `image inspect`), so each runtime must be probed with its own verb.
+    let args: &[&str] = match runtime {
+        ContainerRuntime::Podman => &["image", "exists", image],
+        ContainerRuntime::Docker => &["image", "inspect", image],
+    };
     let ok = std::process::Command::new(binary)
-        .args(["image", "exists", image])
+        .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()

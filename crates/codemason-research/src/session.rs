@@ -2683,6 +2683,17 @@ impl ResearchSession {
         let status = prior
             .filter(|s| *s != crate::status::ResearchStatus::InProgress)
             .unwrap_or(crate::status::ResearchStatus::Draft);
+        // Only move an item that is still InProgress: a newer run for the same
+        // name may already have advanced it, and the cancelled run's restore
+        // must not overwrite that newer state.
+        match self.manager.show(name).await {
+            Ok(item) if item.status == crate::status::ResearchStatus::InProgress => {}
+            Ok(_) | Err(ResearchError::NotFound(..)) => return,
+            Err(e) => {
+                tracing::warn!(name, error = %e, "research: could not read a cancelled run's status");
+                return;
+            }
+        }
         match self.manager.transition_status(name, status).await {
             Ok(()) | Err(ResearchError::NotFound(..)) => {}
             Err(e) => {

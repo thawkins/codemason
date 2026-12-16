@@ -859,7 +859,7 @@ impl Tool for ExtractedCoreToolAdapter {
             tool_bus.subscribe(),
             stop_out_rx,
             ctx.event_bus.clone(),
-            None,
+            Some(ctx.session_id.clone()),
             convert_extracted_event,
         );
         let (stop_in, stop_in_rx) = tokio::sync::oneshot::channel();
@@ -1351,7 +1351,7 @@ impl Tool for ExtractedExtendedToolAdapter {
             tool_bus.subscribe(),
             stop_out_rx,
             ctx.event_bus.clone(),
-            None,
+            Some(ctx.session_id.clone()),
             convert_extracted_extended_event,
         );
         let (stop_in, stop_in_rx) = tokio::sync::oneshot::channel();
@@ -1445,6 +1445,10 @@ impl codemason_tools_vcs::storage::StorageBackend for CoreVcsStorageAdapter {
 
     fn delete_setting(&self, key: &str) -> anyhow::Result<()> {
         self.inner.delete_setting(key)
+    }
+
+    fn cache_identity(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        Some(codemason_storage::Storage::cache_identity(&self.inner))
     }
 
     fn bind_session_request(

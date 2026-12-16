@@ -19,6 +19,7 @@ use codemason_tools_vcs::storage::StorageBackend;
 struct CountingStorage {
     token: Mutex<Option<String>>,
     get_calls: AtomicUsize,
+    identity: std::sync::Arc<()>,
 }
 
 impl CountingStorage {
@@ -26,6 +27,7 @@ impl CountingStorage {
         Self {
             token: Mutex::new(Some(token.to_string())),
             get_calls: AtomicUsize::new(0),
+            identity: std::sync::Arc::new(()),
         }
     }
 
@@ -35,6 +37,10 @@ impl CountingStorage {
 }
 
 impl StorageBackend for CountingStorage {
+    fn cache_identity(&self) -> Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> {
+        Some(self.identity.clone())
+    }
+
     fn get_provider_auth(&self, _provider_id: &str) -> anyhow::Result<Option<String>> {
         self.get_calls.fetch_add(1, Ordering::SeqCst);
         Ok(self
@@ -143,4 +149,45 @@ fn test_save_token_invalidates_cache() {
         reads_after_save + 1,
         "saving must invalidate the cache so the new token is re-read"
     );
+}
+
+/// A new storage handle that reuses a freed handle's address must never be
+/// served the previous handle's cached token.
+#[test]
+fn test_token_cache_does_not_alias_a_reused_handle_address() {
+    let _lock = test_lock();
+    if ambient_token_present() {
+        eprintln!("skipping: GITLAB_TOKEN is set in the ambient environment");
+        return;
+    }
+
+    let first: Box<CountingStorage> = Box::new(CountingStorage::new("glpat-first"));
+    let first_addr = std::ptr::from_ref(first.as_ref()) as usize;
+    assert_eq!(load_token(first.as_ref()).as_deref(), Some("glpat-first"));
+    assert_eq!(first.get_calls(), 1);
+    drop(first);
+
+    // Allocate until a fresh store lands at the freed address; the token cache
+    // used to be keyed by that address alone.
+    let mut second = None;
+    for i in 0..256 {
+        let candidate = Box::new(CountingStorage::new(&format!("glpat-second-{i}")));
+        if std::ptr::from_ref(candidate.as_ref()) as usize == first_addr {
+            second = Some(candidate);
+            break;
+        }
+    }
+    let second = second.expect("allocator should reuse the freed handle address");
+    let expected = second
+        .token
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .expect("token set");
+    assert_eq!(
+        load_token(second.as_ref()).as_deref(),
+        Some(expected.as_str()),
+        "a reused handle address must not return the previous store's token"
+    );
+    assert_eq!(second.get_calls(), 1, "the new store must be read once");
 }

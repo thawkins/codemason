@@ -733,6 +733,9 @@ pub struct Storage {
     /// would see another's reads (and two tests installing one would overwrite
     /// each other). See [`Storage::set_autofix_bindings_read_hook`].
     autofix_bindings_read_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Opaque per-instance identity for process-local caches; never reused
+    /// while a `Weak` to it survives.
+    cache_identity: Arc<()>,
 }
 
 /// Acquires the database connection lock, mapping a poisoned mutex to an anyhow error.
@@ -1895,6 +1898,7 @@ impl Storage {
             reader: None,
             has_format_version: std::sync::atomic::AtomicBool::new(false),
             autofix_bindings_read_hook: Mutex::new(None),
+            cache_identity: Arc::new(()),
         };
         storage.migrate()?;
         // SEC-codemason-storage-003 (SECTASKS T-041): the WAL sidecars are created
@@ -1982,9 +1986,18 @@ impl Storage {
             reader: None,
             has_format_version: std::sync::atomic::AtomicBool::new(false),
             autofix_bindings_read_hook: Mutex::new(None),
+            cache_identity: Arc::new(()),
         };
         storage.migrate()?;
         Ok(storage)
+    }
+
+    /// An opaque token unique to this storage instance, for process-local
+    /// caches keyed by handle identity.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn cache_identity(&self) -> Arc<()> {
+        Arc::clone(&self.cache_identity)
     }
 
     fn migrate(&self) -> Result<()> {

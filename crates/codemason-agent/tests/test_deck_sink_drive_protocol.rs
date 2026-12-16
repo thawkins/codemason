@@ -58,6 +58,9 @@ struct Recorded {
     command_tool: Option<String>,
     /// When true, `save_presentation` answers success without writing a file.
     silent_save: bool,
+    /// When true, `new_presentation` answers without a `slides` count and
+    /// leaves the presentation with no default slide.
+    omit_create_slides: bool,
 }
 
 /// A fake deck server: a presentation with one default slide, a command channel,
@@ -134,10 +137,15 @@ fn call_tool(state: &Arc<Mutex<Recorded>>, tool: &str, arguments: Value) -> Valu
     }
     let payload = match tool {
         "new_presentation" => {
-            // A new presentation arrives with one blank title slide, which is the
-            // behaviour the sink's "reuse the default slide" branch exists for.
-            recorded.slides = 1;
-            json!({ "document": 1, "slides": recorded.slides })
+            if recorded.omit_create_slides {
+                recorded.slides = 0;
+                json!({ "document": 1 })
+            } else {
+                // A new presentation arrives with one blank title slide, which is the
+                // behaviour the sink's "reuse the default slide" branch exists for.
+                recorded.slides = 1;
+                json!({ "document": 1, "slides": recorded.slides })
+            }
         }
         "add_slide" => {
             recorded.slides += 1;
@@ -348,6 +356,45 @@ async fn test_the_cover_reuses_the_default_slide_at_index_zero() {
         first.params.get("index").and_then(Value::as_u64),
         Some(0),
         "the default slide is index 0, not the 1-based number `slide.new` answers with"
+    );
+    assert!(
+        !recorded
+            .sent
+            .iter()
+            .any(|sent| sent.command.as_deref() == Some("format.bullets")),
+        "the body text already carries its bullet glyph; format.bullets would double it"
+    );
+}
+
+/// A create answer that does not report a positive slide count must not reuse
+/// slide 0 as if a default slide existed.
+#[tokio::test]
+async fn test_create_without_a_slide_count_adds_every_planned_slide() {
+    let (sink, state, target) = connected_sink_with(
+        "test_create_without_a_slide_count_adds_every_planned_slide",
+        |recorded| recorded.omit_create_slides = true,
+    )
+    .await;
+    let plan = plan(target);
+
+    let outcome = sink.write_deck(&plan).await;
+    assert!(
+        matches!(outcome, DeckPptxOutcome::Written { .. }),
+        "the export must succeed: {outcome:?}"
+    );
+
+    let recorded = state.lock().expect("state").clone();
+    assert_eq!(
+        recorded.slides, 3,
+        "with no default slide the plan's 3 slides must all be added"
+    );
+    assert!(
+        !recorded
+            .sent
+            .iter()
+            .any(|sent| sent.command.as_deref() == Some("slide.layout")
+                && sent.params.get("index").and_then(Value::as_u64) == Some(0)),
+        "there was no default slide to re-lay-out"
     );
 }
 

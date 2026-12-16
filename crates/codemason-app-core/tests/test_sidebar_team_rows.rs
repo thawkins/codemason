@@ -710,6 +710,35 @@ async fn test_sidebar_team_rows_failed_read_keeps_the_recorded_leader() {
     );
 }
 
+/// A malformed recorded-leaders value must not be replaced by a fresh map.
+#[tokio::test]
+async fn test_sidebar_team_rows_malformed_record_is_not_overwritten() {
+    let ws = workspace("malformed_leaders");
+    let (mut app, primary) = app_with_primary(&ws);
+    let a = add_leader(&mut app, &ws, &primary, "alpha", &["rev-1"]);
+    app.active_tasks
+        .push(running_task(&primary, &a.session, "team-leader"));
+    let _ = fresh_rows(&mut app);
+
+    let malformed = "{not json";
+    app.storage
+        .set_setting("team.leaders", malformed)
+        .expect("write malformed leaders");
+    app.sidebar.dirty = false;
+    app.sidebar.teams_dirty = true;
+    refresh_if_dirty(&mut app);
+
+    let after = app
+        .storage
+        .get_setting("team.leaders")
+        .expect("read")
+        .expect("still stored");
+    assert_eq!(
+        after, malformed,
+        "a malformed record must be left as it was, not replaced from a partial view"
+    );
+}
+
 /// Adds a member that has not started yet (no session), as a swarm subtask
 /// waiting on its dependencies is: `Blocked` until its predecessors finish.
 fn add_unstarted_member(leader: &Leader, name: &str, agent_id: &str) {

@@ -3821,6 +3821,9 @@ pub struct App {
     /// Real, non-collapsed current working directory used for project-scoped
     /// lookups such as the Memory panel.
     pub cwd_path: std::path::PathBuf,
+    /// Project root codemason was launched in, captured at startup before any
+    /// session focus moves [`App::cwd_path`].
+    pub launch_root: String,
     /// Git branch name if the cwd is inside a git repository.
     pub git_branch: Option<String>,
     /// Provider setup dialog state, if the dialog is open.

@@ -87,8 +87,10 @@ const DECK_NOUNS: [&str; 6] = [
 /// tool names (spec `uniformtools` FR-026), and a bare `"write"` literal here is
 /// exactly the erosion FR-027 forbids. Keeping the set in one named constant,
 /// spelled with the verbs a presentation server actually publishes, is what stops
-/// the next edit from reaching for the retired spelling by accident.
-const DECK_VERBS: [&str; 6] = ["create", "new", "add", "save", "export", "generate"];
+/// the next edit from reaching for the retired spelling by accident. Save/export
+/// verbs are deliberately excluded: they pick the write-file tool, never the
+/// creator.
+const CREATE_VERBS: [&str; 3] = ["create", "new", "generate"];
 
 /// The verbs that mean "write the file" in a save-tool predicate.
 ///
@@ -119,7 +121,7 @@ fn looks_like_deck_server(server: &McpServer) -> Option<DeckTool> {
     let mentions_deck = |tool: &McpToolDef| {
         let haystack = format!("{} {}", tool.name, tool.description).to_lowercase();
         DECK_NOUNS.iter().any(|noun| haystack.contains(noun))
-            && DECK_VERBS.iter().any(|verb| haystack.contains(verb))
+            && CREATE_VERBS.iter().any(|verb| haystack.contains(verb))
     };
 
     let create_tool = find(&mentions_deck)?;
@@ -138,7 +140,8 @@ fn looks_like_deck_server(server: &McpServer) -> Option<DeckTool> {
     });
     let save_tool = find(&|tool| {
         let haystack = format!("{} {}", tool.name, tool.description).to_lowercase();
-        SAVE_VERBS.iter().any(|verb| haystack.contains(verb))
+        tool.name != create_tool.name
+            && SAVE_VERBS.iter().any(|verb| haystack.contains(verb))
             && DECK_NOUNS.iter().any(|noun| haystack.contains(noun))
     });
 
@@ -284,8 +287,11 @@ impl McpDeckSink {
             .await?;
         // Only a styled run reuses the default slide: without a builder the slide
         // cannot be re-laid-out or written, so a fresh one is added instead.
-        let keep_default =
-            builder.is_some() && created.get("slides").and_then(Value::as_u64) != Some(0);
+        let keep_default = builder.is_some()
+            && created
+                .get("slides")
+                .and_then(Value::as_u64)
+                .is_some_and(|slides| slides > 0);
 
         if let (true, Some(builder), Some(cover)) = (
             keep_default,
@@ -513,7 +519,8 @@ impl SlideRender for DeckSlide {
     fn plain_body(&self) -> String {
         // The body is a bullet list, not a paragraph: a slide's text is read at a
         // glance, and a block of prose is skimmed past. The lead opens as its own
-        // line, and the items follow as bullets so each one is a separate glance.
+        // line, and the items follow as bullets, each carrying its own bullet
+        // glyph (the styled body box does not add bullet formatting on top).
         let mut lines = Vec::new();
         if !self.lead.is_empty() {
             lines.push(self.lead.clone());
@@ -749,15 +756,9 @@ impl SlideBuilder<'_> {
                 json!({ "left": 8.0, "right": 8.0, "top": 6.0, "bottom": 6.0 }),
             )
             .await?;
-            if !slide.bullets.is_empty() || slide.table.is_some() {
-                self.command(
-                    client,
-                    server_id,
-                    "format.bullets",
-                    json!({ "on": true, "char": "\u{2022}" }),
-                )
-                .await?;
-            }
+            // The body text already carries its bullet glyph (see
+            // `plain_body`), so applying `format.bullets` as well would draw a
+            // second bullet in front of every line.
             self.command(
                 client,
                 server_id,

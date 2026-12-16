@@ -72,9 +72,6 @@ impl LlmClient for ScriptedClient {
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
         self.captured.lock().expect("captured lock").push(request);
         self.call_count.fetch_add(1, Ordering::SeqCst);
-        if let Some(tx) = &self.notify_chat {
-            let _ = tx.send(()); // INTENTIONAL: a test that stopped listening is fine
-        }
         let reply = {
             let mut replies = self.replies.lock().expect("replies lock");
             if replies.len() > 1 {
@@ -86,6 +83,9 @@ impl LlmClient for ScriptedClient {
                     .unwrap_or(ScriptedReply::TextOnly("done"))
             }
         };
+        if let Some(tx) = &self.notify_chat {
+            let _ = tx.send(()); // INTENTIONAL: a test that stopped listening is fine
+        }
         if let Some(delay) = self.chat_delay {
             // Yield to the runtime: a blocking sleep would stall the
             // current-thread runtime the loop tests use, so the window this

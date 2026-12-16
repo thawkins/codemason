@@ -76,6 +76,12 @@ fn test_provider_credential_env_vars_known_ids() {
         provider_credential_env_vars("ollama_cloud"),
         &["OLLAMA_CLOUD_API_KEY", "OLLAMA_API_KEY"]
     );
+    // Copilot's canonical env list must agree with the provider's resolver: it
+    // reads GITHUB_COPILOT_TOKEN only, so a bare GITHUB_TOKEN is not listed.
+    assert_eq!(
+        provider_credential_env_vars("copilot"),
+        &["GITHUB_COPILOT_TOKEN"]
+    );
     // Ollama local keyless provider has no env key.
     assert_eq!(provider_credential_env_vars("ollama").len(), 0);
     // Unknown providers resolve to no variables.

@@ -697,6 +697,41 @@ async fn test_autofix_watcher_explains_a_merge_request_gitlab_will_not_merge() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_explains_gitlab_ci_must_pass() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("gitlab", "group/project");
+    let watcher = gitlab_watcher(&storage, &server);
+    let project = "/api/v4/projects/group%2Fproject";
+    gitlab_mr(
+        &server,
+        SHA_A,
+        json!({ "id": 90, "status": "success", "sha": SHA_A }),
+        json!([]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{project}/merge_requests/7")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "iid": 7, "state": "opened", "title": "Fix", "sha": SHA_A,
+            "web_url": "https://gitlab.example.com/group/project/-/merge_requests/7",
+            "source_branch": "fix", "target_branch": "main",
+            "detailed_merge_status": "ci_must_pass", "draft": false,
+            "head_pipeline": { "id": 90, "status": "success", "sha": SHA_A }
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _ = watcher.tick().await;
+    let problems = problems(&storage);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("cannot report ready") && p.contains("CI must pass")),
+        "{problems:?}"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_tick_resumes_from_the_first_deferred_binding() {
     // A tick that runs out of budget defers the tail of the watch list. The
     // list is always read in the same order, so starting every tick from its

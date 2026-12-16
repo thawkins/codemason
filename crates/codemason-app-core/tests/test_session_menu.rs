@@ -102,6 +102,18 @@ async fn test_session_menu_fork_refuses_a_running_session() {
 }
 
 #[tokio::test]
+async fn test_session_menu_fork_refuses_a_session_with_a_compacting_turn() {
+    let (mut app, _a, b) = app_with_sidebar().await;
+    app.session.compact_in_progress = true;
+
+    app.execute_slash_command("/session fork").await;
+
+    assert_eq!(app.session.session_id.as_deref(), Some(b.as_str()));
+    assert!(app.status.contains("running"), "{}", app.status);
+    app.session.compact_in_progress = false;
+}
+
+#[tokio::test]
 async fn test_session_menu_delete_focused_session_focuses_another() {
     let (mut app, a, b) = app_with_sidebar().await;
 

@@ -257,7 +257,7 @@ pub(crate) fn messages_to_chat_messages(messages: &[Message]) -> Vec<LlmChatMess
             _ => ChatContent::Parts(parts),
         };
         chat_messages.push(LlmChatMessage { role, content });
-        if !tool_results.is_empty() && msg.role == Role::Assistant {
+        if !tool_results.is_empty() {
             chat_messages.push(LlmChatMessage {
                 role: "user".to_string(),
                 content: ChatContent::Parts(tool_results),
