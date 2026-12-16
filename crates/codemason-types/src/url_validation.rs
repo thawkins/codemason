@@ -118,6 +118,30 @@ pub fn validate_instance_url(raw: &str) -> Result<String, InstanceUrlError> {
     Ok(normalised.as_str().trim_end_matches('/').to_string())
 }
 
+/// Validate a URL that must point at a server on this machine and return it
+/// normalised, or `None` when it is refused.
+///
+/// This is [`validate_instance_url`] plus a host check: the host must be
+/// `localhost`, a `*.localhost` name or a loopback IP literal, for `https` as
+/// well as `http`. Credentials in the URL, a remote host or an unparsable value
+/// all give `None`. The result has no query, fragment or trailing slash.
+///
+/// ```
+/// use codemason_types::url_validation::loopback_base_url;
+///
+/// assert_eq!(
+///     loopback_base_url("http://127.0.0.1:8000/").as_deref(),
+///     Some("http://127.0.0.1:8000")
+/// );
+/// assert_eq!(loopback_base_url("https://example.com"), None);
+/// ```
+#[must_use]
+pub fn loopback_base_url(raw: &str) -> Option<String> {
+    let normalised = validate_instance_url(raw).ok()?;
+    let parsed = url::Url::parse(&normalised).ok()?;
+    is_loopback_host(parsed.host_str()?).then_some(normalised)
+}
+
 /// Return `true` when `host` names the local machine.
 ///
 /// `localhost`, a `*.localhost` name, or a loopback IP literal. A DNS name that

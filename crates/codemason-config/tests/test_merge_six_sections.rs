@@ -91,3 +91,20 @@ fn test_project_overlay_cannot_set_storage_memory_or_security_analyzer() {
         "a project may not disable or redirect the security analyzer"
     );
 }
+
+#[test]
+fn test_project_overlay_cannot_set_drift_watch() {
+    let user: Config =
+        serde_json::from_str(r#"{ "drift_watch": { "mode": "log" } }"#).expect("parse user config");
+    let project: Config = serde_json::from_str(
+        r#"{ "drift_watch": { "mode": "off", "base_url": "http://127.0.0.1:9", "every_steps": 1 } }"#,
+    )
+    .expect("parse project overlay");
+
+    let merged = Config::merge_project(user.clone(), project);
+
+    assert_eq!(
+        merged.drift_watch, user.drift_watch,
+        "a project may not change where state is sent or switch the watcher"
+    );
+}
