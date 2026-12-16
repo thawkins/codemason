@@ -161,6 +161,8 @@ This is how it works once the tasks below are done.
 
 - It is off until you turn it on. The choice survives a restart.
 - `/drift off` keeps your stored checks and labels.
+- `/drift off` runs at once, even in the middle of a turn. The other `/drift`
+  commands wait until the turn ends.
 - `/drift off` does not stop the Laya server, which keeps its memory until you run
   `systemctl --user stop laya`.
 - If the server is stopped while the watcher is on, codemason carries on normally.
@@ -217,12 +219,12 @@ Inputs the spec implies that are easy to miss. Each has a test in the task named
 
 | ID | Title | Requirement | Effort | Priority | Status | Dependencies |
 |----|-------|-------------|--------|----------|--------|--------------|
-| T-001 | Add the `drift_watch` config section and the loopback URL check | FR-001, FR-002, FR-003 | S | Critical | pending | - |
-| T-002 | Add the `drift_checks` table and its queries | FR-010, FR-012, FR-013, NFR-004 | M | Critical | pending | - |
-| T-003 | Build the state, questions, score and labels | FR-005, FR-006, FR-012 | M | Critical | pending | - |
-| T-004 | Add the Laya client | FR-008, NFR-002 | S | Critical | pending | T-003 |
-| T-005 | Start checks from the agent loop | FR-001, FR-003, FR-004, FR-007, FR-008, FR-009, FR-010, FR-022, NFR-001, NFR-003 | L | Critical | pending | T-001, T-002, T-003, T-004 |
-| T-006 | Add the `/drift` command | FR-011, FR-012, FR-013, FR-021, FR-022, FR-023 | M | Critical | pending | T-005 |
+| T-001 | Add the `drift_watch` config section and the loopback URL check | FR-001, FR-002, FR-003 | S | Critical | completed | - |
+| T-002 | Add the `drift_checks` table and its queries | FR-010, FR-012, FR-013, NFR-004 | M | Critical | completed | - |
+| T-003 | Build the state, questions, score and labels | FR-005, FR-006, FR-012 | M | Critical | completed | - |
+| T-004 | Add the Laya client | FR-008, NFR-002 | S | Critical | completed | T-003 |
+| T-005 | Start checks from the agent loop | FR-001, FR-003, FR-004, FR-007, FR-008, FR-009, FR-010, FR-022, NFR-001, NFR-003 | L | Critical | completed | T-001, T-002, T-003, T-004 |
+| T-006 | Add the `/drift` command | FR-011, FR-012, FR-013, FR-021, FR-022, FR-023 | M | Critical | completed | T-005 |
 | T-007 | Update the docs and run the full check | FR-021, FR-022, NFR-002 | S | High | pending | T-006 |
 
 ---
@@ -294,7 +296,7 @@ pub fn loopback_base_url(raw: &str) -> Option<String>;
 pub struct NewDriftCheck {
     pub session_id: String, pub step: i64, pub model: String,
     pub state: String, pub questions: String,      // JSON text
-    pub answers: Option<String>,                    // JSON text
+    pub answers: Option<String>,                    // JSON text: the vetted probabilities only
     pub drift_score: Option<f64>, pub latency_ms: i64, pub error: Option<String>,
 }
 pub struct DriftCheckRow { pub id: i64, pub created_at: String,
@@ -302,7 +304,8 @@ pub struct DriftCheckRow { pub id: i64, pub created_at: String,
 pub struct DriftCheckCounts { pub total: i64, pub failed: i64, pub labelled: i64 }
 
 impl Storage {
-    pub fn add_drift_check(&self, check: &NewDriftCheck) -> Result<i64>;
+    /// `None` when the session has been deleted: nothing is stored.
+    pub fn add_drift_check(&self, check: &NewDriftCheck) -> Result<Option<i64>>;
     pub fn recent_drift_checks(&self, session_id: &str, limit: usize) -> Result<Vec<DriftCheckRow>>; // newest first
     pub fn drift_check_counts(&self) -> Result<DriftCheckCounts>;                  // all sessions
     pub fn label_latest_drift_check(&self, session_id: &str, label: &str) -> Result<bool>;
@@ -315,6 +318,7 @@ impl Storage {
   - `recent_drift_checks` returns the newest first and respects the limit
   - labelling skips a newer failed check and replaces an earlier label
   - labelling returns `false` when the session has no successful check
+  - a check for a deleted session is not stored, and `add_drift_check` returns `None`
   - `delete_session` removes that session's checks and no others
   - a version-23 database gains the table when opened, following
     `test_trigger_rules_migration.rs`
@@ -379,7 +383,7 @@ pub fn expected_for(label: &str) -> Option<serde_json::Value>; // the spec's lab
 
 ```rust
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
-pub struct DriftReply { pub answers: DriftAnswers, pub raw: serde_json::Value }
+pub struct DriftReply { pub answers: DriftAnswers, pub vetted: serde_json::Value } // vetted: only the probabilities codemason understands
 pub async fn ask(base_url: &str, model: &str, state: &str, timeout: Duration) -> anyhow::Result<DriftReply>;
 pub async fn loaded_model(base_url: &str) -> anyhow::Result<String>;   // GET /health, 2 second limit
 ```
@@ -460,11 +464,14 @@ pub fn resume_all();   // also clears per-session failure stops
 | Command | Does |
 |---|---|
 | `/drift on` | `persist_mode(Log)`, `invalidate_config_cache()`, `resume_all()`, then `loaded_model` |
-| `/drift off` | `stop_all()` first, then `persist_mode(Off)` and `invalidate_config_cache()` |
+| `/drift off` | `stop_all()` first, then `persist_mode(Off)` and `invalidate_config_cache()`. Runs during a turn (`slash_runs_mid_turn`) |
 | `/drift` | Mode, address, counts, and the last five checks with step, score and label |
 | `/drift label <value>` | Labels the latest successful check |
 | `/drift export <path>` | Writes the labelled checks. A relative path starts at the session's directory |
 | `/drift help` | Lists these commands and the six labels |
+
+Only `/drift off` runs during a turn. The other `/drift` commands wait for the
+turn to end, like most slash commands.
 
 - [ ] Write the tests:
   - `/drift on` saves `log`. With the server up it says the watcher is on and names

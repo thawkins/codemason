@@ -97,9 +97,11 @@ the Laya server answered and has the configured model loaded.
 
 ### FR-022 - `/drift off`
 
-When the user runs `/drift off`, the system shall set `drift_watch.mode` to `off`
-in the user-global configuration and start no further checks in any session of
-the running process, including turns already in progress.
+When the user runs `/drift off`, the system shall run it at once even while a
+turn is in progress, set `drift_watch.mode` to `off` in the user-global
+configuration, and start no further checks in any session of the running
+process, including turns already in progress. The other `/drift` commands wait
+for the turn to end, like most slash commands.
 
 ### FR-023 - Off keeps the data
 
@@ -154,7 +156,9 @@ saying so.
 
 When a check finishes, the system shall store in a `drift_checks` table: session
 id, step, time, model name, state, questions, answers, drift score, latency, any
-error, and an empty label.
+error, and an empty label. The stored answers are only the probabilities that
+codemason understands, not the server's raw reply. If the session has been
+deleted by then, the system shall not store the check.
 
 ### FR-011 - `/drift` status
 
@@ -245,7 +249,7 @@ The system shall delete a session's drift checks when that session is deleted.
 | `codemason-agent/src/drift/client.rs` (new) | One `POST` to `/v1/systemone` |
 | `codemason-agent/src/session/processor.rs` | Count tool steps in `TurnState`. Start a check where a tool step ends, beside the stall-streak reset. In Phase 2, read a finished check in `run_step_gates`. |
 | `codemason-storage` | `drift_checks` table and queries |
-| `codemason-app-core/src/app/slash.rs` | `/drift` command |
+| `codemason-app-core/src/app/slash.rs`, `slash/drift.rs` (new) | `/drift` command. `slash_runs_mid_turn` lets `/drift off` run during a turn. |
 
 The nudge goes at the end of the conversation, as the stall nudge does, so the
 start of the prompt stays the same and any prompt cache is kept.
@@ -285,7 +289,8 @@ RECENT ACTIONS, newest first:
 
 - `REQUEST` (500 characters): the user's latest message. If that is under 40
   characters ("continue", "yes"), put the previous user message before it. For a
-  sub-agent, use the prompt it was started with.
+  sub-agent, use the prompt it was started with, unless the user has since typed
+  into that sub-agent. In that case use their latest message.
 - Actions: the last 8 tool calls, 115 characters each: tool name, path or
   command, then `ok` or the first line of the error. No file contents.
 

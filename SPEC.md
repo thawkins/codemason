@@ -156,6 +156,7 @@ below documents the current state of all subsystems.
 - [19D. Execution Backends (`local` / `docker` / `podman` / `remote`)](#19d-execution-backends-local--docker--podman--remote)
 - [19E. Agent Client Protocol (`codemason-agent/src/acp/`)](#19e-agent-client-protocol-codemason-agentsrcacp)
 - [19F. Automation Service (`codemason-agent/src/automation/`)](#19f-automation-service-codemason-agentsrcautomation)
+- [19G. Drift Watcher (`codemason-agent/src/drift/`)](#19g-drift-watcher-codemason-agentsrcdrift)
 
 ### Part VII: Operations & Reference
 
@@ -1805,6 +1806,17 @@ provider entry (`thinking`, `env`, `models`) still merges.
     "enabled": true,
     "model": { "provider_id": "ollama", "model_id": "qwen2.5:1.5b" }
   },
+  // Drift watcher (spec `driftwatch` FR-001 to FR-003). Off by default and
+  // user-global only: a `drift_watch` section in a project file is ignored and
+  // reported as rejected, as `security_analyzer` is. Turn it on and off with
+  // `/drift on` and `/drift off`. `base_url` must be a loopback address. Every
+  // field has a default, so `{ "mode": "log" }` is enough.
+  "drift_watch": {
+    "mode": "log",
+    "base_url": "http://127.0.0.1:8000",
+    "model": "typed-decisions",
+    "every_steps": 5
+  },
   // OpenAI-compatible inbound surface (spec `openhands` FR-012, FR-024, FR-032).
   // Omitted the /v1 endpoints stay behind the native bearer-token check. When
   // `enabled` is true, a `token` (or the ambient `CODEMASON_TOKEN`) is required or
@@ -2472,8 +2484,9 @@ it (`App::take_frontend_action`); a slash command that takes arguments
 runs; a theme is selected; an agent runs `/agent <name>`; a session is switched
 to. A slash command or agent row is queued for the next turn boundary while a
 turn runs, as a typed command is, and the user's draft in the prompt is kept.
-`/quit`, `/exit` and `/cancel` are the exception on every surface: they run at
-once mid-turn (`App::run_or_queue_slash_command`, `slash_runs_mid_turn`).
+`/quit`, `/exit`, `/cancel` and `/drift off` are the exception on every surface:
+they run at once mid-turn (`App::run_or_queue_slash_command`,
+`slash_runs_mid_turn`). Other `/drift` commands queue like most commands.
 `/quit` and `/exit` do not stop the app themselves: both, and the File tab's
 `Quit` (`UiCommand::Quit`), `Ctrl+D` after `Ctrl+C`, and a window close while a
 turn runs, arm one confirmation dialog (`App::request_quit`) that names the
@@ -3357,6 +3370,7 @@ repository and does not use ETags.
 | `/connectors list\|claude\|add\|remove\|enable\|disable\|connect\|disconnect\|auth\|test\|stores\|marketplace\|help` | Manage MCP-backed connectors (named integrations carrying a category, an auth shape, and one or more MCP servers); `/connectors claude [query] [--category <name>] [--refresh]` opens the interactive catalogue browser (the single catalogue surface), which merges the base catalogue endpoint and every marketplace added with `/connectors marketplace claude add`, shows each row's id, category, the marketplace it came from, and its description, and resolves blank descriptions from each entry's own repository manifest off-loop with a `loading details...` title hint; `/connectors marketplace show` lists the marketplaces configured for the Claude catalogue and `/connectors marketplace claude list\|add <source> [--force]\|remove <name>` manages them in the user-global `connectors.stores.marketplaces`; `/connectors test` runs an isolated connect-and-invoke harness; `/connectors stores [--check]` reports each catalogue endpoint's provenance; `/connectors add` accepts a catalogue id, a local directory, a local `.zip`/`.tar.gz`, or an `https://` package URL; CLI parity via `cdmn connectors` (spec `connectors`, section 19C) |
 | `/backend [<kind>]` | Open the execution-backend switcher (active backend + each backend's health) or switch to a kind/id directly; `/backend help`. See section 19D (spec `openhands` FR-008) |
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
+| `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
 | `/automation [list]\|runs <id>\|run <id>\|help` | Manage the automation service (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
@@ -7383,6 +7397,68 @@ generic JSON POST). A target names its credential's environment variable
 | OpenAPI | The three admin routes and the webhook route are in the route table (`crates/codemason-server/src/routes/openapi.rs`) |
 
 See `docs/howtos/slashcommands/automation.md` for the full manual.
+
+---
+
+## 19G. Drift Watcher (`codemason-agent/src/drift/`)
+
+Spec: `specs/driftwatch/SPEC.md`. Plan: `specs/driftwatch/PLAN.md`.
+
+Every few tool steps, the drift watcher asks a local Laya server whether the
+agent is still on track, and stores the answer. It is **log only**: nothing it
+learns reaches the conversation, a permission decision or any other check
+(NFR-003). The nudge and pause modes in the spec (FR-014 to FR-020) are not
+built. Laya has not been taught this task, so the answers are not yet known to
+be useful.
+
+### 19G.1 Configuration
+
+The `drift_watch` section (`codemason-config/src/drift_watch.rs`) is read from
+the user-global `codemason.json` only. A project file's section is stripped on
+load and reported as rejected, as for `security_analyzer` (FR-002).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `mode` | `off` | `off` or `log`. With `off` or no section, no request is made and no row is written (FR-001). |
+| `base_url` | `http://127.0.0.1:8000` | The Laya server. It must be a loopback address with no user name or password (`codemason_types::url_validation::loopback_base_url`); otherwise no check runs (FR-003). |
+| `model` | `typed-decisions` | The model name sent to Laya. |
+| `every_steps` | `5` | Start one check after this many tool steps in a turn. Zero is a parse error (FR-004). |
+
+### 19G.2 Checks
+
+- **Background only (FR-007).** The agent loop counts tool steps, copies the last
+  few tool calls and starts a task. It never waits for the task, and starts no
+  second check for a session while one is in flight.
+- **Request (FR-005, FR-006).** The task sends one plain-text state of at most
+  1,500 characters, after `redact_secrets`, to `POST {base_url}/v1/systemone`
+  with three questions. The client ignores proxy variables and does not follow
+  redirects. The drift score is the largest of `1 - on_task`, `out_of_scope` and
+  `repeating + stuck`.
+- **Failures (FR-008, FR-009).** A check that times out after 30 seconds, fails or
+  returns an unusable answer is stored as a failed check and changes nothing
+  else. After three failures in a row, the session gets no more checks until
+  `/drift on`, and one `AgentNotice` says so.
+- **Storage (FR-010, NFR-004).** Each check is a row of the `drift_checks`
+  table, which arrived with schema version 24. The stored answers are only the
+  probabilities that codemason understands, not the server's raw reply. A check
+  for a session that has been deleted is not stored. Deleting a session deletes
+  its checks.
+
+### 19G.3 The `/drift` command
+
+| Command | Does |
+|---|---|
+| `/drift` | Shows the mode, address, model, cadence, counts of checks and labels across all sessions, and the last five checks of this session. Does not contact the server. |
+| `/drift on` | Sets `drift_watch.mode` to `log` in the user-global config (never in the project file), clears any stop, and reports whether Laya answered and has the configured model loaded. |
+| `/drift off` | Stops all checks in every session of the running process at once, including turns already in progress, then sets `mode` to `off`. If the setting cannot be saved, it says the watcher is off only until restart. |
+| `/drift label <value>` | Labels this session's latest successful check, replacing any earlier label. The labels are `ok`, `exploring`, `repeating`, `stuck`, `scope` and `offtask`. |
+| `/drift export <path>` | Writes every labelled check as one JSON object per line with the keys `state`, `questions` and `expected`. It refuses a file that already exists. |
+| `/drift help` | Lists these commands and the labels. |
+
+`/drift off` runs during a turn (`slash_runs_mid_turn`). The other `/drift`
+commands wait for the turn to end, like most slash commands. While the watcher
+is off, the stored checks and labels are kept, and `/drift`, `/drift label` and
+`/drift export` still work (FR-023).
 
 ---
 
