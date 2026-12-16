@@ -36,6 +36,15 @@ fn failed_check(session: &str, step: i64) -> NewDriftCheck {
     }
 }
 
+/// An in-memory database holding the sessions `s1` and `s2`.
+fn open_with_sessions() -> Storage {
+    let storage = Storage::open_in_memory().expect("open");
+    for id in ["s1", "s2"] {
+        storage.create_session(id, "/work").expect("session");
+    }
+    storage
+}
+
 /// A database file unique to `name`, under the git-ignored `target/temp/` tree.
 fn db_path(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -49,12 +58,12 @@ fn db_path(name: &str) -> PathBuf {
 
 #[test]
 fn test_a_check_round_trips() {
-    let storage = Storage::open_in_memory().expect("open");
+    let storage = open_with_sessions();
     let check = ok_check("s1", 3);
     let id = storage.add_drift_check(&check).expect("add");
     let rows = storage.recent_drift_checks("s1", 10).expect("recent");
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].id, id);
+    assert_eq!(Some(rows[0].id), id);
     assert_eq!(rows[0].check, check);
     assert_eq!(rows[0].label, None);
     assert!(!rows[0].created_at.is_empty());
@@ -67,7 +76,7 @@ fn test_a_check_round_trips() {
 
 #[test]
 fn test_recent_checks_are_newest_first_and_limited() {
-    let storage = Storage::open_in_memory().expect("open");
+    let storage = open_with_sessions();
     for step in 1..=4 {
         storage.add_drift_check(&ok_check("s1", step)).expect("add");
     }
@@ -83,7 +92,7 @@ fn test_recent_checks_are_newest_first_and_limited() {
 
 #[test]
 fn test_label_skips_a_newer_failed_check_and_replaces_a_label() {
-    let storage = Storage::open_in_memory().expect("open");
+    let storage = open_with_sessions();
     storage.add_drift_check(&ok_check("s1", 1)).expect("add");
     storage
         .add_drift_check(&failed_check("s1", 2))
@@ -112,7 +121,7 @@ fn test_label_skips_a_newer_failed_check_and_replaces_a_label() {
 
 #[test]
 fn test_label_returns_false_without_a_successful_check() {
-    let storage = Storage::open_in_memory().expect("open");
+    let storage = open_with_sessions();
     assert!(!storage.label_latest_drift_check("s1", "x").expect("empty"));
     storage
         .add_drift_check(&failed_check("s1", 1))
@@ -129,7 +138,7 @@ fn test_label_returns_false_without_a_successful_check() {
 
 #[test]
 fn test_counts_and_labelled_checks_cover_all_sessions() {
-    let storage = Storage::open_in_memory().expect("open");
+    let storage = open_with_sessions();
     let zero = storage.drift_check_counts().expect("counts");
     assert_eq!((zero.total, zero.failed, zero.labelled), (0, 0, 0));
 
@@ -150,9 +159,7 @@ fn test_counts_and_labelled_checks_cover_all_sessions() {
 
 #[test]
 fn test_delete_session_removes_only_its_checks() {
-    let storage = Storage::open_in_memory().expect("open");
-    storage.create_session("s1", "/work").expect("session");
-    storage.create_session("s2", "/work").expect("session");
+    let storage = open_with_sessions();
     storage.add_drift_check(&ok_check("s1", 1)).expect("add");
     storage.add_drift_check(&ok_check("s2", 1)).expect("add");
     storage.delete_session("s1").expect("delete");
@@ -163,6 +170,20 @@ fn test_delete_session_removes_only_its_checks() {
             .is_empty()
     );
     assert_eq!(storage.recent_drift_checks("s2", 10).expect("s2").len(), 1);
+}
+
+#[test]
+fn test_a_check_for_a_missing_session_is_not_stored() {
+    let storage = open_with_sessions();
+    storage.delete_session("s1").expect("delete");
+
+    let deleted = storage.add_drift_check(&ok_check("s1", 1)).expect("add");
+    let unknown = storage
+        .add_drift_check(&failed_check("never", 1))
+        .expect("add");
+
+    assert_eq!((deleted, unknown), (None, None));
+    assert_eq!(storage.drift_check_counts().expect("counts").total, 0);
 }
 
 #[test]
@@ -181,6 +202,7 @@ fn test_table_is_created_on_a_version_23_database() {
     }
 
     let storage = Storage::open(&path).expect("reopen");
+    storage.create_session("s1", "/work").expect("session");
     storage
         .add_drift_check(&ok_check("s1", 1))
         .expect("the table exists after the upgrade");

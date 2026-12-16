@@ -33,11 +33,11 @@ fn storage_with_message() -> Arc<Storage> {
     Arc::new(storage)
 }
 
-fn tool_step(server: &MockServer, storage: &Arc<Storage>) -> ToolStep {
+fn tool_step(base_url: String, storage: &Arc<Storage>) -> ToolStep {
     ToolStep {
         config: DriftWatchConfig {
             mode: DriftWatchMode::Log,
-            base_url: server.uri(),
+            base_url,
             ..DriftWatchConfig::default()
         },
         session_id: SESSION.to_string(),
@@ -75,12 +75,12 @@ async fn stop_all_cancels_a_spawned_check_even_when_resumed_at_once() {
     let server = answering_server().await;
     let storage = storage_with_message();
 
-    assert!(start_check(tool_step(&server, &storage)));
+    assert!(start_check(tool_step(server.uri(), &storage)));
     stop_all();
-    assert!(!start_check(tool_step(&server, &storage)), "stopped");
+    assert!(!start_check(tool_step(server.uri(), &storage)), "stopped");
     resume_all();
     assert!(
-        !start_check(tool_step(&server, &storage)),
+        !start_check(tool_step(server.uri(), &storage)),
         "the cancelled check is still in flight"
     );
     wait_until_idle().await;
@@ -96,7 +96,7 @@ async fn a_good_check_is_stored_and_leaves_no_entry_behind() {
     let server = answering_server().await;
     let storage = storage_with_message();
 
-    assert!(start_check(tool_step(&server, &storage)));
+    assert!(start_check(tool_step(server.uri(), &storage)));
     assert!(has_entry());
     wait_until_idle().await;
 
@@ -111,11 +111,56 @@ async fn session_without_a_user_message_stores_nothing() {
     let server = answering_server().await;
     let storage = Arc::new(Storage::open_in_memory().expect("storage"));
 
-    assert!(start_check(tool_step(&server, &storage)));
+    assert!(start_check(tool_step(server.uri(), &storage)));
     wait_until_idle().await;
 
     assert_eq!(requests(&server).await, 0);
     assert!(storage.recent_drift_checks(SESSION, 9).unwrap().is_empty());
+}
+
+/// NFR-004. The check fails and would be the third failure in a row, so a
+/// session that still existed would be stopped with a notice.
+#[tokio::test]
+#[serial]
+async fn check_for_a_deleted_session_stores_nothing_and_is_forgotten() {
+    resume_all();
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (tell, wait) = (Arc::clone(&asked), Arc::clone(&release));
+    let app = axum::Router::new().fallback(move || {
+        let (tell, wait) = (Arc::clone(&tell), Arc::clone(&wait));
+        async move {
+            tell.notify_one();
+            wait.notified().await;
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let storage = storage_with_message();
+    let step = tool_step(address, &storage);
+    let mut events = step.event_bus.subscribe();
+    WATCH.lock().sessions.insert(
+        SESSION.to_string(),
+        SessionWatch {
+            failures: MAX_FAILURES - 1,
+            ..SessionWatch::default()
+        },
+    );
+
+    assert!(start_check(step));
+    tokio::time::timeout(Duration::from_secs(20), asked.notified())
+        .await
+        .expect("the request arrives");
+    storage.delete_session(SESSION).expect("delete");
+    release.notify_one();
+    wait_until_idle().await;
+
+    assert!(storage.recent_drift_checks(SESSION, 9).unwrap().is_empty());
+    assert!(events.try_recv().is_err(), "no notice");
 }
 
 #[tokio::test]

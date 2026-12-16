@@ -71,7 +71,14 @@ async fn valid_reply_is_parsed_and_request_has_model_state_questions() {
             stuck: 0.1,
         }
     );
-    assert_eq!(got.raw, reply(0.91, 0.1, 0.1, 0.1)["answers"]);
+    assert_eq!(
+        got.vetted,
+        json!({
+            "on_task": 0.91,
+            "out_of_scope": 0.1,
+            "progress": {"progressing": 0.2, "exploring": 0.6, "repeating": 0.1, "stuck": 0.1}
+        })
+    );
 
     let requests = server.received_requests().await.expect("recorded");
     assert_eq!(requests.len(), 1);

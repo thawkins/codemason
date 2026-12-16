@@ -20,7 +20,7 @@ use std::time::Duration;
 use anyhow::Result;
 use codemason_agent::agent::{AgentInfo, ModelRef};
 use codemason_agent::drift::{
-    CHECK_TIMEOUT, questions, resume_all, set_check_timeout_for_test, stop_all,
+    CHECK_TIMEOUT, is_idle_for_test, questions, resume_all, set_check_timeout_for_test, stop_all,
 };
 use codemason_agent::event::{Event, EventBus};
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
@@ -309,28 +309,33 @@ fn stored_rows(storage: &Storage, session_id: &str) -> Vec<DriftCheckRow> {
 async fn wait_for_rows(storage: &Storage, session_id: &str, count: usize) {
     // Shorter than a turn's limit, so that this message is the one shown.
     tokio::time::timeout(PATIENCE / 2, async {
-        while stored_rows(storage, session_id).len() < count {
+        // A check stays in flight for a moment after its row is stored.
+        while stored_rows(storage, session_id).len() < count
+            || (count > 0 && !is_idle_for_test(session_id))
+        {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("{count} checks were not stored in time"));
-    // The check is in flight until its task sees that the row is stored.
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    .unwrap_or_else(|_| panic!("{count} checks did not finish in time"));
 }
 
 fn log_config(base_url: &str, every_steps: u32) -> Option<Value> {
     Some(json!({"mode": "log", "base_url": base_url, "every_steps": every_steps}))
 }
 
-fn good_reply() -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
+fn good_answers() -> Value {
+    json!({
         "answers": {
             "on_task": {"noul": 0.9},
             "out_of_scope": {"noul": 0.25},
             "progress": {"probabilities": {"repeating": 0.1, "stuck": 0.05}}
         }
-    }))
+    })
+}
+
+fn good_reply() -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(good_answers())
 }
 
 async fn laya(reply: ResponseTemplate) -> MockServer {
@@ -409,7 +414,7 @@ async fn ten_steps_at_every_five_store_two_redacted_checks() {
     assert_eq!(stored, questions());
     let answers: Value =
         serde_json::from_str(check.answers.as_deref().expect("answers")).expect("answers are JSON");
-    assert_eq!(answers["out_of_scope"]["noul"], 0.25);
+    assert_eq!(answers["out_of_scope"], 0.25);
 
     let sent = states_sent(&server).await;
     let kept: Vec<String> = rows.iter().map(|r| r.check.state.clone()).collect();
@@ -493,6 +498,89 @@ async fn silent_server_does_not_hold_the_turn_and_gets_one_check() {
 
     assert_eq!(states_sent(&server).await.len(), 1);
     assert!(harness.rows().is_empty());
+}
+
+/// FR-004: a check that is due but refused is not skipped for a whole interval.
+#[tokio::test]
+async fn refused_check_starts_at_a_later_step_of_the_same_turn() {
+    let _watcher = Watcher::fresh();
+    // Holds every reply until the test adds a permit.
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let held = Arc::clone(&gate);
+    let app = axum::Router::new().route(
+        "/v1/systemone",
+        axum::routing::post(move || {
+            let held = Arc::clone(&held);
+            async move {
+                held.acquire().await.expect("gate").forget();
+                axum::Json(good_answers())
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = format!("http://{}", listener.local_addr().expect("address"));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let harness = Harness::new(log_config(&address, 2));
+
+    // Started after step 2, due again and refused after step 4, then free.
+    let wait = harness.wait_for_checks(4, 1);
+    let release_after_four: BetweenSteps = Arc::new(move |steps| {
+        if steps == 4 {
+            gate.add_permits(2);
+        }
+        wait(steps)
+    });
+    harness
+        .turn("write some files", 5, release_after_four)
+        .await;
+    wait_for_rows(&harness.storage, &harness.session_id, 2).await;
+
+    let rows = harness.rows();
+    assert_eq!(rows[1].check.step - rows[0].check.step, 3);
+}
+
+/// Only numbers that codemason understands are stored from a reply.
+#[tokio::test]
+async fn no_text_from_the_server_is_stored_with_a_good_check() {
+    let _watcher = Watcher::fresh();
+    let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    let server = laya(ResponseTemplate::new(200).set_body_json(json!({
+        "answers": {
+            "on_task": {"noul": 0.9, "note": secret},
+            "out_of_scope": {"noul": 0.25},
+            "progress": {
+                "choice": secret,
+                "probabilities": {
+                    "progressing": "high", "exploring": 0.5, "repeating": 0.1,
+                    "stuck": 0.05, "extra": 0.3
+                }
+            },
+            "extra": secret
+        }
+    })))
+    .await;
+    let mut section = log_config(&server.uri(), 1).expect("section");
+    section["model"] = json!(secret);
+    let harness = Harness::new(Some(section));
+
+    harness
+        .turn("write a file", 1, harness.wait_for_checks(1, 1))
+        .await;
+
+    let rows = harness.rows();
+    let answers: Value = serde_json::from_str(rows[0].check.answers.as_deref().expect("answers"))
+        .expect("answers are JSON");
+    assert_eq!(
+        answers,
+        json!({
+            "on_task": 0.9,
+            "out_of_scope": 0.25,
+            "progress": {"exploring": 0.5, "repeating": 0.1, "stuck": 0.05}
+        })
+    );
+    assert!(!format!("{rows:?}").contains(secret), "{rows:?}");
 }
 
 /// AC-03.

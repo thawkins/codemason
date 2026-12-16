@@ -25,8 +25,9 @@ const MAX_MESSAGE_CHARS: usize = 300;
 pub struct DriftReply {
     /// The four probabilities the drift score is computed from.
     pub answers: DriftAnswers,
-    /// The reply's `answers` value, as the server sent it.
-    pub raw: Value,
+    /// The numbers codemason understands, rebuilt from the reply for storage.
+    /// Holds no text from the server.
+    pub vetted: Value,
 }
 
 /// Builds a client that goes straight to the server: no proxy, no redirects.
@@ -115,18 +116,29 @@ fn probability(answers: &Value, pointer: &str) -> Result<f64> {
     Ok(value)
 }
 
-fn parse_reply(mut body: Value) -> Result<DriftReply> {
+fn parse_reply(body: &Value) -> Result<DriftReply> {
     let raw = body
-        .get_mut("answers")
-        .map(Value::take)
+        .get("answers")
         .ok_or_else(|| anyhow!("Laya reply has no answers"))?;
     let answers = DriftAnswers {
-        on_task: probability(&raw, "/on_task/noul")?,
-        out_of_scope: probability(&raw, "/out_of_scope/noul")?,
-        repeating: probability(&raw, "/progress/probabilities/repeating")?,
-        stuck: probability(&raw, "/progress/probabilities/stuck")?,
+        on_task: probability(raw, "/on_task/noul")?,
+        out_of_scope: probability(raw, "/out_of_scope/noul")?,
+        repeating: probability(raw, "/progress/probabilities/repeating")?,
+        stuck: probability(raw, "/progress/probabilities/stuck")?,
     };
-    Ok(DriftReply { answers, raw })
+    let mut progress = serde_json::Map::new();
+    for name in ["progressing", "exploring", "repeating", "stuck"] {
+        // The score does not need the first two, so they may be missing.
+        if let Ok(value) = probability(raw, &format!("/progress/probabilities/{name}")) {
+            progress.insert(name.to_string(), json!(value));
+        }
+    }
+    let vetted = json!({
+        "on_task": answers.on_task,
+        "out_of_scope": answers.out_of_scope,
+        "progress": progress,
+    });
+    Ok(DriftReply { answers, vetted })
 }
 
 /// Asks Laya the drift questions about `state`.
@@ -143,7 +155,7 @@ pub async fn ask(
     let client = http_client(timeout)?;
     let body = json!({"model": model, "state": state, "questions": questions()});
     let request = client.post(format!("{base_url}/v1/systemone")).json(&body);
-    parse_reply(exchange(request, "Laya check", timeout).await?)
+    parse_reply(&exchange(request, "Laya check", timeout).await?)
 }
 
 /// Returns the name of the model the server has loaded (`GET /health`).

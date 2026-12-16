@@ -56,6 +56,17 @@ struct Watch {
     timeout: Duration,
 }
 
+impl Watch {
+    /// Whether a check may start for the session now.
+    fn may_start(&self, session_id: &str) -> bool {
+        !self.stopped
+            && self
+                .sessions
+                .get(session_id)
+                .is_none_or(|s| !s.stopped && !s.in_flight)
+    }
+}
+
 static WATCH: LazyLock<Mutex<Watch>> = LazyLock::new(|| {
     Mutex::new(Watch {
         stopped: false,
@@ -95,6 +106,19 @@ pub fn resume_all() {
 #[cfg(any(test, feature = "test-seams"))]
 pub fn set_check_timeout_for_test(timeout: Duration) {
     WATCH.lock().timeout = timeout;
+}
+
+/// Whether the session has no check in flight.
+///
+/// Compiled only for unit tests or with the crate's `test-seams` feature.
+#[doc(hidden)]
+#[cfg(any(test, feature = "test-seams"))]
+pub fn is_idle_for_test(session_id: &str) -> bool {
+    !WATCH
+        .lock()
+        .sessions
+        .get(session_id)
+        .is_some_and(|s| s.in_flight)
 }
 
 /// Marks a session's check as in flight; dropping it clears the mark, so a task
@@ -188,6 +212,11 @@ pub fn after_tool_step(
     if *steps_since_check < config.every_steps.get() {
         return;
     }
+    // Describing the calls costs far more than this lookup, and a check that
+    // cannot start is due again at every step. `start_check` decides.
+    if !WATCH.lock().may_start(session_id) {
+        return;
+    }
     let actions_newest_first = parts
         .iter()
         .rev()
@@ -221,12 +250,7 @@ pub fn start_check(step: ToolStep) -> bool {
     let base_url = loopback_base_url(&step.config.base_url);
     let (in_flight, timeout) = {
         let mut watch = WATCH.lock();
-        if watch.stopped
-            || watch
-                .sessions
-                .get(&step.session_id)
-                .is_some_and(|s| s.stopped || s.in_flight)
-        {
+        if !watch.may_start(&step.session_id) {
             return false;
         }
         let session = watch.sessions.entry(step.session_id.clone()).or_default();
@@ -334,7 +358,7 @@ async fn run_check(step: ToolStep, base_url: String, timeout: Duration, in_fligh
     let latency_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
     let (answers, score, error) = match reply {
         Ok(reply) => (
-            Some(reply.raw.to_string()),
+            Some(reply.vetted.to_string()),
             Some(drift_score(&reply.answers)),
             None,
         ),
@@ -345,7 +369,7 @@ async fn run_check(step: ToolStep, base_url: String, timeout: Duration, in_fligh
     let check = NewDriftCheck {
         session_id: session_id.clone(),
         step: i64::try_from(step).unwrap_or(i64::MAX),
-        model: config.model,
+        model: clean(&config.model),
         state,
         questions: questions().to_string(),
         answers,
@@ -353,8 +377,17 @@ async fn run_check(step: ToolStep, base_url: String, timeout: Duration, in_fligh
         latency_ms,
         error: error.clone(),
     };
-    if let Err(e) = storage_op(&storage, move |s| s.add_drift_check(&check)).await {
-        tracing::warn!(session_id, error = %format!("{e:#}"), "drift check not stored");
+    match storage_op(&storage, move |s| s.add_drift_check(&check)).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            tracing::debug!(session_id, "drift check dropped: the session is gone");
+            // Forget earlier failures, or the deleted session keeps its entry.
+            in_flight.count_result(false);
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(session_id, error = %format!("{e:#}"), "drift check not stored");
+        }
     }
 
     if in_flight.count_result(error.is_some()) {

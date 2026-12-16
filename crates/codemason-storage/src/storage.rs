@@ -7013,17 +7013,23 @@ impl Storage {
         Ok(messages)
     }
 
-    /// Store one drift check and return its id (FR-010).
+    /// Store one drift check and return its id (FR-010), or `None` when its
+    /// session no longer exists.
+    ///
+    /// A check runs in the background and may finish after its session was
+    /// deleted. One statement tests and inserts, so no row can outlive the
+    /// session (NFR-004).
     ///
     /// # Errors
     ///
     /// Returns an error if the write fails.
-    pub fn add_drift_check(&self, check: &NewDriftCheck) -> Result<i64> {
+    pub fn add_drift_check(&self, check: &NewDriftCheck) -> Result<Option<i64>> {
         let conn = lock_conn!(self)?;
-        conn.execute(
+        let inserted = conn.execute(
             "INSERT INTO drift_checks (session_id, step, model, state, questions, answers, \
              drift_score, latency_ms, error, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 \
+             WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1)",
             params![
                 check.session_id,
                 check.step,
@@ -7037,7 +7043,7 @@ impl Storage {
                 chrono::Utc::now().to_rfc3339(),
             ],
         )?;
-        Ok(conn.last_insert_rowid())
+        Ok((inserted > 0).then(|| conn.last_insert_rowid()))
     }
 
     /// The newest `limit` drift checks of `session_id`, newest first.
@@ -10790,7 +10796,7 @@ pub struct NewDriftCheck {
     pub session_id: String,
     /// The agent step the check was made at.
     pub step: i64,
-    /// The model the Laya server reported.
+    /// The model the check asked for.
     pub model: String,
     /// The text state that was sent.
     pub state: String,
