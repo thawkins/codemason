@@ -4,10 +4,28 @@
 
 ### Added
 
-- New spec `prreview` (`specs/prreview/`: SPEC.md, PLAN.md, TESTPLAN.md), not
-  yet implemented: `/review` reviews a GitHub pull request the way Copilot code
-  review does, with one inline comment per finding, a persistent on/off switch
-  and its own provider/model choice, and Auto-fix acts on the findings.
+- Pull request review (spec `prreview`): `/review` reviews a GitHub pull request
+  the way Copilot code review does. One `COMMENT` review holds a summary body
+  and one inline comment per finding - a change with several problems gets a
+  separate finding for each - with a suggestion block where the reviewer
+  supplied replacement text; a finding that is not on a line of the diff is
+  listed in the body instead. The review runs as the `general` agent with every
+  tool, in a temporary worktree checked out at the head commit and removed
+  afterwards, on `vcs.review.model` or the main model. `/review on` / `/review
+  off` save `vcs.review.enabled` (off by default; user-global config only, so a
+  repository cannot turn it on), `/review model <provider>/<model>|default`
+  saves or clears `vcs.review.model`, `/review status` reports the setting, the
+  model in effect and the last recorded review of the session's request, and
+  `/review [<number or URL>]` reviews one on demand (with no argument, the one
+  the session is bound to). With the feature on, the Auto-fix watcher reviews
+  each watched GitHub pull request once, by itself, the first time it sees it (a
+  fork's only when asked; a failed review is recorded and not retried). Posted
+  findings are kept in the new `pr_reviews` table (schema version 24), wake the
+  bound session as review comments to fix, reply to and resolve, and hold back
+  the ready verdict and Auto-merge until their threads are resolved - as does an
+  automatic review that is due or still running. The Agent tab's **Run** group
+  carries **Review it**, after **Check it**: it asks in a confirmation dialog
+  first, then runs `/review` on the pull request the session is bound to.
 - Trigger rules: `when <path> exists|<path> changes|command <cmd> succeeds,
   <prompt>` runs the prompt as a background agent when the condition becomes
   true. Opt in with `"piegap": { "triggers": true }`. Create rules with

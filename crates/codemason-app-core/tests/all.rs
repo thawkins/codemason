@@ -145,6 +145,8 @@ mod test_autofix_headless;
 mod test_autofix_panel;
 #[path = "test_autofix_panel_read.rs"]
 mod test_autofix_panel_read;
+#[path = "test_autofix_review_wiring.rs"]
+mod test_autofix_review_wiring;
 #[path = "test_automation_command.rs"]
 mod test_automation_command;
 #[path = "test_autopilot_alt_o.rs"]
@@ -541,6 +543,10 @@ mod test_research_schedule;
 mod test_research_swarm_deep;
 #[path = "test_research_viewer.rs"]
 mod test_research_viewer;
+#[path = "test_review_command.rs"]
+mod test_review_command;
+#[path = "test_review_request.rs"]
+mod test_review_request;
 #[path = "test_rollback_flow.rs"]
 mod test_rollback_flow;
 #[path = "test_router_save_dialog.rs"]

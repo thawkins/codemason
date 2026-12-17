@@ -74,23 +74,23 @@ Each task adds its own tests in the same task, written first and seen to fail.
 
 | ID | Title | Requirement | Effort | Priority | Status | Dependencies |
 |----|-------|-------------|--------|----------|--------|--------------|
-| T-001 | Add `VcsReviewConfig` and `ReviewModelRef` under `vcs.review` and merge them in `merge_vcs` | FR-001, FR-002 | S | Critical | Pending | - |
-| T-002 | Add `persist_review_enabled` and `persist_review_model` through `Config::edit_global_config` | FR-002, FR-007, FR-008, FR-009 | S | Critical | Pending | T-001 |
-| T-003 | Add the `pr_reviews` table, raise `SCHEMA_VERSION`, and add the claim, finish and read methods | FR-012, FR-017, FR-027, FR-029 | M | Critical | Pending | - |
-| T-004 | Parse `patch` hunks into commentable lines | FR-021 | S | Critical | Pending | - |
-| T-005 | Build the review prompt and parse the JSON answer with any number of findings | FR-004, FR-005, FR-020, FR-022, FR-023 | M | Critical | Pending | - |
-| T-006 | Compose the review body, one inline comment for each finding and suggestion blocks | FR-003, FR-004, FR-006, FR-015, FR-021, FR-023 | M | Critical | Pending | T-004, T-005 |
-| T-007 | Add `create_review_worktree`, detached at a fetched commit, and its forced removal | FR-013, FR-025, FR-034 | M | Critical | Pending | - |
-| T-008 | Add `PrReviewer` to check out the change and run the reviewing agent with all tools on the model in effect | FR-005, FR-013, FR-018, FR-019, FR-020, FR-022, FR-025, FR-026, FR-034, NFR-002, NFR-003 | L | Critical | Pending | T-001, T-003, T-005, T-007 |
-| T-009 | Post the review, fall back to a body-only review on 422, and record and announce the outcome | FR-003, FR-014, FR-024, FR-028, NFR-003 | M | Critical | Pending | T-006, T-008 |
-| T-010 | Add `/review` with on, off, model, status and help to the handler, completion and command catalogue | FR-007, FR-008, FR-009, FR-011, FR-016 | M | High | Pending | T-002, T-003 |
-| T-011 | Run `/review` on a number, URL or the bound pull request off the UI thread | FR-010, FR-014, FR-016, FR-017, FR-019, FR-025 | M | Critical | Pending | T-009, T-010 |
-| T-012 | Count comments and bodies of recorded reviews as review items and wake the session for them | FR-029, FR-030, FR-031 | M | Critical | Pending | T-003 |
-| T-013 | Hold back the ready verdict and Auto-merge for unresolved findings and for a due or running review | FR-032, FR-033 | M | Critical | Pending | T-001, T-012 |
-| T-014 | Add `AutofixWatcher::with_reviewer`, start one review for an unreviewed open pull request and poll again when it posts | FR-012, FR-016, FR-027, FR-029, NFR-001, NFR-002 | M | High | Pending | T-009, T-013 |
-| T-015 | Pass the reviewer to the watcher in `start_autofix_watcher` and `start_headless_autofix` | FR-012, FR-019 | S | High | Pending | T-014 |
-| T-016 | Update SPEC.md, QUICKSTART.md, README.md, CHANGELOG.md and the slash command docs | FR-001, FR-010, FR-012, FR-029 | S | Medium | Pending | T-011, T-015 |
-| T-017 | Run the crate tests, clippy and guard scripts, then the manual test plan | NFR-003, NFR-004 | M | High | Pending | T-016 |
+| T-001 | Add `VcsReviewConfig` and `ReviewModelRef` under `vcs.review` and merge them in `merge_vcs` | FR-001, FR-002 | S | Critical | completed (2026-12-16T22:21:12Z) | — |
+| T-002 | Add `persist_review_enabled` and `persist_review_model` through `Config::edit_global_config` | FR-002, FR-007, FR-008, FR-009 | S | Critical | completed (2026-12-16T23:26:58Z) | T-001 |
+| T-003 | Add the `pr_reviews` table, raise `SCHEMA_VERSION`, and add the claim, finish and read methods | FR-012, FR-017, FR-027, FR-029 | M | Critical | completed (2026-12-16T22:27:47Z) | — |
+| T-004 | Parse `patch` hunks into commentable lines | FR-021 | S | Critical | completed (2026-12-16T22:45:59Z) | — |
+| T-005 | Build the review prompt and parse the JSON answer with any number of findings | FR-004, FR-005, FR-020, FR-022, FR-023 | M | Critical | completed (2026-12-16T23:04:35Z) | — |
+| T-006 | Compose the review body, one inline comment for each finding and suggestion blocks | FR-003, FR-004, FR-006, FR-015, FR-021, FR-023 | M | Critical | completed (2026-12-17T00:07:03Z) | T-004, T-005 |
+| T-007 | Add `create_review_worktree`, detached at a fetched commit, and its forced removal | FR-013, FR-025, FR-034 | M | Critical | completed (2026-12-16T23:24:04Z) | — |
+| T-008 | Add `PrReviewer` to check out the change and run the reviewing agent with all tools on the model in effect | FR-005, FR-013, FR-018, FR-019, FR-020, FR-022, FR-025, FR-026, FR-034, NFR-002, NFR-003 | L | Critical | completed (2026-12-17T00:46:33Z) | T-001, T-003, T-005, T-007 |
+| T-009 | Post the review, fall back to a body-only review on 422, and record and announce the outcome | FR-003, FR-014, FR-024, FR-028, NFR-003 | M | Critical | completed (2026-12-17T02:02:17Z) | T-006, T-008 |
+| T-010 | Add `/review` with on, off, model, status and help to the handler, completion and command catalogue | FR-007, FR-008, FR-009, FR-011, FR-016 | M | High | completed (2026-12-17T01:08:08Z) | T-002, T-003 |
+| T-011 | Run `/review` on a number, URL or the bound pull request off the UI thread | FR-010, FR-014, FR-016, FR-017, FR-019, FR-025 | M | Critical | completed (2026-12-17T02:21:18Z) | T-009, T-010 |
+| T-012 | Count comments and bodies of recorded reviews as review items and wake the session for them | FR-029, FR-030, FR-031 | M | Critical | completed (2026-12-16T23:47:34Z) | T-003 |
+| T-013 | Hold back the ready verdict and Auto-merge for unresolved findings and for a due or running review | FR-032, FR-033 | M | Critical | completed (2026-12-17T01:31:31Z) | T-001, T-012 |
+| T-014 | Add `AutofixWatcher::with_reviewer`, start one review for an unreviewed open pull request and poll again when it posts | FR-012, FR-016, FR-027, FR-029, NFR-001, NFR-002 | M | High | completed (2026-12-17T02:47:24Z) | T-009, T-013 |
+| T-015 | Pass the reviewer to the watcher in `start_autofix_watcher` and `start_headless_autofix` | FR-012, FR-019 | S | High | completed (2026-12-17T03:02:47Z) | T-014 |
+| T-016 | Update SPEC.md, QUICKSTART.md, README.md, CHANGELOG.md and the slash command docs | FR-001, FR-010, FR-012, FR-029 | S | Medium | completed (2026-12-17T03:07:46Z) | T-011, T-015 |
+| T-017 | Run the crate tests, clippy and guard scripts, then the manual test plan | NFR-003, NFR-004 | M | High | completed (2026-12-17T03:22:57Z) | T-016 |
 
 ## Task notes
 

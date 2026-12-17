@@ -1009,6 +1009,8 @@ impl App {
             "yolo" => &["on", "off", "status", "help"],
             "i18n" => &["on", "off", "status", "list", "help"],
             "security" | "security-analyzer" => &["on", "off", "status", "revert", "help"],
+            // Mirrors the subcommands the `/review` arm handles (spec `prreview`).
+            "review" => &["on", "off", "model", "status", "help"],
             "drift" => &["on", "off", "label", "export", "help"],
             "skill" => &["list", "help"],
             "backend" => &["show", "local", "docker", "podman", "remote", "help"],
@@ -3652,6 +3654,7 @@ impl App {
                     return;
                 }
             }
+            "review" => self.handle_review_command(args),
             "session" => {
                 if self.slash_session(args).is_break() {
                     return;

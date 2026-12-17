@@ -68,6 +68,12 @@
 //!   ready - the commit carrying the fix is. Both of those are decided in the
 //!   recording write's own transaction, so a second process cannot slip a
 //!   wake-up in between.
+//! - Pending review (spec `prreview` FR-032, FR-033): an unresolved thread
+//!   holding a recorded codemason review's finding holds the ready verdict and
+//!   Auto-merge back, as does an automatic review that is due (review on, same
+//!   repository, none recorded yet) or running. The reason is named in the
+//!   heartbeat's problems when nothing else holds the verdict; a failed or
+//!   abandoned review, or turning the feature off, ends the hold.
 //!
 //! Depends on the GitHub and GitLab clients in `codemason-tools-vcs` and the
 //! request helpers in [`crate::project::requests`].
@@ -77,17 +83,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use codemason_storage::{DedupScope, SessionRequest, Storage};
+use codemason_storage::{
+    DedupScope, PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode, PrReviewState,
+    RequestKey, SessionRequest, Storage,
+};
 use futures::FutureExt as _;
 use serde_json::Value;
 use tokio::sync::Notify;
 
 use crate::event::{Event, EventBus, RequestIdentity};
+use crate::pr_review::{PrReviewer, ReviewTarget};
 use crate::project::requests::{
     FetchError, RequestInfo, RequestSource, RequestState, github_conflicts, github_list,
     github_list_complete, github_same_repo, gitlab_conflicts,
 };
-use crate::project::{ProjectRemote, RemoteKind};
+use crate::project::{Project, ProjectRemote, RemoteKind};
 
 /// Lines of a failed job's log included in a wake-up prompt.
 const LOG_TAIL_LINES: usize = 40;
@@ -138,6 +148,11 @@ const MAX_QUOTED_ITEMS: usize = 20;
 
 /// What a cut item ends with, so the model knows the quote is incomplete.
 const CUT_MARKER: &str = " ... (cut)";
+
+/// How a quoted finding from a recorded codemason review is attributed in the
+/// wake-up prompt (spec `prreview` FR-029). The comment is written by the
+/// token's user, but it is the reviewer's work, not the user's own note.
+const REVIEW_AUTHOR: &str = "codemason review";
 
 /// Room kept in the prompt budget for the "N more not quoted" line.
 ///
@@ -521,7 +536,14 @@ pub async fn fetch_snapshot(
     remote: &ProjectRemote,
     number: u64,
 ) -> Result<Snapshot, FetchError> {
-    fetch_snapshot_with(source, remote, number, &mut TokenUsers::new()).await
+    fetch_snapshot_with(
+        source,
+        remote,
+        number,
+        &mut TokenUsers::new(),
+        &RecordedReviews::default(),
+    )
+    .await
 }
 
 /// The token user of each forge host, as read once per watcher poll (AF-06).
@@ -552,11 +574,12 @@ async fn fetch_snapshot_with(
     remote: &ProjectRemote,
     number: u64,
     users: &mut TokenUsers,
+    recorded: &RecordedReviews,
 ) -> Result<Snapshot, FetchError> {
     let key = (remote.kind, remote.host.clone());
     match source {
         RequestSource::GitHub(client) => {
-            github_snapshot(client, remote, number, users.entry(key)).await
+            github_snapshot(client, remote, number, users.entry(key), recorded).await
         }
         RequestSource::GitLab(client) => {
             gitlab_snapshot(client, remote, number, users.entry(key)).await
@@ -850,6 +873,55 @@ struct ReviewThreads {
     known: bool,
 }
 
+/// The reviews codemason recorded as posted on a pull request (spec `prreview`
+/// FR-029): their forge ids and, for each, how many findings went in the
+/// review body rather than in an inline comment.
+///
+/// Auto-fix normally skips everything the token's user wrote, because that is
+/// the agent's own replies and its own notes. A recorded review is also
+/// written by the token's user, but its comments and body are the reviewer's
+/// work and must wake the session; a reply the agent made later sits under a
+/// different review id and stays excluded.
+#[derive(Debug, Clone, Default)]
+struct RecordedReviews {
+    /// Forge review id to the review's `body_findings` count.
+    body_findings: HashMap<u64, u32>,
+}
+
+impl RecordedReviews {
+    /// Builds the set from the `posted_pr_reviews` rows of one pull request.
+    fn from_reviews(reviews: &[PrReview]) -> Self {
+        let mut body_findings = HashMap::new();
+        for review in reviews {
+            if let Some(id) = review.review_id {
+                body_findings.insert(id, review.body_findings);
+            }
+        }
+        Self { body_findings }
+    }
+
+    /// Whether `review_id` belongs to a review codemason recorded as posted.
+    fn is_recorded(&self, review_id: u64) -> bool {
+        self.body_findings.contains_key(&review_id)
+    }
+
+    /// Whether the recorded review `review_id` holds findings that have no
+    /// inline comment (its body lists them). A review with no such findings,
+    /// or one that is not recorded, never wakes the session for its body.
+    fn body_has_findings(&self, review_id: u64) -> bool {
+        self.body_findings
+            .get(&review_id)
+            .is_some_and(|count| *count > 0)
+    }
+
+    /// Whether `comment` is an inline comment of a recorded review.
+    fn owns_comment(&self, comment: &Value) -> bool {
+        comment["pull_request_review_id"]
+            .as_u64()
+            .is_some_and(|id| self.is_recorded(id))
+    }
+}
+
 /// `(has_next_page, end_cursor)` of one Relay connection page, or `None` when
 /// the response carries no `pageInfo` at all.
 ///
@@ -976,11 +1048,17 @@ async fn github_thread_comments(
 /// open). Traversal that does not reach the end within [`MAX_PAGES`] requests
 /// per connection, or within the poll's [`REVIEW_REQUEST_BUDGET`] requests in
 /// all, therefore reports the list as unread, never as empty.
+///
+/// `recorded_nodes` names the comments of recorded codemason reviews (spec
+/// `prreview` FR-029, FR-032): an unresolved thread holding one of them is
+/// counted as unresolved even when every comment in it is by `me`, because the
+/// review's comments are written by the token's user.
 async fn github_review_threads(
     client: &codemason_tools_vcs::github::client::GitHubClient,
     repo: &str,
     number: u64,
     me: &str,
+    recorded_nodes: &HashSet<String>,
 ) -> Result<ReviewThreads, FetchError> {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
     // GraphQL takes the arguments as variables, never as query-string
@@ -1078,10 +1156,17 @@ async fn github_review_threads(
             // A thread is the agent's own only when every comment in it is: an
             // author the response does not name is not assumed to be the
             // token's user, because that would let an unreadable thread pass as
-            // settled.
+            // settled. A thread holding a recorded review's comment is not the
+            // agent's own either, however it was written: it is the reviewer's
+            // finding, still open until the agent resolves it.
             let mine = comments
                 .iter()
-                .all(|c| c["author"]["login"].as_str() == Some(me));
+                .all(|c| c["author"]["login"].as_str() == Some(me))
+                && !comments.iter().any(|c| {
+                    c["id"]
+                        .as_str()
+                        .is_some_and(|id| recorded_nodes.contains(id))
+                });
             if !mine {
                 state.unresolved += 1;
             }
@@ -1335,6 +1420,7 @@ async fn github_snapshot(
     remote: &ProjectRemote,
     number: u64,
     user: UserSlot<'_>,
+    recorded: &RecordedReviews,
 ) -> Result<Snapshot, FetchError> {
     let repo = &remote.path;
     let pull = client
@@ -1438,9 +1524,16 @@ async fn github_snapshot(
     // The REST comment list carries no resolved state; the GraphQL review
     // threads do. A comment inside a resolved thread is answered and must
     // not wake the session, so read what has been resolved first.
-    let threads = github_review_threads(client, repo, number, &me).await?;
+    //
+    // A recorded codemason review's comments are written by the token's user,
+    // so the thread walk would take an unresolved thread of theirs for the
+    // agent's own; the node ids of the recorded comments are read from the
+    // REST list here and passed in so that thread still counts as unresolved
+    // (FR-029, FR-032).
+    let recorded_nodes = github_recorded_comment_nodes(&inline, recorded);
+    let threads = github_review_threads(client, repo, number, &me, &recorded_nodes).await?;
     status.unresolved_threads = threads.known.then_some(threads.unresolved);
-    let (mut comments, review_outstanding) = github_inline_items(&inline, &threads, &me);
+    let (mut comments, review_outstanding) = github_inline_items(&inline, &threads, &me, recorded);
     // An open review thread also blocks the merge on its own, whatever the
     // page of inline comments the poll read: GitHub counts the thread, not the
     // comments in it. `threads.unresolved` is read separately below.
@@ -1450,7 +1543,7 @@ async fn github_snapshot(
         None,
     )
     .await?;
-    let (review_comments, changes_requested) = github_review_items(&reviews, &me);
+    let (review_comments, changes_requested) = github_review_items(&reviews, &me, recorded);
     comments.extend(review_comments);
     // PR conversation comments (`/issues/{n}/comments`), which carry no
     // review-thread state and are where a plain "please also do X" lands.
@@ -1693,12 +1786,29 @@ async fn github_ci(
     })
 }
 
-/// The inline review comments by anyone but `me` that are not in a
-/// resolved thread, with how many there are.
+/// The node ids of the inline comments that belong to a recorded codemason
+/// review (spec `prreview` FR-029).
+///
+/// `github_review_threads` reads the GraphQL thread list, which names
+/// comments by node id only; this lets an unresolved thread holding one of a
+/// recorded review's comments count as unresolved even though its author is the
+/// token's user.
+fn github_recorded_comment_nodes(inline: &[Value], recorded: &RecordedReviews) -> HashSet<String> {
+    inline
+        .iter()
+        .filter(|c| recorded.owns_comment(c))
+        .filter_map(|c| c["node_id"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The inline review comments by anyone but `me` - and the comments of a
+/// recorded codemason review, which are written by `me` but are the reviewer's
+/// work (FR-029) - that are not in a resolved thread, with how many there are.
 fn github_inline_items(
     inline: &[Value],
     threads: &ReviewThreads,
     me: &str,
+    recorded: &RecordedReviews,
 ) -> (Vec<TriggerItem>, usize) {
     let mut comments = Vec::new();
     let mut review_outstanding = 0usize;
@@ -1708,7 +1818,8 @@ fn github_inline_items(
             continue;
         }
         let author = c["user"]["login"].as_str().unwrap_or_default();
-        let Some(id) = c["id"].as_u64().filter(|_| author != me) else {
+        let from_review = recorded.owns_comment(c);
+        let Some(id) = c["id"].as_u64().filter(|_| author != me || from_review) else {
             continue;
         };
         review_outstanding += 1;
@@ -1722,6 +1833,9 @@ fn github_inline_items(
             param: THREAD_ID_PARAM,
             id: id.as_str(),
         });
+        // A recorded review's comment is the reviewer's finding, not a note the
+        // session wrote itself, so it is quoted as codemason review.
+        let author = if from_review { REVIEW_AUTHOR } else { author };
         comments.push(TriggerItem::new(
             format!("comment:{id}"),
             comment_text(
@@ -1737,7 +1851,17 @@ fn github_inline_items(
 
 /// The review bodies by anyone but `me` that ask for something, with how
 /// many reviewers still request changes. `reviews` is oldest first.
-fn github_review_items(reviews: &[Value], me: &str) -> (Vec<TriggerItem>, usize) {
+///
+/// A review codemason recorded as posted is written by `me`, like the agent's
+/// own replies, but it is the reviewer's work (FR-029): its body is a review
+/// item only when `body_findings` is above zero - it lists findings that have
+/// no inline comment. A recorded review with no such findings wakes nobody, and
+/// a body has no thread, so it never holds readiness back.
+fn github_review_items(
+    reviews: &[Value],
+    me: &str,
+    recorded: &RecordedReviews,
+) -> (Vec<TriggerItem>, usize) {
     let mut comments = Vec::new();
     // A "request changes" stands until that reviewer approves or the review is
     // dismissed; a later plain `COMMENTED` review does not clear it, which is
@@ -1773,12 +1897,20 @@ fn github_review_items(reviews: &[Value], me: &str) -> (Vec<TriggerItem>, usize)
         // must not wake the session either, or the ready notice for a commit
         // whose change request was dismissed is hidden as well.
         let dismissed = r["state"] == "DISMISSED";
-        if author == me || approved || dismissed || (body.is_empty() && !changes_requested) {
-            continue;
-        }
         let Some(id) = r["id"].as_u64() else {
             continue;
         };
+        let recorded_body = recorded.body_has_findings(id);
+        if (author == me && !recorded_body)
+            || approved
+            || dismissed
+            || (body.is_empty() && !changes_requested)
+        {
+            continue;
+        }
+        // A recorded review's body is the reviewer's finding, not a note the
+        // session wrote itself, so it is quoted as codemason review.
+        let author = if recorded_body { REVIEW_AUTHOR } else { author };
         let text = if body.is_empty() {
             format!("- {author} requested changes")
         } else if changes_requested {
@@ -2578,6 +2710,14 @@ impl WatcherHeartbeat {
 /// credentials for its host.
 pub type SourceResolver = Arc<dyn Fn(&ProjectRemote) -> Option<RequestSource> + Send + Sync>;
 
+/// Reads whether automatic pull-request reviews are on (`vcs.review.enabled`,
+/// spec `prreview` FR-012, FR-033).
+///
+/// A function rather than a value because `/review on` and `/review off` apply
+/// without a restart (FR-007), and turning the feature off ends the hold an
+/// automatic review puts on the ready verdict and Auto-merge (FR-033).
+pub type ReviewEnabled = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Polls bound sessions with Auto-fix on and publishes
 /// [`Event::AutofixTrigger`] for what is new (spec SESSIONMENU D5).
 pub struct AutofixWatcher {
@@ -2592,6 +2732,18 @@ pub struct AutofixWatcher {
     /// Whether a ready request wakes its session instead of only being
     /// announced (`vcs.autofix.wake_on_green`).
     wake_on_green: bool,
+    /// Whether automatic pull-request reviews are on, read live so that turning
+    /// them off ends the FR-033 hold without a restart.
+    review_enabled: ReviewEnabled,
+    /// Runs the automatic first review of a pull request this watcher reads as
+    /// open, of the same repository and not yet reviewed (spec `prreview`
+    /// FR-012). `None` when the watcher was built without one: no automatic
+    /// review starts and the watcher behaves as it did before reviews existed.
+    reviewer: Option<Arc<PrReviewer>>,
+    /// Requests this watcher has a started automatic review of, so a poll that
+    /// lands before the review's claim is recorded does not start a second one
+    /// (FR-017). A request leaves the set when its review run ends.
+    reviews_in_flight: Arc<Mutex<HashSet<RequestKey>>>,
     /// How long one tick may run before its unreached bindings are deferred.
     tick_budget: Duration,
     /// Consecutive failed polls per binding, so a forge that is down or
@@ -2662,6 +2814,9 @@ impl AutofixWatcher {
             max_total_attempts: config.max_total_attempts(),
             poll: Duration::from_secs(config.poll_secs()),
             wake_on_green: config.wake_on_green(),
+            review_enabled: Arc::new(|| false),
+            reviewer: None,
+            reviews_in_flight: Arc::new(Mutex::new(HashSet::new())),
             tick_budget: default_tick_budget(config.poll_secs()),
             backoff: Mutex::new(HashMap::new()),
             merge_refused: Mutex::new(HashMap::new()),
@@ -2698,6 +2853,35 @@ impl AutofixWatcher {
     #[must_use]
     pub fn with_tick_budget(mut self, budget: Duration) -> Self {
         self.tick_budget = budget;
+        self
+    }
+
+    /// Sets how the watcher reads whether automatic pull-request reviews are on
+    /// (`vcs.review.enabled`, spec `prreview` FR-012, FR-033).
+    ///
+    /// Read on every poll rather than captured once, so `/review off` ends the
+    /// hold an automatic review puts on the ready verdict and Auto-merge without
+    /// a restart (FR-007). A watcher built without it reads `false`: with the
+    /// feature off no review is due, so nothing is held back.
+    #[must_use]
+    pub fn with_review_enabled(
+        mut self,
+        enabled: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.review_enabled = Arc::new(enabled);
+        self
+    }
+
+    /// Gives this watcher the reviewer that runs its automatic first reviews
+    /// (spec `prreview` FR-012, NFR-002).
+    ///
+    /// The window shares one [`PrReviewer`] between `/review` and this watcher,
+    /// so the reviewer's single permit keeps at most one review running in the
+    /// process however the review was started (NFR-002). A watcher built
+    /// without one starts no review.
+    #[must_use]
+    pub fn with_reviewer(mut self, reviewer: Arc<PrReviewer>) -> Self {
+        self.reviewer = Some(reviewer);
         self
     }
 
@@ -3004,6 +3188,255 @@ impl AutofixWatcher {
         wait
     }
 
+    /// Starts the automatic first review of `binding`'s pull request when one
+    /// is due (spec `prreview` FR-012, FR-016, FR-027, NFR-001, NFR-002).
+    ///
+    /// A review is due while `vcs.review.enabled` is on, the request is an open
+    /// GitHub pull request from a branch of the same repository, this watcher
+    /// has a reviewer, and no review of the request has been recorded. A posted
+    /// review, a failed automatic one (FR-027) and a running one all turn it
+    /// away, so a second tick or a new head commit starts no second review; a
+    /// request this watcher has only just started is in `reviews_in_flight`
+    /// until its claim is recorded.
+    ///
+    /// The review runs on its own task - the claim inside [`PrReviewer::run`]
+    /// decides a race between two processes (FR-017) - so a tick never waits
+    /// for it (NFR-001). When the review posts, the watcher is woken so the
+    /// findings it carries are picked up at once (FR-014, FR-029).
+    ///
+    /// A request that cannot be reviewed automatically is logged and left for
+    /// the next tick: nothing here fails or delays the poll.
+    fn start_automatic_review(
+        &self,
+        binding: &SessionRequest,
+        kind: RemoteKind,
+        snap: &Snapshot,
+        source: &RequestSource,
+    ) {
+        let Some(reviewer) = &self.reviewer else {
+            return;
+        };
+        if !(self.review_enabled)() {
+            return;
+        }
+        if kind != RemoteKind::GitHub || !snap.same_repo {
+            return;
+        }
+        let session_id = binding.session_id.as_str();
+        match self
+            .storage
+            .last_pr_review(&binding.host, &binding.repo, binding.number)
+        {
+            Ok(None) => {}
+            Ok(Some(_)) => return,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "autofix: could not read the recorded reviews"
+                );
+                return;
+            }
+        }
+        // The review fetches the pull request's commits from the project's
+        // checkout (FR-013), so both the checkout and the name of the remote to
+        // fetch from must be known.
+        let Some(project) = self.project_for_session(session_id) else {
+            return;
+        };
+        let Some(remote) = project.remote.clone().filter(|stored| {
+            stored.kind == RemoteKind::GitHub
+                && stored.host.eq_ignore_ascii_case(&binding.host)
+                && stored.path.eq_ignore_ascii_case(&binding.repo)
+        }) else {
+            tracing::warn!(
+                session_id,
+                "autofix: the project's remote does not match the bound request; no automatic review"
+            );
+            return;
+        };
+        let key: RequestKey = (binding.host.clone(), binding.repo.clone(), binding.number);
+        {
+            let mut in_flight = self
+                .reviews_in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !in_flight.insert(key.clone()) {
+                return;
+            }
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.reviews_in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key);
+            tracing::debug!(
+                session_id,
+                "autofix: no async runtime for an automatic review"
+            );
+            return;
+        };
+        let target = ReviewTarget {
+            project,
+            remote,
+            source: source.clone(),
+            number: binding.number,
+            session_id: binding.session_id.clone(),
+            // FR-019: an automatic review has no window's main model; the
+            // reviewer uses `vcs.review.model` or the stored selected model.
+            main_model: None,
+            // FR-017: an automatic claim only inserts when the pull request has
+            // no review row of any state.
+            mode: PrReviewClaimMode::Automatic,
+        };
+        tracing::debug!(
+            session_id,
+            number = binding.number,
+            repo = %binding.repo,
+            "autofix: starting the automatic review"
+        );
+        let reviewer = Arc::clone(reviewer);
+        let in_flight = Arc::clone(&self.reviews_in_flight);
+        let wake = Arc::clone(&self.wake);
+        handle.spawn(async move {
+            let posted = reviewer.run(&target).await.is_ok();
+            in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key);
+            if posted {
+                // FR-029: the review's comments and body are work for Auto-fix
+                // to pick up now rather than at the next scheduled poll.
+                wake.notify_one();
+            }
+        });
+    }
+
+    /// The project the bound session belongs to, read from storage by the
+    /// session's project record and, failing that, by its directory
+    /// (spec `prreview` FR-013).
+    fn project_for_session(&self, session_id: &str) -> Option<Project> {
+        let project_id = match self.storage.session_project_id(session_id) {
+            Ok(Some(id)) => Some(id),
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "autofix: could not read the session's project"
+                );
+                return None;
+            }
+        };
+        if let Some(id) = project_id {
+            return match self.storage.get_project(&id) {
+                Ok(Some(row)) => Some(Project::from(row)),
+                Ok(None) => {
+                    tracing::warn!(
+                        session_id,
+                        "autofix: the session's project is not on record"
+                    );
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        session_id,
+                        "autofix: could not read the session's project"
+                    );
+                    None
+                }
+            };
+        }
+        // A session with no project on record resolves through its directory,
+        // as the window's own project lookup does.
+        let directory = match self.storage.get_session(session_id) {
+            Ok(Some(session)) => session.directory,
+            Ok(None) => {
+                tracing::warn!(session_id, "autofix: the bound session is not on record");
+                return None;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "autofix: could not read the bound session"
+                );
+                return None;
+            }
+        };
+        match self.storage.project_for_directory(&directory) {
+            Ok(row) => Some(Project::from(row)),
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "autofix: could not resolve the session's project"
+                );
+                None
+            }
+        }
+    }
+
+    /// Why an automatic review holds `snap`'s request back, or `None` when no
+    /// review is due or running (spec `prreview` FR-033).
+    ///
+    /// An automatic review is **due** while `vcs.review.enabled` is on, the
+    /// request is an open GitHub pull request from a branch of the same
+    /// repository (FR-012) and no review of it has been recorded; it is
+    /// **running** while the latest recorded review is a `running` row younger
+    /// than [`PR_REVIEW_ABANDONED_AFTER_MINS`]. A posted review's findings hold
+    /// the verdict themselves (FR-032), and a failed or abandoned review, or
+    /// turning the feature off, ends the hold.
+    ///
+    /// A review state that cannot be read is a hold too: unknown is never
+    /// reported ready, and Auto-merge must not act on it either.
+    fn review_hold(
+        &self,
+        binding: &SessionRequest,
+        kind: RemoteKind,
+        snap: &Snapshot,
+    ) -> Option<String> {
+        if !(self.review_enabled)() {
+            return None;
+        }
+        if kind != RemoteKind::GitHub || snap.state != RequestState::Open || !snap.same_repo {
+            return None;
+        }
+        let last = match self
+            .storage
+            .last_pr_review(&binding.host, &binding.repo, binding.number)
+        {
+            Ok(last) => last,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id = %binding.session_id,
+                    "autofix: could not read the recorded reviews"
+                );
+                return Some("the review state could not be read".to_string());
+            }
+        };
+        match last {
+            None => Some("an automatic review is due".to_string()),
+            Some(review) if review.state == PrReviewState::Running => {
+                // A running row past the abandonment window is a process that
+                // died mid-review (FR-017): it is no longer a review to wait
+                // for. An unreadable start time counts as live, the safe side.
+                let abandoned =
+                    chrono::DateTime::parse_from_rfc3339(&review.started_at).is_ok_and(|started| {
+                        chrono::Utc::now() - started.with_timezone(&chrono::Utc)
+                            >= chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)
+                    });
+                (!abandoned).then(|| "a review is running".to_string())
+            }
+            // Posted: its findings are known and FR-032 holds the verdict for
+            // any that are still open. Failed: the automatic review gave up and
+            // does not run again (FR-027).
+            Some(_) => None,
+        }
+    }
+
     /// The events one binding's poll produces; records what it acts on.
     ///
     /// A poll that could not read the forge records a backoff, so the next
@@ -3050,8 +3483,41 @@ impl AutofixWatcher {
             ));
             return Vec::new();
         };
-        let snap = match fetch_snapshot_with(&source, &remote, binding.number, &mut scope.users)
-            .await
+        // The reviews codemason recorded as posted on this request (spec
+        // `prreview` FR-029): their comments and review bodies are written by
+        // the token's user but are the reviewer's work, so Auto-fix must treat
+        // them as review items instead of the agent's own notes. GitLab merge
+        // requests are not reviewed by codemason, so there is nothing to read.
+        let recorded = if kind == RemoteKind::GitHub {
+            match self
+                .storage
+                .posted_pr_reviews(&binding.host, &binding.repo, binding.number)
+            {
+                Ok(reviews) => RecordedReviews::from_reviews(&reviews),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        session_id = %binding.session_id,
+                        "autofix: could not read the recorded reviews"
+                    );
+                    problems.push(format!(
+                        "{request} ({}): could not read the recorded reviews",
+                        binding.repo
+                    ));
+                    return Vec::new();
+                }
+            }
+        } else {
+            RecordedReviews::default()
+        };
+        let snap = match fetch_snapshot_with(
+            &source,
+            &remote,
+            binding.number,
+            &mut scope.users,
+            &recorded,
+        )
+        .await
         {
             Ok(snap) => snap,
             Err(e) => {
@@ -3154,6 +3620,28 @@ impl AutofixWatcher {
                 request: request_identity(binding),
             }];
         }
+        // spec `prreview` FR-012: an open pull request of the same repository
+        // that has no recorded review is reviewed once, on its own task so this
+        // tick never waits for it (NFR-001). A fork's pull request is reviewed
+        // only when the user asks with `/review`.
+        self.start_automatic_review(binding, kind, &snap, &source);
+        // spec `prreview` FR-033: an automatic review that is due or running
+        // holds the ready verdict and Auto-merge back, so a small pull request
+        // cannot merge before its review arrives. Only the good-news verdict is
+        // held - the wake-ups below are what gets findings fixed - and the
+        // reason is named the way every other not-ready reason is, when nothing
+        // else already holds the verdict.
+        let review_hold = if snap.ready {
+            self.review_hold(binding, kind, &snap)
+        } else {
+            None
+        };
+        if let Some(reason) = &review_hold {
+            problems.push(format!(
+                "{request} ({}): cannot report ready - {reason}",
+                binding.repo
+            ));
+        }
         let mut events = Vec::new();
         for (trigger, items) in &snap.items {
             let woke = !events.is_empty();
@@ -3196,7 +3684,7 @@ impl AutofixWatcher {
         // nothing at all. It is reported once per head commit (a new commit is
         // a new verdict) and carries no prompt - the user merges - unless
         // `vcs.autofix.wake_on_green` asks for the session to be woken about it.
-        if snap.ready {
+        if snap.ready && review_hold.is_none() {
             let quiet = events.is_empty();
             // Auto-merge acts on this very verdict. Waking the session to
             // "verify and report" a request that is about to merge would spend a
@@ -3917,18 +4405,51 @@ fn prompt(
     );
     let tail = format!("{ask}\n\n{}", no_wait(request));
     // The quoted items are the only unbounded part, so they get what the fixed
-    // text leaves of the budget.
-    let budget = MAX_PROMPT_BYTES.saturating_sub(head.len() + tail.len() + 4);
-    let quoted = quote_details(details, budget);
-    let mut out = String::with_capacity(head.len() + quoted.len() + tail.len() + 4);
+    // text leaves of the budget, less what the FR-031 line that follows them
+    // would need at its longest (one line per item left out).
+    let note_reserve = if kind == TriggerKind::Review {
+        omitted_findings_note(details.len()).len() + 2
+    } else {
+        0
+    };
+    let budget = MAX_PROMPT_BYTES.saturating_sub(head.len() + tail.len() + 4 + note_reserve);
+    let (quoted, omitted) = quote_details(details, budget);
+    // A wake-up that cannot quote every finding tells the session how many were
+    // left out and to read every unresolved review thread before it ends the
+    // turn (FR-031): without it a finding past the quote cap would be skipped,
+    // and only its open thread would hold the request back from ready.
+    let note = if omitted > 0 && kind == TriggerKind::Review {
+        omitted_findings_note(omitted)
+    } else {
+        String::new()
+    };
+    let mut out = String::with_capacity(head.len() + quoted.len() + note.len() + tail.len() + 6);
     out.push_str(&head);
     if !quoted.is_empty() {
         out.push_str("\n\n");
         out.push_str(&quoted);
     }
+    if !note.is_empty() {
+        if quoted.is_empty() {
+            out.push_str("\n\n");
+        } else {
+            out.push('\n');
+        }
+        out.push_str(&note);
+    }
     out.push_str("\n\n");
     out.push_str(&tail);
     out
+}
+
+/// The line [`prompt`] adds when some findings of a review could not be quoted
+/// (spec `prreview` FR-031): the number left out, and the instruction to read
+/// every unresolved review thread before ending the turn.
+fn omitted_findings_note(left: usize) -> String {
+    format!(
+        "{left} finding(s) were not quoted above: read every unresolved review thread on the \
+         request before you end the turn, so no finding is skipped."
+    )
 }
 
 /// The guard rail every wake-up leads with, before any forge-chosen text.
@@ -3997,19 +4518,19 @@ fn cut_item(item: &str) -> String {
     out
 }
 
-/// The items, quoted within `budget` bytes, and a line saying how many were
-/// not quoted.
+/// The items, quoted within `budget` bytes, and how many were not quoted.
 ///
 /// Two things bound a wake-up: how many items it quotes
 /// ([`MAX_QUOTED_ITEMS`], which keeps a hundred-comment review readable) and
 /// how many bytes it may spend (`budget`, which keeps the prompt inside the
 /// model's context). Whichever bites first stops the list, and the rest are
-/// counted in one `- N more not quoted` line: the model then knows it is not
-/// seeing everything and can fetch the rest, instead of reading a truncated
-/// quote as the whole story.
-fn quote_details(details: &[String], budget: usize) -> String {
+/// counted in one `- N more not quoted` line, and returned as the count so the
+/// caller can tell the session to read the threads it did not quote (FR-031):
+/// the model then knows it is not seeing everything and can fetch the rest,
+/// instead of reading a truncated quote as the whole story.
+fn quote_details(details: &[String], budget: usize) -> (String, usize) {
     if details.is_empty() || budget <= OMITTED_MARKER_RESERVE {
-        return String::new();
+        return (String::new(), details.len());
     }
     // The marker is charged whether or not anything is left out, so the text
     // plus the marker can never exceed the budget.
@@ -4038,5 +4559,5 @@ fn quote_details(details: &[String], budget: usize) -> String {
         }
         kept.push_str(&format!("- {left} more not quoted"));
     }
-    kept
+    (kept, left)
 }

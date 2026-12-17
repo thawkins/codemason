@@ -1791,14 +1791,25 @@ fn test_research_repaint_work_stays_flat_over_100_frames() {
     );
 }
 
-/// Wait until `path` exists: an export runs on the runtime, so the file lands
-/// a moment after the click that asked for it.
+/// Wait until `path` has been written: an export runs on the runtime, so the
+/// file lands a moment after the click that asked for it.
+///
+/// `tokio::fs::write` creates the file before it writes the bytes, so a bare
+/// `exists()` can return on a file that is still empty (or partially written)
+/// and the caller then reads the wrong content. Wait for a non-zero length
+/// that holds across two polls instead.
 fn wait_for_file(harness: &mut Harness<'static, Shell>, path: &std::path::Path) {
+    let mut last_len = None;
     for _ in 0..600 {
         harness.run_steps(1);
-        if path.exists() {
+        let len = std::fs::metadata(path)
+            .map(|meta| meta.len())
+            .ok()
+            .filter(|&len| len > 0);
+        if len.is_some() && len == last_len {
             return;
         }
+        last_len = len;
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     panic!("{} was not written within 6s", path.display());

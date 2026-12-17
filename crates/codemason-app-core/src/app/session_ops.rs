@@ -4671,6 +4671,10 @@ impl App {
             "toolchain" => Some("[help|list [lang] [--json]]".to_string()),
             "prompt" => Some("[help|primary [agent]|subagent [agent]|list|<agent>]".to_string()),
             "log" => Some("[clear subagents|panics|research|editlog|help]".to_string()),
+            "review" => Some(
+                "[<number or URL>|on|off|model <provider>/<model>|model default|status|help]"
+                    .to_string(),
+            ),
             "loop" => Some("[help | <agent> <goal text...>]".to_string()),
             "blueprints" => Some("[help|list|<name>]".to_string()),
             // The verbs come from the shared `VERBS` table, which slash

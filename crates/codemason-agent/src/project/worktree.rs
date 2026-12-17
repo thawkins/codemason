@@ -227,6 +227,142 @@ pub fn remove_session_worktree(project: &Project, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The directory a review worktree for pull request `number` at `commit` lives
+/// in, under `root`.
+///
+/// The project's id keeps two projects with the same name apart, and the
+/// pull request number and short commit both appear in the name so a review of
+/// a new head commit never reuses a directory a previous review left behind.
+///
+/// # Arguments
+///
+/// * `root` - directory review worktrees are created under.
+/// * `project` - the owning project.
+/// * `number` - the pull request number.
+/// * `commit` - the commit the worktree is checked out at.
+#[must_use]
+pub fn review_worktree_path(root: &Path, project: &Project, number: u64, commit: &str) -> PathBuf {
+    let short_id: String = project.id.chars().take(8).collect();
+    let short_commit = path_slug(&codemason_types::strutil::short_prefix(commit, 8));
+    root.join(format!("{}-{short_id}", path_slug(&project.name)))
+        .join(format!("pr-{number}-{short_commit}"))
+}
+
+/// Creates a detached git worktree of the project's repository at `commit`,
+/// for reviewing pull request `number` under `root`.
+///
+/// The worktree is detached (no branch is checked out), so it works while the
+/// pull request's head branch is checked out in the project, and it leaves the
+/// project's own branch and working tree untouched. A leftover at the
+/// destination path - a directory or git record a previous review left behind -
+/// is removed first, discarding any changes in it.
+///
+/// # Arguments
+///
+/// * `project` - the owning project; its worktree must be a git checkout.
+/// * `number` - the pull request number, part of the worktree path.
+/// * `commit` - the commit to check out; any revision git can resolve to a
+///   commit in the project's repository, normally a fetched head sha.
+/// * `root` - directory review worktrees are created under.
+///
+/// # Returns
+///
+/// The worktree directory.
+///
+/// # Errors
+///
+/// Returns an error when `commit` is not a valid revision in the project's
+/// repository, the project is not a git checkout, or git refuses to create the
+/// worktree.
+pub fn create_review_worktree(
+    project: &Project,
+    number: u64,
+    commit: &str,
+    root: &Path,
+) -> Result<PathBuf> {
+    let repo = project.worktree.as_path();
+    reject_option_like(commit, "commit")?;
+    if !git_ok(&["rev-parse", "--git-dir"], repo) {
+        bail!(
+            "project '{}' is not a git checkout; a review worktree needs one",
+            project.name
+        );
+    }
+    let resolved = git(
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{commit}^{{commit}}"),
+        ],
+        repo,
+    )
+    .map_err(|_| anyhow::anyhow!("commit '{commit}' is not in the project repository"))?;
+    let dest = review_worktree_path(root, project, number, &resolved);
+    // A previous review may have left a directory here (a crash, or a review
+    // killed before its guard ran); clear it and drop any stale registration.
+    remove_review_worktree(project, &dest)?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    // `git` rejects the Windows verbatim form (`\\?\C:\...`) that a
+    // canonicalized root carries, so hand it the plain path.
+    let dest_text = dunce::simplified(&dest).display().to_string();
+    git(
+        &["worktree", "add", "--detach", &dest_text, &resolved],
+        repo,
+    )
+    .map_err(|e| {
+        anyhow::anyhow!(
+            "cannot check out pull request #{number} at {}: {e}",
+            codemason_types::strutil::short_prefix(&resolved, 8)
+        )
+    })?;
+    Ok(dest.canonicalize().unwrap_or(dest))
+}
+
+/// Removes the review worktree at `path` from `project`'s repository,
+/// discarding any change left in it.
+///
+/// Used when a review ends for any reason and before a review reuses a path an
+/// earlier run left behind. A path that is already gone only drops git's stale
+/// record; a directory git no longer knows as a worktree is deleted outright.
+///
+/// # Arguments
+///
+/// * `project` - the owning project; `git worktree remove` runs against it.
+/// * `path` - the review worktree directory.
+///
+/// # Errors
+///
+/// Returns an error when the directory cannot be removed.
+pub fn remove_review_worktree(project: &Project, path: &Path) -> Result<()> {
+    if path.exists() {
+        let path_text = dunce::simplified(path).display().to_string();
+        if let Err(e) = git(
+            &["worktree", "remove", "--force", &path_text],
+            &project.worktree,
+        ) {
+            tracing::debug!(
+                error = %e,
+                path = %path.display(),
+                "git worktree remove failed; deleting the directory"
+            );
+            let removal = if path.is_dir() {
+                std::fs::remove_dir_all(path)
+            } else {
+                std::fs::remove_file(path)
+            };
+            removal.with_context(|| format!("cannot remove review worktree {}", path.display()))?;
+        }
+    }
+    if let Err(e) = git(&["worktree", "prune"], &project.worktree) {
+        tracing::debug!(error = %e, "git worktree prune failed");
+    }
+    Ok(())
+}
+
 /// One worktree git reports for a project's repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeListing {

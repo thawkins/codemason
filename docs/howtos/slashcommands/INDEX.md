@@ -79,6 +79,7 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/editlog` | [editlog](editlog.md) | Edit-operation logging: /editlog on\|off\|status\|show\|analyse\|clear |
 | `/bug-report` | [bug-report](bug-report.md) | Generate diagnostic bug report with redacted session data (output to log/) |
 | `/triggers` | [triggers](triggers.md) | Manage trigger rules: /triggers [list\|enable\|disable\|remove\|status\|help] |
+| `/review` | [review](review.md) | Pull request review: /review [<number or URL>] \| on \| off \| model [<provider>/<model>\|default] \| status \| help |
 | `/theme` | [theme](theme.md) | Switch the colour theme: /theme opens the picker, /theme <name>\|system\|dark\|light switches (/theme help) |
 | `/verbosity` | [verbosity](verbosity.md) | Set how much the transcript shows: /verbosity low\|medium\|high |
 | `/thinking-display` | [thinking-display](thinking-display.md) | Set how thinking text shows: /thinking-display show\|hide\|collapse |

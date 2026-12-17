@@ -1387,6 +1387,7 @@ delay**, and **origin-scoped credential attachment**.
 | `read_body_capped` / `MAX_FETCH_BODY_BYTES` / `MAX_CRAWL_PAGE_BYTES` | `codemason-tools-extended::masterfetch` | responses are streamed under a byte budget; `crawl_urls` is SSRF-validated at the tool boundary |
 | Credential env seeding | binary startup | every credential env var is registered with the secret registry before any log can be written |
 | `redact_secrets` on tool output | `codemason-tools-core::bash`, `codemason-tools-vcs::github_actions` | bash partial/completed output and CI log excerpts are redacted before they reach the model or the session store |
+| `redact_secrets` and `@name` wrapping on review text | `codemason-agent::pr_review::compose` (`clean_outgoing`) | the summary, every finding body and every suggestion the reviewer posts to GitHub are redacted before they leave, and each `@name` outside a code span or fence is rendered as inline code so no one is notified; text already in code is left alone |
 | `redact_secrets` on Auto-fix wake-up text | `codemason-agent::autofix` | the quoted reviewer comment, the CI log tail and the request's own title are redacted before they reach the model, the session notice or the log, inside the 2 KiB per-item cut; a comment body is redacted **before** its per-line `  > ` quote markers are added, so a registered secret that spans a line break is still matched |
 | `is_allowed_request_header` | `codemason-tools-extended::http_request` | only `accept`, `accept-language`, `content-type` and `user-agent` may be set; routing, hop-by-hop and credential headers are refused |
 | `mask` | `codemason-gui::dialogs::provider` | the provider-setup dialog masks the API key and the GitLab PAT |
@@ -1836,6 +1837,13 @@ provider entry (`thinking`, `env`, `models`) still merges.
     "autofix": {
       "poll_secs": 60, "max_attempts": 3, "max_total_attempts": 10,
       "default_on": true, "wake_on_green": true
+    },
+    // Pull request review (spec `prreview` FR-001). Global config only, as
+    // above: a project's codemason.json cannot set `vcs`, so a repository
+    // cannot turn reviews on or pick the provider that receives its code.
+    "review": {
+      "enabled": false,
+      "model": { "provider_id": "ollama_cloud", "model_id": "<model>" }
     }
   }
 }
@@ -2993,7 +3001,15 @@ entries. A poll reads the request's state and head commit and:
 - Review: GitHub inline review comments, review bodies and the pull
   request's conversation comments (`/issues/{n}/comments`), GitLab
   unresolved resolvable notes and MR comments that are not resolvable, by
-  anyone other than the token's user. A review whose state is
+  anyone other than the token's user. The one exception is a **recorded
+  codemason review** (spec `prreview` FR-029): it is written by the token's
+  user, so its inline comments are matched on the `review_id` stored in
+  `pr_reviews` and its unresolved threads on the GraphQL node id of a
+  comment in them, and its body counts only when it lists findings that
+  could not be placed inline (`body_findings` above zero), so a review with
+  no findings wakes nobody. A reply the agent makes belongs to another
+  review id and so still never wakes the session, and the quoted item is
+  attributed to `codemason review`, not to the user. A review whose state is
   `CHANGES_REQUESTED` counts even with an empty body (GitHub lets a
   reviewer pick "Request changes" and leave the box blank). When the
   token's user cannot be read (a GitHub App installation token cannot call
@@ -3322,6 +3338,27 @@ cap, counts and poll problems); the `autofix_status` tool reads it together
 with the bindings. Polling is per request; it is not batched per
 repository and does not use ETags.
 
+**Pull request review** (spec `prreview`, section 18.11). With
+`vcs.review.enabled` true, codemason reviews a GitHub pull request the way
+Copilot code review does and posts one `COMMENT` review: a summary body and one
+inline comment for each finding, with a GitHub suggestion block where the
+reviewer supplied replacement text. `/review on` / `/review off` switch it,
+`/review model <provider>/<model>` (or `model default`) chooses the model, and
+`/review [<number or URL>]` reviews a pull request on demand, the session's own
+binding when no argument is given; `/review status` shows whether it is on, the
+model in effect and the last recorded review of the binding. With the feature
+off no review is started and a review request answers with the command that
+turns it on. A watched GitHub pull request that is open, from a branch of the
+same repository and has no recorded review is reviewed once, automatically,
+when Auto-fix first polls it (FR-012); a fork's pull request is reviewed only
+when the user asks with `/review`. While an automatic review is due or running
+the ready verdict and Auto-merge wait (`cannot report ready - an automatic
+review is due` / `a review is running`), and once it has posted, an unresolved
+thread from a recorded review holds them the way any other unresolved review
+thread does (FR-032, FR-033). Every review announces its outcome in the session
+that started it: a notice naming the finding count and review URL, or the
+reason it failed (FR-014).
+
 ### 6.2 Slash Commands
 
 | Command | Description |
@@ -3329,6 +3366,7 @@ repository and does not use ETags.
 | `/quit` / `/exit` | Ask to exit codemason, naming the open sessions; `Quit` exits, `Cancel` does not |
 | `/session` | Multiple sessions: `[list] \| list --all \| list --archived \| new [path] [--project <name>] [--branch <branch>] \| switch <id-or-title> \| close \| rename <title> \| pin \| archive \| unarchive <id-or-title> \| unread [id-or-title] \| fork [id-or-title] \| delete <id-or-title> \| section [<name> \| --none \| new <name> \| rename <name> \| delete [name]] \| help` (specs `MULTISESSION`, `projects`, `SESSIONMENU`) |
 | `/autofix` | Pull/merge request binding and Auto-fix: `[status] \| bind [number\|url] \| unbind \| on \| off \| help [topic]`; only `help` accepts an argument, the other subcommands refuse one (spec `SESSIONMENU`, section 6.1c) |
+| `/review` | GitHub pull request review: `[<number or URL>] \| on \| off \| model [<provider>/<model>\|default] \| status \| help`; `on`, `off` and `status` refuse an argument, `model` alone shows the model in effect, and with no argument the session's bound pull request is reviewed. Settings live in `vcs.review`, user-global only (spec `prreview`, sections 6.1c and 18.11) |
 | `/project` | Projects: `[show [name]] \| list \| add <path-or-url> \| rename <name> \| model <provider>/<model>\|current\|clear \| refresh \| prune \| remove <name> \| help` (spec `projects`) |
 | `/provider` | Open provider setup dialog (always allows editing the stored key) |
 | `/model` | Select model (jumps to model list when a provider is already configured) |
@@ -6479,6 +6517,96 @@ is supported via `gitlab_api_base`.
 
 GitLab tools are auto-enabled when a `gitlab.com` or configured self-managed
 host is detected in the git remote.
+
+### 18.11 Pull request review (spec `prreview`)
+
+A GitHub pull request is reviewed the way GitHub Copilot code review does: a
+reviewer agent reads the change in a temporary worktree, and one review is
+posted with a summary body and one inline comment per finding.
+
+- **Settings (`vcs.review`).** `enabled` (default `false`) and an optional
+  `model` (`provider_id`, `model_id`). Only the user-global configuration file
+  (or the file named by `--config`) is read and written (`persist_review_enabled`
+  and `persist_review_model` through `Config::edit_global_config`), so a cloned
+  repository cannot turn reviews on or choose which provider receives its code.
+  `/review on` and `/review off` save the switch and `/review model
+  <provider>/<model>` saves the model after confirming the provider is
+  registered (`ModelRef::parse_strict` splits at the first `/`, so a model id
+  containing `/` works); `/review model default` removes the key and returns to
+  the main model. Each save invalidates the processor's config cache, so the
+  change applies without a restart.
+- **On demand (`/review [<number or URL>]`).** The target is the number or URL
+  given (`parse_request_ref` accepts `12`, `#12` and a URL of this project's
+  repository and refuses a URL of another repository), or the session's binding
+  when no argument is given; with neither, the reply names `/review <number>`.
+  While the feature is off nothing is started and the reply is the command that
+  turns it on. A project with no remote, a GitLab merge request, a binding of
+  another repository and missing credentials are refused with the reason. A
+  request that can run does so on a task of its own, so the window never waits
+  for the forge or the model, and the outcome is announced in the session as a
+  notice (FR-014): the finding count and review URL, or the reason it failed.
+- **Automatic review (FR-012).** The Auto-fix watcher starts one review of a
+  watched GitHub pull request that is open, comes from a branch of the same
+  repository and has no recorded review, while `vcs.review.enabled` is true. A
+  pull request from a fork is reviewed only when the user asks with `/review`,
+  because the reviewing agent has `Bash`. The one reviewer is shared between the
+  command and the watcher (`App::review_engine`: one `PrReviewer` per process
+  with a one-permit semaphore), so only one review runs at a time (NFR-002);
+  turning the feature on therefore reviews the already-watched pull requests one
+  after another. When a review posts, the watcher's wake handle is notified so
+  the findings are picked up at the next poll rather than at the next interval.
+  A failed automatic review is recorded and never retried automatically; the
+  notice names `/review <number>` as the way to try again (FR-027).
+  `start_headless_autofix` reads `vcs.review.enabled` when it starts the watcher
+  (headless has no `/review`), and the GUI watcher reads it on every poll, so
+  `/review off` releases the hold below without a restart.
+- **The reviewer (`crates/codemason-agent/src/pr_review/`).** Reads the pull
+  request and every page of its changed files, claims the review, fetches
+  `pull/{n}/head` and the base commit into the project's repository, and checks
+  the head out detached in a temporary review worktree (`create_review_worktree`,
+  under `default_worktree_root()` and named with the pull request number and
+  short commit, so it works while the head branch is checked out in the project
+  and leaves the project's own checkout and branch alone). The review runs as
+  the built-in `general` agent with every tool, in that worktree, on the model in
+  effect (`vcs.review.model`, else the main model: the focused session's model
+  for `/review`, the saved `selected_model` for an automatic review), bounded at
+  30 minutes (`REVIEW_TIME_LIMIT_SECS`). Its final message is JSON; an answer
+  that does not parse is restated once by the same model and then fails without
+  posting (FR-022). The worktree is removed on every exit.
+- **Posting.** Every finding is one inline comment, ordered by severity, on a
+  line the diff makes commentable (an added or context line, `side: RIGHT`), and
+  replacement text lying inside one hunk becomes a GitHub suggestion block
+  fenced longer than any run of backticks in it. A finding naming a line outside
+  the diff, and any changed file the reviewer did not review, is listed in the
+  body instead (FR-021, FR-023). The review is one `COMMENT` review pinned to the
+  reviewed head commit; a 422 answer is retried once with every finding in the
+  body and no inline comments (FR-024), any other error fails the review and is
+  not retried, and a review whose feature was turned off while it ran is
+  discarded without posting (FR-028). All text posted passes `clean_outgoing`
+  (section 4.6c).
+- **Records (`pr_reviews`, schema version 24).** One row per review: the request
+  (`host`, `repo`, `number`), `head_sha`, `state` (`running`, `posted`,
+  `failed`), `model`, `review_id`, the finding counts (`findings`,
+  `body_findings`), `detail` and the start and finish times. A partial unique
+  index allows one `running` row per pull request, so the claim is one write a
+  window and a headless process on one database cannot both win; a `running` row
+  older than 60 minutes (`PR_REVIEW_ABANDONED_AFTER_MINS`) counts as abandoned
+  and can be claimed again. The id of an earlier review is kept when a later one
+  is recorded, so its findings still count.
+- **Auto-fix acts on the findings (FR-029 to FR-033).** An inline comment or a
+  review body belonging to a recorded review counts as a review item by another
+  reviewer (section 6.1c), so the bound session is woken and quoted the finding
+  as coming from `codemason review`; the wake-up asks for a change where one is
+  needed and then a push, a reply on each thread and its resolution. A wake-up
+  quotes at most 20 items and 16 KiB, and when more were left out the prompt
+  says how many and to read every unresolved review thread before ending the
+  turn (FR-031). An unresolved thread from a recorded review holds back the
+  ready verdict and Auto-merge (FR-032), and so does an automatic review that is
+  due or running (FR-033).
+- **Not in scope.** GitLab merge requests (`/review` refuses them with a
+  message), approving or requesting changes on GitHub, automatic re-review on
+  each push, an agent-callable review tool, a command-line subcommand and GUI
+  controls. Fork pull requests are reviewed only when asked for.
 
 ---
 

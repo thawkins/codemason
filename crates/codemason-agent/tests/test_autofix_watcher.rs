@@ -1,15 +1,38 @@
 //! Auto-fix watcher (spec SESSIONMENU M5, T5.1): trigger computation, dedup,
 //! attempt cap and lifecycle, against a local mock GitHub/GitLab API.
 
-use std::sync::Arc;
+#[path = "support/processor_fixture.rs"]
+mod processor_fixture;
+
+#[path = "support/project_fixture.rs"]
+mod project_fixture;
+
+#[path = "support/scripted_llm.rs"]
+mod scripted_llm;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use codemason_agent::autofix::{AutofixWatcher, CheckTally, ForgeStatus, SourceResolver};
 use codemason_agent::event::{Event, EventBus};
+use codemason_agent::permission::PermissionChecker;
+use codemason_agent::pr_review::PrReviewer;
 use codemason_agent::project::requests::RequestSource;
-use codemason_config::VcsAutofixConfig;
-use codemason_storage::{DedupScope, SessionRequest, Storage};
+use codemason_agent::project::{ProjectRemote, RemoteKind};
+use codemason_agent::provider::ProviderRegistry;
+use codemason_agent::session::SessionManager;
+use codemason_agent::task::AgentManager;
+use codemason_agent::tool;
+use codemason_config::{Config as CodemasonConfig, VcsAutofixConfig};
+use codemason_storage::{
+    DedupScope, PR_REVIEW_ABANDONED_AFTER_MINS, PrReviewClaimMode, PrReviewFinish, PrReviewState,
+    SessionRequest, Storage,
+};
 use codemason_tools_vcs::github::client::GitHubClient;
 use codemason_tools_vcs::gitlab::GitLabClient;
+use scripted_llm::{ScriptedProvider, ScriptedReply};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -78,6 +101,30 @@ fn github_watcher_with(
     )
 }
 
+/// A GitHub watcher whose `vcs.review.enabled` reads `enabled`, so a test can
+/// turn automatic reviews on and off without rebuilding the watcher (spec
+/// `prreview` FR-007, FR-033).
+fn github_watcher_with_review(
+    storage: &Arc<Storage>,
+    server: &MockServer,
+    enabled: Arc<std::sync::atomic::AtomicBool>,
+) -> AutofixWatcher {
+    let uri = server.uri();
+    let sources: SourceResolver = Arc::new(move |_| {
+        Some(RequestSource::GitHub(GitHubClient::with_base_url(
+            uri.clone(),
+            "t".to_string(),
+        )))
+    });
+    AutofixWatcher::new(
+        Arc::clone(storage),
+        Arc::new(EventBus::default()),
+        sources,
+        &VcsAutofixConfig::default(),
+    )
+    .with_review_enabled(move || enabled.load(std::sync::atomic::Ordering::SeqCst))
+}
+
 /// `vcs.autofix` with the green wake-up asked for.
 fn wake_on_green() -> VcsAutofixConfig {
     VcsAutofixConfig {
@@ -120,6 +167,40 @@ fn gitlab_watcher_with(
         sources,
         config,
     )
+}
+
+/// Records a posted codemason review of the bound pull request (host
+/// `example.invalid`, repo `acme/app`, number 7) with forge id `review_id`,
+/// `findings` findings of which `body_findings` went in the review body rather
+/// than in an inline comment (spec `prreview` FR-029).
+fn record_review(storage: &Storage, review_id: u64, findings: u32, body_findings: u32) {
+    let claim = storage
+        .claim_pr_review(
+            "example.invalid",
+            "acme/app",
+            7,
+            SHA_A,
+            "anthropic/claude",
+            PrReviewClaimMode::OnDemand,
+        )
+        .expect("claim")
+        .expect("a review can be claimed");
+    assert!(
+        storage
+            .finish_pr_review(
+                &claim,
+                PrReviewFinish::Posted {
+                    review_id,
+                    findings,
+                    body_findings,
+                    detail: format!(
+                        "https://example.invalid/acme/app/pull/7#pullrequestreview-{review_id}"
+                    ),
+                },
+            )
+            .expect("finish"),
+        "the claimed review is posted"
+    );
 }
 
 async fn get(server: &MockServer, at: &str, body: Value) {
@@ -1701,6 +1782,12 @@ struct GithubPoll<'a> {
     /// CI at all stands for a repository that has none rather than a commit
     /// whose CI has not registered yet.
     updated_at: &'a str,
+    /// The pull request's base commit, which a review reads (spec `prreview`
+    /// FR-013); defaults to the head commit.
+    base_sha: Option<&'a str>,
+    /// Whether the pull request comes from a fork: its head repository is then
+    /// a stranger's rather than `acme/app`.
+    fork: bool,
 }
 
 impl Default for GithubPoll<'_> {
@@ -1716,6 +1803,8 @@ impl Default for GithubPoll<'_> {
             mergeable_state: "clean",
             suites: &[],
             updated_at: "2020-01-01T00:00:00Z",
+            base_sha: None,
+            fork: false,
         }
     }
 }
@@ -1734,7 +1823,11 @@ impl GithubPoll<'_> {
             mergeable_state,
             suites,
             updated_at,
+            base_sha,
+            fork,
         } = *self;
+        let base_sha = base_sha.unwrap_or(sha);
+        let head_repo = if fork { "stranger/app" } else { "acme/app" };
         server.reset().await;
         get(
             server,
@@ -1743,8 +1836,8 @@ impl GithubPoll<'_> {
                 "number": 7, "state": "open", "title": "Fix", "merged_at": null,
                 "draft": false,
                 "html_url": "https://github.com/acme/app/pull/7",
-                "head": { "ref": "fix", "sha": sha, "repo": { "full_name": "acme/app" } },
-                "base": { "ref": "main", "repo": { "full_name": "acme/app" } },
+                "head": { "ref": "fix", "sha": sha, "repo": { "full_name": head_repo } },
+                "base": { "ref": "main", "sha": base_sha, "repo": { "full_name": "acme/app" } },
                 "mergeable": mergeable_state == "clean",
                 "mergeable_state": mergeable_state,
                 "updated_at": updated_at
@@ -5015,4 +5108,1267 @@ async fn test_autofix_lease_keeper_renews_the_poll_lease_past_its_ttl() {
             .expect("take"),
         "the lease ages out once nothing renews it"
     );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_recorded_review_comment_wakes_and_reply_does_not() {
+    // FR-029: a recorded codemason review's inline comment is written by the
+    // token's user, but it is the reviewer's finding and must wake the session;
+    // the agent's own reply (a different review id) and the user's own note
+    // must not.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    record_review(&storage, 9001, 1, 0);
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 601, "node_id": "PRRC_review", "pull_request_review_id": 9001,
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 10,
+              "body": "Off-by-one: use `n + 1`." },
+            { "id": 602, "node_id": "PRRC_reply", "pull_request_review_id": 9002,
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 10,
+              "body": "Fixed in abc123." },
+            { "id": 603, "node_id": "PRRC_note",
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 11,
+              "body": "My own note." }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_review",
+                false,
+                json!([{ "id": "PRRC_review", "author": { "login": "bot" } }]),
+                false,
+                "c0",
+            )]),
+            false,
+            None,
+        )))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    let review = &fired[0].2;
+    assert!(
+        review.contains("codemason review on `src/lib.rs:10` (thread_id `PRRT_review`)"),
+        "the comment is quoted as codemason review with its thread: {review}"
+    );
+    assert!(review.contains("Off-by-one"), "{review}");
+    assert!(
+        !review.contains("Fixed in abc123"),
+        "the agent's own reply is not a review item: {review}"
+    );
+    assert!(
+        !review.contains("My own note"),
+        "the token user's own note is not a review item: {review}"
+    );
+    assert_eq!(watcher.tick().await.len(), 0, "each item fires once");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_recorded_review_body_wakes_only_with_body_findings() {
+    // FR-029: a recorded review's body wakes the session only when it lists
+    // findings that have no inline comment (body_findings above zero); a review
+    // with no such findings wakes nobody.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    record_review(&storage, 9001, 2, 1);
+    record_review(&storage, 9002, 1, 0);
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 9001, "state": "COMMENTED", "user": { "login": "bot" },
+              "body": "## Review\n\n1 finding could not be placed inline." },
+            { "id": 9002, "state": "COMMENTED", "user": { "login": "bot" },
+              "body": "## Review\n\nNo findings." }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    let review = &fired[0].2;
+    assert!(
+        review.contains("codemason review"),
+        "a recorded review body is quoted as codemason review: {review}"
+    );
+    assert!(
+        review.contains("1 finding could not be placed inline."),
+        "{review}"
+    );
+    assert!(
+        !review.contains("No findings."),
+        "a recorded review with no body findings wakes nobody: {review}"
+    );
+    assert_eq!(watcher.tick().await.len(), 0, "a review body wakes once");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_recorded_review_thread_holds_ready_until_resolved() {
+    // FR-029, FR-032: an unresolved thread holding a recorded review's comment
+    // is the reviewer's open finding even though every comment in it is by the
+    // token's user. It holds the ready verdict back until the thread is
+    // resolved.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    record_review(&storage, 9001, 1, 0);
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 601, "node_id": "PRRC_review", "pull_request_review_id": 9001,
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 10,
+              "body": "Off-by-one: use `n + 1`." }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_review",
+                false,
+                json!([{ "id": "PRRC_review", "author": { "login": "bot" } }]),
+                false,
+                "c0",
+            )]),
+            false,
+            None,
+        )))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["review"],
+        "an open recorded review thread is not reported ready"
+    );
+
+    // The thread is resolved on a new commit: the finding no longer holds the
+    // request back, and the ready notice is published.
+    GithubPoll {
+        sha: SHA_B,
+        ..GithubPoll::default()
+    }
+    .mount(&server)
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 601, "node_id": "PRRC_review", "pull_request_review_id": 9001,
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 10,
+              "body": "Off-by-one: use `n + 1`." }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_review",
+                true,
+                json!([{ "id": "PRRC_review", "author": { "login": "bot" } }]),
+                false,
+                "c0",
+            )]),
+            false,
+            None,
+        )))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let fired = kinds(&watcher.tick().await);
+    assert!(
+        fired.iter().any(|kind| kind == "ready"),
+        "a resolved thread no longer holds readiness back: {fired:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_review_wake_tells_the_session_how_many_findings_were_not_quoted() {
+    // FR-031: a wake-up that cannot quote every finding tells the session how
+    // many were left out and to read every unresolved review thread before it
+    // ends the turn.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    record_review(&storage, 9001, 25, 0);
+    let watcher = github_watcher(&storage, &server);
+
+    GithubPoll::default().mount(&server).await;
+    let comments: Vec<Value> = (0..25)
+        .map(|i| {
+            json!({
+                "id": 601 + i,
+                "node_id": format!("PRRC_{i}"),
+                "pull_request_review_id": 9001,
+                "user": { "login": "bot" },
+                "path": "src/lib.rs",
+                "line": 12,
+                "body": format!("finding {i}")
+            })
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!(comments)))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let fired = triggers(&watcher.tick().await);
+    assert_eq!(fired.len(), 1, "{fired:?}");
+    let review = &fired[0].2;
+    assert!(review.contains("- 5 more not quoted"), "{review}");
+    assert!(
+        review.contains("5 finding(s) were not quoted above"),
+        "the wake-up names the number left out: {review}"
+    );
+    assert!(
+        review.contains("read every unresolved review thread"),
+        "the wake-up tells the session to read every unresolved review thread: {review}"
+    );
+    assert_eq!(watcher.tick().await.len(), 0, "the items fire once");
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_due_review_holds_ready_and_auto_merge() {
+    // spec `prreview` FR-033: while the automatic first review of a watched
+    // pull request is due, the request is neither reported ready nor merged
+    // through Auto-merge, and the reason is shown. Turning the feature off ends
+    // the hold without a restart (FR-007, FR-016).
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let watcher = github_watcher_with_review(&storage, &server, Arc::clone(&enabled));
+    GithubPoll::default().mount(&server).await;
+    // One merge in total, so a merge during the held tick would fail the run.
+    github_merge_endpoints(&server, 200, 1).await;
+
+    let events = watcher.tick().await;
+    assert!(
+        events.is_empty(),
+        "a due automatic review holds the ready verdict and the merge: {events:?}"
+    );
+    let beat = watcher_heartbeat(&storage).expect("the tick is recorded");
+    assert!(
+        beat.problems
+            .iter()
+            .any(|p| p.contains("cannot report ready - an automatic review is due")),
+        "the hold names its reason: {:?}",
+        beat.problems
+    );
+
+    // `/review off`: no review is due any more, so the ready verdict and the
+    // merge go through.
+    enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(kinds(&watcher.tick().await), ["ready", "merged"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_running_review_holds_ready_and_auto_merge() {
+    // FR-033: a review recorded as running holds the ready verdict and
+    // Auto-merge back until it posts; a review with no findings then releases
+    // both.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let claim = storage
+        .claim_pr_review(
+            "example.invalid",
+            "acme/app",
+            7,
+            SHA_A,
+            "anthropic/claude",
+            PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("an automatic review can be claimed");
+    let watcher = github_watcher_with_review(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    GithubPoll::default().mount(&server).await;
+    github_merge_endpoints(&server, 200, 1).await;
+
+    let events = watcher.tick().await;
+    assert!(
+        events.is_empty(),
+        "a running review holds the ready verdict and the merge: {events:?}"
+    );
+    let beat = watcher_heartbeat(&storage).expect("the tick is recorded");
+    assert!(
+        beat.problems
+            .iter()
+            .any(|p| p.contains("cannot report ready - a review is running")),
+        "the hold names its reason: {:?}",
+        beat.problems
+    );
+
+    assert!(
+        storage
+            .finish_pr_review(
+                &claim,
+                PrReviewFinish::Posted {
+                    review_id: 9001,
+                    findings: 0,
+                    body_findings: 0,
+                    detail: "https://example.invalid/acme/app/pull/7#pullrequestreview-9001"
+                        .to_string(),
+                },
+            )
+            .expect("finish"),
+        "the running review is finished as posted"
+    );
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready", "merged"],
+        "a posted review with no findings no longer holds the request back"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_failed_review_ends_the_hold() {
+    // FR-033: a failed automatic review ends the hold - the automatic review
+    // does not run again (FR-027), so waiting for it would never end.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let claim = storage
+        .claim_pr_review(
+            "example.invalid",
+            "acme/app",
+            7,
+            SHA_A,
+            "anthropic/claude",
+            PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("an automatic review can be claimed");
+    let watcher = github_watcher_with_review(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    GithubPoll::default().mount(&server).await;
+
+    // While the review is running it holds the ready verdict back.
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a running review holds the ready verdict"
+    );
+    let beat = watcher_heartbeat(&storage).expect("the tick is recorded");
+    assert!(
+        beat.problems
+            .iter()
+            .any(|p| p.contains("cannot report ready - a review is running")),
+        "the hold names its reason: {:?}",
+        beat.problems
+    );
+
+    assert!(
+        storage
+            .finish_pr_review(
+                &claim,
+                PrReviewFinish::Failed {
+                    detail: "the answer did not parse".to_string(),
+                },
+            )
+            .expect("finish"),
+        "the running review is finished as failed"
+    );
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready"],
+        "a failed review ends the hold"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_abandoned_review_ends_the_hold() {
+    // FR-033: an abandoned review (a running row past the abandonment window,
+    // FR-017) is no longer a review to wait for.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let claim = storage
+        .claim_pr_review(
+            "example.invalid",
+            "acme/app",
+            7,
+            SHA_A,
+            "anthropic/claude",
+            PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("an automatic review can be claimed");
+    let watcher = github_watcher_with_review(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    GithubPoll::default().mount(&server).await;
+
+    // A young running review holds the ready verdict back.
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a live running review holds the ready verdict"
+    );
+    let old = (chrono::Utc::now() - chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS + 1))
+        .to_rfc3339();
+    {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute(
+            "UPDATE pr_reviews SET started_at = ?1 \
+             WHERE host = ?2 AND repo = ?3 AND number = ?4 AND started_at = ?5",
+            rusqlite::params![old, "example.invalid", "acme/app", 7i64, claim.started_at],
+        )
+        .expect("age the running row");
+    }
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready"],
+        "an abandoned review ends the hold"
+    );
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_recorded_review_finding_holds_auto_merge_until_resolved() {
+    // FR-032: an unresolved thread holding a recorded review's comment holds
+    // Auto-merge back as well as the ready verdict, until the thread is
+    // resolved.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    record_review(&storage, 9001, 1, 0);
+    let watcher = github_watcher(&storage, &server);
+    GithubPoll::default().mount(&server).await;
+    github_merge_endpoints(&server, 200, 1).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 601, "node_id": "PRRC_review", "pull_request_review_id": 9001,
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 10,
+              "body": "Off-by-one: use `n + 1`." }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_review",
+                false,
+                json!([{ "id": "PRRC_review", "author": { "login": "bot" } }]),
+                false,
+                "c0",
+            )]),
+            false,
+            None,
+        )))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let fired = kinds(&watcher.tick().await);
+    assert_eq!(
+        fired,
+        ["review"],
+        "an open recorded review thread wakes the session and holds the merge: {fired:?}"
+    );
+
+    // The thread is resolved on a new commit: the finding no longer holds the
+    // ready verdict or the merge back.
+    GithubPoll {
+        sha: SHA_B,
+        ..GithubPoll::default()
+    }
+    .mount(&server)
+    .await;
+    get(
+        &server,
+        "/repos/acme/app",
+        json!({ "allow_merge_commit": false, "allow_squash_merge": true,
+                "allow_rebase_merge": true }),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/app/pulls/7/merge"))
+        .and(body_partial_json(
+            json!({ "sha": SHA_B, "merge_method": "squash" }),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "merged": true, "message": "" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/repos/acme/app/git/refs/heads/fix"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 601, "node_id": "PRRC_review", "pull_request_review_id": 9001,
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 10,
+              "body": "Off-by-one: use `n + 1`." }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_review",
+                true,
+                json!([{ "id": "PRRC_review", "author": { "login": "bot" } }]),
+                false,
+                "c0",
+            )]),
+            false,
+            None,
+        )))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let fired = kinds(&watcher.tick().await);
+    assert_eq!(
+        fired,
+        ["ready", "merged"],
+        "a resolved finding no longer holds the ready verdict or the merge: {fired:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Automatic first review (spec `prreview` T-014: FR-012, FR-016, FR-027,
+// FR-029, NFR-001, NFR-002).
+// ---------------------------------------------------------------------------
+
+/// The GitHub host the review tests bind their requests under. The API client
+/// itself points at the local mock server, so no external call is made.
+const REVIEW_HOST: &str = "example.invalid";
+
+/// The pull request the review tests bind as request 7.
+const REVIEW_REPO: &str = "acme/app";
+
+/// A review answer that reports nothing: a valid answer with no findings.
+const ANSWER_EMPTY: &str = r#"{"summary":"No problems found.","findings":[],"not_reviewed":[]}"#;
+
+/// A git repository laid out the way `PrReviewer` needs it: a bare `origin`
+/// with a base commit, a project clone of it, and a fork clone holding the pull
+/// request's head commit.
+struct ReviewRepo {
+    /// Canonical path of the project's checkout.
+    worktree: PathBuf,
+    /// The base commit on `main`, the pull request's target.
+    base_sha: String,
+    /// The pull request's head commit.
+    head_sha: String,
+    /// The fork clone the head commit is pushed from.
+    fork: PathBuf,
+    /// The directory review worktrees are created under.
+    trees: PathBuf,
+}
+
+/// Builds `ReviewRepo`'s fixture under `name`, adding `src/lib.rs` in the head
+/// commit.
+fn review_repo(name: &str) -> ReviewRepo {
+    let base = project_fixture::fixture_dir(name);
+    let seed = base.join("seed");
+    project_fixture::init_repo(&seed);
+    let base_sha = project_fixture::git(&seed, &["rev-parse", "HEAD"]);
+    project_fixture::git(&base, &["clone", "--quiet", "--bare", "seed", "origin.git"]);
+    let repo = base.join("repo");
+    project_fixture::git(&base, &["clone", "--quiet", "origin.git", "repo"]);
+    let fork = base.join("fork");
+    project_fixture::git(&base, &["clone", "--quiet", "origin.git", "fork"]);
+    let file = fork.join("src").join("lib.rs");
+    std::fs::create_dir_all(file.parent().expect("the file's directory")).expect("create dir");
+    std::fs::write(
+        &file,
+        "pub fn add(a: u32, b: u32) -> u32 {\n    a + b + 1\n}\n",
+    )
+    .expect("write the head file");
+    project_fixture::git(&fork, &["add", "."]);
+    project_fixture::git(&fork, &["commit", "--quiet", "-m", "pull request change"]);
+    let head_sha = project_fixture::git(&fork, &["rev-parse", "HEAD"]);
+    ReviewRepo {
+        worktree: repo.canonicalize().expect("canonical project checkout"),
+        base_sha,
+        head_sha,
+        fork,
+        trees: base.join("trees"),
+    }
+}
+
+impl ReviewRepo {
+    /// Publishes the fork's head commit as `refs/pull/{number}/head`, as GitHub
+    /// exposes a pull request's head.
+    fn publish_pull(&self, number: u64) {
+        project_fixture::git(
+            &self.fork,
+            &[
+                "push",
+                "--quiet",
+                "origin",
+                &format!("HEAD:refs/pull/{number}/head"),
+            ],
+        );
+    }
+}
+
+/// The watcher under test and the handles a test inspects its review through.
+struct ReviewWatcher {
+    storage: Arc<Storage>,
+    events: Arc<EventBus>,
+    watcher: AutofixWatcher,
+    session_id: String,
+    /// The scripted model provider's `chat` call count.
+    calls: Arc<AtomicU32>,
+}
+
+/// Builds a watcher over `repo`'s project with a reviewer over a scripted model
+/// provider, bound to pull request 7 of `acme/app`. `enabled` is what
+/// `vcs.review.enabled` answers, and `chat_delay` holds the model answer back.
+fn review_watcher(
+    repo: &ReviewRepo,
+    server: &MockServer,
+    enabled: bool,
+    reply: ScriptedReply,
+    chat_delay: Option<Duration>,
+) -> ReviewWatcher {
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(AtomicU32::new(0));
+    let mut registry = ProviderRegistry::new();
+    registry.register(Box::new(ScriptedProvider {
+        replies: Arc::new(Mutex::new(vec![reply])),
+        call_count: Arc::clone(&calls),
+        shared_captured: Arc::clone(&captured),
+        chat_delay,
+        ..Default::default()
+    }));
+    let events = Arc::new(EventBus::new(256));
+    let storage = Arc::new(Storage::open_in_memory().expect("storage"));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&storage),
+        Arc::clone(&events),
+    ));
+    let config: CodemasonConfig = serde_json::from_str(
+        r#"{"vcs":{"review":{"enabled":true,"model":{"provider_id":"ollama","model_id":"qwen3:latest"}}}}"#,
+    )
+    .expect("valid config JSON");
+    let processor = Arc::new(processor_fixture::processor(
+        sessions,
+        Arc::new(registry),
+        Arc::new(tool::create_default_registry()),
+        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+        Arc::clone(&events),
+        Some(config),
+    ));
+    let manager = Arc::new(AgentManager::new(
+        Arc::clone(&events),
+        Arc::clone(&processor),
+        4,
+        300,
+    ));
+    assert!(
+        processor.agent_manager.set(Arc::clone(&manager)).is_ok(),
+        "the processor's agent_manager slot was already set"
+    );
+    let session = processor
+        .session_manager
+        .create_session(repo.worktree.clone())
+        .expect("the bound session");
+    storage
+        .set_session_request(&SessionRequest {
+            session_id: session.id.clone(),
+            forge: "github".to_string(),
+            host: REVIEW_HOST.to_string(),
+            repo: REVIEW_REPO.to_string(),
+            number: 7,
+            title: "Fix".to_string(),
+            web_url: format!("https://{REVIEW_HOST}/{REVIEW_REPO}/pull/7"),
+            head_branch: "fix".to_string(),
+            state: "open".to_string(),
+        })
+        .expect("bind the request");
+    assert!(storage.set_session_autofix(&session.id, true).expect("on"));
+    // The project's remote names the git remote the review fetches the pull
+    // request's commits from.
+    let project_id = storage
+        .session_project_id(&session.id)
+        .expect("project lookup")
+        .expect("the session belongs to a project");
+    let remote = ProjectRemote {
+        kind: RemoteKind::GitHub,
+        host: REVIEW_HOST.to_string(),
+        path: REVIEW_REPO.to_string(),
+        url: format!("https://{REVIEW_HOST}/{REVIEW_REPO}.git"),
+        remote_name: "origin".to_string(),
+        default_branch: Some("main".to_string()),
+    };
+    storage
+        .set_project_remote(&project_id, Some(&remote.to_row()))
+        .expect("the project's remote");
+    let reviewer = Arc::new(
+        PrReviewer::new(Arc::clone(&storage), manager).with_worktree_root(repo.trees.clone()),
+    );
+    let uri = server.uri();
+    let sources: SourceResolver = Arc::new(move |_| {
+        Some(RequestSource::GitHub(GitHubClient::with_base_url(
+            uri.clone(),
+            "t".to_string(),
+        )))
+    });
+    let watcher = AutofixWatcher::new(
+        Arc::clone(&storage),
+        Arc::new(EventBus::default()),
+        sources,
+        &VcsAutofixConfig::default(),
+    )
+    .with_review_enabled(move || enabled)
+    .with_reviewer(reviewer);
+    ReviewWatcher {
+        storage,
+        events,
+        watcher,
+        session_id: session.id,
+        calls,
+    }
+}
+
+/// Mounts what a review of pull request 7 reads (its changed files) and what it
+/// posts: the created review answer with `review_id`.
+async fn mount_review_endpoints(server: &MockServer, review_id: u64) {
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/{REVIEW_REPO}/pulls/7/files")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "filename": "src/lib.rs",
+            "patch": "@@ -0,0 +1,3 @@\n+pub fn add(a: u32, b: u32) -> u32 {\n+    a + b + 1\n+}\n",
+        }])))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/repos/{REVIEW_REPO}/pulls/7/reviews")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": review_id,
+            "html_url": format!(
+                "https://{REVIEW_HOST}/{REVIEW_REPO}/pull/7#pullrequestreview-{review_id}"
+            ),
+        })))
+        .mount(server)
+        .await;
+}
+
+/// Holds the review's changed-files answer back for a moment, so a tick that
+/// lands before the review's claim is recorded can be observed.
+async fn delay_file_reads(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/{REVIEW_REPO}/pulls/7/files")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(800))
+                .set_body_json(json!([{
+                    "filename": "src/lib.rs",
+                    "patch": "@@ -0,0 +1,3 @@\n+pub fn add(a: u32, b: u32) -> u32 {\n+    a + b + 1\n+}\n",
+                }])),
+        )
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+/// How many times the mock server was asked to create a review of pull
+/// request 7: the review is posted once, or not at all.
+async fn review_posts(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| {
+            request.method.as_str() == "POST"
+                && request.url.path() == format!("/repos/{REVIEW_REPO}/pulls/7/reviews")
+        })
+        .count()
+}
+
+/// How many times the mock server was asked for the pull request's changed
+/// files: only a running review reads them.
+async fn file_requests(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|request| request.url.path() == format!("/repos/{REVIEW_REPO}/pulls/7/files"))
+        .count()
+}
+
+/// Every agent notice for `session_id` that `rx` already holds.
+fn notices(rx: &mut tokio::sync::broadcast::Receiver<Event>, session_id: &str) -> Vec<String> {
+    let mut messages = Vec::new();
+    loop {
+        match rx.try_recv() {
+            Ok(Event::AgentNotice {
+                session_id: id,
+                message,
+            }) if id == session_id => messages.push(message),
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+            Err(_) => break,
+        }
+    }
+    messages
+}
+
+/// Waits for the next agent notice of `session_id` on `rx`.
+async fn wait_for_notice(
+    rx: &mut tokio::sync::broadcast::Receiver<Event>,
+    session_id: &str,
+) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Ok(Event::AgentNotice {
+                session_id: id,
+                message,
+            })) if id == session_id => return message,
+            Ok(Ok(_)) | Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {}
+            Ok(Err(e)) => panic!("the notice channel closed: {e}"),
+            Err(elapsed) => panic!("no review notice arrived in time: {elapsed}"),
+        }
+    }
+}
+
+/// Waits until the scripted model provider has been called `count` times.
+async fn wait_for_calls(calls: &AtomicU32, count: u32) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while calls.load(Ordering::SeqCst) < count {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the review never reached the model"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The last recorded review of pull request 7 of `acme/app`.
+fn last_review(storage: &Storage) -> Option<codemason_storage::PrReview> {
+    storage
+        .last_pr_review(REVIEW_HOST, REVIEW_REPO, 7)
+        .expect("the review lookup succeeds")
+}
+
+/// FR-012, FR-014: an open pull request of the same repository with no recorded
+/// review is reviewed once by the watcher, and the notice names the outcome.
+#[tokio::test]
+async fn test_autofix_watcher_starts_one_review_for_an_unreviewed_pull_request() {
+    const REVIEW_ID: u64 = 4242;
+    let repo = review_repo("autofix_review_starts");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    let harness = review_watcher(
+        &repo,
+        &server,
+        true,
+        ScriptedReply::TextOnly(ANSWER_EMPTY),
+        None,
+    );
+    let mut rx = harness.events.subscribe();
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, REVIEW_ID).await;
+
+    let _ = harness.watcher.tick().await;
+
+    let notice = wait_for_notice(&mut rx, &harness.session_id).await;
+    assert!(
+        notice.contains("review posted - no findings"),
+        "the notice names the outcome: {notice}"
+    );
+    assert!(
+        notice.contains(&format!("#pullrequestreview-{REVIEW_ID}")),
+        "the notice names the review URL: {notice}"
+    );
+    let review = last_review(&harness.storage).expect("the review is recorded");
+    assert_eq!(review.state, PrReviewState::Posted, "{review:?}");
+    assert_eq!(review.review_id, Some(REVIEW_ID));
+    assert_eq!(review.head_sha, repo.head_sha);
+    assert_eq!(review.model, "ollama/qwen3:latest");
+    assert_eq!(review.findings, 0);
+    assert_eq!(review_posts(&server).await, 1, "the review is posted once");
+}
+
+/// FR-012, FR-027: a second tick and a new head commit start no second review
+/// of a pull request that has a recorded review.
+#[tokio::test]
+async fn test_autofix_watcher_starts_no_second_review_after_it_posts() {
+    const REVIEW_ID: u64 = 4242;
+    let repo = review_repo("autofix_review_once");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    let harness = review_watcher(
+        &repo,
+        &server,
+        true,
+        ScriptedReply::TextOnly(ANSWER_EMPTY),
+        None,
+    );
+    let mut rx = harness.events.subscribe();
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, REVIEW_ID).await;
+
+    let _ = harness.watcher.tick().await;
+    wait_for_notice(&mut rx, &harness.session_id).await;
+    let calls_after_first = harness.calls.load(Ordering::SeqCst);
+    let posted = last_review(&harness.storage).expect("the review is recorded");
+    assert_eq!(posted.state, PrReviewState::Posted, "{posted:?}");
+
+    // A second tick over the same commit, then a tick over a new head commit.
+    let _ = harness.watcher.tick().await;
+    GithubPoll {
+        sha: SHA_B,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    let _ = harness.watcher.tick().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(
+        harness.calls.load(Ordering::SeqCst),
+        calls_after_first,
+        "no second review ran"
+    );
+    let still = last_review(&harness.storage).expect("the review is still recorded");
+    assert_eq!(still.state, PrReviewState::Posted, "{still:?}");
+    assert_eq!(still.review_id, Some(REVIEW_ID));
+    assert_eq!(
+        harness
+            .storage
+            .posted_pr_reviews(REVIEW_HOST, REVIEW_REPO, 7)
+            .expect("posted reviews")
+            .len(),
+        1,
+        "one review was posted, not two"
+    );
+}
+
+/// FR-012, FR-016: while `vcs.review.enabled` is false no automatic review
+/// starts.
+#[tokio::test]
+async fn test_autofix_watcher_starts_no_review_while_the_feature_is_off() {
+    let repo = review_repo("autofix_review_off");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    let harness = review_watcher(
+        &repo,
+        &server,
+        false,
+        ScriptedReply::TextOnly(ANSWER_EMPTY),
+        None,
+    );
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, 4242).await;
+
+    let _ = harness.watcher.tick().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(
+        file_requests(&server).await,
+        0,
+        "no review is started while the feature is off"
+    );
+    assert!(
+        last_review(&harness.storage).is_none(),
+        "no review is recorded while the feature is off"
+    );
+}
+
+/// FR-012, FR-016: a fork's pull request is not reviewed automatically - its
+/// code is a stranger's - and turning the feature on reviews only the open pull
+/// requests of the project's own repository.
+#[tokio::test]
+async fn test_autofix_watcher_starts_no_review_for_a_fork_pull_request() {
+    let repo = review_repo("autofix_review_fork");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    let harness = review_watcher(
+        &repo,
+        &server,
+        true,
+        ScriptedReply::TextOnly(ANSWER_EMPTY),
+        None,
+    );
+    let mut rx = harness.events.subscribe();
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        fork: true,
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, 4242).await;
+
+    let _ = harness.watcher.tick().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(
+        file_requests(&server).await,
+        0,
+        "a fork's pull request is not reviewed automatically"
+    );
+    assert!(
+        last_review(&harness.storage).is_none(),
+        "no review of a fork's pull request is recorded"
+    );
+    assert!(
+        notices(&mut rx, &harness.session_id).is_empty(),
+        "no review notice is published for a fork's pull request"
+    );
+}
+
+/// A watcher built without a reviewer starts no review: the watcher behaves as
+/// it did before reviews existed, while the FR-033 hold stays in place.
+#[tokio::test]
+async fn test_autofix_watcher_without_a_reviewer_starts_no_review() {
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let watcher = github_watcher_with_review(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    GithubPoll::default().mount(&server).await;
+    mount_review_endpoints(&server, 4242).await;
+
+    let _ = watcher.tick().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(
+        file_requests(&server).await,
+        0,
+        "a watcher with no reviewer starts no review"
+    );
+    assert!(
+        storage
+            .last_pr_review("example.invalid", "acme/app", 7)
+            .expect("lookup")
+            .is_none(),
+        "no review is recorded"
+    );
+    let beat = watcher_heartbeat(&storage).expect("the tick is recorded");
+    assert!(
+        beat.problems
+            .iter()
+            .any(|p| p.contains("cannot report ready - an automatic review is due")),
+        "the due hold stands as it did before: {:?}",
+        beat.problems
+    );
+}
+
+/// NFR-001: a model server that never answers does not delay the next tick,
+/// and a tick that lands before the review's claim is recorded starts no second
+/// review.
+#[tokio::test]
+async fn test_autofix_watcher_tick_does_not_wait_for_an_automatic_review() {
+    let repo = review_repo("autofix_review_slow");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    let harness = review_watcher(
+        &repo,
+        &server,
+        true,
+        ScriptedReply::TextOnly(ANSWER_EMPTY),
+        Some(Duration::from_secs(300)),
+    );
+    let mut rx = harness.events.subscribe();
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, 4242).await;
+    delay_file_reads(&server).await;
+
+    let first = std::time::Instant::now();
+    let _ = harness.watcher.tick().await;
+    assert!(
+        first.elapsed() < Duration::from_secs(10),
+        "the tick waited for the review: {:?}",
+        first.elapsed()
+    );
+    let second = std::time::Instant::now();
+    let _ = harness.watcher.tick().await;
+    assert!(
+        second.elapsed() < Duration::from_secs(10),
+        "the next tick waited for the review: {:?}",
+        second.elapsed()
+    );
+
+    // The one review reaches its model call, which has not answered.
+    wait_for_calls(&harness.calls, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        harness.calls.load(Ordering::SeqCst),
+        1,
+        "only one review ran"
+    );
+    assert_eq!(
+        file_requests(&server).await,
+        1,
+        "the changed files are read once"
+    );
+    assert!(
+        notices(&mut rx, &harness.session_id).is_empty(),
+        "the tick that beat the claim neither started nor refused a second review"
+    );
+    let running = last_review(&harness.storage).expect("the review is claimed");
+    assert_eq!(running.state, PrReviewState::Running, "{running:?}");
+
+    // A tick while the review is running starts none either.
+    let third = std::time::Instant::now();
+    let _ = harness.watcher.tick().await;
+    assert!(
+        third.elapsed() < Duration::from_secs(10),
+        "the tick waited for the running review: {:?}",
+        third.elapsed()
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        file_requests(&server).await,
+        1,
+        "a running review reads the changed files once"
+    );
+    assert_eq!(
+        harness.calls.load(Ordering::SeqCst),
+        1,
+        "no second review reached the model"
+    );
+}
+
+/// FR-014, FR-029: when the automatic review posts, the watcher's wake handle
+/// is notified so Auto-fix starts at once instead of at the next interval.
+#[tokio::test]
+async fn test_autofix_watcher_is_woken_when_the_automatic_review_posts() {
+    let repo = review_repo("autofix_review_wake");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    let harness = review_watcher(
+        &repo,
+        &server,
+        true,
+        ScriptedReply::TextOnly(ANSWER_EMPTY),
+        None,
+    );
+    let mut rx = harness.events.subscribe();
+    let wake = harness.watcher.wake_handle();
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, 4242).await;
+
+    let _ = harness.watcher.tick().await;
+    wait_for_notice(&mut rx, &harness.session_id).await;
+    tokio::time::timeout(Duration::from_secs(5), wake.notified())
+        .await
+        .expect("the watcher is woken when the review posts");
+}
+
+/// FR-027: an automatic review that fails is recorded, the notice names
+/// `/review 7` as the way to try again, and no further automatic review of that
+/// pull request starts.
+#[tokio::test]
+async fn test_autofix_watcher_records_a_failed_automatic_review_and_starts_no_other() {
+    let repo = review_repo("autofix_review_failed");
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    // An answer that is not JSON, repeated for the restate ask: the review
+    // fails without posting (FR-022).
+    let harness = review_watcher(
+        &repo,
+        &server,
+        true,
+        ScriptedReply::TextOnly("I could not finish the review, sorry."),
+        None,
+    );
+    let mut rx = harness.events.subscribe();
+    GithubPoll {
+        sha: &repo.head_sha,
+        base_sha: Some(&repo.base_sha),
+        ..Default::default()
+    }
+    .mount(&server)
+    .await;
+    mount_review_endpoints(&server, 4242).await;
+
+    let _ = harness.watcher.tick().await;
+    let notice = wait_for_notice(&mut rx, &harness.session_id).await;
+    assert!(notice.contains("review failed"), "{notice}");
+    assert!(
+        notice.contains("Run `/review 7` to try again"),
+        "the notice names the way to try again: {notice}"
+    );
+    let review = last_review(&harness.storage).expect("the failure is recorded");
+    assert_eq!(review.state, PrReviewState::Failed, "{review:?}");
+    assert_eq!(review_posts(&server).await, 0, "nothing is posted");
+    let calls_after_first = harness.calls.load(Ordering::SeqCst);
+
+    let _ = harness.watcher.tick().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        harness.calls.load(Ordering::SeqCst),
+        calls_after_first,
+        "no second automatic review ran after a failure"
+    );
+    let still = last_review(&harness.storage).expect("the failure is still recorded");
+    assert_eq!(still.state, PrReviewState::Failed, "{still:?}");
 }

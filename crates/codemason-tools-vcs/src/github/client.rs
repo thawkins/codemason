@@ -446,7 +446,14 @@ impl GitHubClient {
 
         if !status.is_success() {
             let body = crate::http_client::read_error_body(resp).await;
-            bail!("GitHub API error {status} for {path}: {body}");
+            let message = format!("GitHub API error {status} for {path}: {body}");
+            // A 422 is the forge refusing what it understood (a review comment
+            // outside the diff, for one), which a caller may be able to act on;
+            // it travels as its own error type, with this same text (FR-024).
+            if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+                return Err(crate::vcs_error::Unprocessable { message }.into());
+            }
+            bail!("{message}");
         }
 
         let json: Value = resp

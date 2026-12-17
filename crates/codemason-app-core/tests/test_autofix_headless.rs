@@ -11,26 +11,22 @@ use std::sync::Arc;
 use codemason_agent::autofix::WatcherHeartbeat;
 use codemason_agent::event::EventBus;
 use codemason_app_core::app::start_headless_autofix;
-use codemason_storage::Storage;
 
 #[path = "support/mod.rs"]
 mod support;
-
-/// A storage with no bindings, so the watcher's poll needs no forge.
-fn storage() -> Arc<Storage> {
-    Arc::new(Storage::open_in_memory().expect("storage"))
-}
 
 #[tokio::test]
 async fn test_headless_autofix_starts_a_watcher_that_records_a_heartbeat() {
     // The heartbeat is how every other surface (the `autofix_status` tool, the
     // Auto-fix pane, `/autofix status`) learns a watcher is running. A
     // headless front end that starts one must publish it just as the GUI does.
-    let storage = storage();
+    let app = support::make_app();
+    let storage = Arc::clone(&app.storage);
     let handles = start_headless_autofix(
         Arc::clone(&storage),
         Arc::new(EventBus::default()),
         &codemason_config::Config::default(),
+        &app.session_processor,
     )
     .expect("an async runtime is present, so the watcher starts");
 
@@ -101,6 +97,7 @@ async fn test_headless_autofix_consumer_refuses_a_wakeup_for_another_request() {
         Arc::clone(&storage),
         Arc::clone(&app.event_bus),
         &codemason_config::Config::default(),
+        &app.session_processor,
     )
     .expect("an async runtime is present, so the watcher starts");
     let consumer = handles.spawn_consumer(Arc::clone(&app.session_processor));

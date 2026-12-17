@@ -125,7 +125,13 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// then every drift check write and every session delete (whose cascade names
 /// the table) fails. `tests/test_drift_checks.rs` holds a version-23 database
 /// to the repair.
-pub const SCHEMA_VERSION: u32 = 24;
+///
+/// Version 25 adds the `pr_reviews` table (recorded pull request reviews, spec
+/// `prreview` FR-012, FR-017, FR-029). A version-24 database takes the fast
+/// path and would never create it, so the reviewer could record nothing at
+/// all. `tests/test_pr_reviews_migration.rs` holds a version-23 database to
+/// the repair.
+pub const SCHEMA_VERSION: u32 = 25;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1109,6 +1115,32 @@ const SCHEMA_DDL: &str = "
 
             CREATE INDEX IF NOT EXISTS idx_automation_runs_automation
             ON automation_runs(automation_id, started_at DESC);
+
+             -- Recorded pull request reviews (spec `prreview` FR-012, FR-017,
+             -- FR-029): one row for each review, so the findings of an earlier
+             -- review still count after a later one. The primary key's last
+             -- component is the start time, which is what distinguishes two
+             -- reviews of one pull request; the partial unique index allows only
+             -- one row in state `running` per pull request, so a window and a
+             -- headless process on one database cannot both start a review.
+             CREATE TABLE IF NOT EXISTS pr_reviews (
+             host TEXT NOT NULL,
+             repo TEXT NOT NULL,
+             number INTEGER NOT NULL,
+             head_sha TEXT NOT NULL,
+             state TEXT NOT NULL,
+             model TEXT NOT NULL DEFAULT '',
+             review_id INTEGER,
+             findings INTEGER NOT NULL DEFAULT 0,
+             body_findings INTEGER NOT NULL DEFAULT 0,
+             detail TEXT NOT NULL DEFAULT '',
+             started_at TEXT NOT NULL,
+             finished_at TEXT,
+             PRIMARY KEY (host, repo, number, started_at)
+             );
+
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_pr_reviews_running
+             ON pr_reviews(host, repo, number) WHERE state = 'running';
 
 ";
 
@@ -4740,6 +4772,243 @@ impl Storage {
         )?;
         tx.commit()?;
         Ok(removed > 0)
+    }
+
+    /// Claims a review of a pull request by recording a `running` row, or
+    /// returns `None` when it may not be claimed (spec `prreview` FR-012, FR-017,
+    /// FR-027).
+    ///
+    /// With [`PrReviewClaimMode::Automatic`] the insert happens only when the
+    /// pull request has no row of any state: a posted review, a failed automatic
+    /// review and a running one all turn the automatic review away, so it never
+    /// runs twice. The `WHERE NOT EXISTS` and the partial unique index on running
+    /// rows make that hold even across processes.
+    ///
+    /// With [`PrReviewClaimMode::OnDemand`] a `running` row older than
+    /// [`PR_REVIEW_ABANDONED_AFTER_MINS`] is first marked `failed`, in the same
+    /// immediate transaction as the insert, so `/review` can take over a review
+    /// whose process died while a live running review still refuses it (FR-017).
+    ///
+    /// # Returns
+    ///
+    /// The running row this claim created, or `None` when another review of the
+    /// pull request is running (or, for an automatic claim, when the pull request
+    /// already has a row).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails.
+    pub fn claim_pr_review(
+        &self,
+        host: &str,
+        repo: &str,
+        number: u64,
+        head_sha: &str,
+        model: &str,
+        mode: PrReviewClaimMode,
+    ) -> Result<Option<PrReview>> {
+        let number_key = i64::try_from(number).unwrap_or(i64::MAX);
+        let now = Utc::now();
+        let started_at = now.to_rfc3339();
+        let mut conn = lock_conn!(self)?;
+        // IMMEDIATE for the reason `claim_autofix_merge` uses it: the check and
+        // the insert are one step, so two processes claiming the same pull
+        // request cannot both pass it. The partial unique index on running rows
+        // decides a race that slips past it anyway.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let inserted = match mode {
+            PrReviewClaimMode::Automatic => tx.execute(
+                "INSERT OR IGNORE INTO pr_reviews \
+                 (host, repo, number, head_sha, state, model, started_at) \
+                 SELECT ?1, ?2, ?3, ?4, 'running', ?5, ?6 \
+                 WHERE NOT EXISTS (SELECT 1 FROM pr_reviews \
+                                   WHERE host = ?1 AND repo = ?2 AND number = ?3)",
+                params![host, repo, number_key, head_sha, model, started_at],
+            )?,
+            PrReviewClaimMode::OnDemand => {
+                let cutoff =
+                    (now - chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)).to_rfc3339();
+                tx.execute(
+                    "UPDATE pr_reviews SET state = 'failed', finished_at = ?4, \
+                     detail = CASE WHEN detail = '' THEN ?5 ELSE detail END \
+                     WHERE host = ?1 AND repo = ?2 AND number = ?3 \
+                       AND state = 'running' AND started_at < ?6",
+                    params![
+                        host,
+                        repo,
+                        number_key,
+                        started_at,
+                        PR_REVIEW_ABANDONED_DETAIL,
+                        cutoff
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO pr_reviews \
+                     (host, repo, number, head_sha, state, model, started_at) \
+                     VALUES (?1, ?2, ?3, ?4, 'running', ?5, ?6)",
+                    params![host, repo, number_key, head_sha, model, started_at],
+                )?
+            }
+        };
+        tx.commit()?;
+        if inserted == 0 {
+            return Ok(None);
+        }
+        Ok(Some(PrReview {
+            host: host.to_string(),
+            repo: repo.to_string(),
+            number,
+            head_sha: head_sha.to_string(),
+            state: PrReviewState::Running,
+            model: model.to_string(),
+            review_id: None,
+            findings: 0,
+            body_findings: 0,
+            detail: String::new(),
+            started_at,
+            finished_at: None,
+        }))
+    }
+
+    /// Finishes the running review row `claim` with `finish`, or reports `false`
+    /// when that row was no longer running (spec `prreview` FR-003, FR-024,
+    /// FR-027).
+    ///
+    /// `state`, `review_id` and the finding counts are written by one `UPDATE`
+    /// (FR-033): nothing can observe a review that has stopped running before its
+    /// findings are recorded. Only a row still in state `running` is updated, so
+    /// a finish that arrives after `/review` marked the row abandoned cannot
+    /// rewrite the newer record.
+    ///
+    /// # Returns
+    ///
+    /// Whether the row was updated. `false` means it had already been finished or
+    /// marked abandoned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn finish_pr_review(&self, claim: &PrReview, finish: PrReviewFinish) -> Result<bool> {
+        let (state, review_id, findings, body_findings, detail) = match finish {
+            PrReviewFinish::Posted {
+                review_id,
+                findings,
+                body_findings,
+                detail,
+            } => (
+                PrReviewState::Posted,
+                Some(i64::try_from(review_id).unwrap_or(i64::MAX)),
+                i64::from(findings),
+                i64::from(body_findings),
+                detail,
+            ),
+            PrReviewFinish::Failed { detail } => (PrReviewState::Failed, None, 0i64, 0i64, detail),
+        };
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute(
+            "UPDATE pr_reviews SET state = ?5, review_id = ?6, findings = ?7, \
+             body_findings = ?8, detail = ?9, finished_at = ?10 \
+             WHERE host = ?1 AND repo = ?2 AND number = ?3 AND started_at = ?4 \
+               AND state = 'running'",
+            params![
+                claim.host,
+                claim.repo,
+                i64::try_from(claim.number).unwrap_or(i64::MAX),
+                claim.started_at,
+                state.as_str(),
+                review_id,
+                findings,
+                body_findings,
+                detail,
+                Utc::now().to_rfc3339(),
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// The latest recorded review of a pull request, in any state, or `None` when
+    /// it has never been reviewed (spec `prreview` FR-011, FR-012, FR-027).
+    ///
+    /// Ordered by `started_at`, the last component of the row's primary key, so
+    /// the latest review - running, posted or failed - is the one returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn last_pr_review(&self, host: &str, repo: &str, number: u64) -> Result<Option<PrReview>> {
+        let conn = lock_conn_read!(self)?;
+        let row = conn
+            .prepare_cached(
+                "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
+                 body_findings, detail, started_at, finished_at \
+                 FROM pr_reviews WHERE host = ?1 AND repo = ?2 AND number = ?3 \
+                 ORDER BY started_at DESC LIMIT 1",
+            )?
+            .query_row(
+                params![host, repo, i64::try_from(number).unwrap_or(i64::MAX)],
+                pr_review_from_row,
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// The forge ids of the reviews recorded as posted on a pull request, oldest
+    /// first (spec `prreview` FR-029).
+    ///
+    /// Every posted review of the pull request is returned, so the findings of an
+    /// earlier review still count after a later one. A running or failed row has
+    /// no id and is left out: only a posted review has comments on the forge to
+    /// match.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn recorded_review_ids(&self, host: &str, repo: &str, number: u64) -> Result<Vec<u64>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT review_id FROM pr_reviews \
+             WHERE host = ?1 AND repo = ?2 AND number = ?3 \
+               AND state = 'posted' AND review_id IS NOT NULL \
+             ORDER BY started_at",
+        )?;
+        let ids = stmt
+            .query_map(
+                params![host, repo, i64::try_from(number).unwrap_or(i64::MAX)],
+                |r| r.get::<_, i64>(0),
+            )?
+            .map(|r| r.map(|id| u64::try_from(id).unwrap_or(0)))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+
+    /// The recorded reviews posted on a pull request, oldest first (spec
+    /// `prreview` FR-029).
+    ///
+    /// Every posted review of the pull request is returned, carrying its forge
+    /// `review_id` and its `body_findings` count: what Auto-fix needs to
+    /// recognise a recorded review's comments and review body as a review
+    /// item. A running or failed row has no review on the forge and is left
+    /// out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn posted_pr_reviews(&self, host: &str, repo: &str, number: u64) -> Result<Vec<PrReview>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
+             body_findings, detail, started_at, finished_at \
+             FROM pr_reviews WHERE host = ?1 AND repo = ?2 AND number = ?3 \
+               AND state = 'posted' AND review_id IS NOT NULL \
+             ORDER BY started_at",
+        )?;
+        let reviews = stmt
+            .query_map(
+                params![host, repo, i64::try_from(number).unwrap_or(i64::MAX)],
+                pr_review_from_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(reviews)
     }
 
     /// The top-level session of `session_id`: follows `parent_id` up from a
@@ -9725,6 +9994,145 @@ pub struct SessionRequest {
 
 /// A pull/merge request's identity across sessions: `(host, repo, number)`.
 pub type RequestKey = (String, String, u64);
+
+/// How old a `running` review may be before `/review` treats it as abandoned
+/// and claims the pull request again (spec `prreview` FR-017).
+///
+/// A review whose process died leaves its row in state `running` for ever;
+/// without this window the pull request could never be reviewed again.
+pub const PR_REVIEW_ABANDONED_AFTER_MINS: i64 = 60;
+
+/// The `detail` written when a `running` review row is marked `failed` as
+/// abandoned (FR-017).
+const PR_REVIEW_ABANDONED_DETAIL: &str = "abandoned: no result within 60 minutes";
+
+/// The state of one `pr_reviews` row (spec `prreview` FR-017, FR-029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrReviewState {
+    /// A review is in progress; only one row per pull request may be here.
+    Running,
+    /// The review was posted to the forge.
+    Posted,
+    /// The review ended without posting.
+    Failed,
+}
+
+impl PrReviewState {
+    /// The state as the `pr_reviews.state` column stores it.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Posted => "posted",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Reads the column back. An unknown value reads as [`Self::Failed`], the
+    /// safe reading: it is never matched as a posted review's comments and never
+    /// lets the automatic review run again.
+    fn from_db(raw: &str) -> Self {
+        match raw {
+            "running" => Self::Running,
+            "posted" => Self::Posted,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// Whether a review claim is the automatic first review or one the user asked
+/// for (spec `prreview` FR-012, FR-017, FR-027).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrReviewClaimMode {
+    /// The watcher's automatic first review: recorded only when the pull request
+    /// has no row of any state, so a posted or failed review is never retried
+    /// automatically.
+    Automatic,
+    /// `/review`: refused only while another review is running, and a running
+    /// row older than [`PR_REVIEW_ABANDONED_AFTER_MINS`] is marked `failed` first.
+    OnDemand,
+}
+
+/// How a review ended, the outcome [`Storage::finish_pr_review`] writes in one
+/// update (spec `prreview` FR-003, FR-024, FR-027).
+///
+/// The variant enforces the shape of the row: a posted review always carries the
+/// forge's id and its finding counts, and a failed one carries no review id, so
+/// no caller can record a `posted` row without them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrReviewFinish {
+    /// The review was posted.
+    Posted {
+        /// The forge's id of the review.
+        review_id: u64,
+        /// How many findings the review reported.
+        findings: u32,
+        /// How many of those went in the review body rather than as an inline
+        /// comment (`body_findings`).
+        body_findings: u32,
+        /// The review's web URL.
+        detail: String,
+    },
+    /// The review ended without posting.
+    Failed {
+        /// The reason, redacted (NFR-003).
+        detail: String,
+    },
+}
+
+/// One recorded pull request review: a row of `pr_reviews` (spec `prreview`
+/// FR-012, FR-017, FR-029).
+///
+/// The row is also the claim a running review holds: its identity is the primary
+/// key `(host, repo, number, started_at)`, which is what [`Storage::finish_pr_review`]
+/// writes back to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrReview {
+    /// Host name from the git remote, e.g. `github.com`.
+    pub host: String,
+    /// Repository path: `owner/name`.
+    pub repo: String,
+    /// Pull request number.
+    pub number: u64,
+    /// Head commit the review read.
+    pub head_sha: String,
+    /// Whether the review is running, posted or failed.
+    pub state: PrReviewState,
+    /// `provider/model` the reviewing agent ran on.
+    pub model: String,
+    /// The forge's id of the posted review; `None` unless posted.
+    pub review_id: Option<u64>,
+    /// Count of findings the review reported.
+    pub findings: u32,
+    /// Count of findings that had no commentable line and went in the body.
+    pub body_findings: u32,
+    /// Review URL when posted; redacted reason when failed; empty while running.
+    pub detail: String,
+    /// RFC 3339 time the review started; the row's key with the request.
+    pub started_at: String,
+    /// RFC 3339 time the review ended; `None` while running.
+    pub finished_at: Option<String>,
+}
+
+/// Maps a full `pr_reviews` row, in the column order [`Storage::last_pr_review`]
+/// selects.
+fn pr_review_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PrReview> {
+    Ok(PrReview {
+        host: row.get(0)?,
+        repo: row.get(1)?,
+        number: u64::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
+        head_sha: row.get(3)?,
+        state: PrReviewState::from_db(&row.get::<_, String>(4)?),
+        model: row.get(5)?,
+        review_id: row
+            .get::<_, Option<i64>>(6)?
+            .and_then(|id| u64::try_from(id).ok()),
+        findings: u32::try_from(row.get::<_, i64>(7)?).unwrap_or(0),
+        body_findings: u32::try_from(row.get::<_, i64>(8)?).unwrap_or(0),
+        detail: row.get(9)?,
+        started_at: row.get(10)?,
+        finished_at: row.get(11)?,
+    })
+}
 
 /// A request's diff size, as its forge reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

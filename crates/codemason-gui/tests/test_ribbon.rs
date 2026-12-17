@@ -12,6 +12,7 @@ use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::about::is_open as about_open;
 use codemason_gui::dialogs::cleanup::is_open as cleanup_open;
+use codemason_gui::dialogs::review_it::is_open as review_it_open;
 use codemason_gui::dialogs::spec_create::is_open as spec_create_open;
 use codemason_gui::dialogs::spec_implement::is_open as spec_implement_open;
 use codemason_gui::dialogs::swarm::is_open as swarm_open;
@@ -279,14 +280,14 @@ fn test_ribbon_agent_tab_has_provider_and_resume() {
     let provider = setup.iter().position(|l| *l == "Provider");
     let model = setup.iter().position(|l| *l == "Model");
     assert!(provider.is_some() && provider < model, "{setup:?}");
-    // Wrap it, Merge it then Check it come after Resume: the four are the tail of
-    // the Run group, and each sits directly beside the one it acts on - the merge
-    // beside the wrap that opens the request, the check beside the merge it
-    // inspects.
+    // Wrap it, Merge it, Check it then Review it come after Resume: the five are
+    // the tail of the Run group, and each sits directly beside the one it acts
+    // on - the merge beside the wrap that opens the request, the check beside
+    // the merge it inspects, the review beside the check it follows.
     let run = labels("Run");
     assert_eq!(
-        run[run.len() - 4..],
-        ["Resume", "Wrap it", "Merge it", "Check it"],
+        run[run.len() - 5..],
+        ["Resume", "Wrap it", "Merge it", "Check it", "Review it"],
         "{run:?}"
     );
     let last = QUICK_ACCESS.last().expect("quick access");
@@ -387,12 +388,13 @@ fn click_ribbon_entry(harness: &mut Harness<'static, Shell>, tab: &str, entry: &
 fn test_every_ribbon_dialog_entry_opens_without_sources() {
     // Each entry a click opens a dialog for, with the tab it sits on and the
     // module's own `is_open`.
-    let dialogs: [(&str, &str, fn(&egui::Context) -> bool); 9] = [
+    let dialogs: [(&str, &str, fn(&egui::Context) -> bool); 10] = [
         ("Config", "Websearch", websearch_open),
         ("Config", "Websearch test", websearch_test_open),
         ("Help", "About", about_open),
         ("Agent", "Swarm", swarm_open),
         ("Agent", "Wrap it", wrap_it_open),
+        ("Agent", "Review it", review_it_open),
         ("Agent", "Cleanup", cleanup_open),
         ("Insert", "Template", template_open),
         ("Spec", "Create", spec_create_open),
