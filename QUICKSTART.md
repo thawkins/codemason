@@ -57,7 +57,7 @@ longer than the dialog keeps the highlighted row painted and the legend reads
 `Showing a-b of N`; a mouse wheel notch over the dialog steps the cursor exactly
 like `Up`/`Down`.
 
-The key is stored persistently in `~/.local/share/codemason/codemason.db` so you only need to
+The key is stored persistently in `~/.config/codemason/codemason.db` so you only need to
 configure once.
 
 A **health indicator** appears next to the provider on both the home and chat screens:
@@ -1836,6 +1836,10 @@ Then stop the server with Ctrl-C and run it as a user service: write
 `systemctl --user stop laya` to free its memory. `/drift off` does not stop the
 server.
 
+The server answers only once it has loaded the model, so wait for the health
+check before `/drift on`. If `XDG_CACHE_HOME` is set in your shell, the service
+also needs it: see step 6 of Part A in the plan.
+
 The full steps are in `specs/driftwatch/PLAN.md` (Parts A and B). They include
 the service file, a timing check and how to remove it all. The design is in
 `specs/driftwatch/SPEC.md`.
@@ -2822,7 +2826,7 @@ Notes:
 |---------------------|-----------------------------------------|
 | Config (global)     | `~/.config/codemason/codemason.json`          |
 | Config (project)    | `./codemason.json`                         |
-| Database            | `~/.local/share/codemason/codemason.db`       |
+| Database            | `~/.config/codemason/codemason.db`            |
 | Sessions & messages | Stored in the SQLite database           |
 | API keys            | Stored obfuscated in the database       |
 

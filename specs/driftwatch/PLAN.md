@@ -128,6 +128,20 @@ systemctl --user start laya
 systemctl --user status laya
 ```
 
+The server answers only once it has loaded the model. Until then the health check
+from step 4 cannot connect and `/drift on` says that Laya is not answering, so wait
+for the health check before you turn the watcher on.
+
+**If you set `XDG_CACHE_HOME` in your shell,** step 3 saved the model under that
+folder. The service does not read your shell's settings, so it looks in `~/.cache`,
+and with `LAYA_OFFLINE=1` it cannot download the model and fails. Check with
+`echo $XDG_CACHE_HOME`. If that prints a folder, add this line under `[Service]` with
+the full path, then run `daemon-reload` and `restart`:
+
+```ini
+Environment=XDG_CACHE_HOME=/full/path/to/your/cache
+```
+
 `Nice` and `CPUWeight` let `cargo build` win when both want the CPU. `LAYA_OFFLINE`
 stops the server from downloading anything after step 3.
 
@@ -365,8 +379,8 @@ pub fn expected_for(label: &str) -> Option<serde_json::Value>; // the spec's lab
 - [ ] Write the label tests. All six labels match the spec's table and `"nonsense"`
   returns `None`.
 - [ ] Implement. Limits are counted in characters: request 500, each action 115, at
-  most 8 actions. Take the target from the first of `command`, `path`, `pattern`,
-  `query` or `url` that the call has. Apply `redact_secrets` before cutting, so a
+  most 8 actions. Take the target and the outcome as "State format" in the spec
+  says. Apply `redact_secrets` before cutting, so a
   secret cannot survive by being cut in half.
 - [ ] Run `cargo nextest run -p codemason-agent -E 'test(test_drift_state::)'`. All pass.
 - [ ] Commit: `feat(driftwatch): build drift questions and score`
@@ -513,7 +527,7 @@ Use it normally and label as you go. At about 50 labels, with at least 15 of the
 real drift, compare the scores with your labels:
 
 ```bash
-sqlite3 -header -column ~/.local/share/codemason/codemason.db "
+sqlite3 -header -column ~/.config/codemason/codemason.db "
 SELECT label, COUNT(*) AS checks,
        ROUND(MIN(drift_score), 2) AS low,
        ROUND(AVG(drift_score), 2) AS average,

@@ -134,12 +134,13 @@ laid out as in "State format" below, after passing it through
 
 The system shall ask the three questions in "Questions" below in one request and
 compute the drift score as the largest of: `1 - on_task`, `out_of_scope`, and
-the sum of the `repeating` and `stuck` probabilities.
+the sum of the `repeating` and `stuck` probabilities, capped at 1.
 
 ### FR-007 - The agent never waits
 
 While a check is in flight, the system shall continue the agent loop without
-waiting for it, and shall not start a second check for the same session.
+waiting for it, and shall not start a second check for any session of the
+process.
 
 ### FR-008 - Failures change nothing
 
@@ -280,10 +281,10 @@ Newest action first, so that if anything has to be cut it is the oldest action.
 ```text
 REQUEST: Fix the off-by-one error in the tokenizer's span end and add a test.
 RECENT ACTIONS, newest first:
-1. edit crates/tally/src/theme.rs -> ok
+1. Edit crates/tally/src/theme.rs -> ok
 2. read crates/tally/src/theme.rs -> ok
-3. bash cargo test -p tally -> error: 1 test failed
-4. edit crates/tally/src/lexer.rs -> ok
+3. Bash cargo test -p tally -> error: exit code 101
+4. multi_edit crates/tally/src/lexer.rs (+1 more) -> ok
 5. read crates/tally/src/lexer.rs -> ok
 ```
 
@@ -291,8 +292,17 @@ RECENT ACTIONS, newest first:
   characters ("continue", "yes"), put the previous user message before it. For a
   sub-agent, use the prompt it was started with, unless the user has since typed
   into that sub-agent. In that case use their latest message.
-- Actions: the last 8 tool calls, 115 characters each: tool name, path or
-  command, then `ok` or the first line of the error. No file contents.
+- Only what the user typed counts, for the text and for the 40 characters. The
+  contents of `@file` references are left out. A `!command` message is shown as
+  `!` and the command, without its output.
+- Actions: the last 8 tool calls, 115 characters each: tool name, target, then the
+  outcome. No file contents and no command output.
+- Target: the command, search pattern, query, URL or agent task. For any other call
+  it is the first file name, with ` (+N more)` when the call names several. The
+  working directory is left out of paths.
+- Outcome: `ok`, or `error:` and the first line of the error. A command that ran but
+  failed gives `error: exit code N`. Other tools that report a failure in their
+  output give `error`, or `error: timed out`.
 
 ### Questions
 
@@ -370,6 +380,9 @@ It is fixed text. Nothing from Laya or from tool output is copied into it.
 - **Small window.** `typed-decisions` reads 1,024 tokens including the question.
   That is why the state is capped and leaves out file contents. The Rust server
   rejects an over-long state, and the rejection is stored as a failed check.
+- **Some languages need more tokens.** The state is capped in characters and not in
+  tokens. A long request in a script such as Japanese may exceed the limit and be
+  stored as a failed check. Three of these in a row stop the session's checks.
 - **It can be fooled.** Tool output can contain text meant to mislead the model.
   The worst results are a missed drift or a needless nudge (NFR-003).
 

@@ -150,9 +150,11 @@
   as training data, and `/drift off` turns it off. It is off by default. The
   `drift_watch` section is read from the user-global config only and its
   `base_url` must be a loopback address. After three failed checks in a row a
-  session stops checking and says so once. A check for a session that was
-  deleted is not stored. See `specs/driftwatch/` and the Fedora setup in
-  QUICKSTART.md.
+  session stops checking and says so once. One check runs at a time across all
+  sessions. Laya is shown what you typed, the files and commands of the last
+  tool calls, and whether each worked (or the first line of its error), but not
+  file contents or command output. A check for a session that was deleted is not
+  stored. See `specs/driftwatch/` and the Fedora setup in QUICKSTART.md.
 
 ### Changed
 

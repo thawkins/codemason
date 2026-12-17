@@ -7427,13 +7427,19 @@ load and reported as rejected, as for `security_analyzer` (FR-002).
 ### 19G.2 Checks
 
 - **Background only (FR-007).** The agent loop counts tool steps, copies the last
-  few tool calls and starts a task. It never waits for the task, and starts no
-  second check for a session while one is in flight.
+  few tool calls and starts a task. It never waits for the task. One check runs at
+  a time in the whole process, because Laya answers one request at a time. A check
+  that is due while another runs is tried again at the next step.
 - **Request (FR-005, FR-006).** The task sends one plain-text state of at most
   1,500 characters, after `redact_secrets`, to `POST {base_url}/v1/systemone`
   with three questions. The client ignores proxy variables and does not follow
   redirects. The drift score is the largest of `1 - on_task`, `out_of_scope` and
-  `repeating + stuck`.
+  `repeating + stuck`, capped at 1.
+- **State.** The request is what the user typed, without the contents of `@file`
+  references or the output of a `!command`. Each action is the tool name, its
+  command, pattern, task or file names, and the outcome. A command that exits with
+  a code other than 0 is shown as `error: exit code N`, and a tool that fails by the
+  first line of its error. Nothing else of a file or a command's output is sent.
 - **Failures (FR-008, FR-009).** A check that times out after 30 seconds, fails or
   returns an unusable answer is stored as a failed check and changes nothing
   else. After three failures in a row, the session gets no more checks until
