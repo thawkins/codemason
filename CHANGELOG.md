@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- New spec `codexauth` (`specs/codexauth/`: SPEC.md, PLAN.md, TESTPLAN.md), not
+  yet implemented: an `openai_account` provider that signs in with an OpenAI
+  (ChatGPT) account through the device-authorization flow, as the GitHub Copilot
+  provider does, stores the access, refresh and id tokens in the encrypted
+  `provider_auth` store with the account id, refreshes them automatically, and
+  runs turns on the ChatGPT Codex Responses backend.
+
 ## [1.0.192] - 2026-12-18
 
 ### Added
