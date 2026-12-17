@@ -913,6 +913,12 @@ mod profile_isolation;
 mod test_agent_permission_deny;
 #[path = "test_backend_find_on_path.rs"]
 mod test_backend_find_on_path;
+#[path = "test_drift_client.rs"]
+mod test_drift_client;
+#[path = "test_drift_loop.rs"]
+mod test_drift_loop;
+#[path = "test_drift_state.rs"]
+mod test_drift_state;
 #[path = "test_request_problems.rs"]
 mod test_request_problems;
 #[path = "test_team_create_leader_gate.rs"]

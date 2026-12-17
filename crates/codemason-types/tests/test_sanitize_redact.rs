@@ -112,3 +112,21 @@ fn base64_secret_with_slash_plus_equals_redacts_fully() {
 
     clear_secret_registry();
 }
+
+/// The early return for an empty registry looked only at `SECRET_PATTERN`, so
+/// a connection string with no other secret beside it kept its password.
+#[test]
+#[serial]
+fn connection_string_is_redacted_with_an_empty_registry() {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    clear_secret_registry();
+
+    assert_eq!(
+        redact_secrets("psql postgres://app:hunter2@db.example/main"),
+        "psql postgres://app:[REDACTED]@db.example/main"
+    );
+    assert!(matches!(
+        redact_secrets_cow("see https://db.example/main"),
+        Cow::Borrowed(_)
+    ));
+}

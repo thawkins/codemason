@@ -119,7 +119,13 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// (whose cascade names both tables) fails.
 /// `tests/test_trigger_rules_migration.rs` and `tests/test_session_notices.rs`
 /// hold a version-22 database to the repair.
-pub const SCHEMA_VERSION: u32 = 23;
+///
+/// Version 24 adds the `drift_checks` table (drift watcher answers). A
+/// version-23 database takes the fast path and would never create it, and
+/// then every drift check write and every session delete (whose cascade names
+/// the table) fails. `tests/test_drift_checks.rs` holds a version-23 database
+/// to the repair.
+pub const SCHEMA_VERSION: u32 = 24;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1041,6 +1047,28 @@ const SCHEMA_DDL: &str = "
 
             CREATE INDEX IF NOT EXISTS idx_session_notices_session
             ON session_notices(session_id, id);
+
+            -- Drift watcher checks (spec driftwatch): one row per question
+            -- round sent to the local Laya server. A successful check has
+            -- `error` NULL and `answers` set; a failed one has `error` set.
+            -- `label` is the user's verdict on a successful check.
+            CREATE TABLE IF NOT EXISTS drift_checks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            step INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            state TEXT NOT NULL,
+            questions TEXT NOT NULL,
+            answers TEXT,
+            drift_score REAL,
+            latency_ms INTEGER NOT NULL,
+            error TEXT,
+            label TEXT,
+            created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_drift_checks_session
+            ON drift_checks(session_id, id);
 
             -- Agent cron system (spec agentchron): scheduled agent runs.
             -- Stores one-shot and repeating events with their schedule
@@ -2846,6 +2874,7 @@ impl Storage {
                 "todos",
                 "trigger_rules",
                 "session_notices",
+                "drift_checks",
                 "sessions",
             ] {
                 let column = if table == "sessions" {
@@ -6984,6 +7013,114 @@ impl Storage {
         Ok(messages)
     }
 
+    /// Store one drift check and return its id (FR-010), or `None` when its
+    /// session no longer exists.
+    ///
+    /// A check runs in the background and may finish after its session was
+    /// deleted. One statement tests and inserts, so no row can outlive the
+    /// session (NFR-004).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn add_drift_check(&self, check: &NewDriftCheck) -> Result<Option<i64>> {
+        let conn = lock_conn!(self)?;
+        let inserted = conn.execute(
+            "INSERT INTO drift_checks (session_id, step, model, state, questions, answers, \
+             drift_score, latency_ms, error, created_at) \
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 \
+             WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?1)",
+            params![
+                check.session_id,
+                check.step,
+                check.model,
+                check.state,
+                check.questions,
+                check.answers,
+                check.drift_score,
+                check.latency_ms,
+                check.error,
+                chrono::Utc::now().to_rfc3339(),
+            ],
+        )?;
+        Ok((inserted > 0).then(|| conn.last_insert_rowid()))
+    }
+
+    /// The newest `limit` drift checks of `session_id`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn recent_drift_checks(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<DriftCheckRow>> {
+        let conn = lock_conn!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "{DRIFT_CHECK_SELECT} WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let rows = stmt
+            .query_map(params![session_id, limit as i64], drift_check_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Totals over every session's drift checks (FR-012).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn drift_check_counts(&self) -> Result<DriftCheckCounts> {
+        let conn = lock_conn!(self)?;
+        let counts = conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(error IS NOT NULL), 0), \
+             COALESCE(SUM(label IS NOT NULL), 0) FROM drift_checks",
+            [],
+            |r| {
+                Ok(DriftCheckCounts {
+                    total: r.get(0)?,
+                    failed: r.get(1)?,
+                    labelled: r.get(2)?,
+                })
+            },
+        )?;
+        Ok(counts)
+    }
+
+    /// Set `label` on the newest successful drift check of `session_id`,
+    /// replacing an earlier label (FR-013). Returns `false` when the session
+    /// has no successful check.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the write fails.
+    pub fn label_latest_drift_check(&self, session_id: &str, label: &str) -> Result<bool> {
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute(
+            "UPDATE drift_checks SET label = ?2 WHERE id = (SELECT MAX(id) FROM drift_checks \
+             WHERE session_id = ?1 AND error IS NULL AND answers IS NOT NULL)",
+            params![session_id, label],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Every labelled drift check of every session, oldest first (FR-013).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn labelled_drift_checks(&self) -> Result<Vec<DriftCheckRow>> {
+        let conn = lock_conn!(self)?;
+        let mut stmt = conn.prepare_cached(&format!(
+            "{DRIFT_CHECK_SELECT} WHERE label IS NOT NULL ORDER BY id"
+        ))?;
+        let rows = stmt
+            .query_map([], drift_check_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// Every stored trigger rule, oldest first (FR-002).
     ///
     /// # Errors
@@ -10648,6 +10785,79 @@ pub struct TriggerRuleRow {
     /// A `changes` condition's stored baseline; `None` before its first
     /// check.
     pub fingerprint: Option<String>,
+}
+
+// -- Drift checks (spec driftwatch) -----------------------------------
+
+/// A drift check to store. `questions` and `answers` are JSON text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewDriftCheck {
+    /// The session the check belongs to.
+    pub session_id: String,
+    /// The agent step the check was made at.
+    pub step: i64,
+    /// The model the check asked for.
+    pub model: String,
+    /// The text state that was sent.
+    pub state: String,
+    /// The questions asked, as JSON text.
+    pub questions: String,
+    /// The answers, as JSON text; `None` when the check failed.
+    pub answers: Option<String>,
+    /// The drift score, when the server gave one.
+    pub drift_score: Option<f64>,
+    /// How long the request took.
+    pub latency_ms: i64,
+    /// Why the check failed; `None` when it succeeded.
+    pub error: Option<String>,
+}
+
+/// A stored drift check with its id, time and label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DriftCheckRow {
+    /// Row id; later checks have larger ids.
+    pub id: i64,
+    /// When the check was stored (RFC 3339).
+    pub created_at: String,
+    /// The user's label, if any.
+    pub label: Option<String>,
+    /// The check itself.
+    pub check: NewDriftCheck,
+}
+
+/// Totals over all stored drift checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DriftCheckCounts {
+    /// All checks.
+    pub total: i64,
+    /// Checks with an error.
+    pub failed: i64,
+    /// Checks with a label.
+    pub labelled: i64,
+}
+
+/// Column list shared by the drift check queries; see [`drift_check_from_row`].
+const DRIFT_CHECK_SELECT: &str = "SELECT id, created_at, label, session_id, step, model, state, \
+     questions, answers, drift_score, latency_ms, error FROM drift_checks";
+
+/// Build a [`DriftCheckRow`] from a [`DRIFT_CHECK_SELECT`] row.
+fn drift_check_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DriftCheckRow> {
+    Ok(DriftCheckRow {
+        id: r.get(0)?,
+        created_at: r.get(1)?,
+        label: r.get(2)?,
+        check: NewDriftCheck {
+            session_id: r.get(3)?,
+            step: r.get(4)?,
+            model: r.get(5)?,
+            state: r.get(6)?,
+            questions: r.get(7)?,
+            answers: r.get(8)?,
+            drift_score: r.get(9)?,
+            latency_ms: r.get(10)?,
+            error: r.get(11)?,
+        },
+    })
 }
 
 // -- Cron Events (spec agentchron T-006) ------------------------------

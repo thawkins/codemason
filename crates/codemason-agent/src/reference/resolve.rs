@@ -312,6 +312,15 @@ fn truncate_content(content: String) -> (String, bool) {
     (truncated, true)
 }
 
+/// Starts the block that [`resolve_all_refs`] appends to the user's text.
+const REFERENCED_FILES_OPEN: &str = "\n\n<referenced_files>\n";
+
+/// The text the user typed, without what [`resolve_all_refs`] appended to it.
+pub(crate) fn without_referenced_files(text: &str) -> &str {
+    text.split_once(REFERENCED_FILES_OPEN)
+        .map_or(text, |(typed, _)| typed)
+}
+
 /// Parse all `@` references in input and resolve each, returning
 /// the original text with a `<referenced_files>` block appended.
 ///
@@ -344,7 +353,7 @@ pub async fn resolve_all_refs(
     let mut output = input.to_string();
 
     if !resolved.is_empty() {
-        output.push_str("\n\n<referenced_files>\n");
+        output.push_str(REFERENCED_FILES_OPEN);
         for r in &resolved {
             let tag = match &r.kind {
                 FileRef::File(p) | FileRef::Directory(p) => {

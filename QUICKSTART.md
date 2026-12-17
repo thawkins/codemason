@@ -57,7 +57,7 @@ longer than the dialog keeps the highlighted row painted and the legend reads
 `Showing a-b of N`; a mouse wheel notch over the dialog steps the cursor exactly
 like `Up`/`Down`.
 
-The key is stored persistently in `~/.local/share/codemason/codemason.db` so you only need to
+The key is stored persistently in `~/.config/codemason/codemason.db` so you only need to
 configure once.
 
 A **health indicator** appears next to the provider on both the home and chat screens:
@@ -1770,6 +1770,80 @@ model, provider error, timeout) degrades to the normal interactive prompt.
 /security help
 ```
 
+### Drift watcher (`/drift`)
+
+The drift watcher asks a small local model, Laya, every few tool steps whether
+the agent is still working on your request. It runs in the background and stores
+each answer so that you can label it.
+
+**For now it is log only.** It changes nothing the agent does: it adds no
+message to the conversation, pauses nothing, and has no say in permissions.
+Laya has not been taught this task, so the answers are not yet known to be
+useful. The point of this phase is to collect labelled examples and find out
+whether the idea works.
+
+```
+/drift on                  # turn it on (saved; it stays on after a restart)
+/drift off                 # turn it off; works at once, even in the middle of a turn
+/drift                     # mode, address, counts, and the last five checks of this session
+/drift label <value>       # label this session's latest successful check
+/drift export <path>       # write all labelled checks to a new file
+/drift help
+```
+
+The labels are `ok`, `exploring`, `repeating`, `stuck`, `scope` and `offtask`.
+
+- It is off until you turn it on. `/drift off` keeps the stored checks and
+  labels, and `/drift`, `/drift label` and `/drift export` still work.
+- Only `/drift off` runs during a turn. The other `/drift` commands wait for the
+  turn to end.
+- It needs a Laya server that you run yourself. codemason does not start or
+  install it. If the server is not running, turns carry on as normal. After three
+  failed checks in a row, codemason stops checking in that session and tells you
+  once. `/drift on` starts it again.
+- The address must be on your own machine. Settings in a project's
+  `codemason.json` are ignored: put them in `~/.config/codemason/codemason.json`.
+  Every field has a default, so this is all it needs:
+
+```json
+{ "drift_watch": { "mode": "log" } }
+```
+
+`base_url` (default `http://127.0.0.1:8000`), `model` (default `typed-decisions`)
+and `every_steps` (default 5) can also be set.
+
+#### Laya on Fedora, in brief
+
+These steps have not been run on Fedora 45. Allow about 1 GB of disk for the
+model and 2 to 3 GB of RAM while the server runs. No GPU or Python is needed.
+
+```bash
+# Install the build tools and the server
+sudo dnf install gcc curl jq sqlite
+cargo install laya-rs2 --version 0.4.1 --locked
+
+# First run: downloads the model, then leave it running
+RAYON_NUM_THREADS=4 ~/.cargo/bin/laya serve --model-variant typed-decisions
+
+# Health check, from a second terminal
+curl -s http://127.0.0.1:8000/health
+# expect: {"status":"ready","model":"typed-decisions"}
+```
+
+Then stop the server with Ctrl-C and run it as a user service: write
+`~/.config/systemd/user/laya.service` as in the plan, then run
+`systemctl --user daemon-reload` and `systemctl --user start laya`. Use
+`systemctl --user stop laya` to free its memory. `/drift off` does not stop the
+server.
+
+The server answers only once it has loaded the model, so wait for the health
+check before `/drift on`. If `XDG_CACHE_HOME` is set in your shell, the service
+also needs it: see step 6 of Part A in the plan.
+
+The full steps are in `specs/driftwatch/PLAN.md` (Parts A and B). They include
+the service file, a timing check and how to remove it all. The design is in
+`specs/driftwatch/SPEC.md`.
+
 ### OpenAI-compatible surface
 
 When enabled, `cdmn serve` exposes `POST /v1/chat/completions` and
@@ -2392,6 +2466,7 @@ Type `/` in the input to open an autocomplete menu:
 | `/provider` | Change provider |
 | `/provider_reset` | Reset provider credentials |
 | `/queue [list\|clear\|next\|help]` | Inspect and control the message input queue |
+| `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher, log only: ask a local Laya server whether the agent is on track and store the answers. `/drift off` also runs during a turn. See "Drift watcher" above |
 | `/quit` | Ask to exit codemason, naming the open sessions; `Quit` exits, `Cancel` keeps them |
 | `/system <prompt>` | Override system prompt |
 | `/prompt help\|primary [agent]\|subagent [agent]\|list\|<agent>` | Inspect the assembled agent system prompt (read-only, no LLM call) |
@@ -2751,7 +2826,7 @@ Notes:
 |---------------------|-----------------------------------------|
 | Config (global)     | `~/.config/codemason/codemason.json`          |
 | Config (project)    | `./codemason.json`                         |
-| Database            | `~/.local/share/codemason/codemason.db`       |
+| Database            | `~/.config/codemason/codemason.db`            |
 | Sessions & messages | Stored in the SQLite database           |
 | API keys            | Stored obfuscated in the database       |
 

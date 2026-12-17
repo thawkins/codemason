@@ -85,3 +85,26 @@ fn test_query_and_fragment_are_rejected_from_the_base() {
         "https://gitlab.example.com/base"
     );
 }
+
+#[test]
+fn test_loopback_base_url_accepts_loopback_and_drops_trailing_slash() {
+    assert_eq!(
+        loopback_base_url("http://127.0.0.1:8000/").as_deref(),
+        Some("http://127.0.0.1:8000")
+    );
+    assert_eq!(
+        loopback_base_url("http://localhost:8000").as_deref(),
+        Some("http://localhost:8000")
+    );
+    assert_eq!(
+        loopback_base_url("http://[::1]:8000").as_deref(),
+        Some("http://[::1]:8000")
+    );
+}
+
+#[test]
+fn test_loopback_base_url_refuses_remote_hosts_and_credentials() {
+    assert_eq!(loopback_base_url("http://192.168.1.10:8000"), None);
+    assert_eq!(loopback_base_url("https://example.com"), None);
+    assert_eq!(loopback_base_url("http://u:p@127.0.0.1"), None);
+}

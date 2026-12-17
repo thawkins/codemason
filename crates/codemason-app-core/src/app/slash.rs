@@ -1,5 +1,6 @@
 //! Slash-command dispatch for the TUI and GUI.
 
+mod drift;
 mod spec;
 mod team;
 use std::sync::Arc;
@@ -1008,6 +1009,7 @@ impl App {
             "yolo" => &["on", "off", "status", "help"],
             "i18n" => &["on", "off", "status", "list", "help"],
             "security" | "security-analyzer" => &["on", "off", "status", "revert", "help"],
+            "drift" => &["on", "off", "label", "export", "help"],
             "skill" => &["list", "help"],
             "backend" => &["show", "local", "docker", "podman", "remote", "help"],
             "automation" => &["list", "runs", "run", "help"],
@@ -3743,6 +3745,8 @@ impl App {
             // `security-analyzer` is accepted as an alias (spec `openhands`
             // TC-012 spells the command both ways).
             "security" | "security-analyzer" => self.handle_security_command(args),
+            // -- /drift -----------------------------------------------------
+            "drift" => self.handle_drift_command(args).await,
             // -- /prompt ----------------------------------------------------
             "prompt" => self.handle_prompt_command(args),
             // /toolchain: language toolchain presence report (FR-002)

@@ -12,6 +12,7 @@ pub mod acp;
 pub mod agent;
 pub mod compaction;
 pub mod cost;
+pub mod drift;
 pub mod error;
 pub mod event;
 
