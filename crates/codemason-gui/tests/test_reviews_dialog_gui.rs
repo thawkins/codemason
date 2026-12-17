@@ -251,6 +251,168 @@ fn test_save_writes_auto_review_and_the_chosen_model() {
 }
 
 #[test]
+fn test_choosing_a_model_alone_enables_save() {
+    let (_runtime, mut harness) = rig_open(settings(false, None));
+    assert!(
+        harness.get_by_label(SAVE).accesskit_node().is_disabled(),
+        "an untouched snapshot has nothing to save"
+    );
+    harness.get_by_label(CHOOSE_MODEL).click();
+    harness.run();
+    harness.state_mut().app_mut().provider_setup = Some(ProviderSetupStep::SelectModel {
+        provider_id: "openai".to_string(),
+        provider_name: "OpenAI (GPT)".to_string(),
+        models: vec![model_entry("openai", "gpt-5", "GPT-5")],
+        selected: 0,
+    });
+    harness.run();
+    harness.get_by_label(SELECT_MODEL).click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness.query_by_label("openai/gpt-5").is_some(),
+        "the chosen model is shown in the Reviews dialog"
+    );
+    assert!(
+        !harness.get_by_label(SAVE).accesskit_node().is_disabled(),
+        "choosing a model alone is a change to save"
+    );
+}
+
+#[test]
+fn test_a_run_cost_banner_does_not_swallow_the_model_pick() {
+    let (_runtime, mut harness) = rig_open(settings(false, None));
+    harness.get_by_label(CHOOSE_MODEL).click();
+    harness.run();
+    harness.state_mut().app_mut().provider_setup = Some(ProviderSetupStep::SelectModel {
+        provider_id: "openai".to_string(),
+        provider_name: "OpenAI (GPT)".to_string(),
+        models: vec![model_entry("openai", "gpt-5", "GPT-5")],
+        selected: 0,
+    });
+    harness.run();
+    // A finished turn's run-cost banner is up when the model is chosen.
+    harness.state_mut().app_mut().session.run_cost_banner = Some("turn cost $0.02".to_string());
+    harness.run();
+    harness.get_by_label(SELECT_MODEL).click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness.state().app().provider_setup.is_none(),
+        "the pick closes the model picker even with the banner up: {:?}",
+        harness.state().app().provider_setup
+    );
+    assert!(
+        harness.query_by_label("openai/gpt-5").is_some(),
+        "the chosen model is shown in the Reviews dialog"
+    );
+    assert!(
+        !harness.get_by_label(SAVE).accesskit_node().is_disabled(),
+        "the pick is a change to save"
+    );
+}
+
+#[test]
+fn test_the_provider_step_keeps_the_review_model_pick() {
+    let (runtime, mut harness) = rig_configured(|_| {});
+    harness.get_by_label("Agent").click();
+    harness.run();
+    harness.get_by_label("Reviews").click();
+    harness.run();
+    assert!(is_open(&harness.ctx), "the Reviews dialog opens");
+    harness
+        .state()
+        .app()
+        .storage
+        .set_provider_auth("openai", "sk-test")
+        .expect("configure openai");
+    harness.get_by_label(CHOOSE_MODEL).click();
+    harness.run();
+    assert!(matches!(
+        harness.state().app().provider_setup,
+        Some(ProviderSetupStep::SelectProvider { .. })
+    ));
+    let index = codemason_app_core::app::PROVIDER_LIST
+        .iter()
+        .position(|(id, _)| *id == "openai")
+        .expect("openai in PROVIDER_LIST");
+    if let Some(ProviderSetupStep::SelectProvider { selected, .. }) =
+        harness.state_mut().app_mut().provider_setup.as_mut()
+    {
+        *selected = index;
+    }
+    harness.run();
+    codemason_gui::dialogs::send_key(
+        &harness.ctx,
+        codemason_app_core::input_event::KeyInput {
+            key: codemason_app_core::input_event::Key::Enter,
+            mods: codemason_app_core::input_event::Modifiers::NONE,
+        },
+    );
+    harness.run();
+    assert!(
+        matches!(
+            harness.state().app().provider_setup,
+            Some(ProviderSetupStep::LoadingModels { .. })
+        ),
+        "choosing the configured provider starts model discovery: {:?}",
+        harness.state().app().provider_setup
+    );
+    // Discovery finishes asynchronously; deliver the completion event as the
+    // bridge does.
+    let discovered = serde_json::to_value(codemason_agent::provider::ModelInfo::catalog(
+        "openai",
+        "gpt-5",
+        "GPT-5",
+        (0.0, 0.0),
+        128_000,
+        Some(16_384),
+        codemason_agent::provider::streaming_caps(false, false, true, Vec::new()),
+    ))
+    .expect("serialize the discovered model");
+    runtime.block_on(harness.state_mut().app_mut().handle_event(
+        codemason_agent::event::Event::ProviderLoadingFinished {
+            provider_id: "openai".to_string(),
+            provider_name: "OpenAI (GPT)".to_string(),
+            models: vec![discovered],
+            error: None,
+        },
+    ));
+    harness.run();
+    assert!(
+        matches!(
+            harness.state().app().provider_setup,
+            Some(ProviderSetupStep::SelectModel { .. })
+        ),
+        "model discovery lands on the model picker: {:?}",
+        harness.state().app().provider_setup
+    );
+    let chosen = match harness.state().app().provider_setup.as_ref() {
+        Some(ProviderSetupStep::SelectModel {
+            provider_id,
+            models,
+            selected,
+            ..
+        }) => {
+            assert!(!models.is_empty(), "the fallback model list is not empty");
+            format!("{}/{}", provider_id, models[*selected].id)
+        }
+        other => panic!("expected the model picker, got {other:?}"),
+    };
+    harness.get_by_label(SELECT_MODEL).click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness.query_by_label(&chosen).is_some(),
+        "the chosen model {chosen} is shown in the Reviews dialog"
+    );
+    assert!(
+        !harness.get_by_label(SAVE).accesskit_node().is_disabled(),
+        "the pick is a change to save"
+    );
+}
+
+#[test]
 fn test_choosing_the_main_model_removes_the_stored_choice() {
     let config = support::scratch_config_target();
     std::fs::write(

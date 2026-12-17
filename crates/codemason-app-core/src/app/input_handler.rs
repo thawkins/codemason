@@ -470,6 +470,12 @@ impl App {
             // a banner dismissal must never eat the answer that decides
             // whether the app exits.
             let is_quit = self.quit_confirm_open;
+            // The provider setup flow (the provider list and the model picker
+            // the Reviews dialog opens, the router panels, ...) is driven by
+            // `Enter` and `Esc`, which its buttons send through the App: a
+            // banner must not turn the answer into a dismissal, or the picker
+            // appears dead and the choice is lost when it is closed.
+            let is_provider_setup = self.provider_setup.is_some();
             // The always-on quit keys (Ctrl+C/Ctrl+D) also fall through, so
             // quitting works identically while the cost banner is showing
             // (LOW-6).
@@ -477,6 +483,7 @@ impl App {
                 && !is_choice_confirm
                 && !is_rename
                 && !is_quit
+                && !is_provider_setup
                 && !input::is_global_quit_key(key)
             {
                 return KeyRoute::Handled;
