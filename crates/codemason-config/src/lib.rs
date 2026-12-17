@@ -47,8 +47,9 @@ pub use config::{
     DEFAULT_INPUT_QUEUE_CAPACITY, DEFAULT_LOOP_MAX_STEPS, ExecutionBackend, ExecutionBackendKind,
     GitHubHost, GitLabIntegrationConfig, LoopConfig, McpServerConfig, McpTransport, MemoryConfig,
     ModelConfig, PieGapConfig, PriceEntry, ProviderConfig, ResearchConfig, ResearchEvaluateConfig,
-    ResearchLimitsConfig, ResearchModelsConfig, ResearchSupervisorConfig, SddConfig, StreamConfig,
-    VcsAutofixConfig, VcsConfig, VcsGitHubConfig, default_acp_turn_timeout_secs,
+    ResearchLimitsConfig, ResearchModelsConfig, ResearchSupervisorConfig, ReviewModelRef,
+    SddConfig, StreamConfig, VcsAutofixConfig, VcsConfig, VcsGitHubConfig, VcsReviewConfig,
+    default_acp_turn_timeout_secs, persist_review_enabled, persist_review_model,
 };
 pub use connectors::{
     ConnectorCredentialsConfig, ConnectorMarketplaceEntry, ConnectorStoreEndpoint,

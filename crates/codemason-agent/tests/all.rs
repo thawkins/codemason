@@ -913,6 +913,17 @@ mod profile_isolation;
 mod test_agent_permission_deny;
 #[path = "test_backend_find_on_path.rs"]
 mod test_backend_find_on_path;
+#[path = "test_pr_review_compose.rs"]
+mod test_pr_review_compose;
+#[path = "test_pr_review_diff.rs"]
+mod test_pr_review_diff;
+#[path = "test_pr_review_prompt.rs"]
+mod test_pr_review_prompt;
+#[path = "test_pr_review_reviewer.rs"]
+mod test_pr_review_reviewer;
+
+#[path = "test_pr_review_worktree.rs"]
+mod test_pr_review_worktree;
 #[path = "test_request_problems.rs"]
 mod test_request_problems;
 #[path = "test_team_create_leader_gate.rs"]

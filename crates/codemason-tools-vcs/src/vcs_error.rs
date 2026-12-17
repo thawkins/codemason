@@ -83,6 +83,34 @@ impl RateLimited {
     }
 }
 
+/// A request the forge understood but refused as unprocessable (HTTP 422).
+///
+/// A caller that can act on the refusal - a pull request review whose inline
+/// comments were rejected is posted again with them in the body (spec
+/// `prreview` FR-024) - needs to tell a 422 from any other failure. `VcsStatus`
+/// folds it into `Other`, so the client returns this typed error instead, with
+/// the same `Display` text the client used before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unprocessable {
+    /// The client's own wording, e.g. `GitHub API error 422 Unprocessable ...`.
+    pub message: String,
+}
+
+impl std::fmt::Display for Unprocessable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Unprocessable {}
+
+/// Whether `err` is a forge's 422 unprocessable answer carried by
+/// [`Unprocessable`].
+#[must_use]
+pub fn is_unprocessable(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<Unprocessable>().is_some()
+}
+
 /// The forge's own back-off instruction from a rate-limited response's headers.
 ///
 /// Two fields say it, and GitHub sends both:

@@ -55,6 +55,11 @@ pub struct RequestCountsPage {
 }
 
 /// An API client able to list a project's pull/merge requests.
+///
+/// Cloneable so a caller that already resolved the credentials for a remote
+/// (the Auto-fix watcher starting a review on its own task, spec `prreview`
+/// FR-012, NFR-001) can hand a copy to that task without reading them again.
+#[derive(Clone)]
 pub enum RequestSource {
     /// The GitHub REST API.
     GitHub(GitHubClient),

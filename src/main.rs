@@ -1990,6 +1990,7 @@ async fn run_plain_interactive(
         Arc::clone(storage),
         Arc::clone(event_bus),
         &config_guard,
+        session_processor,
     )
     .map(|watcher| watcher.spawn_consumer(Arc::clone(session_processor)));
     agent::apply_fallback_thinking(
@@ -2102,6 +2103,7 @@ async fn run_headless(
         Arc::clone(storage),
         Arc::clone(event_bus),
         &config_guard,
+        session_processor,
     )
     .map(|watcher| watcher.spawn_consumer(Arc::clone(session_processor)));
     agent::apply_fallback_thinking(
@@ -2303,6 +2305,7 @@ async fn serve(
             Arc::clone(&storage),
             Arc::clone(&event_bus),
             &guard,
+            &session_processor,
         )
     }
     .map(|watcher| watcher.spawn_consumer(Arc::clone(&session_processor)));

@@ -91,6 +91,8 @@ const SESSION_SUBS: &[&str] = &[
 ];
 /// `/autofix` subcommands (SESSIONMENU M4).
 const AUTOFIX_SUBS: &[&str] = &["status", "bind", "unbind", "on", "off", "merge", "help"];
+/// `/review` subcommands (spec `prreview` FR-007, FR-008, FR-009, FR-011, FR-016).
+const REVIEW_SUBS: &[&str] = &["on", "off", "model", "status", "help"];
 
 const PROJECT_SUBS: &[&str] = &[
     "show", "list", "add", "rename", "model", "refresh", "prune", "remove", "help",
@@ -533,6 +535,12 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         trigger: "autofix",
         description: "PR/MR Auto-fix: /autofix [status] | bind [number|url] | unbind | on | off",
         subcommands: AUTOFIX_SUBS,
+        flags: EMPTY,
+    },
+    CommandCatalogEntry {
+        trigger: "review",
+        description: "PR review: /review [<number or URL>] | on | off | model [<provider>/<model>|default] | status | help",
+        subcommands: REVIEW_SUBS,
         flags: EMPTY,
     },
     CommandCatalogEntry {

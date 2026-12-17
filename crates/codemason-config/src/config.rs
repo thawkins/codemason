@@ -3693,6 +3693,14 @@ impl Config {
         // exactly this reason: omitted stays `None` (default applies), explicit
         // `false` is carried through as `Some(false)`.
         override_some(&mut base.vcs.autofix.wake_on_green, autofix.wake_on_green);
+
+        // Review settings: an overlay that names them wins, an overlay that
+        // leaves them out keeps the base, so a project file (whose `vcs`
+        // section `merge_project` already cleared, FR-002) cannot turn the
+        // feature on or pick the reviewing provider.
+        let review = vcs.review;
+        override_some(&mut base.vcs.review.enabled, review.enabled);
+        override_some(&mut base.vcs.review.model, review.model);
     }
 
     /// The `code_index` section of [`Self::merge_inner`].
@@ -4270,6 +4278,220 @@ pub struct VcsConfig {
     /// Auto-fix watcher settings (spec SESSIONMENU FR-21).
     #[serde(default)]
     pub autofix: VcsAutofixConfig,
+    /// Pull request review settings (spec `prreview` FR-001).
+    #[serde(default)]
+    pub review: VcsReviewConfig,
+}
+
+/// Pull request review settings under `vcs.review` (spec `prreview` FR-001,
+/// FR-002).
+///
+/// ```jsonc
+/// {
+///   "vcs": {
+///     "review": {
+///       "enabled": true,
+///       "model": { "provider_id": "ollama_cloud", "model_id": "<model>" }
+///     }
+///   }
+/// }
+/// ```
+///
+/// Both fields are optional so that [`Config::merge_vcs`] can apply the
+/// overlay-wins-when-present rule with `override_some` and
+/// [`VcsConfig::is_default`] still reports an untouched section. The section is
+/// read and written only in the user-global file (or the `--config` file):
+/// `Config::merge_project` drops the whole `vcs` section from a project file
+/// (FR-002).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VcsReviewConfig {
+    /// Whether pull requests are reviewed; default `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Model to run the reviewing agent on; the main model when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ReviewModelRef>,
+}
+
+impl VcsReviewConfig {
+    /// Whether the reviewer runs at all: `enabled`, default `false`.
+    #[must_use]
+    pub fn enabled(&self) -> bool {
+        self.enabled.unwrap_or(false)
+    }
+}
+
+/// A model chosen for the review, in `provider_id` / `model_id` form
+/// (FR-001).
+///
+/// Config-only mirror of the runtime model reference (kept separate so
+/// `codemason-config` does not depend on the agent crate), matching
+/// [`AnalyzerModelRef`](crate::AnalyzerModelRef).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewModelRef {
+    /// Provider identifier (e.g. `"anthropic"`, `"ollama_cloud"`).
+    pub provider_id: String,
+    /// Model identifier within the provider.
+    pub model_id: String,
+}
+
+/// Save the `vcs.review.enabled` switch in the user-global configuration file
+/// (FR-002, FR-007).
+///
+/// The edit goes through [`Config::edit_global_config`], so it always writes
+/// the user-global file (or the file named by `--config`) and never a project
+/// `.codemason/codemason.json`, from which `Config::merge_project` drops the
+/// whole `vcs` section and where the setting would be lost on the next load.
+/// Every other key - `vcs.review.model`, the rest of `vcs`, and keys this build
+/// does not model - is left exactly as written.
+///
+/// Returns the path that was edited; nothing is written when the file already
+/// holds the requested value.
+///
+/// # Errors
+///
+/// As [`Config::edit_global_config`], and when an existing `vcs` or
+/// `vcs.review` key holds a value that is not a JSON object.
+pub fn persist_review_enabled(enabled: bool) -> anyhow::Result<PathBuf> {
+    Config::edit_global_config(|root| {
+        let review = review_section_mut(root)?;
+        let value = serde_json::Value::Bool(enabled);
+        if review.get("enabled") == Some(&value) {
+            return Ok(false);
+        }
+        review.insert("enabled".to_string(), value);
+        Ok(true)
+    })
+}
+
+/// Save the model chosen for reviews as `vcs.review.model` in the user-global
+/// configuration file, or remove the key when `model` is `None` (FR-002,
+/// FR-008, FR-009).
+///
+/// With `None` the key is deleted rather than set to `null`, so the review
+/// falls back to the main model (FR-019). A `vcs.review` (and then `vcs`) object
+/// left empty is dropped too, while every sibling key - `enabled`,
+/// `vcs.autofix`, keys a newer build wrote - is kept.
+///
+/// Like [`persist_review_enabled`], the edit writes only the user-global file
+/// (or the `--config` file) through [`Config::edit_global_config`], and writes
+/// nothing when the file already holds the requested state.
+///
+/// Returns the path that was edited.
+///
+/// # Errors
+///
+/// As [`Config::edit_global_config`], and when an existing `vcs` or
+/// `vcs.review` key holds a value that is not a JSON object.
+pub fn persist_review_model(model: Option<&ReviewModelRef>) -> anyhow::Result<PathBuf> {
+    Config::edit_global_config(|root| match model {
+        Some(model) => {
+            let value = serde_json::to_value(model)?;
+            let review = review_section_mut(root)?;
+            if review.get("model") == Some(&value) {
+                return Ok(false);
+            }
+            review.insert("model".to_string(), value);
+            Ok(true)
+        }
+        None => remove_review_model(root),
+    })
+}
+
+/// The `vcs.review` object of a raw config root, creating `vcs` and `review`
+/// when they are absent or `null`.
+///
+/// # Errors
+///
+/// Returns an error when `vcs` or `vcs.review` is present and is not a JSON
+/// object.
+fn review_section_mut(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+) -> anyhow::Result<&mut serde_json::Map<String, serde_json::Value>> {
+    let vcs = root
+        .entry("vcs".to_string())
+        .or_insert(serde_json::Value::Null);
+    if vcs.is_null() {
+        *vcs = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let vcs = vcs
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("config key 'vcs' is not an object"))?;
+    let review = vcs
+        .entry("review".to_string())
+        .or_insert(serde_json::Value::Null);
+    if review.is_null() {
+        *review = serde_json::Value::Object(serde_json::Map::new());
+    }
+    review
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("config key 'vcs.review' is not an object"))
+}
+
+/// The existing `vcs.review` object of a raw config root, or `None` when `vcs`
+/// or `vcs.review` is absent or `null`.
+///
+/// # Errors
+///
+/// Returns an error when `vcs` or `vcs.review` is present and is not a JSON
+/// object.
+fn review_section_opt_mut(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+) -> anyhow::Result<Option<&mut serde_json::Map<String, serde_json::Value>>> {
+    let Some(vcs) = root.get_mut("vcs") else {
+        return Ok(None);
+    };
+    if vcs.is_null() {
+        return Ok(None);
+    }
+    let vcs = vcs
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("config key 'vcs' is not an object"))?;
+    let Some(review) = vcs.get_mut("review") else {
+        return Ok(None);
+    };
+    if review.is_null() {
+        return Ok(None);
+    }
+    let review = review
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("config key 'vcs.review' is not an object"))?;
+    Ok(Some(review))
+}
+
+/// Delete `vcs.review.model` from a raw config root (FR-009).
+///
+/// Returns `Ok(true)` when the key was present and removed, `Ok(false)` when
+/// there was nothing to remove. An empty `vcs.review` (then `vcs`) object is
+/// dropped so turning the model back to the default leaves no empty section.
+///
+/// # Errors
+///
+/// Returns an error when a present `vcs` or `vcs.review` key is not a JSON
+/// object.
+fn remove_review_model(
+    root: &mut serde_json::Map<String, serde_json::Value>,
+) -> anyhow::Result<bool> {
+    let review_kept = match review_section_opt_mut(root)? {
+        Some(review) => {
+            if review.remove("model").is_none() {
+                return Ok(false);
+            }
+            !review.is_empty()
+        }
+        None => return Ok(false),
+    };
+    if !review_kept
+        && let Some(vcs) = root
+            .get_mut("vcs")
+            .and_then(serde_json::Value::as_object_mut)
+    {
+        vcs.remove("review");
+        if vcs.is_empty() {
+            root.remove("vcs");
+        }
+    }
+    Ok(true)
 }
 
 /// Auto-fix settings under `vcs.autofix`. Unset fields take the defaults

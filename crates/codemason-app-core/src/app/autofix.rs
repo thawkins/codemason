@@ -741,7 +741,11 @@ fn no_autofix_argument(sub: &str, rest: &str) -> Result<(), String> {
 /// * `storage` - bindings and trigger records.
 /// * `event_bus` - where triggers are published.
 /// * `config` - the loaded configuration; `vcs.autofix` sets the cadence and
-///   the attempt cap, `vcs.github.hosts` the enterprise endpoints.
+///   the attempt cap, `vcs.github.hosts` the enterprise endpoints, and
+///   `vcs.review.enabled` whether automatic first reviews run.
+/// * `session_processor` - the processor whose agent manager the reviewer runs
+///   reviews through (spec `prreview` FR-012). A front end with no agent manager
+///   running starts a watcher that polls but reviews nothing.
 ///
 /// # Returns
 ///
@@ -753,6 +757,7 @@ pub fn start_headless_autofix(
     storage: Arc<codemason_storage::Storage>,
     event_bus: Arc<codemason_agent::event::EventBus>,
     config: &codemason_config::Config,
+    session_processor: &Arc<SessionProcessor>,
 ) -> Option<HeadlessAutofix> {
     if tokio::runtime::Handle::try_current().is_err() {
         return None;
@@ -767,12 +772,29 @@ pub fn start_headless_autofix(
         )
         .with_github_hosts(config.vcs.github.hosts.clone()),
     );
-    let watcher = codemason_agent::autofix::AutofixWatcher::new(
+    let mut watcher = codemason_agent::autofix::AutofixWatcher::new(
         Arc::clone(&storage),
         event_bus,
         Arc::new(move |remote| counts.source_for(remote)),
         &config.vcs.autofix,
     );
+    // spec `prreview` FR-012, NFR-002: the reviewer runs the automatic first
+    // review of a pull request the watcher finds unreviewed. A headless process
+    // has no `/review` command, so this reviewer is the only one here. The
+    // switch is handed over with the reviewer: without one no automatic review
+    // could start, and a review-enabled watcher would hold the ready verdict
+    // (FR-033) with nothing able to release it. `vcs.review.enabled` is read
+    // from the same loaded configuration as `vcs.autofix`, which a headless
+    // front end reads once at startup.
+    if let Some(agent_manager) = session_processor.agent_manager.get() {
+        let enabled = config.vcs.review.enabled();
+        watcher = watcher
+            .with_reviewer(Arc::new(codemason_agent::pr_review::PrReviewer::new(
+                Arc::clone(&storage),
+                Arc::clone(agent_manager),
+            )))
+            .with_review_enabled(move || enabled);
+    }
     let handles = HeadlessAutofix {
         wake: watcher.wake_handle(),
         polling: watcher.polling_handle(),
@@ -1110,7 +1132,7 @@ impl App {
             .autofix
             .clone();
         let counts = Arc::clone(&self.request_counts);
-        let watcher = codemason_agent::autofix::AutofixWatcher::new(
+        let mut watcher = codemason_agent::autofix::AutofixWatcher::new(
             Arc::clone(&self.storage),
             Arc::clone(&self.event_bus),
             Arc::new(move |remote| counts.source_for(remote)),
@@ -1120,6 +1142,18 @@ impl App {
         // wake-ups for the sessions it can open are published where it hears
         // them.
         .interactive();
+        // spec `prreview` FR-012, NFR-002: the reviewer is the one `/review`
+        // uses, so the command and the watcher together keep this process to one
+        // review at a time. The switch is handed over with it: without a reviewer
+        // no automatic review could start, and a review-enabled watcher would
+        // hold the ready verdict (FR-033) with nothing able to release it. A
+        // watcher started before the agent manager is running reviews nothing.
+        if let Ok(reviewer) = self.review_engine() {
+            let processor = Arc::clone(&self.session_processor);
+            watcher = watcher
+                .with_reviewer(reviewer)
+                .with_review_enabled(move || processor.load_config_cached().vcs.review.enabled());
+        }
         self.autofix_wake = Some(watcher.wake_handle());
         self.autofix_polling = Some(watcher.polling_handle());
         // Runs for the life of the process.

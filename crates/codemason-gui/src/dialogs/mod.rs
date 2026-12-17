@@ -42,6 +42,7 @@ pub mod banner;
 pub mod cleanup;
 pub mod cleanup_progress;
 pub mod code_index;
+pub mod command_confirm;
 pub mod confirm;
 pub mod context_menu;
 pub mod cron;
@@ -68,6 +69,7 @@ pub mod research_plan;
 pub mod research_table_tab;
 pub mod research_view;
 pub mod research_view_tabs;
+pub mod review_it;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
@@ -383,6 +385,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || template::is_open(ctx)
         || memory_edit::is_open(ctx)
         || wrap_it::is_open(ctx)
+        || review_it::is_open(ctx)
         || websearch::is_open(ctx)
         || websearch_test::is_open(ctx)
 }

@@ -621,6 +621,9 @@ impl Shell {
             if dialogs::wrap_it::show(ui.ctx(), &palette) {
                 self.run_wrap_it(ui.ctx());
             }
+            if dialogs::review_it::show(ui.ctx(), &palette) {
+                self.run_review_it(ui.ctx());
+            }
             if let Some(choice) = dialogs::cleanup::show(ui.ctx(), &palette) {
                 self.run_cleanup(ui.ctx(), choice);
             }
@@ -967,6 +970,11 @@ impl Shell {
                 // (`dialogs::wrap_it::show` runs it once the answer is yes).
                 dialogs::wrap_it::open(ctx);
             }
+            MenuAction::Command(UiCommand::ReviewIt) => {
+                // Review it posts a review on the bound request, so it asks first
+                // (`dialogs::review_it::show` runs it once the answer is yes).
+                dialogs::review_it::open(ctx);
+            }
             // Everything below runs an App method, which `tokio::spawn`s, so
             // it needs the runtime the window's sources carry.
             MenuAction::Key(key) => {
@@ -1055,6 +1063,24 @@ impl Shell {
             },
         };
         dialogs::cron::reload(ctx, &self.app, outcome);
+        ctx.request_repaint();
+    }
+
+    /// Run the **Review it** command, now that its confirmation was answered.
+    ///
+    /// The command itself is app-core's (`App::handle_review_command` through
+    /// `App::run_ui_command`), so the answer reaches the same backend as `/review`
+    /// with no argument; the difference is only that the person said yes first.
+    /// Without attached sources there is no runtime to run it on, so nothing
+    /// runs.
+    fn run_review_it(&mut self, ctx: &egui::Context) {
+        let Some(sources) = self.sources.as_ref() else {
+            tracing::debug!("review it not run");
+            return;
+        };
+        sources
+            .runtime
+            .block_on(self.app.run_ui_command(UiCommand::ReviewIt));
         ctx.request_repaint();
     }
 

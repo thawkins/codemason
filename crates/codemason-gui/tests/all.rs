@@ -362,6 +362,8 @@ mod test_plugins_list_panel_gui;
 mod test_project_menu_gui;
 #[path = "test_render_cost_scaling_gui.rs"]
 mod test_render_cost_scaling_gui;
+#[path = "test_review_it_confirmation_gui.rs"]
+mod test_review_it_confirmation_gui;
 #[path = "test_ribbon.rs"]
 mod test_ribbon;
 #[path = "test_router_dialog_material_gui.rs"]

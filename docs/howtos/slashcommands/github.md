@@ -106,4 +106,6 @@ Remove stored credentials:
 ## Related
 
 - `/gitlab` - the GitLab counterpart
+- `/review` - reviews a GitHub pull request, and the switch and model for that
+  feature
 - `/spec reverse` - uses the GitHub API

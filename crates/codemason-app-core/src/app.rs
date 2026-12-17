@@ -60,6 +60,7 @@ pub(crate) mod projects;
 pub mod prompt;
 mod research;
 mod reverse;
+mod review;
 pub use self::project_services::ProjectServices;
 pub mod store_cache;
 pub use self::store_cache::{

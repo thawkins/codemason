@@ -1522,6 +1522,59 @@ cannot set them); the enterprise token comes from `GH_ENTERPRISE_TOKEN`:
 }
 ```
 
+### Pull request review
+
+Codemason can review a GitHub pull request the way GitHub Copilot code review
+does: a reviewing agent reads the change in a temporary worktree and one review
+is posted, with a summary and one inline comment for each problem it finds
+(with a suggested change where it has replacement text). Reviews are off until
+you turn them on. The settings live in your global `codemason.json` under
+`vcs.review` - a project's config cannot set them, so a cloned repository
+cannot turn reviews on or choose the model that reads its code.
+
+```text
+/review on                  # turn reviews on
+/review off                 # turn them off again
+/review 12                  # review PR #12 of this project's repository
+/review https://github.com/me/app/pull/12   # ...or by its URL
+/review                     # review the PR this session is bound to
+/review model anthropic/claude-sonnet-4-5   # review on a model of your own
+/review model default       # ...back to the main model
+/review model               # show the model reviews run on
+/review status              # on/off, the model in effect and the last review
+```
+
+With reviews on, a pull request Auto-fix watches is reviewed once, by itself,
+the first time the watcher sees it - open, from a branch of the same repository
+and with no review recorded yet. A pull request from a fork is reviewed only
+when you ask with `/review`, because the reviewing agent can run commands. A
+review that fails is recorded and not tried again on its own: the notice in the
+session says why and names `/review <number>` to run it again. `/review` is also
+how a pull request is reviewed again after new commits.
+
+```json
+{
+  "vcs": {
+    "review": {
+      "enabled": true,
+      "model": { "provider_id": "ollama_cloud", "model_id": "<model>" }
+    }
+  }
+}
+```
+
+The review runs as the `general` agent with every tool, on the model in
+`vcs.review.model` or, when that key is absent, the main model: the focused
+session's model for `/review`, the model saved as `selected_model` for an
+automatic review. The findings come back to the bound session as a review
+wake-up: the agent fixes what is wrong, pushes, replies on each thread and
+resolves it, and may answer that a finding is wrong instead. Until every
+finding's thread is resolved the pull request is not reported ready and
+Auto-merge does not merge it; an automatic review that is due or still running
+holds that verdict the same way. `/review off` releases the hold at once, and a
+review that has not been posted yet is discarded rather than posted. Reviews
+are GitHub pull requests only: `/review` refuses a GitLab merge request.
+
 ### Projects
 
 Every session belongs to a project: a local checkout with a name, an

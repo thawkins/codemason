@@ -1,0 +1,397 @@
+//! `/review`: Copilot-style pull request review settings, status, usage and the
+//! on-demand review (spec `prreview`, FR-007 to FR-011, FR-014, FR-016, FR-017,
+//! FR-019, FR-025).
+//!
+//! `/review on` / `/review off` save `vcs.review.enabled`, `/review model`
+//! saves or clears `vcs.review.model`, `/review status` reports whether reviews
+//! are on, the model in effect and where it comes from, and the last recorded
+//! review of the session's bound pull request, and `/review help` prints the
+//! usage table. `/review [<number or URL>]` runs one review of that pull
+//! request, or of the pull request the session is bound to, on a task of its
+//! own so the window never waits for the forge or the reviewing agent.
+//!
+//! Every save goes through [`persist_review_enabled`] / [`persist_review_model`],
+//! which edit only the user-global file (FR-002), and the processor's config
+//! cache is invalidated afterwards so the change applies without a restart
+//! (FR-007). With `vcs.review.enabled` false a review request starts nothing
+//! and answers with the command that turns the feature on (FR-016); `on`,
+//! `off`, `model`, `status` and `help` all work while it is off.
+
+use std::sync::Arc;
+
+use codemason_agent::agent::ModelRef;
+use codemason_agent::pr_review::{PrReviewer, ReviewTarget};
+use codemason_agent::project::RemoteKind;
+use codemason_config::{
+    ReviewModelRef, VcsReviewConfig, persist_review_enabled, persist_review_model,
+};
+use codemason_storage::{PrReview, PrReviewClaimMode, PrReviewState};
+
+use super::App;
+use super::autofix::{label_of, parse_request_ref};
+use super::helpers::from_cmd;
+
+/// The help text of `/review help`.
+const REVIEW_HELP: &str = "## /review - Copilot-style pull request review\n\n\
+| Subcommand | Description |\n\
+|---|---|\n\
+| `/review [<number or URL>]` | Review that pull request of the focused project, or the pull request bound to this session |\n\
+| `/review on` / `/review off` | Turn reviews on or off (`vcs.review.enabled`) |\n\
+| `/review model <provider>/<model>` | Run reviews on that model (`vcs.review.model`) |\n\
+| `/review model default` | Use the main model again (removes `vcs.review.model`) |\n\
+| `/review model` | Show the model reviews run on |\n\
+| `/review status` | Show whether reviews are on, the model in effect and the last recorded review |\n\
+| `/review help` | Show this help |\n\n\
+Reviews are GitHub pull requests only. With no model chosen, a review runs on the \
+main model. Settings are saved in the user-global configuration, never in a project file.";
+
+/// The answer to a review request while `vcs.review.enabled` is false (FR-016).
+const REVIEW_OFF_HINT: &str = "Pull request reviews are **off**. Turn them on with `/review on`.";
+
+impl App {
+    /// Runs `/review [<subcommand>] [args]` (FR-007, FR-008, FR-009, FR-011,
+    /// FR-016).
+    ///
+    /// The reply is appended to the transcript as a `From: /review ...` block
+    /// and the status line becomes `review: <subcommand>`, as `/autofix` does.
+    /// Nothing here is gated on `vcs.review.enabled`: `on`, `off`, `model`,
+    /// `status` and `help` work while the feature is off, and only a review
+    /// request is answered with the command that turns the feature on.
+    pub(crate) fn handle_review_command(&mut self, args: &str) {
+        let (sub, rest) = args
+            .split_once(char::is_whitespace)
+            .map_or((args, ""), |(sub, rest)| (sub, rest.trim()));
+        let sub = sub.to_ascii_lowercase();
+        let result = match sub.as_str() {
+            "on" => no_review_argument(&sub, rest).and_then(|()| self.set_review_enabled(true)),
+            "off" => no_review_argument(&sub, rest).and_then(|()| self.set_review_enabled(false)),
+            "status" => no_review_argument(&sub, rest).and_then(|()| self.review_status()),
+            "model" => self.review_model(rest),
+            "help" | "--help" | "-h" => Ok(REVIEW_HELP.to_string()),
+            _ => self.review_request(args),
+        };
+        let body = match result {
+            Ok(text) => text,
+            Err(message) => format!("[err] {message}"),
+        };
+        let (header, shown) = if sub.is_empty() {
+            ("review".to_string(), "request")
+        } else {
+            (format!("review {sub}"), sub.as_str())
+        };
+        self.append_assistant_text(&from_cmd(&header, &body));
+        self.status = format!("review: {shown}");
+    }
+
+    /// The `vcs.review` settings in effect.
+    fn review_settings(&self) -> VcsReviewConfig {
+        self.session_processor
+            .load_config_cached()
+            .vcs
+            .review
+            .clone()
+    }
+
+    /// Saves `vcs.review.enabled` and applies it without a restart (FR-007).
+    fn set_review_enabled(&mut self, enabled: bool) -> Result<String, String> {
+        persist_review_enabled(enabled)
+            .map_err(|e| format!("could not save vcs.review.enabled: {e}"))?;
+        self.session_processor.invalidate_config_cache();
+        let settings = self.review_settings();
+        let (model, source) = self.review_model_in_effect(&settings);
+        Ok(format!(
+            "PR review is **{}**. Reviews run on {model} ({source}).",
+            if enabled { "on" } else { "off" }
+        ))
+    }
+
+    /// `/review status`: whether reviews are on, the model in effect and where
+    /// it comes from, and the last recorded review of the session's bound pull
+    /// request (FR-011).
+    fn review_status(&self) -> Result<String, String> {
+        let settings = self.review_settings();
+        let (model, source) = self.review_model_in_effect(&settings);
+        let lines = [
+            format!(
+                "**PR review:** {}",
+                if settings.enabled() { "on" } else { "off" }
+            ),
+            format!("**Model in effect:** {model} ({source})"),
+            self.last_review_line()?,
+        ];
+        Ok(lines.join("\n"))
+    }
+
+    /// The model a review runs on and where the choice comes from: the
+    /// configured `vcs.review.model` (FR-018), else the main model (FR-019).
+    fn review_model_in_effect(&self, settings: &VcsReviewConfig) -> (String, &'static str) {
+        if let Some(chosen) = &settings.model {
+            return (
+                format!("{}/{}", chosen.provider_id, chosen.model_id),
+                "set in vcs.review.model",
+            );
+        }
+        match self.active_model_ref_string() {
+            Some(main) => (main, "the main model"),
+            None => ("(none)".to_string(), "no model is selected"),
+        }
+    }
+
+    /// The status line naming the last recorded review of the session's bound
+    /// pull request, or why there is none to name (FR-011).
+    fn last_review_line(&self) -> Result<String, String> {
+        let Some(id) = self.session.session_id.clone() else {
+            return Ok("**Last review:** no session is open.".to_string());
+        };
+        let Some(request) = self.session_request_of(&id)? else {
+            return Ok(
+                "**Last review:** this session is not bound to a pull request (/autofix bind)"
+                    .to_string(),
+            );
+        };
+        let label = label_of(&request);
+        let Some(review) = self
+            .storage
+            .last_pr_review(&request.host, &request.repo, request.number)
+            .map_err(|e| format!("the last recorded review could not be read: {e}"))?
+        else {
+            return Ok(format!("**Last review of {label}:** none recorded"));
+        };
+        Ok(format!(
+            "**Last review of {label}:** {}",
+            describe_review(&review)
+        ))
+    }
+
+    /// `/review model [<provider>/<model>|default]`: show, choose or clear the
+    /// model reviews run on (FR-008, FR-009).
+    fn review_model(&mut self, arg: &str) -> Result<String, String> {
+        let arg = arg.trim();
+        if arg.is_empty() {
+            let settings = self.review_settings();
+            let (model, source) = self.review_model_in_effect(&settings);
+            return Ok(format!("Reviews run on {model} ({source})."));
+        }
+        if arg.eq_ignore_ascii_case("default") {
+            persist_review_model(None)
+                .map_err(|e| format!("could not save vcs.review.model: {e}"))?;
+            self.session_processor.invalidate_config_cache();
+            let settings = self.review_settings();
+            let (model, source) = self.review_model_in_effect(&settings);
+            return Ok(format!(
+                "vcs.review.model removed; reviews now use the main model: {model} ({source})."
+            ));
+        }
+        // FR-008: split at the first `/`, so a model id containing `/` works.
+        let Some(parsed) = ModelRef::parse_strict(arg) else {
+            return Err(format!(
+                "`{arg}` is not in <provider>/<model> form; registered providers: {}",
+                self.registered_provider_ids()
+            ));
+        };
+        if self.provider_registry.get(&parsed.provider_id).is_none() {
+            return Err(format!(
+                "provider `{}` is not registered; registered providers: {}",
+                parsed.provider_id,
+                self.registered_provider_ids()
+            ));
+        }
+        let chosen = ReviewModelRef {
+            provider_id: parsed.provider_id,
+            model_id: parsed.model_id,
+        };
+        persist_review_model(Some(&chosen))
+            .map_err(|e| format!("could not save vcs.review.model: {e}"))?;
+        self.session_processor.invalidate_config_cache();
+        Ok(format!(
+            "Reviews will run on {}/{} (saved in vcs.review.model).",
+            chosen.provider_id, chosen.model_id
+        ))
+    }
+
+    /// The registered provider ids, sorted, named by the error a bad
+    /// `vcs.review.model` value returns (FR-008).
+    fn registered_provider_ids(&self) -> String {
+        let mut ids: Vec<String> = self
+            .provider_registry
+            .list()
+            .into_iter()
+            .map(|provider| provider.id)
+            .collect();
+        ids.sort();
+        ids.join(", ")
+    }
+
+    /// The one review engine `/review` and the Auto-fix watcher share
+    /// (FR-017, NFR-002), created on first use.
+    ///
+    /// It is built lazily because the agent manager reviews run through is
+    /// wired into the processor after the app is constructed. Sharing the one
+    /// engine is what limits this process to one review at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the agent manager is not running yet.
+    pub(crate) fn review_engine(&self) -> Result<Arc<PrReviewer>, String> {
+        if let Some(reviewer) = self.pr_reviewer.get() {
+            return Ok(Arc::clone(reviewer));
+        }
+        let agent_manager = self
+            .session_processor
+            .agent_manager
+            .get()
+            .cloned()
+            .ok_or_else(|| "the agent manager is not running".to_string())?;
+        let mut reviewer = PrReviewer::new(Arc::clone(&self.storage), agent_manager);
+        if let Some(root) = &self.worktree_root {
+            reviewer = reviewer.with_worktree_root(root.clone());
+        }
+        // INTENTIONAL: a concurrent caller may win the race; the stored engine
+        // is the one returned below.
+        let _ = self.pr_reviewer.set(Arc::new(reviewer));
+        self.pr_reviewer
+            .get()
+            .cloned()
+            .ok_or_else(|| "the review engine could not be created".to_string())
+    }
+
+    /// `/review [<number or URL>]` - reviews that pull request, or the one the
+    /// session is bound to, off the UI thread (FR-010, FR-014, FR-016, FR-017,
+    /// FR-019, FR-025).
+    ///
+    /// While `vcs.review.enabled` is false nothing is started and the answer
+    /// names the command that turns the feature on (FR-016). A request that
+    /// cannot be reviewed at all is refused here with its reason: a project
+    /// with no remote, a GitLab merge request, no credentials for the remote, or
+    /// no binding when no number was given (FR-010, FR-025). Everything that
+    /// needs the forge and the reviewing agent runs on a task of its own, and
+    /// the reviewer publishes the outcome as an `AgentNotice` in this session
+    /// (FR-014): the finding count and review URL when it posts, or the reason
+    /// when it does not, a review of the same pull request already running
+    /// included (FR-017). With no `vcs.review.model` the review runs on this
+    /// session's model (FR-019).
+    fn review_request(&mut self, args: &str) -> Result<String, String> {
+        if !self.review_settings().enabled() {
+            return Ok(REVIEW_OFF_HINT.to_string());
+        }
+        let session_id = self
+            .session
+            .session_id
+            .clone()
+            .ok_or_else(|| "no session is open".to_string())?;
+        let project = self.focused_project()?;
+        let remote = project.remote.clone().ok_or_else(|| {
+            format!(
+                "project **{}** has no GitHub remote; /review reviews GitHub pull requests only",
+                project.name
+            )
+        })?;
+        // FR-010: a number or URL names the request; with none, the session's
+        // binding does. `parse_request_ref` refuses a URL of another repository.
+        let bound = if args.trim().is_empty() {
+            Some(self.session_request_of(&session_id)?.ok_or_else(|| {
+                "this session is not bound to a pull request; name one with `/review <number>`"
+                    .to_string()
+            })?)
+        } else {
+            None
+        };
+        let number = match &bound {
+            Some(request) => request.number,
+            None => parse_request_ref(args, &remote)?,
+        };
+        // FR-025: only a GitHub pull request can be reviewed.
+        if remote.kind != RemoteKind::GitHub {
+            return Err(format!(
+                "merge request !{number} is a GitLab request; /review reviews GitHub pull requests \
+                 only"
+            ));
+        }
+        if let Some(request) = &bound
+            && (request.forge != RemoteKind::GitHub.as_str()
+                || request.host != remote.host
+                || request.repo != remote.path)
+        {
+            return Err(format!(
+                "this session is bound to {} of {}, which is not a pull request of {}; name one \
+                 with `/review <number>`",
+                label_of(request),
+                request.repo,
+                remote.path
+            ));
+        }
+        let source = self
+            .request_counts
+            .source_for(&remote)
+            .ok_or_else(|| format!("no {} credentials for {}", remote.kind, remote.host))?;
+        let reviewer = self.review_engine()?;
+        let runtime = tokio::runtime::Handle::try_current().map_err(|e| e.to_string())?;
+        let noun = remote.kind.noun();
+        let label = format!("{} {}{number} of {}", noun.short, noun.sigil, remote.path);
+        let target = ReviewTarget {
+            project,
+            remote,
+            source,
+            number,
+            session_id,
+            main_model: self.active_model_ref_string(),
+            mode: PrReviewClaimMode::OnDemand,
+        };
+        runtime.spawn(async move {
+            // FR-014: the reviewer announces the outcome in `target.session_id`
+            // itself, whether the review posted or ended without posting.
+            let _ = reviewer.run(&target).await; // INTENTIONAL: outcome already announced
+        });
+        Ok(format!(
+            "Reviewing {label} - the result will appear in this session."
+        ))
+    }
+}
+
+/// One recorded review as the `/review status` line describes it (FR-011).
+fn describe_review(review: &PrReview) -> String {
+    let commit = short_commit(&review.head_sha);
+    match review.state {
+        PrReviewState::Running => format!(
+            "running on {} (commit {commit}, started {})",
+            review.model, review.started_at
+        ),
+        PrReviewState::Posted => {
+            let body = if review.body_findings > 0 {
+                format!(", {} in the body", review.body_findings)
+            } else {
+                String::new()
+            };
+            let finished = review
+                .finished_at
+                .as_deref()
+                .map_or_else(String::new, |at| format!(", finished {at}"));
+            format!(
+                "posted: {} finding(s){body} on {} (commit {commit}, {}{finished})",
+                review.findings, review.model, review.detail
+            )
+        }
+        PrReviewState::Failed => format!(
+            "failed: {} (on {}, commit {commit}, started {})",
+            review.detail, review.model, review.started_at
+        ),
+    }
+}
+
+/// The short commit id the status line shows for a recorded review.
+fn short_commit(sha: &str) -> String {
+    sha.chars().take(7).collect()
+}
+
+/// Refuses a trailing argument for a `/review` subcommand that takes none.
+///
+/// `/review on now` used to silently ignore `now`; a subcommand that takes no
+/// argument says so instead of acting on a guess, as `/autofix` does.
+fn no_review_argument(sub: &str, rest: &str) -> Result<(), String> {
+    if rest.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "`/review {sub}` takes no argument (got `{rest}`); /review help lists the subcommands"
+    ))
+}

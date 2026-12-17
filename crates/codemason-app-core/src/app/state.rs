@@ -1082,6 +1082,10 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         description: "PR/MR Auto-fix: /autofix [status] | bind [number|url] | unbind | on | off",
     },
     SlashCommandDef {
+        trigger: "review",
+        description: "PR review: /review [<number or URL>] | on | off | model [<provider>/<model>|default] | status | help",
+    },
+    SlashCommandDef {
         trigger: "project",
         description: "Projects: /project [show] | list | add | rename | model | refresh | prune | remove",
     },
@@ -3753,6 +3757,11 @@ pub struct App {
     /// Latest Auto-fix status line per bound session, e.g.
     /// `PR #67 auto-fix: CI failed (attempt 2/3)` (FR-22).
     pub autofix_status: HashMap<String, String>,
+    /// The one pull-request review engine `/review` and the Auto-fix watcher
+    /// share (spec prreview NFR-002), created on first use once the agent
+    /// manager is running. Sharing it is what makes at most one review run at a
+    /// time in this process.
+    pub pr_reviewer: std::sync::OnceLock<Arc<codemason_agent::pr_review::PrReviewer>>,
     /// Where session worktrees are created; `None` uses the codemason data
     /// directory. Tests point this at `target/temp/`.
     pub worktree_root: Option<std::path::PathBuf>,

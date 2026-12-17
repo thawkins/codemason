@@ -117,6 +117,65 @@ async fn test_check_status_unauthorized_401() {
     assert!(err.contains("authentication failed"), "got: {err}");
 }
 
+/// A 422 is carried as its own error type with the client's usual wording, so a
+/// caller can act on the refusal (prreview FR-024) without matching message text.
+#[tokio::test]
+async fn test_post_422_reports_unprocessable_with_unchanged_display() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .respond_with(
+            ResponseTemplate::new(422)
+                .set_body_json(serde_json::json!({"message": "Unprocessable Entity"})),
+        )
+        .mount(&server)
+        .await;
+
+    let c = client(&server);
+    let error = c
+        .post(
+            "/repos/acme/app/pulls/7/reviews",
+            &serde_json::json!({"event": "COMMENT"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        codemason_tools_vcs::vcs_error::is_unprocessable(&error),
+        "a 422 must downcast to Unprocessable, got: {error}"
+    );
+    assert!(
+        error.to_string().starts_with(
+            "GitHub API error 422 Unprocessable Entity for /repos/acme/app/pulls/7/reviews: "
+        ),
+        "the Display text is unchanged, got: {error}"
+    );
+}
+
+/// A 500 is not a 422: it stays an ordinary error, so a caller does not retry
+/// the request the way a review post retries its rejected inline comments.
+#[tokio::test]
+async fn test_post_500_is_not_unprocessable() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/pulls/7/reviews"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let c = client(&server);
+    let error = c
+        .post(
+            "/repos/acme/app/pulls/7/reviews",
+            &serde_json::json!({"event": "COMMENT"}),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        !codemason_tools_vcs::vcs_error::is_unprocessable(&error),
+        "a 500 is not a 422, got: {error}"
+    );
+}
+
 /// GitHub answers a bodyless `GET /graphql` with the whole introspection
 /// schema rather than an error, so the client must POST a query.
 #[tokio::test]

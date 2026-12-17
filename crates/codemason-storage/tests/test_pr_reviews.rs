@@ -1,0 +1,479 @@
+//! Integration tests for the `pr_reviews` storage API (spec `prreview` FR-012,
+//! FR-017, FR-027, FR-029).
+//!
+//! The table is what makes the reviewer and Auto-fix agree on what has already
+//! been reviewed: a claim is the only thing that stops two reviews of one pull
+//! request running at once, and a recorded review is how Auto-fix tells the
+//! reviewer's comments from the token user's own replies.
+
+use std::sync::{Arc, Barrier};
+
+use chrono::{Duration, Utc};
+use codemason_storage::{
+    PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode, PrReviewFinish, PrReviewState,
+    Storage,
+};
+
+const HOST: &str = "github.com";
+const REPO: &str = "acme/widget";
+const NUMBER: u64 = 7;
+const MODEL: &str = "anthropic/claude";
+
+/// Claims a review of `number` that must succeed.
+fn claim(storage: &Storage, number: u64, mode: PrReviewClaimMode) -> PrReview {
+    storage
+        .claim_pr_review(HOST, REPO, number, "head111", MODEL, mode)
+        .expect("claim")
+        .expect("the review was claimed")
+}
+
+/// `number` as the SQLite key the queries bind.
+fn key(number: u64) -> i64 {
+    i64::try_from(number).expect("the pull request number fits in an i64")
+}
+
+#[test]
+fn test_claim_finish_and_read_round_trip() {
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    assert_eq!(
+        storage.last_pr_review(HOST, REPO, NUMBER).expect("read"),
+        None,
+        "a pull request that was never reviewed has no row"
+    );
+    assert_eq!(
+        storage
+            .recorded_review_ids(HOST, REPO, NUMBER)
+            .expect("ids"),
+        Vec::<u64>::new(),
+        "a pull request that was never reviewed has no recorded review"
+    );
+
+    let first = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert_eq!(first.state, PrReviewState::Running);
+    assert_eq!(first.host, HOST);
+    assert_eq!(first.repo, REPO);
+    assert_eq!(first.number, NUMBER);
+    assert_eq!(first.head_sha, "head111");
+    assert_eq!(first.model, MODEL);
+    assert_eq!(first.review_id, None);
+    assert_eq!(first.findings, 0);
+    assert_eq!(first.body_findings, 0);
+    assert_eq!(first.detail, "");
+    assert_ne!(first.started_at, "");
+    assert_eq!(first.finished_at, None);
+
+    // While the review is running, a second claim of the same pull request is
+    // refused (FR-017).
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER,
+                "head111",
+                MODEL,
+                PrReviewClaimMode::OnDemand
+            )
+            .expect("claim")
+            .is_none(),
+        "a running review refuses a second claim"
+    );
+
+    let detail = "https://github.com/acme/widget/pull/7#pullrequestreview-101".to_string();
+    assert!(
+        storage
+            .finish_pr_review(
+                &first,
+                PrReviewFinish::Posted {
+                    review_id: 101,
+                    findings: 3,
+                    body_findings: 1,
+                    detail: detail.clone(),
+                },
+            )
+            .expect("finish"),
+        "the running row is updated"
+    );
+
+    let row = storage
+        .last_pr_review(HOST, REPO, NUMBER)
+        .expect("read")
+        .expect("the row exists");
+    assert_eq!(row.state, PrReviewState::Posted);
+    assert_eq!(row.head_sha, "head111");
+    assert_eq!(row.model, MODEL);
+    assert_eq!(row.review_id, Some(101));
+    assert_eq!(row.findings, 3);
+    assert_eq!(row.body_findings, 1);
+    assert_eq!(row.detail, detail);
+    assert!(row.finished_at.is_some());
+    assert_eq!(row.started_at, first.started_at);
+    assert_eq!(
+        storage
+            .recorded_review_ids(HOST, REPO, NUMBER)
+            .expect("ids"),
+        vec![101]
+    );
+
+    // Finishing the same claim again changes nothing: the row is no longer
+    // running, so a late finish cannot rewrite the posted record.
+    assert!(
+        !storage
+            .finish_pr_review(
+                &first,
+                PrReviewFinish::Failed {
+                    detail: "late".to_string(),
+                },
+            )
+            .expect("finish"),
+        "a posted row is not updated again"
+    );
+    assert_eq!(
+        storage
+            .last_pr_review(HOST, REPO, NUMBER)
+            .expect("read")
+            .expect("row")
+            .state,
+        PrReviewState::Posted
+    );
+
+    // A later review of the same pull request is its own row, and the earlier
+    // review's id is still returned after it (FR-029).
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let second = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        storage
+            .finish_pr_review(
+                &second,
+                PrReviewFinish::Posted {
+                    review_id: 202,
+                    findings: 0,
+                    body_findings: 0,
+                    detail: "https://github.com/acme/widget/pull/7#pullrequestreview-202"
+                        .to_string(),
+                },
+            )
+            .expect("finish")
+    );
+    assert_eq!(
+        storage
+            .recorded_review_ids(HOST, REPO, NUMBER)
+            .expect("ids"),
+        vec![101, 202],
+        "an earlier review's id survives a later one"
+    );
+    assert_eq!(
+        storage
+            .last_pr_review(HOST, REPO, NUMBER)
+            .expect("read")
+            .expect("row")
+            .review_id,
+        Some(202),
+        "the latest review is the later one"
+    );
+}
+
+#[test]
+fn test_automatic_review_runs_once_per_pull_request() {
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let first = claim(&storage, NUMBER, PrReviewClaimMode::Automatic);
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER,
+                "head111",
+                MODEL,
+                PrReviewClaimMode::Automatic
+            )
+            .expect("claim")
+            .is_none(),
+        "an automatic review does not start while one is running"
+    );
+
+    // A failed automatic review is recorded and still stops the next automatic
+    // attempt (FR-027).
+    assert!(
+        storage
+            .finish_pr_review(
+                &first,
+                PrReviewFinish::Failed {
+                    detail: "provider `x` is not configured".to_string(),
+                },
+            )
+            .expect("finish")
+    );
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER,
+                "head222",
+                MODEL,
+                PrReviewClaimMode::Automatic
+            )
+            .expect("claim")
+            .is_none(),
+        "a failed automatic review is not retried automatically"
+    );
+    let row = storage
+        .last_pr_review(HOST, REPO, NUMBER)
+        .expect("read")
+        .expect("row");
+    assert_eq!(row.state, PrReviewState::Failed);
+    assert_eq!(row.detail, "provider `x` is not configured");
+    assert!(row.review_id.is_none());
+    assert!(row.finished_at.is_some());
+    assert!(
+        storage
+            .recorded_review_ids(HOST, REPO, NUMBER)
+            .expect("ids")
+            .is_empty(),
+        "a failed review posted no comments to match"
+    );
+
+    // `/review` can still try again after the automatic one failed.
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER,
+                "head222",
+                MODEL,
+                PrReviewClaimMode::OnDemand
+            )
+            .expect("claim")
+            .is_some(),
+        "the user may retry an automatic review that failed"
+    );
+
+    // Another pull request is its own record.
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER + 1,
+                "head333",
+                MODEL,
+                PrReviewClaimMode::Automatic
+            )
+            .expect("claim")
+            .is_some()
+    );
+}
+
+#[test]
+fn test_abandoned_running_review_is_taken_over_on_demand() {
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let stale = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+
+    // A live running review is not taken over.
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER,
+                "head222",
+                MODEL,
+                PrReviewClaimMode::OnDemand
+            )
+            .expect("claim")
+            .is_none(),
+        "a running review younger than the window is live, not abandoned"
+    );
+
+    // Age the row past the window: this is what a process that died mid-review
+    // leaves behind.
+    let old = (Utc::now() - Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS + 1)).to_rfc3339();
+    {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute(
+            "UPDATE pr_reviews SET started_at = ?1 \
+             WHERE host = ?2 AND repo = ?3 AND number = ?4 AND started_at = ?5",
+            rusqlite::params![old, HOST, REPO, key(NUMBER), stale.started_at],
+        )
+        .expect("age the running row");
+    }
+
+    let fresh = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        fresh.started_at > old,
+        "the new review starts after the stale one"
+    );
+
+    // The stale row is now failed, with the abandonment reason recorded.
+    let (state, detail, finished): (String, String, Option<String>) = {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.query_row(
+            "SELECT state, detail, finished_at FROM pr_reviews \
+             WHERE host = ?1 AND repo = ?2 AND number = ?3 AND started_at = ?4",
+            rusqlite::params![HOST, REPO, key(NUMBER), old],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("read the abandoned row")
+    };
+    assert_eq!(state, "failed");
+    assert_eq!(detail, "abandoned: no result within 60 minutes");
+    assert!(finished.is_some());
+
+    // The abandoned claim can no longer finish the row, and the new review
+    // stays running.
+    assert!(
+        !storage
+            .finish_pr_review(
+                &stale,
+                PrReviewFinish::Posted {
+                    review_id: 303,
+                    findings: 0,
+                    body_findings: 0,
+                    detail: "late".to_string(),
+                },
+            )
+            .expect("finish"),
+        "an abandoned row is no longer running"
+    );
+    let row = storage
+        .last_pr_review(HOST, REPO, NUMBER)
+        .expect("read")
+        .expect("row");
+    assert_eq!(row.state, PrReviewState::Running);
+    assert_eq!(row.started_at, fresh.started_at);
+}
+
+#[test]
+fn test_two_concurrent_claims_have_one_winner() {
+    let storage = Arc::new(Storage::open_in_memory().expect("open in-memory storage"));
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let storage = Arc::clone(&storage);
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            storage
+                .claim_pr_review(
+                    HOST,
+                    REPO,
+                    NUMBER,
+                    "head111",
+                    MODEL,
+                    PrReviewClaimMode::OnDemand,
+                )
+                .expect("claim")
+                .is_some()
+        }));
+    }
+    let winners = handles
+        .into_iter()
+        .map(|handle| handle.join().expect("thread"))
+        .filter(|claimed| *claimed)
+        .count();
+    assert_eq!(winners, 1, "exactly one claim of the pull request wins");
+}
+
+#[test]
+fn test_partial_unique_index_allows_only_one_running_review() {
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let _running = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    let conn = storage.conn_lock_for_test().expect("lock");
+
+    // The index, not the claim's own check, is what decides a race between two
+    // processes: a second running row for the same pull request is refused by
+    // the database itself.
+    let duplicate = conn.execute(
+        "INSERT INTO pr_reviews (host, repo, number, head_sha, state, model, started_at) \
+         VALUES (?1, ?2, ?3, 'head222', 'running', ?4, '2999-01-01T00:00:00+00:00')",
+        rusqlite::params![HOST, REPO, key(NUMBER), MODEL],
+    );
+    assert!(
+        duplicate.is_err(),
+        "a second running row for one pull request violates the partial unique index"
+    );
+
+    // A finished row does not take the running slot.
+    conn.execute(
+        "INSERT INTO pr_reviews (host, repo, number, head_sha, state, model, started_at) \
+         VALUES (?1, ?2, ?3, 'head000', 'failed', ?4, '2000-01-01T00:00:00+00:00')",
+        rusqlite::params![HOST, REPO, key(NUMBER), MODEL],
+    )
+    .expect("a finished row of the same pull request is allowed");
+}
+
+#[test]
+fn test_posted_pr_reviews_returns_only_posted_rows_oldest_first() {
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    // A failed review has no review on the forge, so it is not a recorded
+    // review: it must not be returned as one.
+    let failed = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        storage
+            .finish_pr_review(
+                &failed,
+                PrReviewFinish::Failed {
+                    detail: "model error".to_string(),
+                },
+            )
+            .expect("finish")
+    );
+    assert!(
+        storage
+            .posted_pr_reviews(HOST, REPO, NUMBER)
+            .expect("posted")
+            .is_empty(),
+        "a failed review is not a recorded review"
+    );
+
+    // Two posted reviews, oldest first, each carrying the body_findings count
+    // Auto-fix uses to decide whether its body is a review item (FR-029).
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let first = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        storage
+            .finish_pr_review(
+                &first,
+                PrReviewFinish::Posted {
+                    review_id: 101,
+                    findings: 3,
+                    body_findings: 1,
+                    detail: "https://github.com/acme/widget/pull/7#pullrequestreview-101"
+                        .to_string(),
+                },
+            )
+            .expect("finish")
+    );
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    let second = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        storage
+            .finish_pr_review(
+                &second,
+                PrReviewFinish::Posted {
+                    review_id: 202,
+                    findings: 0,
+                    body_findings: 0,
+                    detail: "https://github.com/acme/widget/pull/7#pullrequestreview-202"
+                        .to_string(),
+                },
+            )
+            .expect("finish")
+    );
+    // A running review is not posted yet and stays out of the list.
+    let _running = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+
+    let posted = storage
+        .posted_pr_reviews(HOST, REPO, NUMBER)
+        .expect("posted");
+    assert_eq!(
+        posted
+            .iter()
+            .map(|r| (r.review_id, r.findings, r.body_findings))
+            .collect::<Vec<_>>(),
+        vec![(Some(101), 3, 1), (Some(202), 0, 0)],
+        "only posted rows, oldest first, with their body_findings counts"
+    );
+}

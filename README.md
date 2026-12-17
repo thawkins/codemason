@@ -336,7 +336,11 @@ per-project state lives in `.codemason/`. Start with
   or when the input queue is too full to start the check, and answered with a
   `Checking the PR` box naming the request only once the check is actually on its
   way - a queued check whose request closes while it waits is dropped rather
-  than run. The
+  than run, and **Review it**, after **Check it**, asks first in a confirmation
+  dialog (confirm with **Yes, review it** or `Enter`, cancel with `Cancel` or
+  `Esc`, and nothing runs until you answer) and then runs `/review` on the pull
+  request the session is bound to - answering with the `/review on` hint while
+  reviews are off. The
   ribbon's **Home > Resources** group carries **CodeIndex**, a
   dialog reporting what the code index is doing (active, reindexing a file
   count, building the code graph, or held by a background run), how big its
@@ -584,6 +588,25 @@ per-project state lives in `.codemason/`. Start with
   scrolling, and a click, or the `PR/MRs` submenu, opens one in the browser.
   A request opened by `gh pr create` / `glab mr create` in a Bash call is bound
   to the session too, and a bare URL in a reply is drawn as a link
+- **Pull request review** — `/review` reviews a GitHub pull request the way
+  GitHub Copilot code review does: the built-in `general` agent, with every
+  tool, reads the change in a temporary worktree checked out at the head commit
+  and one `COMMENT` review is posted, a summary plus one inline comment per
+  finding with a suggested change where it supplied replacement text. Reviews
+  are off until `/review on`; `/review model <provider>/<model>` (or `model
+  default`) picks the reviewing model, `/review model` and `/review status`
+  show the model in effect and the last recorded review of the session's
+  binding, and `/review [<number or URL>]` reviews a pull request on demand -
+  with no argument, the one the session is bound to. The settings are
+  `vcs.review` in the global config only, so a repository cannot turn reviews on
+  or choose the model that reads its code. With the feature on, the Auto-fix
+  watcher reviews each watched GitHub pull request once, by itself, the first
+  time it sees it (a fork's only when asked); a review that fails is recorded
+  and not retried on its own. A posted review's findings wake the bound session
+  as review comments to fix, reply to and resolve, and an unresolved one holds
+  back the ready verdict and Auto-merge until it is answered - as does a review
+  that is due or still running. Every outcome is announced in the session that
+  started the review, with the finding count and URL or the reason it failed.
 - **Session management** — persistent conversation history stored in SQLite;
   list, resume, export-archive, and import sessions. A session's transcript can be
   aged out with `/db prune [--days N] [--dry-run]` (GUI) or `cdmn db prune`

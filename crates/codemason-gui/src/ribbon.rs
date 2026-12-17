@@ -275,6 +275,7 @@ pub const TABS: &[RibbonTab] = &[
                     command("Wrap it", Icon::Clapper, UiCommand::WrapIt),
                     command("Merge it", Icon::Merge, UiCommand::MergeIt),
                     command("Check it", Icon::Search, UiCommand::CheckIt),
+                    command("Review it", Icon::Search, UiCommand::ReviewIt),
                 ],
             },
             RibbonGroup {
