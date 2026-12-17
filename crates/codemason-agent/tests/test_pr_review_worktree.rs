@@ -42,6 +42,16 @@ fn worktree_paths(project: &Project) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// `text` with CRLF line endings folded to LF.
+///
+/// The fixture commits LF bytes, but a Windows checkout writes a checked-out
+/// blob with the platform's line endings (`core.autocrlf` turns LF into CRLF
+/// on checkout), so a test comparing the content of a file git wrote to disk
+/// compares it through this and not its raw bytes.
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 #[test]
 fn test_review_worktree_is_detached_at_the_commit_while_head_branch_is_checked_out() {
     let base = fixture_dir("review_worktree_detached");
@@ -119,7 +129,7 @@ fn test_review_worktree_removal_discards_changes_and_leaves_project_untouched() 
     assert_eq!(head_branch(&project.worktree), "main");
     assert_eq!(git(&project.worktree, &["status", "--porcelain"]), "");
     assert_eq!(
-        std::fs::read_to_string(project.worktree.join("README.md")).expect("read"),
+        lf(&std::fs::read_to_string(project.worktree.join("README.md")).expect("read")),
         "fixture\n",
         "the project's own checkout is untouched"
     );
@@ -144,7 +154,7 @@ fn test_review_worktree_replaces_a_leftover_at_its_path() {
     let again = create_review_worktree(&project, 12, &head, &root).expect("replace leftover");
     assert_eq!(again, path);
     assert_eq!(
-        std::fs::read_to_string(path.join("README.md")).expect("read"),
+        lf(&std::fs::read_to_string(path.join("README.md")).expect("read")),
         "fixture\n",
         "the replacement is a fresh checkout"
     );
