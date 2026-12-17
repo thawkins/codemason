@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.192] - 2026-12-18
+
 ### Added
 
 - Pull request review (spec `prreview`): `/review` reviews a GitHub pull request
@@ -27,16 +29,16 @@
   carries **Review it**, after **Check it**: it asks in a confirmation dialog
   first, then runs `/review` on the pull request the session is bound to,
   turning reviews on first when they are off (a typed `/review` request still
-  answers with the `/review on` hint while reviews are off). The Agent tab's
-  **Setup** group carries **Reviews**: a dialog with a **Review model**
-   section (the current choice, or "Same as main model" when left undefined so
-   reviews run on the main agent's model, a **Choose model...** button that
-   opens the provider and model pickers without changing the session's model,
-   and a **Use main model** button that clears the choice) and an
-   **Auto-Review** checkbox (`vcs.review.enabled`, which reviews each pull
-   request as soon as it is opened). Save writes both settings in one edit of
+  answers with the `/review on` hint while reviews are off) (`f42a0684`). The
+  Agent tab's **Setup** group carries **Reviews**: a dialog with a
+  **Review model** section (the current choice, or "Same as main model" when
+  left undefined so reviews run on the main agent's model, a **Choose model...**
+  button that opens the provider and model pickers without changing the
+  session's model, and a **Use main model** button that clears the choice) and
+  an **Auto-Review** checkbox (`vcs.review.enabled`, which reviews each pull
+  request as soon as it is opened). Save writes both settings in one edit of
   the user-global `codemason.json` and wakes the Auto-fix watcher so an open
-  pull request is reviewed now.
+  pull request is reviewed now (`ac539636`, `6609df15`).
 - Trigger rules: `when <path> exists|<path> changes|command <cmd> succeeds,
   <prompt>` runs the prompt as a background agent when the condition becomes
   true. Opt in with `"piegap": { "triggers": true }`. Create rules with
@@ -225,7 +227,41 @@
   Ollama Cloud), so pre-send compaction triggers at the window the model picker
   shows instead of the 128k default. Ollama Cloud's `prompt too long; exceeded
   max context length` 400 is also recognised as a token overflow, so it reaches
-  emergency compaction instead of failing the turn as a permanent API error.
+  emergency compaction instead of failing the turn as a permanent API error
+  (`32298061`).
+- Fixed: two CI failures on PR #286 (`4eee6e98`). The Dead-code lint job
+  (`-D unreachable_pub`) rejected `drift::watch::after_tool_step` as `pub`
+  although it lives in a private module and is re-exported as `pub(crate)`; it
+  is `pub(crate)` again (clippy passes `-A clippy::redundant_pub_crate`). And
+  storing every `AgentNotice` raised in a non-current session kept
+  turn-progress and compaction notices that are stale by the time the session
+  is opened, so only the notices a session must not lose are kept now - a
+  trigger that fired and a review's outcome, the review notices recognised
+  through `pr_review::is_review_notice` rather than a duplicated string.
+- Fixed: the Merge-it review hold and review worktrees (`83f4bbd4`). Merge it
+  held a ready request for "an automatic review is due" as soon as a watcher
+  existed, even one that never polls the binding (Auto-fix off or paused,
+  session archived) or was started without a reviewer, so the hold never
+  cleared and the press refused for ever; the binding must now be in the
+  watcher's watch set (`Storage::is_autofix_watched`) and the running watcher
+  must have a reviewer wired (`App::autofix_reviewer_wired`), and the hold is
+  asked only of a snapshot the forge calls ready. Schema version 26 lowercases
+  the stored `pr_reviews` host and repo (rows written before the lowercasing
+  kept the remote's spelling and read as unreviewed), failing the older of two
+  running rows that differ only in case so the partial unique index holds.
+  Cleanup lists a leftover review worktree under `<root>/reviews` as an orphan
+  instead of skipping every one, and protects only the ones a live review holds
+  (this process's review engine, or a running `pr_reviews` row within the
+  abandonment window). An inline code span no longer crosses a paragraph break
+  when `@name` mentions are wrapped, `review_remote` logs at debug instead of
+  warning on every tick, and the recorded-review read comes before the project
+  lookup.
+- Fixed: the Reviews dialog's provider and model pickers did nothing while a
+  run-cost banner was up (`312f9145`). The banner consumed the `Enter` its
+  buttons send through the App, so clicking Select in the model picker (or
+  Continue in the provider list) was lost and the dialog kept the old model
+  with Save disabled; every key now falls through while the provider setup flow
+  owns the keyboard, as the confirmation dialogs already do.
 - Security remediation from the 2026-12-15 scan (17 blockers, 13 root causes):
   Bash permission checks read only `command` (not a decoy `path`) and split
   chained commands on `\n`/`\r`; `Permission::from` keeps unknown categories
@@ -379,6 +415,13 @@
   its rationale or compatibility instead of being silently dropped.
 - The `/spec impl` critical-findings warning is now its own paragraph instead
   of running into the next message.
+
+### Tests
+
+- `test_mcp_notifications_no_second_run_while_one_is_live` (`2402065e`) no
+  longer races its background run: the fixture's unregistered model failed
+  fast, so the second poll saw a terminal task and started a second run. A mock
+  provider whose chat pends forever keeps the first run live through the test.
 
 ### Documentation
 

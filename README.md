@@ -605,10 +605,14 @@ per-project state lives in `.codemason/`. Start with
   binding, and `/review [<number or URL>]` reviews a pull request on demand -
   with no argument, the one the session is bound to. The settings are
   `vcs.review` in the global config only, so a repository cannot turn reviews on
-  or choose the model that reads its code. The GUI's **Agent > Setup > Reviews**
-   dialog sets the reviewing provider/model (**Choose model...** opens the
-   provider and model pickers; undefined uses the main model) and the
-   **Auto-Review** switch. With the feature on, the Auto-fix
+  or choose the model that reads its code. The review worktree lives under the
+  worktree root's own `reviews/<project>-<id>/pr-<n>-<commit>` directory, so it
+  never collides with a session worktree; Cleanup lists a leftover one as an
+  orphan and leaves alone the one a live review holds. The GUI's
+  **Agent > Setup > Reviews**
+  dialog sets the reviewing provider/model (**Choose model...** opens the
+  provider and model pickers; undefined uses the main model) and the
+  **Auto-Review** switch. With the feature on, the Auto-fix
   watcher reviews each watched GitHub pull request once, by itself, the first
   time it sees it (a fork's only when asked); a review that fails is recorded
   and not retried on its own. A posted review's findings wake the bound session
@@ -1389,7 +1393,7 @@ Key optimisations include:
 
 ## Project Status
 
-**v1.0.190** — The core architecture, tool system, GUI, HTTP server, memory system,
+**v1.0.191** — The core architecture, tool system, GUI, HTTP server, memory system,
 teams/swarm coordination, spec
 management, skills system, research system, plugin and connector systems, pluggable
 execution backends, ACP integration, the automation service, and multi-layered

@@ -65,6 +65,7 @@ the project root `README.md` and the **Tutorial** in
    - 7.41 [`agents`](#741-agents)
    - 7.42 [`storage`](#742-storage)
    - 7.43 [`gcf`](#743-gcf)
+   - 7.44 [`vcs`](#744-vcs)
 8. [Full Example File](#8-full-example-file)
 9. [Common Recipes](#9-common-recipes)
 10. [Related Documents](#10-related-documents)
@@ -1972,6 +1973,58 @@ GCF (Graph Compact Format) encoding of JSON-dense tool results in the LLM view
 
 Toggled at runtime with `/gcf on|off`; see
 [`slashcommands/gcf.md`](slashcommands/gcf.md) for eligibility rules and output.
+
+---
+
+### 7.44 `vcs`
+
+Pull/merge request integration settings (spec `SESSIONMENU` FR-21, spec
+`prreview` FR-001). **User-global configuration only**: `Config::merge_project`
+drops the whole `vcs` section from a project's `.codemason/codemason.json`, so
+a cloned repository cannot add a GitHub Enterprise host, turn pull request
+reviews on or choose the provider that receives its code.
+
+```json
+{
+  "vcs": {
+    "github": {
+      "hosts": [
+        { "host": "github.example.com", "api_url": "https://github.example.com/api/v3" }
+      ]
+    },
+    "autofix": {
+      "poll_secs": 60,
+      "max_attempts": 3,
+      "max_total_attempts": 10,
+      "default_on": true,
+      "wake_on_green": true
+    },
+    "review": {
+      "enabled": false,
+      "model": { "provider_id": "ollama_cloud", "model_id": "<model>" }
+    }
+  }
+}
+```
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `vcs.github.hosts` | array | `[]` | GitHub Enterprise Server hosts besides `github.com`; each entry has `host` (as it appears in git remotes) and `api_url` (REST base, e.g. `https://github.example.com/api/v3`). The github.com token is never sent to them. |
+| `vcs.autofix.poll_secs` | `u64` | `60` | Seconds between Auto-fix polls; never below 30. |
+| `vcs.autofix.max_attempts` | `u32` | `3` | Wake-ups per trigger kind per head commit before Auto-fix pauses; at least 1. |
+| `vcs.autofix.max_total_attempts` | `u32` | `10` | Wake-ups per request across all its commits and trigger kinds before Auto-fix pauses; at least 1. |
+| `vcs.autofix.default_on` | `bool` | `true` | Whether a newly bound request starts with Auto-fix on. |
+| `vcs.autofix.wake_on_green` | `bool` | `true` | Whether a request that goes green wakes its session as well as publishing the ready notice; it stands down on its own when Auto-merge is armed. |
+| `vcs.review.enabled` | `bool` | `false` | Whether pull requests are reviewed by an agent (`/review on` / `/review off`, and the Reviews dialog's **Auto-Review** switch). |
+| `vcs.review.model` | object | none | `provider_id` and `model_id` the reviewing agent runs on; unset runs reviews on the main model (`/review model <provider>/<model>`, `/review model default` clears it). |
+
+Every `vcs` setting is written back to the user-global file (or the file named
+by `--config`) and takes effect without a restart: a save invalidates the
+processor's config cache, and turning Auto-Review on wakes the Auto-fix watcher
+so an already-watched pull request is reviewed at the next poll. See
+[`slashcommands/review.md`](slashcommands/review.md) for the review feature and
+its settings, and [`docs/howtos/teams.md`](teams.md) / the Auto-fix section of
+[`QUICKSTART.md`](../../QUICKSTART.md) for Auto-fix.
 
 ---
 

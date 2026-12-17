@@ -1549,6 +1549,15 @@ sets the provider/model reviews run on - **Choose model...** opens the
 provider and model pickers, and **Use main model** (or leaving it undefined)
 makes reviews use the main agent's model - and the **Auto-Review** switch, the
 same `vcs.review.enabled` setting `/review on` and `/review off` write.
+The **Agent > Run** group's **Review it**, after **Check it**, asks for
+confirmation and then runs the review on the pull request the session is bound
+to, turning reviews on first when they are off (a typed `/review` request while
+reviews are off still just answers with the `/review on` hint).
+
+The review runs in a worktree of its own under the worktree root's `reviews/`
+directory (`reviews/<project>-<id>/pr-<n>-<commit>`), so it never sits in a
+session's worktree; a leftover one is listed by the Cleanup dialog as an orphan,
+and the one a live review still holds is left alone.
 
 With reviews on, a pull request Auto-fix watches is reviewed once, by itself,
 the first time the watcher sees it - open, from a branch of the same repository

@@ -30,7 +30,14 @@ below.
 
 In the desktop GUI, the **Agent > Run** group's **Review it** asks for
 confirmation and then runs `/review` on the pull request the session is bound
-to - the same review the typed command starts.
+to. Because a press of the entry is a deliberate request to review, with
+`vcs.review.enabled` false it saves the switch as on first and then runs the
+review; a typed `/review` request while reviews are off still answers with the
+`/review on` hint and starts nothing. The **Agent > Setup > Reviews** dialog
+sets the same `vcs.review` settings: the reviewing provider/model
+(**Choose model...** opens the provider and model pickers without touching the
+session's own model; **Use main model** clears the choice) and the
+**Auto-Review** switch.
 
 ## Syntax
 
@@ -76,14 +83,18 @@ the session that fixes the findings keeps its own model.
 ## What a review does
 
 1. The reviewer reads the pull request and every page of its changed files, and
-   claims the review in the `pr_reviews` table. While a review of the same pull
+   claims the review in the `pr_reviews` table (schema version 24; version 26
+   lowercases its host and repo key). While a review of the same pull
    request is recorded as running, another one is refused; a run older than 60
    minutes counts as abandoned and can be claimed again.
 2. It fetches the pull request's head (`pull/<n>/head`, which works for a fork
    too) and base commits into the project's repository and checks the head out
-   detached in a temporary worktree under the default worktree root, named with
-   the pull request number and short commit. The project's own checkout and
-   branch are left alone, and the worktree is removed however the review ends.
+   detached in a temporary worktree under the worktree root's own
+   `reviews/<project>-<id>/pr-<n>-<short commit>` directory, so it never shares
+   a directory with a session worktree. The project's own checkout and branch
+   are left alone, and the worktree is removed however the review ends. A
+   leftover one (a crashed or killed review) is listed by the Cleanup dialog as
+   an orphan; the one a live review still holds is protected there.
 3. The built-in `general` agent runs in that worktree with every tool the
    `general` agent has, under your permission rules. Its final message is JSON;
    an answer that does not parse is restated once by the same model and then the
