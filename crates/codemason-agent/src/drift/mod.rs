@@ -6,7 +6,7 @@
 //! server and `watch` runs checks in the background during a turn.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR, Path};
 
 mod client;
 mod watch;
@@ -94,12 +94,19 @@ fn clean(text: &str) -> String {
     redact_secrets(&one_line(&redact_secrets(text)))
 }
 
-/// `path` without `working_dir`; `.` for the directory itself.
+/// `path` without `working_dir`; `.` for the directory itself. Windows paths are
+/// shown with `/`, so that one file reads the same whichever way a tool wrote it.
 fn relative_path(path: &str, working_dir: &Path) -> String {
-    match Path::new(path).strip_prefix(working_dir) {
+    let shown = match Path::new(path).strip_prefix(working_dir) {
         Ok(rest) if rest.as_os_str().is_empty() => ".".to_string(),
         Ok(rest) => rest.to_string_lossy().into_owned(),
         Err(_) => path.to_string(),
+    };
+    // Elsewhere `\` is an ordinary character in a file name.
+    if cfg!(windows) {
+        shown.replace('\\', "/")
+    } else {
+        shown
     }
 }
 
@@ -108,7 +115,9 @@ fn without_dir(text: &str, working_dir: &Path) -> String {
     if working_dir.as_os_str().is_empty() {
         return text.to_string();
     }
-    text.replace(&format!("{}/", working_dir.display()), "")
+    let dir = working_dir.display();
+    text.replace(&format!("{dir}{MAIN_SEPARATOR}"), "")
+        .replace(&format!("{dir}/"), "")
 }
 
 /// What a call acts on, and how many more paths it names beside that one.

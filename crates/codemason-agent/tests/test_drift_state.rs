@@ -317,6 +317,23 @@ fn secret_in_command_or_error_does_not_appear() {
     assert!(!describe("bash", &s).contains("abcdefghij"));
 }
 
+/// On Windows an error names files with `\`, and may use `/` as well.
+#[test]
+fn working_dir_is_left_out_of_an_error_with_either_separator() {
+    for separator in [std::path::MAIN_SEPARATOR, '/'] {
+        let s = call(
+            ToolCallStatus::Error,
+            json!({"path": "/work/proj/a.rs"}),
+            Some(&format!("cannot open /work/proj{separator}a.rs")),
+        );
+        assert_eq!(
+            describe("read", &s),
+            "read a.rs -> error: cannot open a.rs",
+            "{separator}"
+        );
+    }
+}
+
 /// Input shapes from the tools' own schemas.
 #[test]
 fn each_real_input_shape_shows_its_target() {
