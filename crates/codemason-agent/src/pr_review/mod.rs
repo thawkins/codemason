@@ -794,6 +794,21 @@ fn request_label(target: &ReviewTarget) -> String {
     )
 }
 
+/// The phrase between the request a review notice names and its outcome
+/// (`posted`, `not started`, `failed`).
+const REVIEW_NOTICE_MARKER: &str = ": review ";
+
+/// Whether `message` is a review outcome notice, in the form [`posted_notice`]
+/// and [`unposted_notice`] build it (FR-014).
+pub fn is_review_notice(message: &str) -> bool {
+    let Some((_, outcome)) = message.rsplit_once(REVIEW_NOTICE_MARKER) else {
+        return false;
+    };
+    outcome.starts_with("posted - ")
+        || outcome.starts_with("not started - ")
+        || outcome.starts_with("failed - ")
+}
+
 /// The notice a posted review publishes in the session that started it: the
 /// finding count and the review URL (FR-014).
 fn posted_notice(target: &ReviewTarget, posted: &PostedReview) -> String {
@@ -808,7 +823,7 @@ fn posted_notice(target: &ReviewTarget, posted: &PostedReview) -> String {
         ""
     };
     format!(
-        "{}: review posted - {findings}{fallback} - {}",
+        "{}{REVIEW_NOTICE_MARKER}posted - {findings}{fallback} - {}",
         request_label(target),
         posted.url
     )
@@ -820,12 +835,12 @@ fn posted_notice(target: &ReviewTarget, posted: &PostedReview) -> String {
 fn unposted_notice(target: &ReviewTarget, failure: &ReviewFailure) -> String {
     match failure {
         ReviewFailure::NotStarted { reason } => format!(
-            "{}: review not started - {}",
+            "{}{REVIEW_NOTICE_MARKER}not started - {}",
             request_label(target),
             redact_secrets(reason)
         ),
         ReviewFailure::Failed { reason } => format!(
-            "{}: review failed - {}. Run `/review {}` to try again.",
+            "{}{REVIEW_NOTICE_MARKER}failed - {}. Run `/review {}` to try again.",
             request_label(target),
             redact_secrets(reason),
             target.number

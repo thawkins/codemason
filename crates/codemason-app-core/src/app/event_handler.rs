@@ -421,16 +421,18 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_agent_notice(message);
             }
-            // A notice raised in a session that is not on screen is kept until
-            // that session is opened (`load_session` shows it): a review's
+            // A notice a session that is not on screen must not lose is kept
+            // until that session is opened (`load_session` shows it): a review's
             // outcome for a background session or one the reader moved away from
-            // (spec `prreview` FR-014), a trigger that fired, a background run's
-            // own notices. Dropping them left a review's result nowhere to be
-            // seen.
+            // (spec `prreview` FR-014), and a trigger that fired. Other notices
+            // (turn progress, compaction) are stale by the time the session is
+            // opened, so they are dropped.
             Event::AgentNotice {
                 ref session_id,
                 ref message,
-            } => {
+            } if message.starts_with(crate::app::trigger_poller::TRIGGER_NOTICE_PREFIX)
+                || codemason_agent::pr_review::is_review_notice(message) =>
+            {
                 if let Err(e) = self.storage.add_session_notice(session_id, message) {
                     tracing::warn!(%session_id, error = %e, "could not keep a notice");
                 }

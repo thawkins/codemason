@@ -217,7 +217,7 @@ struct ToolStep {
 /// * `storage` - where the check is stored.
 /// * `event_bus` - where a notice is published when checks stop.
 #[allow(clippy::too_many_arguments)]
-pub fn after_tool_step(
+pub(crate) fn after_tool_step(
     config: Option<&DriftWatchConfig>,
     steps_since_check: &mut u32,
     parts: &[MessagePart],
