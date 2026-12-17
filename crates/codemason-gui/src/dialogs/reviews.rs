@@ -3,10 +3,16 @@
 //!
 //! One Material card holds both settings:
 //!
-//! - a **Review model** dropdown over the configured models, each as
-//!   `provider/model`, whose first entry leaves the choice undefined so reviews
-//!   run on the main agent's model (FR-019); a stored choice that is no longer
-//!   configured is kept as an entry so opening the dialog does not lose it;
+//! - the **Review model** the dialog's picker chose, shown as `provider/model`
+//!   or "Same as main model (`<main model>`)" when left undefined (FR-019), with
+//!   a **Choose model...** button that opens the provider setup flow's provider
+//!   and model pickers (the same pickers `/model` uses) and a **Use main model**
+//!   button that clears the choice. Picking a model does not change the
+//!   session's model: [`App::start_review_model_pick`] marks the flow as a
+//!   review-model pick, the chosen [`codemason_config::ReviewModelRef`] is left in
+//!   `App::review_model_pick_result`, and the dialog copies it into its draft;
+//!   a stored choice that is no longer configured stays shown so opening the
+//!   dialog does not lose it;
 //! - an **Auto-Review** checkbox (`vcs.review.enabled`), the switch that makes
 //!   a pull request be reviewed as soon as it is opened (FR-012). It is the
 //!   same setting `/review on` and `/review off` write.
@@ -30,7 +36,6 @@
 //! Material components and palette.
 
 use codemason_app_core::app::{App, ReviewSettings};
-use codemason_config::ReviewModelRef;
 use egui::Id;
 
 use crate::dialogs::{locks_prompt, material_hint, material_modal_closable};
@@ -38,8 +43,6 @@ use crate::material::button::{ButtonKind, button};
 use crate::material::card::{CardKind, card_frame};
 use crate::material::checkbox::checkbox_row;
 use crate::material::dialog::{dialog_actions, dialog_error};
-use crate::material::select::select;
-use crate::material::text_field::field_id;
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -55,8 +58,14 @@ pub const CANCEL: &str = "Cancel";
 /// The accessible name (and hover text) of the dialog's close ("X") button.
 pub const CLOSE: &str = "Close";
 
-/// The accessible label of the review-model dropdown.
+/// The accessible label of the review-model section.
 pub const MODEL_LABEL: &str = "Review model";
+
+/// The button that opens the provider and model pickers for the review model.
+pub const CHOOSE_MODEL: &str = "Choose model...";
+
+/// The button that leaves the review model undefined, using the main model.
+pub const USE_MAIN_MODEL: &str = "Use main model";
 
 /// The label of the Auto-Review checkbox.
 pub const AUTO_REVIEW: &str = "Auto-Review";
@@ -169,23 +178,16 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<State>(state_id())).is_some()
 }
 
-/// The options of the review-model dropdown: the "same as main model" entry
-/// first, then the configured models, then a stored choice no longer listed so
-/// opening the dialog does not lose it.
-fn model_options(settings: &ReviewSettings) -> Vec<String> {
-    let same = match settings.main_model.as_deref() {
-        Some(model) => format!("Same as main model ({model})"),
-        None => "Same as main model".to_string(),
-    };
-    let mut options = vec![same];
-    options.extend(settings.models.iter().cloned());
-    if let Some(chosen) = settings.model.as_ref() {
-        let label = format!("{}/{}", chosen.provider_id, chosen.model_id);
-        if !options.contains(&label) {
-            options.push(label);
-        }
+/// The model the draft names: the stored `provider/model`, or the main model
+/// when the choice is left undefined.
+fn model_label(settings: &ReviewSettings) -> String {
+    match settings.model.as_ref() {
+        Some(chosen) => format!("{}/{}", chosen.provider_id, chosen.model_id),
+        None => match settings.main_model.as_deref() {
+            Some(main) => format!("Same as main model ({main})"),
+            None => "Same as main model".to_string(),
+        },
     }
-    options
 }
 
 /// Draw the dialog while it is open.
@@ -210,8 +212,14 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
     if locks_prompt(app) {
         return true;
     }
+    // The provider and model pickers ran over this dialog; take the model they
+    // chose into the draft so Save writes it and Cancel still drops it.
+    if let Some(chosen) = app.take_review_model_pick_result() {
+        state.draft.model = Some(chosen);
+    }
     let mut save = false;
     let mut cancel = false;
+    let mut pick_model = false;
     let (modal, headline_closed) = material_modal_closable(
         ctx,
         palette,
@@ -235,39 +243,35 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
             } = &mut state;
             card_frame(CardKind::Outlined, palette).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let options = model_options(draft);
-                let current = draft
-                    .model
-                    .as_ref()
-                    .map(|model| format!("{}/{}", model.provider_id, model.model_id));
-                let mut index = current
-                    .as_ref()
-                    .and_then(|chosen| options.iter().position(|option| option == chosen))
-                    .unwrap_or(0);
-                let labels: Vec<&str> = options.iter().map(String::as_str).collect();
                 ui.add_enabled_ui(*editable, |ui| {
-                    let chosen = select(
-                        ui,
-                        palette,
-                        field_id(MODEL_LABEL),
-                        MODEL_LABEL,
-                        &labels,
-                        &mut index,
+                    ui.label(
+                        egui::RichText::new(MODEL_LABEL)
+                            .size(text_size::BODY)
+                            .strong()
+                            .color(rgb(palette.m3.on_surface)),
                     );
-                    if chosen.changed() {
-                        draft.model = if index == 0 {
-                            None
-                        } else {
-                            options.get(index).and_then(|label| {
-                                label.split_once('/').map(|(provider_id, model_id)| {
-                                    ReviewModelRef {
-                                        provider_id: provider_id.to_string(),
-                                        model_id: model_id.to_string(),
-                                    }
-                                })
+                    ui.label(
+                        egui::RichText::new(model_label(draft))
+                            .size(text_size::BODY)
+                            .color(rgb(palette.m3.on_surface_variant)),
+                    );
+                    ui.add_space(space::SM);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::SM;
+                        if button(ui, palette, ButtonKind::Outlined, None, CHOOSE_MODEL).clicked() {
+                            pick_model = true;
+                        }
+                        let can_use_main = draft.model.is_some();
+                        if ui
+                            .add_enabled_ui(can_use_main, |ui| {
+                                button(ui, palette, ButtonKind::Text, None, USE_MAIN_MODEL)
                             })
-                        };
-                    }
+                            .inner
+                            .clicked()
+                        {
+                            draft.model = None;
+                        }
+                    });
                     ui.add_space(space::MD);
                     if checkbox_row(ui, palette, draft.enabled, AUTO_REVIEW, AUTO_REVIEW_SUPPORT)
                         .clicked()
@@ -306,7 +310,9 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) -> bool {
         },
     );
     let dismissed = headline_closed || modal.should_close();
-    if save {
+    if pick_model {
+        app.start_review_model_pick();
+    } else if save {
         match app.save_review_settings(&state.draft) {
             Ok(()) => {
                 ctx.data_mut(|d| d.remove::<State>(state_id()));

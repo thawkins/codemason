@@ -29,10 +29,12 @@
   turning reviews on first when they are off (a typed `/review` request still
   answers with the `/review on` hint while reviews are off). The Agent tab's
   **Setup** group carries **Reviews**: a dialog with a **Review model**
-  dropdown over the configured providers/models (its first entry leaves the
-  choice undefined so reviews run on the main agent's model) and an
-  **Auto-Review** checkbox (`vcs.review.enabled`, which reviews each pull
-  request as soon as it is opened). Save writes both settings in one edit of
+   section (the current choice, or "Same as main model" when left undefined so
+   reviews run on the main agent's model, a **Choose model...** button that
+   opens the provider and model pickers without changing the session's model,
+   and a **Use main model** button that clears the choice) and an
+   **Auto-Review** checkbox (`vcs.review.enabled`, which reviews each pull
+   request as soon as it is opened). Save writes both settings in one edit of
   the user-global `codemason.json` and wakes the Auto-fix watcher so an open
   pull request is reviewed now.
 - Trigger rules: `when <path> exists|<path> changes|command <cmd> succeeds,

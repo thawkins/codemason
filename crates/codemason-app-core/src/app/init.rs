@@ -189,6 +189,8 @@ impl App {
             launch_root,
             git_branch,
             provider_setup: None,
+            review_model_pick: false,
+            review_model_pick_result: None,
             configured_provider,
             provider_registry,
             session_processor,

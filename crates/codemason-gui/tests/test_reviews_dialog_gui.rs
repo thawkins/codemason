@@ -5,13 +5,14 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use codemason_app_core::app::{App, ReviewSettings};
+use codemason_app_core::app::{App, ModelPickerEntry, ProviderSetupStep, ReviewSettings};
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_app_core::theme_tokens::{ThemeCatalog, ThemeSelection};
 use codemason_config::ReviewModelRef;
 use codemason_gui::Shell;
+use codemason_gui::dialogs::model_picker::SELECT as SELECT_MODEL;
 use codemason_gui::dialogs::reviews::{
-    AUTO_REVIEW, CANCEL, MODEL_LABEL, SAVE, TITLE, is_open, open,
+    AUTO_REVIEW, CANCEL, CHOOSE_MODEL, MODEL_LABEL, SAVE, TITLE, USE_MAIN_MODEL, is_open, open,
 };
 use codemason_gui::keys::default_keymap;
 use codemason_gui::platform::menu::MenuAction;
@@ -34,6 +35,26 @@ fn settings(enabled: bool, model: Option<(&str, &str)>) -> ReviewSettings {
             "openai/gpt-5".to_string(),
         ],
         main_model: Some("anthropic/claude-sonnet-4".to_string()),
+    }
+}
+
+/// A model-picker entry for `provider_id`/`id`.
+fn model_entry(provider_id: &str, id: &str, name: &str) -> ModelPickerEntry {
+    ModelPickerEntry {
+        provider_id: provider_id.to_string(),
+        id: id.to_string(),
+        name: name.to_string(),
+        context_window: 128_000,
+        max_output: Some(16_384),
+        cost_input: 0.0,
+        cost_output: 0.0,
+        reasoning: false,
+        vision: false,
+        tool_use: true,
+        thinking_levels: Vec::new(),
+        thinking_config: None,
+        cost_tier: "Free".to_string(),
+        cost_multiplier: "0x".to_string(),
     }
 }
 
@@ -118,11 +139,29 @@ fn test_the_agent_tab_opens_the_reviews_dialog() {
 fn test_the_dialog_shows_the_undefined_model_and_auto_review_off() {
     let (_runtime, harness) = rig_open(settings(false, None));
 
-    let field = harness.get_by_role_and_label(Role::ComboBox, MODEL_LABEL);
-    assert_eq!(
-        field.accesskit_node().value(),
-        Some("Same as main model (anthropic/claude-sonnet-4)".to_string()),
+    assert!(
+        harness
+            .query_by_label("Same as main model (anthropic/claude-sonnet-4)")
+            .is_some(),
         "leaving the model undefined says reviews use the main model"
+    );
+    assert!(
+        harness.query_by_label(MODEL_LABEL).is_some(),
+        "the card labels the review-model section"
+    );
+    assert!(
+        harness
+            .get_by_label(USE_MAIN_MODEL)
+            .accesskit_node()
+            .is_disabled(),
+        "there is no stored model to clear"
+    );
+    assert!(
+        !harness
+            .get_by_label(CHOOSE_MODEL)
+            .accesskit_node()
+            .is_disabled(),
+        "a model can still be chosen"
     );
     let toggled = harness
         .get_by_label(AUTO_REVIEW)
@@ -139,10 +178,8 @@ fn test_the_dialog_shows_the_undefined_model_and_auto_review_off() {
 #[test]
 fn test_a_stored_model_no_longer_configured_stays_selected() {
     let (_runtime, harness) = rig_open(settings(true, Some(("custom", "gone-model"))));
-    let field = harness.get_by_role_and_label(Role::ComboBox, MODEL_LABEL);
-    assert_eq!(
-        field.accesskit_node().value(),
-        Some("custom/gone-model".to_string()),
+    assert!(
+        harness.query_by_label("custom/gone-model").is_some(),
         "opening the dialog does not lose a choice the provider list no longer holds"
     );
 }
@@ -157,14 +194,38 @@ fn test_save_writes_auto_review_and_the_chosen_model() {
 
     harness.get_by_label(AUTO_REVIEW).click();
     harness.run();
-    harness
-        .get_by_role_and_label(Role::ComboBox, MODEL_LABEL)
-        .click();
+    harness.get_by_label(CHOOSE_MODEL).click();
     harness.run();
-    harness
-        .get_by_role_and_label(Role::MenuItem, "openai/gpt-5")
-        .click();
+    assert!(
+        matches!(
+            harness.state().app().provider_setup,
+            Some(ProviderSetupStep::SelectProvider { .. })
+        ),
+        "Choose model opens the provider picker: {:?}",
+        harness.state().app().provider_setup
+    );
+    // The provider step discovers models asynchronously; put the model picker
+    // on the model to choose, as the flow lands there.
+    harness.state_mut().app_mut().provider_setup = Some(ProviderSetupStep::SelectModel {
+        provider_id: "openai".to_string(),
+        provider_name: "OpenAI (GPT)".to_string(),
+        models: vec![model_entry("openai", "gpt-5", "GPT-5")],
+        selected: 0,
+    });
     harness.run();
+    let session_before = harness.state().app().session.selected_model.clone();
+    harness.get_by_label(SELECT_MODEL).click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness.query_by_label("openai/gpt-5").is_some(),
+        "the chosen model is shown in the Reviews dialog"
+    );
+    assert_eq!(
+        harness.state().app().session.selected_model,
+        session_before,
+        "choosing the review model does not change the session model"
+    );
     harness.get_by_label(SAVE).click();
     harness.run();
     assert!(!is_open(&harness.ctx), "Save closes the dialog");
@@ -199,17 +260,14 @@ fn test_choosing_the_main_model_removes_the_stored_choice() {
     .expect("seed the config file");
 
     let (_runtime, mut harness) = rig_open(settings(true, Some(("openai", "gpt-5"))));
-    harness
-        .get_by_role_and_label(Role::ComboBox, MODEL_LABEL)
-        .click();
+    harness.get_by_label(USE_MAIN_MODEL).click();
     harness.run();
-    harness
-        .get_by_role_and_label(
-            Role::MenuItem,
-            "Same as main model (anthropic/claude-sonnet-4)",
-        )
-        .click();
-    harness.run();
+    assert!(
+        harness
+            .query_by_label("Same as main model (anthropic/claude-sonnet-4)")
+            .is_some(),
+        "Use main model leaves the choice undefined"
+    );
     harness.get_by_label(SAVE).click();
     harness.run();
     assert!(!is_open(&harness.ctx), "Save closes the dialog");
@@ -280,5 +338,34 @@ fn test_an_unreadable_config_opens_read_only_with_its_reason() {
         std::fs::read_to_string(config.path()).expect("read the config"),
         r#"{"vcs": {"review": "#,
         "nothing was written over the unreadable file"
+    );
+}
+
+#[test]
+fn test_cancelling_the_model_picker_keeps_the_stored_model() {
+    let (_runtime, mut harness) = rig_open(settings(true, Some(("openai", "gpt-5"))));
+    harness.get_by_label(CHOOSE_MODEL).click();
+    harness.run();
+    assert!(matches!(
+        harness.state().app().provider_setup,
+        Some(ProviderSetupStep::SelectProvider { .. })
+    ));
+    codemason_gui::dialogs::send_key(
+        &harness.ctx,
+        codemason_app_core::input_event::KeyInput {
+            key: codemason_app_core::input_event::Key::Esc,
+            mods: codemason_app_core::input_event::Modifiers::NONE,
+        },
+    );
+    harness.run();
+    harness.run();
+    assert!(harness.state().app().provider_setup.is_none());
+    assert!(
+        harness.query_by_label("openai/gpt-5").is_some(),
+        "cancelling the picker leaves the stored model in the draft"
+    );
+    assert!(
+        harness.get_by_label(SAVE).accesskit_node().is_disabled(),
+        "a cancelled pick changed nothing to save"
     );
 }

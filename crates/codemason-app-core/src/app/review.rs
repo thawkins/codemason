@@ -28,10 +28,10 @@ use codemason_config::{
 };
 use codemason_storage::{PrReview, PrReviewClaimMode, PrReviewState};
 
-use super::App;
 use super::autofix::{label_of, parse_request_ref};
 use super::helpers::from_cmd;
 use super::websearch_settings::config_file;
+use super::{App, ProviderSetupStep};
 
 /// The help text of `/review help`.
 const REVIEW_HELP: &str = "## /review - Copilot-style pull request review\n\n\
@@ -121,6 +121,58 @@ impl App {
             self.wake_autofix();
         }
         Ok(())
+    }
+
+    /// Start the provider setup flow to choose the model reviews run on
+    /// (`Agent > Setup > Reviews`, FR-019).
+    ///
+    /// The flow reuses the provider and model picker steps `/model` opens, but
+    /// records the chosen [`ReviewModelRef`] in
+    /// [`Self::review_model_pick_result`] instead of changing the session's
+    /// model. The Reviews dialog takes the result on its next frame
+    /// ([`Self::take_review_model_pick_result`]).
+    pub fn start_review_model_pick(&mut self) {
+        self.review_model_pick = true;
+        self.review_model_pick_result = None;
+        self.provider_setup = Some(ProviderSetupStep::SelectProvider {
+            selected: 0,
+            force_key_entry: false,
+        });
+    }
+
+    /// Take the provider/model a review-model pick just chose, if any.
+    ///
+    /// The Reviews dialog calls this after its picker closes and copies the
+    /// result into its draft; a pick the reader cancelled leaves nothing.
+    #[must_use]
+    pub fn take_review_model_pick_result(&mut self) -> Option<ReviewModelRef> {
+        self.review_model_pick_result.take()
+    }
+
+    /// Finish a provider-setup flow started by [`Self::start_review_model_pick`]
+    /// with `provider_id`/`model_id`, closing the flow and leaving the choice
+    /// for the Reviews dialog.
+    ///
+    /// Returns `false` (and changes nothing) when no review-model pick is
+    /// active, so the caller takes its normal model-selection path.
+    pub(crate) fn finish_review_model_pick(&mut self, provider_id: &str, model_id: &str) -> bool {
+        if !self.review_model_pick {
+            return false;
+        }
+        self.review_model_pick = false;
+        self.review_model_pick_result = Some(ReviewModelRef {
+            provider_id: provider_id.to_string(),
+            model_id: model_id.to_string(),
+        });
+        self.provider_setup = None;
+        true
+    }
+
+    /// Forget a review-model pick that was cancelled or closed without a
+    /// choice, so the next provider setup flow is a normal model selection.
+    pub(crate) fn clear_review_model_pick(&mut self) {
+        self.review_model_pick = false;
+        self.review_model_pick_result = None;
     }
 
     /// The configured models a review can run on, as `provider/model`,
