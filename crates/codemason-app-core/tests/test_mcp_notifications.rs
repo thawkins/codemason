@@ -14,11 +14,16 @@
 #![cfg(test)]
 #![allow(clippy::await_holding_lock)]
 
+use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::Arc;
 
+use codemason_agent::llm::{ChatRequest, LlmClient, StreamEvent};
+use codemason_agent::provider::{ModelInfo, Provider};
 use codemason_agent::trigger::McpNotification;
 use codemason_app_core::app::App;
 use codemason_app_core::app::mcp_notifications::MCP_NOTIFICATIONS_PER_TICK;
+use codemason_config::{Capabilities, Cost};
 use codemason_types::event::Event;
 use codemason_types::trigger::TriggerEnvelope;
 use serde_json::json;
@@ -58,6 +63,88 @@ fn enter(
     std::fs::write(global.join("codemason.json"), GLOBAL_SERVERS).expect("global config");
     let app = slash_support::app_with_session();
     (guard, env, temp, app)
+}
+
+/// Like [`enter`], but the processor's only provider never answers a chat
+/// request, so any run the test starts stays live for the test's whole body.
+fn enter_with_live_run_provider(
+    project_config: &str,
+) -> (
+    std::sync::MutexGuard<'static, ()>,
+    slash_support::EnvGuard,
+    tempfile::TempDir,
+    App,
+) {
+    let (guard, env, temp) = slash_support::enter_project(project_config);
+    let global = temp.path().join(".config").join("codemason");
+    std::fs::create_dir_all(&global).expect("global config dir");
+    std::fs::write(global.join("codemason.json"), GLOBAL_SERVERS).expect("global config");
+    let app = support::make_app_with_provider(Box::new(BlockingProvider));
+    (guard, env, temp, app)
+}
+
+/// A provider whose `chat` never finishes, holding a run in the LLM stage.
+struct BlockingProvider;
+
+#[async_trait::async_trait]
+impl Provider for BlockingProvider {
+    fn id(&self) -> &'static str {
+        "ollama"
+    }
+
+    fn name(&self) -> &'static str {
+        "Blocking Mock Ollama"
+    }
+
+    fn default_models(&self) -> Vec<ModelInfo> {
+        vec![ModelInfo {
+            id: "blocking-model".to_string(),
+            provider_id: "ollama".to_string(),
+            name: "Blocking Model".to_string(),
+            cost: Cost {
+                input: 0.0,
+                output: 0.0,
+            },
+            capabilities: Capabilities {
+                vision: false,
+                tool_use: true,
+                thinking_levels: vec![],
+                reasoning: false,
+                streaming: true,
+            },
+            context_window: 128_000,
+            max_output: Some(8_192),
+            request_multiplier: None,
+            thinking_config: None,
+        }]
+    }
+
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, serde_json::Value>,
+    ) -> anyhow::Result<Box<dyn LlmClient>> {
+        Ok(Box::new(BlockingClient))
+    }
+}
+
+/// The client [`BlockingProvider`] hands out: its `chat` waits forever.
+struct BlockingClient;
+
+#[async_trait::async_trait]
+impl LlmClient for BlockingClient {
+    async fn chat(
+        &self,
+        _request: ChatRequest,
+    ) -> anyhow::Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        std::future::pending::<()>().await;
+        unreachable!("pending never resolves")
+    }
 }
 
 /// Take the processor's receiver as startup does.
@@ -238,7 +325,7 @@ async fn test_mcp_notifications_tick_handles_at_most_32() {
 /// makes its server push again (with any payload) cannot loop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_mcp_notifications_no_second_run_while_one_is_live() {
-    let (_guard, _env, _temp, mut app) = enter(CONFIG_ON);
+    let (_guard, _env, _temp, mut app) = enter_with_live_run_provider(CONFIG_ON);
     let manager = support::attach_leader_runtime(&mut app);
     wire(&mut app);
     let session = focused(&app);

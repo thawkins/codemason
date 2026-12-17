@@ -765,7 +765,9 @@ pub fn is_token_overflow_error_message(error_msg: &str) -> bool {
     msg.contains("prompt token count") && msg.contains("exceeds")
         || msg.contains("context_length_exceeded")
         || msg.contains("maximum context length")
+        || msg.contains("max context length")
         || msg.contains("prompt is too long")
+        || msg.contains("prompt too long")
         || msg.contains("input too large")
 }
 

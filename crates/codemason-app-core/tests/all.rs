@@ -547,6 +547,8 @@ mod test_research_viewer;
 mod test_review_command;
 #[path = "test_review_request.rs"]
 mod test_review_request;
+#[path = "test_review_settings.rs"]
+mod test_review_settings;
 #[path = "test_rollback_flow.rs"]
 mod test_rollback_flow;
 #[path = "test_router_save_dialog.rs"]

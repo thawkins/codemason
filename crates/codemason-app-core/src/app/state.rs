@@ -3847,6 +3847,14 @@ pub struct App {
     pub git_branch: Option<String>,
     /// Provider setup dialog state, if the dialog is open.
     pub provider_setup: Option<ProviderSetupStep>,
+    /// Whether the open provider setup flow is choosing the model reviews run
+    /// on for the `Agent > Setup > Reviews` dialog rather than switching the
+    /// session's model. While set, a chosen provider/model is left in
+    /// [`Self::review_model_pick_result`] and the session model is untouched.
+    pub review_model_pick: bool,
+    /// Provider/model chosen for the Reviews dialog's model field, waiting for
+    /// the dialog to take it (`App::take_review_model_pick_result`).
+    pub review_model_pick_result: Option<codemason_config::ReviewModelRef>,
     /// Currently configured provider, if any.
     pub configured_provider: Option<ConfiguredProvider>,
     /// Provider registry for querying available models.

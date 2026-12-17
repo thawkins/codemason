@@ -476,6 +476,9 @@ impl Shell {
                 Some(MenuAction::WebsearchTest) => {
                     dialogs::websearch_test::open(ctx, Some(&sources.runtime));
                 }
+                Some(MenuAction::Reviews) => {
+                    dialogs::reviews::open_for_app(ctx, &self.app);
+                }
                 Some(MenuAction::SpecCreate) => dialogs::spec_create::open(ctx),
                 Some(MenuAction::SpecList) => {
                     sources.runtime.block_on(self.app.spec_list_from_menu());
@@ -632,6 +635,7 @@ impl Shell {
             }
             dialogs::websearch::show(ui.ctx(), &mut self.app, &palette);
             dialogs::websearch_test::show(ui.ctx(), &palette);
+            dialogs::reviews::show(ui.ctx(), &mut self.app, &palette);
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
             {
@@ -953,6 +957,7 @@ impl Shell {
                 let runtime = self.runtime();
                 dialogs::websearch_test::open(ctx, runtime.as_ref());
             }
+            MenuAction::Reviews => dialogs::reviews::open_for_app(ctx, &self.app),
             MenuAction::SpecCreate => dialogs::spec_create::open(ctx),
             MenuAction::SpecImplement => {
                 let specs_root = self.app.cwd_path.join("specs");

@@ -1544,6 +1544,12 @@ cannot turn reviews on or choose the model that reads its code.
 /review status              # on/off, the model in effect and the last review
 ```
 
+In the GUI, the Agent tab's **Setup** group carries **Reviews**: its dialog
+sets the provider/model reviews run on - **Choose model...** opens the
+provider and model pickers, and **Use main model** (or leaving it undefined)
+makes reviews use the main agent's model - and the **Auto-Review** switch, the
+same `vcs.review.enabled` setting `/review on` and `/review off` write.
+
 With reviews on, a pull request Auto-fix watches is reviewed once, by itself,
 the first time the watcher sees it - open, from a branch of the same repository
 and with no review recorded yet. A pull request from a fork is reviewed only

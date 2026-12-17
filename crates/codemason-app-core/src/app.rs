@@ -62,6 +62,7 @@ mod research;
 mod reverse;
 mod review;
 pub use self::project_services::ProjectServices;
+pub use self::review::ReviewSettings;
 pub mod store_cache;
 pub use self::store_cache::{
     CacheSlot, CacheView, CachedIndex, ConnectorSlot, PluginSlot, RefreshError, SharedStoreCache,

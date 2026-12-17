@@ -1547,6 +1547,7 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
         )
     {
         app.provider_setup = None;
+        app.clear_review_model_pick();
         return;
     }
 
@@ -1600,6 +1601,7 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
         ProviderSetupStep::Done { .. } => {
             // Any key closes the done screen and triggers a health check
             app.provider_setup = None;
+            app.clear_review_model_pick();
             app.check_provider_health();
         }
         ProviderSetupStep::SelectAgent { agents, selected } => {
@@ -1738,6 +1740,9 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
                     return;
                 }
                 if pid == "router" {
+                    if app.finish_review_model_pick("router", "router") {
+                        return;
+                    }
                     let providers = App::get_configured_providers_for_router(&app.storage);
                     if providers.is_empty() {
                         app.status =
@@ -1870,6 +1875,9 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
                     });
                 }
             } else if pid == "router" {
+                if app.finish_review_model_pick("router", "router") {
+                    return;
+                }
                 // The Model Router is a virtual provider with no API key of
                 // its own. Selecting it from the provider picker opens the
                 // router cluster setup panel, mirroring `/provider router`.
@@ -2155,6 +2163,9 @@ fn on_select_model(
         }
         Key::Enter => {
             if let Some(entry) = models.get(selected).cloned() {
+                if app.finish_review_model_pick(&provider_id, &entry.id) {
+                    return;
+                }
                 // Ollama-family providers are boolean thinkers, but model
                 // detection of reasoning support is unreliable. Always
                 // show the reasoning selector so the user can override it.
@@ -2193,6 +2204,13 @@ fn on_select_model(
                         model_name: Some(model_name),
                     });
                 }
+            } else if app.review_model_pick {
+                app.provider_setup = Some(ProviderSetupStep::SelectModel {
+                    provider_id,
+                    provider_name,
+                    models,
+                    selected,
+                });
             } else {
                 app.provider_setup = Some(ProviderSetupStep::Done {
                     provider_name,
@@ -2246,6 +2264,9 @@ fn on_select_azure_resource(
         }
         Key::Enter => {
             if let Some(entry) = entries.get(selected) {
+                if app.finish_review_model_pick("azure_resource", &entry.id) {
+                    return;
+                }
                 // Persist selection (include api_type for re-hydration)
                 let payload = serde_json::json!({
                     "id": entry.id,
@@ -2344,6 +2365,9 @@ fn on_select_thinking_level(
             });
         }
         Key::Enter => {
+            if app.finish_review_model_pick(&provider_id, &model.id) {
+                return;
+            }
             let level = model
                 .thinking_levels
                 .get(selected)
@@ -3051,6 +3075,7 @@ fn handle_router_setup_key(app: &mut App, key: KeyInput) {
     match key.key {
         Key::Esc => {
             app.provider_setup = None;
+            app.clear_review_model_pick();
             return;
         }
         Key::Tab => {

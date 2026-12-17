@@ -4416,6 +4416,51 @@ pub fn persist_review_model(model: Option<&ReviewModelRef>) -> anyhow::Result<Pa
     })
 }
 
+/// Save the `vcs.review` switch and chosen model together in one edit of the
+/// user-global configuration file (FR-002, FR-007, FR-008, FR-009).
+///
+/// The dialog that edits both settings writes them in one edit, so a failure
+/// leaves neither half written. Like [`persist_review_enabled`] and
+/// [`persist_review_model`], the edit writes only the user-global file (or the
+/// `--config` file) through [`Config::edit_global_config`], leaves every other
+/// key alone, and writes nothing when the file already holds the requested
+/// state. With `model` `None` the `model` key is removed so the review falls
+/// back to the main model (FR-019).
+///
+/// Returns the path that was edited.
+///
+/// # Errors
+///
+/// As [`Config::edit_global_config`], and when an existing `vcs` or
+/// `vcs.review` key holds a value that is not a JSON object.
+pub fn persist_review_settings(
+    enabled: bool,
+    model: Option<&ReviewModelRef>,
+) -> anyhow::Result<PathBuf> {
+    Config::edit_global_config(|root| {
+        let review = review_section_mut(root)?;
+        let mut changed = false;
+        let enabled_value = serde_json::Value::Bool(enabled);
+        if review.get("enabled") != Some(&enabled_value) {
+            review.insert("enabled".to_string(), enabled_value);
+            changed = true;
+        }
+        match model {
+            Some(model) => {
+                let value = serde_json::to_value(model)?;
+                if review.get("model") != Some(&value) {
+                    review.insert("model".to_string(), value);
+                    changed = true;
+                }
+            }
+            None => {
+                changed |= review.remove("model").is_some();
+            }
+        }
+        Ok(changed)
+    })
+}
+
 /// The `vcs.review` object of a raw config root, creating `vcs` and `review`
 /// when they are absent or `null`.
 ///

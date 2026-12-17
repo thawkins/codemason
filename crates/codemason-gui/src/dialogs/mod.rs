@@ -70,6 +70,7 @@ pub mod research_table_tab;
 pub mod research_view;
 pub mod research_view_tabs;
 pub mod review_it;
+pub mod reviews;
 pub mod router;
 pub mod session_menu;
 pub mod shortcuts;
@@ -386,6 +387,7 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || memory_edit::is_open(ctx)
         || wrap_it::is_open(ctx)
         || review_it::is_open(ctx)
+        || reviews::is_open(ctx)
         || websearch::is_open(ctx)
         || websearch_test::is_open(ctx)
 }

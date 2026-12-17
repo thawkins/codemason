@@ -37,9 +37,36 @@ pub fn make_app() -> App {
 #[allow(dead_code)]
 #[must_use]
 pub fn make_app_with_storage(storage: Arc<Storage>) -> App {
+    make_app_with_registry(storage, Arc::new(provider::create_default_registry()))
+}
+
+/// Build an [`App`] over an in-memory database whose provider registry holds
+/// only `provider`.
+///
+/// A test that needs a run to stay inside a stage (for example, a model whose
+/// `chat` never answers while the test inspects the live run) installs its
+/// mock here; replacing the default registry makes the agent's resolved model
+/// deterministic.
+#[allow(dead_code)]
+#[must_use]
+pub fn make_app_with_provider(provider: Box<dyn provider::Provider>) -> App {
+    let mut registry = provider::ProviderRegistry::new();
+    registry.register(provider);
+    make_app_with_registry(
+        Arc::new(Storage::open_in_memory().expect("in-memory storage")),
+        Arc::new(registry),
+    )
+}
+
+/// Build an [`App`] over `storage` with an explicit `provider_registry`.
+#[allow(dead_code)]
+#[must_use]
+pub fn make_app_with_registry(
+    storage: Arc<Storage>,
+    provider_registry: Arc<provider::ProviderRegistry>,
+) -> App {
     codemason_app_core::app::use_scratch_log_root_for_tests();
     let event_bus = Arc::new(EventBus::default());
-    let provider_registry = Arc::new(provider::create_default_registry());
     let tool_registry = Arc::new(tool::create_default_registry());
     let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![])));
     let session_manager = Arc::new(SessionManager::new(storage.clone(), event_bus.clone()));

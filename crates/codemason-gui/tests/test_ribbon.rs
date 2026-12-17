@@ -13,6 +13,7 @@ use codemason_gui::Shell;
 use codemason_gui::dialogs::about::is_open as about_open;
 use codemason_gui::dialogs::cleanup::is_open as cleanup_open;
 use codemason_gui::dialogs::review_it::is_open as review_it_open;
+use codemason_gui::dialogs::reviews::is_open as reviews_open;
 use codemason_gui::dialogs::spec_create::is_open as spec_create_open;
 use codemason_gui::dialogs::spec_implement::is_open as spec_implement_open;
 use codemason_gui::dialogs::swarm::is_open as swarm_open;
@@ -88,7 +89,8 @@ fn test_ribbon_commands_are_ones_the_window_has() {
                 | MenuAction::ResearchCancel
                 | MenuAction::Cron
                 | MenuAction::Websearch
-                | MenuAction::WebsearchTest,
+                | MenuAction::WebsearchTest
+                | MenuAction::Reviews,
             )
             | RibbonAction::Files(_) => {}
         }
@@ -388,13 +390,14 @@ fn click_ribbon_entry(harness: &mut Harness<'static, Shell>, tab: &str, entry: &
 fn test_every_ribbon_dialog_entry_opens_without_sources() {
     // Each entry a click opens a dialog for, with the tab it sits on and the
     // module's own `is_open`.
-    let dialogs: [(&str, &str, fn(&egui::Context) -> bool); 10] = [
+    let dialogs: [(&str, &str, fn(&egui::Context) -> bool); 11] = [
         ("Config", "Websearch", websearch_open),
         ("Config", "Websearch test", websearch_test_open),
         ("Help", "About", about_open),
         ("Agent", "Swarm", swarm_open),
         ("Agent", "Wrap it", wrap_it_open),
         ("Agent", "Review it", review_it_open),
+        ("Agent", "Reviews", reviews_open),
         ("Agent", "Cleanup", cleanup_open),
         ("Insert", "Template", template_open),
         ("Spec", "Create", spec_create_open),

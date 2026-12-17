@@ -1239,7 +1239,7 @@ impl App {
     /// Wakes the watcher after a setting that makes it act is turned on, so a
     /// request that is already due is handled on the next poll rather than a
     /// period later.
-    fn wake_autofix(&self) {
+    pub(crate) fn wake_autofix(&self) {
         if let Some(wake) = &self.autofix_wake {
             wake.notify_one();
         }

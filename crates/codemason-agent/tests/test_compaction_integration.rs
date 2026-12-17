@@ -302,6 +302,166 @@ async fn test_pre_send_compaction_fires_and_persists_compaction_message() {
     );
 }
 
+/// A provider whose static catalogue is empty (the shape Ollama Cloud has):
+/// its model's context window lives only in the persisted discovered-model
+/// cache the model picker reads.
+#[derive(Clone)]
+struct DiscoveredModelsOnlyProvider {
+    captured_requests: Arc<Mutex<Vec<ChatRequest>>>,
+}
+
+struct DiscoveredModelsOnlyClient {
+    captured_requests: Arc<Mutex<Vec<ChatRequest>>>,
+}
+
+#[async_trait::async_trait]
+impl LlmClient for DiscoveredModelsOnlyClient {
+    async fn chat(
+        &self,
+        request: ChatRequest,
+    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
+        self.captured_requests
+            .lock()
+            .expect("captured requests lock")
+            .push(request);
+        Ok(Box::pin(stream::iter(vec![
+            StreamEvent::TextDelta {
+                text: "## Objective\n- proceed".to_string(),
+            },
+            StreamEvent::Finish {
+                reason: LlmFinishReason::Stop,
+            },
+        ])))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for DiscoveredModelsOnlyProvider {
+    fn id(&self) -> &'static str {
+        "ollama"
+    }
+
+    fn name(&self) -> &'static str {
+        "Discovered Models Mock Ollama"
+    }
+
+    fn default_models(&self) -> Vec<ModelInfo> {
+        Vec::new()
+    }
+
+    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
+        self
+    }
+
+    async fn create_client(
+        &self,
+        _api_key: &str,
+        _base_url: Option<&str>,
+        _options: &HashMap<String, serde_json::Value>,
+    ) -> Result<Box<dyn LlmClient>> {
+        Ok(Box::new(DiscoveredModelsOnlyClient {
+            captured_requests: Arc::clone(&self.captured_requests),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn test_pre_send_compaction_reads_discovered_model_context_window() {
+    // Ollama Cloud's static catalogue is empty, so the resolved context window
+    // must come from the discovered-model cache: with the 128k default the
+    // summary prompt is sent with the whole history and the provider rejects
+    // it for exceeding the real window.
+    let captured_requests = Arc::new(Mutex::new(Vec::new()));
+    let mut provider_registry = ProviderRegistry::new();
+    provider_registry.register(Box::new(DiscoveredModelsOnlyProvider {
+        captured_requests: Arc::clone(&captured_requests),
+    }));
+
+    let event_bus = Arc::new(EventBus::new(32));
+    let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
+    storage
+        .set_discovered_models(
+            "ollama",
+            &serde_json::to_string(&vec![ModelInfo {
+                id: "qwen3:latest".to_string(),
+                provider_id: "ollama".to_string(),
+                name: "Qwen3".to_string(),
+                cost: Cost {
+                    input: 0.0,
+                    output: 0.0,
+                },
+                capabilities: Capabilities {
+                    reasoning: false,
+                    streaming: true,
+                    vision: false,
+                    tool_use: true,
+                    thinking_levels: vec![],
+                },
+                context_window: 10_000,
+                max_output: Some(8_192),
+                request_multiplier: None,
+                thinking_config: None,
+            }])
+            .expect("serialize discovered model"),
+        )
+        .expect("seed discovered models");
+    let session_manager = Arc::new(SessionManager::new(storage.clone(), event_bus.clone()));
+    let tool_registry = Arc::new(tool::create_default_registry());
+    let permission_checker = Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![])));
+    let mut config = codemason_config::Config::default();
+    config.compaction.keep.tokens = Some(0.8);
+
+    let processor = processor_fixture::processor(
+        session_manager.clone(),
+        Arc::new(provider_registry),
+        tool_registry,
+        permission_checker,
+        event_bus,
+        Some(config),
+    );
+    let working_dir = crate::test_temp_dir().expect("tempdir");
+    let session = session_manager
+        .create_session(working_dir.path().to_path_buf())
+        .expect("session should be created");
+    seed_long_history(&storage, &session.id);
+
+    let mut agent = AgentInfo::new("general", "General");
+    agent.model = Some(ModelRef {
+        provider_id: "ollama".to_string(),
+        model_id: "qwen3:latest".to_string(),
+    });
+
+    let reply = processor
+        .process_message(
+            &session.id,
+            "please continue",
+            &agent,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("process_message should succeed");
+
+    assert!(reply.text_content().contains("proceed"));
+    let captured = captured_requests.lock().expect("captured requests lock");
+    assert_eq!(
+        captured.len(),
+        2,
+        "expected summarisation + real request, got {}",
+        captured.len()
+    );
+    assert!(
+        captured[0].tools.is_empty(),
+        "the first request should be the summarisation call"
+    );
+    let stored = storage
+        .get_messages(&session.id)
+        .expect("get_messages should succeed");
+    assert!(
+        stored.iter().any(|m| m.role == Role::Compaction),
+        "expected a Role::Compaction message in storage after compaction"
+    );
+}
+
 #[tokio::test]
 async fn test_pre_send_compaction_skipped_when_auto_disabled() {
     // When `compaction.auto` is false, the pre-send path must not run even if
