@@ -421,14 +421,18 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_agent_notice(message);
             }
-            // A trigger fired for a session that is not open: keep the
-            // notice until it is (`load_session` shows it).
+            // A notice raised in a session that is not on screen is kept until
+            // that session is opened (`load_session` shows it): a review's
+            // outcome for a background session or one the reader moved away from
+            // (spec `prreview` FR-014), a trigger that fired, a background run's
+            // own notices. Dropping them left a review's result nowhere to be
+            // seen.
             Event::AgentNotice {
                 ref session_id,
                 ref message,
-            } if message.starts_with(crate::app::trigger_poller::TRIGGER_NOTICE_PREFIX) => {
+            } => {
                 if let Err(e) = self.storage.add_session_notice(session_id, message) {
-                    tracing::warn!(%session_id, error = %e, "could not keep a trigger notice");
+                    tracing::warn!(%session_id, error = %e, "could not keep a notice");
                 }
             }
             Event::AgentError {

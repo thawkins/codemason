@@ -31,7 +31,7 @@
 //! The press still only offers the merge when there is something to merge. The
 //! session's binding is read first ([`App::session_request_of`]), and a session
 //! bound to nothing is refused before any request is made. A bound request is
-//! then read from its forge ([`fetch_snapshot`]) and asked whether it is green
+//! then read from its forge ([`fetch_snapshot_with_reviews`]) and asked whether it is green
 //! and mergeable - the same `ready` verdict Auto-fix's "ready to merge" notice
 //! and Auto-merge act on, which is fail-closed: a running check, a failing
 //! check, a conflict, an unresolved review thread, a reviewer still asking for
@@ -62,11 +62,12 @@
 use std::sync::Arc;
 
 use codemason_agent::autofix::{
-    MergeOutcome, Snapshot, TriggerKind, fetch_snapshot, merge_request,
+    MergeOutcome, Snapshot, TriggerKind, automatic_review_can_start, fetch_snapshot_with_reviews,
+    merge_request, review_hold,
 };
 use codemason_agent::project::ProjectRemote;
 use codemason_agent::project::requests::{RequestSource, RequestState};
-use codemason_storage::SessionRequest;
+use codemason_storage::{SessionRequest, Storage};
 
 use super::App;
 use super::autofix::label_of;
@@ -253,6 +254,12 @@ fn why_not_ready(snapshot: &Snapshot) -> String {
 /// Read the request, decide, and merge it when the check allows - the whole
 /// round trip one press spawns.
 ///
+/// The readiness verdict is the one Auto-merge acts on (spec `prreview`
+/// FR-032, FR-033): the reviews codemason recorded as posted on the request
+/// count as review items ([`fetch_snapshot_with_reviews`]), and an automatic
+/// review that is due or running holds the verdict back ([`review_hold`]), so
+/// the press cannot merge what Auto-merge would refuse.
+///
 /// Both the read and the merge name the request through `remote`, which
 /// [`App::merge_source_for`] built from the session's binding, and the merge
 /// carries the checked commit as its precondition. The press cannot be
@@ -261,18 +268,23 @@ fn why_not_ready(snapshot: &Snapshot) -> String {
 /// # Arguments
 ///
 /// * `source` - the forge client for the binding's host.
+/// * `request` - the bound request, naming the forge, repository and number.
 /// * `remote` - the binding's host and repository.
-/// * `number` - the request's number or iid.
-/// * `label` - the request as the forge names it, for the messages.
-/// * `url` - the request's browser URL, for the report.
+/// * `storage` - where the reviews codemason recorded are read from.
+/// * `review_enabled` - whether `vcs.review.enabled` is on.
+/// * `review_due` - whether an automatic review can start at all: a watcher is
+///   running with a reviewer wired.
 async fn check_and_merge(
     source: &RequestSource,
+    request: &SessionRequest,
     remote: &ProjectRemote,
-    number: u64,
-    label: &str,
-    url: &str,
+    storage: &Storage,
+    review_enabled: bool,
+    review_due: bool,
 ) -> MergeResult {
-    let snapshot = match fetch_snapshot(source, remote, number).await {
+    let label = label_of(request);
+    let number = request.number;
+    let snapshot = match fetch_snapshot_with_reviews(storage, source, remote, number).await {
         Ok(snapshot) => snapshot,
         Err(e) => {
             return MergeResult::Refuse {
@@ -285,18 +297,35 @@ async fn check_and_merge(
             };
         }
     };
-    let head_sha = match merge_verdict(label, &snapshot) {
+    // spec `prreview` FR-033: a review that is due or running holds the verdict
+    // back here as it does Auto-merge, and a review that can never start is
+    // never held for.
+    let due = review_due && automatic_review_can_start(storage, request, remote.kind, &snapshot);
+    if let Some(reason) = review_hold(
+        storage,
+        request,
+        remote.kind,
+        &snapshot,
+        review_enabled,
+        due,
+    ) {
+        return MergeResult::Refuse {
+            message: format!("{label} cannot be merged: {reason}."),
+        };
+    }
+    let head_sha = match merge_verdict(&label, &snapshot) {
         MergeVerdict::Refuse { message } => return MergeResult::Refuse { message },
         MergeVerdict::Ready { head_sha } => head_sha,
     };
+    let url = request.web_url.clone();
     // A press is a one-shot request made by the reader, not a setting that can
     // be turned off mid-flight, so the merge is never cancelled from here. The
     // commit it lands is pinned by `snapshot.head_sha`.
     let always_armed = || true;
     match merge_request(source, remote, number, &snapshot, &always_armed).await {
         Ok(MergeOutcome::Merged(note)) => MergeResult::Merged {
-            label: label.to_string(),
-            url: url.to_string(),
+            label,
+            url,
             head_sha,
             note,
         },
@@ -454,13 +483,29 @@ impl App {
                 return;
             }
         };
-        let label = label_of(&request);
-        let url = request.web_url.clone();
-        let number = request.number;
         let slot = Arc::clone(&self.merge_it_check);
+        // spec `prreview` FR-032, FR-033: the press reads the verdict Auto-merge
+        // acts on, which knows the reviews codemason recorded and the automatic
+        // review that is due or running.
+        let storage = Arc::clone(&self.storage);
+        let review_enabled = self
+            .session_processor
+            .load_config_cached()
+            .vcs
+            .review
+            .enabled();
+        let review_due = self.autofix_wake.is_some() && self.review_engine().is_ok();
         self.status = "merge it: checking the request...".to_string();
         tokio::spawn(async move {
-            let result = check_and_merge(&source, &remote, number, &label, &url).await;
+            let result = check_and_merge(
+                &source,
+                &request,
+                &remote,
+                &storage,
+                review_enabled,
+                review_due,
+            )
+            .await;
             let mut guard = recover_poisoned(slot.lock(), "merge_it_check");
             *guard = Some(MergeCheck { session_id, result });
         });

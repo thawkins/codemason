@@ -546,6 +546,41 @@ pub async fn fetch_snapshot(
     .await
 }
 
+/// [`fetch_snapshot`], counting the reviews codemason recorded as posted on the
+/// request as review items, as the Auto-fix watcher's poll does (spec `prreview`
+/// FR-029, FR-032).
+///
+/// This is the readiness verdict a caller outside a poll (**Merge it**) must
+/// use: without the recorded reviews the review's own comments and review body
+/// look like the token user's own notes, and a finding that is still open would
+/// not hold the verdict back.
+///
+/// # Errors
+///
+/// Returns [`FetchError::Other`] when the recorded reviews cannot be read (an
+/// unreadable review state is never taken as no findings), and whatever
+/// [`fetch_snapshot`] returns for a failed read.
+pub async fn fetch_snapshot_with_reviews(
+    storage: &Storage,
+    source: &RequestSource,
+    remote: &ProjectRemote,
+    number: u64,
+) -> Result<Snapshot, FetchError> {
+    let recorded = if remote.kind == RemoteKind::GitHub {
+        match storage.posted_pr_reviews(&remote.host, &remote.path, number) {
+            Ok(reviews) => RecordedReviews::from_reviews(&reviews),
+            Err(e) => {
+                return Err(FetchError::Other(format!(
+                    "could not read the recorded reviews: {e}"
+                )));
+            }
+        }
+    } else {
+        RecordedReviews::default()
+    };
+    fetch_snapshot_with(source, remote, number, &mut TokenUsers::new(), &recorded).await
+}
+
 /// The token user of each forge host, as read once per watcher poll (AF-06).
 ///
 /// Every binding on one host is polled with that host's credentials, so the
@@ -2718,6 +2753,18 @@ pub type SourceResolver = Arc<dyn Fn(&ProjectRemote) -> Option<RequestSource> + 
 /// automatic review puts on the ready verdict and Auto-merge (FR-033).
 pub type ReviewEnabled = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// What an automatic first review of a request runs with: the watcher's
+/// reviewer, the bound session's project and that project's stored remote for
+/// the request (spec `prreview` FR-012, FR-013).
+struct AutomaticReview {
+    /// The reviewer that runs the review.
+    reviewer: Arc<PrReviewer>,
+    /// The bound session's project, whose checkout the review fetches from.
+    project: Project,
+    /// The project's remote for the bound request.
+    remote: ProjectRemote,
+}
+
 /// Polls bound sessions with Auto-fix on and publishes
 /// [`Event::AutofixTrigger`] for what is new (spec SESSIONMENU D5).
 pub struct AutofixWatcher {
@@ -2786,6 +2833,188 @@ impl std::fmt::Debug for AutofixWatcher {
             .field("poll", &self.poll)
             .field("wake_on_green", &self.wake_on_green)
             .finish_non_exhaustive()
+    }
+}
+
+/// The project the bound session belongs to, read from storage by the
+/// session's project record and, failing that, by its directory
+/// (spec `prreview` FR-013).
+fn project_for_session(storage: &Storage, session_id: &str) -> Option<Project> {
+    let project_id = match storage.session_project_id(session_id) {
+        Ok(Some(id)) => Some(id),
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                session_id,
+                "autofix: could not read the session's project"
+            );
+            return None;
+        }
+    };
+    if let Some(id) = project_id {
+        return match storage.get_project(&id) {
+            Ok(Some(row)) => Some(Project::from(row)),
+            Ok(None) => {
+                tracing::warn!(
+                    session_id,
+                    "autofix: the session's project is not on record"
+                );
+                None
+            }
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "autofix: could not read the session's project"
+                );
+                None
+            }
+        };
+    }
+    // A session with no project on record resolves through its directory,
+    // as the window's own project lookup does.
+    let directory = match storage.get_session(session_id) {
+        Ok(Some(session)) => session.directory,
+        Ok(None) => {
+            tracing::warn!(session_id, "autofix: the bound session is not on record");
+            return None;
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                session_id,
+                "autofix: could not read the bound session"
+            );
+            return None;
+        }
+    };
+    match storage.project_for_directory(&directory) {
+        Ok(row) => Some(Project::from(row)),
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                session_id,
+                "autofix: could not resolve the session's project"
+            );
+            None
+        }
+    }
+}
+
+/// The project's stored remote when it is the GitHub remote of `binding`'s
+/// request: the same host and repository, compared case-insensitively because a
+/// git remote and a session's binding can spell them differently (spec
+/// `prreview` FR-013).
+///
+/// `None` also when the project has no remote at all; the mismatch is logged
+/// because a review that cannot start is worth a warning.
+fn review_remote(project: &Project, binding: &SessionRequest) -> Option<ProjectRemote> {
+    match project.remote.clone() {
+        Some(stored)
+            if stored.kind == RemoteKind::GitHub
+                && stored.host.eq_ignore_ascii_case(&binding.host)
+                && stored.path.eq_ignore_ascii_case(&binding.repo) =>
+        {
+            Some(stored)
+        }
+        _ => {
+            tracing::warn!(
+                session_id = binding.session_id.as_str(),
+                "autofix: the project's remote does not match the bound request; no automatic \
+                 review"
+            );
+            None
+        }
+    }
+}
+
+/// Whether an automatic first review of `binding`'s request can start: the
+/// request is a GitHub pull request from a branch of the same repository, and
+/// the bound session's project resolves with a GitHub remote for it (spec
+/// `prreview` FR-012, FR-013).
+///
+/// The watcher asks this of a real reviewer too
+/// ([`AutofixWatcher::start_automatic_review`]); a caller outside a poll
+/// (**Merge it**) asks it to know whether [`review_hold`]'s "due" hold applies,
+/// so a review that can never start never holds a verdict.
+#[must_use]
+pub fn automatic_review_can_start(
+    storage: &Storage,
+    binding: &SessionRequest,
+    kind: RemoteKind,
+    snap: &Snapshot,
+) -> bool {
+    kind == RemoteKind::GitHub
+        && snap.same_repo
+        && project_for_session(storage, binding.session_id.as_str())
+            .and_then(|project| review_remote(&project, binding))
+            .is_some()
+}
+
+/// Why an automatic review holds `snap`'s request back, or `None` when no
+/// review is due or running (spec `prreview` FR-033).
+///
+/// An automatic review is **due** while `review_enabled` is on, the request is
+/// an open GitHub pull request from a branch of the same repository (FR-012),
+/// no review of it has been recorded, and one can actually start (`review_due`,
+/// from [`automatic_review_can_start`] and a reviewer); it is **running** while
+/// the latest recorded review is a `running` row younger than
+/// [`PR_REVIEW_ABANDONED_AFTER_MINS`]. A posted review's findings hold the
+/// verdict themselves (FR-032), and a failed or abandoned review, or turning the
+/// feature off, ends the hold.
+///
+/// A review state that cannot be read is a hold too: unknown is never reported
+/// ready, and Auto-merge must not act on it either.
+///
+/// The Auto-fix watcher and **Merge it** both ask this, so the button refuses
+/// what Auto-merge refuses.
+#[must_use]
+pub fn review_hold(
+    storage: &Storage,
+    binding: &SessionRequest,
+    kind: RemoteKind,
+    snap: &Snapshot,
+    review_enabled: bool,
+    review_due: bool,
+) -> Option<String> {
+    if !review_enabled {
+        return None;
+    }
+    if kind != RemoteKind::GitHub || snap.state != RequestState::Open || !snap.same_repo {
+        return None;
+    }
+    let last = match storage.last_pr_review(&binding.host, &binding.repo, binding.number) {
+        Ok(last) => last,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                session_id = %binding.session_id,
+                "autofix: could not read the recorded reviews"
+            );
+            return Some("the review state could not be read".to_string());
+        }
+    };
+    match last {
+        None if review_due => Some("an automatic review is due".to_string()),
+        // No review is due, or the one that is cannot start: nothing will
+        // record a row, so there is nothing to wait for.
+        None => None,
+        Some(review) if review.state == PrReviewState::Running => {
+            // A running row past the abandonment window is a process that
+            // died mid-review (FR-017): it is no longer a review to wait
+            // for. An unreadable start time counts as live, the safe side.
+            let abandoned =
+                chrono::DateTime::parse_from_rfc3339(&review.started_at).is_ok_and(|started| {
+                    chrono::Utc::now() - started.with_timezone(&chrono::Utc)
+                        >= chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)
+                });
+            (!abandoned).then(|| "a review is running".to_string())
+        }
+        // Posted: its findings are known and FR-032 holds the verdict for
+        // any that are still open. Failed: the automatic review gave up and
+        // does not run again (FR-027).
+        Some(_) => None,
     }
 }
 
@@ -3206,55 +3435,47 @@ impl AutofixWatcher {
     ///
     /// A request that cannot be reviewed automatically is logged and left for
     /// the next tick: nothing here fails or delays the poll.
+    ///
+    /// # Returns
+    ///
+    /// Whether an automatic review of the request is due or running: this call
+    /// started one, or one it started earlier is still in flight. `false` when
+    /// none is due, and when one cannot start at all (no reviewer, reviews off,
+    /// the request ineligible, the session's project or its remote not
+    /// resolvable, or no async runtime). [`review_hold`] holds the ready
+    /// verdict only for what this returns `true` for, so a review that can
+    /// never be recorded never blocks the verdict (FR-033).
     fn start_automatic_review(
         &self,
         binding: &SessionRequest,
         kind: RemoteKind,
         snap: &Snapshot,
         source: &RequestSource,
-    ) {
-        let Some(reviewer) = &self.reviewer else {
-            return;
+    ) -> bool {
+        let Some(AutomaticReview {
+            reviewer,
+            project,
+            remote,
+        }) = self.automatic_review_target(binding, kind, snap)
+        else {
+            return false;
         };
-        if !(self.review_enabled)() {
-            return;
-        }
-        if kind != RemoteKind::GitHub || !snap.same_repo {
-            return;
-        }
         let session_id = binding.session_id.as_str();
         match self
             .storage
             .last_pr_review(&binding.host, &binding.repo, binding.number)
         {
             Ok(None) => {}
-            Ok(Some(_)) => return,
+            Ok(Some(_)) => return false,
             Err(e) => {
                 tracing::warn!(
                     error = %e,
                     session_id,
                     "autofix: could not read the recorded reviews"
                 );
-                return;
+                return false;
             }
         }
-        // The review fetches the pull request's commits from the project's
-        // checkout (FR-013), so both the checkout and the name of the remote to
-        // fetch from must be known.
-        let Some(project) = self.project_for_session(session_id) else {
-            return;
-        };
-        let Some(remote) = project.remote.clone().filter(|stored| {
-            stored.kind == RemoteKind::GitHub
-                && stored.host.eq_ignore_ascii_case(&binding.host)
-                && stored.path.eq_ignore_ascii_case(&binding.repo)
-        }) else {
-            tracing::warn!(
-                session_id,
-                "autofix: the project's remote does not match the bound request; no automatic review"
-            );
-            return;
-        };
         let key: RequestKey = (binding.host.clone(), binding.repo.clone(), binding.number);
         {
             let mut in_flight = self
@@ -3262,7 +3483,8 @@ impl AutofixWatcher {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if !in_flight.insert(key.clone()) {
-                return;
+                // A review this watcher started earlier is still in flight.
+                return true;
             }
         }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
@@ -3274,7 +3496,7 @@ impl AutofixWatcher {
                 session_id,
                 "autofix: no async runtime for an automatic review"
             );
-            return;
+            return false;
         };
         let target = ReviewTarget {
             project,
@@ -3295,7 +3517,6 @@ impl AutofixWatcher {
             repo = %binding.repo,
             "autofix: starting the automatic review"
         );
-        let reviewer = Arc::clone(reviewer);
         let in_flight = Arc::clone(&self.reviews_in_flight);
         let wake = Arc::clone(&self.wake);
         handle.spawn(async move {
@@ -3310,131 +3531,44 @@ impl AutofixWatcher {
                 wake.notify_one();
             }
         });
+        true
     }
 
-    /// The project the bound session belongs to, read from storage by the
-    /// session's project record and, failing that, by its directory
-    /// (spec `prreview` FR-013).
-    fn project_for_session(&self, session_id: &str) -> Option<Project> {
-        let project_id = match self.storage.session_project_id(session_id) {
-            Ok(Some(id)) => Some(id),
-            Ok(None) => None,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    session_id,
-                    "autofix: could not read the session's project"
-                );
-                return None;
-            }
-        };
-        if let Some(id) = project_id {
-            return match self.storage.get_project(&id) {
-                Ok(Some(row)) => Some(Project::from(row)),
-                Ok(None) => {
-                    tracing::warn!(
-                        session_id,
-                        "autofix: the session's project is not on record"
-                    );
-                    None
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        session_id,
-                        "autofix: could not read the session's project"
-                    );
-                    None
-                }
-            };
-        }
-        // A session with no project on record resolves through its directory,
-        // as the window's own project lookup does.
-        let directory = match self.storage.get_session(session_id) {
-            Ok(Some(session)) => session.directory,
-            Ok(None) => {
-                tracing::warn!(session_id, "autofix: the bound session is not on record");
-                return None;
-            }
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    session_id,
-                    "autofix: could not read the bound session"
-                );
-                return None;
-            }
-        };
-        match self.storage.project_for_directory(&directory) {
-            Ok(row) => Some(Project::from(row)),
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    session_id,
-                    "autofix: could not resolve the session's project"
-                );
-                None
-            }
-        }
-    }
-
-    /// Why an automatic review holds `snap`'s request back, or `None` when no
-    /// review is due or running (spec `prreview` FR-033).
+    /// What an automatic first review of `binding`'s request runs with, or
+    /// `None` when nothing can start one (spec `prreview` FR-012, FR-013).
     ///
-    /// An automatic review is **due** while `vcs.review.enabled` is on, the
-    /// request is an open GitHub pull request from a branch of the same
-    /// repository (FR-012) and no review of it has been recorded; it is
-    /// **running** while the latest recorded review is a `running` row younger
-    /// than [`PR_REVIEW_ABANDONED_AFTER_MINS`]. A posted review's findings hold
-    /// the verdict themselves (FR-032), and a failed or abandoned review, or
-    /// turning the feature off, ends the hold.
+    /// `None` when this watcher has no reviewer, `vcs.review.enabled` is off,
+    /// the request is not a GitHub pull request from a branch of the same
+    /// repository, the bound session's project cannot be resolved, or that
+    /// project's stored remote is not the bound request's repository. The
+    /// review fetches the pull request's commits from the project's checkout
+    /// (FR-013), so both the checkout and the name of the remote to fetch from
+    /// must be known.
     ///
-    /// A review state that cannot be read is a hold too: unknown is never
-    /// reported ready, and Auto-merge must not act on it either.
-    fn review_hold(
+    /// [`AutofixWatcher::start_automatic_review`] is where this is asked, and
+    /// its answer is what tells [`review_hold`] whether a review is really
+    /// coming (FR-033).
+    fn automatic_review_target(
         &self,
         binding: &SessionRequest,
         kind: RemoteKind,
         snap: &Snapshot,
-    ) -> Option<String> {
+    ) -> Option<AutomaticReview> {
+        let reviewer = Arc::clone(self.reviewer.as_ref()?);
         if !(self.review_enabled)() {
             return None;
         }
-        if kind != RemoteKind::GitHub || snap.state != RequestState::Open || !snap.same_repo {
+        if kind != RemoteKind::GitHub || !snap.same_repo {
             return None;
         }
-        let last = match self
-            .storage
-            .last_pr_review(&binding.host, &binding.repo, binding.number)
-        {
-            Ok(last) => last,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    session_id = %binding.session_id,
-                    "autofix: could not read the recorded reviews"
-                );
-                return Some("the review state could not be read".to_string());
-            }
-        };
-        match last {
-            None => Some("an automatic review is due".to_string()),
-            Some(review) if review.state == PrReviewState::Running => {
-                // A running row past the abandonment window is a process that
-                // died mid-review (FR-017): it is no longer a review to wait
-                // for. An unreadable start time counts as live, the safe side.
-                let abandoned =
-                    chrono::DateTime::parse_from_rfc3339(&review.started_at).is_ok_and(|started| {
-                        chrono::Utc::now() - started.with_timezone(&chrono::Utc)
-                            >= chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)
-                    });
-                (!abandoned).then(|| "a review is running".to_string())
-            }
-            // Posted: its findings are known and FR-032 holds the verdict for
-            // any that are still open. Failed: the automatic review gave up and
-            // does not run again (FR-027).
-            Some(_) => None,
-        }
+        let session_id = binding.session_id.as_str();
+        let project = project_for_session(&self.storage, session_id)?;
+        let remote = review_remote(&project, binding)?;
+        Some(AutomaticReview {
+            reviewer,
+            project,
+            remote,
+        })
     }
 
     /// The events one binding's poll produces; records what it acts on.
@@ -3624,19 +3758,26 @@ impl AutofixWatcher {
         // that has no recorded review is reviewed once, on its own task so this
         // tick never waits for it (NFR-001). A fork's pull request is reviewed
         // only when the user asks with `/review`.
-        self.start_automatic_review(binding, kind, &snap, &source);
+        let review_due = self.start_automatic_review(binding, kind, &snap, &source);
         // spec `prreview` FR-033: an automatic review that is due or running
         // holds the ready verdict and Auto-merge back, so a small pull request
         // cannot merge before its review arrives. Only the good-news verdict is
         // held - the wake-ups below are what gets findings fixed - and the
         // reason is named the way every other not-ready reason is, when nothing
         // else already holds the verdict.
-        let review_hold = if snap.ready {
-            self.review_hold(binding, kind, &snap)
+        let hold = if snap.ready {
+            review_hold(
+                &self.storage,
+                binding,
+                kind,
+                &snap,
+                (self.review_enabled)(),
+                review_due,
+            )
         } else {
             None
         };
-        if let Some(reason) = &review_hold {
+        if let Some(reason) = &hold {
             problems.push(format!(
                 "{request} ({}): cannot report ready - {reason}",
                 binding.repo
@@ -3684,7 +3825,7 @@ impl AutofixWatcher {
         // nothing at all. It is reported once per head commit (a new commit is
         // a new verdict) and carries no prompt - the user merges - unless
         // `vcs.autofix.wake_on_green` asks for the session to be woken about it.
-        if snap.ready && review_hold.is_none() {
+        if snap.ready && hold.is_none() {
             let quiet = events.is_empty();
             // Auto-merge acts on this very verdict. Waking the session to
             // "verify and report" a request that is about to merge would spend a

@@ -357,6 +357,21 @@ impl PrReviewer {
             Ok(permit) => permit,
             Err(e) => return Err(claim_guard.fail(format!("the review queue is closed: {e}"))),
         };
+        // FR-017: the abandonment window runs from the moment the review can
+        // work, not from the moment it was claimed and queued behind another
+        // review (NFR-002), so a review that waited its turn is never taken for
+        // one whose process died.
+        match self.storage.start_pr_review(&mut claim_guard.claim) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(
+                    claim_guard.fail("the review is no longer recorded as running".to_string())
+                );
+            }
+            Err(e) => {
+                return Err(claim_guard.fail(format!("could not record the review's start: {e}")));
+            }
+        }
 
         let root = match self.worktree_root.clone().or_else(default_worktree_root) {
             Some(root) => root,

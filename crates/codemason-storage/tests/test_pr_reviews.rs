@@ -477,3 +477,135 @@ fn test_posted_pr_reviews_returns_only_posted_rows_oldest_first() {
         "only posted rows, oldest first, with their body_findings counts"
     );
 }
+
+#[test]
+fn test_pr_review_key_is_case_insensitive() {
+    // A pull request's project remote and its session binding can spell the
+    // owner differently (`acme/Widget` against `acme/widget`); every write and
+    // read keys on the lowercased pair, so either spelling finds the same row
+    // (spec `prreview` FR-011, FR-012, FR-017).
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let claimed = storage
+        .claim_pr_review(
+            "GitHub.com",
+            "Acme/Widget",
+            NUMBER,
+            "head111",
+            MODEL,
+            PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("the review was claimed");
+    assert_eq!(claimed.host, "github.com");
+    assert_eq!(claimed.repo, "acme/widget");
+
+    let last = storage
+        .last_pr_review("GITHUB.COM", "ACME/WIDGET", NUMBER)
+        .expect("read")
+        .expect("the row is found under another spelling");
+    assert_eq!(last.state, PrReviewState::Running);
+    assert!(
+        storage
+            .claim_pr_review(
+                "github.com",
+                "acme/widget",
+                NUMBER,
+                "head222",
+                MODEL,
+                PrReviewClaimMode::Automatic
+            )
+            .expect("claim")
+            .is_none(),
+        "an automatic claim finds the row another spelling recorded"
+    );
+
+    assert!(
+        storage
+            .finish_pr_review(
+                &claimed,
+                PrReviewFinish::Posted {
+                    review_id: 9001,
+                    findings: 1,
+                    body_findings: 0,
+                    detail: "https://github.com/acme/widget/pull/7#pullrequestreview-9001"
+                        .to_string(),
+                },
+            )
+            .expect("finish"),
+        "the claim is finished under the spelling it was claimed with"
+    );
+    assert_eq!(
+        storage
+            .recorded_review_ids("GitHub.com", "acme/WIDGET", NUMBER)
+            .expect("ids"),
+        vec![9001],
+        "the posted review is found under another spelling"
+    );
+    assert_eq!(
+        storage
+            .posted_pr_reviews("GITHUB.COM", "Acme/Widget", NUMBER)
+            .expect("posted")
+            .len(),
+        1,
+        "the recorded review is listed under another spelling"
+    );
+}
+
+#[test]
+fn test_start_pr_review_restarts_the_abandonment_window() {
+    // FR-017, NFR-002: a review is claimed before it queues for the one-permit
+    // semaphore, so its abandonment window must run from when it starts, not
+    // from when it queued behind another review.
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let mut claimed = claim(&storage, NUMBER, PrReviewClaimMode::Automatic);
+    let queued_at =
+        (Utc::now() - Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS + 5)).to_rfc3339();
+    {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute(
+            "UPDATE pr_reviews SET started_at = ?1 \
+             WHERE host = ?2 AND repo = ?3 AND number = ?4 AND started_at = ?5",
+            rusqlite::params![queued_at, HOST, REPO, key(NUMBER), claimed.started_at],
+        )
+        .expect("age the queued row");
+    }
+    claimed.started_at = queued_at.clone();
+
+    assert!(
+        storage.start_pr_review(&mut claimed).expect("start"),
+        "the running row is recorded as started"
+    );
+    assert_ne!(
+        claimed.started_at, queued_at,
+        "the claim carries its new start time"
+    );
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER,
+                "head222",
+                MODEL,
+                PrReviewClaimMode::OnDemand
+            )
+            .expect("claim")
+            .is_none(),
+        "a review that has just started is not taken over as abandoned"
+    );
+    assert!(
+        storage
+            .finish_pr_review(
+                &claimed,
+                PrReviewFinish::Posted {
+                    review_id: 77,
+                    findings: 0,
+                    body_findings: 0,
+                    detail: "https://github.com/acme/widget/pull/7#pullrequestreview-77"
+                        .to_string(),
+                },
+            )
+            .expect("finish"),
+        "the row is finished under its new start time"
+    );
+}

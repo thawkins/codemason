@@ -86,7 +86,8 @@ use std::path::{Path, PathBuf};
 
 use codemason_agent::project::Project;
 use codemason_agent::project::worktree::{
-    comparable_path, list_worktrees, remove_worktree, worktree_is_dirty,
+    comparable_path, default_worktree_root, list_worktrees, remove_worktree, review_worktrees_dir,
+    worktree_is_dirty,
 };
 use codemason_agent::team::{TeamManager, TeamStatus, TeamStore, blocking_members};
 use codemason_types::event::Event;
@@ -423,6 +424,15 @@ impl App {
                 return entries;
             }
         };
+        // The review engine owns its own worktrees (spec `prreview` FR-013,
+        // FR-034): one is made when a review starts and removed when it ends, so
+        // a review in progress is never offered here and removed under it, and a
+        // leftover is cleared when the next review reuses its path.
+        let review_dir = self
+            .worktree_root
+            .clone()
+            .or_else(default_worktree_root)
+            .map(|root| comparable_path(&review_worktrees_dir(&root)));
         for project in projects {
             let listings = match list_worktrees(&project) {
                 Ok(listings) => listings,
@@ -436,6 +446,11 @@ impl App {
                 }
             };
             for listing in listings {
+                if let Some(dir) = &review_dir {
+                    if path_is_within(&comparable_path(&listing.path), dir) {
+                        continue;
+                    }
+                }
                 let listed = comparable_path(&listing.path);
                 let owned = recorded
                     .iter()

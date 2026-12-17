@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use codemason_agent::project::worktree::create_review_worktree;
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember, TeamSettings, TeamStatus};
 use codemason_app_core::app::App;
 use codemason_app_core::app::cleanup::{
@@ -1034,6 +1035,32 @@ fn branch_listing(repo: &Path, branch: &str) -> String {
         .trim_start_matches(['*', '+', ' '])
         .trim()
         .to_string()
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_inventory_leaves_a_review_worktree_alone() {
+    // spec `prreview` FR-013, FR-034: the review engine owns its worktrees - one
+    // is live exactly while the review that made it runs - so the dialog neither
+    // lists one as a deletable orphan nor removes it under a running review.
+    let _lock = crate::global_env_lock();
+    let (app, base) = app_with_project("review_tree");
+    let repo = base.join("review_tree");
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let project = app
+        .project_manager_for_test()
+        .resolve_for_dir(&repo)
+        .expect("project");
+    let root = base.join("trees");
+    let review_tree = create_review_worktree(&project, 7, &head, &root).expect("review worktree");
+
+    let (entries, problems) = app.cleanup_inventory();
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(
+        worktree_entries(&entries).is_empty(),
+        "a review worktree is not offered as cleanup: {entries:?}"
+    );
+    assert!(review_tree.is_dir(), "the review worktree is still on disk");
 }
 
 #[tokio::test]
