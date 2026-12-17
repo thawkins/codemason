@@ -106,20 +106,23 @@ pub fn add_to_history_for_tests(app: &mut App, text: &str) {
 
 /// Whether the slash command `line` runs at once even while a turn is
 /// executing (UI-01, owner decision O-04). `/quit`, `/exit` and `/cancel`
-/// end or leave the turn, so queueing them behind it would defeat them;
-/// every other command queues for the next turn boundary.
+/// end or leave the turn, and `/drift off` stops drift checks in it (spec
+/// `driftwatch` FR-022), so queueing them behind it would defeat them; every
+/// other command, the other `/drift` forms included, queues for the next turn
+/// boundary.
 ///
 /// # Arguments
 /// * `line` - the command text, with or without its leading `/`.
 #[must_use]
 pub fn slash_runs_mid_turn(line: &str) -> bool {
-    let name = line
-        .trim_start()
-        .trim_start_matches('/')
-        .split_whitespace()
-        .next()
-        .unwrap_or_default();
-    matches!(name, "quit" | "exit" | "cancel")
+    let mut words = line.trim_start().trim_start_matches('/').split_whitespace();
+    match words.next().unwrap_or_default() {
+        "quit" | "exit" | "cancel" => true,
+        "drift" => words
+            .next()
+            .is_some_and(|sub| sub.eq_ignore_ascii_case("off")),
+        _ => false,
+    }
 }
 
 /// Test hook: expose the `/mcp` display-list builder to the integration test

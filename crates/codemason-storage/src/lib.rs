@@ -22,13 +22,14 @@ pub use project::{
 pub use snapshot::{IncrementalSnapshot, Snapshot};
 pub use storage::{
     AutofixBinding, AutofixClaim, AutofixState, AutofixWakeup, BackgroundTaskRow,
-    ConversationStats, CronEventRow, CycleError, DedupScope, DiffStats, InitiativeMilestone,
-    InitiativeRow, KgEntityRow, KgRelationshipRow, MemoryRow, MemoryScope, MessageSearchResult,
-    NOTICE_KIND, PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode, PrReviewFinish,
-    PrReviewState, ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow, SCHEMA_VERSION,
-    SESSION_NOTICES_MAX, SessionKind, SessionRequest, SessionRow, SessionSearchParams,
-    SidebarSection, Storage, TaskDerived, TaskRow, TaskUpdateParams, TaskView, TriggerRuleRow,
-    compute_task_dag, decrypt_key, detect_cycle, encrypt_key,
+    ConversationStats, CronEventRow, CycleError, DedupScope, DiffStats, DriftCheckCounts,
+    DriftCheckRow, InitiativeMilestone, InitiativeRow, KgEntityRow, KgRelationshipRow, MemoryRow,
+    MemoryScope, MessageSearchResult, NOTICE_KIND, NewDriftCheck, PR_REVIEW_ABANDONED_AFTER_MINS,
+    PrReview, PrReviewClaimMode, PrReviewFinish, PrReviewState, ProjectSessions, RequestKey,
+    RequestProblem, RunCostSummaryRow, SCHEMA_VERSION, SESSION_NOTICES_MAX, SessionKind,
+    SessionRequest, SessionRow, SessionSearchParams, SidebarSection, Storage, TaskDerived, TaskRow,
+    TaskUpdateParams, TaskView, TriggerRuleRow, compute_task_dag, decrypt_key, detect_cycle,
+    encrypt_key,
 };
 
 // Automation run-history types (spec `openhands` T-016; FR-018). Re-exported

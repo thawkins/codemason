@@ -163,9 +163,28 @@
   GitHub `behind`, `blocked` or `unstable`, a GitLab status such as
   `need_rebase` or `not_approved`, a draft, or a check still pending more than
   an hour after the last push.
+- Drift watcher (spec `driftwatch`, log only): `/drift on` asks a local Laya
+  server every 5 tool steps (`drift_watch.every_steps`) whether the agent is
+  still on track, in the background, and stores each answer. It changes nothing
+  the agent does, and Laya has not been taught this task. `/drift` shows the
+  mode, counts and the last five checks, `/drift label <value>` labels the
+  latest successful check, `/drift export <path>` writes the labelled checks
+  as training data, and `/drift off` turns it off. It is off by default. The
+  `drift_watch` section is read from the user-global config only and its
+  `base_url` must be a loopback address. After three failed checks in a row a
+  session stops checking and says so once. One check runs at a time across all
+  sessions. Laya is shown what you typed, the files and commands of the last
+  tool calls, and whether each worked (or the first line of its error), but not
+  file contents or command output. A check for a session that was deleted is not
+  stored. See `specs/driftwatch/` and the Fedora setup in QUICKSTART.md.
 
 ### Changed
 
+- `/drift off` runs at once during a turn, like `/quit`, `/exit` and `/cancel`,
+  and stops further checks in turns already running. The other `/drift`
+  commands wait for the turn to end.
+- The database schema is now version 24: it adds the `drift_checks` table. A
+  version-23 database gains the table when it is opened.
 - Loops without a `scope` now stay inside the working directory (FR-022): a
   file tool cannot touch a path outside it and bash cannot write outside it.
   Reading or running something outside it from bash still works.

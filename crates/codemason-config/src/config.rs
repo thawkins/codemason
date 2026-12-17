@@ -6,6 +6,7 @@
 //! settings are all configured here.
 
 use crate::compaction::CompactionConfig;
+use crate::drift_watch::DriftWatchConfig;
 use crate::formatter::FormatterConfig;
 use crate::gcf::GcfConfig;
 use crate::i18n::I18nConfig;
@@ -399,6 +400,11 @@ pub struct Config {
     /// refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security_analyzer: Option<SecurityAnalyzerConfig>,
+    /// Drift watcher (spec `driftwatch` FR-001): asks a local Laya server
+    /// whether the agent is on track. Opt-in and user-global only; absent by
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift_watch: Option<DriftWatchConfig>,
     /// Tool-name alias resolution, alias advertisement and the payload trace
     /// (spec `uniformtools` FR-015, FR-017).
     ///
@@ -489,6 +495,7 @@ impl Default for Config {
             i18n: None,
             openai: None,
             security_analyzer: None,
+            drift_watch: None,
             tools: ToolsConfig::default(),
             config_paths: Vec::new(),
         }
@@ -3275,6 +3282,8 @@ impl Config {
     /// - `memory`: `cross_project` exposes other projects' memories.
     /// - `security_analyzer`: a project could disable it or route every
     ///   proposed tool action to a model of its choosing.
+    /// - `drift_watch`: a project could send agent state to a server of its
+    ///   choosing.
     fn strip_unprivileged_project_sections(&mut self, rejected: &mut Vec<&'static str>) {
         if !self.formatter.is_default() {
             self.formatter = FormatterConfig::default();
@@ -3358,6 +3367,9 @@ impl Config {
         if self.security_analyzer.take().is_some() {
             rejected.push("security_analyzer");
         }
+        if self.drift_watch.take().is_some() {
+            rejected.push("drift_watch");
+        }
     }
 
     /// Merge `overlay` onto `base`, field by field, and return the result.
@@ -3428,6 +3440,7 @@ impl Config {
             i18n,
             openai,
             security_analyzer,
+            drift_watch,
             tools,
             config_paths,
         } = overlay;
@@ -3576,6 +3589,7 @@ impl Config {
             agent_perf,
             trigger,
             security_analyzer,
+            drift_watch,
         );
 
         // Backend registry (FR-004): overlay entries replace base entries with
@@ -3777,8 +3791,8 @@ impl Config {
         }
     }
 
-    /// The stream, memory, storage, agent-perf, trigger and security-analyzer
-    /// sections of [`Self::merge_inner`].
+    /// The stream, memory, storage, agent-perf, trigger, security-analyzer and
+    /// drift-watch sections of [`Self::merge_inner`].
     ///
     /// A section that differs from its defaults replaces the lower layer
     /// wholesale (the `formatter` rule). These were once never copied, so
@@ -3792,6 +3806,7 @@ impl Config {
         agent_perf: AgentPerfConfig,
         trigger: crate::trigger::TriggerConfig,
         security_analyzer: Option<SecurityAnalyzerConfig>,
+        drift_watch: Option<DriftWatchConfig>,
     ) {
         if stream != StreamConfig::default() {
             base.stream = stream;
@@ -3811,6 +3826,9 @@ impl Config {
         // Security analyzer: opt-in and absent by default, so a layer that
         // writes the section wins outright.
         override_some(&mut base.security_analyzer, security_analyzer);
+        // Drift watcher: opt-in and absent by default, so a layer that writes
+        // the section wins outright.
+        override_some(&mut base.drift_watch, drift_watch);
     }
 
     /// The `acp` section of [`Self::merge_inner`] (spec `openhands` FR-015).

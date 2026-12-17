@@ -536,7 +536,7 @@ pub fn redact_secrets_cow(msg: &str) -> Cow<'_, str> {
     // exact-match layer and leak registered secrets) (FUNC-006).
     let registry_empty = registry_read().is_empty();
 
-    if registry_empty && !SECRET_PATTERN.is_match(msg) {
+    if registry_empty && !SECRET_PATTERN.is_match(msg) && !CONNSTRING_PATTERN.is_match(msg) {
         return Cow::Borrowed(msg);
     }
 

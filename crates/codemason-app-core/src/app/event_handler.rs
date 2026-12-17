@@ -4192,7 +4192,7 @@ impl App {
     /// # Arguments
     ///
     /// * `text` - the report's rendered text.
-    fn on_report_block(&mut self, text: &str) {
+    pub(super) fn on_report_block(&mut self, text: &str) {
         self.session.force_new_message = true;
         self.append_assistant_text(text);
         self.session.force_new_message = true;

@@ -82,6 +82,11 @@ per-project state lives in `.codemason/`. Start with
   the action is permitted or refused; it is a tightening-only layer over the static
   rules (a `deny` is hard, an `allow` never overrides an explicit policy `deny`, and
   any analyzer failure degrades to the normal interactive prompt)
+- **Drift watcher (log only)** — an opt-in check (`/drift on` and `/drift off`, or the
+  `drift_watch` config block) that asks a local Laya server in the background, every few
+  tool steps, whether the agent is still on track, and stores the answers for you to
+  label. It changes nothing the agent does. You run the Laya server yourself; see
+  "Drift watcher" in [QUICKSTART.md](QUICKSTART.md)
 - **Comprehensive tool system** — a registry of tools grouped into permission
   categories in the default build (the engine-gated `mf_screenshot` tool registers
   only when a drivable headless browser is present — spec `openhands` FR-029).
@@ -1161,6 +1166,14 @@ live in the user-global config. Rejected keys are logged at `warn!`.
   "security_analyzer": {
     "enabled": true,
     "model": { "provider_id": "ollama", "model_id": "qwen2.5:1.5b" }
+  },
+  // Drift watcher (spec `driftwatch`). Off by default, read from the user-global
+  // config only, and `base_url` must be a loopback address.
+  "drift_watch": {
+    "mode": "log",
+    "base_url": "http://127.0.0.1:8000",
+    "model": "typed-decisions",
+    "every_steps": 5
   },
   // OpenAI-compatible inbound surface (spec `openhands` FR-012, FR-024,
   // FR-032). When `enabled` is true a `token` (or the ambient `CODEMASON_TOKEN`)

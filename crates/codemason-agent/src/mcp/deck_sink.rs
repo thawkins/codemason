@@ -1115,7 +1115,7 @@ impl SlideBuilder<'_> {
 /// The MCP wire spelling is `isError`; the rmcp client path synthesises
 /// `is_error`, while the HTTP transport returns the JSON-RPC result untouched.
 /// Accept both so a refusal over either transport fails the export.
-fn result_is_error(result: &Value) -> bool {
+pub(crate) fn result_is_error(result: &Value) -> bool {
     result
         .get("is_error")
         .or_else(|| result.get("isError"))

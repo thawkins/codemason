@@ -556,7 +556,7 @@ fn resolve_existing_symlinks(path: &Path) -> PathBuf {
 }
 
 /// Extract candidate filesystem paths from tool input JSON for scope /
-/// read-only checks.
+/// read-only checks, and for the drift watcher's description of a call.
 ///
 /// Top-level path-named parameters (`path`, `file_path`, `source`, ...) and
 /// every object nested under an `edits`-style array contribute their
@@ -565,7 +565,7 @@ fn resolve_existing_symlinks(path: &Path) -> PathBuf {
 /// they contribute the file lists from the tools' own parsers: a write target
 /// that exists only in the diff text must not be invisible to the loop's
 /// read-only and scope checks.
-fn candidate_paths(tool_name: &str, input: &Value) -> Vec<String> {
+pub(crate) fn candidate_paths(tool_name: &str, input: &Value) -> Vec<String> {
     let mut found = Vec::new();
     match tool_name {
         "apply_patch" => {

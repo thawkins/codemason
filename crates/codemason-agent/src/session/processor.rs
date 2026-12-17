@@ -2888,6 +2888,7 @@ impl SessionProcessor {
             subagent_summary_nudged: false,
             stall_nudges: 0,
             consecutive_stall_nudges: 0,
+            drift_steps: 0,
             last_interim_parts_count: None,
             turn_snapshot_taken: false,
             cumulative_model_wait_ms: 0,
@@ -3002,6 +3003,16 @@ impl SessionProcessor {
         // per-turn budget was spent by the first two stalls of a long
         // turn, so every later stall ended the turn silently.
         state.consecutive_stall_nudges = 0;
+        crate::drift::after_tool_step(
+            env.turn.session_config.drift_watch.as_ref(),
+            &mut state.drift_steps,
+            &state.assistant_parts,
+            env.session_id,
+            step,
+            &env.turn.working_dir,
+            self.session_manager.storage(),
+            &self.event_bus,
+        );
 
         self.inject_background_and_save(env, state).await;
         if step_completed {
@@ -5348,6 +5359,9 @@ struct TurnState {
     /// per-turn budget on its first two stalls. See
     /// [`crate::session::stall_guard`].
     consecutive_stall_nudges: u32,
+    /// Tool steps of this turn since the last drift check was started. See
+    /// [`crate::drift`].
+    drift_steps: u32,
     /// M-008 (amended): count of assistant parts at the last interim save.
     /// Parts are only ever pushed or popped (stream deltas, per-call
     /// tool-call appends, the sub-agent narration nudge) - never mutated in

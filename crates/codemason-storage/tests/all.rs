@@ -72,6 +72,8 @@ mod test_dead_tables_dropped;
 mod test_delete_messages_by_id;
 #[path = "test_discovered_models.rs"]
 mod test_discovered_models;
+#[path = "test_drift_checks.rs"]
+mod test_drift_checks;
 #[path = "test_format_version_cache.rs"]
 mod test_format_version_cache;
 #[path = "test_initiative_lifecycle.rs"]

@@ -1398,7 +1398,7 @@ impl App {
     /// FR-017 (amended)/FR-005: while the primary agent is executing, a
     /// command is queued like a plain message and runs at the next turn
     /// boundary, except the [`super::slash_runs_mid_turn`] commands, which
-    /// end or leave the turn and so run at once.
+    /// end, leave or act on the running turn and so run at once.
     ///
     /// # Arguments
     /// * `cmd` - the slash-command text, leading `/` included.

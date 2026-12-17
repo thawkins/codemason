@@ -17,6 +17,7 @@ pub mod config;
 pub mod connectors;
 pub mod credential_env;
 pub mod dir_lists;
+pub mod drift_watch;
 pub mod edit_log;
 pub mod formatter;
 pub mod gcf;

@@ -4664,6 +4664,7 @@ impl App {
             "thinking" => Some("[auto|off|low|medium|high]".to_string()),
             "mouse" => Some("[on|off|help]".to_string()),
             "status" => Some("[clear]".to_string()),
+            "drift" => Some("[on|off|label <value>|export <path>|help]".to_string()),
             "osinfo" => Some("[show [--no-probe]|help]".to_string()),
             "queue" => Some("[list|clear|next|help]".to_string()),
             "alog" => Some("[help|on|off|config|list|status|delete <run-id> --yes|export <run-id> --yes]".to_string()),
