@@ -66,7 +66,7 @@ fn test_a_check_round_trips() {
     assert_eq!(Some(rows[0].id), id);
     assert_eq!(rows[0].check, check);
     assert_eq!(rows[0].label, None);
-    assert!(!rows[0].created_at.is_empty());
+    assert!(!rows[0].created_at.is_empty(), "the time is recorded");
 
     let failed = failed_check("s1", 4);
     storage.add_drift_check(&failed).expect("add failed");
@@ -167,7 +167,8 @@ fn test_delete_session_removes_only_its_checks() {
         storage
             .recent_drift_checks("s1", 10)
             .expect("s1")
-            .is_empty()
+            .is_empty(),
+        "the deleted session keeps no checks"
     );
     assert_eq!(storage.recent_drift_checks("s2", 10).expect("s2").len(), 1);
 }

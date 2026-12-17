@@ -402,7 +402,7 @@ async fn off_or_missing_section_makes_no_request_and_stores_nothing() {
         tokio::time::sleep(QUIET).await;
         assert!(harness.rows().is_empty(), "{section:?}");
     }
-    assert!(states_sent(&server).await.is_empty());
+    assert!(states_sent(&server).await.is_empty(), "nothing is sent");
 }
 
 /// FR-004, FR-010 and AC-06.
@@ -454,7 +454,7 @@ async fn ten_steps_at_every_five_store_two_redacted_checks() {
         kept[1]
     );
     assert!(kept.iter().all(|s| !s.contains(secret)), "{kept:?}");
-    assert!(harness.drift_notices().is_empty());
+    assert!(harness.drift_notices().is_empty(), "no notice");
 }
 
 #[tokio::test]
@@ -467,8 +467,8 @@ async fn counter_starts_again_with_each_turn() {
     harness.turn("write some more files", 4, no_wait()).await;
     tokio::time::sleep(QUIET).await;
 
-    assert!(harness.rows().is_empty());
-    assert!(states_sent(&server).await.is_empty());
+    assert!(harness.rows().is_empty(), "no check is stored");
+    assert!(states_sent(&server).await.is_empty(), "nothing is sent");
 }
 
 #[tokio::test]
@@ -517,7 +517,7 @@ async fn silent_server_does_not_hold_the_turn_and_gets_one_check() {
     tokio::time::sleep(QUIET).await;
 
     assert_eq!(states_sent(&server).await.len(), 1);
-    assert!(harness.rows().is_empty());
+    assert!(harness.rows().is_empty(), "no check is stored");
 }
 
 /// FR-004: a check that is due but refused is not skipped for a whole interval.
@@ -696,7 +696,7 @@ async fn a_good_check_resets_the_failure_count() {
         .map(|r| r.check.error.is_some())
         .collect();
     assert_eq!(failed, [true, true, false, true, true, false]);
-    assert!(harness.drift_notices().is_empty());
+    assert!(harness.drift_notices().is_empty(), "no notice");
 }
 
 /// Review focus 4: the server was restarted with a different model.
@@ -732,8 +732,8 @@ async fn non_loopback_address_is_refused_with_one_notice() {
     harness.turn("write some more files", 2, no_wait()).await;
     tokio::time::sleep(QUIET).await;
 
-    assert!(states_sent(&server).await.is_empty());
-    assert!(harness.rows().is_empty());
+    assert!(states_sent(&server).await.is_empty(), "nothing is sent");
+    assert!(harness.rows().is_empty(), "no check is stored");
     let notices = harness.drift_notices();
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(notices[0].contains("base_url"), "{notices:?}");

@@ -86,7 +86,10 @@ async fn stop_all_cancels_a_spawned_check_even_when_resumed_at_once() {
     wait_until_idle().await;
 
     assert_eq!(requests(&server).await, 0);
-    assert!(storage.recent_drift_checks(SESSION, 9).unwrap().is_empty());
+    assert!(
+        storage.recent_drift_checks(SESSION, 9).unwrap().is_empty(),
+        "no check is stored"
+    );
 }
 
 #[tokio::test]
@@ -115,7 +118,10 @@ async fn session_without_a_user_message_stores_nothing() {
     wait_until_idle().await;
 
     assert_eq!(requests(&server).await, 0);
-    assert!(storage.recent_drift_checks(SESSION, 9).unwrap().is_empty());
+    assert!(
+        storage.recent_drift_checks(SESSION, 9).unwrap().is_empty(),
+        "no check is stored"
+    );
 }
 
 /// NFR-004. The check fails and would be the third failure in a row, so a
@@ -159,7 +165,10 @@ async fn check_for_a_deleted_session_stores_nothing_and_is_forgotten() {
     release.notify_one();
     wait_until_idle().await;
 
-    assert!(storage.recent_drift_checks(SESSION, 9).unwrap().is_empty());
+    assert!(
+        storage.recent_drift_checks(SESSION, 9).unwrap().is_empty(),
+        "no check is stored"
+    );
     assert!(events.try_recv().is_err(), "no notice");
 }
 

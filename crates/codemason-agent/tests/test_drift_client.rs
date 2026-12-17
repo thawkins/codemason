@@ -253,7 +253,8 @@ async fn redirects_are_not_followed() {
             .received_requests()
             .await
             .expect("recorded")
-            .is_empty()
+            .is_empty(),
+        "the redirect target must receive nothing"
     );
 }
 

@@ -187,19 +187,19 @@ impl Drop for InFlight {
 }
 
 /// Everything a check needs from the tool step that started it.
-pub struct ToolStep {
+struct ToolStep {
     /// The turn's `drift_watch` section.
-    pub config: DriftWatchConfig,
+    config: DriftWatchConfig,
     /// The session the step belongs to.
-    pub session_id: String,
+    session_id: String,
     /// The agent loop's step number.
-    pub step: usize,
+    step: usize,
     /// The last tool calls, each through [`describe_call`].
-    pub actions_newest_first: Vec<String>,
+    actions_newest_first: Vec<String>,
     /// Where the request is read from and the check is stored.
-    pub storage: Arc<Storage>,
+    storage: Arc<Storage>,
     /// Where a notice is published when checks stop.
-    pub event_bus: Arc<EventBus>,
+    event_bus: Arc<EventBus>,
 }
 
 /// Counts a finished tool step and starts a check when one is due (FR-004).
@@ -217,7 +217,7 @@ pub struct ToolStep {
 /// * `storage` - where the check is stored.
 /// * `event_bus` - where a notice is published when checks stop.
 #[allow(clippy::too_many_arguments)]
-pub fn after_tool_step(
+pub(crate) fn after_tool_step(
     config: Option<&DriftWatchConfig>,
     steps_since_check: &mut u32,
     parts: &[MessagePart],
@@ -268,7 +268,7 @@ pub fn after_tool_step(
 /// process or for this session, one is already in flight, for any session, or
 /// `base_url` is not a loopback address. Such an address also stops the session and
 /// publishes a notice saying why (FR-003).
-pub fn start_check(step: ToolStep) -> bool {
+fn start_check(step: ToolStep) -> bool {
     let base_url = loopback_base_url(&step.config.base_url);
     let (in_flight, timeout) = {
         let mut watch = WATCH.lock();
