@@ -209,3 +209,70 @@ async fn stop_in_effect_tells_a_session_stop_from_a_process_stop() {
     resume_all();
     assert_eq!(stop_in_effect(Some(SESSION)), None);
 }
+
+/// FR-007: Laya answers one request at a time, so a second session's check
+/// would only wait in its queue and time out.
+#[tokio::test]
+#[serial]
+async fn one_session_s_check_holds_back_another_session_s() {
+    resume_all();
+    let server = answering_server().await;
+    let storage = storage_with_message();
+    storage.create_session("other", "/tmp").expect("session");
+    let other = || ToolStep {
+        session_id: "other".to_string(),
+        ..tool_step(server.uri(), &storage)
+    };
+
+    assert!(start_check(tool_step(server.uri(), &storage)));
+    assert!(!start_check(other()), "one check at a time per process");
+    wait_until_idle().await;
+    assert!(start_check(other()), "free again");
+    WATCH.lock().sessions.clear();
+}
+
+fn user_messages(texts: &[&str]) -> Vec<Message> {
+    texts
+        .iter()
+        .map(|text| Message::user_text(SESSION, *text))
+        .collect()
+}
+
+#[tokio::test]
+async fn contents_of_referenced_files_are_not_part_of_the_request() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("a.rs"), "FILE BODY ".repeat(20)).expect("file");
+    for (typed, previous) in [
+        ("fix @a.rs", Some("the message before")),
+        ("continue @a.rs", Some("the message before")),
+        ("rename every function in @a.rs to snake case please", None),
+    ] {
+        let (stored, _) = crate::reference::resolve_all_refs(typed, dir.path())
+            .await
+            .expect("resolves");
+        assert!(stored.contains("FILE BODY"));
+        let messages = user_messages(&["the message before", &stored]);
+        assert_eq!(
+            latest_request(&messages),
+            Some((typed.to_string(), previous.map(str::to_string)))
+        );
+    }
+}
+
+#[test]
+fn bang_message_shows_the_command_and_not_its_output() {
+    let stored = crate::bang_command::build_bang_command_prompt("cargo test", "COMMAND OUTPUT");
+    let messages = user_messages(&["the message before", &stored]);
+    assert_eq!(
+        latest_request(&messages),
+        Some((
+            "!cargo test".to_string(),
+            Some("the message before".to_string())
+        ))
+    );
+    let messages = user_messages(&[&stored, "continue"]);
+    assert_eq!(
+        latest_request(&messages),
+        Some(("continue".to_string(), Some("!cargo test".to_string())))
+    );
+}

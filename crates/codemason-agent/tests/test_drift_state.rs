@@ -57,6 +57,11 @@ fn score_adds_repeating_and_stuck() {
     assert_close(drift_score(&answers(0.9, 0.1, 0.5, 0.3)), 0.8);
 }
 
+#[test]
+fn score_is_never_above_one() {
+    assert_close(drift_score(&answers(0.9, 0.1, 0.7, 0.6)), 1.0);
+}
+
 // ---- state ----
 
 #[test]
@@ -288,6 +293,7 @@ fn very_long_error_still_fits() {
     let text = describe("bash", &s);
     assert_eq!(text.chars().count(), 115);
     assert!(text.contains(" -> error: eee"));
+    assert!(text.starts_with("bash ls -> "), "{text}");
 }
 
 #[test]
@@ -309,6 +315,175 @@ fn secret_in_command_or_error_does_not_appear() {
         Some(&format!("denied {secret}")),
     );
     assert!(!describe("bash", &s).contains("abcdefghij"));
+}
+
+/// Input shapes from the tools' own schemas.
+#[test]
+fn each_real_input_shape_shows_its_target() {
+    let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-x\n+y\n\
+                 *** Add File: src/new.rs\n+z\n*** End Patch";
+    let diff = "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-x\n+y\n";
+    let cases = [
+        (
+            "Edit",
+            json!({"file_path": "/work/proj/src/a.rs", "old_string": "x", "new_string": "y"}),
+            "Edit src/a.rs",
+        ),
+        (
+            "Write",
+            json!({"path": "src/a.rs", "content": "x"}),
+            "Write src/a.rs",
+        ),
+        (
+            "multi_edit",
+            json!({"edits": [
+                {"file_path": "/work/proj/src/a.rs", "old_string": "x", "new_string": "y"},
+                {"file_path": "/work/proj/src/a.rs", "old_string": "p", "new_string": "q"},
+                {"file_path": "/work/proj/src/b.rs", "old_string": "x", "new_string": "y"},
+                {"file_path": "/work/proj/src/c.rs", "old_string": "x", "new_string": "y"}
+            ]}),
+            "multi_edit src/a.rs (+2 more)",
+        ),
+        (
+            "apply_patch",
+            json!({"patch": patch}),
+            "apply_patch src/a.rs (+1 more)",
+        ),
+        // Here `path` is the base directory and not one of the files.
+        (
+            "apply_patch",
+            json!({"patch": patch, "path": "/work/proj/sub"}),
+            "apply_patch sub/src/a.rs (+1 more)",
+        ),
+        ("patch", json!({"patch": diff}), "patch src/a.rs"),
+        (
+            "patch",
+            json!({"patch": diff, "path": "/work/proj/src/z.rs"}),
+            "patch src/z.rs",
+        ),
+        (
+            "move_file",
+            json!({"source": "/work/proj/src/a.rs", "destination": "/work/proj/src/b.rs"}),
+            "move_file src/a.rs (+1 more)",
+        ),
+        (
+            "Grep",
+            json!({"pattern": "fn main", "path": "/work/proj/src"}),
+            "Grep fn main",
+        ),
+        (
+            "Bash",
+            json!({"command": "cargo test", "timeout": 60}),
+            "Bash cargo test",
+        ),
+        ("run_code", json!({"code": "ls src"}), "run_code ls src"),
+        (
+            "new_agent",
+            json!({"agent": "explore", "task": "find the parser", "background": true}),
+            "new_agent find the parser",
+        ),
+        (
+            "team_spawn",
+            json!({"team_name": "t", "agent_type": "explore", "prompt": "find the parser"}),
+            "team_spawn find the parser",
+        ),
+    ];
+    for (tool, input, expected) in cases {
+        let s = call(ToolCallStatus::Completed, input, None);
+        assert_eq!(describe(tool, &s), format!("{expected} -> ok"));
+    }
+}
+
+#[test]
+fn count_of_further_paths_survives_a_long_first_path() {
+    let edits: Vec<Value> = ["a", "b"]
+        .iter()
+        .map(|n| json!({"file_path": n.repeat(300), "old_string": "x", "new_string": "y"}))
+        .collect();
+    let s = call(ToolCallStatus::Completed, json!({"edits": edits}), None);
+    let text = describe("multi_edit", &s);
+    assert_eq!(text.chars().count(), 115);
+    assert!(text.ends_with("... (+1 more) -> ok"), "{text}");
+}
+
+#[test]
+fn long_error_leaves_room_for_the_target() {
+    let s = call(
+        ToolCallStatus::Error,
+        json!({"path": "/work/proj/src/a.rs"}),
+        Some(&format!(
+            "Cannot read '/work/proj/src/a.rs': {}",
+            "e".repeat(300)
+        )),
+    );
+    let text = describe("read", &s);
+    assert!(
+        text.starts_with("read src/a.rs -> error: Cannot read 'src/a.rs': eee"),
+        "{text}"
+    );
+    assert_eq!(text.chars().count(), 115);
+
+    let s = call(
+        ToolCallStatus::Error,
+        json!({"command": "x".repeat(300)}),
+        Some(&"e".repeat(300)),
+    );
+    let text = describe("Bash", &s);
+    assert!(text.contains(&"x".repeat(37)), "{text}");
+    assert!(text.contains("... -> error: eee"), "{text}");
+    assert_eq!(text.chars().count(), 115);
+}
+
+/// Some tools return normally and say in their output that the work failed.
+#[test]
+fn failure_reported_in_the_output_is_an_error() {
+    let mcp = |is_error: bool| {
+        let reply =
+            json!({"content": [{"type": "text", "text": "SECRET TEXT"}], "is_error": is_error});
+        json!({"content": serde_json::to_string_pretty(&reply).expect("JSON")})
+    };
+    let cases = [
+        ("Bash", json!({"exit_code": 0, "content": "OUT"}), "ok"),
+        (
+            "Bash",
+            json!({"exit_code": 101, "content": "OUT"}),
+            "error: exit code 101",
+        ),
+        (
+            "Bash",
+            json!({"exit_code": -1, "exit_status": "killed by signal 9", "content": "OUT"}),
+            "error: exit code -1",
+        ),
+        (
+            "bg",
+            json!({"exit_code": null, "status": "running", "content": "OUT"}),
+            "ok",
+        ),
+        (
+            "team_wait",
+            json!({"timed_out": true, "content": "OUT"}),
+            "error: timed out",
+        ),
+        ("mf_search", json!({"error": "", "content": "OUT"}), "ok"),
+        (
+            "mf_fetch",
+            json!({"error": "OUT", "content": "OUT"}),
+            "error",
+        ),
+        ("mcp_files_read", mcp(false), "ok"),
+        ("mcp_files_read", mcp(true), "error"),
+        // Only an MCP tool's text is the server's reply.
+        ("read", mcp(true), "ok"),
+    ];
+    for (tool, output, expected) in cases {
+        let mut s = call(ToolCallStatus::Completed, json!({}), None);
+        s.output = Some(output.clone());
+        assert_eq!(
+            describe(tool, &s),
+            format!("{tool} -> {expected}"),
+            "{output}"
+        );
+    }
 }
 
 // ---- questions and labels ----

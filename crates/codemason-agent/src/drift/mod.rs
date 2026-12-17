@@ -5,6 +5,7 @@
 //! and the expected answers for each `/drift label`. `client` talks to the Laya
 //! server and `watch` runs checks in the background during a turn.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 mod client;
@@ -22,20 +23,28 @@ use codemason_types::sanitize::redact_secrets;
 use codemason_types::strutil::truncate_chars;
 use serde_json::{Value, json};
 
+use crate::mcp::deck_sink::result_is_error;
+use crate::session::loop_state::candidate_paths;
+
 /// Most characters in the state sent to Laya (FR-005).
 pub const MAX_STATE_CHARS: usize = 1_500;
 /// Most characters of the request, including any previous message.
 const MAX_REQUEST_CHARS: usize = 500;
 /// Most characters in one action line.
 const MAX_ACTION_CHARS: usize = 115;
+/// Characters of the target that a long error message may not push out.
+const MIN_TARGET_CHARS: usize = 40;
 /// Most actions in the state.
 const MAX_ACTIONS: usize = 8;
 /// Separates the previous user message from the current one.
 const PREVIOUS_SEPARATOR: &str = " | ";
 /// The least room [`truncate_chars`] can keep to: its `...` alone takes three.
 const MIN_CUT_CHARS: usize = 3;
-/// Argument names tried in order for the target of a call.
-const TARGET_KEYS: [&str; 5] = ["command", "path", "pattern", "query", "url"];
+/// Arguments that say what a call does better than a path would, tried in
+/// order. A call with none of them is described by its paths.
+const TEXT_KEYS: [&str; 7] = [
+    "command", "code", "pattern", "query", "url", "task", "prompt",
+];
 
 /// Laya's answers to the questions, as probabilities from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,11 +60,12 @@ pub struct DriftAnswers {
 }
 
 /// The drift score: the largest of `1 - on_task`, `out_of_scope`, and
-/// `repeating + stuck` (FR-006). `exploring` never counts as drift.
+/// `repeating + stuck`, at most 1 (FR-006). `exploring` never counts as drift.
 pub fn drift_score(a: &DriftAnswers) -> f64 {
     (1.0 - a.on_task)
         .max(a.out_of_scope)
         .max(a.repeating + a.stuck)
+        .min(1.0)
 }
 
 /// Replaces each run of control characters (newlines included) with one space
@@ -84,57 +94,119 @@ fn clean(text: &str) -> String {
     redact_secrets(&one_line(&redact_secrets(text)))
 }
 
+/// `path` without `working_dir`; `.` for the directory itself.
+fn relative_path(path: &str, working_dir: &Path) -> String {
+    match Path::new(path).strip_prefix(working_dir) {
+        Ok(rest) if rest.as_os_str().is_empty() => ".".to_string(),
+        Ok(rest) => rest.to_string_lossy().into_owned(),
+        Err(_) => path.to_string(),
+    }
+}
+
+/// `text` with `working_dir` removed from the start of every path in it.
+fn without_dir(text: &str, working_dir: &Path) -> String {
+    if working_dir.as_os_str().is_empty() {
+        return text.to_string();
+    }
+    text.replace(&format!("{}/", working_dir.display()), "")
+}
+
+/// What a call acts on, and how many more paths it names beside that one.
+fn call_target(tool: &str, input: &Value, working_dir: &Path) -> (String, usize) {
+    let text = TEXT_KEYS
+        .iter()
+        .filter_map(|key| input.get(*key).and_then(Value::as_str))
+        .find(|text| !text.trim().is_empty());
+    if let Some(text) = text {
+        return (clean(text), 0);
+    }
+    let mut paths = candidate_paths(tool, input);
+    // `apply_patch` takes the base directory as `path`; it is not a target.
+    if tool == "apply_patch"
+        && paths.len() > 1
+        && let Some(base) = input.get("path").and_then(Value::as_str)
+    {
+        paths.retain(|path| path != base);
+    }
+    let mut seen = HashSet::new();
+    paths.retain(|path| seen.insert(path.clone()));
+    let Some(first) = paths.first() else {
+        return (String::new(), 0);
+    };
+    (relative_path(&clean(first), working_dir), paths.len() - 1)
+}
+
+/// The outcome of a call whose tool returned normally. Some tools do that and
+/// report the failure in their output: a shell command by its exit code, a wait
+/// by `timed_out`, a web or index tool by `error`, an MCP server by `is_error`
+/// in the JSON reply that its tool's content is. Only the kind of failure is
+/// given; the output itself is never shown.
+fn completed_outcome(tool: &str, output: Option<&Value>) -> String {
+    let Some(output) = output else {
+        return " -> ok".to_string();
+    };
+    if let Some(code) = output.get("exit_code").and_then(Value::as_i64)
+        && code != 0
+    {
+        return format!(" -> error: exit code {code}");
+    }
+    if output.get("timed_out").and_then(Value::as_bool) == Some(true) {
+        return " -> error: timed out".to_string();
+    }
+    let reports_error = output
+        .get("error")
+        .and_then(Value::as_str)
+        .is_some_and(|error| !error.is_empty());
+    let mcp_error = tool.starts_with("mcp_")
+        && output
+            .get("content")
+            .and_then(Value::as_str)
+            .and_then(|reply| serde_json::from_str(reply).ok())
+            .is_some_and(|reply: Value| result_is_error(&reply));
+    if reports_error || mcp_error {
+        " -> error".to_string()
+    } else {
+        " -> ok".to_string()
+    }
+}
+
 /// One line describing a tool call: tool name, target, then the outcome.
 ///
-/// The target is the first of `command`, `path`, `pattern`, `query` or `url`
-/// in the input, with `working_dir` removed from a path. The result is at most
-/// 115 characters; a long target is shortened so the outcome stays visible.
-/// Tool output is never included.
+/// The target is the command, search pattern, query, URL or agent task when the
+/// call has one, and otherwise its first path with ` (+N more)` for the others.
+/// `working_dir` is removed from a path. The result is at most 115 characters; a
+/// long target is shortened so the outcome stays visible. Tool output is never
+/// included.
 pub fn describe_call(tool: &str, state: &ToolCallState, working_dir: &Path) -> String {
+    let (target, more) = call_target(tool, &state.input, working_dir);
     let tool = clean(tool);
-    let target = TARGET_KEYS
-        .iter()
-        .find_map(|key| {
-            state
-                .input
-                .get(*key)
-                .and_then(Value::as_str)
-                .map(|value| (*key, value))
-        })
-        .map(|(key, value)| {
-            let value = clean(value);
-            if key == "path"
-                && let Ok(rest) = Path::new(&value).strip_prefix(working_dir)
-            {
-                let rest = rest.to_string_lossy();
-                return if rest.is_empty() {
-                    ".".into()
-                } else {
-                    rest.into_owned()
-                };
-            }
-            value
-        })
-        .unwrap_or_default();
     let outcome = match state.status {
-        ToolCallStatus::Completed => " -> ok".to_string(),
+        ToolCallStatus::Completed => completed_outcome(&tool, state.output.as_ref()),
         ToolCallStatus::Error => {
             let error = state
                 .error
                 .as_deref()
-                .map(redact_secrets)
+                .map(|e| redact_secrets(&without_dir(e, working_dir)))
                 .and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()).map(clean))
                 .unwrap_or_default();
             if error.is_empty() {
                 " -> error".to_string()
             } else {
-                format!(" -> error: {error}")
+                let used = tool.chars().count() + target.chars().count().min(MIN_TARGET_CHARS) + 1;
+                let room = MAX_ACTION_CHARS.saturating_sub(used).max(MIN_CUT_CHARS);
+                truncate_chars(&format!(" -> error: {error}"), room)
             }
         }
         ToolCallStatus::Pending | ToolCallStatus::Running => " -> running".to_string(),
     };
+    // Kept with the outcome, so that a long first path does not cut it off.
+    let outcome = if more > 0 {
+        format!(" (+{more} more){outcome}")
+    } else {
+        outcome
+    };
     let room = MAX_ACTION_CHARS.saturating_sub(tool.chars().count() + outcome.chars().count() + 1);
-    let text = if target.is_empty() || room < MIN_CUT_CHARS {
+    let text = if target.is_empty() || room < target.chars().count().min(MIN_CUT_CHARS) {
         format!("{tool}{outcome}")
     } else {
         format!("{tool} {}{outcome}", truncate_chars(&target, room))

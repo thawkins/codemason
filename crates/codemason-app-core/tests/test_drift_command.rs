@@ -202,6 +202,7 @@ async fn test_on_with_no_server_says_on_and_how_to_start_it() {
     assert!(reply.contains("not answering"), "{reply}");
     assert!(reply.contains(&address), "{reply}");
     assert!(reply.contains("systemctl --user start laya"), "{reply}");
+    assert!(reply.contains("still be loading its model"), "{reply}");
     assert_eq!(f.saved_section()["mode"], "log");
 }
 

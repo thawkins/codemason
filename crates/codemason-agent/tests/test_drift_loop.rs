@@ -11,7 +11,7 @@
 #[path = "support/processor_fixture.rs"]
 mod processor_fixture;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use codemason_agent::agent::{AgentInfo, ModelRef};
+use codemason_agent::bang_command::build_bang_command_prompt;
 use codemason_agent::drift::{
     CHECK_TIMEOUT, is_idle_for_test, questions, resume_all, set_check_timeout_for_test, stop_all,
 };
@@ -26,6 +27,7 @@ use codemason_agent::event::{Event, EventBus};
 use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
+use codemason_agent::reference::resolve_all_refs;
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
@@ -53,6 +55,13 @@ struct Watcher {
 impl Watcher {
     fn fresh() -> Self {
         let lock = crate::global_env_lock();
+        // The last test's unfinished check ends with its runtime, which is
+        // dropped just after that test released the lock.
+        let started = std::time::Instant::now();
+        while !is_idle_for_test() {
+            assert!(started.elapsed() < PATIENCE, "a check never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         resume_all();
         Self { _lock: lock }
     }
@@ -78,6 +87,8 @@ struct Script {
     /// File names already used, so that no two calls are identical (the
     /// tool-repeat guard would stop them).
     files: AtomicUsize,
+    /// Calls to make instead of the usual `Write`, one per step.
+    scripted: parking_lot::Mutex<VecDeque<(&'static str, Value)>>,
     between: parking_lot::Mutex<BetweenSteps>,
 }
 
@@ -104,14 +115,18 @@ impl LlmClient for ScriptedClient {
         }
         let file = self.0.files.fetch_add(1, Ordering::SeqCst);
         let id = format!("call_{file}");
+        let (name, args) = self.0.scripted.lock().pop_front().unwrap_or_else(|| {
+            let args = json!({"path": format!("out{file}.txt"), "content": "x"});
+            ("Write", args)
+        });
         Ok(Box::pin(stream::iter(vec![
             StreamEvent::ToolCallStart {
                 id: id.clone(),
-                name: "Write".to_string(),
+                name: name.to_string(),
             },
             StreamEvent::ToolCallDelta {
                 id: id.clone(),
-                args_json: json!({"path": format!("out{file}.txt"), "content": "x"}).to_string(),
+                args_json: args.to_string(),
             },
             StreamEvent::ToolCallEnd { id },
             StreamEvent::Finish {
@@ -173,7 +188,7 @@ struct Harness {
     script: Arc<Script>,
     events: Receiver<Event>,
     session_id: String,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Harness {
@@ -182,6 +197,7 @@ impl Harness {
             calls: AtomicUsize::new(0),
             tool_steps: AtomicUsize::new(0),
             files: AtomicUsize::new(0),
+            scripted: parking_lot::Mutex::new(VecDeque::new()),
             between: parking_lot::Mutex::new(no_wait()),
         });
         let mut registry = ProviderRegistry::new();
@@ -202,11 +218,9 @@ impl Harness {
             Arc::new(registry),
             Arc::new(tool::create_default_registry()),
             Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![
-                PermissionRule {
-                    permission: Permission::Custom("file:write".to_string()),
-                    pattern: Some("**".to_string()),
-                    action: PermissionAction::Allow,
-                },
+                allow("file:write"),
+                allow("file:read"),
+                allow("bash:execute"),
             ]))),
             event_bus,
             Some(config),
@@ -223,7 +237,7 @@ impl Harness {
             script,
             events,
             session_id,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -294,6 +308,14 @@ impl Harness {
     }
 }
 
+fn allow(permission: &str) -> PermissionRule {
+    PermissionRule {
+        permission: Permission::Custom(permission.to_string()),
+        pattern: Some("**".to_string()),
+        action: PermissionAction::Allow,
+    }
+}
+
 fn no_wait() -> BetweenSteps {
     Arc::new(|_| Box::pin(async {}))
 }
@@ -310,9 +332,7 @@ async fn wait_for_rows(storage: &Storage, session_id: &str, count: usize) {
     // Shorter than a turn's limit, so that this message is the one shown.
     tokio::time::timeout(PATIENCE / 2, async {
         // A check stays in flight for a moment after its row is stored.
-        while stored_rows(storage, session_id).len() < count
-            || (count > 0 && !is_idle_for_test(session_id))
-        {
+        while stored_rows(storage, session_id).len() < count || (count > 0 && !is_idle_for_test()) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -747,4 +767,101 @@ async fn stop_all_during_a_turn_stops_later_checks_in_it() {
     resume_all();
     harness.turn("write files again", 1, no_wait()).await;
     wait_for_rows(&harness.storage, &harness.session_id, 3).await;
+}
+
+/// What Laya is really shown: the real tools, the real `@file` expansion and
+/// the real `!command` prompt, through the real loop.
+#[tokio::test]
+async fn states_show_real_targets_failures_and_requests() {
+    let _watcher = Watcher::fresh();
+    let server = laya(good_reply()).await;
+    let harness = Harness::new(log_config(&server.uri(), 3));
+    let dir = harness.dir.path().to_path_buf();
+    let file = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    std::fs::create_dir(dir.join("src")).expect("src");
+    std::fs::write(dir.join("src/a.rs"), "let size = 1; // FILE BODY\n").expect("a.rs");
+    std::fs::write(dir.join("src/b.rs"), "let size = 1; // FILE BODY\n").expect("b.rs");
+
+    let (asked, _) = resolve_all_refs("fix the size in @src/a.rs", &dir)
+        .await
+        .expect("the reference resolves");
+    assert!(asked.contains("FILE BODY"), "{asked}");
+    let ran = build_bang_command_prompt("cargo test -p tally", "COMMAND OUTPUT: 1 failed");
+
+    let turns = [
+        (
+            asked,
+            vec![
+                ("read", json!({"path": file("src/a.rs")})),
+                (
+                    "Edit",
+                    json!({"file_path": file("src/a.rs"), "old_string": "size = 1", "new_string": "size = 2"}),
+                ),
+                ("Bash", json!({"command": "echo COMMAND OUTPUT; exit 3"})),
+            ],
+        ),
+        (
+            ran,
+            vec![
+                ("Grep", json!({"pattern": "size =", "path": file("src")})),
+                ("read", json!({"path": file("src/missing.rs")})),
+                ("Bash", json!({"command": "echo COMMAND OUTPUT"})),
+            ],
+        ),
+        (
+            "continue".to_string(),
+            vec![
+                ("read", json!({"path": file("src/b.rs")})),
+                (
+                    "multi_edit",
+                    json!({"edits": [
+                        {"file_path": file("src/a.rs"), "old_string": "size = 2", "new_string": "size = 3"},
+                        {"file_path": file("src/b.rs"), "old_string": "size = 1", "new_string": "size = 3"}
+                    ]}),
+                ),
+                (
+                    "move_file",
+                    json!({"source": file("src/b.rs"), "destination": file("src/c.rs")}),
+                ),
+            ],
+        ),
+    ];
+    for (number, (text, calls)) in turns.into_iter().enumerate() {
+        *harness.script.scripted.lock() = calls.into();
+        harness.turn(&text, 3, no_wait()).await;
+        wait_for_rows(&harness.storage, &harness.session_id, number + 1).await;
+    }
+
+    let states: Vec<String> = harness.rows().into_iter().map(|r| r.check.state).collect();
+    for state in &states {
+        println!("-----\n{state}");
+        assert!(!state.contains("FILE BODY"), "{state}");
+        assert!(!state.contains("COMMAND OUTPUT: "), "{state}");
+    }
+    assert_eq!(
+        states[0],
+        "REQUEST: fix the size in @src/a.rs\nRECENT ACTIONS, newest first:\n\
+         1. Bash echo COMMAND OUTPUT; exit 3 -> error: exit code 3\n\
+         2. Edit src/a.rs -> ok\n\
+         3. read src/a.rs -> ok"
+    );
+    let second: Vec<&str> = states[1].lines().collect();
+    assert_eq!(
+        second[0],
+        "REQUEST: fix the size in @src/a.rs | !cargo test -p tally"
+    );
+    assert_eq!(second[2], "1. Bash echo COMMAND OUTPUT -> ok");
+    assert!(
+        second[3].starts_with("2. read src/missing.rs -> error: "),
+        "{}",
+        second[3]
+    );
+    assert_eq!(second[4], "3. Grep size = -> ok");
+    assert_eq!(
+        states[2],
+        "REQUEST: !cargo test -p tally | continue\nRECENT ACTIONS, newest first:\n\
+         1. move_file src/b.rs (+1 more) -> ok\n\
+         2. multi_edit src/a.rs (+1 more) -> ok\n\
+         3. read src/b.rs -> ok"
+    );
 }

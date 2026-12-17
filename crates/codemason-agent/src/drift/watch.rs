@@ -23,7 +23,9 @@ use parking_lot::Mutex;
 use super::{
     CHECK_TIMEOUT, MAX_ACTIONS, ask, build_state, clean, describe_call, drift_score, questions,
 };
+use crate::bang_command::bang_command_in;
 use crate::event::{Event, EventBus};
+use crate::reference::resolve::without_referenced_files;
 use crate::storage::Storage;
 
 /// Failures in a row after which a session gets no more checks (FR-009).
@@ -57,13 +59,13 @@ struct Watch {
 }
 
 impl Watch {
-    /// Whether a check may start for the session now.
+    /// Whether a check may start for the session now. One check runs at a time
+    /// in the whole process: Laya answers one request at a time, so the checks
+    /// of several sub-agents would wait in its queue until they time out.
     fn may_start(&self, session_id: &str) -> bool {
         !self.stopped
-            && self
-                .sessions
-                .get(session_id)
-                .is_none_or(|s| !s.stopped && !s.in_flight)
+            && !self.sessions.values().any(|s| s.in_flight)
+            && self.sessions.get(session_id).is_none_or(|s| !s.stopped)
     }
 }
 
@@ -132,21 +134,17 @@ pub fn set_check_timeout_for_test(timeout: Duration) {
     WATCH.lock().timeout = timeout;
 }
 
-/// Whether the session has no check in flight.
+/// Whether no session has a check in flight.
 ///
 /// Compiled only for unit tests or with the crate's `test-seams` feature.
 #[doc(hidden)]
 #[cfg(any(test, feature = "test-seams"))]
-pub fn is_idle_for_test(session_id: &str) -> bool {
-    !WATCH
-        .lock()
-        .sessions
-        .get(session_id)
-        .is_some_and(|s| s.in_flight)
+pub fn is_idle_for_test() -> bool {
+    !WATCH.lock().sessions.values().any(|s| s.in_flight)
 }
 
 /// Marks a session's check as in flight; dropping it clears the mark, so a task
-/// that panics or is cancelled does not block the session for good.
+/// that panics or is cancelled does not block all later checks.
 struct InFlight {
     session_id: String,
     /// [`Watch::stops`] when the check started.
@@ -267,8 +265,8 @@ pub fn after_tool_step(
 /// Starts one check in the background. Must be called from a Tokio runtime.
 ///
 /// Returns `false` when no check was started: checks are stopped, for the
-/// process or for this session, one is already in flight for it, or `base_url`
-/// is not a loopback address. Such an address also stops the session and
+/// process or for this session, one is already in flight, for any session, or
+/// `base_url` is not a loopback address. Such an address also stops the session and
 /// publishes a notice saying why (FR-003).
 pub fn start_check(step: ToolStep) -> bool {
     let base_url = loopback_base_url(&step.config.base_url);
@@ -325,14 +323,24 @@ async fn storage_op<T: Send + 'static>(
         .map_err(|e| anyhow::anyhow!("storage task panicked: {e}"))?
 }
 
+/// What the user typed. A stored message can hold more than that: the contents
+/// of `@file` references, or the output of a `!command`. Both are left out.
+fn typed_text(message: &Message) -> String {
+    let text = message.text_content();
+    bang_command_in(&text).map_or_else(
+        || without_referenced_files(&text).to_string(),
+        |command| format!("!{command}"),
+    )
+}
+
 /// The session's latest user message, and the one before it when the latest is
-/// short. `None` when there is no user message.
+/// short, as the user typed them. `None` when there is no user message.
 fn latest_request(messages: &[Message]) -> Option<(String, Option<String>)> {
     let mut requests = messages
         .iter()
         .rev()
         .filter(|m| m.role == Role::User)
-        .map(Message::text_content);
+        .map(typed_text);
     let latest = requests.next()?;
     let previous = if latest.trim().chars().count() < SHORT_REQUEST_CHARS {
         requests.next()

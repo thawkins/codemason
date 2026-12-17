@@ -77,6 +77,11 @@ fn truncate_command_output(content: &str) -> String {
     )
 }
 
+/// The fixed text before the command in a bang command's prompt.
+const COMMAND_OPEN: &str = "I ran the following shell command:\n\n$ ";
+/// The fixed text between the command and its output.
+const OUTPUT_OPEN: &str = "\n\nOutput:\n```\n";
+
 /// Build the review prompt sent to the model after a bang command runs.
 ///
 /// The prompt presents the command and its combined output and asks the model
@@ -85,11 +90,16 @@ fn truncate_command_output(content: &str) -> String {
 pub fn build_bang_command_prompt(command: &str, combined_output: &str) -> String {
     let truncated = truncate_command_output(combined_output);
     format!(
-        "I ran the following shell command:\n\n\
-         $ {command}\n\n\
-         Output:\n```\n{truncated}\n```\n\n\
+        "{COMMAND_OPEN}{command}{OUTPUT_OPEN}{truncated}\n```\n\n\
          Please review the output for any errors and resolve them as required."
     )
+}
+
+/// The command in a prompt made by [`build_bang_command_prompt`], or `None` when
+/// `prompt` is any other text.
+pub(crate) fn bang_command_in(prompt: &str) -> Option<&str> {
+    let (command, _output) = prompt.strip_prefix(COMMAND_OPEN)?.split_once(OUTPUT_OPEN)?;
+    Some(command)
 }
 
 /// Convenience wrapper: combine a [`Result<Output>`] into the review prompt.

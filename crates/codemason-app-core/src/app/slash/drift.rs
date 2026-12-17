@@ -255,7 +255,8 @@ impl App {
             Err(e) => format!(
                 "The drift watcher is on, from the next turn.\n\n\
                  [warn] Laya is not answering at {address}: {}\n\n\
-                 Start it with `systemctl --user start laya`.",
+                 Start it with `systemctl --user start laya`. If it has just started, it may \
+                 still be loading its model.",
                 one_line(&format!("{e:#}"))
             ),
         };
