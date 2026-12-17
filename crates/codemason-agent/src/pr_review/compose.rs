@@ -363,6 +363,10 @@ pub fn clean_outgoing(text: &str) -> String {
 }
 
 /// Wrap each `@name` outside code in inline backticks.
+///
+/// A backtick run that no later run closes is literal text (CommonMark), so it
+/// opens no code span: a stray backtick or a single-line ``` fence must not
+/// leave every mention after it unwrapped (FR-006).
 fn wrap_mentions(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -391,13 +395,13 @@ fn wrap_mentions(text: &str) -> String {
                 if line_leading && run >= open {
                     fence = None;
                 }
-            } else if line_leading && inline.is_none() && run >= 3 {
-                fence = Some(run);
             } else if let Some(open) = inline {
                 if open == run {
                     inline = None;
                 }
-            } else {
+            } else if line_leading && run >= 3 && closing_fence_run(&chars, i, run) {
+                fence = Some(run);
+            } else if closing_inline_run(&chars, i, run) {
                 inline = Some(run);
             }
             for c in &chars[start..i] {
@@ -452,6 +456,78 @@ fn wrap_mentions(text: &str) -> String {
     }
 
     out
+}
+
+/// Whether a later run of exactly `len` backticks closes an inline code span
+/// opened just before `from`.
+///
+/// A code span is closed by a run of the same length as the one that opened it
+/// and cannot cross a paragraph break (CommonMark): a run with no such close in
+/// its own paragraph is literal text. Stopping at a blank line is what keeps a
+/// stray backtick in one paragraph from pairing with a backtick in the next and
+/// leaving the mention between them unwrapped (FR-006).
+fn closing_inline_run(chars: &[char], from: usize, len: usize) -> bool {
+    let mut i = from;
+    let mut newlines = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '`' {
+            let start = i;
+            while i < chars.len() && chars[i] == '`' {
+                i += 1;
+            }
+            if i - start == len {
+                return true;
+            }
+            newlines = 0;
+            continue;
+        }
+        if ch == '\n' {
+            newlines += 1;
+            if newlines >= 2 {
+                // A blank line ends the paragraph: a code span cannot cross it.
+                return false;
+            }
+        } else if ch != ' ' && ch != '\t' && ch != '\r' {
+            newlines = 0;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a later line-leading run of at least `len` backticks closes a fence
+/// opened just before `from`.
+///
+/// `from` sits right after the opening run, part-way through its line, so only
+/// the run at the start of a later line can close it.
+fn closing_fence_run(chars: &[char], from: usize, len: usize) -> bool {
+    let mut i = from;
+    let mut line_leading = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\n' {
+            line_leading = true;
+            i += 1;
+            continue;
+        }
+        if ch == '`' {
+            let start = i;
+            while i < chars.len() && chars[i] == '`' {
+                i += 1;
+            }
+            if line_leading && i - start >= len {
+                return true;
+            }
+            line_leading = false;
+            continue;
+        }
+        if ch != ' ' {
+            line_leading = false;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether `ch` may be part of an `@name` mention (user or `org/team`).

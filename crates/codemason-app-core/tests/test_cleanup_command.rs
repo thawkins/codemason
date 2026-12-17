@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use codemason_agent::project::worktree::create_review_worktree;
 use codemason_agent::team::{MemberStatus, TeamConfig, TeamMember, TeamSettings, TeamStatus};
 use codemason_app_core::app::App;
 use codemason_app_core::app::cleanup::{
@@ -1034,6 +1035,91 @@ fn branch_listing(repo: &Path, branch: &str) -> String {
         .trim_start_matches(['*', '+', ' '])
         .trim()
         .to_string()
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_inventory_lists_a_leftover_review_worktree() {
+    // spec `prreview` FR-013, FR-034: a review worktree a finished or crashed
+    // review left behind is listed as an orphan the dialog can clear, rather
+    // than hidden from the inventory for ever.
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("review_tree_leftover");
+    let repo = base.join("review_tree_leftover");
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let project = app
+        .project_manager_for_test()
+        .resolve_for_dir(&repo)
+        .expect("project");
+    let root = base.join("trees");
+    let review_tree = create_review_worktree(&project, 7, &head, &root).expect("review worktree");
+
+    let (entries, problems) = app.cleanup_inventory();
+    assert!(problems.is_empty(), "{problems:?}");
+    let worktrees = worktree_entries(&entries);
+    assert_eq!(
+        worktrees.len(),
+        1,
+        "a leftover review worktree is offered: {entries:?}"
+    );
+    assert_eq!(worktrees[0].link, Some(WorktreeLink::Orphan), "{entries:?}");
+    assert_eq!(worktrees[0].protection, None, "{entries:?}");
+
+    let report = app.cleanup_selected(&worktrees).await;
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert!(
+        !review_tree.exists(),
+        "the leftover review worktree is gone"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_protects_a_review_worktree_a_live_review_holds() {
+    // A running review holds its worktree: the inventory says why it is kept and
+    // neither an unforced nor a forced pass removes it under the review.
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("review_tree_live");
+    let repo = base.join("review_tree_live");
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let project = app
+        .project_manager_for_test()
+        .resolve_for_dir(&repo)
+        .expect("project");
+    let root = base.join("trees");
+    let review_tree = create_review_worktree(&project, 7, &head, &root).expect("review worktree");
+    app.storage
+        .claim_pr_review(
+            "github.com",
+            "acme/app",
+            7,
+            &head,
+            "anthropic/claude",
+            codemason_storage::PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("claimed");
+
+    let (entries, problems) = app.cleanup_inventory();
+    assert!(problems.is_empty(), "{problems:?}");
+    let worktrees = worktree_entries(&entries);
+    assert_eq!(worktrees.len(), 1, "{entries:?}");
+    assert_eq!(
+        worktrees[0].protection.as_deref(),
+        Some("a live review is using it"),
+        "{entries:?}"
+    );
+
+    let report = app.cleanup_selected_with(&worktrees, true).await;
+    assert!(report.removed.is_empty(), "{report:?}");
+    assert!(
+        report
+            .skipped
+            .iter()
+            .any(|line| line.contains("a live review is using it")),
+        "{report:?}"
+    );
+    assert!(review_tree.is_dir(), "the review worktree is still on disk");
 }
 
 #[tokio::test]

@@ -131,7 +131,15 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// path and would never create it, so the reviewer could record nothing at
 /// all. `tests/test_pr_reviews_migration.rs` holds a version-23 database to
 /// the repair.
-pub const SCHEMA_VERSION: u32 = 25;
+///
+/// Version 26 normalises the `host`/`repo` of existing `pr_reviews` rows to
+/// lowercase. The table is keyed on the lowercased pair ([`pr_review_key`]),
+/// and SQLite's TEXT equality is case-sensitive, so a row written before that
+/// change under the remote's spelling (e.g. `Acme/Widget`) would never match a
+/// lowercased lookup and the pull request would read as unreviewed. A
+/// version-25 database takes the fast path and keeps the mixed-case rows, so
+/// `tests/test_pr_reviews_migration.rs` holds one to the repair.
+pub const SCHEMA_VERSION: u32 = 26;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1765,6 +1773,40 @@ fn migrate_projects(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Normalises the `host`/`repo` of existing `pr_reviews` rows to lowercase
+/// (version 26, spec `prreview` FR-011, FR-012, FR-017).
+///
+/// Rows written before the key was lowercased hold the project remote's
+/// spelling, while the lookups now ask in lowercase; SQLite compares TEXT
+/// case-sensitively, so such a row would be invisible to `last_pr_review`,
+/// `posted_pr_reviews` and `recorded_review_ids` and the pull request would
+/// read as unreviewed (a second review would post, and a posted review's
+/// findings would no longer count, FR-032).
+///
+/// Two `running` rows that differ only in case would collide on the partial
+/// unique index once lowercased, so the older of them is marked failed first
+/// and only the newest keeps running.
+fn migrate_pr_reviews(tx: &Connection) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    tx.execute(
+        "UPDATE pr_reviews SET state = 'failed', finished_at = ?1, \
+         detail = CASE WHEN detail = '' THEN ?2 ELSE detail END \
+         WHERE state = 'running' AND EXISTS (\
+             SELECT 1 FROM pr_reviews AS newer \
+             WHERE newer.state = 'running' \
+               AND lower(newer.host) = lower(pr_reviews.host) \
+               AND lower(newer.repo) = lower(pr_reviews.repo) \
+               AND newer.number = pr_reviews.number \
+               AND newer.started_at > pr_reviews.started_at)",
+        params![
+            now,
+            "superseded: another running review of the same pull request"
+        ],
+    )?;
+    tx.execute_batch("UPDATE OR REPLACE pr_reviews SET host = lower(host), repo = lower(repo);")?;
+    Ok(())
+}
+
 /// Record [`SCHEMA_VERSION`] and rebuild a legacy message index, inside the
 /// migration transaction.
 fn record_schema_version(tx: &Connection) -> Result<()> {
@@ -2106,6 +2148,7 @@ impl Storage {
         // `projects` table that already holds them.
         migrate_projects(&tx)?;
         add_memory_columns(&tx)?;
+        migrate_pr_reviews(&tx)?;
         record_schema_version(&tx)?;
 
         // `commit` consumes the transaction, so there is no dangling `tx` to
@@ -3629,6 +3672,33 @@ impl Storage {
         Ok(row)
     }
 
+    /// Whether `session_id`'s binding is one the Auto-fix watcher polls -
+    /// Auto-fix on, not paused, the request open and the session not archived:
+    /// the same predicate [`Storage::autofix_watch_list`] applies to every
+    /// binding, asked of one session.
+    ///
+    /// A consumer outside the watcher (the **Merge it** press's review hold,
+    /// spec `prreview` FR-033) asks here, so a binding the watcher never polls
+    /// never holds a verdict for a review that would never start.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn is_autofix_watched(&self, session_id: &str) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let watched = conn
+            .prepare_cached(
+                "SELECT 1 FROM session_requests r \
+                 JOIN sessions s ON s.id = r.session_id \
+                 WHERE r.session_id = ?1 AND r.autofix = 1 AND r.autofix_paused = 0 \
+                   AND r.state = 'open' AND s.archived_at IS NULL",
+            )?
+            .query_row(params![session_id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        Ok(watched)
+    }
+
     /// Turns Auto-fix on or off for session `session_id`'s binding. Either
     /// way the paused state is cleared. Turning it on also restarts the
     /// attempt count (see [`Storage::autofix_attempts`]), so `on` resumes a
@@ -4808,6 +4878,7 @@ impl Storage {
         mode: PrReviewClaimMode,
     ) -> Result<Option<PrReview>> {
         let number_key = i64::try_from(number).unwrap_or(i64::MAX);
+        let (host_key, repo_key) = pr_review_key(host, repo);
         let now = Utc::now();
         let started_at = now.to_rfc3339();
         let mut conn = lock_conn!(self)?;
@@ -4823,7 +4894,7 @@ impl Storage {
                  SELECT ?1, ?2, ?3, ?4, 'running', ?5, ?6 \
                  WHERE NOT EXISTS (SELECT 1 FROM pr_reviews \
                                    WHERE host = ?1 AND repo = ?2 AND number = ?3)",
-                params![host, repo, number_key, head_sha, model, started_at],
+                params![host_key, repo_key, number_key, head_sha, model, started_at],
             )?,
             PrReviewClaimMode::OnDemand => {
                 let cutoff =
@@ -4834,8 +4905,8 @@ impl Storage {
                      WHERE host = ?1 AND repo = ?2 AND number = ?3 \
                        AND state = 'running' AND started_at < ?6",
                     params![
-                        host,
-                        repo,
+                        host_key,
+                        repo_key,
                         number_key,
                         started_at,
                         PR_REVIEW_ABANDONED_DETAIL,
@@ -4846,7 +4917,7 @@ impl Storage {
                     "INSERT OR IGNORE INTO pr_reviews \
                      (host, repo, number, head_sha, state, model, started_at) \
                      VALUES (?1, ?2, ?3, ?4, 'running', ?5, ?6)",
-                    params![host, repo, number_key, head_sha, model, started_at],
+                    params![host_key, repo_key, number_key, head_sha, model, started_at],
                 )?
             }
         };
@@ -4855,8 +4926,8 @@ impl Storage {
             return Ok(None);
         }
         Ok(Some(PrReview {
-            host: host.to_string(),
-            repo: repo.to_string(),
+            host: host_key,
+            repo: repo_key,
             number,
             head_sha: head_sha.to_string(),
             state: PrReviewState::Running,
@@ -4868,6 +4939,46 @@ impl Storage {
             started_at,
             finished_at: None,
         }))
+    }
+
+    /// Records that the claimed review `claim` has started running: moves its
+    /// `started_at` to now (spec `prreview` FR-017, NFR-002).
+    ///
+    /// A review is claimed before it takes the one-permit semaphore, so a second
+    /// review of the same pull request is refused while the first waits its turn
+    /// (FR-017). Its abandonment window must run from the moment it can work,
+    /// not from the moment it queued behind another review, or a review that
+    /// waited longer than [`PR_REVIEW_ABANDONED_AFTER_MINS`] would be taken for
+    /// one whose process died while it is running.
+    ///
+    /// # Returns
+    ///
+    /// Whether the row was still running and was updated; `false` leaves
+    /// `claim` untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    pub fn start_pr_review(&self, claim: &mut PrReview) -> Result<bool> {
+        let started_at = Utc::now().to_rfc3339();
+        let (host_key, repo_key) = pr_review_key(&claim.host, &claim.repo);
+        let conn = lock_conn!(self)?;
+        let changed = conn.execute(
+            "UPDATE pr_reviews SET started_at = ?5 \
+             WHERE host = ?1 AND repo = ?2 AND number = ?3 AND started_at = ?4 \
+               AND state = 'running'",
+            params![
+                host_key,
+                repo_key,
+                i64::try_from(claim.number).unwrap_or(i64::MAX),
+                claim.started_at,
+                started_at,
+            ],
+        )?;
+        if changed > 0 {
+            claim.started_at = started_at;
+        }
+        Ok(changed > 0)
     }
 
     /// Finishes the running review row `claim` with `finish`, or reports `false`
@@ -4905,14 +5016,15 @@ impl Storage {
             PrReviewFinish::Failed { detail } => (PrReviewState::Failed, None, 0i64, 0i64, detail),
         };
         let conn = lock_conn!(self)?;
+        let (host_key, repo_key) = pr_review_key(&claim.host, &claim.repo);
         let changed = conn.execute(
             "UPDATE pr_reviews SET state = ?5, review_id = ?6, findings = ?7, \
              body_findings = ?8, detail = ?9, finished_at = ?10 \
              WHERE host = ?1 AND repo = ?2 AND number = ?3 AND started_at = ?4 \
                AND state = 'running'",
             params![
-                claim.host,
-                claim.repo,
+                host_key,
+                repo_key,
                 i64::try_from(claim.number).unwrap_or(i64::MAX),
                 claim.started_at,
                 state.as_str(),
@@ -4937,6 +5049,7 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn last_pr_review(&self, host: &str, repo: &str, number: u64) -> Result<Option<PrReview>> {
         let conn = lock_conn_read!(self)?;
+        let (host_key, repo_key) = pr_review_key(host, repo);
         let row = conn
             .prepare_cached(
                 "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
@@ -4945,11 +5058,39 @@ impl Storage {
                  ORDER BY started_at DESC LIMIT 1",
             )?
             .query_row(
-                params![host, repo, i64::try_from(number).unwrap_or(i64::MAX)],
+                params![
+                    host_key,
+                    repo_key,
+                    i64::try_from(number).unwrap_or(i64::MAX)
+                ],
                 pr_review_from_row,
             )
             .optional()?;
         Ok(row)
+    }
+
+    /// Every review row still in state `running`, oldest first.
+    ///
+    /// The review engine removes its worktree when a review ends (FR-034), so a
+    /// `running` row that is younger than [`PR_REVIEW_ABANDONED_AFTER_MINS`] is
+    /// the record of a review that may still be holding its review worktree -
+    /// in this process or another one. The Cleanup dialog asks here so it keeps
+    /// a live review's worktree while listing a leftover one (FR-013, FR-034).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn running_pr_reviews(&self) -> Result<Vec<PrReview>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
+             body_findings, detail, started_at, finished_at \
+             FROM pr_reviews WHERE state = 'running' ORDER BY started_at",
+        )?;
+        let reviews = stmt
+            .query_map([], pr_review_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(reviews)
     }
 
     /// The forge ids of the reviews recorded as posted on a pull request, oldest
@@ -4965,6 +5106,7 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn recorded_review_ids(&self, host: &str, repo: &str, number: u64) -> Result<Vec<u64>> {
         let conn = lock_conn_read!(self)?;
+        let (host_key, repo_key) = pr_review_key(host, repo);
         let mut stmt = conn.prepare_cached(
             "SELECT review_id FROM pr_reviews \
              WHERE host = ?1 AND repo = ?2 AND number = ?3 \
@@ -4973,7 +5115,11 @@ impl Storage {
         )?;
         let ids = stmt
             .query_map(
-                params![host, repo, i64::try_from(number).unwrap_or(i64::MAX)],
+                params![
+                    host_key,
+                    repo_key,
+                    i64::try_from(number).unwrap_or(i64::MAX)
+                ],
                 |r| r.get::<_, i64>(0),
             )?
             .map(|r| r.map(|id| u64::try_from(id).unwrap_or(0)))
@@ -4995,6 +5141,7 @@ impl Storage {
     /// Returns an error if the query fails.
     pub fn posted_pr_reviews(&self, host: &str, repo: &str, number: u64) -> Result<Vec<PrReview>> {
         let conn = lock_conn_read!(self)?;
+        let (host_key, repo_key) = pr_review_key(host, repo);
         let mut stmt = conn.prepare_cached(
             "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
              body_findings, detail, started_at, finished_at \
@@ -5004,7 +5151,11 @@ impl Storage {
         )?;
         let reviews = stmt
             .query_map(
-                params![host, repo, i64::try_from(number).unwrap_or(i64::MAX)],
+                params![
+                    host_key,
+                    repo_key,
+                    i64::try_from(number).unwrap_or(i64::MAX)
+                ],
                 pr_review_from_row,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -10111,6 +10262,19 @@ pub struct PrReview {
     pub started_at: String,
     /// RFC 3339 time the review ended; `None` while running.
     pub finished_at: Option<String>,
+}
+
+/// The key a `pr_reviews` row is stored under: `host` and `repo` lowercased
+/// (spec `prreview` FR-011, FR-012, FR-017).
+///
+/// GitHub owner and repository names are case-insensitive, and one pull request
+/// is named in two spellings that need not agree: the project's git remote
+/// (canonicalised from its URL) and the session's binding (the request URL or
+/// the forge's `full_name`). Keying every write and every read on the lowercased
+/// pair is what lets the watcher, `/review` and `/review status` find the same
+/// rows under either spelling.
+fn pr_review_key(host: &str, repo: &str) -> (String, String) {
+    (host.to_ascii_lowercase(), repo.to_ascii_lowercase())
 }
 
 /// Maps a full `pr_reviews` row, in the column order [`Storage::last_pr_review`]

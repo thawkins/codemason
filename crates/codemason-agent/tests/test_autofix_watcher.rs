@@ -15,11 +15,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use codemason_agent::autofix::{AutofixWatcher, CheckTally, ForgeStatus, SourceResolver};
+use codemason_agent::autofix::{
+    AutofixWatcher, CheckTally, ForgeStatus, Snapshot, SourceResolver, TriggerKind,
+    automatic_review_can_start, fetch_snapshot, fetch_snapshot_with_reviews, review_hold,
+};
 use codemason_agent::event::{Event, EventBus};
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::pr_review::PrReviewer;
-use codemason_agent::project::requests::RequestSource;
+use codemason_agent::project::requests::{RequestSource, RequestState};
 use codemason_agent::project::{ProjectRemote, RemoteKind};
 use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
@@ -123,6 +126,79 @@ fn github_watcher_with_review(
         &VcsAutofixConfig::default(),
     )
     .with_review_enabled(move || enabled.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// A GitHub watcher over `storage` whose `vcs.review.enabled` reads `enabled`
+/// and that has a reviewer wired (spec `prreview` FR-012), with the bound
+/// session's project remote set to the binding's request: an automatic review
+/// is genuinely due, because the watcher can start one.
+fn github_watcher_with_reviewer(
+    storage: &Arc<Storage>,
+    server: &MockServer,
+    enabled: Arc<std::sync::atomic::AtomicBool>,
+) -> AutofixWatcher {
+    let project = storage
+        .ensure_project("/nonexistent/autofix")
+        .expect("the bound session's project");
+    storage
+        .set_project_remote(
+            &project.id,
+            Some(
+                &ProjectRemote {
+                    kind: RemoteKind::GitHub,
+                    host: "example.invalid".to_string(),
+                    path: "acme/app".to_string(),
+                    url: "https://example.invalid/acme/app.git".to_string(),
+                    remote_name: "origin".to_string(),
+                    default_branch: None,
+                }
+                .to_row(),
+            ),
+        )
+        .expect("the project's remote");
+    let events = Arc::new(EventBus::new(64));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(storage),
+        Arc::clone(&events),
+    ));
+    let config: CodemasonConfig = serde_json::from_str(
+        r#"{"vcs":{"review":{"enabled":true,"model":{"provider_id":"ollama","model_id":"qwen3:latest"}}}}"#,
+    )
+    .expect("valid config JSON");
+    let processor = Arc::new(processor_fixture::processor(
+        sessions,
+        Arc::new(ProviderRegistry::new()),
+        Arc::new(tool::create_default_registry()),
+        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
+        Arc::clone(&events),
+        Some(config),
+    ));
+    let manager = Arc::new(AgentManager::new(
+        Arc::clone(&events),
+        Arc::clone(&processor),
+        4,
+        300,
+    ));
+    assert!(
+        processor.agent_manager.set(Arc::clone(&manager)).is_ok(),
+        "the processor's agent_manager slot was already set"
+    );
+    let reviewer = Arc::new(PrReviewer::new(Arc::clone(storage), manager));
+    let uri = server.uri();
+    let sources: SourceResolver = Arc::new(move |_| {
+        Some(RequestSource::GitHub(GitHubClient::with_base_url(
+            uri.clone(),
+            "t".to_string(),
+        )))
+    });
+    AutofixWatcher::new(
+        Arc::clone(storage),
+        Arc::new(EventBus::default()),
+        sources,
+        &VcsAutofixConfig::default(),
+    )
+    .with_review_enabled(move || enabled.load(std::sync::atomic::Ordering::SeqCst))
+    .with_reviewer(reviewer)
 }
 
 /// `vcs.autofix` with the green wake-up asked for.
@@ -5351,14 +5427,15 @@ async fn test_autofix_watcher_review_wake_tells_the_session_how_many_findings_we
 #[tokio::test]
 async fn test_autofix_watcher_due_review_holds_ready_and_auto_merge() {
     // spec `prreview` FR-033: while the automatic first review of a watched
-    // pull request is due, the request is neither reported ready nor merged
-    // through Auto-merge, and the reason is shown. Turning the feature off ends
-    // the hold without a restart (FR-007, FR-016).
+    // pull request is due (it can start, and has not run yet), the request is
+    // neither reported ready nor merged through Auto-merge, and the reason is
+    // shown. Turning the feature off ends the hold without a restart (FR-007,
+    // FR-016).
     let server = MockServer::start().await;
     let storage = storage_with_binding("github", "acme/app");
     assert!(storage.set_session_automerge("s", true).expect("on"));
     let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let watcher = github_watcher_with_review(&storage, &server, Arc::clone(&enabled));
+    let watcher = github_watcher_with_reviewer(&storage, &server, Arc::clone(&enabled));
     GithubPoll::default().mount(&server).await;
     // One merge in total, so a merge during the held tick would fail the run.
     github_merge_endpoints(&server, 200, 1).await;
@@ -5381,6 +5458,217 @@ async fn test_autofix_watcher_due_review_holds_ready_and_auto_merge() {
     // merge go through.
     enabled.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(kinds(&watcher.tick().await), ["ready", "merged"]);
+}
+
+#[tokio::test]
+async fn test_autofix_watcher_due_review_that_cannot_start_does_not_hold_ready() {
+    // spec `prreview` FR-033: the hold is raised only while an automatic review
+    // can actually start. With reviews on and a reviewer wired but the
+    // session's project naming another repository, nothing can record a review
+    // row, so holding would hold the ready verdict and Auto-merge for ever.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    assert!(storage.set_session_automerge("s", true).expect("on"));
+    let watcher = github_watcher_with_reviewer(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    let project = storage
+        .ensure_project("/nonexistent/autofix")
+        .expect("the bound session's project");
+    storage
+        .set_project_remote(
+            &project.id,
+            Some(
+                &ProjectRemote {
+                    kind: RemoteKind::GitHub,
+                    host: "example.invalid".to_string(),
+                    path: "someone/else".to_string(),
+                    url: "https://example.invalid/someone/else.git".to_string(),
+                    remote_name: "origin".to_string(),
+                    default_branch: None,
+                }
+                .to_row(),
+            ),
+        )
+        .expect("the project's remote");
+    GithubPoll::default().mount(&server).await;
+    github_merge_endpoints(&server, 200, 1).await;
+
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready", "merged"],
+        "a review that cannot start does not hold the verdict or the merge"
+    );
+    let beat = watcher_heartbeat(&storage).expect("the tick is recorded");
+    assert!(
+        !beat
+            .problems
+            .iter()
+            .any(|p| p.contains("cannot report ready - an automatic review is due")),
+        "no hold is reported for a review that cannot start: {:?}",
+        beat.problems
+    );
+}
+
+#[tokio::test]
+async fn test_fetch_snapshot_with_reviews_counts_a_recorded_review_finding() {
+    // spec `prreview` FR-029, FR-032: the readiness read **Merge it** makes
+    // counts the reviews codemason recorded as posted as review items, so a
+    // finding still open holds the verdict back there as it does Auto-merge.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    record_review(&storage, 9001, 1, 0);
+    GithubPoll::default().mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/pulls/7/comments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            { "id": 601, "node_id": "PRRC_review", "pull_request_review_id": 9001,
+              "user": { "login": "bot" }, "path": "src/lib.rs", "line": 10,
+              "body": "Off-by-one: use `n + 1`." }
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(threads_page(
+            json!([thread_with_more_comments(
+                "PRRT_review",
+                false,
+                json!([{ "id": "PRRC_review", "author": { "login": "bot" } }]),
+                false,
+                "c0",
+            )]),
+            false,
+            None,
+        )))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+
+    let source = RequestSource::GitHub(GitHubClient::with_base_url(server.uri(), "t".to_string()));
+    let remote = ProjectRemote {
+        kind: RemoteKind::GitHub,
+        host: "example.invalid".to_string(),
+        path: "acme/app".to_string(),
+        url: String::new(),
+        remote_name: String::new(),
+        default_branch: None,
+    };
+    let snapshot = fetch_snapshot_with_reviews(&storage, &source, &remote, 7)
+        .await
+        .expect("the snapshot");
+    assert!(
+        !snapshot.ready,
+        "an open recorded review thread is not reported ready"
+    );
+    assert!(
+        snapshot
+            .items
+            .iter()
+            .any(|(kind, items)| *kind == TriggerKind::Review && !items.is_empty()),
+        "the open thread is listed as a review item: {:?}",
+        snapshot.items
+    );
+    let blind = fetch_snapshot(&source, &remote, 7)
+        .await
+        .expect("the snapshot");
+    assert!(
+        blind.ready,
+        "the read that is blind to the recorded reviews calls the request ready: {:?}",
+        blind.items
+    );
+}
+
+#[test]
+fn test_review_hold_names_a_due_review_only_when_one_can_start() {
+    // spec `prreview` FR-033: the hold is raised only while an automatic review
+    // can actually start, and the project's remote for the bound request is
+    // what makes that possible (FR-013).
+    let storage = storage_with_binding("github", "acme/app");
+    let binding = SessionRequest {
+        session_id: "s".to_string(),
+        forge: "github".to_string(),
+        host: "example.invalid".to_string(),
+        repo: "acme/app".to_string(),
+        number: 7,
+        title: "Fix".to_string(),
+        web_url: "https://example.invalid/acme/app/pull/7".to_string(),
+        head_branch: "fix".to_string(),
+        state: "open".to_string(),
+    };
+    let snap = Snapshot {
+        state: RequestState::Open,
+        title: "Fix".to_string(),
+        head_sha: SHA_A.to_string(),
+        source_branch: "fix".to_string(),
+        items: Vec::new(),
+        ready: true,
+        same_repo: true,
+        not_ready_reason: None,
+        status: ForgeStatus::default(),
+    };
+
+    assert!(
+        !automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "a session whose project has no remote for the request cannot be reviewed"
+    );
+    assert_eq!(
+        review_hold(&storage, &binding, RemoteKind::GitHub, &snap, true, false),
+        None,
+        "a review that cannot start raises no hold"
+    );
+    assert_eq!(
+        review_hold(&storage, &binding, RemoteKind::GitHub, &snap, true, true),
+        Some("an automatic review is due".to_string()),
+        "a review that can start holds the verdict until it runs"
+    );
+
+    let project = storage
+        .ensure_project("/nonexistent/autofix")
+        .expect("the bound session's project");
+    storage
+        .set_project_remote(
+            &project.id,
+            Some(
+                &ProjectRemote {
+                    kind: RemoteKind::GitHub,
+                    host: "example.invalid".to_string(),
+                    path: "acme/app".to_string(),
+                    url: "https://example.invalid/acme/app.git".to_string(),
+                    remote_name: "origin".to_string(),
+                    default_branch: None,
+                }
+                .to_row(),
+            ),
+        )
+        .expect("the project's remote");
+    assert!(
+        automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "the project's remote is the bound request's repository"
+    );
+    // The watcher only polls a binding whose Auto-fix is on and not paused on an
+    // open request of a session that is not archived: a review can only start
+    // for one inside that set, so a binding outside it is never held for.
+    storage.set_autofix_paused("s", true).expect("pause");
+    assert!(
+        !automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "a paused binding is never polled"
+    );
+    assert!(storage.set_session_autofix("s", true).expect("resume"));
+    assert!(storage.set_session_autofix("s", false).expect("off"));
+    assert!(
+        !automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "a binding with Auto-fix off is never polled"
+    );
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+    storage.archive_session("s").expect("archive");
+    assert!(
+        !automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "an archived session's binding is never polled"
+    );
 }
 
 #[tokio::test]
@@ -6170,8 +6458,9 @@ async fn test_autofix_watcher_starts_no_review_for_a_fork_pull_request() {
     );
 }
 
-/// A watcher built without a reviewer starts no review: the watcher behaves as
-/// it did before reviews existed, while the FR-033 hold stays in place.
+/// A watcher built without a reviewer starts no review, so none is due: the
+/// watcher behaves as it did before reviews existed and the request is
+/// reported ready (spec `prreview` FR-012, FR-033).
 #[tokio::test]
 async fn test_autofix_watcher_without_a_reviewer_starts_no_review() {
     let server = MockServer::start().await;
@@ -6184,7 +6473,7 @@ async fn test_autofix_watcher_without_a_reviewer_starts_no_review() {
     GithubPoll::default().mount(&server).await;
     mount_review_endpoints(&server, 4242).await;
 
-    let _ = watcher.tick().await;
+    let events = watcher.tick().await;
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     assert_eq!(
@@ -6199,12 +6488,18 @@ async fn test_autofix_watcher_without_a_reviewer_starts_no_review() {
             .is_none(),
         "no review is recorded"
     );
+    assert_eq!(
+        kinds(&events),
+        ["ready"],
+        "no review can start, so the request is reported ready"
+    );
     let beat = watcher_heartbeat(&storage).expect("the tick is recorded");
     assert!(
-        beat.problems
+        !beat
+            .problems
             .iter()
-            .any(|p| p.contains("cannot report ready - an automatic review is due")),
-        "the due hold stands as it did before: {:?}",
+            .any(|p| p.contains("an automatic review is due")),
+        "no review is due when none can start: {:?}",
         beat.problems
     );
 }

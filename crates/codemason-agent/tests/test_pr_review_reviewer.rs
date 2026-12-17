@@ -1365,6 +1365,8 @@ async fn test_reviewer_runs_one_review_at_a_time() {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    // The claim as it stands while the review is queued behind the permit.
+    let queued = last_review(&harness, 9).expect("the second review's claim");
     assert_eq!(
         captured(&harness).len(),
         1,
@@ -1387,6 +1389,20 @@ async fn test_reviewer_runs_one_review_at_a_time() {
         .expect("the second review runs");
     assert_eq!(first_prepared.review.commit_id, repo.head_sha);
     assert_eq!(second_prepared.review.commit_id, repo.head_sha);
+    // FR-017, NFR-002: the abandonment window runs from the moment the review
+    // began, not from when it queued behind another: `prepare` moved the row's
+    // `started_at` once it held the permit, so a review that waited its turn is
+    // never taken for one whose process died.
+    let started = last_review(&harness, 9).expect("the second review's row");
+    assert_eq!(started.state, PrReviewState::Running);
+    let queued_at = chrono::DateTime::parse_from_rfc3339(&queued.started_at).expect("queued time");
+    let started_at = chrono::DateTime::parse_from_rfc3339(&started.started_at).expect("start time");
+    assert!(
+        started_at > queued_at,
+        "the queued claim's start time was moved to when the review actually began: {} -> {}",
+        queued.started_at,
+        started.started_at
+    );
     assert_eq!(
         captured(&harness).len(),
         2,

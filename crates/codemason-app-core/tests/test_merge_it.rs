@@ -17,13 +17,14 @@ mod support;
 use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers, handle_key};
 use codemason_agent::autofix::{Snapshot, TriggerItem, TriggerKind};
 use codemason_agent::project::requests::RequestState;
+use codemason_agent::project::{ProjectRemote, RemoteKind};
 use codemason_app_core::app::UiCommand;
 use codemason_app_core::app::merge_it::{MERGE_IT_CONFIRM_TITLE, merge_it_confirm_body};
 use codemason_app_core::app::merge_it::{
-    MERGE_IT_REFUSED_TITLE, MergeVerdict, merge_report, merge_verdict, short_sha,
+    MERGE_IT_REFUSED_TITLE, MergeVerdict, merge_it_verdict, merge_report, merge_verdict, short_sha,
 };
 use codemason_app_core::input::InputAction;
-use codemason_storage::SessionRequest;
+use codemason_storage::{PrReviewClaimMode, SessionRequest, Storage};
 
 use codemason_app_core::app::App;
 
@@ -223,6 +224,193 @@ fn unreadable_request() -> SessionRequest {
 fn alert(app: &App) -> (String, String) {
     assert!(app.notice_open, "no alert box was raised: {:?}", app.status);
     (app.notice_title.clone(), app.notice_message.clone())
+}
+
+/// A storage holding one open GitHub pull request binding of `acme/app` on
+/// `github.com`, its session's project at the same remote, and Auto-fix in the
+/// state the test asks for (watched, or off so the watcher never polls it).
+fn storage_with_binding(watched: bool) -> (Storage, SessionRequest) {
+    let storage = Storage::open_in_memory().expect("storage");
+    storage
+        .create_session("s", "/nonexistent/merge_it")
+        .expect("session");
+    let project = storage
+        .ensure_project("/nonexistent/merge_it")
+        .expect("project");
+    storage
+        .set_project_remote(
+            &project.id,
+            Some(
+                &ProjectRemote {
+                    kind: RemoteKind::GitHub,
+                    host: "github.com".to_string(),
+                    path: "acme/app".to_string(),
+                    url: "https://github.com/acme/app.git".to_string(),
+                    remote_name: "origin".to_string(),
+                    default_branch: None,
+                }
+                .to_row(),
+            ),
+        )
+        .expect("remote");
+    let request = SessionRequest {
+        session_id: "s".to_string(),
+        forge: "github".to_string(),
+        host: "github.com".to_string(),
+        repo: "acme/app".to_string(),
+        number: 12,
+        title: "Add the merge entry".to_string(),
+        web_url: "https://github.com/acme/app/pull/12".to_string(),
+        head_branch: "feature/merge-it".to_string(),
+        state: "open".to_string(),
+    };
+    storage.set_session_request(&request).expect("bind");
+    storage
+        .set_session_autofix("s", watched)
+        .expect("autofix state");
+    (storage, request)
+}
+
+#[test]
+fn test_merge_it_verdict_holds_a_due_automatic_review() {
+    // spec `prreview` FR-033: a watched binding with reviews on and no recorded
+    // review yet is held until its automatic review arrives.
+    let (storage, request) = storage_with_binding(true);
+    let snap = snapshot(RequestState::Open, true, &[]);
+
+    let message = refusal(&merge_it_verdict(
+        "PR #12",
+        &storage,
+        &request,
+        RemoteKind::GitHub,
+        &snap,
+        true,
+        true,
+    ));
+
+    assert!(message.contains("an automatic review is due"), "{message}");
+}
+
+#[test]
+fn test_merge_it_verdict_holds_while_a_review_is_running() {
+    // FR-033: a running review row holds the press as it holds Auto-merge.
+    let (storage, request) = storage_with_binding(true);
+    storage
+        .claim_pr_review(
+            &request.host,
+            &request.repo,
+            request.number,
+            "0123456789abcdef",
+            "anthropic/claude",
+            PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("claimed");
+    let snap = snapshot(RequestState::Open, true, &[]);
+
+    let message = refusal(&merge_it_verdict(
+        "PR #12",
+        &storage,
+        &request,
+        RemoteKind::GitHub,
+        &snap,
+        true,
+        false,
+    ));
+
+    assert!(message.contains("a review is running"), "{message}");
+}
+
+#[test]
+fn test_merge_it_verdict_merges_a_binding_the_watcher_does_not_poll() {
+    // The watcher only polls a binding whose Auto-fix is on and not paused, on
+    // an open request, whose session is not archived. It will never review a
+    // binding outside that set, so a due review must not hold the press for
+    // ever (the review the hold waits for would never be recorded).
+    for case in ["off", "paused", "archived"] {
+        let (storage, request) = storage_with_binding(true);
+        match case {
+            "off" => {
+                storage.set_session_autofix("s", false).expect("off");
+            }
+            "paused" => {
+                storage.set_autofix_paused("s", true).expect("paused");
+            }
+            "archived" => {
+                storage.archive_session("s").expect("archive");
+            }
+            other => panic!("unknown case {other}"),
+        }
+        let snap = snapshot(RequestState::Open, true, &[]);
+
+        let verdict = merge_it_verdict(
+            "PR #12",
+            &storage,
+            &request,
+            RemoteKind::GitHub,
+            &snap,
+            true,
+            true,
+        );
+
+        assert!(
+            matches!(verdict, MergeVerdict::Ready { .. }),
+            "{case}: a binding the watcher never polls must stay mergeable, got {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn test_merge_it_verdict_refuses_a_recorded_review_finding() {
+    // FR-032: a posted review's open thread is a review item, so the snapshot is
+    // not ready and the press refuses for that reason - not with the hold.
+    let (storage, request) = storage_with_binding(true);
+    let snap = snapshot(RequestState::Open, false, &[TriggerKind::Review]);
+
+    let message = refusal(&merge_it_verdict(
+        "PR #12",
+        &storage,
+        &request,
+        RemoteKind::GitHub,
+        &snap,
+        true,
+        true,
+    ));
+
+    assert!(
+        message.contains("a review thread is unresolved"),
+        "the recorded review's open thread is named: {message}"
+    );
+    assert!(
+        !message.contains("an automatic review is due"),
+        "a request something else holds is not refused for the review: {message}"
+    );
+}
+
+#[test]
+fn test_merge_it_verdict_reports_the_real_reason_before_a_review_hold() {
+    // spec `prreview` FR-033: the hold is asked only of a snapshot the forge
+    // calls ready, as the watcher asks it, so a failing check is the reason the
+    // reader is given.
+    let (storage, request) = storage_with_binding(true);
+    let mut snap = snapshot(RequestState::Open, false, &[]);
+    snap.not_ready_reason = Some("CI failed".to_string());
+
+    let message = refusal(&merge_it_verdict(
+        "PR #12",
+        &storage,
+        &request,
+        RemoteKind::GitHub,
+        &snap,
+        true,
+        true,
+    ));
+
+    assert!(message.contains("CI failed"), "{message}");
+    assert!(
+        !message.contains("an automatic review is due"),
+        "the review hold does not hide the real reason: {message}"
+    );
 }
 
 #[tokio::test]

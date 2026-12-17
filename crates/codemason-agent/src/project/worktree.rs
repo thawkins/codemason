@@ -227,6 +227,18 @@ pub fn remove_session_worktree(project: &Project, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The directory review worktrees are created under, inside the worktree root
+/// `root`.
+///
+/// Reviews live in their own subtree so they never share a directory with a
+/// session worktree - a branch of that name included - and so the Cleanup
+/// dialog can tell a review worktree from a session's and leave the one a live
+/// review holds alone (spec `prreview` FR-013, FR-034).
+#[must_use]
+pub fn review_worktrees_dir(root: &Path) -> PathBuf {
+    root.join("reviews")
+}
+
 /// The directory a review worktree for pull request `number` at `commit` lives
 /// in, under `root`.
 ///
@@ -244,7 +256,8 @@ pub fn remove_session_worktree(project: &Project, path: &Path) -> Result<()> {
 pub fn review_worktree_path(root: &Path, project: &Project, number: u64, commit: &str) -> PathBuf {
     let short_id: String = project.id.chars().take(8).collect();
     let short_commit = path_slug(&codemason_types::strutil::short_prefix(commit, 8));
-    root.join(format!("{}-{short_id}", path_slug(&project.name)))
+    review_worktrees_dir(root)
+        .join(format!("{}-{short_id}", path_slug(&project.name)))
         .join(format!("pr-{number}-{short_commit}"))
 }
 

@@ -12,6 +12,38 @@ use codemason_agent::message::{MessagePart, Role};
 #[path = "support/mod.rs"]
 mod support;
 
+/// A notice raised in a session that is not on screen is kept for that
+/// session instead of dropped (spec `prreview` FR-014): opening it shows the
+/// notice, and the session on screen never sees it.
+#[tokio::test]
+async fn test_agent_notice_for_another_session_is_kept_for_that_session() {
+    let mut app = support::make_app();
+    app.session.session_id = Some("s1".to_string());
+    app.storage
+        .create_session("s2", "/nonexistent/notice-session")
+        .expect("the other session");
+    let message =
+        "PR #7 (acme/app): review posted - 1 finding - https://example.invalid/7".to_string();
+
+    app.handle_event(Event::AgentNotice {
+        session_id: "s2".to_string(),
+        message: message.clone(),
+    })
+    .await;
+
+    assert!(
+        app.session.messages.is_empty(),
+        "another session's notice is not shown in this one"
+    );
+    assert_eq!(
+        app.storage
+            .take_session_notices("s2")
+            .expect("kept notices"),
+        vec![message],
+        "the notice is kept until its own session is opened"
+    );
+}
+
 /// Two consecutive notices for the current session must produce two separate
 /// assistant messages, each starting with the notice sentinel.
 #[tokio::test]

@@ -73,10 +73,11 @@ pub enum UiCommand {
     /// request to check.
     CheckIt,
     /// Review the pull request the focused session is bound to
-    /// ([`App::handle_review_command`]): the same on-demand review `/review`
-    /// with no argument runs, reported in the transcript and posted from a
-    /// task of its own. With `vcs.review.enabled` false the answer names
-    /// `/review on` and nothing is started (FR-016).
+    /// ([`App::review_it`]): the same on-demand review `/review` with no
+    /// argument runs, reported in the transcript and posted from a task of its
+    /// own. With `vcs.review.enabled` false it saves the switch as on first and
+    /// then runs the review; a typed `/review` request keeps the FR-016 answer
+    /// that names `/review on` and starts nothing.
     ReviewIt,
     /// Open the Claude plugin catalogue.
     Plugins,
@@ -180,10 +181,10 @@ impl App {
             UiCommand::WrapIt => self.wrap_it(),
             UiCommand::MergeIt => self.merge_it(),
             UiCommand::CheckIt => self.check_it(),
-            // The ribbon's Review it runs the `/review` backend itself, so the
-            // report, the status line and the feature gate cannot drift from
-            // the typed command's.
-            UiCommand::ReviewIt => self.handle_review_command(""),
+            // The ribbon's Review it turns reviews on when they are off and
+            // then runs the `/review` backend itself, so the report, the status
+            // line and the review request cannot drift from the typed command's.
+            UiCommand::ReviewIt => self.review_it(),
             UiCommand::Plugins => {
                 self.open_plugin_store_category(StoreKind::Claude, "", false, CategoryFilter::all())
             }

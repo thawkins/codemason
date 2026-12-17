@@ -22,8 +22,8 @@ pub const REVIEW_IT_TITLE: &str = "Review this pull request?";
 /// What the command is about to do, in the dialog's own words.
 pub const REVIEW_IT_BODY: &str = "This asks CodeMason to review the GitHub pull request this \
      session is bound to, as `/review` does: the reviewer reads the diff in a worktree of its own \
-     and posts one comment per finding. With reviews turned off it answers with `/review on` and \
-     starts nothing.";
+     and posts one comment per finding. With reviews turned off it turns them on first, then \
+     runs the review.";
 
 /// The button that runs the command. It is not "Review it": that is the ribbon
 /// entry's own label, and the two must stay distinguishable on screen and in

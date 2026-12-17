@@ -160,6 +160,7 @@ impl App {
             autofix_wake: None,
             autofix_polling: None,
             autofix_status: std::collections::HashMap::new(),
+            autofix_reviewer_wired: false,
             pr_reviewer: std::sync::OnceLock::new(),
             worktree_root: None,
             project_services: std::collections::HashMap::new(),

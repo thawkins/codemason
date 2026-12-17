@@ -38,8 +38,9 @@ pub use prompt::{
     parse_review_answer,
 };
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use codemason_storage::{PrReview, PrReviewClaimMode, PrReviewFinish, Storage};
 use codemason_tools_vcs::git::{reject_option_like, run_git_output};
@@ -187,6 +188,11 @@ pub struct PrReviewer {
     worktree_root: Option<PathBuf>,
     time_limit_secs: u64,
     permits: Semaphore,
+    /// The review worktrees this engine is holding right now: a path is here
+    /// from the moment a review creates it until its guard removes it (FR-034).
+    /// The Cleanup dialog asks so it never lists or deletes one under a running
+    /// review.
+    active_worktrees: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl std::fmt::Debug for PrReviewer {
@@ -215,7 +221,21 @@ impl PrReviewer {
             worktree_root: None,
             time_limit_secs: REVIEW_TIME_LIMIT_SECS,
             permits: Semaphore::new(1),
+            active_worktrees: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    /// The review worktrees this engine is holding right now (spec `prreview`
+    /// FR-013, FR-034): each exists from the moment its review creates it until
+    /// the review's guard removes it.
+    #[must_use]
+    pub fn active_worktrees(&self) -> Vec<PathBuf> {
+        self.active_worktrees
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Sets the directory review worktrees are created under, overriding
@@ -357,6 +377,21 @@ impl PrReviewer {
             Ok(permit) => permit,
             Err(e) => return Err(claim_guard.fail(format!("the review queue is closed: {e}"))),
         };
+        // FR-017: the abandonment window runs from the moment the review can
+        // work, not from the moment it was claimed and queued behind another
+        // review (NFR-002), so a review that waited its turn is never taken for
+        // one whose process died.
+        match self.storage.start_pr_review(&mut claim_guard.claim) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(
+                    claim_guard.fail("the review is no longer recorded as running".to_string())
+                );
+            }
+            Err(e) => {
+                return Err(claim_guard.fail(format!("could not record the review's start: {e}")));
+            }
+        }
 
         let root = match self.worktree_root.clone().or_else(default_worktree_root) {
             Some(root) => root,
@@ -378,7 +413,7 @@ impl PrReviewer {
             return Err(claim_guard.fail(reason));
         }
 
-        let mut worktree = WorktreeGuard::new(&target.project);
+        let mut worktree = WorktreeGuard::new(&target.project, Arc::clone(&self.active_worktrees));
         let worktree_path =
             match create_review_worktree(&target.project, target.number, &pull.head_sha, &root) {
                 Ok(path) => path,
@@ -759,6 +794,21 @@ fn request_label(target: &ReviewTarget) -> String {
     )
 }
 
+/// The phrase between the request a review notice names and its outcome
+/// (`posted`, `not started`, `failed`).
+const REVIEW_NOTICE_MARKER: &str = ": review ";
+
+/// Whether `message` is a review outcome notice, in the form [`posted_notice`]
+/// and [`unposted_notice`] build it (FR-014).
+pub fn is_review_notice(message: &str) -> bool {
+    let Some((_, outcome)) = message.rsplit_once(REVIEW_NOTICE_MARKER) else {
+        return false;
+    };
+    outcome.starts_with("posted - ")
+        || outcome.starts_with("not started - ")
+        || outcome.starts_with("failed - ")
+}
+
 /// The notice a posted review publishes in the session that started it: the
 /// finding count and the review URL (FR-014).
 fn posted_notice(target: &ReviewTarget, posted: &PostedReview) -> String {
@@ -773,7 +823,7 @@ fn posted_notice(target: &ReviewTarget, posted: &PostedReview) -> String {
         ""
     };
     format!(
-        "{}: review posted - {findings}{fallback} - {}",
+        "{}{REVIEW_NOTICE_MARKER}posted - {findings}{fallback} - {}",
         request_label(target),
         posted.url
     )
@@ -785,12 +835,12 @@ fn posted_notice(target: &ReviewTarget, posted: &PostedReview) -> String {
 fn unposted_notice(target: &ReviewTarget, failure: &ReviewFailure) -> String {
     match failure {
         ReviewFailure::NotStarted { reason } => format!(
-            "{}: review not started - {}",
+            "{}{REVIEW_NOTICE_MARKER}not started - {}",
             request_label(target),
             redact_secrets(reason)
         ),
         ReviewFailure::Failed { reason } => format!(
-            "{}: review failed - {}. Run `/review {}` to try again.",
+            "{}{REVIEW_NOTICE_MARKER}failed - {}. Run `/review {}` to try again.",
             request_label(target),
             redact_secrets(reason),
             target.number
@@ -1070,23 +1120,29 @@ fn short_sha(sha: &str) -> String {
 }
 
 /// Removes the review worktree when dropped, so every exit - errors included -
-/// discards it (FR-034).
+/// discards it (FR-034), and stops holding it the moment it is dropped.
 struct WorktreeGuard {
     project: Project,
     path: Option<PathBuf>,
+    held: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl WorktreeGuard {
     /// A guard with no worktree to remove yet.
-    fn new(project: &Project) -> Self {
+    fn new(project: &Project, held: Arc<Mutex<HashSet<PathBuf>>>) -> Self {
         Self {
             project: project.clone(),
             path: None,
+            held,
         }
     }
 
-    /// Arms the guard with the worktree it must remove.
+    /// Arms the guard with the worktree it must remove, recording it as held.
     fn arm(&mut self, path: PathBuf) {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(path.clone());
         self.path = Some(path);
     }
 
@@ -1100,6 +1156,12 @@ impl WorktreeGuard {
                     "could not remove the review worktree"
                 );
             }
+            // The review is done with it whether or not the removal worked: a
+            // leftover is the Cleanup dialog's to show and clear.
+            self.held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&path);
         }
     }
 }

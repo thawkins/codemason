@@ -589,7 +589,7 @@ fn bind(app: &App, host: &str, repo: &str, number: u64) {
 }
 
 #[tokio::test]
-async fn test_review_it_command_reports_the_off_hint_and_starts_nothing() {
+async fn test_review_it_command_turns_reviews_on_and_reviews_the_bound_request() {
     let (_guard, _env, temp) = enter_project("{}");
     let mock = spawn_pull_server("open").await;
     let _global = support::GlobalConfigGuard::install(
@@ -609,23 +609,49 @@ async fn test_review_it_command_reports_the_off_hint_and_starts_nothing() {
     app.session.directory =
         checkout_with_origin("off_ribbon", &format!("https://{}/acme/app.git", mock.addr));
     bind(&app, &mock.addr.to_string(), "acme/app", 12);
+    attach_agent_manager(&app);
+    let session_id = app.session.session_id.clone().expect("session id");
+    let mut rx = app.event_bus.subscribe();
 
-    // FR-016: the ribbon entry reaches the same backend as `/review`, so a
-    // press with reviews off answers with the command that turns them on.
-    app.run_ui_command(UiCommand::ReviewIt).await;
-    let text = last_text(&app);
+    // Review it is a deliberate request to review, so with reviews off it
+    // saves the switch as on first and then runs the review, instead of
+    // answering with the `/review on` hint a typed `/review` request gives.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.run_ui_command(UiCommand::ReviewIt),
+    )
+    .await
+    .expect("Review it returned without waiting for the forge");
+
+    let transcript = app
+        .session
+        .messages
+        .iter()
+        .map(|m| m.text_content())
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        text.contains("Pull request reviews are **off**"),
-        "the off switch is reported, not bypassed: {text}"
+        transcript.contains("PR review is **on**"),
+        "turning reviews on is reported: {transcript}"
     );
-    assert!(text.contains("`/review on`"), "{text}");
+    let reply = last_text(&app);
     assert!(
-        mock.seen
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty(),
-        "nothing reaches the forge while reviews are off"
+        reply.contains("Reviewing PR #12 of acme/app"),
+        "the review starts after reviews are turned on: {reply}"
     );
+    assert_eq!(app.status, "review: request");
+    let written = std::fs::read_to_string(temp.path().join(".config/codemason/codemason.json"))
+        .expect("global config written");
+    let config: serde_json::Value = serde_json::from_str(&written).expect("config json");
+    assert_eq!(
+        config["vcs"]["review"]["enabled"],
+        serde_json::json!(true),
+        "the switch is saved to the user-global config: {written}"
+    );
+
+    mock.gate.notify_one();
+    let notice = wait_for_notice(&mut rx, &session_id, "review failed").await;
+    assert!(notice.contains("has no usable key"), "{notice}");
 }
 
 #[tokio::test]

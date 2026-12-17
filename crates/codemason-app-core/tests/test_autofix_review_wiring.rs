@@ -458,3 +458,31 @@ async fn test_autofix_watcher_starts_no_review_when_the_feature_is_off() {
         "no review row was claimed while the feature is off"
     );
 }
+
+#[tokio::test]
+async fn test_a_watcher_started_before_the_agent_manager_has_no_reviewer() {
+    // **Merge it** asks whether the running watcher can start an automatic
+    // review (spec `prreview` FR-033). A watcher started before the agent
+    // manager is running is handed no reviewer, and attaching the manager later
+    // does not give it one: the review engine answering afterwards must not be
+    // taken for the watcher being able to review.
+    let (_guard, _env, temp) = enter_project("{}");
+    let forge = spawn_forge().await;
+    let _global =
+        support::GlobalConfigGuard::install(temp.path(), &automatic_review_config(forge.addr));
+    let _token = ScopedEnv::set("GITHUB_ENTERPRISE_TOKEN", "ghe-test");
+    let mut app = support::make_app();
+
+    app.start_autofix_watcher();
+    assert!(
+        !app.autofix_reviewer_wired,
+        "no reviewer was wired into a watcher started before the agent manager"
+    );
+    assert!(app.autofix_wake.is_some(), "the watcher is running");
+
+    attach_agent_manager(&app);
+    assert!(
+        !app.autofix_reviewer_wired,
+        "the running watcher still has no reviewer, so it reviews nothing"
+    );
+}

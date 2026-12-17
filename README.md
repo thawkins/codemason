@@ -344,8 +344,9 @@ per-project state lives in `.codemason/`. Start with
   than run, and **Review it**, after **Check it**, asks first in a confirmation
   dialog (confirm with **Yes, review it** or `Enter`, cancel with `Cancel` or
   `Esc`, and nothing runs until you answer) and then runs `/review` on the pull
-  request the session is bound to - answering with the `/review on` hint while
-  reviews are off. The
+  request the session is bound to, turning reviews on first when they are off (a
+  typed `/review` request still answers with the `/review on` hint and starts
+  nothing while reviews are off). The
   ribbon's **Home > Resources** group carries **CodeIndex**, a
   dialog reporting what the code index is doing (active, reindexing a file
   count, building the code graph, or held by a background run), how big its
