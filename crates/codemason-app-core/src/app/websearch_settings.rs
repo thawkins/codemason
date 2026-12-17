@@ -46,7 +46,7 @@ use crate::app::state::App;
 /// never be read from a different file than the save rewrites (see
 /// [`Config::load_file`]).
 #[must_use]
-fn config_file() -> Option<PathBuf> {
+pub(crate) fn config_file() -> Option<PathBuf> {
     Config::config_write_target().or_else(Config::global_config_path)
 }
 

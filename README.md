@@ -605,7 +605,9 @@ per-project state lives in `.codemason/`. Start with
   binding, and `/review [<number or URL>]` reviews a pull request on demand -
   with no argument, the one the session is bound to. The settings are
   `vcs.review` in the global config only, so a repository cannot turn reviews on
-  or choose the model that reads its code. With the feature on, the Auto-fix
+  or choose the model that reads its code. The GUI's **Agent > Setup > Reviews**
+  dialog sets the reviewing provider/model (undefined uses the main model) and
+  the **Auto-Review** switch. With the feature on, the Auto-fix
   watcher reviews each watched GitHub pull request once, by itself, the first
   time it sees it (a fork's only when asked); a review that fails is recorded
   and not retried on its own. A posted review's findings wake the bound session

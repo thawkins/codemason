@@ -260,6 +260,11 @@ pub const TABS: &[RibbonTab] = &[
                     command("Provider", Icon::Provider, UiCommand::Provider),
                     command("Model", Icon::Model, UiCommand::Model),
                     command("Agent", Icon::Agent, UiCommand::Agent),
+                    RibbonItem {
+                        label: "Reviews",
+                        icon: Icon::Search,
+                        action: RibbonAction::Menu(MenuAction::Reviews),
+                    },
                 ],
             },
             RibbonGroup {

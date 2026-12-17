@@ -23,13 +23,15 @@ use codemason_agent::agent::ModelRef;
 use codemason_agent::pr_review::{PrReviewer, ReviewTarget};
 use codemason_agent::project::RemoteKind;
 use codemason_config::{
-    ReviewModelRef, VcsReviewConfig, persist_review_enabled, persist_review_model,
+    Config, ReviewModelRef, VcsReviewConfig, persist_review_enabled, persist_review_model,
+    persist_review_settings,
 };
 use codemason_storage::{PrReview, PrReviewClaimMode, PrReviewState};
 
 use super::App;
 use super::autofix::{label_of, parse_request_ref};
 use super::helpers::from_cmd;
+use super::websearch_settings::config_file;
 
 /// The help text of `/review help`.
 const REVIEW_HELP: &str = "## /review - Copilot-style pull request review\n\n\
@@ -48,7 +50,96 @@ main model. Settings are saved in the user-global configuration, never in a proj
 /// The answer to a review request while `vcs.review.enabled` is false (FR-016).
 const REVIEW_OFF_HINT: &str = "Pull request reviews are **off**. Turn them on with `/review on`.";
 
+/// The `vcs.review` settings the `Agent > Setup > Reviews` dialog edits
+/// (spec `prreview` FR-001, FR-008, FR-012).
+///
+/// A snapshot: the dialog edits its own copy, so nothing half-written reaches
+/// the live config and Cancel simply drops it. `enabled` is the Auto-Review
+/// switch (`vcs.review.enabled`, the same one `/review on` and `/review off`
+/// write) and `model` is the chosen provider/model, absent when reviews run on
+/// the main model (FR-019).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewSettings {
+    /// Whether Auto-Review is on (`vcs.review.enabled`).
+    pub enabled: bool,
+    /// The provider and model reviews run on, or `None` for the main model.
+    pub model: Option<ReviewModelRef>,
+    /// Every configured model a review can run on, each as `provider/model`,
+    /// sorted and deduplicated.
+    pub models: Vec<String>,
+    /// The main model in `provider/model` form, when the session has one.
+    pub main_model: Option<String>,
+}
+
 impl App {
+    /// The review settings the `Agent > Setup > Reviews` dialog edits, read
+    /// from the config file a save would rewrite.
+    ///
+    /// The file is re-read (rather than taken from a cache or the layered
+    /// config) so the dialog shows what a save would replace, as
+    /// [`Self::websearch_settings`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message naming the file and the cause when it exists but
+    /// cannot be read or parsed.
+    pub fn review_settings(&self) -> Result<ReviewSettings, String> {
+        let review = match config_file() {
+            Some(path) if path.exists() => {
+                let config = Config::load_file(&path)
+                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                config.vcs.review
+            }
+            _ => VcsReviewConfig::default(),
+        };
+        Ok(ReviewSettings {
+            enabled: review.enabled(),
+            model: review.model,
+            models: self.review_model_choices(),
+            main_model: self.active_model_ref_string(),
+        })
+    }
+
+    /// Save the Reviews dialog's settings and apply them without a restart.
+    ///
+    /// Both `vcs.review.enabled` and `vcs.review.model` are written in one
+    /// edit of the user-global config file (FR-002), then the config cache is
+    /// invalidated so the change takes effect without a restart (FR-007).
+    /// Turning Auto-Review on wakes the Auto-fix watcher, so a pull request it
+    /// already watches is reviewed now rather than at the next scheduled poll
+    /// (FR-012).
+    ///
+    /// # Errors
+    ///
+    /// Returns a message naming the cause when the config file cannot be
+    /// written.
+    pub fn save_review_settings(&mut self, settings: &ReviewSettings) -> Result<(), String> {
+        persist_review_settings(settings.enabled, settings.model.as_ref())
+            .map_err(|e| format!("could not save vcs.review settings: {e}"))?;
+        self.session_processor.invalidate_config_cache();
+        if settings.enabled {
+            self.wake_autofix();
+        }
+        Ok(())
+    }
+
+    /// The configured models a review can run on, as `provider/model`,
+    /// sorted and deduplicated.
+    fn review_model_choices(&self) -> Vec<String> {
+        let mut providers = self.provider_registry.list();
+        providers.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut models: Vec<String> = providers
+            .iter()
+            .flat_map(|provider| {
+                self.models_for_provider(&provider.id)
+                    .into_iter()
+                    .map(|model| format!("{}/{}", model.provider_id, model.id))
+            })
+            .collect();
+        models.sort();
+        models.dedup();
+        models
+    }
     /// Runs `/review [<subcommand>] [args]` (FR-007, FR-008, FR-009, FR-011,
     /// FR-016).
     ///
@@ -93,7 +184,7 @@ impl App {
     /// keeps the FR-016 answer that names `/review on` and starts nothing. If
     /// the setting cannot be saved, the error is reported and no review starts.
     pub(crate) fn review_it(&mut self) {
-        if !self.review_settings().enabled() {
+        if !self.review_config().enabled() {
             let body = match self.set_review_enabled(true) {
                 Ok(text) => text,
                 Err(message) => {
@@ -108,7 +199,7 @@ impl App {
     }
 
     /// The `vcs.review` settings in effect.
-    fn review_settings(&self) -> VcsReviewConfig {
+    fn review_config(&self) -> VcsReviewConfig {
         self.session_processor
             .load_config_cached()
             .vcs
@@ -121,7 +212,7 @@ impl App {
         persist_review_enabled(enabled)
             .map_err(|e| format!("could not save vcs.review.enabled: {e}"))?;
         self.session_processor.invalidate_config_cache();
-        let settings = self.review_settings();
+        let settings = self.review_config();
         let (model, source) = self.review_model_in_effect(&settings);
         Ok(format!(
             "PR review is **{}**. Reviews run on {model} ({source}).",
@@ -133,7 +224,7 @@ impl App {
     /// it comes from, and the last recorded review of the session's bound pull
     /// request (FR-011).
     fn review_status(&self) -> Result<String, String> {
-        let settings = self.review_settings();
+        let settings = self.review_config();
         let (model, source) = self.review_model_in_effect(&settings);
         let lines = [
             format!(
@@ -192,7 +283,7 @@ impl App {
     fn review_model(&mut self, arg: &str) -> Result<String, String> {
         let arg = arg.trim();
         if arg.is_empty() {
-            let settings = self.review_settings();
+            let settings = self.review_config();
             let (model, source) = self.review_model_in_effect(&settings);
             return Ok(format!("Reviews run on {model} ({source})."));
         }
@@ -200,7 +291,7 @@ impl App {
             persist_review_model(None)
                 .map_err(|e| format!("could not save vcs.review.model: {e}"))?;
             self.session_processor.invalidate_config_cache();
-            let settings = self.review_settings();
+            let settings = self.review_config();
             let (model, source) = self.review_model_in_effect(&settings);
             return Ok(format!(
                 "vcs.review.model removed; reviews now use the main model: {model} ({source})."
@@ -295,7 +386,7 @@ impl App {
     /// included (FR-017). With no `vcs.review.model` the review runs on this
     /// session's model (FR-019).
     fn review_request(&mut self, args: &str) -> Result<String, String> {
-        if !self.review_settings().enabled() {
+        if !self.review_config().enabled() {
             return Ok(REVIEW_OFF_HINT.to_string());
         }
         let session_id = self

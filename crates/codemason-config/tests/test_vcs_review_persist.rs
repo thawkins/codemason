@@ -14,7 +14,9 @@
 
 #![allow(unsafe_code)]
 
-use codemason_config::{Config, ReviewModelRef, persist_review_enabled, persist_review_model};
+use codemason_config::{
+    Config, ReviewModelRef, persist_review_enabled, persist_review_model, persist_review_settings,
+};
 use serial_test::serial;
 
 /// Isolates `XDG_CONFIG_HOME`, the config env overrides and the cwd, and
@@ -331,5 +333,53 @@ fn test_persist_review_refuses_a_malformed_vcs_section() {
         read_json(&env.global_file()),
         serde_json::json!({ "vcs": { "review": [] } }),
         "a refused edit must leave the file untouched"
+    );
+}
+
+#[test]
+#[serial]
+fn test_persist_review_settings_writes_switch_and_model_together() {
+    let env = Isolated::new();
+    env.write_global(
+        r#"{
+            "username": "me",
+            "vcs": {
+                "autofix": { "poll_secs": 45 },
+                "review": { "enabled": false }
+            }
+        }"#,
+    );
+    let model = ReviewModelRef {
+        provider_id: "anthropic".to_string(),
+        model_id: "claude".to_string(),
+    };
+    let written = persist_review_settings(true, Some(&model)).expect("persist settings");
+    assert_eq!(written, env.global_file());
+    assert_eq!(
+        read_json(&env.global_file()),
+        serde_json::json!({
+            "username": "me",
+            "vcs": {
+                "autofix": { "poll_secs": 45 },
+                "review": {
+                    "enabled": true,
+                    "model": { "provider_id": "anthropic", "model_id": "claude" }
+                }
+            }
+        }),
+        "both settings are stored in one edit and every sibling key is kept"
+    );
+
+    persist_review_settings(false, None).expect("clear model and turn off");
+    assert_eq!(
+        read_json(&env.global_file()),
+        serde_json::json!({
+            "username": "me",
+            "vcs": {
+                "autofix": { "poll_secs": 45 },
+                "review": { "enabled": false }
+            }
+        }),
+        "returning to the main model removes `model` and keeps the siblings"
     );
 }

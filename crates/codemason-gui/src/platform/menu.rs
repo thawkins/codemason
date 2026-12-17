@@ -107,6 +107,9 @@ pub enum MenuAction {
     /// Open the Websearch test dialog ([`crate::dialogs::websearch_test`]): what
     /// `/websearch test` reports, one read-only card per engine.
     WebsearchTest,
+    /// Open the Reviews dialog ([`crate::dialogs::reviews`]): the model
+    /// reviews run on and the Auto-Review switch.
+    Reviews,
 }
 
 /// The app's menus, before the platform layout: the app menu, holding About.

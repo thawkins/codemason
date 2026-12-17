@@ -27,7 +27,14 @@
   carries **Review it**, after **Check it**: it asks in a confirmation dialog
   first, then runs `/review` on the pull request the session is bound to,
   turning reviews on first when they are off (a typed `/review` request still
-  answers with the `/review on` hint while reviews are off).
+  answers with the `/review on` hint while reviews are off). The Agent tab's
+  **Setup** group carries **Reviews**: a dialog with a **Review model**
+  dropdown over the configured providers/models (its first entry leaves the
+  choice undefined so reviews run on the main agent's model) and an
+  **Auto-Review** checkbox (`vcs.review.enabled`, which reviews each pull
+  request as soon as it is opened). Save writes both settings in one edit of
+  the user-global `codemason.json` and wakes the Auto-fix watcher so an open
+  pull request is reviewed now.
 - Trigger rules: `when <path> exists|<path> changes|command <cmd> succeeds,
   <prompt>` runs the prompt as a background agent when the condition becomes
   true. Opt in with `"piegap": { "triggers": true }`. Create rules with
