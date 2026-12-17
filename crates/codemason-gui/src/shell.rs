@@ -1068,11 +1068,11 @@ impl Shell {
 
     /// Run the **Review it** command, now that its confirmation was answered.
     ///
-    /// The command itself is app-core's (`App::handle_review_command` through
+    /// The command itself is app-core's (`App::review_it` through
     /// `App::run_ui_command`), so the answer reaches the same backend as `/review`
-    /// with no argument; the difference is only that the person said yes first.
-    /// Without attached sources there is no runtime to run it on, so nothing
-    /// runs.
+    /// with no argument, and turns reviews on first when they are off; the
+    /// difference is only that the person said yes first. Without attached
+    /// sources there is no runtime to run it on, so nothing runs.
     fn run_review_it(&mut self, ctx: &egui::Context) {
         let Some(sources) = self.sources.as_ref() else {
             tracing::debug!("review it not run");

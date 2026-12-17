@@ -83,6 +83,30 @@ impl App {
         self.status = format!("review: {shown}");
     }
 
+    /// The ribbon's **Review it**: turn reviews on when they are off, then
+    /// review the pull request the session is bound to.
+    ///
+    /// A press of the ribbon entry is a deliberate request to review, so with
+    /// `vcs.review.enabled` false the switch is saved as on first (through
+    /// [`Self::set_review_enabled`], reported in the transcript) and the review
+    /// then runs as [`Self::review_request`] does. A typed `/review` request
+    /// keeps the FR-016 answer that names `/review on` and starts nothing. If
+    /// the setting cannot be saved, the error is reported and no review starts.
+    pub(crate) fn review_it(&mut self) {
+        if !self.review_settings().enabled() {
+            let body = match self.set_review_enabled(true) {
+                Ok(text) => text,
+                Err(message) => {
+                    self.append_assistant_text(&from_cmd("review on", &format!("[err] {message}")));
+                    self.status = "review: on".to_string();
+                    return;
+                }
+            };
+            self.append_assistant_text(&from_cmd("review on", &body));
+        }
+        self.handle_review_command("");
+    }
+
     /// The `vcs.review` settings in effect.
     fn review_settings(&self) -> VcsReviewConfig {
         self.session_processor

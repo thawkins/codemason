@@ -233,6 +233,11 @@ for a range that is not wholly inside one hunk is dropped and the comment keeps 
 
 `status`, `model`, `on` and `help` still work while the feature is off.
 
+A typed `/review` request answers with the `/review on` hint and starts nothing.
+The Agent tab's **Review it** is a deliberate request to review: while the
+feature is off it saves `vcs.review.enabled` as true (reported in the
+transcript) and then runs the review.
+
 ### FR-017 - One review per pull request at a time (state-driven)
 
 `While a review of a pull request is recorded as running, the system shall refuse to start another review of the same pull request.`

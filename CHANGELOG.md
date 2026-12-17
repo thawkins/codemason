@@ -25,7 +25,9 @@
   the ready verdict and Auto-merge until their threads are resolved - as does an
   automatic review that is due or still running. The Agent tab's **Run** group
   carries **Review it**, after **Check it**: it asks in a confirmation dialog
-  first, then runs `/review` on the pull request the session is bound to.
+  first, then runs `/review` on the pull request the session is bound to,
+  turning reviews on first when they are off (a typed `/review` request still
+  answers with the `/review on` hint while reviews are off).
 - Trigger rules: `when <path> exists|<path> changes|command <cmd> succeeds,
   <prompt>` runs the prompt as a background agent when the condition becomes
   true. Opt in with `"piegap": { "triggers": true }`. Create rules with
