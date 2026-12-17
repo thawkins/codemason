@@ -4,7 +4,7 @@ spec_id: prreview
 
 # Implementation Plan: `/review` - Copilot-Style Pull Request Review
 
-**Spec:** [SPEC.md](SPEC.md) · **Test plan:** [TESTPLAN.md](TESTPLAN.md)
+**Spec:** [SPEC.md](SPEC.md)
 
 ## Overview
 
@@ -213,7 +213,7 @@ Each task adds its own tests in the same task, written first and seen to fail.
 2. `cargo fmt --check` and `cargo clippy` are clean, and the tests of
    `codemason-config`, `codemason-storage`, `codemason-agent` and `codemason-app-core` pass.
 3. `scripts/check-security-unwraps.sh` and `scripts/check-silent-errors.sh` pass.
-4. The manual cases in TESTPLAN.md have been run against a scratch GitHub repository.
+4. A review has been run by hand in the desktop GUI against a scratch GitHub repository.
 
 ---
 
