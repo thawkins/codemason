@@ -776,6 +776,53 @@ impl SessionProcessor {
         Ok(Arc::from(system_prompt))
     }
 
+    /// Resolve the context window (tokens) of `model_ref`.
+    ///
+    /// Providers with a static catalogue answer from
+    /// [`crate::provider::ProviderRegistry::resolve_model`]. Providers whose
+    /// catalogue is empty (such as Ollama Cloud, whose models are discovered at
+    /// runtime) answer from the persisted discovered-model cache the model
+    /// picker reads, where the window the provider's own metadata reported is
+    /// kept. When no window is known - a virtual Model Router, or a model never
+    /// discovered - the 128,000-token default applies so compaction does not
+    /// fire on the first turn (`context_window - buffer` underflowing to 0).
+    pub(crate) async fn resolve_context_window(&self, model_ref: &crate::agent::ModelRef) -> usize {
+        if let Some(window) = self
+            .provider_registry
+            .resolve_model(&model_ref.provider_id, &model_ref.model_id)
+            .map(|m| m.context_window)
+            .filter(|w| *w > 0)
+        {
+            return window;
+        }
+        let provider_id = model_ref.provider_id.clone();
+        let model_id = model_ref.model_id.clone();
+        let discovered = match self
+            .storage_op(move |s| s.get_discovered_models(&provider_id))
+            .await
+        {
+            Ok(Some(json)) => {
+                match serde_json::from_str::<Vec<crate::provider::ModelInfo>>(&json) {
+                    Ok(models) => models
+                        .into_iter()
+                        .find(|m| m.id == model_id)
+                        .map(|m| m.context_window)
+                        .filter(|w| *w > 0),
+                    Err(e) => {
+                        tracing::debug!(
+                            provider_id = %model_ref.provider_id,
+                            error = %e,
+                            "ignoring unreadable discovered-model cache while resolving context window"
+                        );
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        discovered.unwrap_or(128_000)
+    }
+
     /// Load the session history and convert to provider-facing `ChatMessage`s
     /// with the per-session version cache (FR-006 / PERF-007).
     ///
@@ -824,22 +871,9 @@ impl SessionProcessor {
             }
         };
 
-        // P-3: resolve the model's context window. Some providers (notably the
-        // virtual Model Router) report `0` because the real window belongs to
-        // the downstream model; treat non-positive windows as "unknown" and
-        // fall back to a sensible default so compaction does not fire on the
-        // first turn (`context_window - buffer` underflowing to 0).
-        let context_window = self
-            .provider_registry
-            .get(&model_ref.provider_id)
-            .and_then(|p| {
-                p.default_models()
-                    .into_iter()
-                    .find(|m| m.id == model_ref.model_id)
-            })
-            .map(|m| m.context_window)
-            .filter(|w| *w > 0)
-            .unwrap_or(128_000);
+        // P-3: resolve the model's context window, including models the
+        // provider discovers at runtime (which its static catalogue omits).
+        let context_window = self.resolve_context_window(model_ref).await;
 
         // PERF-032/PERF-033: cache hits and stores are refcount operations on
         // the shared `Arc<Vec<ChatMessage>>`; a pure append (the history grew

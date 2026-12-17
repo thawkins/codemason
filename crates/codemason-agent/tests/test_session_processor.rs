@@ -484,6 +484,11 @@ fn test_is_token_overflow_error_message_detects_common_patterns() {
     ));
     assert!(is_token_overflow_error_message("prompt is too long"));
     assert!(is_token_overflow_error_message("input too large"));
+    // Ollama Cloud answers 400 with this body when the request is too large.
+    assert!(is_token_overflow_error_message(
+        "Ollama Cloud API error (400 Bad Request): {\"error\":\"prompt too long; \
+         exceeded max context length by 84147 tokens\"}"
+    ));
     assert!(!is_token_overflow_error_message("rate limit exceeded"));
 }
 
@@ -491,6 +496,12 @@ fn test_is_token_overflow_error_message_detects_common_patterns() {
 fn test_token_overflow_is_not_permanent_error() {
     assert!(!is_permanent_llm_api_error(
         "prompt token count exceeds maximum context length"
+    ));
+    // Ollama Cloud's overflow is a 400, but it must reach emergency compaction
+    // rather than be rejected as a permanent API error.
+    assert!(!is_permanent_llm_api_error(
+        "Ollama Cloud API error (400 Bad Request): {\"error\":\"prompt too long; \
+         exceeded max context length by 84147 tokens\"}"
     ));
 }
 

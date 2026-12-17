@@ -218,6 +218,12 @@
 
 ### Fixed
 
+- The agent loop resolves a model's context window from the persisted
+  discovered-model cache when the provider's static catalogue is empty (Ollama,
+  Ollama Cloud), so pre-send compaction triggers at the window the model picker
+  shows instead of the 128k default. Ollama Cloud's `prompt too long; exceeded
+  max context length` 400 is also recognised as a token overflow, so it reaches
+  emergency compaction instead of failing the turn as a permanent API error.
 - Security remediation from the 2026-12-15 scan (17 blockers, 13 root causes):
   Bash permission checks read only `command` (not a decoy `path`) and split
   chained commands on `\n`/`\r`; `Permission::from` keeps unknown categories

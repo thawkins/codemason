@@ -96,18 +96,9 @@ impl SessionProcessor {
         };
 
         // Resolve the context window the same way `build_turn_chat_messages`
-        // does (128k fallback for virtual/unknown windows).
-        let context_window = self
-            .provider_registry
-            .get(&effective_model_ref.provider_id)
-            .and_then(|p| {
-                p.default_models()
-                    .into_iter()
-                    .find(|m| m.id == effective_model_ref.model_id)
-            })
-            .map(|m| m.context_window)
-            .filter(|w| *w > 0)
-            .unwrap_or(128_000);
+        // does, including runtime-discovered models (128k fallback for
+        // virtual/unknown windows).
+        let context_window = self.resolve_context_window(&effective_model_ref).await;
 
         let compaction_client: Arc<dyn crate::llm::LlmClient> = if cfg.compaction.model.is_some() {
             // Build a fresh client for the override model (the provider may
