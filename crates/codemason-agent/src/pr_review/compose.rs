@@ -462,21 +462,36 @@ fn wrap_mentions(text: &str) -> String {
 /// opened just before `from`.
 ///
 /// A code span is closed by a run of the same length as the one that opened it
-/// (CommonMark); a run with no such close is literal text.
+/// and cannot cross a paragraph break (CommonMark): a run with no such close in
+/// its own paragraph is literal text. Stopping at a blank line is what keeps a
+/// stray backtick in one paragraph from pairing with a backtick in the next and
+/// leaving the mention between them unwrapped (FR-006).
 fn closing_inline_run(chars: &[char], from: usize, len: usize) -> bool {
     let mut i = from;
+    let mut newlines = 0usize;
     while i < chars.len() {
-        if chars[i] != '`' {
-            i += 1;
+        let ch = chars[i];
+        if ch == '`' {
+            let start = i;
+            while i < chars.len() && chars[i] == '`' {
+                i += 1;
+            }
+            if i - start == len {
+                return true;
+            }
+            newlines = 0;
             continue;
         }
-        let start = i;
-        while i < chars.len() && chars[i] == '`' {
-            i += 1;
+        if ch == '\n' {
+            newlines += 1;
+            if newlines >= 2 {
+                // A blank line ends the paragraph: a code span cannot cross it.
+                return false;
+            }
+        } else if ch != ' ' && ch != '\t' && ch != '\r' {
+            newlines = 0;
         }
-        if i - start == len {
-            return true;
-        }
+        i += 1;
     }
     false
 }

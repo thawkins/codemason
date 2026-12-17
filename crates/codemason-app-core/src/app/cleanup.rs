@@ -86,10 +86,11 @@ use std::path::{Path, PathBuf};
 
 use codemason_agent::project::Project;
 use codemason_agent::project::worktree::{
-    comparable_path, default_worktree_root, list_worktrees, remove_worktree, review_worktrees_dir,
-    worktree_is_dirty,
+    comparable_path, default_worktree_root, list_worktrees, remove_worktree, review_worktree_path,
+    review_worktrees_dir, worktree_is_dirty,
 };
 use codemason_agent::team::{TeamManager, TeamStatus, TeamStore, blocking_members};
+use codemason_storage::PR_REVIEW_ABANDONED_AFTER_MINS;
 use codemason_types::event::Event;
 
 use crate::app::App;
@@ -424,16 +425,24 @@ impl App {
                 return entries;
             }
         };
-        // The review engine owns its own worktrees (spec `prreview` FR-013,
-        // FR-034): one is made when a review starts and removed when it ends, so
-        // a review in progress is never offered here and removed under it, and a
-        // leftover is cleared when the next review reuses its path.
-        let review_dir = self
-            .worktree_root
-            .clone()
-            .or_else(default_worktree_root)
-            .map(|root| comparable_path(&review_worktrees_dir(&root)));
+        // The review engine keeps its own worktrees under `<root>/reviews` (spec
+        // `prreview` FR-013, FR-034). They are listed here like any other
+        // checkout - a review that crashed or was killed leaves one behind, and
+        // this is the one place it could be cleared - and only a worktree a live
+        // review holds right now is protected, so the dialog never removes the
+        // directory under a running review.
+        let root = self.worktree_root.clone().or_else(default_worktree_root);
+        let review_dir = root
+            .as_deref()
+            .map(|root| comparable_path(&review_worktrees_dir(root)));
         for project in projects {
+            let held_reviews = match root.as_deref() {
+                Some(root) => self.held_review_worktrees(&project, root),
+                None => Ok(Vec::new()),
+            };
+            if let Err(reason) = &held_reviews {
+                problems.push(format!("the running reviews could not be read: {reason}"));
+            }
             let listings = match list_worktrees(&project) {
                 Ok(listings) => listings,
                 Err(e) => {
@@ -446,12 +455,35 @@ impl App {
                 }
             };
             for listing in listings {
-                if let Some(dir) = &review_dir {
-                    if path_is_within(&comparable_path(&listing.path), dir) {
-                        continue;
-                    }
-                }
                 let listed = comparable_path(&listing.path);
+                if review_dir
+                    .as_ref()
+                    .is_some_and(|dir| path_is_within(&listed, dir))
+                {
+                    let protection = match &held_reviews {
+                        Ok(held) if held.contains(&listed) => {
+                            Some("a live review is using it".to_string())
+                        }
+                        Ok(_) => self.worktree_protection(&listing.path, false),
+                        // Fail closed: a review may hold this worktree and the
+                        // rows that would say so could not be read.
+                        Err(reason) => Some(reason.clone()),
+                    };
+                    let branch = listing
+                        .branch
+                        .unwrap_or_else(|| worktree_branch_label(&listing.path));
+                    entries.push(CleanupEntry {
+                        kind: CleanupKind::Worktree,
+                        label: format!("{} / {branch}", project.name),
+                        path: listing.path,
+                        project_id: Some(project.id.clone()),
+                        protection,
+                        // No session owns a review worktree: it is offered as
+                        // the orphan that is safe to clear.
+                        link: Some(WorktreeLink::Orphan),
+                    });
+                    continue;
+                }
                 let owned = recorded
                     .iter()
                     .any(|row| comparable_path(Path::new(&row.path)) == listed);
@@ -477,6 +509,57 @@ impl App {
         }
         entries.sort_by(|a, b| a.label.cmp(&b.label));
         entries
+    }
+
+    /// The review worktrees a live review holds for `project`: the ones this
+    /// process's review engine has open, and the worktree of every review row
+    /// still `running` and younger than the abandonment window (spec `prreview`
+    /// FR-013, FR-017, FR-034), which is how a review running in another
+    /// process is seen.
+    ///
+    /// Returns the storage error when the running rows could not be read, so
+    /// the caller keeps every review worktree rather than guessing.
+    fn held_review_worktrees(
+        &self,
+        project: &Project,
+        root: &Path,
+    ) -> Result<Vec<PathBuf>, String> {
+        let mut held: Vec<PathBuf> = self
+            .pr_reviewer
+            .get()
+            .map(|reviewer| {
+                reviewer
+                    .active_worktrees()
+                    .iter()
+                    .map(|path| comparable_path(path))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let running = self
+            .storage
+            .running_pr_reviews()
+            .map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now();
+        for review in running {
+            let fresh = match chrono::DateTime::parse_from_rfc3339(&review.started_at) {
+                Ok(started) => {
+                    now - started.with_timezone(&chrono::Utc)
+                        < chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)
+                }
+                // An unreadable start time counts as live, the safe side
+                // (FR-017).
+                Err(_) => true,
+            };
+            if fresh {
+                held.push(comparable_path(&review_worktree_path(
+                    root,
+                    project,
+                    review.number,
+                    &review.head_sha,
+                )));
+            }
+        }
+        Ok(held)
     }
 
     /// Why `path` would be kept, when it would: a live session uses it, or it has
@@ -941,6 +1024,15 @@ impl App {
     /// which is why the ownership question is asked again here rather than
     /// trusted from the row's [`WorktreeLink`].
     fn cleanup_recheck_orphan(&self, project: &Project, path: &Path) -> Result<(), String> {
+        // A review worktree a live review holds is never an orphan this dialog
+        // may remove, force or not: the review is still writing in it.
+        if let Some(root) = self.worktree_root.clone().or_else(default_worktree_root) {
+            let listed = comparable_path(path);
+            let held = self.held_review_worktrees(project, &root)?;
+            if held.contains(&listed) {
+                return Err("a live review is using it".to_string());
+            }
+        }
         let owned = self
             .storage
             .session_worktrees_all()

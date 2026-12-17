@@ -38,8 +38,9 @@ pub use prompt::{
     parse_review_answer,
 };
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use codemason_storage::{PrReview, PrReviewClaimMode, PrReviewFinish, Storage};
 use codemason_tools_vcs::git::{reject_option_like, run_git_output};
@@ -187,6 +188,11 @@ pub struct PrReviewer {
     worktree_root: Option<PathBuf>,
     time_limit_secs: u64,
     permits: Semaphore,
+    /// The review worktrees this engine is holding right now: a path is here
+    /// from the moment a review creates it until its guard removes it (FR-034).
+    /// The Cleanup dialog asks so it never lists or deletes one under a running
+    /// review.
+    active_worktrees: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl std::fmt::Debug for PrReviewer {
@@ -215,7 +221,21 @@ impl PrReviewer {
             worktree_root: None,
             time_limit_secs: REVIEW_TIME_LIMIT_SECS,
             permits: Semaphore::new(1),
+            active_worktrees: Arc::new(Mutex::new(HashSet::new())),
         }
+    }
+
+    /// The review worktrees this engine is holding right now (spec `prreview`
+    /// FR-013, FR-034): each exists from the moment its review creates it until
+    /// the review's guard removes it.
+    #[must_use]
+    pub fn active_worktrees(&self) -> Vec<PathBuf> {
+        self.active_worktrees
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Sets the directory review worktrees are created under, overriding
@@ -393,7 +413,7 @@ impl PrReviewer {
             return Err(claim_guard.fail(reason));
         }
 
-        let mut worktree = WorktreeGuard::new(&target.project);
+        let mut worktree = WorktreeGuard::new(&target.project, Arc::clone(&self.active_worktrees));
         let worktree_path =
             match create_review_worktree(&target.project, target.number, &pull.head_sha, &root) {
                 Ok(path) => path,
@@ -1085,23 +1105,29 @@ fn short_sha(sha: &str) -> String {
 }
 
 /// Removes the review worktree when dropped, so every exit - errors included -
-/// discards it (FR-034).
+/// discards it (FR-034), and stops holding it the moment it is dropped.
 struct WorktreeGuard {
     project: Project,
     path: Option<PathBuf>,
+    held: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl WorktreeGuard {
     /// A guard with no worktree to remove yet.
-    fn new(project: &Project) -> Self {
+    fn new(project: &Project, held: Arc<Mutex<HashSet<PathBuf>>>) -> Self {
         Self {
             project: project.clone(),
             path: None,
+            held,
         }
     }
 
-    /// Arms the guard with the worktree it must remove.
+    /// Arms the guard with the worktree it must remove, recording it as held.
     fn arm(&mut self, path: PathBuf) {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(path.clone());
         self.path = Some(path);
     }
 
@@ -1115,6 +1141,12 @@ impl WorktreeGuard {
                     "could not remove the review worktree"
                 );
             }
+            // The review is done with it whether or not the removal worked: a
+            // leftover is the Cleanup dialog's to show and clear.
+            self.held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&path);
         }
     }
 }

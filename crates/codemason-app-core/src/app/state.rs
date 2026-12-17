@@ -3761,6 +3761,12 @@ pub struct App {
     /// Latest Auto-fix status line per bound session, e.g.
     /// `PR #67 auto-fix: CI failed (attempt 2/3)` (FR-22).
     pub autofix_status: HashMap<String, String>,
+    /// Whether the running Auto-fix watcher was handed a reviewer, so it can
+    /// start automatic reviews (spec `prreview` FR-012, FR-033). `false` until
+    /// [`App::start_autofix_watcher`] finds the review engine available; a
+    /// watcher started before the agent manager is running reviews nothing, so
+    /// the **Merge it** press must not hold a verdict for one.
+    pub autofix_reviewer_wired: bool,
     /// The one pull-request review engine `/review` and the Auto-fix watcher
     /// share (spec prreview NFR-002), created on first use once the agent
     /// manager is running. Sharing it is what makes at most one review run at a

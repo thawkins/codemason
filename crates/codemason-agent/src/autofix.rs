@@ -2907,8 +2907,10 @@ fn project_for_session(storage: &Storage, session_id: &str) -> Option<Project> {
 /// git remote and a session's binding can spell them differently (spec
 /// `prreview` FR-013).
 ///
-/// `None` also when the project has no remote at all; the mismatch is logged
-/// because a review that cannot start is worth a warning.
+/// `None` also when the project has no remote at all. A mismatch is logged at
+/// debug because this runs on every poll of a reviewable binding, and a project
+/// whose remote does not match is the normal state for a binding it never
+/// reviewed.
 fn review_remote(project: &Project, binding: &SessionRequest) -> Option<ProjectRemote> {
     match project.remote.clone() {
         Some(stored)
@@ -2919,7 +2921,7 @@ fn review_remote(project: &Project, binding: &SessionRequest) -> Option<ProjectR
             Some(stored)
         }
         _ => {
-            tracing::warn!(
+            tracing::debug!(
                 session_id = binding.session_id.as_str(),
                 "autofix: the project's remote does not match the bound request; no automatic \
                  review"
@@ -2929,15 +2931,40 @@ fn review_remote(project: &Project, binding: &SessionRequest) -> Option<ProjectR
     }
 }
 
-/// Whether an automatic first review of `binding`'s request can start: the
-/// request is a GitHub pull request from a branch of the same repository, and
-/// the bound session's project resolves with a GitHub remote for it (spec
-/// `prreview` FR-012, FR-013).
+/// Whether the Auto-fix watcher polls `binding`: its session's Auto-fix is on
+/// and not paused, the request is open and the session is not archived - the
+/// same set [`Storage::autofix_watch_list`] returns (spec `prreview` FR-012,
+/// FR-033).
 ///
-/// The watcher asks this of a real reviewer too
-/// ([`AutofixWatcher::start_automatic_review`]); a caller outside a poll
-/// (**Merge it**) asks it to know whether [`review_hold`]'s "due" hold applies,
-/// so a review that can never start never holds a verdict.
+/// An automatic review only starts for a binding the watcher polls, so a
+/// caller outside the watcher (**Merge it**) asks here and never holds a
+/// verdict for a review the watcher would never start. A read error reads as
+/// not watched, the direction that never holds.
+#[must_use]
+pub fn binding_is_watched(storage: &Storage, binding: &SessionRequest) -> bool {
+    match storage.is_autofix_watched(binding.session_id.as_str()) {
+        Ok(watched) => watched,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                session_id = %binding.session_id,
+                "autofix: could not read whether the binding is watched"
+            );
+            false
+        }
+    }
+}
+
+/// Whether an automatic first review of `binding`'s request can start: the
+/// request is a GitHub pull request from a branch of the same repository, the
+/// binding is one the watcher polls ([`binding_is_watched`]), and the bound
+/// session's project resolves with a GitHub remote for it (spec `prreview`
+/// FR-012, FR-013).
+///
+/// A caller outside a poll (**Merge it**) asks this to know whether
+/// [`review_hold`]'s "due" hold applies, so a review that would never start -
+/// including one for a binding the watcher does not poll - never holds a
+/// verdict.
 #[must_use]
 pub fn automatic_review_can_start(
     storage: &Storage,
@@ -2947,6 +2974,7 @@ pub fn automatic_review_can_start(
 ) -> bool {
     kind == RemoteKind::GitHub
         && snap.same_repo
+        && binding_is_watched(storage, binding)
         && project_for_session(storage, binding.session_id.as_str())
             .and_then(|project| review_remote(&project, binding))
             .is_some()
@@ -3461,21 +3489,6 @@ impl AutofixWatcher {
             return false;
         };
         let session_id = binding.session_id.as_str();
-        match self
-            .storage
-            .last_pr_review(&binding.host, &binding.repo, binding.number)
-        {
-            Ok(None) => {}
-            Ok(Some(_)) => return false,
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    session_id,
-                    "autofix: could not read the recorded reviews"
-                );
-                return false;
-            }
-        }
         let key: RequestKey = (binding.host.clone(), binding.repo.clone(), binding.number);
         {
             let mut in_flight = self
@@ -3539,11 +3552,14 @@ impl AutofixWatcher {
     ///
     /// `None` when this watcher has no reviewer, `vcs.review.enabled` is off,
     /// the request is not a GitHub pull request from a branch of the same
-    /// repository, the bound session's project cannot be resolved, or that
-    /// project's stored remote is not the bound request's repository. The
-    /// review fetches the pull request's commits from the project's checkout
-    /// (FR-013), so both the checkout and the name of the remote to fetch from
-    /// must be known.
+    /// repository, a review of it has already been recorded, the bound
+    /// session's project cannot be resolved, or that project's stored remote is
+    /// not the bound request's repository. The review fetches the pull request's
+    /// commits from the project's checkout (FR-013), so both the checkout and
+    /// the name of the remote to fetch from must be known.
+    ///
+    /// The recorded-review read comes before the project lookup so a poll of a
+    /// request that already has a review resolves and logs nothing.
     ///
     /// [`AutofixWatcher::start_automatic_review`] is where this is asked, and
     /// its answer is what tells [`review_hold`] whether a review is really
@@ -3562,6 +3578,21 @@ impl AutofixWatcher {
             return None;
         }
         let session_id = binding.session_id.as_str();
+        match self
+            .storage
+            .last_pr_review(&binding.host, &binding.repo, binding.number)
+        {
+            Ok(None) => {}
+            Ok(Some(_)) => return None,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    session_id,
+                    "autofix: could not read the recorded reviews"
+                );
+                return None;
+            }
+        }
         let project = project_for_session(&self.storage, session_id)?;
         let remote = review_remote(&project, binding)?;
         Some(AutomaticReview {

@@ -1153,6 +1153,9 @@ impl App {
             watcher = watcher
                 .with_reviewer(reviewer)
                 .with_review_enabled(move || processor.load_config_cached().vcs.review.enabled());
+            // Recorded so **Merge it** holds a verdict only for a review the
+            // running watcher can actually start (FR-033).
+            self.autofix_reviewer_wired = true;
         }
         self.autofix_wake = Some(watcher.wake_handle());
         self.autofix_polling = Some(watcher.polling_handle());

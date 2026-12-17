@@ -471,6 +471,23 @@ fn test_pr_review_compose_clean_outgoing_wraps_mentions_after_an_unmatched_backt
 }
 
 #[test]
+fn test_pr_review_compose_clean_outgoing_does_not_pair_backticks_across_paragraphs() {
+    // A code span cannot cross a paragraph break (CommonMark), so the stray
+    // backtick in the first paragraph is literal and must not pair with the
+    // backtick that opens `foo` in the second - which used to leave the mention
+    // between them unwrapped so GitHub still notified it (FR-006).
+    let cleaned = clean_outgoing("The flag is `verbose.\n\nUse `foo` then ping @alice and `bar`.");
+    assert!(
+        cleaned.ends_with("ping `@alice` and `bar`."),
+        "a mention between paragraphs is wrapped: {cleaned}"
+    );
+    assert!(
+        cleaned.starts_with("The flag is `verbose.\n\nUse `foo` then ping `@alice`"),
+        "the stray backtick stays literal: {cleaned}"
+    );
+}
+
+#[test]
 fn test_pr_review_compose_clean_outgoing_wraps_mentions_after_a_single_line_fence() {
     // A ``` ... ``` span on one line is an inline code span, not a fence block,
     // so the mention after it sits outside code and must be wrapped.

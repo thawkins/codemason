@@ -5649,6 +5649,26 @@ fn test_review_hold_names_a_due_review_only_when_one_can_start() {
         automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
         "the project's remote is the bound request's repository"
     );
+    // The watcher only polls a binding whose Auto-fix is on and not paused on an
+    // open request of a session that is not archived: a review can only start
+    // for one inside that set, so a binding outside it is never held for.
+    storage.set_autofix_paused("s", true).expect("pause");
+    assert!(
+        !automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "a paused binding is never polled"
+    );
+    assert!(storage.set_session_autofix("s", true).expect("resume"));
+    assert!(storage.set_session_autofix("s", false).expect("off"));
+    assert!(
+        !automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "a binding with Auto-fix off is never polled"
+    );
+    assert!(storage.set_session_autofix("s", true).expect("on"));
+    storage.archive_session("s").expect("archive");
+    assert!(
+        !automatic_review_can_start(&storage, &binding, RemoteKind::GitHub, &snap),
+        "an archived session's binding is never polled"
+    );
 }
 
 #[tokio::test]

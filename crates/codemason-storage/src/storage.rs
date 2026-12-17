@@ -131,7 +131,15 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// path and would never create it, so the reviewer could record nothing at
 /// all. `tests/test_pr_reviews_migration.rs` holds a version-23 database to
 /// the repair.
-pub const SCHEMA_VERSION: u32 = 25;
+///
+/// Version 26 normalises the `host`/`repo` of existing `pr_reviews` rows to
+/// lowercase. The table is keyed on the lowercased pair ([`pr_review_key`]),
+/// and SQLite's TEXT equality is case-sensitive, so a row written before that
+/// change under the remote's spelling (e.g. `Acme/Widget`) would never match a
+/// lowercased lookup and the pull request would read as unreviewed. A
+/// version-25 database takes the fast path and keeps the mixed-case rows, so
+/// `tests/test_pr_reviews_migration.rs` holds one to the repair.
+pub const SCHEMA_VERSION: u32 = 26;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1765,6 +1773,40 @@ fn migrate_projects(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Normalises the `host`/`repo` of existing `pr_reviews` rows to lowercase
+/// (version 26, spec `prreview` FR-011, FR-012, FR-017).
+///
+/// Rows written before the key was lowercased hold the project remote's
+/// spelling, while the lookups now ask in lowercase; SQLite compares TEXT
+/// case-sensitively, so such a row would be invisible to `last_pr_review`,
+/// `posted_pr_reviews` and `recorded_review_ids` and the pull request would
+/// read as unreviewed (a second review would post, and a posted review's
+/// findings would no longer count, FR-032).
+///
+/// Two `running` rows that differ only in case would collide on the partial
+/// unique index once lowercased, so the older of them is marked failed first
+/// and only the newest keeps running.
+fn migrate_pr_reviews(tx: &Connection) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    tx.execute(
+        "UPDATE pr_reviews SET state = 'failed', finished_at = ?1, \
+         detail = CASE WHEN detail = '' THEN ?2 ELSE detail END \
+         WHERE state = 'running' AND EXISTS (\
+             SELECT 1 FROM pr_reviews AS newer \
+             WHERE newer.state = 'running' \
+               AND lower(newer.host) = lower(pr_reviews.host) \
+               AND lower(newer.repo) = lower(pr_reviews.repo) \
+               AND newer.number = pr_reviews.number \
+               AND newer.started_at > pr_reviews.started_at)",
+        params![
+            now,
+            "superseded: another running review of the same pull request"
+        ],
+    )?;
+    tx.execute_batch("UPDATE OR REPLACE pr_reviews SET host = lower(host), repo = lower(repo);")?;
+    Ok(())
+}
+
 /// Record [`SCHEMA_VERSION`] and rebuild a legacy message index, inside the
 /// migration transaction.
 fn record_schema_version(tx: &Connection) -> Result<()> {
@@ -2106,6 +2148,7 @@ impl Storage {
         // `projects` table that already holds them.
         migrate_projects(&tx)?;
         add_memory_columns(&tx)?;
+        migrate_pr_reviews(&tx)?;
         record_schema_version(&tx)?;
 
         // `commit` consumes the transaction, so there is no dangling `tx` to
@@ -3629,6 +3672,33 @@ impl Storage {
         Ok(row)
     }
 
+    /// Whether `session_id`'s binding is one the Auto-fix watcher polls -
+    /// Auto-fix on, not paused, the request open and the session not archived:
+    /// the same predicate [`Storage::autofix_watch_list`] applies to every
+    /// binding, asked of one session.
+    ///
+    /// A consumer outside the watcher (the **Merge it** press's review hold,
+    /// spec `prreview` FR-033) asks here, so a binding the watcher never polls
+    /// never holds a verdict for a review that would never start.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn is_autofix_watched(&self, session_id: &str) -> Result<bool> {
+        let conn = lock_conn_read!(self)?;
+        let watched = conn
+            .prepare_cached(
+                "SELECT 1 FROM session_requests r \
+                 JOIN sessions s ON s.id = r.session_id \
+                 WHERE r.session_id = ?1 AND r.autofix = 1 AND r.autofix_paused = 0 \
+                   AND r.state = 'open' AND s.archived_at IS NULL",
+            )?
+            .query_row(params![session_id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        Ok(watched)
+    }
+
     /// Turns Auto-fix on or off for session `session_id`'s binding. Either
     /// way the paused state is cleared. Turning it on also restarts the
     /// attempt count (see [`Storage::autofix_attempts`]), so `on` resumes a
@@ -4997,6 +5067,30 @@ impl Storage {
             )
             .optional()?;
         Ok(row)
+    }
+
+    /// Every review row still in state `running`, oldest first.
+    ///
+    /// The review engine removes its worktree when a review ends (FR-034), so a
+    /// `running` row that is younger than [`PR_REVIEW_ABANDONED_AFTER_MINS`] is
+    /// the record of a review that may still be holding its review worktree -
+    /// in this process or another one. The Cleanup dialog asks here so it keeps
+    /// a live review's worktree while listing a leftover one (FR-013, FR-034).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn running_pr_reviews(&self) -> Result<Vec<PrReview>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
+             body_findings, detail, started_at, finished_at \
+             FROM pr_reviews WHERE state = 'running' ORDER BY started_at",
+        )?;
+        let reviews = stmt
+            .query_map([], pr_review_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(reviews)
     }
 
     /// The forge ids of the reviews recorded as posted on a pull request, oldest

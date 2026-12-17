@@ -232,7 +232,8 @@ pub fn remove_session_worktree(project: &Project, path: &Path) -> Result<()> {
 ///
 /// Reviews live in their own subtree so they never share a directory with a
 /// session worktree - a branch of that name included - and so the Cleanup
-/// dialog can leave them out of its inventory (spec `prreview` FR-013, FR-034).
+/// dialog can tell a review worktree from a session's and leave the one a live
+/// review holds alone (spec `prreview` FR-013, FR-034).
 #[must_use]
 pub fn review_worktrees_dir(root: &Path) -> PathBuf {
     root.join("reviews")

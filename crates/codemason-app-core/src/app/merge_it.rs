@@ -66,6 +66,7 @@ use codemason_agent::autofix::{
     merge_request, review_hold,
 };
 use codemason_agent::project::ProjectRemote;
+use codemason_agent::project::RemoteKind;
 use codemason_agent::project::requests::{RequestSource, RequestState};
 use codemason_storage::{SessionRequest, Storage};
 
@@ -223,6 +224,51 @@ pub fn merge_verdict(label: &str, snapshot: &Snapshot) -> MergeVerdict {
     }
 }
 
+/// The verdict the **Merge it** press acts on: the review hold (spec `prreview`
+/// FR-033) for a request the forge calls ready, and then [`merge_verdict`].
+///
+/// The hold is asked only when `snapshot.ready`, as the watcher gates it, so a
+/// request something else already holds back is refused for that reason - a
+/// failing check, a conflict, an unresolved review thread - rather than for a
+/// review that is due.
+///
+/// `review_due` says an automatic review can start at all (a watcher with a
+/// reviewer is running); [`automatic_review_can_start`] narrows it to this
+/// binding, so a binding the watcher does not poll (Auto-fix off or paused, the
+/// session archived) is never held for a review that would never run.
+///
+/// # Arguments
+///
+/// * `label` - the request as the forge names it, `PR #12` or `MR !5`.
+/// * `storage` - where the reviews codemason recorded are read from.
+/// * `request` - the bound request.
+/// * `kind` - the request's forge kind.
+/// * `snapshot` - the forge's view of the request, with the recorded reviews.
+/// * `review_enabled` - whether `vcs.review.enabled` is on.
+/// * `review_due` - whether a watcher with a reviewer can start a review.
+#[must_use]
+pub fn merge_it_verdict(
+    label: &str,
+    storage: &Storage,
+    request: &SessionRequest,
+    kind: RemoteKind,
+    snapshot: &Snapshot,
+    review_enabled: bool,
+    review_due: bool,
+) -> MergeVerdict {
+    if snapshot.ready {
+        let due = review_enabled
+            && review_due
+            && automatic_review_can_start(storage, request, kind, snapshot);
+        if let Some(reason) = review_hold(storage, request, kind, snapshot, review_enabled, due) {
+            return MergeVerdict::Refuse {
+                message: format!("{label} cannot be merged: {reason}."),
+            };
+        }
+    }
+    merge_verdict(label, snapshot)
+}
+
 /// What holds `snapshot` back from being ready, in words worth showing.
 ///
 /// A reason the forge made structural comes first (it is the one a reader cannot
@@ -297,23 +343,18 @@ async fn check_and_merge(
             };
         }
     };
-    // spec `prreview` FR-033: a review that is due or running holds the verdict
-    // back here as it does Auto-merge, and a review that can never start is
-    // never held for.
-    let due = review_due && automatic_review_can_start(storage, request, remote.kind, &snapshot);
-    if let Some(reason) = review_hold(
+    // spec `prreview` FR-032, FR-033: the press reads the verdict Auto-merge
+    // acts on, which knows the reviews codemason recorded and the automatic
+    // review that is due or running.
+    let head_sha = match merge_it_verdict(
+        &label,
         storage,
         request,
         remote.kind,
         &snapshot,
         review_enabled,
-        due,
+        review_due,
     ) {
-        return MergeResult::Refuse {
-            message: format!("{label} cannot be merged: {reason}."),
-        };
-    }
-    let head_sha = match merge_verdict(&label, &snapshot) {
         MergeVerdict::Refuse { message } => return MergeResult::Refuse { message },
         MergeVerdict::Ready { head_sha } => head_sha,
     };
@@ -494,7 +535,7 @@ impl App {
             .vcs
             .review
             .enabled();
-        let review_due = self.autofix_wake.is_some() && self.review_engine().is_ok();
+        let review_due = self.autofix_wake.is_some() && self.autofix_reviewer_wired;
         self.status = "merge it: checking the request...".to_string();
         tokio::spawn(async move {
             let result = check_and_merge(
