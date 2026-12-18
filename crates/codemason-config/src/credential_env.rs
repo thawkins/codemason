@@ -64,6 +64,10 @@ pub fn provider_credential_env_vars(provider_id: &str) -> &'static [&'static str
         "azure_foundry" => &["AZURE_AI_FOUNDRY_API_KEY"],
         "openrouter" => &["OPENROUTER_API_KEY"],
         "copilot" => &["GITHUB_COPILOT_TOKEN"],
+        // The OpenAI account credential is an OAuth token pair stored in
+        // provider_auth (or imported from the Codex CLI), never an environment
+        // variable (spec `codexauth` D-4).
+        "openai_account" => &[],
         _ => &[],
     }
 }

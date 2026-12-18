@@ -25,6 +25,7 @@ pub mod ollama_cloud;
 /// Helpers shared by the `ollama` and `ollama_cloud` providers (T-307).
 pub mod ollama_shared;
 pub mod openai;
+pub mod openai_account;
 /// Shared OpenAI-compatible request-body builder (audit T-401).
 pub mod openai_compat;
 pub mod openai_responses;
@@ -518,6 +519,7 @@ pub fn create_default_registry() -> ProviderRegistry {
     registry.register(Box::new(copilot::CopilotProvider::new()));
     registry.register(Box::new(gemini::GeminiProvider));
     registry.register(Box::new(openai::OpenAiProvider));
+    registry.register(Box::new(openai_account::OpenAiAccountProvider::new()));
     registry.register(Box::new(openai_responses::ResponsesApiProvider));
     registry.register(Box::new(huggingface::HuggingFaceProvider));
     registry.register(Box::new(generic_openai::GenericOpenAiProvider));

@@ -20,9 +20,10 @@
 Codemason is an open-source AI coding agent with a desktop GUI and a CLI, written entirely in
 Rust and distributed as a single statically-linked binary with zero external
 runtime dependencies. It orchestrates multiple LLM providers — Anthropic,
-OpenAI, GitHub Copilot, Google Gemini, Hugging Face, Ollama (local and cloud), xAI
-Grok, Generic OpenAI-compatible endpoints, Azure AI Foundry, Azure Resource (File),
-Amazon Bedrock, and a Model Router provider — behind a unified streaming interface,
+OpenAI, OpenAI Account (ChatGPT), GitHub Copilot, Google Gemini, Hugging Face,
+Ollama (local and cloud), xAI Grok, Generic OpenAI-compatible endpoints, Azure
+AI Foundry, Azure Resource (File), Amazon Bedrock, OpenRouter, and a Model
+Router provider — behind a unified streaming interface,
 giving developers a powerful,
 provider-agnostic assistant that runs wherever a terminal does.
 
@@ -211,7 +212,7 @@ variables use the `CODEMASON_` prefix, project and user state live in
 | Characteristic | Description |
 |----------------|-------------|
 | **Single binary** | Statically linked, zero runtime dependencies beyond OS libraries |
-| **Multi-provider** | 13 first-class LLM provider IDs with auto-discovery and health checks |
+| **Multi-provider** | 16 registered LLM provider IDs with auto-discovery and health checks |
 | **Tool-rich** | A tool registry grouped into permission categories; `cdmn --dry-run --json run x` reports the live total (`mf_screenshot` is engine-gated, spec `openhands` FR-029) |
 | **Local-first** | SQLite, Tantivy, and tree-sitter compiled in; no external services required |
 | **Streaming** | Real-time token, tool, and event streaming via GUI and HTTP SSE |
@@ -443,6 +444,8 @@ based on the active agent/model.
 |----------|-------------|-----------|-----------|--------|-------|-------|
 | `anthropic` | Cloud | Static catalog | Yes | Yes | Yes | Claude models, thinking blocks |
 | `openai` | Cloud | Static + dynamic | Yes | Yes | Yes | GPT-4o, o1, etc. |
+| `openai_account` | Cloud | Dynamic (fallback catalog) | Yes | Yes | Yes | OpenAI Account (ChatGPT): device sign-in or Codex CLI import; ChatGPT Codex Responses backend |
+| `openai_responses` | Cloud | Static + dynamic | Yes | Yes | Yes | OpenAI Responses API |
 | `copilot` | Cloud | Static | Yes | No | Yes | GitHub Copilot token-based |
 | `gemini` | Cloud | Static + dynamic | Yes | Yes | Yes | Google Gemini, up to 2M context |
 | `huggingface` | Cloud | Dynamic | Yes | Yes | Some | HF Inference API |
@@ -456,7 +459,7 @@ based on the active agent/model.
 | `openrouter` | Cloud | Dynamic | Yes | Yes | Yes | OpenAI-compatible model aggregator; single API key unlocks 100+ upstream models |
 | `router` | Cloud | Static | Yes | Yes | Yes | Model Router with 15-dimension classifier |
 
-(The registry exposes 14 provider IDs; the `router` is a virtual provider that
+(The registry exposes 16 provider IDs; the `router` is a virtual provider that
 selects a downstream model based on request characteristics.)
 
 #### Provider Features
@@ -1855,6 +1858,7 @@ provider entry (`thinking`, `env`, `models`) still merges.
 |----------|--------------------|
 | `ANTHROPIC_API_KEY` | Anthropic |
 | `OPENAI_API_KEY` | OpenAI |
+| `CODEX_HOME` | Codex CLI sign-in import for OpenAI Account (ChatGPT): reads `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) without modifying it |
 | `GITHUB_TOKEN` | GitHub / Copilot |
 | `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` | GitHub Enterprise Server hosts in `vcs.github.hosts` (the github.com token is never sent to them) |
 | `GEMINI_API_KEY` | Google Gemini |
@@ -6581,8 +6585,8 @@ posted with a summary body and one inline comment per finding.
   named `pr-<number>-<short commit>`, so it never shares a directory with a
   session worktree, works while the head branch is checked out in the project
   and leaves the project's own checkout and branch alone). The review runs as
-  the built-in `general` agent with every tool, in that worktree, on the model in
-  effect (`vcs.review.model`, else the main model: the focused session's model
+  the built-in `general` agent with the review-focused tool surface, in that
+  worktree, on the model in effect (`vcs.review.model`, else the main model: the focused session's model
   for `/review`, the saved `selected_model` for an automatic review), bounded at
   30 minutes (`REVIEW_TIME_LIMIT_SECS`). Its final message is JSON; an answer
   that does not parse is restated once by the same model and then fails without

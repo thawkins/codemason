@@ -14,9 +14,10 @@ use codemason_agent::{
 
 // State types from app/state.rs
 use crate::app::state::{
-    App, BgTaskView, LlmRequestStat, LogLevel, ModelDownloadState, ModelLoadingState,
-    OutputViewLineCache, OutputViewState, OutputViewTarget, PendingQuestion, PlanApprovalState,
-    ProviderSetupStep, QuestionRequest, ResearchViewState, RollbackOfferState, TeamSection,
+    App, BgTaskView, DeviceFlowKind, LlmRequestStat, LogLevel, ModelDownloadState,
+    ModelLoadingState, OutputViewLineCache, OutputViewState, OutputViewTarget, PendingQuestion,
+    PlanApprovalState, ProviderSetupStep, QuestionRequest, ResearchViewState, RollbackOfferState,
+    TeamSection,
 };
 
 // Helpers
@@ -904,6 +905,31 @@ impl App {
         if let Event::GitLabSetupComplete { success, ref error } = event {
             self.on_gitlab_setup_complete(success, error);
         }
+
+        // -- OpenAI account device-authorization flow ---------------------
+        if let Event::OpenAiDeviceFlowStartResult {
+            flow_id,
+            ref user_code,
+            ref verification_uri,
+            ref error,
+            ..
+        } = event
+        {
+            self.on_openai_device_flow_start_result(
+                flow_id,
+                user_code.as_deref(),
+                verification_uri.as_deref(),
+                error.as_deref(),
+            );
+        }
+        if let Event::OpenAiDeviceFlowComplete {
+            flow_id,
+            ref credential,
+            ref error,
+        } = event
+        {
+            self.on_openai_device_flow_complete(flow_id, credential.as_deref(), error.as_deref());
+        }
     }
 
     /// Handle [`Event::OpenResearchView`]: show the research item in the viewer.
@@ -1060,6 +1086,208 @@ impl App {
             models,
             selected: 0,
         });
+    }
+
+    /// Handle [`Event::OpenAiDeviceFlowStartResult`] (spec `codexauth` FR-002).
+    fn on_openai_device_flow_start_result(
+        &mut self,
+        flow_id: u64,
+        user_code: Option<&str>,
+        verification_uri: Option<&str>,
+        error: Option<&str>,
+    ) {
+        if self
+            .openai_account_device_flow_id
+            .is_some_and(|active| active != flow_id)
+        {
+            tracing::debug!(
+                provider = "openai_account",
+                flow_id,
+                "ignoring stale OpenAI account device-flow start result"
+            );
+            return;
+        }
+        if self
+            .model_loading_state
+            .as_ref()
+            .is_some_and(|state| state.provider_id == "openai_account")
+        {
+            self.model_loading_state = None;
+        }
+        if self
+            .openai_account_device_flow
+            .as_ref()
+            .is_some_and(|cancel| cancel.is_cancelled())
+        {
+            // The reader cancelled while the start request was in flight.
+            return;
+        }
+        let dialog_waiting = self.provider_setup.is_none()
+            || matches!(
+                self.provider_setup,
+                Some(ProviderSetupStep::LoadingModels { ref provider_id, .. })
+                    if provider_id == "openai_account"
+            );
+        if !dialog_waiting {
+            return;
+        }
+        if let Some(error) = error {
+            self.openai_account_device_flow = None;
+            self.openai_account_device_flow_id = None;
+            let message = format!("OpenAI account sign-in failed: {error}");
+            self.status = format!("[warn] {message}");
+            self.push_log_no_agent(LogLevel::Warn, message);
+            tracing::warn!(
+                provider = "openai_account",
+                outcome = "start_failed",
+                "OpenAI account device-authorization start failed"
+            );
+            self.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
+                flow: DeviceFlowKind::OpenAiAccount,
+                user_code: String::new(),
+                verification_uri: String::new(),
+                error: Some(error.to_string()),
+            });
+            return;
+        }
+        let code = user_code.unwrap_or_default().to_string();
+        let uri = verification_uri.map(str::to_string).unwrap_or_else(|| {
+            codemason_agent::provider::openai_account::OPENAI_ACCOUNT_DEVICE_APPROVAL_URL
+                .to_string()
+        });
+        self.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
+            flow: DeviceFlowKind::OpenAiAccount,
+            user_code: code,
+            verification_uri: uri,
+            error: None,
+        });
+        self.push_log_no_agent(LogLevel::Info, "OpenAI account sign-in started".to_string());
+        tracing::info!(
+            provider = "openai_account",
+            outcome = "start",
+            "OpenAI account device authorization started"
+        );
+    }
+
+    /// Handle [`Event::OpenAiDeviceFlowComplete`] (spec `codexauth` FR-004,
+    /// FR-006, FR-011, FR-017).
+    fn on_openai_device_flow_complete(
+        &mut self,
+        flow_id: u64,
+        credential: Option<&str>,
+        error: Option<&str>,
+    ) {
+        if self
+            .openai_account_device_flow_id
+            .is_some_and(|active| active != flow_id)
+        {
+            tracing::debug!(
+                provider = "openai_account",
+                flow_id,
+                "ignoring stale OpenAI account device-flow completion"
+            );
+            return;
+        }
+        self.openai_account_device_flow = None;
+        self.openai_account_device_flow_id = None;
+        if self
+            .model_loading_state
+            .as_ref()
+            .is_some_and(|state| state.provider_id == "openai_account")
+        {
+            self.model_loading_state = None;
+        }
+        let dialog_open = matches!(
+            self.provider_setup,
+            Some(ProviderSetupStep::DeviceFlowPending {
+                flow: DeviceFlowKind::OpenAiAccount,
+                ..
+            })
+        );
+        let Some(document) = credential.filter(|document| !document.trim().is_empty()) else {
+            let message = error.unwrap_or("OpenAI account sign-in failed.");
+            if message.to_ascii_lowercase().contains("cancel") {
+                self.status = "OpenAI account sign-in cancelled".to_string();
+                self.push_log_no_agent(
+                    LogLevel::Info,
+                    "OpenAI account sign-in cancelled".to_string(),
+                );
+                tracing::debug!(
+                    provider = "openai_account",
+                    outcome = "cancelled",
+                    "OpenAI account device-authorization flow cancelled"
+                );
+                return;
+            }
+            self.status = format!("[warn] {message}");
+            self.push_log_no_agent(
+                LogLevel::Warn,
+                format!("OpenAI account sign-in failed: {message}"),
+            );
+            tracing::warn!(
+                provider = "openai_account",
+                outcome = "failed",
+                "OpenAI account device-authorization flow failed"
+            );
+            if dialog_open {
+                self.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
+                    flow: DeviceFlowKind::OpenAiAccount,
+                    user_code: String::new(),
+                    verification_uri: String::new(),
+                    error: Some(message.to_string()),
+                });
+            }
+            return;
+        };
+        if let Err(error) = self.storage.set_provider_auth("openai_account", document) {
+            let message = format!("Failed to save OpenAI account credential: {error}");
+            self.status = format!("[warn] {message}");
+            self.push_log_no_agent(LogLevel::Warn, message.clone());
+            tracing::warn!(
+                provider = "openai_account",
+                outcome = "storage_failed",
+                error = %error,
+                "OpenAI account credential storage failed"
+            );
+            if dialog_open {
+                self.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
+                    flow: DeviceFlowKind::OpenAiAccount,
+                    user_code: String::new(),
+                    verification_uri: String::new(),
+                    error: Some(message),
+                });
+            }
+            return;
+        }
+        if let Err(error) = self
+            .storage
+            .delete_setting("provider_openai_account_disabled")
+        {
+            tracing::warn!(
+                provider = "openai_account",
+                error = %error,
+                "failed to clear the openai_account disabled flag"
+            );
+        }
+        self.refresh_provider();
+        self.attach_provider_storage();
+        self.push_log_no_agent(
+            LogLevel::Info,
+            "OpenAI account authorised; credential stored".to_string(),
+        );
+        tracing::info!(
+            provider = "openai_account",
+            outcome = "credential_stored",
+            "OpenAI account credential stored"
+        );
+        self.provider_setup = Some(ProviderSetupStep::LoadingModels {
+            provider_id: "openai_account".to_string(),
+            provider_name: "OpenAI Account (ChatGPT)".to_string(),
+        });
+        self.start_model_discovery(
+            "openai_account".to_string(),
+            "OpenAI Account (ChatGPT)".to_string(),
+        );
     }
 
     /// Handle [`Event::GithubDeviceFlowComplete`] after the main dispatch.

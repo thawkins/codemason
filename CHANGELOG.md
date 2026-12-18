@@ -4,12 +4,57 @@
 
 ### Added
 
-- New spec `codexauth` (`specs/codexauth/`: SPEC.md, PLAN.md, TESTPLAN.md), not
-  yet implemented: an `openai_account` provider that signs in with an OpenAI
-  (ChatGPT) account through the device-authorization flow, as the GitHub Copilot
-  provider does, stores the access, refresh and id tokens in the encrypted
-  `provider_auth` store with the account id, refreshes them automatically, and
-  runs turns on the ChatGPT Codex Responses backend.
+- OpenAI Account (ChatGPT) provider (spec `codexauth`, `specs/codexauth/`):
+  `openai_account` ("OpenAI Account (ChatGPT)") is registered immediately after
+  `OpenAI (GPT)` in the provider registry, provider picker and setup flow. It
+  signs in with a ChatGPT subscription through OpenAI's device-authorization
+  flow — the approval page `https://auth.openai.com/codex/device`, a short code
+  with copy-code and cancel actions, polling at least every 5 seconds with
+  `slow_down` backoff and expiry/denial handling, and no local listener or
+  browser — and stores the access token, refresh token, id token, account id
+  and expiry as one JSON document in the encrypted `provider_auth` store.
+  Tokens refresh automatically within 60 seconds of expiry and once after an
+  HTTP 401, persisting the rotated credential through the credential sink;
+  model discovery uses `https://chatgpt.com/backend-api/codex/models` with a
+  built-in fallback catalog, health checks report availability, and turns
+  stream from `https://chatgpt.com/backend-api/codex/responses` with
+  `store: false`, `stream: true`, `include: ["reasoning.encrypted_content"]`,
+  `ChatGPT-Account-ID`, `OpenAI-Beta: responses=experimental` and
+  `originator: codex_cli_rs`. When `$CODEX_HOME/auth.json` (default
+  `~/.codex/auth.json`) holds an `auth_mode: "chatgpt"` sign-in, codemason
+  offers to import its tokens without modifying the file. Stored credentials
+  skip the device flow; `/provider_reset` removes the credential and disables
+  detection. Credentials, device codes and tokens never reach logs or SSE
+  payloads, and the GUI dialogs use an "OpenAI account sign in" title with a
+  copy-code action.
+
+### Fixed
+
+- `/review` no longer creates an oversized request that exceeds a small-context
+  model's window: the reviewing sub-agent receives the compact tool reference
+  instead of duplicating every tool schema in its system prompt, omits the
+  README/file-tree context it can inspect with tools, and is restricted to the
+  review-relevant tool surface (file read/search, Bash, git, code-index and
+  completion tools) instead of all ~157 definitions. A persistent
+  context-overflow 400 now fails after its single compaction attempt instead of
+  retrying through the whole budget.
+- Sub-agent deliverables are read from the completed `agent_complete(summary)`
+  tool call when present, instead of only plain assistant text. A review answer
+  that follows the mandatory completion protocol is therefore parsed rather than
+  lost as empty and replaced by a context-free restatement. An empty review
+  answer now fails without calling the restatement model or posting a bogus
+  no-findings review. The sub-agent narration nudge no longer discards a short
+  structured JSON answer, the review prompt asks for the JSON object in
+  `agent_complete`'s `summary`, and the one-shot restatement call uses a
+  JSON-only system prompt.
+- OpenAI Account (ChatGPT) provider hardening: model capabilities now declare
+  `vision: false` because the shared Responses encoder has no image slot; the
+  device-authorization start requests the Codex CLI OAuth scopes (`openid
+  profile email offline_access`) so refresh and id tokens are issued; token
+  refreshes are serialized process-wide with single-flight reuse of a
+  concurrent rotation; startup health checks run in the background for
+  headless/plain modes; and device-flow events carry a flow id so stale
+  completions cannot clear or overwrite a newer sign-in flow.
 
 ## [1.0.192] - 2026-12-18
 

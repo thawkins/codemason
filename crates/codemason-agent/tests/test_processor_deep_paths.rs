@@ -1153,6 +1153,69 @@ async fn test_pre_stream_overflow_error_compacts_and_retries() -> Result<()> {
     Ok(())
 }
 
+/// A persistent context overflow must stop after the one compaction attempt
+/// (or immediately when compaction was already tried), not spend the remaining
+/// retry budget on the same deterministic 400. This reproduces the Ollama Cloud
+/// review failure: the pre-send compaction on a single-message history did
+/// nothing, then the same oversized request was retried five times.
+#[tokio::test]
+async fn test_token_overflow_after_pre_send_compaction_is_not_retried() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let mut rx = event_bus.subscribe();
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![ScriptedReply::Error(
+            "Ollama Cloud API error (400 Bad Request): {\"error\":\"prompt too long; \
+             exceeded max context length by 84275 tokens (ref: 1)\"}"
+                .into(),
+        )],
+        false,
+        StreamConfig {
+            max_retries: 5,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        32_768,
+        default_config(),
+    )?;
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    let outcome = processor
+        .process_message(
+            &session.id,
+            "review this change",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await;
+    let error = outcome.expect_err("the deterministic context overflow must fail");
+    assert!(
+        error.to_string().contains("prompt too long"),
+        "the original overflow is surfaced: {error}"
+    );
+    assert_eq!(
+        captured_count(&captured),
+        1,
+        "the oversized request must not be retried after compaction was attempted"
+    );
+    let mut retry_notices = 0;
+    while let Ok(event) = rx.try_recv() {
+        if let Event::AgentNotice { message, .. } = event
+            && message.contains("will retry")
+        {
+            retry_notices += 1;
+        }
+    }
+    assert_eq!(
+        retry_notices, 0,
+        "a context overflow must not announce a transient retry"
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Spec auto-completion guards, loop/turn error bookkeeping and cache invalidation
 // ---------------------------------------------------------------------------

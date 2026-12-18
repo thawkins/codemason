@@ -95,8 +95,9 @@ the session that fixes the findings keeps its own model.
    are left alone, and the worktree is removed however the review ends. A
    leftover one (a crashed or killed review) is listed by the Cleanup dialog as
    an orphan; the one a live review still holds is protected there.
-3. The built-in `general` agent runs in that worktree with every tool the
-   `general` agent has, under your permission rules. Its final message is JSON;
+3. The built-in `general` agent runs in that worktree with the review-focused
+   tool surface (file read/search, Bash, git and code-index tools), under your
+   permission rules. Its final message is JSON;
    an answer that does not parse is restated once by the same model and then the
    review fails without posting.
 4. Every finding is one inline comment, ordered by severity, on a line that is

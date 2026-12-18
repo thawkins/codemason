@@ -72,6 +72,21 @@ pub async fn run(
         let agent_name = config.acp_server_agent().to_string();
         let agent =
             agent::resolve_agent_with_model(&agent_name, &config, &processor.provider_registry)?;
+        // FR-021: health-check the configured OpenAI account provider at ACP
+        // startup without delaying the stdio endpoint; failures are logged as
+        // the provider being unavailable.
+        let storage = processor.session_manager.storage();
+        let provider_id = crate::startup_provider_id(storage, agent.model.as_ref());
+        let health_storage = Arc::clone(storage);
+        let health_config = config.as_ref().clone();
+        tokio::spawn(async move {
+            crate::check_entry_provider_health(
+                &health_storage,
+                &health_config,
+                provider_id.as_deref(),
+            )
+            .await;
+        });
         tracing::info!(
             agent = %agent.name,
             "Serving ACP endpoint on stdio"

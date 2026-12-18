@@ -738,6 +738,43 @@ pub enum Event {
         /// Error message when the device-flow start failed.
         error: Option<String>,
     },
+    /// Result of starting the OpenAI account device-authorization flow (spec
+    /// `codexauth` FR-002).
+    ///
+    /// `user_code` is what the sign-in dialog shows and `device_auth_id` is the
+    /// poll credential. Both are secrets for logging and SSE purposes
+    /// (FR-018): `Debug` reports only presence flags and the SSE payload
+    /// reports `user_code_present` / `device_auth_id_present`.
+    OpenAiDeviceFlowStartResult {
+        /// Correlates this result with the App flow that started it.
+        flow_id: u64,
+        /// Short code the user enters at `verification_uri` (FR-002).
+        user_code: Option<String>,
+        /// Approval page URL (`https://auth.openai.com/codex/device`).
+        verification_uri: Option<String>,
+        /// Opaque device id the poll endpoint needs (secret).
+        device_auth_id: Option<String>,
+        /// Polling interval in seconds (never under five, FR-003).
+        interval: Option<u64>,
+        /// How long the device code remains valid, in seconds.
+        expires_in: Option<u64>,
+        /// Error message when the device-flow start failed.
+        error: Option<String>,
+    },
+    /// The OpenAI account device flow completed (spec `codexauth` FR-004).
+    ///
+    /// On success `credential` is the complete JSON credential document stored
+    /// in `provider_auth` (FR-005); it is a secret, so `Debug` and the SSE
+    /// payload report only `credential_present` (FR-018, FR-019).
+    OpenAiDeviceFlowComplete {
+        /// Correlates this completion with the App flow that started it; a
+        /// stale completion for an earlier flow must not clear a newer one.
+        flow_id: u64,
+        /// The credential document on success, if any (secret).
+        credential: Option<String>,
+        /// Error message when the flow failed, if any.
+        error: Option<String>,
+    },
     /// Rate-limit / quota usage from a provider response.
     QuotaUpdate {
         /// Session this update belongs to.
@@ -1267,15 +1304,16 @@ pub struct RequestIdentity {
 /// Hand-written `Debug` for [`Event`] (SECTASKS MS-05 T-069).
 ///
 /// SEC-codemason-types-006 and SEC-codemason-server-008: several variants carry
-/// credential material - `CopilotDeviceFlowComplete.token` and
-/// `CopilotDeviceFlowStartResult.device_code` are OAuth secrets. Deriving
-/// `Debug` makes every `tracing::debug!("{event:?}")`, every `.expect()`
-/// message, and every panic payload a potential credential leak.
+/// credential material - `CopilotDeviceFlowComplete.token`,
+/// `CopilotDeviceFlowStartResult.device_code`, `OpenAiDeviceFlowComplete.credential`
+/// and `OpenAiDeviceFlowStartResult` (`user_code`, `device_auth_id`) are OAuth
+/// secrets. Deriving `Debug` makes every `tracing::debug!("{event:?}")`, every
+/// `.expect()` message, and every panic payload a potential credential leak.
 ///
 /// The rendering below delegates to [`DebugProxy`], which reproduces the
 /// derived field-by-field shape but replaces credential-bearing fields with
-/// presence flags. The two credential-bearing variants are then piped through
-/// the shared [`redact_secrets`](crate::sanitize::redact_secrets) pass, so any
+/// presence flags. The credential-bearing variants are then piped through the
+/// shared [`redact_secrets`](crate::sanitize::redact_secrets) pass, so any
 /// value registered in the secret registry or matching `SECRET_PATTERN` is
 /// masked; every other variant renders content-free via
 /// [`render_event_debug`](crate::event::render_event_debug) and needs no
@@ -1290,7 +1328,10 @@ impl std::fmt::Debug for Event {
         // through `redact_secrets` for the credential variants, so redaction is
         // not weakened.
         match self {
-            Self::CopilotDeviceFlowComplete { .. } | Self::CopilotDeviceFlowStartResult { .. } => {
+            Self::CopilotDeviceFlowComplete { .. }
+            | Self::CopilotDeviceFlowStartResult { .. }
+            | Self::OpenAiDeviceFlowComplete { .. }
+            | Self::OpenAiDeviceFlowStartResult { .. } => {
                 let rendered = crate::sanitize::redact_secrets(&format!("{:?}", DebugProxy(self)));
                 f.write_str(&rendered)
             }
@@ -1332,6 +1373,43 @@ impl std::fmt::Debug for DebugProxy<'_> {
                 .field("user_code", user_code)
                 .field("verification_uri", verification_uri)
                 .field("interval", interval)
+                .field("error", error)
+                .finish(),
+            Event::OpenAiDeviceFlowComplete {
+                flow_id,
+                credential,
+                error,
+            } => f
+                .debug_struct("OpenAiDeviceFlowComplete")
+                .field("flow_id", flow_id)
+                .field(
+                    "credential_present",
+                    &credential.as_ref().is_some_and(|c| !c.is_empty()),
+                )
+                .field("error", error)
+                .finish(),
+            Event::OpenAiDeviceFlowStartResult {
+                flow_id,
+                user_code,
+                verification_uri,
+                device_auth_id,
+                interval,
+                expires_in,
+                error,
+            } => f
+                .debug_struct("OpenAiDeviceFlowStartResult")
+                .field("flow_id", flow_id)
+                .field(
+                    "user_code_present",
+                    &user_code.as_ref().is_some_and(|c| !c.is_empty()),
+                )
+                .field("verification_uri", verification_uri)
+                .field(
+                    "device_auth_id_present",
+                    &device_auth_id.as_ref().is_some_and(|c| !c.is_empty()),
+                )
+                .field("interval", interval)
+                .field("expires_in", expires_in)
                 .field("error", error)
                 .finish(),
             other => crate::event::render_event_debug(other, f),
@@ -1427,6 +1505,8 @@ impl Event {
             Self::GitLabSetupComplete { .. } => "GitLabSetupComplete",
             Self::CopilotTokenExchangeResult { .. } => "CopilotTokenExchangeResult",
             Self::CopilotDeviceFlowStartResult { .. } => "CopilotDeviceFlowStartResult",
+            Self::OpenAiDeviceFlowComplete { .. } => "OpenAiDeviceFlowComplete",
+            Self::OpenAiDeviceFlowStartResult { .. } => "OpenAiDeviceFlowStartResult",
             Self::SessionAborted { .. } => "SessionAborted",
             Self::QuotaUpdate { .. } => "QuotaUpdate",
             Self::SubagentStart { .. } => "SubagentStart",
@@ -1546,7 +1626,9 @@ impl Event {
             | Self::GithubDeviceFlowComplete { .. }
             | Self::GitLabSetupComplete { .. }
             | Self::CopilotTokenExchangeResult { .. }
-            | Self::CopilotDeviceFlowStartResult { .. } => None,
+            | Self::CopilotDeviceFlowStartResult { .. }
+            | Self::OpenAiDeviceFlowComplete { .. }
+            | Self::OpenAiDeviceFlowStartResult { .. } => None,
             Self::ShellCwdChanged { session_id, .. } | Self::UserInput { session_id, .. } => {
                 Some(session_id.as_str())
             }

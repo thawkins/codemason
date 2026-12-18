@@ -21,7 +21,7 @@
 //!   nothing speaks.
 //!
 //! The remaining cases pin the properties that make the table a *table* rather
-//! than fifteen copies of the same struct: the ids are unique and ordered, the
+//! than sixteen copies of the same struct: the ids are unique and ordered, the
 //! lookup agrees with the slice, every declared family is listed in [`FAMILIES`]
 //! and every row names one of them, and the profiles differ on the axes the tree
 //! actually diverges on.
@@ -29,7 +29,7 @@
 //! [`FAMILIES`] is what makes the "one profile per provider family" half of the
 //! task checkable rather than assumed. `PROVIDER_WIRE` is many-to-one by design -
 //! eight providers share the OpenAI chat family - so a table alone cannot
-//! distinguish "the same declared contract" from "fifteen literals that happen to
+//! distinguish "the same declared contract" from "sixteen literals that happen to
 //! be equal today". The list names each family once, every row must be a member
 //! of it, and a source scan keeps a newly declared family constant from existing
 //! in the module without appearing in the list.
@@ -256,6 +256,8 @@ fn test_wire_profile_table_assigns_each_provider_its_declared_family() {
     assert_eq!(profile_for("anthropic"), Some(ANTHROPIC_MESSAGES));
     assert_eq!(profile_for("gemini"), Some(GEMINI));
     assert_eq!(profile_for("openai_responses"), Some(OPENAI_RESPONSES));
+    // The Codex inference endpoint is a Responses API call too.
+    assert_eq!(profile_for("openai_account"), Some(OPENAI_RESPONSES));
     assert_eq!(profile_for("ollama_cloud"), Some(OLLAMA_NATIVE));
     // Local Ollama talks `OpenAiCompat` over `/v1/chat/completions`, not the
     // native `/api/chat` shape - the two Ollama providers are different

@@ -29,7 +29,7 @@ use super::wire::profile_table::OPENAI_RESPONSES;
 use super::wire::trace;
 #[cfg(test)]
 use crate::llm::{ChatContent, ContentPart};
-use crate::llm::{ChatMessage, ChatRequest, LlmClient, StreamEvent};
+use crate::llm::{ChatRequest, LlmClient, StreamEvent};
 use crate::provider::http_client::{MAX_ERROR_BODY_BYTES, read_body_capped};
 use crate::{ModelInfo, Provider};
 use codemason_config::{Capabilities, Cost};
@@ -227,21 +227,10 @@ impl ResponsesApiClient {
         }
     }
 
-    /// The Responses input list (FR-018), from the one shared encoder.
-    ///
-    /// Every [`ChatMessage`] becomes zero or more entries: a message item for its
-    /// text, then one item per tool construct (the call and its output), so the
-    /// tool exchange is carried rather than filtered out. The construction, including the `ImageUrl` -> `WireLoss`
-    /// refusal the input list has no slot to avoid, is `wire::encode`'s (FR-006):
-    /// this client names its profile and nothing else.
-    fn build_input_items(
-        &self,
-        messages: &[ChatMessage],
-    ) -> Result<Vec<Value>, codemason_types::CodemasonError> {
-        encode_messages_fallible(OPENAI_RESPONSES, messages, &MessageContext::default())
-    }
-
     /// Builds the request body for the Responses API.
+    ///
+    /// Delegates to [`build_responses_request_body`], which the Codex client
+    /// shares so both Responses-family clients encode the same body.
     ///
     /// Returns `Err(WireLoss)` when the history contains a construct the
     /// Responses input list has no slot for (FR-018). The caller shall not
@@ -250,96 +239,23 @@ impl ResponsesApiClient {
         &self,
         request: &ChatRequest,
     ) -> Result<Value, codemason_types::CodemasonError> {
-        // Map thinking config to reasoning effort
-        let reasoning_effort = request
-            .thinking
-            .as_ref()
-            .map(|t| match t.level {
-                ThinkingLevel::Low => "low",
-                ThinkingLevel::Medium => "medium",
-                ThinkingLevel::High => "high",
-                ThinkingLevel::Auto => "medium",
-                ThinkingLevel::Off => "none",
-            })
-            .unwrap_or("medium");
-
-        let input_array = self.build_input_items(&request.messages)?;
-
-        // The tool array comes from the one shared encoder (FR-003): the
-        // Responses API takes the flattened function shape, so the payload is
-        // the same inner array the chat family assigns, only differently shaped.
-        let tools = if request.tools.is_empty() {
-            None
-        } else {
-            Some(cached_tools(ToolFormat::OpenAiResponses, &request.tools).responses_tools_array())
-        };
-
-        let mut body = json!({
-            "model": request.model,
-            "input": input_array,
-            "reasoning": {
-                "effort": reasoning_effort,
-            },
-            "stream": true,
-        });
-
-        // An empty list stays absent rather than becoming `"tools":[]`, which some
-        // Responses deployments reject.
-        if let Some(tools) = tools {
-            body[ToolFormat::OpenAiResponses.body_key()] = tools;
-        }
-
-        if let Some(max_tokens) = request.max_tokens {
-            body["max_output_tokens"] = Value::Number(max_tokens.into());
-        }
-
-        if let Some(temp) = request.temperature {
-            body["temperature"] = json!(temp);
-        }
-
-        if let Some(top_p) = request.top_p {
-            body["top_p"] = json!(top_p);
-        }
-
-        // Include system prompt as instructions if present
-        if let Some(system) = &request.system {
-            body["instructions"] = Value::String(system.to_string());
-        }
-
-        // Add reasoning mode if specified in options
-        if let Some(mode) = request
-            .options
-            .get("reasoning_mode")
-            .and_then(|v| v.as_str())
-        {
-            body["reasoning"]["mode"] = Value::String(mode.to_string());
-        }
-
-        // Add reasoning context if specified
-        if let Some(context) = request
-            .options
-            .get("reasoning_context")
-            .and_then(|v| v.as_str())
-        {
-            body["reasoning"]["context"] = Value::String(context.to_string());
-        }
-
-        // Add previous_response_id if present for conversation continuity
-        if let Some(prev_id) = request
-            .options
-            .get("previous_response_id")
-            .and_then(|v| v.as_str())
-        {
-            body["previous_response_id"] = Value::String(prev_id.to_string());
-        }
-
-        Ok(body)
+        build_responses_request_body(request)
     }
 
     /// Parses the SSE stream from the Responses API.
     pub(crate) fn parse_sse_stream(
         &self,
         response: reqwest::Response,
+    ) -> Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>> {
+        self.parse_sse_stream_named(response, "openai_responses")
+    }
+
+    /// Parses an SSE stream from the Responses API for `provider`, naming it
+    /// in the stall and parse diagnostics.
+    pub(crate) fn parse_sse_stream_named(
+        &self,
+        response: reqwest::Response,
+        provider: &'static str,
     ) -> Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>> {
         let status = response.status();
 
@@ -375,7 +291,7 @@ impl ResponsesApiClient {
             futures::pin_mut!(stream);
 
             loop {
-                let chunk = match super::http_client::next_chunk_or_stall(&mut stream, "OpenAI Responses").await {
+                let chunk = match super::http_client::next_chunk_or_stall(&mut stream, provider).await {
                     Ok(Some(r)) => match r {
                         Ok(c) => c,
                         Err(e) => {
@@ -404,7 +320,7 @@ impl ResponsesApiClient {
 
                     &chunk,
 
-                    "OpenAI Responses",
+                    provider,
 
                 ) {
 
@@ -436,7 +352,7 @@ impl ResponsesApiClient {
                         Err(e) => {
                             // SEC: the raw SSE frame carries streamed model output;
                             // redact before logging.
-                            tracing::warn!(provider = "openai_responses", error = %e, data = %crate::provider::http_client::redact_frame(data), "failed to parse SSE event");
+                            tracing::warn!(provider, error = %e, data = %crate::provider::http_client::redact_frame(data), "failed to parse SSE event");
                             continue;
                         }
                     };
@@ -585,6 +501,117 @@ impl LlmClient for ResponsesApiClient {
         // turned into `StreamEvent::Error` inside `parse_sse_stream`).
         Ok(self.parse_sse_stream(response))
     }
+}
+
+/// Build the request body for the OpenAI Responses API.
+///
+/// Shared by `ResponsesApiClient` and the OpenAI account Codex client so both
+/// encode messages and tools through [`OPENAI_RESPONSES`] (FR-003, FR-006).
+///
+/// # Errors
+///
+/// Returns `Err(CodemasonError::WireLoss)` when the history contains a
+/// construct the Responses input list has no slot for (FR-018).
+pub(crate) fn build_responses_request_body(
+    request: &ChatRequest,
+) -> Result<Value, codemason_types::CodemasonError> {
+    // Map thinking config to reasoning effort
+    let reasoning_effort = request
+        .thinking
+        .as_ref()
+        .map(|t| match t.level {
+            ThinkingLevel::Low => "low",
+            ThinkingLevel::Medium => "medium",
+            ThinkingLevel::High => "high",
+            ThinkingLevel::Auto => "medium",
+            ThinkingLevel::Off => "none",
+        })
+        .unwrap_or("medium");
+
+    let input_array = encode_messages_fallible(
+        OPENAI_RESPONSES,
+        &request.messages,
+        &MessageContext::default(),
+    )?;
+
+    // The tool array comes from the one shared encoder (FR-003): the
+    // Responses API takes the flattened function shape, so the payload is
+    // the same inner array the chat family assigns, only differently shaped.
+    let tools = if request.tools.is_empty() {
+        None
+    } else {
+        Some(cached_tools(ToolFormat::OpenAiResponses, &request.tools).responses_tools_array())
+    };
+
+    let mut body = json!({
+        "model": request.model,
+        "input": input_array,
+        "reasoning": {
+            "effort": reasoning_effort,
+        },
+        "stream": true,
+    });
+
+    // An empty list stays absent rather than becoming `"tools":[]`, which some
+    // Responses deployments reject.
+    if let Some(tools) = tools {
+        body[ToolFormat::OpenAiResponses.body_key()] = tools;
+    }
+
+    if let Some(max_tokens) = request.max_tokens {
+        body["max_output_tokens"] = Value::Number(max_tokens.into());
+    }
+
+    if let Some(temp) = request.temperature {
+        body["temperature"] = json!(temp);
+    }
+
+    if let Some(top_p) = request.top_p {
+        body["top_p"] = json!(top_p);
+    }
+
+    // Include system prompt as instructions if present
+    if let Some(system) = &request.system {
+        body["instructions"] = Value::String(system.to_string());
+    }
+
+    // Add reasoning mode if specified in options
+    if let Some(mode) = request
+        .options
+        .get("reasoning_mode")
+        .and_then(|v| v.as_str())
+    {
+        body["reasoning"]["mode"] = Value::String(mode.to_string());
+    }
+
+    // Add reasoning context if specified
+    if let Some(context) = request
+        .options
+        .get("reasoning_context")
+        .and_then(|v| v.as_str())
+    {
+        body["reasoning"]["context"] = Value::String(context.to_string());
+    }
+
+    // Add previous_response_id if present for conversation continuity
+    if let Some(prev_id) = request
+        .options
+        .get("previous_response_id")
+        .and_then(|v| v.as_str())
+    {
+        body["previous_response_id"] = Value::String(prev_id.to_string());
+    }
+
+    Ok(body)
+}
+
+/// Parse a Responses API SSE reply through the shared Responses decoder,
+/// naming `provider` in its diagnostics.
+pub(crate) fn parse_responses_sse_stream(
+    response: reqwest::Response,
+    provider: &'static str,
+) -> Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>> {
+    ResponsesApiClient::new("", "").parse_sse_stream_named(response, provider)
 }
 
 #[cfg(test)]

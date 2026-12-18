@@ -129,15 +129,31 @@ pub async fn run_under_tool_watchdog<F: std::future::Future>(
 /// immediately and then end the run with `agent_complete` (the mandatory
 /// sub-agent completion signal) so the deliverable is not lost.
 const SUBAGENT_SUMMARY_NUDGE: &str = "System note: you stopped calling tools \
-     and produced a short narrative message instead of your findings report. \
-     Do NOT call any other tools. Produce your complete written findings \
-     report NOW - all issues, ranked by impact, with file, line numbers, and \
-     concrete fixes. This is the deliverable. Then end your run with \
-     agent_complete(summary: \"<the findings>\") as your final action.";
+     and produced a short message instead of your complete deliverable. \
+     Do NOT call any other tools. Produce your complete deliverable NOW in the \
+     exact format the task prompt requires (for a code review, the required JSON \
+     object). Put that exact deliverable into \
+     agent_complete(summary: \"<complete deliverable>\") and call it as your final action.";
 
 /// Sub-agent responses shorter than this many bytes after tool-use steps
 /// are treated as narration, not findings, and trigger a summary nudge.
 const SUBAGENT_NARRATION_BYTE_LIMIT: usize = 2000;
+
+/// Whether `text` is already a structured deliverable (a JSON object or array,
+/// optionally inside a code fence). A short JSON answer after tool use is a
+/// final answer, not narration, so the sub-agent summary nudge must not discard
+/// it and replace it with a prose findings report.
+fn looks_like_structured_deliverable(text: &str) -> bool {
+    let trimmed = text.trim();
+    let body = if let Some(rest) = trimmed.strip_prefix("```json") {
+        rest.trim_end().strip_suffix("```").unwrap_or(rest).trim()
+    } else if let Some(rest) = trimmed.strip_prefix("```") {
+        rest.trim_end().strip_suffix("```").unwrap_or(rest).trim()
+    } else {
+        trimmed
+    };
+    body.starts_with('{') || body.starts_with('[')
+}
 
 /// Build the watchdog-timeout error message for a tool that stalled past
 /// [`TOOL_WATCHDOG_TIMEOUT`].
@@ -2797,7 +2813,13 @@ impl SessionProcessor {
         let agent_is_subagent = agent.mode == crate::agent::AgentMode::Subagent;
         self.event_bus.set_step(session_id, 0);
         let tool_definitions: std::sync::Arc<Vec<ToolDefinition>> = self
-            .turn_tool_definitions(session_id, turn, max_steps, agent_is_subagent)
+            .turn_tool_definitions(
+                session_id,
+                turn,
+                max_steps,
+                agent_is_subagent,
+                agent.allowed_tools.as_deref(),
+            )
             .await;
         // P-7: prime the tool-definition byte cache alongside the definitions
         // cache so the per-step request-size estimator can reuse the sum.
@@ -3599,6 +3621,7 @@ impl SessionProcessor {
             && step > 1
             && !state.subagent_summary_nudged
             && llm_result.text_buffer.len() < SUBAGENT_NARRATION_BYTE_LIMIT
+            && !looks_like_structured_deliverable(&llm_result.text_buffer)
         {
             state.subagent_summary_nudged = true;
             let narration = std::mem::take(&mut llm_result.text_buffer);
@@ -4094,15 +4117,18 @@ impl SessionProcessor {
     }
 
     /// Resolve the wire tool surface for this turn: empty for a single-step
-    /// agent, the loop's configured set (plus the safety tools) for a
-    /// goal-driven loop, and the interactive-filtered set for a sub-agent.
+    /// agent, the loop's configured set and agent allowlist (plus the safety
+    /// tools) for a restricted run, and the interactive-filtered set for a
+    /// sub-agent.
     async fn turn_tool_definitions(
         &self,
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
         max_steps: usize,
         agent_is_subagent: bool,
+        allowed_tools: Option<&[String]>,
     ) -> std::sync::Arc<Vec<ToolDefinition>> {
+        let allowed_set = crate::tool::build_allowed_tool_set(allowed_tools);
         // T-009 (FR-008): when a goal-driven loop with a configured tool set
         // is active, the loop's tool surface is exactly that set plus the
         // mandatory safety tools - other tools stay visible to the rest of
@@ -4135,17 +4161,24 @@ impl SessionProcessor {
         };
         // PERF-034: the wire tool surface is resolved once per turn, but a
         // sub-agent turn otherwise rebuilds the interactive-filtered vector over
-        // ~111 definitions every turn. When no loop restricts the set, take the
-        // version-keyed cache entry instead; loop-restricted turns keep the
-        // fused filter (they are rare and depend on the loop spec).
+        // ~111 definitions every turn. When neither the agent allowlist nor a
+        // loop restricts the set, take the version-keyed cache entry instead;
+        // restricted turns keep the fused filter (they are rare and depend on
+        // the agent/loop spec).
         if max_steps <= 1 {
             std::sync::Arc::new(Vec::new())
-        } else if let Some(allowed) = loop_tool_set {
+        } else if !allowed_set.is_empty() || loop_tool_set.is_some() {
             let all = self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table);
             std::sync::Arc::new(
                 all.iter()
                     .filter(|def| {
-                        (allowed.is_empty() || crate::tool::is_allowed_tool(&def.name, &allowed))
+                        (allowed_set.is_empty()
+                            || crate::tool::is_allowed_tool(&def.name, &allowed_set))
+                            && loop_tool_set.as_ref().is_none_or(|allowed| {
+                                allowed.is_empty()
+                                    || allowed.contains(def.name.as_str())
+                                    || crate::tool::is_allowed_tool(&def.name, allowed)
+                            })
                             && !(agent_is_subagent
                                 && crate::session::permissions::is_interactive_tool(&def.name))
                     })
@@ -5080,6 +5113,27 @@ impl SessionProcessor {
                 codemason_config::credential_env::read_credential_env("OLLAMA_API_KEY")
                     .unwrap_or_default(),
             );
+        }
+
+        // OpenAI Account (ChatGPT): resolution returns the stored document whole
+        // (FR-007) - or an importable Codex CLI sign-in - after refreshing it
+        // when the access token is within the refresh margin (FR-009). A
+        // missing credential fails naming `/provider` (FR-014).
+        if provider_id == crate::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID {
+            let pid = provider_id.to_string();
+            let stored = self.storage_op(move |s| s.get_provider_auth(&pid)).await?;
+            let credential = crate::provider::openai_account::resolve_credential_for_request(
+                stored.as_deref(),
+                crate::provider::openai_account::now_unix_secs(),
+            )
+            .await?;
+            let document = credential.to_json()?;
+            // ANTIPAT 3.6: register the credential material for redaction.
+            crate::sanitize::register_secret(&credential.access_token);
+            crate::sanitize::register_secret(&credential.refresh_token);
+            crate::sanitize::register_secret(&credential.id_token);
+            crate::sanitize::register_secret(&document);
+            return Ok(document);
         }
 
         // Copilot: prefer DB-stored device flow token (works for token

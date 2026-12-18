@@ -537,6 +537,7 @@ pub const PROVIDER_LIST: &[(&str, &str)] = &[
     ("ollama_cloud", "Ollama Cloud"),
     ("anthropic", "Anthropic (Claude)"),
     ("openai", "OpenAI (GPT)"),
+    ("openai_account", "OpenAI Account (ChatGPT)"),
     ("gemini", "Google Gemini"),
     ("xai", "xAI (Grok)"),
     ("huggingface", "Hugging Face"),
@@ -653,13 +654,15 @@ pub struct ModelDownloadState {
     pub started_at: std::time::Instant,
 }
 
-/// Which product is running a GitHub OAuth device flow.
+/// Which product is running a device-authorization flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceFlowKind {
     /// GitHub Copilot provider setup.
     Copilot,
     /// GitHub VCS tools setup (`/github login`).
     GitHub,
+    /// OpenAI account provider setup (spec `codexauth` FR-002).
+    OpenAiAccount,
 }
 
 /// State of the interactive provider-setup dialog.
@@ -691,7 +694,7 @@ pub enum ProviderSetupStep {
         /// Optional error message from a previous attempt.
         error: Option<String>,
     },
-    /// Waiting for the user to complete GitHub OAuth device flow authorisation.
+    /// Waiting for the user to complete device-flow authorisation.
     DeviceFlowPending {
         /// Which product flow this dialog represents.
         flow: DeviceFlowKind,
@@ -699,6 +702,16 @@ pub enum ProviderSetupStep {
         user_code: String,
         /// URL the user must visit (e.g. `https://github.com/login/device`).
         verification_uri: String,
+        /// Error shown in the dialog when the flow failed (FR-011), if any.
+        error: Option<String>,
+    },
+    /// Offering to import an existing Codex CLI ChatGPT sign-in (spec `codexauth`
+    /// FR-012).
+    OfferCodexImport {
+        /// Codex CLI auth file being offered, shown to the reader.
+        path: String,
+        /// Error shown in the dialog when the import could not be completed.
+        error: Option<String>,
     },
     /// Choosing an Azure deployment from the user's azureresources.json file.
     SelectAzureResource {
@@ -3847,6 +3860,14 @@ pub struct App {
     pub git_branch: Option<String>,
     /// Provider setup dialog state, if the dialog is open.
     pub provider_setup: Option<ProviderSetupStep>,
+    /// Cancellation handle for a running OpenAI account device-authorization
+    /// flow (spec `codexauth` FR-003, FR-011).
+    pub openai_account_device_flow:
+        Option<codemason_agent::provider::openai_account::DeviceFlowCancel>,
+    /// Identifier of the running OpenAI account device-authorization flow; a
+    /// completion event from an earlier flow is ignored so it cannot clear or
+    /// overwrite the current flow.
+    pub openai_account_device_flow_id: Option<u64>,
     /// Whether the open provider setup flow is choosing the model reviews run
     /// on for the `Agent > Setup > Reviews` dialog rather than switching the
     /// session's model. While set, a chosen provider/model is left in

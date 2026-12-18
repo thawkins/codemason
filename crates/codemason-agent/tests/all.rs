@@ -408,6 +408,9 @@ mod test_nfr006_rename_cost;
 #[path = "test_no_percall_regex.rs"]
 mod test_no_percall_regex;
 
+#[path = "test_openai_account_credential_resolution.rs"]
+mod test_openai_account_credential_resolution;
+
 #[path = "test_one_shot.rs"]
 mod test_one_shot;
 

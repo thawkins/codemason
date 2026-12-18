@@ -9,7 +9,8 @@
 //! the model in effect (FR-018, FR-019), claims the review (FR-012, FR-017),
 //! fetches the head and base commits into the project's repository, checks the
 //! head out in a detached review worktree, runs the built-in `general` agent
-//! there with every tool (FR-005) and parses its JSON answer, asking the same
+//! there with the review-focused tool surface and parses its JSON answer,
+//! asking the same
 //! model once to restate an answer that does not parse (FR-022). The review
 //! worktree is removed on every exit (FR-034), and a claimed review that ends
 //! without a review to post is recorded as failed with the reason (FR-025,
@@ -59,9 +60,18 @@ use crate::project::{Project, ProjectRemote, RemoteKind};
 use crate::sanitize::redact_secrets;
 use crate::task::AgentManager;
 
-/// The agent a review runs as: the built-in `general` agent, with every tool
-/// (FR-005).
+/// The agent a review runs as: the built-in `general` agent.
 pub const REVIEW_AGENT: &str = "general";
+
+/// The review-relevant tool surface offered to the reviewing sub-agent.
+///
+/// The review runs in a temporary worktree and reports findings; it needs to
+/// read code, search the repository, run git/text commands and finish with
+/// its answer. Offering the whole general-agent catalogue (~157 tools) made
+/// every review request far too large for smaller context windows, so the
+/// review advertises only the tools it actually uses (plus the always-allowed
+/// control/code-index tools the loop adds automatically).
+pub const REVIEW_ALLOWED_TOOLS: &[&str] = &["read", "Glob", "Grep", "list", "Bash", "git_diff"];
 
 /// The longest one review run may take, in seconds, before it ends as failed
 /// (NFR-002).
@@ -255,8 +265,8 @@ impl PrReviewer {
 
     /// Runs one review up to (not including) posting: claims the review, checks
     /// the change out in a temporary worktree, runs the reviewing agent with
-    /// every tool on the model in effect, parses its answer and composes the
-    /// review.
+    /// the review-focused tool surface on the model in effect, parses its answer
+    /// and composes the review.
     ///
     /// The settings under `vcs.review` are read here, as the review starts, so
     /// the model chosen by `/review model` applies to the next review without a
@@ -268,8 +278,9 @@ impl PrReviewer {
     /// failed without running it on another provider (FR-026).
     ///
     /// The reviewing agent is the built-in `general` agent started through
-    /// [`AgentManager::spawn_sync`] with the starting session as parent, the
-    /// review worktree as working directory, the model passed explicitly and
+    /// [`AgentManager::spawn_sync_with_allowed_tools`] with the starting session
+    /// as parent, the review worktree as working directory, the model passed
+    /// explicitly and
     /// [`REVIEW_TIME_LIMIT_SECS`] as its bound (FR-005, NFR-002). Its answer is
     /// parsed as JSON; when that fails, the same model is asked once through
     /// [`send_one_shot`](crate::one_shot::send_one_shot) to restate it, and a
@@ -444,16 +455,19 @@ impl PrReviewer {
         });
 
         // FR-005, NFR-002: the built-in `general` agent, in the review
-        // worktree, on the model in effect, bounded to 30 minutes.
+        // worktree, on the model in effect, bounded to 30 minutes. The
+        // review-relevant allowlist keeps the request within smaller context
+        // windows (the full ~157-tool surface is far larger than a 32k model).
         let response = self
             .agent_manager
-            .spawn_sync(
+            .spawn_sync_with_allowed_tools(
                 &target.session_id,
                 REVIEW_AGENT,
                 &prompt,
                 Some(&model_label),
                 &worktree_path,
                 Some(self.time_limit_secs),
+                Some(REVIEW_ALLOWED_TOOLS),
             )
             .await;
 
@@ -473,6 +487,11 @@ impl PrReviewer {
             }
             Err(e) => return Err(claim_guard.fail(format!("the reviewing agent failed: {e}"))),
         };
+        if answer_text.trim().is_empty() {
+            return Err(
+                claim_guard.fail("the reviewing agent returned an empty answer".to_string())
+            );
+        }
 
         // FR-022: parse the answer; on a parse error ask the same model once to
         // restate it, then fail without posting.
@@ -740,7 +759,13 @@ impl PrReviewer {
             Arc::clone(&processor.provider_registry),
             Some(Arc::clone(&self.storage)),
             model.clone(),
-            None,
+            Some(
+                "You convert a pull-request review into the required JSON object. Reply with \
+                 ONLY one JSON object and nothing else: no prose, no code fences, no \
+                 explanation. Preserve every finding from the previous answer; if it reported \
+                 none, use an empty findings array."
+                    .to_string(),
+            ),
             prompt,
             None,
         )

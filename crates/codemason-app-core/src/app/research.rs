@@ -52,6 +52,7 @@ fn resolve_provider_base_url(
         "copilot" => "copilot_api_base",
         "generic_openai" => "generic_openai_api_base",
         "azure_foundry" => "azure_foundry_api_base",
+        "openai_account" => "openai_account_api_base",
         _ => return None,
     };
     storage

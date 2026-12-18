@@ -560,6 +560,7 @@ async fn device_flow_pending_esc_copies_and_other() {
         flow: codemason_app_core::app::DeviceFlowKind::Copilot,
         user_code: "ABCD-1234".to_string(),
         verification_uri: "https://github.com/login/device".to_string(),
+        error: None,
     });
     assert!(
         handle_key(&mut app, key(KeyCode::Char('z')))

@@ -34,6 +34,10 @@ fn test_pr_review_prompt_states_the_task_and_rules() {
     assert!(prompt.contains("Two separate problems are two separate findings"));
     assert!(prompt.contains("An empty findings list is a valid answer"));
     assert!(prompt.contains("has no length limit"));
+    // Sub-agent completion protocol: the JSON must travel in agent_complete's
+    // summary, not as prose or plain assistant text.
+    assert!(prompt.contains("agent_complete"));
+    assert!(prompt.contains("`summary` argument must be one JSON object"));
     // Defects only, not style.
     assert!(prompt.contains("Do not report style that a formatter settles"));
     // FR-005: posting and git actions are left to the reviewer.

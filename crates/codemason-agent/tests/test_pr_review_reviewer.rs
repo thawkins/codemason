@@ -436,6 +436,108 @@ fn failure_reason(result: Result<impl std::fmt::Debug, ReviewFailure>) -> String
     }
 }
 
+/// The review JSON may arrive in the sub-agent completion tool's `summary`
+/// (the completion protocol requires it there) rather than as plain text.
+/// Reading only `text_content()` dropped it and sent the model to the
+/// context-free restatement prompt.
+#[tokio::test]
+async fn test_reviewer_reads_json_from_agent_complete_summary() {
+    let repo = review_repo(
+        "pr_review_reviewer_agent_complete",
+        &[("src/lib.rs", LIB_SOURCE)],
+    );
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    mount_pull(
+        &server,
+        7,
+        pull_json(7, "open", false, &repo.base_sha, &repo.head_sha),
+        vec![lib_file()],
+    )
+    .await;
+    let harness = harness(
+        &repo,
+        vec![ScriptedReply::ToolCallNamed {
+            name: "agent_complete",
+            args: json!({ "summary": ANSWER_LINE_2 }).to_string(),
+        }],
+        "{}",
+        &[],
+    );
+    let target = target(
+        &repo,
+        &harness,
+        &server,
+        7,
+        Some("ollama/qwen3:latest"),
+        PrReviewClaimMode::OnDemand,
+    );
+
+    let prepared = harness
+        .reviewer
+        .prepare(&target)
+        .await
+        .expect("the review parses the agent_complete summary");
+
+    assert_eq!(prepared.review.findings, 1);
+    assert_eq!(prepared.review.comments.len(), 1);
+    assert!(
+        prepared.review.body.contains("Adds an off-by-one error."),
+        "the summary comes from the agent_complete payload: {}",
+        prepared.review.body
+    );
+    assert_eq!(
+        captured(&harness).len(),
+        1,
+        "a parsed agent_complete answer must not trigger the restatement call"
+    );
+}
+
+/// An empty review answer must fail without calling the context-free
+/// restatement model or posting a bogus no-findings review.
+#[tokio::test]
+async fn test_reviewer_rejects_an_empty_answer_without_restating_or_posting() {
+    let repo = review_repo(
+        "pr_review_reviewer_empty_answer",
+        &[("src/lib.rs", LIB_SOURCE)],
+    );
+    repo.publish_pull(7);
+    let server = MockServer::start().await;
+    mount_pull(
+        &server,
+        7,
+        pull_json(7, "open", false, &repo.base_sha, &repo.head_sha),
+        vec![lib_file()],
+    )
+    .await;
+    let harness = harness(&repo, vec![ScriptedReply::TextOnly("")], "{}", &[]);
+    let target = target(
+        &repo,
+        &harness,
+        &server,
+        7,
+        Some("ollama/qwen3:latest"),
+        PrReviewClaimMode::OnDemand,
+    );
+
+    let failure = harness
+        .reviewer
+        .prepare(&target)
+        .await
+        .expect_err("an empty review answer must fail without posting");
+    let reason = failure.reason().to_string();
+    assert!(
+        reason.contains("empty answer"),
+        "the failure names the empty answer: {reason}"
+    );
+    assert_eq!(
+        captured(&harness).len(),
+        1,
+        "an empty answer must not trigger a restatement call"
+    );
+    assert!(posts(&server).await.is_empty(), "nothing may be posted");
+}
+
 /// FR-005, FR-013, FR-034, FR-019: the review runs the built-in `general` agent
 /// with its tools in a detached worktree at the head commit, on the main model,
 /// and the worktree is removed when the review ends.
@@ -509,18 +611,44 @@ async fn test_reviewer_runs_general_agent_with_bash_in_review_worktree_at_head()
     assert_eq!(prepared.claim.head_sha, repo.head_sha);
 
     // FR-005: the scripted agent called Bash, and its result came back to it.
-    // A sub-agent that used a tool and then answered with a short text gets
-    // one summary nudge from the loop, so there may be more than two requests;
-    // the request right after the tool call is the one carrying the result.
+    // The short JSON answer after the tool call is a structured deliverable,
+    // not narration, so the sub-agent summary nudge must not replace it with
+    // another request.
     let requests = captured(&harness);
-    assert!(
-        requests.len() >= 2,
-        "the tool step is followed by at least one answer request"
+    assert_eq!(
+        requests.len(),
+        2,
+        "the tool step is followed by exactly one answer request (no summary nudge)"
     );
     assert_eq!(requests[0].model, "qwen3:latest");
     assert!(
         !requests[0].tools.is_empty(),
         "the reviewing agent has tools"
+    );
+    let tool_names: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(
+        tool_names.len() <= 30,
+        "the review must offer only the focused review tool surface, got {} tools: {tool_names:?}",
+        tool_names.len()
+    );
+    for required in ["Bash", "read", "Glob", "Grep", "git_diff", "agent_complete"] {
+        assert!(
+            tool_names.contains(&required),
+            "the review tool surface must keep {required}: {tool_names:?}"
+        );
+    }
+    let review_system = requests[0].system.as_deref().unwrap_or_default();
+    assert!(
+        review_system.contains("## Available Tools"),
+        "the review prompt still lists its available tools"
+    );
+    assert!(
+        !review_system.contains("### `Bash`"),
+        "the review prompt must use the compact tool reference, not the detailed duplicate"
     );
     assert!(
         request_text(&requests[0]).contains("pull request #7"),
@@ -734,6 +862,10 @@ async fn test_reviewer_prompt_names_copilot_instructions_and_loads_agents_md_fro
         &[
             ("AGENTS.md", "GUIDELINES-FROM-HEAD: always run the tests.\n"),
             (
+                "README.md",
+                "README-FROM-HEAD-SHOULD-NOT-BE-IN-REVIEW-SYSTEM\n",
+            ),
+            (
                 ".github/copilot-instructions.md",
                 "COPILOT-FROM-HEAD: keep functions small.\n",
             ),
@@ -768,6 +900,14 @@ async fn test_reviewer_prompt_names_copilot_instructions_and_loads_agents_md_fro
     assert!(
         system.contains("GUIDELINES-FROM-HEAD"),
         "the head commit's AGENTS.md is loaded as project guidelines"
+    );
+    assert!(
+        !system.contains("README-FROM-HEAD-SHOULD-NOT-BE-IN-REVIEW-SYSTEM"),
+        "the review sub-agent omits the README preview to keep the request small"
+    );
+    assert!(
+        !system.contains("## Project Structure"),
+        "the review sub-agent omits the file-tree preview to keep the request small"
     );
     let prompt = first_user_text(&requests[0]);
     assert!(

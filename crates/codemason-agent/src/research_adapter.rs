@@ -258,6 +258,18 @@ fn resolve_base_url(
                     .and_then(|api| api.base_url.clone())
             })
             .or_else(|| codemason_llm::provider::env_key::provider_env_base_url("azure_foundry")),
+        // NFR-003: the OpenAI account inference base URL is overridable through
+        // the provider's `api.base_url` configuration.
+        "openai_account" => storage
+            .and_then(|s| s.get_setting("openai_account_api_base").ok().flatten())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                config
+                    .and_then(|c| c.provider.get("openai_account"))
+                    .and_then(|p| p.api.as_ref())
+                    .and_then(|api| api.base_url.clone())
+                    .filter(|s| !s.trim().is_empty())
+            }),
         _ => None,
     }
 }
@@ -269,6 +281,55 @@ fn resolve_base_url(
 /// Returning `None` leaves the engine keyless, which is valid for local
 /// providers such as `ollama`.
 fn resolve_api_key(provider_id: &str, storage: Option<&Storage>) -> Option<String> {
+    if provider_id == codemason_llm::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID {
+        // FR-007: return the stored document (or the Codex CLI sign-in) whole
+        // so the provider client can read the access token and account id.
+        let stored = match storage {
+            Some(storage) => match storage.get_provider_auth(provider_id) {
+                Ok(document) => document,
+                Err(error) => {
+                    tracing::warn!(
+                        provider = provider_id,
+                        error = %error,
+                        "failed to read the stored openai_account credential"
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
+        let codex_path = codemason_llm::provider::openai_account::codex_cli_auth_path();
+        let credential =
+            match codemason_llm::provider::openai_account::resolve_credential_from_sources(
+                stored.as_deref(),
+                codex_path.as_deref(),
+            ) {
+                Ok(credential) => credential,
+                Err(error) => {
+                    tracing::warn!(
+                        provider = provider_id,
+                        error = %error,
+                        "openai_account credential could not be resolved for research"
+                    );
+                    return None;
+                }
+            };
+        crate::sanitize::register_secret(&credential.access_token);
+        crate::sanitize::register_secret(&credential.refresh_token);
+        crate::sanitize::register_secret(&credential.id_token);
+        return match credential.to_json() {
+            Ok(document) => Some(document),
+            Err(error) => {
+                tracing::warn!(
+                    provider = provider_id,
+                    error = %error,
+                    "failed to serialize the openai_account credential for research"
+                );
+                None
+            }
+        };
+    }
+
     if let Some(key) = codemason_llm::provider::env_key::provider_env_key(provider_id) {
         return Some(key);
     }

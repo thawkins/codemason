@@ -98,6 +98,27 @@ mod test_ollama_tool_index;
 #[path = "test_ollama_tool_handling.rs"]
 mod test_ollama_tool_handling;
 
+#[path = "test_openai_account_codex_client.rs"]
+mod test_openai_account_codex_client;
+
+#[path = "test_openai_account_credential.rs"]
+mod test_openai_account_credential;
+
+#[path = "test_openai_account_device_flow.rs"]
+mod test_openai_account_device_flow;
+
+#[path = "test_openai_account_health.rs"]
+mod test_openai_account_health;
+
+#[path = "test_openai_account_model_discovery.rs"]
+mod test_openai_account_model_discovery;
+
+#[path = "test_openai_account_refresh.rs"]
+mod test_openai_account_refresh;
+
+#[path = "test_openai_account_provider.rs"]
+mod test_openai_account_provider;
+
 #[path = "test_openai_compat_builder.rs"]
 mod test_openai_compat_builder;
 

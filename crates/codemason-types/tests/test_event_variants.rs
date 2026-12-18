@@ -375,6 +375,28 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
             None,
         ),
         variant(
+            Event::OpenAiDeviceFlowStartResult {
+                flow_id: 1,
+                user_code: Some(s("ABCD-1234")),
+                verification_uri: Some(s("https://auth.openai.com/codex/device")),
+                device_auth_id: Some(s("dai-secret")),
+                interval: Some(5),
+                expires_in: Some(900),
+                error: None,
+            },
+            "OpenAiDeviceFlowStartResult",
+            None,
+        ),
+        variant(
+            Event::OpenAiDeviceFlowComplete {
+                flow_id: 1,
+                credential: Some(s("{\"access_token\":\"tok\"}")),
+                error: None,
+            },
+            "OpenAiDeviceFlowComplete",
+            None,
+        ),
+        variant(
             Event::SessionAborted {
                 session_id: s("s"),
                 reason: s("user_requested"),
@@ -816,7 +838,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
 #[test]
 fn type_name_matches_every_variant() {
     let all = all_variants();
-    assert_eq!(all.len(), 80, "variant table drifted from the enum");
+    assert_eq!(all.len(), 82, "variant table drifted from the enum");
     // The enum declares the same number of labels in `type_name`.
     for (event, expected, _) in &all {
         assert_eq!(
@@ -863,7 +885,7 @@ fn session_less_events_report_none() {
         .collect();
     assert_eq!(
         session_less.len(),
-        10,
+        12,
         "the set of session-less events changed"
     );
     for event in &session_less {

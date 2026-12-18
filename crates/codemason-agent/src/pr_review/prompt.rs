@@ -163,6 +163,9 @@ Title: {}\n\
 Description:\n{}\n\n\
 Changed files ({}):\n{}\
 </pr_data>\n\n\
+Because this review runs as a sub-agent, your final action must be `agent_complete`, and its \
+`summary` argument must be one JSON object and nothing else: no prose before or after it and no \
+code fences. The reviewer reads that summary as your answer.\n\n\
 {ANSWER_FORMAT}\n",
         data_safe(&one_line(input.title)),
         description,

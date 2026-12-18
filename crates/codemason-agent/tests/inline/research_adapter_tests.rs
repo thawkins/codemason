@@ -1210,6 +1210,10 @@ fn test_resolve_base_url_storage_config_env_precedence() {
         "azure_foundry".to_string(),
         provider_config_with_base("https://config.invalid/azure"),
     );
+    config.provider.insert(
+        "openai_account".to_string(),
+        provider_config_with_base("https://config.invalid/codex"),
+    );
     assert_eq!(
         resolve_base_url("generic_openai", Some(&storage), Some(&config)).as_deref(),
         Some("https://storage.invalid/openai")
@@ -1217,6 +1221,22 @@ fn test_resolve_base_url_storage_config_env_precedence() {
     assert_eq!(
         resolve_base_url("azure_foundry", Some(&storage), Some(&config)).as_deref(),
         Some("https://storage.invalid/azure")
+    );
+    assert_eq!(
+        resolve_base_url("openai_account", None, Some(&config)).as_deref(),
+        Some("https://config.invalid/codex")
+    );
+    assert_eq!(
+        resolve_base_url("openai_account", Some(&storage), Some(&config)).as_deref(),
+        Some("https://config.invalid/codex")
+    );
+
+    storage
+        .set_setting("openai_account_api_base", "https://storage.invalid/codex")
+        .expect("set openai_account base");
+    assert_eq!(
+        resolve_base_url("openai_account", Some(&storage), Some(&config)).as_deref(),
+        Some("https://storage.invalid/codex")
     );
 
     // A blank storage setting falls through to the config value.

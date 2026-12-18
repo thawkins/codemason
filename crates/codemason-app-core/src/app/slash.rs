@@ -7452,6 +7452,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                     flow: DeviceFlowKind::GitHub,
                     user_code,
                     verification_uri,
+                    error: None,
                 });
 
                 // Background task: poll until authorised or expired.

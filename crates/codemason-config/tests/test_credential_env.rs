@@ -84,6 +84,9 @@ fn test_provider_credential_env_vars_known_ids() {
     );
     // Ollama local keyless provider has no env key.
     assert_eq!(provider_credential_env_vars("ollama").len(), 0);
+    // The OpenAI account provider stores an OAuth token pair in provider_auth
+    // and takes no environment variable (spec `codexauth` D-4).
+    assert_eq!(provider_credential_env_vars("openai_account").len(), 0);
     // Unknown providers resolve to no variables.
     assert_eq!(provider_credential_env_vars("does-not-exist").len(), 0);
 }
