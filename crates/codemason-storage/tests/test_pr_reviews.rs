@@ -33,6 +33,23 @@ fn key(number: u64) -> i64 {
 }
 
 #[test]
+fn test_process_owner_identity_is_four_colon_free_parts() {
+    // host:user:pid:start - the format is split on ':', so no component may
+    // carry one (on Windows a uid's Debug output does: `Sid { sid: [...] }`,
+    // which once broke every Windows owner check).
+    let owner = codemason_storage::current_process_owner();
+    let parts: Vec<&str> = owner.split(':').collect();
+    assert_eq!(parts.len(), 4, "host:user:pid:start, got {owner}");
+    assert!(!parts[0].is_empty(), "the host is named: {owner}");
+    assert!(!parts[1].is_empty(), "the user is named: {owner}");
+    assert_eq!(parts[2], std::process::id().to_string(), "{owner}");
+    assert!(
+        parts[3].parse::<u64>().is_ok_and(|secs| secs > 0),
+        "the start time is an epoch second: {owner}"
+    );
+}
+
+#[test]
 fn test_claim_finish_and_read_round_trip() {
     let storage = Storage::open_in_memory().expect("open in-memory storage");
     assert_eq!(
@@ -727,9 +744,9 @@ fn test_review_is_abandoned_checks_the_owner_then_the_window() {
     let mut unknown = running.clone();
     unknown.owner = String::new();
     assert!(!codemason_storage::review_is_abandoned(&unknown, now));
-    unknown.owner = "some-other-host:Uid(1000):1:1".to_string();
+    unknown.owner = "some-other-host:1000:1:1".to_string();
     assert!(!codemason_storage::review_is_abandoned(&unknown, now));
-    let other_user = owner_with_user(&running, "Uid(424242)");
+    let other_user = owner_with_user(&running, "424242");
     assert_eq!(
         codemason_storage::owner_is_alive(&other_user),
         None,

@@ -51,11 +51,16 @@ fn current_host() -> &'static str {
 
 /// The id of the user this process runs as, as a string, cached; empty when
 /// the host does not report it.
+///
+/// Written through `Display`, not `Debug`: on Windows the uid wraps a SID whose
+/// `Debug` is `Sid { sid: [...] }` and carries a colon, which would break the
+/// colon-separated owner identity. `Display` is the bare id on every platform
+/// (`1000` on Unix, `S-1-5-...` on Windows).
 fn current_user() -> &'static str {
     static USER: OnceLock<String> = OnceLock::new();
     USER.get_or_init(|| {
         with_process(std::process::id(), |process| {
-            process.user_id().map(|uid| format!("{uid:?}"))
+            process.user_id().map(|uid| format!("{}", **uid))
         })
         .flatten()
         .unwrap_or_default()
