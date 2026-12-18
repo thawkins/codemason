@@ -1513,7 +1513,7 @@ on a protected branch - `main`, `master`, `devel`, or whatever the checkout's
 remote calls its default branch, read from git itself rather than from a cached
 project row - and it re-checks the branch when the instruction leaves the input
 queue, in case the turn it waited behind switched the checkout. **Merge it**,
-after **Wrap it**, merges the request the session is bound to, but only when the
+after **Check it**, merges the request the session is bound to, but only when the
 same fail-closed ready verdict Auto-merge acts on allows it, and it merges at
 the commit that check approved: the merge is done on the binding's own
 repository and host, so a session bound to a request elsewhere cannot merge that
@@ -1522,6 +1522,11 @@ through its configured API URL. When it cannot merge it raises a `Can't merge`
 box naming the request and what holds it (a failing or unfinished check, a
 conflict, an unresolved review thread, a reviewer still asking for changes)
 rather than a click that appears to do nothing.
+Every ribbon entry describes what it does in a one-sentence tooltip that
+appears once the pointer rests on it, and the Agent > Run group's entries read
+in the order the work happens: **Wrap it**, **Review it**, **Check it**,
+**Merge it**. The title strip's quick-access buttons keep their short label
+hover instead.
 Auto-merge belongs to that one request: when the session is bound to a
 different request (a new pull request the agent opens, say), it is off again
 until you turn it on for the new one. A GitHub App that is installed on the
@@ -1572,7 +1577,7 @@ sets the provider/model reviews run on - **Choose model...** opens the
 provider and model pickers, and **Use main model** (or leaving it undefined)
 makes reviews use the main agent's model - and the **Auto-Review** switch, the
 same `vcs.review.enabled` setting `/review on` and `/review off` write.
-The **Agent > Run** group's **Review it**, after **Check it**, asks for
+The **Agent > Run** group's **Review it**, directly after **Wrap it**, asks for
 confirmation and then runs the review on the pull request the session is bound
 to, turning reviews on first when they are off (a typed `/review` request while
 reviews are off still just answers with the `/review on` hint).

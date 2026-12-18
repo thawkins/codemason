@@ -110,6 +110,80 @@ fn test_ribbon_commands_are_ones_the_window_has() {
 }
 
 #[test]
+fn test_ribbon_items_carry_a_one_sentence_tooltip() {
+    // Only the band's entries draw their tooltip; the title strip's
+    // quick-access buttons keep `icon_button`'s label hover.
+    let band = TABS
+        .iter()
+        .flat_map(|tab| tab.groups.iter())
+        .flat_map(|group| group.items.iter());
+    for item in band {
+        let tip = item.tooltip;
+        assert!(!tip.is_empty(), "{} has no tooltip", item.label);
+        assert!(
+            !tip.contains('\n'),
+            "{} tooltip spans lines: {tip}",
+            item.label
+        );
+        assert!(
+            tip.ends_with('.'),
+            "{} tooltip is not a sentence: {tip}",
+            item.label
+        );
+        assert!(
+            tip.chars().next().is_some_and(char::is_uppercase),
+            "{} tooltip does not start with a capital: {tip}",
+            item.label
+        );
+        let body = &tip[..tip.len() - 1];
+        assert!(
+            !body.contains(". "),
+            "{} tooltip holds more than one sentence: {tip}",
+            item.label
+        );
+        assert_ne!(tip, item.label, "{} tooltip repeats its label", item.label);
+    }
+}
+
+#[test]
+fn test_ribbon_entry_shows_its_tooltip_once_the_pointer_rests() {
+    // The tooltip waits for `rested_for_tooltip`'s delay, as the sessions
+    // pane's row cards and egui's own tooltips do: crossing an entry flashes
+    // nothing, and resting on it shows the tooltip and schedules the frame
+    // that draws it.
+    let mut rig = rig("codemason-dark");
+    let compact = TABS[HOME_TAB]
+        .groups
+        .iter()
+        .flat_map(|g| g.items.iter())
+        .find(|i| i.label == "Compact")
+        .expect("Compact entry");
+    assert!(
+        rig.harness.query_by_label(compact.tooltip).is_none(),
+        "the tooltip showed before the pointer arrived"
+    );
+    {
+        let node = rig.harness.get_by_label("Compact");
+        node.hover();
+    }
+    // The frame the pointer arrives on and the one after it: the pointer is
+    // still travelling and the delay has not run, so nothing is drawn.
+    for _ in 0..2 {
+        rig.harness.step();
+        assert!(
+            rig.harness.query_by_label(compact.tooltip).is_none(),
+            "a tooltip shown before the pointer rested"
+        );
+    }
+    rig.harness.run_steps(8);
+    assert!(
+        rig.harness.query_by_label(compact.tooltip).is_some(),
+        "resting on Compact did not show its tooltip: {}",
+        compact.tooltip
+    );
+}
+
+#[test]
 fn test_ribbon_drawn_on_every_theme() {
     for theme in [
         "codemason-light",
@@ -282,14 +356,13 @@ fn test_ribbon_agent_tab_has_provider_and_resume() {
     let provider = setup.iter().position(|l| *l == "Provider");
     let model = setup.iter().position(|l| *l == "Model");
     assert!(provider.is_some() && provider < model, "{setup:?}");
-    // Wrap it, Merge it, Check it then Review it come after Resume: the five are
-    // the tail of the Run group, and each sits directly beside the one it acts
-    // on - the merge beside the wrap that opens the request, the check beside
-    // the merge it inspects, the review beside the check it follows.
+    // Wrap it, Review it, Check it then Merge it come after Resume: the five are
+    // the tail of the Run group. Review it sits directly after Wrap it, the check
+    // directly after the review, and the merge last.
     let run = labels("Run");
     assert_eq!(
         run[run.len() - 5..],
-        ["Resume", "Wrap it", "Merge it", "Check it", "Review it"],
+        ["Resume", "Wrap it", "Review it", "Check it", "Merge it"],
         "{run:?}"
     );
     let last = QUICK_ACCESS.last().expect("quick access");
