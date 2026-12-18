@@ -136,6 +136,7 @@ impl App {
         success: bool,
         status: &str,
         output_file: Option<&std::path::Path>,
+        model: Option<String>,
     ) -> Option<ReportStatus> {
         let idx = self.active_tasks.iter().position(|t| t.id == task_id)?;
         let report_status = ReportStatus::from_finish_reason_label(finish_reason);
@@ -146,6 +147,9 @@ impl App {
                 None if success => TaskStatus::Completed,
                 None => TaskStatus::Failed,
             };
+            if entry.model.is_none() {
+                entry.model = model;
+            }
             if let Some(path) = output_file {
                 entry.output_file = Some(path.to_path_buf());
             }

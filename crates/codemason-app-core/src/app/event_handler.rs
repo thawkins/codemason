@@ -2506,17 +2506,7 @@ impl App {
         // (FR-047); a replayed spawn refreshes the painted row instead
         // of appending a second one (FR-072). The model is read from the
         // task registry, which recorded it when the run was spawned.
-        let model = self
-            .session_processor
-            .agent_manager
-            .get()
-            .and_then(|manager| {
-                manager
-                    .tasks_now()
-                    .into_iter()
-                    .find(|t| t.id == task_id)
-                    .and_then(|t| t.model)
-            });
+        let model = self.task_model_from_registry(task_id);
         let appended = self.note_subagent_started(
             session_id,
             task_id,
@@ -2546,6 +2536,22 @@ impl App {
         }
     }
 
+    /// The provider/model the task registry recorded for `task_id`, as
+    /// `provider/model`.
+    ///
+    /// Reads the live task map and the records of tasks the registry has
+    /// already reaped, so a start or completion event handled after the entry
+    /// was reaped still finds the model the run was spawned with.
+    fn task_model_from_registry(&self, task_id: &str) -> Option<String> {
+        let manager = self.session_processor.agent_manager.get()?;
+        manager
+            .tasks_now()
+            .into_iter()
+            .chain(manager.recently_finished())
+            .find(|t| t.id == task_id)
+            .and_then(|t| t.model)
+    }
+
     /// Handle [`Event::SubagentComplete`] for the focused session.
     fn on_subagent_complete(
         &mut self,
@@ -2571,6 +2577,7 @@ impl App {
             success,
             status,
             output_file.as_deref(),
+            self.task_model_from_registry(task_id),
         );
         let report_status = recorded.unwrap_or_else(|| {
             codemason_agent::task::ReportStatus::from_finish_reason_label(finish_reason)

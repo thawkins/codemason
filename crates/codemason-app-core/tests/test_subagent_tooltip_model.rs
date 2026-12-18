@@ -7,7 +7,9 @@
 //! `target/temp/test_subagent_tooltip_model/` tree only.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use codemason_agent::event::Event;
 use codemason_agent::task::{ReportStatus, TaskEntry, TaskStatus};
 use codemason_app_core::agent_rows::tip;
 use codemason_app_core::app::{App, CompletedTaskRow};
@@ -133,5 +135,146 @@ async fn test_subagent_tooltip_shows_finished_model() {
             .any(|f| f.label == "Model" && f.value == "openai/gpt-4o"),
         "the tooltip names the model the sub-agent ran with: {:?}",
         tip.fields
+    );
+}
+
+/// A real `spawn_background` through the task registry: its `SubagentStart`
+/// paints the model on the live row and its `SubagentComplete` snapshots the
+/// model into the finished history row.
+#[tokio::test]
+async fn test_real_spawn_events_paint_the_model_and_keep_it_in_history() {
+    let ws = workspace("spawn-events");
+    let mut app = support::make_app();
+    app.cwd_path = ws.clone();
+    app.cwd = ws.display().to_string();
+    let manager = support::attach_runtime(&mut app, 30);
+    let parent = app.session.session_id.clone().expect("primary session");
+    let expected_model = "leader-test-unregistered/none";
+    let mut rx = app.event_bus.subscribe();
+
+    let entry = manager
+        .spawn_background(
+            &parent,
+            "explore",
+            "do the work",
+            Some(expected_model),
+            &ws,
+            None,
+        )
+        .await
+        .expect("spawn accepted");
+    assert_eq!(
+        entry.model.as_deref(),
+        Some(expected_model),
+        "the spawned entry records the effective model"
+    );
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut saw_start = false;
+    loop {
+        let event = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("sub-agent lifecycle event in time")
+            .expect("event bus open");
+        let is_start =
+            matches!(&event, Event::SubagentStart { task_id, .. } if *task_id == entry.id);
+        let is_complete =
+            matches!(&event, Event::SubagentComplete { task_id, .. } if *task_id == entry.id);
+        app.handle_event(event).await;
+        if is_start {
+            saw_start = true;
+            let row = app
+                .active_tasks
+                .iter()
+                .find(|t| t.id == entry.id)
+                .expect("SubagentStart paints a live row");
+            assert_eq!(
+                row.model.as_deref(),
+                Some(expected_model),
+                "the live row carries the model read from the registry"
+            );
+        }
+        if is_complete {
+            break;
+        }
+    }
+    assert!(saw_start, "the spawn's SubagentStart was handled");
+    assert!(
+        app.active_tasks.iter().all(|t| t.id != entry.id),
+        "SubagentComplete retires the live row"
+    );
+    let done = app
+        .agents_history
+        .iter()
+        .find(|r| r.id == entry.id)
+        .expect("SubagentComplete records the finished history row");
+    assert_eq!(
+        done.model.as_deref(),
+        Some(expected_model),
+        "the history row keeps the model"
+    );
+}
+
+/// When the start event missed the model (the registry entry was not seen at
+/// start time), the completion path backfills it from the registry before the
+/// row is snapshotted into history.
+#[tokio::test]
+async fn test_completion_backfills_model_from_registry_when_start_missed() {
+    let ws = workspace("backfill");
+    let mut app = support::make_app();
+    app.cwd_path = ws.clone();
+    app.cwd = ws.display().to_string();
+    let manager = support::attach_runtime(&mut app, 30);
+    let parent = app.session.session_id.clone().expect("primary session");
+    let child = child(&app, &ws, &parent);
+    let task_id = format!("task-{child}");
+    let now = chrono::Utc::now();
+    let row = TaskEntry {
+        id: task_id.clone(),
+        parent_session_id: parent.clone(),
+        child_session_id: child.clone(),
+        agent_name: "explore".to_string(),
+        task_prompt: "work".to_string(),
+        model: None,
+        background: true,
+        detached: false,
+        status: TaskStatus::Running,
+        result: None,
+        error: None,
+        created_at: now,
+        completed_at: None,
+        reported: false,
+        waiter_count: 0,
+        output_file: None,
+        report_status: ReportStatus::default(),
+        time_bound_secs: None,
+    };
+    app.active_tasks.push(row.clone());
+    let mut registered = row;
+    registered.model = Some("anthropic/claude-sonnet-4".to_string());
+    let _flag = manager.insert_task_for_test(registered);
+
+    app.handle_event(Event::SubagentComplete {
+        session_id: parent,
+        task_id: task_id.clone(),
+        child_session_id: child,
+        summary: "done".to_string(),
+        success: true,
+        duration_ms: 5,
+        finish_reason: "stop".to_string(),
+        status: "completed".to_string(),
+        output_file: None,
+    })
+    .await;
+
+    let done = app
+        .agents_history
+        .iter()
+        .find(|r| r.id == task_id)
+        .expect("the finished history row is recorded");
+    assert_eq!(
+        done.model.as_deref(),
+        Some("anthropic/claude-sonnet-4"),
+        "the model is backfilled from the registry before history is snapshotted"
     );
 }
