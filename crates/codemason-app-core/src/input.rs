@@ -1542,7 +1542,9 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
         && !matches!(
             app.provider_setup,
             Some(
-                ProviderSetupStep::SetupRouter { .. } | ProviderSetupStep::SelectRouterModel { .. }
+                ProviderSetupStep::SetupRouter { .. }
+                    | ProviderSetupStep::SelectRouterModel { .. }
+                    | ProviderSetupStep::ClearCredentialConfirm { .. }
             )
         )
     {
@@ -1565,6 +1567,19 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
             selected,
             force_key_entry,
         } => on_select_provider(app, key, selected, force_key_entry),
+        ProviderSetupStep::ClearCredentialConfirm {
+            provider_id,
+            provider_name,
+            selected,
+            force_key_entry,
+        } => on_clear_credential_confirm(
+            app,
+            key,
+            provider_id,
+            provider_name,
+            selected,
+            force_key_entry,
+        ),
         ProviderSetupStep::EnterKey {
             provider_id,
             provider_name,
@@ -1694,6 +1709,17 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
                 selected: new,
                 force_key_entry,
             });
+        }
+        // The keyboard path to the highlighted row's Clear button. A provider
+        // with no stored credential has nothing to clear, and the question is
+        // not asked about one: `ask_clear_provider_credential` leaves the list
+        // as it was.
+        Key::Char('c') => {
+            app.provider_setup = Some(ProviderSetupStep::SelectProvider {
+                selected,
+                force_key_entry,
+            });
+            app.ask_clear_provider_credential(selected);
         }
         Key::Enter => {
             let (pid, pname) = PROVIDER_LIST[selected];
@@ -1966,6 +1992,53 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
         }
         _ => {
             app.provider_setup = Some(ProviderSetupStep::SelectProvider {
+                selected,
+                force_key_entry,
+            });
+        }
+    }
+}
+
+/// Handle a key while the provider setup dialog asks before clearing a
+/// provider's stored credential.
+///
+/// Enter clears the credential; Esc leaves it alone. Both return to the
+/// provider list the question was asked from, so the reader can go on to
+/// another provider without reopening the flow.
+fn on_clear_credential_confirm(
+    app: &mut App,
+    key: KeyInput,
+    provider_id: String,
+    provider_name: String,
+    selected: usize,
+    force_key_entry: bool,
+) {
+    match key.key {
+        Key::Enter => {
+            // The clear is best-effort, so its outcome is read back before it
+            // is announced: the list this returns to recomputes its
+            // stored-credential markers from storage, and a credential that
+            // survived the delete must not be reported as cleared (FUNC-027).
+            app.status = if app.clear_provider_credential(&provider_id) {
+                format!("[ok] Cleared the stored credential for {provider_name}")
+            } else {
+                format!("[err] Could not clear the stored credential for {provider_name}")
+            };
+            app.provider_setup = Some(ProviderSetupStep::SelectProvider {
+                selected,
+                force_key_entry,
+            });
+        }
+        Key::Esc => {
+            app.provider_setup = Some(ProviderSetupStep::SelectProvider {
+                selected,
+                force_key_entry,
+            });
+        }
+        _ => {
+            app.provider_setup = Some(ProviderSetupStep::ClearCredentialConfirm {
+                provider_id,
+                provider_name,
                 selected,
                 force_key_entry,
             });
@@ -2628,44 +2701,11 @@ fn on_reset_provider(app: &mut App, key: KeyInput, selected: usize) {
         }
         Key::Enter => {
             let (pid, pname) = PROVIDER_LIST[selected];
-            let _ = app.storage.delete_provider_auth(pid); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-            let _ = app // INTENTIONAL: fallible wiring/persistence call; the in-memory state is authoritative
-                .storage
-                .set_setting(&format!("provider_{pid}_disabled"), "true");
-            // Clear provider-specific settings
-            let _ = app // INTENTIONAL: fallible wiring/persistence call; the in-memory state is authoritative
-                .storage
-                .delete_setting(&format!("provider_{pid}_last_model"));
-            if pid == "openai_account" {
-                if let Some(cancel) = app.openai_account_device_flow.as_ref() {
-                    cancel.cancel();
-                }
-                let _ = app.storage.delete_setting("openai_account_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-            } else if pid == "copilot" {
-                let _ = app.storage.delete_setting("copilot_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-            } else if pid == "generic_openai" {
-                let _ = app.storage.delete_setting("generic_openai_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-            } else if pid == "azure_foundry" {
-                let _ = app.storage.delete_setting("azure_foundry_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-            }
-            let is_active = app
-                .configured_provider
-                .as_ref()
-                .map_or(false, |p| p.id == pid);
-            if is_active {
-                app.configured_provider = None;
-                app.session.selected_model = None;
-                app.session.selected_model_ctx_window = None;
-                app.session.selected_thinking_level = None;
-                let _ = app.storage.delete_setting("selected_model"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-                let _ = app.storage.delete_setting("selected_model_ctx_window"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-                let _ = app.storage.delete_setting("thinking_level"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-                let _ = app.storage.delete_setting("thinking_level_explicit"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
-                app.session
-                    .provider_health
-                    .store(0, std::sync::atomic::Ordering::Relaxed);
-            }
-            app.status = format!("[ok] Provider {} reset - credentials removed", pname);
+            app.status = if app.clear_provider_credential(pid) {
+                format!("[ok] Provider {pname} reset - credentials removed")
+            } else {
+                format!("[err] Could not clear the stored credentials for {pname}")
+            };
             app.provider_setup = None;
         }
         _ => {

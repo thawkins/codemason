@@ -681,6 +681,22 @@ pub enum ProviderSetupStep {
         /// to the model list.
         force_key_entry: bool,
     },
+    /// Asking before a provider's stored credential is cleared.
+    ///
+    /// Asked from [`Self::SelectProvider`] by a provider row's Clear button.
+    /// Enter clears the stored credential and returns to the provider list;
+    /// Esc returns to the list without clearing anything.
+    ClearCredentialConfirm {
+        /// The provider whose stored credential would be cleared.
+        provider_id: String,
+        /// The provider's display name, named in the question.
+        provider_name: String,
+        /// Index of the highlighted provider in [`PROVIDER_LIST`], so answering
+        /// returns to the same list step.
+        selected: usize,
+        /// The `force_key_entry` of the list step the question was asked from.
+        force_key_entry: bool,
+    },
     /// Entering an API key for the chosen provider.
     EnterKey {
         /// The provider id (e.g. "anthropic").

@@ -489,6 +489,8 @@ mod test_prompt_subagent_render;
 mod test_prompt_tool_free;
 #[path = "test_prompt_units.rs"]
 mod test_prompt_units;
+#[path = "test_provider_credential_clear.rs"]
+mod test_provider_credential_clear;
 #[path = "test_provider_detection.rs"]
 mod test_provider_detection;
 #[path = "test_question_anchor.rs"]

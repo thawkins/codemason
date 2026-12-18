@@ -216,6 +216,8 @@ mod test_panels;
 mod test_plan_widget;
 #[path = "test_prompt.rs"]
 mod test_prompt;
+#[path = "test_provider_credentials_gui.rs"]
+mod test_provider_credentials_gui;
 #[path = "test_provider_dialog_masking_gui.rs"]
 mod test_provider_dialog_masking_gui;
 
