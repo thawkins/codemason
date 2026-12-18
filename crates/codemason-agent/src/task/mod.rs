@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{AgentMode, ModelRef};
 use crate::event::{Event, EventBus, FinishReason};
+use crate::message::{Message, MessagePart, ToolCallStatus};
 use crate::session::processor::SessionProcessor;
 
 /// Persist a completed sub-agent's FULL untruncated output to
@@ -1499,7 +1500,7 @@ impl AgentManager {
                 processor_inner
                     .process_message(&csid_inner, &prompt, &agent_info, cancel_flag.clone())
                     .await
-                    .map(|msg| msg.text_content())
+                    .map(|msg| subagent_deliverable_text(&msg))
             });
 
             // The per-call bound may only tighten the configured budget
@@ -2331,7 +2332,7 @@ impl AgentManager {
             .process_message(child_session_id, task_prompt, &agent, cancel_flag)
             .await?;
 
-        Ok(response_msg.text_content())
+        Ok(subagent_deliverable_text(&response_msg))
     }
 
     /// Test-only helper: open an inbox for `child_session_id` as a running
@@ -2359,6 +2360,30 @@ impl AgentManager {
     pub fn set_pending_background_for_test(&self) {
         self.has_pending_background.store(true, Ordering::Relaxed);
     }
+}
+
+/// The deliverable a sub-agent returned.
+///
+/// The sub-agent completion protocol requires the complete report in
+/// `agent_complete(summary)`, and `Message::text_content()` ignores tool-call
+/// parts, so read the completed `agent_complete` summary first. Fall back to
+/// ordinary assistant text for agents that answered directly without calling
+/// the completion tool.
+fn subagent_deliverable_text(message: &Message) -> String {
+    let summary = message.parts.iter().rev().find_map(|part| match part {
+        MessagePart::ToolCall { tool, state, .. }
+            if tool == "agent_complete" && state.status == ToolCallStatus::Completed =>
+        {
+            state
+                .input
+                .get("summary")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|summary| !summary.is_empty())
+        }
+        _ => None,
+    });
+    summary.map_or_else(|| message.text_content(), str::to_string)
 }
 
 /// Parse a `provider/model` or `provider:model` string into a [`ModelRef`].

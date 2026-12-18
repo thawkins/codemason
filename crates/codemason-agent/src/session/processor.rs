@@ -129,15 +129,31 @@ pub async fn run_under_tool_watchdog<F: std::future::Future>(
 /// immediately and then end the run with `agent_complete` (the mandatory
 /// sub-agent completion signal) so the deliverable is not lost.
 const SUBAGENT_SUMMARY_NUDGE: &str = "System note: you stopped calling tools \
-     and produced a short narrative message instead of your findings report. \
-     Do NOT call any other tools. Produce your complete written findings \
-     report NOW - all issues, ranked by impact, with file, line numbers, and \
-     concrete fixes. This is the deliverable. Then end your run with \
-     agent_complete(summary: \"<the findings>\") as your final action.";
+     and produced a short message instead of your complete deliverable. \
+     Do NOT call any other tools. Produce your complete deliverable NOW in the \
+     exact format the task prompt requires (for a code review, the required JSON \
+     object). Put that exact deliverable into \
+     agent_complete(summary: \"<complete deliverable>\") and call it as your final action.";
 
 /// Sub-agent responses shorter than this many bytes after tool-use steps
 /// are treated as narration, not findings, and trigger a summary nudge.
 const SUBAGENT_NARRATION_BYTE_LIMIT: usize = 2000;
+
+/// Whether `text` is already a structured deliverable (a JSON object or array,
+/// optionally inside a code fence). A short JSON answer after tool use is a
+/// final answer, not narration, so the sub-agent summary nudge must not discard
+/// it and replace it with a prose findings report.
+fn looks_like_structured_deliverable(text: &str) -> bool {
+    let trimmed = text.trim();
+    let body = if let Some(rest) = trimmed.strip_prefix("```json") {
+        rest.trim_end().strip_suffix("```").unwrap_or(rest).trim()
+    } else if let Some(rest) = trimmed.strip_prefix("```") {
+        rest.trim_end().strip_suffix("```").unwrap_or(rest).trim()
+    } else {
+        trimmed
+    };
+    body.starts_with('{') || body.starts_with('[')
+}
 
 /// Build the watchdog-timeout error message for a tool that stalled past
 /// [`TOOL_WATCHDOG_TIMEOUT`].
@@ -3605,6 +3621,7 @@ impl SessionProcessor {
             && step > 1
             && !state.subagent_summary_nudged
             && llm_result.text_buffer.len() < SUBAGENT_NARRATION_BYTE_LIMIT
+            && !looks_like_structured_deliverable(&llm_result.text_buffer)
         {
             state.subagent_summary_nudged = true;
             let narration = std::mem::take(&mut llm_result.text_buffer);

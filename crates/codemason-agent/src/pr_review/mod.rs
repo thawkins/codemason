@@ -487,6 +487,11 @@ impl PrReviewer {
             }
             Err(e) => return Err(claim_guard.fail(format!("the reviewing agent failed: {e}"))),
         };
+        if answer_text.trim().is_empty() {
+            return Err(
+                claim_guard.fail("the reviewing agent returned an empty answer".to_string())
+            );
+        }
 
         // FR-022: parse the answer; on a parse error ask the same model once to
         // restate it, then fail without posting.
@@ -754,7 +759,13 @@ impl PrReviewer {
             Arc::clone(&processor.provider_registry),
             Some(Arc::clone(&self.storage)),
             model.clone(),
-            None,
+            Some(
+                "You convert a pull-request review into the required JSON object. Reply with \
+                 ONLY one JSON object and nothing else: no prose, no code fences, no \
+                 explanation. Preserve every finding from the previous answer; if it reported \
+                 none, use an empty findings array."
+                    .to_string(),
+            ),
             prompt,
             None,
         )
