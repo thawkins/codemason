@@ -129,7 +129,7 @@ async fn test_run_startup_prompts_for_provider_when_none_configured() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn test_prompt_for_default_model_opens_model_picker_when_provider_configured() {
+async fn test_run_startup_opens_model_picker_when_provider_configured() {
     let (_guard, _env, _temp) = slash_support::enter_project(CONFIG);
     let mut app = stub_app(storage_with_provider_key());
     assert_eq!(
@@ -140,14 +140,15 @@ async fn test_prompt_for_default_model_opens_model_picker_when_provider_configur
     assert!(app.session.selected_model.is_none());
 
     let mut events = app.event_bus.subscribe();
-    app.prompt_for_default_model();
+    app.run_startup(&StartupSession::New, Vec::new(), StartupTimings::new())
+        .await;
 
     assert!(
         matches!(
             &app.provider_setup,
             Some(ProviderSetupStep::LoadingModels { provider_id, .. }) if provider_id == "ollama"
         ),
-        "the configured provider's model list is requested: {:?}",
+        "startup requests the configured provider's model list: {:?}",
         app.provider_setup
     );
 
@@ -159,12 +160,11 @@ async fn test_prompt_for_default_model_opens_model_picker_when_provider_configur
             .await
             .expect("discovery finishes before the deadline")
             .expect("event bus stays open");
-        let finished = matches!(
+        if matches!(
             &event,
             Event::ProviderLoadingFinished { provider_id, .. } if provider_id == "ollama"
-        );
-        app.handle_event(event).await;
-        if finished {
+        ) {
+            app.handle_event(event).await;
             break;
         }
     }
@@ -182,6 +182,39 @@ async fn test_prompt_for_default_model_opens_model_picker_when_provider_configur
             );
         }
         other => panic!("the model picker opens: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_prompt_for_default_model_leaves_an_open_dialog_alone() {
+    let (_guard, _env, _temp) = slash_support::enter_project(CONFIG);
+    let mut app = stub_app(storage_with_provider_key());
+    assert!(!app.has_default_provider_model());
+    // A dialog is already open (as it was before startup reached the prompt).
+    app.provider_setup = Some(ProviderSetupStep::SelectProvider {
+        selected: 3,
+        force_key_entry: false,
+    });
+    let mut events = app.event_bus.subscribe();
+
+    app.prompt_for_default_model();
+
+    assert!(
+        matches!(
+            app.provider_setup,
+            Some(ProviderSetupStep::SelectProvider {
+                selected: 3,
+                force_key_entry: false,
+            })
+        ),
+        "the open dialog is kept unchanged: {:?}",
+        app.provider_setup
+    );
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, Event::ProviderLoadingStarted { .. }),
+            "no model discovery is started while a dialog is open"
+        );
     }
 }
 
