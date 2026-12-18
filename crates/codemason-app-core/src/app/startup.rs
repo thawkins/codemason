@@ -226,9 +226,53 @@ impl super::App {
         self.backfill_model_ctx_window();
         timings.record("Spec mgr & resume & backfill", t0.elapsed());
 
+        // Ask the user for a default provider/model when none is configured
+        // yet (first run); the answer is persisted by the dialog's completion.
+        self.prompt_for_default_model();
+
         timings.finish(); // Freeze the wall-clock total so /startup stays stable.
         self.startup_timings = Some(timings);
         self.status = "ready".to_string();
+    }
+
+    /// Whether a default provider/model has been configured.
+    ///
+    /// This is the same pair of conditions a message send requires: a
+    /// provider with usable credentials ([`Self::configured_provider`]) and a
+    /// selected default model persisted as `selected_model`
+    /// ([`crate::app::SessionView::selected_model`]).
+    ///
+    /// # Returns
+    ///
+    /// `true` when the app can send with the configured default, `false` when
+    /// the provider or the model still has to be acquired from the user.
+    #[must_use]
+    pub fn has_default_provider_model(&self) -> bool {
+        self.configured_provider.is_some() && self.session.selected_model.is_some()
+    }
+
+    /// Open the provider/model setup dialog when no default provider/model is
+    /// configured, so the user's answer becomes the persisted default.
+    ///
+    /// With no provider configured (no credentials found at startup) the
+    /// provider picker opens, as `/provider` does, so the user can choose a
+    /// provider and enter its key (or pick a local one). When a provider with
+    /// credentials is already available but no model is selected, this behaves
+    /// as `/model` does and opens that provider's model picker. A dialog
+    /// already open is left alone.
+    pub fn prompt_for_default_model(&mut self) {
+        if self.has_default_provider_model() || self.provider_setup.is_some() {
+            return;
+        }
+        if self.configured_provider.is_some() {
+            let _ = self.slash_model_picker();
+            // INTENTIONAL: only the picker it opens matters; its flow has no caller here
+        } else {
+            self.provider_setup = Some(crate::app::ProviderSetupStep::SelectProvider {
+                selected: 0,
+                force_key_entry: true,
+            });
+        }
     }
 
     /// Start the background services a launch runs for its lifetime, in
