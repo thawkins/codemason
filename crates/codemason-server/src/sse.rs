@@ -1347,6 +1347,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             "error": error,
         })),
         Event::OpenAiDeviceFlowStartResult {
+            flow_id,
             user_code,
             verification_uri,
             device_auth_id,
@@ -1354,6 +1355,7 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             expires_in,
             error,
         } => to_data(&serde_json::json!({
+            "flow_id": flow_id,
             // FR-018: the user code and device authorization id are secrets;
             // the SSE stream receives presence flags only.
             "user_code_present": user_code.as_ref().is_some_and(|c| !c.is_empty()),
@@ -1363,8 +1365,13 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             "expires_in": expires_in,
             "error": error,
         })),
-        Event::OpenAiDeviceFlowComplete { credential, error } => {
+        Event::OpenAiDeviceFlowComplete {
+            flow_id,
+            credential,
+            error,
+        } => {
             to_data(&serde_json::json!({
+                "flow_id": flow_id,
                 // FR-018: the credential document carries access, refresh and id
                 // tokens; the SSE stream receives presence only.
                 "credential_present": credential.as_ref().is_some_and(|c| !c.is_empty()),

@@ -746,6 +746,8 @@ pub enum Event {
     /// (FR-018): `Debug` reports only presence flags and the SSE payload
     /// reports `user_code_present` / `device_auth_id_present`.
     OpenAiDeviceFlowStartResult {
+        /// Correlates this result with the App flow that started it.
+        flow_id: u64,
         /// Short code the user enters at `verification_uri` (FR-002).
         user_code: Option<String>,
         /// Approval page URL (`https://auth.openai.com/codex/device`).
@@ -765,6 +767,9 @@ pub enum Event {
     /// in `provider_auth` (FR-005); it is a secret, so `Debug` and the SSE
     /// payload report only `credential_present` (FR-018, FR-019).
     OpenAiDeviceFlowComplete {
+        /// Correlates this completion with the App flow that started it; a
+        /// stale completion for an earlier flow must not clear a newer one.
+        flow_id: u64,
         /// The credential document on success, if any (secret).
         credential: Option<String>,
         /// Error message when the flow failed, if any.
@@ -1370,8 +1375,13 @@ impl std::fmt::Debug for DebugProxy<'_> {
                 .field("interval", interval)
                 .field("error", error)
                 .finish(),
-            Event::OpenAiDeviceFlowComplete { credential, error } => f
+            Event::OpenAiDeviceFlowComplete {
+                flow_id,
+                credential,
+                error,
+            } => f
                 .debug_struct("OpenAiDeviceFlowComplete")
+                .field("flow_id", flow_id)
                 .field(
                     "credential_present",
                     &credential.as_ref().is_some_and(|c| !c.is_empty()),
@@ -1379,6 +1389,7 @@ impl std::fmt::Debug for DebugProxy<'_> {
                 .field("error", error)
                 .finish(),
             Event::OpenAiDeviceFlowStartResult {
+                flow_id,
                 user_code,
                 verification_uri,
                 device_auth_id,
@@ -1387,6 +1398,7 @@ impl std::fmt::Debug for DebugProxy<'_> {
                 error,
             } => f
                 .debug_struct("OpenAiDeviceFlowStartResult")
+                .field("flow_id", flow_id)
                 .field(
                     "user_code_present",
                     &user_code.as_ref().is_some_and(|c| !c.is_empty()),

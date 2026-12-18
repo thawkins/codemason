@@ -180,6 +180,7 @@ async fn test_openai_device_flow_start_result_opens_dialog_and_error_shows_failu
     let (_guard, _env, _temp, mut app) = isolated();
 
     app.handle_event(Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
         user_code: Some("ABCD-1234".to_string()),
         verification_uri: Some("https://auth.openai.com/codex/device".to_string()),
         device_auth_id: Some("device-auth-secret".to_string()),
@@ -211,6 +212,7 @@ async fn test_openai_device_flow_start_result_opens_dialog_and_error_shows_failu
 
     app.provider_setup = None;
     app.handle_event(Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
         user_code: None,
         verification_uri: None,
         device_auth_id: None,
@@ -253,6 +255,7 @@ async fn test_openai_device_flow_pending_cancel_cancels_flow_and_closes_dialog()
 
     // The cancellation completion must not reopen a failure dialog.
     app.handle_event(Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
         credential: None,
         error: Some("OpenAI account sign-in was cancelled.".to_string()),
     })
@@ -263,6 +266,73 @@ async fn test_openai_device_flow_pending_cancel_cancels_flow_and_closes_dialog()
         app.status.to_ascii_lowercase().contains("cancel"),
         "status: {}",
         app.status
+    );
+}
+
+/// A completion from an older flow must not clear the current flow's cancel
+/// handle or overwrite its dialog/credential with stale data.
+#[tokio::test]
+async fn test_stale_openai_device_flow_events_do_not_touch_a_newer_flow() {
+    let (_guard, _env, _temp, mut app) = isolated();
+    let newer_cancel = codemason_agent::provider::openai_account::DeviceFlowCancel::new();
+    app.openai_account_device_flow = Some(newer_cancel.clone());
+    app.openai_account_device_flow_id = Some(2);
+    app.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
+        flow: DeviceFlowKind::OpenAiAccount,
+        user_code: "NEW-CODE".to_string(),
+        verification_uri: "https://auth.openai.com/codex/device".to_string(),
+        error: None,
+    });
+
+    app.handle_event(Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
+        user_code: Some("OLD-CODE".to_string()),
+        verification_uri: Some("https://auth.openai.com/codex/device".to_string()),
+        device_auth_id: Some("old-device".to_string()),
+        interval: Some(5),
+        expires_in: Some(900),
+        error: None,
+    })
+    .await;
+    match app.provider_setup.as_ref().expect("newer dialog") {
+        ProviderSetupStep::DeviceFlowPending { user_code, .. } => {
+            assert_eq!(
+                user_code, "NEW-CODE",
+                "stale start must not replace the dialog"
+            );
+        }
+        other => panic!("expected DeviceFlowPending, got {other:?}"),
+    }
+
+    app.handle_event(Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
+        credential: Some(credential_json()),
+        error: None,
+    })
+    .await;
+    assert!(
+        !newer_cancel.is_cancelled(),
+        "stale completion must not cancel the newer flow"
+    );
+    assert!(
+        app.openai_account_device_flow.is_some(),
+        "stale completion must not clear the newer cancel handle"
+    );
+    assert_eq!(app.openai_account_device_flow_id, Some(2));
+    assert!(
+        matches!(
+            app.provider_setup,
+            Some(ProviderSetupStep::DeviceFlowPending { ref user_code, .. })
+                if user_code == "NEW-CODE"
+        ),
+        "stale completion must not stomp the newer dialog"
+    );
+    assert!(
+        app.storage
+            .get_provider_auth("openai_account")
+            .expect("read stored credential")
+            .is_none(),
+        "stale completion must not store a credential"
     );
 }
 
@@ -281,6 +351,7 @@ async fn test_openai_device_flow_complete_failure_keeps_stored_credential() {
     });
 
     app.handle_event(Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
         credential: None,
         error: Some("The sign-in code expired.".to_string()),
     })
@@ -324,6 +395,7 @@ async fn test_openai_device_flow_complete_stores_credential_clears_disabled_and_
     let mut rx = app.event_bus.subscribe();
 
     app.handle_event(Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
         credential: Some(document.clone()),
         error: None,
     })

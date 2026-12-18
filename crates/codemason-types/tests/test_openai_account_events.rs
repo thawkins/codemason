@@ -14,6 +14,7 @@ fn test_openai_device_flow_start_debug_redacts_user_code_and_device_auth_id() {
     let user_code_secret = "ABCD-1234-SECRET";
     let device_auth_secret = "device-auth-id-SECRET";
     let event = Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
         user_code: Some(user_code_secret.to_string()),
         verification_uri: Some("https://auth.openai.com/codex/device".to_string()),
         device_auth_id: Some(device_auth_secret.to_string()),
@@ -51,6 +52,7 @@ fn test_openai_device_flow_start_debug_redacts_user_code_and_device_auth_id() {
 #[test]
 fn test_openai_device_flow_start_debug_reports_absent_fields_on_failure() {
     let event = Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
         user_code: None,
         verification_uri: None,
         device_auth_id: None,
@@ -79,6 +81,7 @@ fn test_openai_device_flow_complete_debug_redacts_the_credential_document() {
         r#"{{"access_token":"{access_secret}","refresh_token":"{refresh_secret}","id_token":"{id_secret}","account_id":"acct-1","expires_at":1700000000}}"#
     );
     let event = Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
         credential: Some(document),
         error: None,
     };
@@ -99,6 +102,7 @@ fn test_openai_device_flow_complete_debug_redacts_the_credential_document() {
 #[test]
 fn test_openai_device_flow_complete_debug_keeps_only_the_error_on_failure() {
     let event = Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
         credential: None,
         error: Some("OpenAI account sign-in was denied.".to_string()),
     };

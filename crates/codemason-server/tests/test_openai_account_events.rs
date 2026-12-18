@@ -18,6 +18,7 @@ fn parts(event: &Event) -> (&'static str, Value) {
 #[test]
 fn test_openai_device_flow_start_sse_name_and_payload_hide_secrets() {
     let (name, value) = parts(&Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
         user_code: Some("ABCD-1234-SECRET".into()),
         verification_uri: Some("https://auth.openai.com/codex/device".into()),
         device_auth_id: Some("device-auth-secret".into()),
@@ -51,6 +52,7 @@ fn test_openai_device_flow_start_sse_name_and_payload_hide_secrets() {
 #[test]
 fn test_openai_device_flow_start_sse_reports_absent_fields_on_failure() {
     let (name, value) = parts(&Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
         user_code: None,
         verification_uri: None,
         device_auth_id: None,
@@ -68,6 +70,7 @@ fn test_openai_device_flow_start_sse_reports_absent_fields_on_failure() {
 fn test_openai_device_flow_complete_sse_name_and_payload_hide_credential() {
     let document = r#"{"access_token":"access-secret","refresh_token":"refresh-secret","id_token":"id-secret","account_id":"acct-1","expires_at":1700000000}"#;
     let event = Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
         credential: Some(document.to_string()),
         error: None,
     };
@@ -94,6 +97,7 @@ fn test_openai_device_flow_complete_sse_name_and_payload_hide_credential() {
 #[test]
 fn test_openai_device_flow_complete_sse_failure_carries_no_credential() {
     let (name, value) = parts(&Event::OpenAiDeviceFlowComplete {
+        flow_id: 1,
         credential: None,
         error: Some("OpenAI account sign-in code expired".into()),
     });
@@ -105,6 +109,7 @@ fn test_openai_device_flow_complete_sse_failure_carries_no_credential() {
 #[test]
 fn test_openai_device_flow_redacted_debug_hides_both_secret_fields() {
     let start = Event::OpenAiDeviceFlowStartResult {
+        flow_id: 1,
         user_code: Some("ABCD-1234-SECRET".into()),
         verification_uri: Some("https://auth.openai.com/codex/device".into()),
         device_auth_id: Some("device-auth-secret".into()),

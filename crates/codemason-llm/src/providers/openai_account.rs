@@ -66,6 +66,13 @@ pub const OPENAI_ACCOUNT_ID_CLAIM: &str = "chatgpt_account_id";
 /// The public OpenAI Codex app client id (FR-002, FR-004).
 pub const OPENAI_ACCOUNT_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 
+/// OAuth scopes the Codex CLI requests when starting device authorization.
+///
+/// `offline_access` is what makes the token endpoint issue a refresh token
+/// (FR-009/D-5), and `openid` yields the id token carrying the account id
+/// claim (FR-006).
+pub const OPENAI_ACCOUNT_SCOPE: &str = "openid profile email offline_access";
+
 /// Device-authorization start endpoint (FR-002).
 pub const OPENAI_ACCOUNT_DEVICE_USERCODE_URL: &str =
     "https://auth.openai.com/api/accounts/deviceauth/usercode";
@@ -614,7 +621,10 @@ fn account_model_info(
             input: 0.0,
             output: 0.0,
         },
-        capabilities: streaming_caps(true, true, true, thinking_levels),
+        // The shared Responses wire encoder has no `input_image` slot and
+        // refuses image parts, so declaring vision here would let attachments
+        // reach a request the client cannot encode.
+        capabilities: streaming_caps(true, false, true, thinking_levels),
         context_window,
         max_output,
         request_multiplier: None,
@@ -1109,6 +1119,58 @@ struct RawDeviceAuthorizationStart {
     expires_in: Option<u64>,
 }
 
+/// The last successful refresh in this process, keyed by the credential it
+/// replaced. A concurrent caller holding that same stale credential reuses the
+/// rotated credential instead of presenting the spent token again.
+#[derive(Clone)]
+struct LastRefresh {
+    /// The stale credential presented to the grant that produced `credential`.
+    source: OpenAiAccountCredential,
+    /// The rotated credential produced by that grant.
+    credential: OpenAiAccountCredential,
+}
+
+/// Serializes token refreshes process-wide (FR-009, D-5).
+static REFRESH_GATE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+/// The most recent successful refresh, for single-flight coalescing.
+static LAST_REFRESH: OnceLock<std::sync::Mutex<Option<LastRefresh>>> = OnceLock::new();
+
+fn refresh_gate() -> &'static tokio::sync::Mutex<()> {
+    REFRESH_GATE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn last_refresh_slot() -> &'static std::sync::Mutex<Option<LastRefresh>> {
+    LAST_REFRESH.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Return the credential a concurrent refresh already produced for `current`'s
+/// refresh token, when it is still valid at `now_unix_secs`.
+fn cached_refresh(
+    current: &OpenAiAccountCredential,
+    now_unix_secs: i64,
+) -> Option<OpenAiAccountCredential> {
+    if current.refresh_token.trim().is_empty() {
+        return None;
+    }
+    let guard = last_refresh_slot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = guard.as_ref()?;
+    (entry.source == *current && entry.credential.expires_at > now_unix_secs)
+        .then(|| entry.credential.clone())
+}
+
+fn remember_refresh(current: &OpenAiAccountCredential, credential: &OpenAiAccountCredential) {
+    let mut guard = last_refresh_slot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = Some(LastRefresh {
+        source: current.clone(),
+        credential: credential.clone(),
+    });
+}
+
 /// HTTP client for the OpenAI account device-authorization flow.
 ///
 /// The endpoints default to the named constants (FR-002, FR-003, FR-004);
@@ -1163,9 +1225,9 @@ impl OpenAiAccountDeviceClient {
 
     /// Starts the device authorization (FR-002).
     ///
-    /// Posts [`OPENAI_ACCOUNT_CLIENT_ID`] to the usercode endpoint and returns
-    /// the user code, the device id to poll with, and the polling interval with
-    /// the five-second floor of FR-003 applied.
+    /// Posts [`OPENAI_ACCOUNT_CLIENT_ID`] and [`OPENAI_ACCOUNT_SCOPE`] to the
+    /// usercode endpoint and returns the user code, the device id to poll with,
+    /// and the polling interval with the five-second floor of FR-003 applied.
     ///
     /// # Errors
     ///
@@ -1177,7 +1239,10 @@ impl OpenAiAccountDeviceClient {
             .http
             .post(&self.usercode_endpoint)
             .header("Accept", "application/json")
-            .json(&json!({ "client_id": OPENAI_ACCOUNT_CLIENT_ID }))
+            .json(&json!({
+                "client_id": OPENAI_ACCOUNT_CLIENT_ID,
+                "scope": OPENAI_ACCOUNT_SCOPE,
+            }))
             .timeout(self.request_timeout)
             .send()
             .await
@@ -1404,8 +1469,11 @@ impl OpenAiAccountDeviceClient {
     /// refresh token, id token and account id when the response omits them),
     /// and persists the complete credential document through the process-wide
     /// [`ProviderAuthSink`](codemason_types::provider_auth::ProviderAuthSink) so a
-    /// mid-turn rotation survives the turn (D-5). Emits one structured log line
-    /// naming the provider and outcome, with no credential material (NFR-004).
+    /// mid-turn rotation survives the turn (D-5). Refreshes are serialized
+    /// process-wide: a waiter holding the same stale refresh token reuses the
+    /// credential the winner persisted instead of sending a second grant with
+    /// the spent token. Emits one structured log line naming the provider and
+    /// outcome, with no credential material (NFR-004).
     ///
     /// # Arguments
     ///
@@ -1423,8 +1491,22 @@ impl OpenAiAccountDeviceClient {
         current: &OpenAiAccountCredential,
         now_unix_secs: i64,
     ) -> Result<OpenAiAccountCredential> {
+        // Single-flight: concurrent callers that all observed the same expiring
+        // credential serialize here; the first performs the rotating grant and
+        // the rest reuse its result instead of replaying the spent refresh token.
+        let _gate = refresh_gate().lock().await;
+        if let Some(credential) = cached_refresh(current, now_unix_secs) {
+            tracing::info!(
+                provider = OPENAI_ACCOUNT_PROVIDER_ID,
+                outcome = "coalesced",
+                expires_at = credential.expires_at,
+                "OpenAI account token refresh reused an already-rotated credential"
+            );
+            return Ok(credential);
+        }
         match self.refresh_credential_inner(current, now_unix_secs).await {
             Ok((credential, persisted)) => {
+                remember_refresh(current, &credential);
                 let outcome = if persisted {
                     "refreshed"
                 } else {

@@ -3864,6 +3864,10 @@ pub struct App {
     /// flow (spec `codexauth` FR-003, FR-011).
     pub openai_account_device_flow:
         Option<codemason_agent::provider::openai_account::DeviceFlowCancel>,
+    /// Identifier of the running OpenAI account device-authorization flow; a
+    /// completion event from an earlier flow is ignored so it cannot clear or
+    /// overwrite the current flow.
+    pub openai_account_device_flow_id: Option<u64>,
     /// Whether the open provider setup flow is choosing the model reviews run
     /// on for the `Agent > Setup > Reviews` dialog rather than switching the
     /// session's model. While set, a chosen provider/model is left in

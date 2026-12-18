@@ -2100,8 +2100,13 @@ async fn run_plain_interactive(
 
     let mut resolved_agent = resolved_agent.clone();
     let config_guard = config.read().await;
-    let provider_id = startup_provider_id(storage, resolved_agent.model.as_ref());
-    check_entry_provider_health(storage, &config_guard, provider_id.as_deref()).await;
+    let health_provider = startup_provider_id(storage, resolved_agent.model.as_ref());
+    let health_storage = Arc::clone(storage);
+    let health_config = config_guard.clone();
+    tokio::spawn(async move {
+        check_entry_provider_health(&health_storage, &health_config, health_provider.as_deref())
+            .await;
+    });
     // No `App` is built on this path either, so the watcher is started here:
     // a request bound from the plain interactive mode is polled like any
     // other. It is started with its consumer in the same step, because a
@@ -2213,8 +2218,13 @@ async fn run_headless(
     tracing::info!("Starting headless run mode");
     let mut resolved_agent = resolved_agent.clone();
     let config_guard = config.read().await;
-    let provider_id = startup_provider_id(storage, resolved_agent.model.as_ref());
-    check_entry_provider_health(storage, &config_guard, provider_id.as_deref()).await;
+    let health_provider = startup_provider_id(storage, resolved_agent.model.as_ref());
+    let health_storage = Arc::clone(storage);
+    let health_config = config_guard.clone();
+    tokio::spawn(async move {
+        check_entry_provider_health(&health_storage, &health_config, health_provider.as_deref())
+            .await;
+    });
     // A headless run builds no `App`, so this is the only place the Auto-fix
     // watcher can start for it: a request bound by a tool call in this run is
     // then polled like any other (see `start_headless_autofix`). Its consumer

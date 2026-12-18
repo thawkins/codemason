@@ -38,6 +38,23 @@
   completion tools) instead of all ~157 definitions. A persistent
   context-overflow 400 now fails after its single compaction attempt instead of
   retrying through the whole budget.
+- Sub-agent deliverables are read from the completed `agent_complete(summary)`
+  tool call when present, instead of only plain assistant text. A review answer
+  that follows the mandatory completion protocol is therefore parsed rather than
+  lost as empty and replaced by a context-free restatement. An empty review
+  answer now fails without calling the restatement model or posting a bogus
+  no-findings review. The sub-agent narration nudge no longer discards a short
+  structured JSON answer, the review prompt asks for the JSON object in
+  `agent_complete`'s `summary`, and the one-shot restatement call uses a
+  JSON-only system prompt.
+- OpenAI Account (ChatGPT) provider hardening: model capabilities now declare
+  `vision: false` because the shared Responses encoder has no image slot; the
+  device-authorization start requests the Codex CLI OAuth scopes (`openid
+  profile email offline_access`) so refresh and id tokens are issued; token
+  refreshes are serialized process-wide with single-flight reuse of a
+  concurrent rotation; startup health checks run in the background for
+  headless/plain modes; and device-flow events carry a flow id so stale
+  completions cannot clear or overwrite a newer sign-in flow.
 
 ## [1.0.192] - 2026-12-18
 

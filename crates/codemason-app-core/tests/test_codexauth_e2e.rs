@@ -28,7 +28,8 @@ use codemason_agent::agent::ModelRef;
 use codemason_agent::event::Event;
 use codemason_agent::provider::openai_account::{
     OPENAI_ACCOUNT_CLIENT_ID, OPENAI_ACCOUNT_DEVICE_REDIRECT_URI, OPENAI_ACCOUNT_OPENAI_BETA,
-    OPENAI_ACCOUNT_ORIGINATOR, openai_account_fallback_models, set_auth_endpoint_override,
+    OPENAI_ACCOUNT_ORIGINATOR, OPENAI_ACCOUNT_SCOPE, openai_account_fallback_models,
+    set_auth_endpoint_override,
 };
 use codemason_app_core::app::{
     App, ConfiguredProvider, DeviceFlowKind, PROVIDER_LIST, ProviderSetupStep, ProviderSource,
@@ -784,6 +785,10 @@ async fn test_device_flow_to_first_streamed_answer_and_no_secret_leaks() {
     assert_eq!(
         usercode_body["client_id"], OPENAI_ACCOUNT_CLIENT_ID,
         "FR-002: public client id"
+    );
+    assert_eq!(
+        usercode_body["scope"], OPENAI_ACCOUNT_SCOPE,
+        "FR-002/FR-009: request offline_access and openid scopes"
     );
     let poll = mock.requests("POST", "/api/accounts/deviceauth/token");
     assert_eq!(poll.len(), 1, "one poll returning the approval");

@@ -2911,7 +2911,11 @@ pub(crate) fn start_openai_account_device_flow_setup(app: &mut App) {
     };
 
     let cancel = codemason_agent::provider::openai_account::DeviceFlowCancel::new();
+    static OPENAI_DEVICE_FLOW_SEQ: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
+    let flow_id = OPENAI_DEVICE_FLOW_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     app.openai_account_device_flow = Some(cancel.clone());
+    app.openai_account_device_flow_id = Some(flow_id);
     app.provider_setup = Some(ProviderSetupStep::LoadingModels {
         provider_id: "openai_account".to_string(),
         provider_name: "OpenAI Account (ChatGPT)".to_string(),
@@ -2929,6 +2933,7 @@ pub(crate) fn start_openai_account_device_flow_setup(app: &mut App) {
             Ok(start) => start,
             Err(error) => {
                 event_bus.publish(codemason_agent::event::Event::OpenAiDeviceFlowStartResult {
+                    flow_id,
                     user_code: None,
                     verification_uri: None,
                     device_auth_id: None,
@@ -2940,6 +2945,7 @@ pub(crate) fn start_openai_account_device_flow_setup(app: &mut App) {
             }
         };
         event_bus.publish(codemason_agent::event::Event::OpenAiDeviceFlowStartResult {
+            flow_id,
             user_code: Some(start.user_code.clone()),
             verification_uri: Some(start.approval_url().to_string()),
             device_auth_id: Some(start.device_auth_id.clone()),
@@ -2951,15 +2957,18 @@ pub(crate) fn start_openai_account_device_flow_setup(app: &mut App) {
         let event = match outcome {
             Ok(credential) => match credential.to_json() {
                 Ok(document) => codemason_agent::event::Event::OpenAiDeviceFlowComplete {
+                    flow_id,
                     credential: Some(document),
                     error: None,
                 },
                 Err(error) => codemason_agent::event::Event::OpenAiDeviceFlowComplete {
+                    flow_id,
                     credential: None,
                     error: Some(format!("{error:#}")),
                 },
             },
             Err(error) => codemason_agent::event::Event::OpenAiDeviceFlowComplete {
+                flow_id,
                 credential: None,
                 error: Some(format!("{error:#}")),
             },

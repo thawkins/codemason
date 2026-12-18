@@ -908,6 +908,7 @@ impl App {
 
         // -- OpenAI account device-authorization flow ---------------------
         if let Event::OpenAiDeviceFlowStartResult {
+            flow_id,
             ref user_code,
             ref verification_uri,
             ref error,
@@ -915,17 +916,19 @@ impl App {
         } = event
         {
             self.on_openai_device_flow_start_result(
+                flow_id,
                 user_code.as_deref(),
                 verification_uri.as_deref(),
                 error.as_deref(),
             );
         }
         if let Event::OpenAiDeviceFlowComplete {
+            flow_id,
             ref credential,
             ref error,
         } = event
         {
-            self.on_openai_device_flow_complete(credential.as_deref(), error.as_deref());
+            self.on_openai_device_flow_complete(flow_id, credential.as_deref(), error.as_deref());
         }
     }
 
@@ -1088,10 +1091,22 @@ impl App {
     /// Handle [`Event::OpenAiDeviceFlowStartResult`] (spec `codexauth` FR-002).
     fn on_openai_device_flow_start_result(
         &mut self,
+        flow_id: u64,
         user_code: Option<&str>,
         verification_uri: Option<&str>,
         error: Option<&str>,
     ) {
+        if self
+            .openai_account_device_flow_id
+            .is_some_and(|active| active != flow_id)
+        {
+            tracing::debug!(
+                provider = "openai_account",
+                flow_id,
+                "ignoring stale OpenAI account device-flow start result"
+            );
+            return;
+        }
         if self
             .model_loading_state
             .as_ref()
@@ -1118,6 +1133,7 @@ impl App {
         }
         if let Some(error) = error {
             self.openai_account_device_flow = None;
+            self.openai_account_device_flow_id = None;
             let message = format!("OpenAI account sign-in failed: {error}");
             self.status = format!("[warn] {message}");
             self.push_log_no_agent(LogLevel::Warn, message);
@@ -1155,8 +1171,25 @@ impl App {
 
     /// Handle [`Event::OpenAiDeviceFlowComplete`] (spec `codexauth` FR-004,
     /// FR-006, FR-011, FR-017).
-    fn on_openai_device_flow_complete(&mut self, credential: Option<&str>, error: Option<&str>) {
+    fn on_openai_device_flow_complete(
+        &mut self,
+        flow_id: u64,
+        credential: Option<&str>,
+        error: Option<&str>,
+    ) {
+        if self
+            .openai_account_device_flow_id
+            .is_some_and(|active| active != flow_id)
+        {
+            tracing::debug!(
+                provider = "openai_account",
+                flow_id,
+                "ignoring stale OpenAI account device-flow completion"
+            );
+            return;
+        }
         self.openai_account_device_flow = None;
+        self.openai_account_device_flow_id = None;
         if self
             .model_loading_state
             .as_ref()

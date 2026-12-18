@@ -15,8 +15,8 @@ use codemason_llm::provider::openai_account::{
     MIN_DEVICE_POLL_INTERVAL_SECS, OPENAI_ACCOUNT_CLIENT_ID, OPENAI_ACCOUNT_DEVICE_APPROVAL_URL,
     OPENAI_ACCOUNT_DEVICE_POLL_URL, OPENAI_ACCOUNT_DEVICE_REDIRECT_URI,
     OPENAI_ACCOUNT_DEVICE_USERCODE_URL, OPENAI_ACCOUNT_OAUTH_TOKEN_URL, OPENAI_ACCOUNT_PROVIDER_ID,
-    OpenAiAccountCredential, OpenAiAccountDeviceClient, SLOW_DOWN_BACKOFF_SECS,
-    next_device_poll_interval,
+    OPENAI_ACCOUNT_SCOPE, OpenAiAccountCredential, OpenAiAccountDeviceClient,
+    SLOW_DOWN_BACKOFF_SECS, next_device_poll_interval,
 };
 use codemason_storage::Storage;
 use serde_json::{Value, json};
@@ -275,6 +275,10 @@ async fn test_start_posts_client_id_and_returns_user_code() {
     );
     let body: Value = serde_json::from_str(&requests[0].body).expect("JSON body");
     assert_eq!(body["client_id"], OPENAI_ACCOUNT_CLIENT_ID);
+    assert_eq!(
+        body["scope"], OPENAI_ACCOUNT_SCOPE,
+        "FR-002/FR-009: the device-authorization start must request the scopes needed for refresh and id tokens"
+    );
 }
 
 #[tokio::test]

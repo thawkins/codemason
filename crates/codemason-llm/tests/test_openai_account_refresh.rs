@@ -583,6 +583,60 @@ async fn test_proactive_refresh_also_applies_to_the_codex_cli_source() {
     );
 }
 
+/// Concurrent resolution/refresh callers that observed the same expiring
+/// credential must send only one rotating grant: the loser reuses the winner's
+/// persisted credential instead of replaying a spent refresh token.
+#[tokio::test]
+async fn test_concurrent_refresh_is_single_flight_and_reuses_rotated_credential() {
+    let recorder = Arc::new(RecordingSink::default());
+    let _scope = SinkScope::install(Some(recording_sink(&recorder)));
+
+    let id_token = id_token_with_account("acct-single-flight");
+    let stale = credential(
+        "expired-access",
+        "spent-refresh",
+        &id_token,
+        "acct-single-flight",
+        NOW + 10,
+    );
+    let document = stale.to_json().expect("serialize stale credential");
+    let (base, captured) = spawn_server(vec![MockResponse::json(
+        200,
+        json!({
+            "access_token": "rotated-access",
+            "refresh_token": "rotated-refresh",
+            "expires_in": 3600
+        }),
+    )])
+    .await;
+    let client_a = client_for(&base);
+    let client_b = client_for(&base);
+
+    let (first, second) = tokio::join!(
+        resolve_fresh_credential_from_sources(&client_a, Some(&document), None, NOW),
+        resolve_fresh_credential_from_sources(&client_b, Some(&document), None, NOW),
+    );
+    let first = first.expect("first concurrent resolution succeeds");
+    let second = second.expect("second concurrent resolution succeeds");
+
+    for resolved in [&first, &second] {
+        assert_eq!(resolved.access_token, "rotated-access");
+        assert_eq!(resolved.refresh_token, "rotated-refresh");
+        assert_eq!(resolved.account_id, "acct-single-flight");
+        assert_eq!(resolved.expires_at, NOW + 3600);
+    }
+    assert_eq!(
+        captured_requests(&captured).len(),
+        1,
+        "only one refresh grant may be sent for the same stale refresh token"
+    );
+    assert_eq!(
+        recorder.calls().len(),
+        1,
+        "the rotated credential is persisted once"
+    );
+}
+
 #[test]
 fn test_provider_auth_sink_setter_and_storage_impl() {
     let _scope = SinkScope::install(None);

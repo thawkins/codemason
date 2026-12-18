@@ -376,6 +376,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
         ),
         variant(
             Event::OpenAiDeviceFlowStartResult {
+                flow_id: 1,
                 user_code: Some(s("ABCD-1234")),
                 verification_uri: Some(s("https://auth.openai.com/codex/device")),
                 device_auth_id: Some(s("dai-secret")),
@@ -388,6 +389,7 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
         ),
         variant(
             Event::OpenAiDeviceFlowComplete {
+                flow_id: 1,
                 credential: Some(s("{\"access_token\":\"tok\"}")),
                 error: None,
             },

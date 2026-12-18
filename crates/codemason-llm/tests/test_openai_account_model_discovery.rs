@@ -180,6 +180,10 @@ async fn test_model_discovery_filters_orders_and_maps_models() {
         vec!["gpt-5-codex", "gpt-5.1-codex", "gpt-5.1-codex-mini"],
         "FR-015: filtered to visible API models, ordered by priority"
     );
+    assert!(
+        models.iter().all(|model| !model.capabilities.vision),
+        "the shared Responses encoder cannot carry images, so models must not declare vision"
+    );
 
     let codex = &models[0];
     assert_eq!(codex.context_window, 200_000);
@@ -274,6 +278,10 @@ async fn test_provider_default_models_and_discover_without_storage_use_the_fallb
         defaults
             .iter()
             .all(|model| model.provider_id == OPENAI_ACCOUNT_PROVIDER_ID)
+    );
+    assert!(
+        defaults.iter().all(|model| !model.capabilities.vision),
+        "fallback models must not declare vision while the Responses encoder refuses images"
     );
     assert!(defaults.iter().any(|model| model.id == "gpt-5.1-codex"));
 
