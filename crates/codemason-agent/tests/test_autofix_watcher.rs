@@ -5838,6 +5838,62 @@ async fn test_autofix_watcher_abandoned_review_ends_the_hold() {
 }
 
 #[tokio::test]
+async fn test_autofix_watcher_review_from_a_dead_process_ends_the_hold() {
+    // FR-033: a running row whose owner process is gone is a review that died
+    // mid-review (FR-017), so it is not a review to wait for, however young the
+    // row is.
+    let server = MockServer::start().await;
+    let storage = storage_with_binding("github", "acme/app");
+    let claim = storage
+        .claim_pr_review(
+            "example.invalid",
+            "acme/app",
+            7,
+            SHA_A,
+            "anthropic/claude",
+            PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("an automatic review can be claimed");
+    let watcher = github_watcher_with_review(
+        &storage,
+        &server,
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    );
+    GithubPoll::default().mount(&server).await;
+    assert!(
+        watcher.tick().await.is_empty(),
+        "a live running review holds the ready verdict"
+    );
+    // The owner identity of this process with its start time replaced by 1970:
+    // a pid reused by a later process, which is what a dead review's row says.
+    let (prefix, _) = claim
+        .owner
+        .rsplit_once(':')
+        .expect("the owner identity has a start time");
+    {
+        let conn = storage.conn_lock_for_test().expect("lock");
+        conn.execute(
+            "UPDATE pr_reviews SET owner = ?1 \
+             WHERE host = ?2 AND repo = ?3 AND number = ?4 AND started_at = ?5",
+            rusqlite::params![
+                format!("{prefix}:1"),
+                "example.invalid",
+                "acme/app",
+                7i64,
+                claim.started_at
+            ],
+        )
+        .expect("rewrite the owner to a dead process");
+    }
+    assert_eq!(
+        kinds(&watcher.tick().await),
+        ["ready"],
+        "a review whose process is gone ends the hold"
+    );
+}
+
+#[tokio::test]
 async fn test_autofix_watcher_recorded_review_finding_holds_auto_merge_until_resolved() {
     // FR-032: an unresolved thread holding a recorded review's comment holds
     // Auto-merge back as well as the ready verdict, until the thread is

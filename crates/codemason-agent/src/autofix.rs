@@ -84,8 +84,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use codemason_storage::{
-    DedupScope, PR_REVIEW_ABANDONED_AFTER_MINS, PrReview, PrReviewClaimMode, PrReviewState,
-    RequestKey, SessionRequest, Storage,
+    DedupScope, PrReview, PrReviewClaimMode, PrReviewState, RequestKey, SessionRequest, Storage,
+    review_is_abandoned,
 };
 use futures::FutureExt as _;
 use serde_json::Value;
@@ -2987,10 +2987,12 @@ pub fn automatic_review_can_start(
 /// an open GitHub pull request from a branch of the same repository (FR-012),
 /// no review of it has been recorded, and one can actually start (`review_due`,
 /// from [`automatic_review_can_start`] and a reviewer); it is **running** while
-/// the latest recorded review is a `running` row younger than
-/// [`PR_REVIEW_ABANDONED_AFTER_MINS`]. A posted review's findings hold the
-/// verdict themselves (FR-032), and a failed or abandoned review, or turning the
-/// feature off, ends the hold.
+/// the latest recorded review is a `running` row that is not abandoned
+/// ([`review_is_abandoned`]: its owner process is still running and it is
+/// younger than
+/// [`PR_REVIEW_ABANDONED_AFTER_MINS`](codemason_storage::PR_REVIEW_ABANDONED_AFTER_MINS)). A
+/// posted review's findings hold the verdict themselves (FR-032), and a failed
+/// or abandoned review, or turning the feature off, ends the hold.
 ///
 /// A review state that cannot be read is a hold too: unknown is never reported
 /// ready, and Auto-merge must not act on it either.
@@ -3029,15 +3031,11 @@ pub fn review_hold(
         // record a row, so there is nothing to wait for.
         None => None,
         Some(review) if review.state == PrReviewState::Running => {
-            // A running row past the abandonment window is a process that
-            // died mid-review (FR-017): it is no longer a review to wait
-            // for. An unreadable start time counts as live, the safe side.
-            let abandoned =
-                chrono::DateTime::parse_from_rfc3339(&review.started_at).is_ok_and(|started| {
-                    chrono::Utc::now() - started.with_timezone(&chrono::Utc)
-                        >= chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)
-                });
-            (!abandoned).then(|| "a review is running".to_string())
+            // A running row whose owner process is gone is a review that died
+            // mid-review (FR-017), and one past the abandonment window is
+            // treated the same: neither is a review to wait for.
+            (!review_is_abandoned(&review, chrono::Utc::now()))
+                .then(|| "a review is running".to_string())
         }
         // Posted: its findings are known and FR-032 holds the verdict for
         // any that are still open. Failed: the automatic review gave up and

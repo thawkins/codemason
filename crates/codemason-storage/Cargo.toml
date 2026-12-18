@@ -37,6 +37,8 @@ rusqlite = { workspace = true }
 # Utilities
 chrono = { workspace = true }
 similar = { workspace = true }
+# Which process owns a claimed pull-request review (spec `prreview` FR-017).
+sysinfo = { workspace = true }
 blake3 = { workspace = true }
 base64 = { workspace = true }
 # SEC-codemason-storage-001 (SECTASKS T-017): AEAD for the credential store

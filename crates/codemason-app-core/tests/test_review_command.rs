@@ -447,6 +447,52 @@ async fn test_review_status_shows_a_failed_review_reason() {
 }
 
 #[tokio::test]
+async fn test_review_status_reports_an_abandoned_review_as_abandoned() {
+    // FR-011, FR-017: a running row whose owner process is gone is a review
+    // that died mid-review; `/review status` must not claim it is still
+    // running when nothing is behind it.
+    let (_guard, _env, _temp) = enter_project("{}");
+    let mut app = app_on_main_model();
+    bind_github_request(&app);
+    let claim = app
+        .storage
+        .claim_pr_review(
+            "github.com",
+            "owner/repo",
+            12,
+            "0123456789abcdef",
+            CHOSEN_MODEL,
+            PrReviewClaimMode::OnDemand,
+        )
+        .expect("claim")
+        .expect("claimed");
+    let (prefix, _) = claim
+        .owner
+        .rsplit_once(':')
+        .expect("the owner identity has a start time");
+    app.storage
+        .set_pr_review_owner_for_test(
+            "github.com",
+            "owner/repo",
+            12,
+            &claim.started_at,
+            &format!("{prefix}:1"),
+        )
+        .expect("rewrite the owner to a dead process");
+
+    app.execute_slash_command("/review status").await;
+    let text = last_text(&app);
+    assert!(
+        text.contains("abandoned"),
+        "a review whose process is gone is reported abandoned: {text}"
+    );
+    assert!(
+        !text.contains("running on"),
+        "an abandoned review is not reported as running: {text}"
+    );
+}
+
+#[tokio::test]
 async fn test_review_request_while_off_names_the_command_that_turns_it_on() {
     let (_guard, _env, _temp) = enter_project("{}");
     let mut app = app_on_main_model();

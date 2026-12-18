@@ -516,8 +516,19 @@ impl App {
 }
 
 /// One recorded review as the `/review status` line describes it (FR-011).
+///
+/// A `running` row that is abandoned - its owner process is gone, or it is past
+/// the abandonment window (FR-017) - is reported as abandoned rather than
+/// running, so `/review status` never claims a review is running when no
+/// process is behind it.
 fn describe_review(review: &PrReview) -> String {
     let commit = short_commit(&review.head_sha);
+    if codemason_storage::review_is_abandoned(review, chrono::Utc::now()) {
+        return format!(
+            "abandoned on {} (commit {commit}, started {})",
+            review.model, review.started_at
+        );
+    }
     match review.state {
         PrReviewState::Running => format!(
             "running on {} (commit {commit}, started {})",
