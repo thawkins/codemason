@@ -622,15 +622,24 @@ fn set_owner(storage: &Storage, started_at: &str, owner: &str) {
 }
 
 /// The owner identity `claim` recorded, with its process start time replaced by
-/// `start`: the same host and pid but a process that started at another time is
-/// a reused pid, which is what a row left behind by a crashed review looks like
-/// to a later process.
+/// `start`: the same host, user and pid but a process that started at another
+/// time is a reused pid, which is what a row left behind by a crashed review
+/// looks like to a later process.
 fn owner_with_start(claim: &PrReview, start: &str) -> String {
     let (prefix, _) = claim
         .owner
         .rsplit_once(':')
         .expect("the owner identity has a start time");
     format!("{prefix}:{start}")
+}
+
+/// The owner identity `claim` recorded, with its user replaced by `user`: the
+/// same host, pid and start time but a process of another local user, which
+/// this process may not be allowed to inspect (macOS `EPERM`, Linux `hidepid`).
+fn owner_with_user(claim: &PrReview, user: &str) -> String {
+    let parts: Vec<&str> = claim.owner.split(':').collect();
+    assert_eq!(parts.len(), 4, "host:user:pid:start: {}", claim.owner);
+    format!("{}:{user}:{}:{}", parts[0], parts[2], parts[3])
 }
 
 #[test]
@@ -711,14 +720,26 @@ fn test_review_is_abandoned_checks_the_owner_then_the_window() {
         "a row whose owner process is gone is abandoned at once"
     );
 
-    // A row written before owners were recorded (empty) or by another host is
-    // judged by the window alone: an owner that cannot be checked is not
-    // guessed at.
+    // A row written before owners were recorded (empty), one naming another
+    // host, and one owned by another local user are judged by the window alone:
+    // an owner that cannot be checked is not guessed at. The other user's case
+    // is the one an unprivileged read cannot tell from a dead pid.
     let mut unknown = running.clone();
     unknown.owner = String::new();
     assert!(!codemason_storage::review_is_abandoned(&unknown, now));
-    unknown.owner = "some-other-host:1:1".to_string();
+    unknown.owner = "some-other-host:Uid(1000):1:1".to_string();
     assert!(!codemason_storage::review_is_abandoned(&unknown, now));
+    let other_user = owner_with_user(&running, "Uid(424242)");
+    assert_eq!(
+        codemason_storage::owner_is_alive(&other_user),
+        None,
+        "another user's process is unknown, never gone"
+    );
+    unknown.owner = other_user;
+    assert!(
+        !codemason_storage::review_is_abandoned(&unknown, now),
+        "another user's running review is not taken over on a guess"
+    );
     unknown.started_at = (now - Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS + 1)).to_rfc3339();
     assert!(
         codemason_storage::review_is_abandoned(&unknown, now),

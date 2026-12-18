@@ -34,11 +34,13 @@
   closed window) no longer blocks the pull request for up to an hour with the
   message that a review "is already running" while no review sub-agent exists.
   Each `pr_reviews` claim now records the process that made it
-  (`hostname:pid:start-time`, schema version 27), and a `running` row whose
-  owner is gone counts as abandoned at once: `/review` takes the pull request
-  over, `/review status` reports it as abandoned instead of "running on ...",
-  Auto-fix stops holding the ready verdict and Auto-merge for it, and the
-  Cleanup dialog stops treating its leftover worktree as a live review's.
+  (`hostname:user-id:pid:start-time`, schema version 27), and a `running` row
+  whose owner is gone counts as abandoned at once: `/review` takes the pull
+  request over, `/review status` reports it as abandoned instead of "running
+  on ...", Auto-fix stops holding the ready verdict and Auto-merge for it, and
+  the Cleanup dialog stops treating its leftover worktree as a live review's.
+  An owner of another user or another host is never judged gone - only the
+  60-minute window applies to it.
 - `/review` no longer creates an oversized request that exceeds a small-context
   model's window: the reviewing sub-agent receives the compact tool reference
   instead of duplicating every tool schema in its system prompt, omits the
