@@ -811,6 +811,35 @@ impl AgentManager {
         working_dir: &std::path::Path,
         time_bound_secs: Option<u64>,
     ) -> anyhow::Result<TaskResult> {
+        self.spawn_sync_with_allowed_tools(
+            parent_session_id,
+            agent_name,
+            task_prompt,
+            model_override,
+            working_dir,
+            time_bound_secs,
+            None,
+        )
+        .await
+    }
+
+    /// Synchronous sub-agent spawn with an optional restriction on the tools
+    /// the sub-agent is offered.
+    ///
+    /// Used by the pull-request review to keep its request small enough for
+    /// models with a limited context window: the reviewing agent still runs as
+    /// the built-in `general` agent, but only the review-relevant tool surface
+    /// is advertised and sent.
+    pub(crate) async fn spawn_sync_with_allowed_tools(
+        &self,
+        parent_session_id: &str,
+        agent_name: &str,
+        task_prompt: &str,
+        model_override: Option<&str>,
+        working_dir: &std::path::Path,
+        time_bound_secs: Option<u64>,
+        allowed_tools: Option<&[&str]>,
+    ) -> anyhow::Result<TaskResult> {
         // D4 fix: Generate human-readable task ID based on agent name
         // e.g., "explore-a1b2c3d4" instead of full UUID
         let task_id = make_task_id(agent_name);
@@ -869,6 +898,7 @@ impl AgentManager {
             model_override,
             cancel_flag.clone(),
             working_dir,
+            allowed_tools,
         );
         let (result, hit_bound) = match time_bound_secs {
             Some(secs) => {
@@ -2279,6 +2309,7 @@ impl AgentManager {
         model_override: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
         working_dir: &std::path::Path,
+        allowed_tools: Option<&[&str]>,
     ) -> anyhow::Result<String> {
         let config = self.processor.load_config_cached();
         let agent = crate::agent::resolve_agent_with_customs_and_model(
@@ -2289,6 +2320,9 @@ impl AgentManager {
         )?;
         let mut agent = Arc::unwrap_or_clone(agent);
         agent.mode = AgentMode::Subagent;
+        if let Some(tools) = allowed_tools {
+            agent.allowed_tools = Some(tools.iter().map(|tool| (*tool).to_string()).collect());
+        }
 
         apply_model_override(&mut agent, model_override, &self.processor, "sub-agent");
 

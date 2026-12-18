@@ -49,8 +49,8 @@ use crate::session::history::{
 use crate::session::processor::SessionProcessor;
 use crate::session::prompt_builders::{
     TOOL_CALLING_GUIDANCE, build_codeindex_guidance_section_active,
-    build_codeindex_guidance_section_disabled, build_detailed_tool_reference_from_defs,
-    build_goal_loop_section, build_tool_reference_from_defs,
+    build_codeindex_guidance_section_disabled, build_goal_loop_section,
+    build_tool_reference_from_defs,
 };
 use crate::session::stream_buffer::StreamBuffer;
 use crate::tool::TeamContext;
@@ -475,6 +475,7 @@ impl SessionProcessor {
         alias_table: &crate::tool::alias_table::AliasTable,
     ) -> Result<Arc<str>> {
         let tool_registry = self.tool_registry_for(working_dir);
+        let is_subagent = agent.mode == crate::agent::AgentMode::Subagent;
         // Load skill registry for system prompt injection. C-001: the
         // registry is cached keyed by skill-directory mtimes, so this only
         // touches disk on the first turn (or when a skill directory changes).
@@ -504,10 +505,10 @@ impl SessionProcessor {
             crate::agent::build_system_prompt_with_storage_and_memory_and_config(
                 agent,
                 working_dir,
-                &file_tree,
+                if is_subagent { "" } else { &file_tree },
                 skill_registry.as_ref(),
                 Some(&git_status),
-                Some(&readme),
+                if is_subagent { Some("") } else { Some(&readme) },
                 Some(&agents_md),
                 Some(self.session_manager.storage()),
                 Some(&session_config.memory),
@@ -516,7 +517,6 @@ impl SessionProcessor {
             )
         };
 
-        let is_subagent = agent.mode == crate::agent::AgentMode::Subagent;
         let allowed_set = crate::tool::build_allowed_tool_set(agent.allowed_tools.as_deref());
         // T-016 (FR-006): compose the structured goal section once per loop
         // turn so the model knows its success state, verification command,
@@ -614,11 +614,12 @@ impl SessionProcessor {
         } else {
             effective_defs
         };
-        let tool_reference = if is_subagent {
-            build_detailed_tool_reference_from_defs(&effective_defs)
-        } else {
-            build_tool_reference_from_defs(&effective_defs)
-        };
+        // Sub-agents use the compact reference too: the full tool schemas are
+        // already on the wire, and duplicating them as a detailed prose
+        // reference added ~78k characters to every sub-agent request (enough
+        // to exceed a 32k-context model before the task prompt). `/prompt
+        // subagent` still renders the detailed form for inspection.
+        let tool_reference = build_tool_reference_from_defs(&effective_defs);
         if !initiatives_section.is_empty() {
             system_prompt.push_str(&initiatives_section);
         }
@@ -1481,24 +1482,13 @@ impl SessionProcessor {
             attempt + 1,
             error_message
         );
-        if attempt < max_retries && !is_permanent_llm_api_error(&error_message) {
-            // FR-004 / FR-008: emergency overflow compaction is
-            // always eligible regardless of `compaction.auto`.
-            // When `auto` is false the pre-send path is skipped
-            // (FR-008) and the runner relies solely on this
-            // emergency path; when `auto` is true and pre-send
-            // already compacted this turn, the
-            // `compressed_this_turn` guard prevents a second
-            // compaction.
-            if is_token_overflow_error_message(&error_message)
-                && !loop_state.compaction_attempted_this_turn
-            {
-                // FR-004: emergency overflow compaction. The
-                // `chat()` call failed before any assistant
-                // tokens were produced, so run the summarisation
-                // runner with reason "overflow" and retry the
-                // turn once with the compacted history.
-                if !self
+        if is_token_overflow_error_message(&error_message) {
+            // A context overflow is deterministic: retrying the same request
+            // cannot succeed. Compact once when the turn has not tried yet;
+            // when compaction is skipped, fails, or the retry still overflowed,
+            // stop rather than burn the remaining retries on the same 4xx.
+            if attempt < max_retries && !loop_state.compaction_attempted_this_turn {
+                if self
                     .emergency_overflow_compact(
                         session_id,
                         turn,
@@ -1509,18 +1499,35 @@ impl SessionProcessor {
                     )
                     .await
                 {
-                    bail!(
-                        "LLM call failed after {} attempts: {}",
-                        max_retries + 1,
-                        error_message
-                    );
+                    return Ok(());
                 }
-            } else {
-                self.event_bus.publish(Event::AgentNotice {
-                    session_id: session_id.to_string(),
-                    message: format!("{error_message} - will retry"),
-                });
+                bail!(
+                    "LLM call failed after {} attempts: {}",
+                    attempt + 1,
+                    error_message
+                );
             }
+            self.event_bus.publish(Event::AgentError {
+                session_id: session_id.to_string(),
+                error: error_message.clone(),
+            });
+            crate::hooks::fire_hooks(
+                &turn.parsed_hook_configs,
+                crate::hooks::HookTrigger::OnError,
+                &turn.working_dir,
+                &[("CODEMASON_ERROR", &error_message)],
+            );
+            bail!(
+                "LLM call failed after {} attempts: {}",
+                attempt + 1,
+                error_message
+            );
+        }
+        if attempt < max_retries && !is_permanent_llm_api_error(&error_message) {
+            self.event_bus.publish(Event::AgentNotice {
+                session_id: session_id.to_string(),
+                message: format!("{error_message} - will retry"),
+            });
             return Ok(());
         }
         self.event_bus.publish(Event::AgentError {
@@ -1668,13 +1675,17 @@ impl SessionProcessor {
         has_meaningful_partial_output: bool,
     ) -> StreamErrorAction {
         let max_retries = self.stream_config.max_retries;
-        let is_emergency_overflow: bool = {
-            attempt < max_retries
+        if is_token_overflow_error_message(&message) {
+            let is_emergency_overflow = attempt < max_retries
                 && !loop_state.compaction_attempted_this_turn
-                && !has_meaningful_partial_output
-                && is_token_overflow_error_message(&message)
-        };
-        if is_emergency_overflow {
+                && !has_meaningful_partial_output;
+            if !is_emergency_overflow {
+                self.event_bus.publish(Event::AgentError {
+                    session_id: session_id.to_string(),
+                    error: message.clone(),
+                });
+                return StreamErrorAction::Fatal(message);
+            }
             // FR-004 / FR-008: emergency overflow compaction.
             // The stream failed with a context-overflow error
             // before any assistant tokens were produced, so
@@ -1698,11 +1709,11 @@ impl SessionProcessor {
                 )
                 .await
             {
-                StreamErrorAction::Retry
-            } else {
-                StreamErrorAction::Fatal(message)
+                return StreamErrorAction::Retry;
             }
-        } else if should_retry_stream_error(
+            return StreamErrorAction::Fatal(message);
+        }
+        if should_retry_stream_error(
             &message,
             attempt,
             max_retries,

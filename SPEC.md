@@ -6585,8 +6585,8 @@ posted with a summary body and one inline comment per finding.
   named `pr-<number>-<short commit>`, so it never shares a directory with a
   session worktree, works while the head branch is checked out in the project
   and leaves the project's own checkout and branch alone). The review runs as
-  the built-in `general` agent with every tool, in that worktree, on the model in
-  effect (`vcs.review.model`, else the main model: the focused session's model
+  the built-in `general` agent with the review-focused tool surface, in that
+  worktree, on the model in effect (`vcs.review.model`, else the main model: the focused session's model
   for `/review`, the saved `selected_model` for an automatic review), bounded at
   30 minutes (`REVIEW_TIME_LIMIT_SECS`). Its final message is JSON; an answer
   that does not parse is restated once by the same model and then fails without

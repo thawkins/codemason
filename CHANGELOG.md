@@ -28,6 +28,17 @@
   payloads, and the GUI dialogs use an "OpenAI account sign in" title with a
   copy-code action.
 
+### Fixed
+
+- `/review` no longer creates an oversized request that exceeds a small-context
+  model's window: the reviewing sub-agent receives the compact tool reference
+  instead of duplicating every tool schema in its system prompt, omits the
+  README/file-tree context it can inspect with tools, and is restricted to the
+  review-relevant tool surface (file read/search, Bash, git, code-index and
+  completion tools) instead of all ~157 definitions. A persistent
+  context-overflow 400 now fails after its single compaction attempt instead of
+  retrying through the whole budget.
+
 ## [1.0.192] - 2026-12-18
 
 ### Added

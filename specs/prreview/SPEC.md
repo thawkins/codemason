@@ -44,8 +44,8 @@ finding against the diff and posts the review.
 
 | Approach | Trade-off | Decision |
 | --- | --- | --- |
-| Sub-agent with all tools in a temporary worktree; code validates and posts | Follows code beyond the diff and can verify a finding; slower and costs more than one call | **Chosen** |
-| Single model call with no tools | Cheap and bounded; sees the diff only | Rejected: the reviewer must have all tools |
+| Sub-agent with a focused review tool set in a temporary worktree; code validates and posts | Follows code beyond the diff and can verify a finding; slower and costs more than one call | **Chosen** |
+| Single model call with no tools | Cheap and bounded; sees the diff only | Rejected: the reviewer needs tools to inspect the checkout |
 | Prompt the main session to review | Least code; spends the main session's context and works in the user's checkout | Rejected |
 
 ### The loop from review to fix
@@ -86,8 +86,8 @@ Out of scope:
 - Automatic re-review on each push, including the pushes that fix findings. `/review`
   runs it again on demand.
 - An agent-callable review tool, a command-line subcommand and GUI controls.
-- New permission rules. Both agents have every tool the `general` agent has, and the
-  user's existing permission rules decide which calls ask first.
+- New permission rules. The reviewing agent uses a focused subset of the `general`
+  agent's tools, and the user's existing permission rules decide which calls ask first.
 
 ### Objectives
 
@@ -158,9 +158,9 @@ separate problems. The body holds: what the change does, the count of findings, 
 findings that could not be placed inline (FR-021), the files not reviewed, the model used
 and the short commit id. A review with no findings is still posted and says so.
 
-### FR-005 - Reviewing agent has all tools (ubiquitous)
+### FR-005 - Reviewing agent has the review tool surface (ubiquitous)
 
-`The system shall run each review as a sub-agent with the complete tool set of the general agent, under the user's permission rules.`
+`The system shall run each review as a sub-agent with the review-relevant subset of the general agent's tools (file reading/search, Bash, git, code-index and completion tools), under the user's permission rules.`
 
 The prompt tells the agent to leave posting to the reviewer and not to commit, push or
 merge. That is an instruction, not a block. The title, description and diff are labelled

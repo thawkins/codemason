@@ -522,6 +522,31 @@ async fn test_reviewer_runs_general_agent_with_bash_in_review_worktree_at_head()
         !requests[0].tools.is_empty(),
         "the reviewing agent has tools"
     );
+    let tool_names: Vec<&str> = requests[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert!(
+        tool_names.len() <= 30,
+        "the review must offer only the focused review tool surface, got {} tools: {tool_names:?}",
+        tool_names.len()
+    );
+    for required in ["Bash", "read", "Glob", "Grep", "git_diff", "agent_complete"] {
+        assert!(
+            tool_names.contains(&required),
+            "the review tool surface must keep {required}: {tool_names:?}"
+        );
+    }
+    let review_system = requests[0].system.as_deref().unwrap_or_default();
+    assert!(
+        review_system.contains("## Available Tools"),
+        "the review prompt still lists its available tools"
+    );
+    assert!(
+        !review_system.contains("### `Bash`"),
+        "the review prompt must use the compact tool reference, not the detailed duplicate"
+    );
     assert!(
         request_text(&requests[0]).contains("pull request #7"),
         "the prompt names the pull request"
@@ -734,6 +759,10 @@ async fn test_reviewer_prompt_names_copilot_instructions_and_loads_agents_md_fro
         &[
             ("AGENTS.md", "GUIDELINES-FROM-HEAD: always run the tests.\n"),
             (
+                "README.md",
+                "README-FROM-HEAD-SHOULD-NOT-BE-IN-REVIEW-SYSTEM\n",
+            ),
+            (
                 ".github/copilot-instructions.md",
                 "COPILOT-FROM-HEAD: keep functions small.\n",
             ),
@@ -768,6 +797,14 @@ async fn test_reviewer_prompt_names_copilot_instructions_and_loads_agents_md_fro
     assert!(
         system.contains("GUIDELINES-FROM-HEAD"),
         "the head commit's AGENTS.md is loaded as project guidelines"
+    );
+    assert!(
+        !system.contains("README-FROM-HEAD-SHOULD-NOT-BE-IN-REVIEW-SYSTEM"),
+        "the review sub-agent omits the README preview to keep the request small"
+    );
+    assert!(
+        !system.contains("## Project Structure"),
+        "the review sub-agent omits the file-tree preview to keep the request small"
     );
     let prompt = first_user_text(&requests[0]);
     assert!(

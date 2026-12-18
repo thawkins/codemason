@@ -385,8 +385,9 @@ Key events the loop emits: `MessageStart`, `ToolsSent`, `RequestStarted`,
 - `build_codeindex_guidance_section_active` — `prompt_builders.rs:26`
 - `build_codeindex_guidance_section_disabled` — `prompt_builders.rs:62`
 - `build_tool_reference_section` — `prompt_builders.rs:80`
-- `build_detailed_tool_reference_section` — sub-agent variant (used at
-  `loop_steps.rs:426`)
+- `build_detailed_tool_reference_section` — detailed tool reference rendered by
+  `/prompt subagent`; runtime sub-agents use `build_tool_reference_section` so
+  the wire schemas are not duplicated in the prompt
 
 ### 7.4 Session-state / system-prompt cache (`session/cache.rs`)
 

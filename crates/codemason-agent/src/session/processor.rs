@@ -2797,7 +2797,13 @@ impl SessionProcessor {
         let agent_is_subagent = agent.mode == crate::agent::AgentMode::Subagent;
         self.event_bus.set_step(session_id, 0);
         let tool_definitions: std::sync::Arc<Vec<ToolDefinition>> = self
-            .turn_tool_definitions(session_id, turn, max_steps, agent_is_subagent)
+            .turn_tool_definitions(
+                session_id,
+                turn,
+                max_steps,
+                agent_is_subagent,
+                agent.allowed_tools.as_deref(),
+            )
             .await;
         // P-7: prime the tool-definition byte cache alongside the definitions
         // cache so the per-step request-size estimator can reuse the sum.
@@ -4094,15 +4100,18 @@ impl SessionProcessor {
     }
 
     /// Resolve the wire tool surface for this turn: empty for a single-step
-    /// agent, the loop's configured set (plus the safety tools) for a
-    /// goal-driven loop, and the interactive-filtered set for a sub-agent.
+    /// agent, the loop's configured set and agent allowlist (plus the safety
+    /// tools) for a restricted run, and the interactive-filtered set for a
+    /// sub-agent.
     async fn turn_tool_definitions(
         &self,
         session_id: &str,
         turn: &crate::session::loop_steps::TurnClient,
         max_steps: usize,
         agent_is_subagent: bool,
+        allowed_tools: Option<&[String]>,
     ) -> std::sync::Arc<Vec<ToolDefinition>> {
+        let allowed_set = crate::tool::build_allowed_tool_set(allowed_tools);
         // T-009 (FR-008): when a goal-driven loop with a configured tool set
         // is active, the loop's tool surface is exactly that set plus the
         // mandatory safety tools - other tools stay visible to the rest of
@@ -4135,17 +4144,24 @@ impl SessionProcessor {
         };
         // PERF-034: the wire tool surface is resolved once per turn, but a
         // sub-agent turn otherwise rebuilds the interactive-filtered vector over
-        // ~111 definitions every turn. When no loop restricts the set, take the
-        // version-keyed cache entry instead; loop-restricted turns keep the
-        // fused filter (they are rare and depend on the loop spec).
+        // ~111 definitions every turn. When neither the agent allowlist nor a
+        // loop restricts the set, take the version-keyed cache entry instead;
+        // restricted turns keep the fused filter (they are rare and depend on
+        // the agent/loop spec).
         if max_steps <= 1 {
             std::sync::Arc::new(Vec::new())
-        } else if let Some(allowed) = loop_tool_set {
+        } else if !allowed_set.is_empty() || loop_tool_set.is_some() {
             let all = self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table);
             std::sync::Arc::new(
                 all.iter()
                     .filter(|def| {
-                        (allowed.is_empty() || crate::tool::is_allowed_tool(&def.name, &allowed))
+                        (allowed_set.is_empty()
+                            || crate::tool::is_allowed_tool(&def.name, &allowed_set))
+                            && loop_tool_set.as_ref().is_none_or(|allowed| {
+                                allowed.is_empty()
+                                    || allowed.contains(def.name.as_str())
+                                    || crate::tool::is_allowed_tool(&def.name, allowed)
+                            })
                             && !(agent_is_subagent
                                 && crate::session::permissions::is_interactive_tool(&def.name))
                     })
