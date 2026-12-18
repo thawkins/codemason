@@ -31,7 +31,7 @@ existing `openai` provider is untouched; a user may hold both.
 | Approval page | `https://auth.openai.com/codex/device` |
 | Token endpoint | `https://auth.openai.com/oauth/token` |
 | Inference endpoint | `https://chatgpt.com/backend-api/codex/responses` |
-| Model list endpoint | `https://chatgpt.com/backend-api/codex/models` |
+| Model list endpoint | `https://chatgpt.com/backend-api/codex/models?client_version=0.179.0` |
 | Public client id | `app_EMoamEEZ73f0CkXaXp7hrann` (OpenAI's Codex app registration) |
 | Secret storage | encrypted `provider_auth` row, provider id `openai_account` |
 | Credential shape | one JSON document: access_token, refresh_token, id_token, account_id, expires_at |
@@ -234,10 +234,18 @@ byte-identical afterwards.
 
 - **FR-015** (Event-driven) When model discovery runs for `openai_account`, the
   system shall request `https://chatgpt.com/backend-api/codex/models` with the
-  account headers, offer every model whose `supported_in_api` is true and whose
-  `visibility` is `list`, ordered by `priority`, carrying the context window from
-  the response, and when discovery fails shall fall back to a built-in catalog so
-  the picker is never empty.
+  account headers and the `client_version` query parameter naming the Codex CLI
+  release it mirrors (`OPENAI_ACCOUNT_CODEX_CLIENT_VERSION`, `0.179.0`), offer
+  every model whose `supported_in_api` is true and whose `visibility` is `list`,
+  ordered by `priority`, carrying the context window from the response, and when
+  discovery fails shall fall back to a built-in catalog so the picker is never
+  empty. The Codex backend prunes the catalog by `client_version` (each entry
+  declares a `minimal_client_version`), so a request without it returns only the
+  legacy subset. The built-in catalog mirrors the Codex CLI's own visible
+  entries (`gpt-6.3-astra` down to `gpt-5.5`) with their context windows and
+  reasoning efforts; the retired `gpt-5.1-codex` family is not listed, because a
+  ChatGPT account cannot use those ids (HTTP 400, model not supported when using
+  Codex with a ChatGPT account).
 
 - **FR-016** (Optional) Where a discovered model declares
   `supported_reasoning_levels`, the system shall map those levels onto the
@@ -302,6 +310,10 @@ Open questions for the implementer to confirm against the live service:
    responses (`device_auth_id`, `user_code`, `interval`; `authorization_code`,
    `code_verifier`).
 2. Whether the models endpoint needs a `client_version` query parameter, and
-   which value the service accepts.
+   which value the service accepts. **Resolved (2026-12-18):** it does. The
+   Codex CLI appends `client_version=<major.minor.patch>` to every `/models`
+   request, and the backend filters the catalog by it (entries carry a
+   `minimal_client_version`); codemason sends `client_version=0.179.0`, the
+   Codex CLI release it mirrors (FR-015).
 3. The lifetime the service gives an access token, to size the 60-second refresh
    margin (FR-009).

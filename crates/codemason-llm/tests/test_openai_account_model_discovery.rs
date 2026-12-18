@@ -10,9 +10,10 @@ use std::sync::{Arc, Mutex};
 
 use codemason_llm::Provider;
 use codemason_llm::provider::openai_account::{
-    OPENAI_ACCOUNT_CODEX_MODELS_URL, OPENAI_ACCOUNT_OPENAI_BETA, OPENAI_ACCOUNT_ORIGINATOR,
-    OPENAI_ACCOUNT_PROVIDER_ID, OpenAiAccountCredential, OpenAiAccountProvider,
-    discover_openai_account_models, openai_account_fallback_models, parse_openai_account_models,
+    OPENAI_ACCOUNT_CODEX_CLIENT_VERSION, OPENAI_ACCOUNT_CODEX_MODELS_URL,
+    OPENAI_ACCOUNT_OPENAI_BETA, OPENAI_ACCOUNT_ORIGINATOR, OPENAI_ACCOUNT_PROVIDER_ID,
+    OpenAiAccountCredential, OpenAiAccountProvider, discover_openai_account_models,
+    openai_account_fallback_models, parse_openai_account_models,
 };
 use codemason_storage::Storage;
 use codemason_types::thinking::ThinkingLevel;
@@ -221,7 +222,11 @@ async fn test_model_discovery_filters_orders_and_maps_models() {
     let requests = captured.lock().expect("capture lock").clone();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "GET");
-    assert_eq!(requests[0].path, "/backend-api/codex/models");
+    assert_eq!(
+        requests[0].path,
+        format!("/backend-api/codex/models?client_version={OPENAI_ACCOUNT_CODEX_CLIENT_VERSION}"),
+        "the Codex backend prunes the catalog by client_version"
+    );
     assert_eq!(
         header(&requests[0], "authorization").as_deref(),
         Some("Bearer access-secret")
@@ -250,7 +255,7 @@ async fn test_model_discovery_falls_back_on_http_failure_and_malformed_payload()
         openai_account_fallback_models().len(),
         "FR-015: an HTTP failure yields the built-in catalog"
     );
-    assert!(models.iter().any(|model| model.id == "gpt-5.1-codex"));
+    assert!(models.iter().any(|model| model.id == "gpt-6.3-astra"));
 
     let (base, _captured) = spawn_server(200, r#"{"not_models":true}"#).await;
     let base_url = format!("{base}/backend-api/codex");
@@ -283,7 +288,7 @@ async fn test_provider_default_models_and_discover_without_storage_use_the_fallb
         defaults.iter().all(|model| !model.capabilities.vision),
         "fallback models must not declare vision while the Responses encoder refuses images"
     );
-    assert!(defaults.iter().any(|model| model.id == "gpt-5.1-codex"));
+    assert!(defaults.iter().any(|model| model.id == "gpt-6.3-astra"));
 
     let discovered = provider
         .discover_models()
@@ -331,7 +336,10 @@ async fn test_provider_discover_models_uses_stored_credential_and_base_url_setti
 
     let requests = captured.lock().expect("capture lock").clone();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].path, "/backend-api/codex/models");
+    assert_eq!(
+        requests[0].path,
+        format!("/backend-api/codex/models?client_version={OPENAI_ACCOUNT_CODEX_CLIENT_VERSION}")
+    );
     assert_eq!(
         header(&requests[0], "authorization").as_deref(),
         Some("Bearer access-secret")

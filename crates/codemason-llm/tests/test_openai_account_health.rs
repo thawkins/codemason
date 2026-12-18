@@ -8,8 +8,9 @@
 use std::sync::{Arc, Mutex};
 
 use codemason_llm::provider::openai_account::{
-    OPENAI_ACCOUNT_CODEX_BASE_URL, OPENAI_ACCOUNT_CODEX_MODELS_URL, OPENAI_ACCOUNT_HEALTH_TIMEOUT,
-    OPENAI_ACCOUNT_OPENAI_BETA, OPENAI_ACCOUNT_ORIGINATOR, check_openai_account_health,
+    OPENAI_ACCOUNT_CODEX_BASE_URL, OPENAI_ACCOUNT_CODEX_CLIENT_VERSION,
+    OPENAI_ACCOUNT_CODEX_MODELS_URL, OPENAI_ACCOUNT_HEALTH_TIMEOUT, OPENAI_ACCOUNT_OPENAI_BETA,
+    OPENAI_ACCOUNT_ORIGINATOR, check_openai_account_health,
 };
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -121,7 +122,10 @@ async fn test_openai_account_health_requests_the_model_list_with_account_headers
     let requests = captured.lock().expect("capture lock").clone();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, "GET");
-    assert_eq!(requests[0].path, "/backend-api/codex/models");
+    assert_eq!(
+        requests[0].path,
+        format!("/backend-api/codex/models?client_version={OPENAI_ACCOUNT_CODEX_CLIENT_VERSION}")
+    );
     assert_eq!(
         header(&requests[0], "authorization").as_deref(),
         Some("Bearer access-secret")

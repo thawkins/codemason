@@ -37,6 +37,16 @@
 
 ### Fixed
 
+- The OpenAI Account (ChatGPT) model picker lists the account's real catalog
+  again. The model-list request now carries the `client_version` query
+  parameter the Codex CLI sends (`0.179.0`, the Codex release this provider
+  mirrors), which is what the Codex backend prunes `/models` by — without it
+  the response was the small legacy subset. The built-in fallback catalog used
+  when discovery fails now mirrors the Codex CLI's own visible models
+  (`gpt-6.3-astra` down to `gpt-5.5`) instead of the `gpt-5.1-codex` family,
+  which a ChatGPT account can no longer use: sending one answered HTTP 400
+  `The '<model>' model is not supported when using Codex with a ChatGPT
+  account.` and failed the turn.
 - A pull-request review left behind by a process that died (a crash, a kill, a
   closed window) no longer blocks the pull request for up to an hour with the
   message that a review "is already running" while no review sub-agent exists.

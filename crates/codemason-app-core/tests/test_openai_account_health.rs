@@ -129,7 +129,7 @@ async fn test_openai_account_health_check_marks_provider_available() {
 
     let request = captured.lock().expect("capture lock").to_ascii_lowercase();
     assert!(
-        request.starts_with("get /backend-api/codex/models "),
+        request.starts_with("get /backend-api/codex/models?client_version="),
         "health check must request the model list: {request}"
     );
     assert!(

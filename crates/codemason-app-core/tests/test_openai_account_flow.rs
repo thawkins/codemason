@@ -37,7 +37,7 @@ const MODELS_JSON: &str = r#"{
       "supported_in_api": true,
       "visibility": "list",
       "priority": 0,
-      "context_window": 272_000,
+      "context_window": 272000,
       "supported_reasoning_levels": ["low", "medium", "high"]
     }
   ]
@@ -446,7 +446,7 @@ async fn test_openai_device_flow_complete_stores_credential_clears_disabled_and_
     }
     let request = captured.lock().expect("capture lock").clone();
     assert!(
-        request.starts_with("GET /backend-api/codex/models "),
+        request.starts_with("GET /backend-api/codex/models?client_version="),
         "model discovery requested the Codex model list: {request}"
     );
     assert!(
@@ -624,7 +624,7 @@ async fn test_select_openai_account_with_stored_credential_skips_device_flow_and
     }
     let request = captured.lock().expect("capture lock").clone();
     assert!(
-        request.starts_with("GET /backend-api/codex/models "),
+        request.starts_with("GET /backend-api/codex/models?client_version="),
         "model discovery requested the Codex model list: {request}"
     );
 }

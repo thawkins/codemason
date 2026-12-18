@@ -148,6 +148,23 @@ pub const OPENAI_ACCOUNT_CODEX_RESPONSES_URL: &str =
 /// check (FR-015, FR-021).
 pub const OPENAI_ACCOUNT_CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
+/// The Codex CLI version sent as the `client_version` query parameter on the
+/// model-list request.
+///
+/// The Codex backend prunes `/models` by the client version it is told: every
+/// catalog entry carries a `minimal_client_version`, and the Codex CLI always
+/// appends this parameter. A request without it receives only the legacy
+/// subset of the catalog, so the picker shows far fewer models than the
+/// account can use. This names the Codex CLI release whose catalog and request
+/// shape this provider speaks.
+pub const OPENAI_ACCOUNT_CODEX_CLIENT_VERSION: &str = "0.179.0";
+
+/// The model-list URL for a resolved Codex base URL, carrying the client
+/// version the Codex backend prunes the catalog by.
+fn openai_account_models_url(resolved_base: &str) -> String {
+    format!("{resolved_base}/models?client_version={OPENAI_ACCOUNT_CODEX_CLIENT_VERSION}")
+}
+
 /// The provider health-check budget (FR-021): the model-list request must
 /// complete within this window or the provider is reported unavailable.
 pub const OPENAI_ACCOUNT_HEALTH_TIMEOUT: Duration = Duration::from_secs(8);
@@ -583,7 +600,7 @@ pub async fn check_openai_account_health(
             base_url,
             OPENAI_ACCOUNT_CODEX_BASE_URL,
         );
-        let url = format!("{resolved_base}/models");
+        let url = openai_account_models_url(&resolved_base);
         let response = crate::provider::http_client::create_http_client()
             .get(&url)
             .bearer_auth(&credential.access_token)
@@ -632,40 +649,75 @@ fn account_model_info(
     }
 }
 
+/// Build the thinking levels of a fallback catalog entry from the Codex
+/// catalog's declared reasoning efforts (FR-016).
+fn fallback_reasoning_levels(efforts: &[&str]) -> Vec<ThinkingLevel> {
+    let mut levels: Vec<ThinkingLevel> = efforts
+        .iter()
+        .filter_map(|effort| map_reasoning_level(effort))
+        .collect();
+    levels.sort_by_key(|level| thinking_level_sort_key(*level));
+    levels.dedup();
+    levels
+}
+
 /// Built-in catalog used when live model discovery fails so the picker is
 /// never empty (FR-015).
+///
+/// Mirrors the visible (`visibility: list`) entries of the Codex CLI's own
+/// bundled catalog, in its priority order, with the context window and
+/// reasoning efforts each entry declares there. The `gpt-5.1-codex` family
+/// these replace is no longer served to ChatGPT accounts: the Codex backend
+/// answers those ids with HTTP 400, so offering them sent the user straight to
+/// a failed turn.
 #[must_use]
 pub fn openai_account_fallback_models() -> Vec<ModelInfo> {
-    vec![
-        account_model_info(
-            "gpt-5.1-codex",
-            "GPT-5.1 Codex",
+    const CODE_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
+    const MAX_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+    const ENTRIES: &[(&str, &str, usize, &[&str])] = &[
+        (
+            "gpt-6.3-astra",
+            "GPT-6.3-Astra",
             272_000,
-            Some(128_000),
-            openai_thinking_levels_for_model("gpt-5.1-codex"),
+            &[
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent",
+            ],
         ),
-        account_model_info(
-            "gpt-5.1-codex-max",
-            "GPT-5.1 Codex Max",
-            400_000,
-            Some(128_000),
-            openai_thinking_levels_for_model("gpt-5.1-codex-max"),
-        ),
-        account_model_info(
-            "gpt-5-codex",
-            "GPT-5 Codex",
+        ("gpt-6.2-sol", "GPT-6.2-Sol", 500_000, CODE_LEVELS),
+        ("gpt-6.2-astra", "GPT-6.2-Astra", 272_000, CODE_LEVELS),
+        ("gpt-6.1-terra", "GPT-6.1 Terra", 500_000, CODE_LEVELS),
+        ("gpt-6.1-sol", "GPT-6.1-Sol", 500_000, CODE_LEVELS),
+        ("gpt-6-astra", "GPT-6-Astra", 272_000, CODE_LEVELS),
+        ("gpt-6-sol", "GPT-6-Sol", 272_000, CODE_LEVELS),
+        ("gpt-6-luna", "GPT-6-Luna", 272_000, MAX_LEVELS),
+        ("gpt-5.6-sol", "GPT-5.6-Sol", 272_000, CODE_LEVELS),
+        ("gpt-5.6-terra", "GPT-5.6-Terra", 272_000, CODE_LEVELS),
+        ("gpt-5.6-luna", "GPT-5.6-Luna", 272_000, MAX_LEVELS),
+        (
+            "gpt-5.5",
+            "GPT-5.5",
             272_000,
-            Some(128_000),
-            openai_thinking_levels_for_model("gpt-5-codex"),
+            &["low", "medium", "high", "xhigh"],
         ),
-        account_model_info(
-            "gpt-5.1-codex-mini",
-            "GPT-5.1 Codex Mini",
-            128_000,
-            Some(64_000),
-            openai_thinking_levels_for_model("gpt-5.1-codex-mini"),
-        ),
-    ]
+    ];
+    ENTRIES
+        .iter()
+        .map(|(id, name, context_window, efforts)| {
+            account_model_info(
+                id,
+                name,
+                *context_window,
+                None,
+                fallback_reasoning_levels(efforts),
+            )
+        })
+        .collect()
 }
 
 /// Map one Codex `supported_reasoning_levels` value onto a codemason
@@ -832,7 +884,7 @@ pub async fn fetch_openai_account_models(
         base_url,
         OPENAI_ACCOUNT_CODEX_BASE_URL,
     );
-    let url = format!("{resolved_base}/models");
+    let url = openai_account_models_url(&resolved_base);
     let response = crate::provider::http_client::create_http_client()
         .get(&url)
         .bearer_auth(&credential.access_token)
