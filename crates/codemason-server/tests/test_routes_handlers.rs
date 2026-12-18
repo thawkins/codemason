@@ -68,6 +68,7 @@ fn sample_entry(session: &str, task_id: &str) -> TaskEntry {
         child_session_id: format!("child-{task_id}"),
         agent_name: "general".to_string(),
         task_prompt: "do a thing".to_string(),
+        model: None,
         background: false,
         detached: false,
         status: TaskStatus::Completed,

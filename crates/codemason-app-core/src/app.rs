@@ -205,7 +205,7 @@ pub fn note_subagent_completed_with_status_for_tests(
     status: &str,
     output_file: Option<&std::path::Path>,
 ) -> Option<codemason_agent::task::ReportStatus> {
-    app.note_subagent_completed(task_id, finish_reason, success, status, output_file)
+    app.note_subagent_completed(task_id, finish_reason, success, status, output_file, None)
 }
 
 /// Test hook: drive the `SubagentKilled` transition without a live run

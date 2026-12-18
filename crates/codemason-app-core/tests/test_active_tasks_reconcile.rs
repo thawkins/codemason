@@ -32,6 +32,7 @@ fn entry(id: &str, status: codemason_agent::task::TaskStatus) -> TaskEntry {
         child_session_id: format!("child-{id}"),
         agent_name: "explore".to_string(),
         task_prompt: "x".to_string(),
+        model: None,
         background: true,
         detached: false,
         status,

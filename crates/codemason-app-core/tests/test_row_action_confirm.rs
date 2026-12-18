@@ -34,6 +34,7 @@ fn task(id: &str, agent: &str, status: TaskStatus) -> TaskEntry {
         child_session_id: format!("{id}-session"),
         agent_name: agent.to_string(),
         task_prompt: "prompt".to_string(),
+        model: None,
         background: true,
         detached: false,
         status,

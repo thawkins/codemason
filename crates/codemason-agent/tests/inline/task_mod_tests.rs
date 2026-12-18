@@ -53,6 +53,7 @@ fn test_task_entry_serialization() {
         child_session_id: "child-1".to_string(),
         agent_name: "explore".to_string(),
         task_prompt: "Find auth code".to_string(),
+        model: None,
         background: true,
         detached: false,
         status: TaskStatus::Running,

@@ -1310,6 +1310,9 @@ fn subagent_tip(app: &App, task_id: &str, session_id: &str) -> RowTip {
         tip.fields
             .push(TipField::new("Waiters", task.waiter_count.to_string()));
     }
+    if let Some(model) = task.model.as_deref() {
+        tip.fields.push(TipField::new("Model", model));
+    }
     tip.fields.push(TipField::new(
         "Contract",
         contract_words(task.detached, task.background),
@@ -1341,6 +1344,9 @@ fn finished_tip(app: &App, task_id: &str) -> RowTip {
         task_status_words(&done.status),
         tone,
     );
+    if let Some(model) = done.model.as_deref() {
+        tip.fields.push(TipField::new("Model", model));
+    }
     tip.fields.push(TipField::new(
         "Contract",
         contract_words(done.detached, done.background),

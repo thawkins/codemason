@@ -53,6 +53,7 @@ fn running_task(id: &str, status: TaskStatus) -> TaskEntry {
         child_session_id: format!("child-{id}"),
         agent_name: "explore".to_string(),
         task_prompt: "do the thing".to_string(),
+        model: None,
         background: true,
         detached: false,
         status,

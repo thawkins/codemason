@@ -345,3 +345,44 @@ async fn spawn_refusal_names_limit_occupancy_and_occupying_tasks() {
         "the headroom must be named: {message}"
     );
 }
+
+/// The model a spawned sub-agent will run with is recorded on its task entry
+/// as `provider/model`, so the Sessions pane tooltip can name the model in
+/// operation. A per-call override wins over the persisted selected model.
+#[tokio::test]
+async fn spawn_background_records_the_effective_model_on_the_entry() {
+    let mgr = manager(4);
+    mgr.processor()
+        .session_manager
+        .storage()
+        .set_setting("selected_model", "anthropic/claude-sonnet-4-20250514")
+        .expect("persist selected_model");
+    let dir = crate::test_temp_dir().expect("tempdir");
+
+    let selected = mgr
+        .spawn_background("parent", "explore", "do it", None, dir.path(), None)
+        .await
+        .expect("spawn accepted");
+    assert_eq!(
+        selected.model.as_deref(),
+        Some("anthropic/claude-sonnet-4-20250514"),
+        "the entry records the persisted selected model"
+    );
+
+    let overridden = mgr
+        .spawn_background(
+            "parent",
+            "explore",
+            "do it",
+            Some("openai:gpt-4o"),
+            dir.path(),
+            None,
+        )
+        .await
+        .expect("second spawn accepted");
+    assert_eq!(
+        overridden.model.as_deref(),
+        Some("openai/gpt-4o"),
+        "a per-call override is recorded as provider/model"
+    );
+}

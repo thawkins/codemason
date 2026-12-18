@@ -1775,6 +1775,7 @@ fn needs_periodic_redraw_ignores_live_sessions_pane_rows() {
         child_session_id: "c1".to_string(),
         agent_name: "explore".to_string(),
         task_prompt: "x".to_string(),
+        model: None,
         background: true,
         detached: false,
         status: TaskStatus::Running,

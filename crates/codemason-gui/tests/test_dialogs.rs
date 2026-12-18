@@ -1045,6 +1045,7 @@ fn test_permission_dialog_names_the_subagent_beside_a_preview() {
             child_session_id: "child-1".to_string(),
             agent_name: "explore".to_string(),
             task_prompt: "look around".to_string(),
+            model: None,
             background: true,
             detached: false,
             status: codemason_agent::task::TaskStatus::Running,

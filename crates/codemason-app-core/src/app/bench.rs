@@ -547,6 +547,7 @@ impl App {
             child_session_id: "bench".to_string(),
             agent_name: "bench".to_string(),
             task_prompt: raw_command.to_string(),
+            model: Some(format!("{}/{}", selection.provider_id, selection.model_id)),
             background: true,
             detached: false,
             status: codemason_agent::task::TaskStatus::Running,

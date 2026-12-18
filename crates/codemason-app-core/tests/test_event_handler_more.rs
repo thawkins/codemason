@@ -45,6 +45,7 @@ fn task_entry(id: &str, child: &str) -> TaskEntry {
         child_session_id: child.to_string(),
         agent_name: "explore".to_string(),
         task_prompt: "do work".to_string(),
+        model: None,
         background: true,
         detached: false,
         status: codemason_agent::task::TaskStatus::Running,

@@ -86,6 +86,7 @@ fn completed_entry(parent_sid: &str, task_id: &str, detached: bool, result: &str
         child_session_id: format!("child-{task_id}"),
         agent_name: "general".to_string(),
         task_prompt: "write the report".to_string(),
+        model: None,
         background: true,
         detached,
         status: TaskStatus::Completed,

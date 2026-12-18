@@ -58,6 +58,7 @@ fn task_entry(id: &str, agent: &str, status: TaskStatus) -> TaskEntry {
         child_session_id: format!("child-{id}"),
         agent_name: agent.to_string(),
         task_prompt: "do the thing".to_string(),
+        model: None,
         background: true,
         detached: false,
         status,
