@@ -220,3 +220,80 @@ fn test_confirm_clears_the_stored_credential() {
         "the cleared provider offers no Clear"
     );
 }
+
+/// Index of `provider_id` in [`codemason_app_core::app::PROVIDER_LIST`].
+fn provider_index(provider_id: &str) -> usize {
+    codemason_app_core::app::PROVIDER_LIST
+        .iter()
+        .position(|(id, _)| *id == provider_id)
+        .expect("provider is in PROVIDER_LIST")
+}
+
+/// A shell with the provider list highlighted on `provider_id`.
+fn rig_on(
+    provider_id: &'static str,
+    configure: impl FnOnce(&mut App),
+) -> (tokio::runtime::Runtime, Harness<'static, Shell>) {
+    rig(move |app| {
+        configure(app);
+        app.provider_setup = Some(ProviderSetupStep::SelectProvider {
+            selected: provider_index(provider_id),
+            force_key_entry: false,
+        });
+    })
+}
+
+#[test]
+fn test_c_opens_the_clear_confirmation_and_enter_clears_it() {
+    let (_runtime, mut harness) = rig_on("anthropic", |app| store(app, "anthropic", "sk-ant-test"));
+
+    harness.key_press(egui::Key::C);
+    harness.run();
+
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Dialog, CLEAR_CONFIRM_TITLE)
+            .is_some(),
+        "c is the keyboard path to the row's Clear button"
+    );
+    assert_eq!(
+        stored(&harness, "anthropic").as_deref(),
+        Some("sk-ant-test"),
+        "c asks before it clears"
+    );
+
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    assert_eq!(
+        stored(&harness, "anthropic"),
+        None,
+        "Enter on the question clears the stored credential"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Dialog, SELECT_PROVIDER_TITLE)
+            .is_some(),
+        "the question returns to the provider list"
+    );
+}
+
+#[test]
+fn test_the_hint_names_c_only_while_the_highlighted_row_has_a_stored_credential() {
+    let (_stored_runtime, stored_harness) =
+        rig_on("anthropic", |app| store(app, "anthropic", "sk-ant-test"));
+    assert!(
+        stored_harness
+            .query_by_label_contains("c clear credential")
+            .is_some(),
+        "the hint names the key that clears the highlighted stored credential"
+    );
+
+    let (_plain_runtime, plain_harness) = rig_on("openai", |_| {});
+    assert!(
+        plain_harness
+            .query_by_label_contains("c clear credential")
+            .is_none(),
+        "a row with no stored credential has nothing for c to clear"
+    );
+}

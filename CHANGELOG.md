@@ -7,13 +7,17 @@
 - Desktop GUI: the **Select provider** dialog marks each provider that has a
   credential in codemason's encrypted credential store (a `Stored credential`
   marker and a per-provider **Clear** button on its row, named for the provider
-  it acts on). Clear asks first in a confirmation naming the provider; Confirm
-  (or Enter) removes the stored credential, marks the provider reset so an
-  environment variable does not bring it straight back, and returns to the
-  list, while Cancel or Esc leaves the credential stored. The reset shares one
-  code path with `/provider reset`, and a provider with no stored credential
-  (an environment-variable one, or keyless Ollama's empty marker) is neither
-  marked nor offered Clear.
+  it acts on; `c` on the highlighted row presses it, and the step's hint names
+  it while that row has a stored credential). Clear asks first in a confirmation
+  naming the provider; Confirm (or Enter) removes the stored credential, marks
+  the provider reset so an environment variable does not bring it straight
+  back, and returns to the list, while Cancel or Esc leaves the credential
+  stored. What the confirmation reports is read back from the credential store:
+  a delete that did not take effect is reported as `[err]` rather than cleared,
+  as `/provider reset` now does too. The reset shares one code path with
+  `/provider reset`, and a provider with no stored credential (an
+  environment-variable one, or keyless Ollama's empty marker) is neither marked
+  nor offered Clear.
 - Desktop GUI: every ribbon entry shows a one-sentence Material tooltip once
   the pointer rests on it (the title strip's quick-access buttons keep their
   short label hover). The **Agent > Run** group's pull-request entries now read

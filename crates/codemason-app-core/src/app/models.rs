@@ -847,10 +847,22 @@ impl App {
     /// it, and - when it was the active provider - clears the active model so
     /// nothing keeps naming a provider that has no credential.
     ///
+    /// The delete is best-effort, so the outcome is read back from the store
+    /// before it is reported: the provider list recomputes its stored-credential
+    /// markers from storage, and a delete that did not take effect must be
+    /// reported as a failure rather than announced as cleared (FUNC-027).
+    ///
     /// # Arguments
     ///
     /// * `provider_id` - the provider's id in [`PROVIDER_LIST`].
-    pub fn clear_provider_credential(&mut self, provider_id: &str) {
+    ///
+    /// # Returns
+    ///
+    /// `true` when no credential for `provider_id` is left in the credential
+    /// store. A store that cannot be read counts as not cleared: the credential
+    /// may still be there.
+    #[must_use]
+    pub fn clear_provider_credential(&mut self, provider_id: &str) -> bool {
         let _ = self.storage.delete_provider_auth(provider_id); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
         let _ = self // INTENTIONAL: fallible wiring/persistence call; the in-memory state is authoritative
             .storage
@@ -888,6 +900,7 @@ impl App {
                 .provider_health
                 .store(0, std::sync::atomic::Ordering::Relaxed);
         }
+        matches!(self.storage.get_provider_auth(provider_id), Ok(None))
     }
 
     /// Ask before clearing a provider's stored credential.

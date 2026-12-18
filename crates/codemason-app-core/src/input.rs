@@ -1710,6 +1710,17 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
                 force_key_entry,
             });
         }
+        // The keyboard path to the highlighted row's Clear button. A provider
+        // with no stored credential has nothing to clear, and the question is
+        // not asked about one: `ask_clear_provider_credential` leaves the list
+        // as it was.
+        Key::Char('c') => {
+            app.provider_setup = Some(ProviderSetupStep::SelectProvider {
+                selected,
+                force_key_entry,
+            });
+            app.ask_clear_provider_credential(selected);
+        }
         Key::Enter => {
             let (pid, pname) = PROVIDER_LIST[selected];
             // If the provider is already configured and the dialog was opened
@@ -2004,8 +2015,15 @@ fn on_clear_credential_confirm(
 ) {
     match key.key {
         Key::Enter => {
-            app.clear_provider_credential(&provider_id);
-            app.status = format!("[ok] Cleared the stored credential for {provider_name}");
+            // The clear is best-effort, so its outcome is read back before it
+            // is announced: the list this returns to recomputes its
+            // stored-credential markers from storage, and a credential that
+            // survived the delete must not be reported as cleared (FUNC-027).
+            app.status = if app.clear_provider_credential(&provider_id) {
+                format!("[ok] Cleared the stored credential for {provider_name}")
+            } else {
+                format!("[err] Could not clear the stored credential for {provider_name}")
+            };
             app.provider_setup = Some(ProviderSetupStep::SelectProvider {
                 selected,
                 force_key_entry,
@@ -2683,8 +2701,11 @@ fn on_reset_provider(app: &mut App, key: KeyInput, selected: usize) {
         }
         Key::Enter => {
             let (pid, pname) = PROVIDER_LIST[selected];
-            app.clear_provider_credential(pid);
-            app.status = format!("[ok] Provider {pname} reset - credentials removed");
+            app.status = if app.clear_provider_credential(pid) {
+                format!("[ok] Provider {pname} reset - credentials removed")
+            } else {
+                format!("[err] Could not clear the stored credentials for {pname}")
+            };
             app.provider_setup = None;
         }
         _ => {

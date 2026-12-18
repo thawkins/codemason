@@ -112,8 +112,8 @@ async fn enter_on_the_question_clears_the_stored_credential() {
         "the cleared provider is no longer marked"
     );
     assert!(
-        app.status.contains("Anthropic (Claude)"),
-        "the status names the provider cleared: {}",
+        app.status.starts_with("[ok]") && app.status.contains("Anthropic (Claude)"),
+        "the status reports the provider cleared: {}",
         app.status
     );
     match app.provider_setup.as_ref().expect("setup") {
@@ -187,5 +187,103 @@ async fn a_typing_key_on_the_question_keeps_asking() {
             .as_deref(),
         Some("sk-ant-test"),
         "no key other than Enter clears the credential"
+    );
+}
+
+#[tokio::test]
+async fn c_on_a_stored_credential_asks_to_clear_it() {
+    let mut app = support::make_app();
+    app.storage
+        .set_provider_auth("anthropic", "sk-ant-test")
+        .expect("store anthropic key");
+    app.provider_setup = Some(list_step("anthropic", false));
+
+    assert!(
+        handle_key(&mut app, key(KeyCode::Char('c')))
+            .await
+            .is_none()
+    );
+
+    assert!(
+        matches!(
+            app.provider_setup,
+            Some(ProviderSetupStep::ClearCredentialConfirm { .. })
+        ),
+        "c is the keyboard path to the row's Clear button: {:?}",
+        app.provider_setup
+    );
+    assert_eq!(
+        app.storage
+            .get_provider_auth("anthropic")
+            .expect("read credential")
+            .as_deref(),
+        Some("sk-ant-test"),
+        "c asks before it clears, as the button does"
+    );
+}
+
+#[tokio::test]
+async fn c_on_a_provider_with_no_stored_credential_keeps_the_list() {
+    let mut app = support::make_app();
+    app.provider_setup = Some(list_step("openai", true));
+
+    assert!(
+        handle_key(&mut app, key(KeyCode::Char('c')))
+            .await
+            .is_none()
+    );
+
+    match app.provider_setup.as_ref().expect("setup") {
+        ProviderSetupStep::SelectProvider {
+            selected,
+            force_key_entry,
+        } => {
+            assert_eq!(*selected, provider_index("openai"), "the row is kept");
+            assert!(*force_key_entry, "the list step is unchanged");
+        }
+        other => panic!("c asked about a provider with nothing to clear: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_delete_the_store_refuses_is_reported_as_an_error() {
+    let mut app = support::make_app();
+    app.storage
+        .set_provider_auth("anthropic", "sk-ant-test")
+        .expect("store anthropic key");
+    app.provider_setup = Some(list_step("anthropic", false));
+    app.ask_clear_provider_credential(provider_index("anthropic"));
+
+    // Make every write (and read) of the credential store fail, as a broken
+    // database would: a panic while holding the connection lock poisons it,
+    // and `lock_conn!` turns that into an error. The panic is caught so the
+    // test can observe what the dialog does with the failure.
+    let storage = app.storage.clone();
+    let guard = storage.conn_lock_for_test().expect("lock the connection");
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _guard = guard;
+        panic!("poison the credential store for the test");
+    }));
+    assert!(poisoned.is_err(), "the connection lock must be poisoned");
+
+    assert!(handle_key(&mut app, key(KeyCode::Enter)).await.is_none());
+
+    assert!(
+        app.status.starts_with("[err]"),
+        "a credential the store refused to delete must not be reported as cleared: {}",
+        app.status
+    );
+    assert!(
+        app.status.contains("Anthropic (Claude)"),
+        "the error names the provider it could not clear: {}",
+        app.status
+    );
+    assert!(
+        matches!(
+            app.provider_setup,
+            Some(ProviderSetupStep::SelectProvider { .. })
+        ),
+        "the dialog returns to the provider list: {:?}",
+        app.provider_setup
     );
 }

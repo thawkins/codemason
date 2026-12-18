@@ -12,9 +12,10 @@
 //!   or Continue sends Enter, and a newly highlighted entry scrolls into view;
 //! - the Select provider list marks each provider whose credential is in the
 //!   credential store (`App::providers_with_stored_credentials`) and gives its
-//!   row a Clear button; the press moves the flow to the confirmation step,
-//!   which names the provider and clears the stored credential on Enter or
-//!   leaves it on Esc;
+//!   row a Clear button, which `c` on the highlighted row also presses (named
+//!   in the step's hint while that row has one); either moves the flow to the
+//!   confirmation step, which names the provider and clears the stored
+//!   credential on Enter or leaves it on Esc;
 //! - a step with text fields shows them as the App holds them (secrets
 //!   masked by `codemason_app_core::text_utils::mask_secret` until the eye at
 //!   the field's trailing edge opens them, which shows the key being typed or
@@ -404,22 +405,28 @@ fn provider_names() -> Vec<String> {
 #[allow(clippy::too_many_lines)] // one arm per step, each short
 fn view(step: &ProviderSetupStep, app: &App) -> StepView {
     const LIST_HINT: &str = "Up/Down move  Enter continue  Esc cancel";
+    // `c` presses the highlighted row's Clear, so the hint names it only while
+    // that row has a stored credential to clear.
+    const CLEAR_HINT: &str = "Up/Down move  Enter continue  c clear credential  Esc cancel";
     match step {
         ProviderSetupStep::SelectProvider { selected, .. } => {
-            let stored = app.providers_with_stored_credentials();
-            StepView::new(SELECT_PROVIDER_TITLE, LIST_HINT)
-                .choice(
-                    PROVIDER_CHOICE_LABEL,
-                    provider_names(),
-                    *selected,
-                    "No providers",
-                )
-                .stored(
-                    PROVIDER_LIST
-                        .iter()
-                        .map(|(id, _)| stored.contains(id))
-                        .collect(),
-                )
+            let stored_ids = app.providers_with_stored_credentials();
+            let stored: Vec<bool> = PROVIDER_LIST
+                .iter()
+                .map(|(id, _)| stored_ids.contains(id))
+                .collect();
+            let clearable = stored.get(*selected).copied().unwrap_or(false);
+            StepView::new(
+                SELECT_PROVIDER_TITLE,
+                if clearable { CLEAR_HINT } else { LIST_HINT },
+            )
+            .choice(
+                PROVIDER_CHOICE_LABEL,
+                provider_names(),
+                *selected,
+                "No providers",
+            )
+            .stored(stored)
         }
         ProviderSetupStep::ClearCredentialConfirm { provider_name, .. } => {
             let mut view = StepView::new(CLEAR_CONFIRM_TITLE, "Enter clears it  Esc cancels");
