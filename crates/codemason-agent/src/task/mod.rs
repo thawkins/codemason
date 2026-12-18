@@ -2332,20 +2332,28 @@ impl AgentManager {
         working_dir: &std::path::Path,
         log_kind: &str,
     ) -> Option<String> {
-        let config = self.processor.load_config_cached();
-        let resolved = crate::agent::resolve_agent_with_customs_and_model(
-            agent_name,
-            &config,
-            working_dir,
-            &self.processor.provider_registry,
-        )
-        .ok()?;
-        let mut agent = Arc::unwrap_or_clone(resolved);
-        apply_model_override(&mut agent, model_override, &self.processor, log_kind);
-        agent
-            .model
-            .as_ref()
-            .map(|model| format!("{}/{}", model.provider_id, model.model_id))
+        // Resolution queries the provider registry (a provider's
+        // `default_models` runs there), so a panicking provider must not take
+        // the spawn caller down with it: the run itself resolves inside its
+        // spawned task, where the panic surfaces as a task failure.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let config = self.processor.load_config_cached();
+            let resolved = crate::agent::resolve_agent_with_customs_and_model(
+                agent_name,
+                &config,
+                working_dir,
+                &self.processor.provider_registry,
+            )
+            .ok()?;
+            let mut agent = Arc::unwrap_or_clone(resolved);
+            apply_model_override(&mut agent, model_override, &self.processor, log_kind);
+            agent
+                .model
+                .as_ref()
+                .map(|model| format!("{}/{}", model.provider_id, model.model_id))
+        }))
+        .ok()
+        .flatten()
     }
 
     /// Internal helper: resolve agent and run through the processor loop.
