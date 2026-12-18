@@ -1124,6 +1124,69 @@ async fn test_cleanup_protects_a_review_worktree_a_live_review_holds() {
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
+async fn test_cleanup_releases_a_review_worktree_whose_owner_is_gone() {
+    // spec `prreview` FR-013, FR-017, FR-034: a `running` row whose owning
+    // process is gone is abandoned at once (a crash or a kill leaves it behind),
+    // so it no longer protects the review worktree the dead review left: the
+    // dialog lists the tree and even a forced pass removes it, instead of
+    // holding it for the rest of the 60-minute abandonment window.
+    let _lock = crate::global_env_lock();
+    let (mut app, base) = app_with_project("review_tree_dead_owner");
+    let repo = base.join("review_tree_dead_owner");
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let project = app
+        .project_manager_for_test()
+        .resolve_for_dir(&repo)
+        .expect("project");
+    let root = base.join("trees");
+    let review_tree = create_review_worktree(&project, 7, &head, &root).expect("review worktree");
+    let claim = app
+        .storage
+        .claim_pr_review(
+            "github.com",
+            "acme/app",
+            7,
+            &head,
+            "anthropic/claude",
+            codemason_storage::PrReviewClaimMode::Automatic,
+        )
+        .expect("claim")
+        .expect("claimed");
+    // The owner identity of this process with its start time replaced by 1970:
+    // a pid reused by a later process, which is what the dead review's row
+    // says to the process that reads it now.
+    let (prefix, _) = claim
+        .owner
+        .rsplit_once(':')
+        .expect("the owner identity has a start time");
+    app.storage
+        .set_pr_review_owner_for_test(
+            "github.com",
+            "acme/app",
+            7,
+            &claim.started_at,
+            &format!("{prefix}:1"),
+        )
+        .expect("rewrite the owner to a dead process");
+
+    let (entries, problems) = app.cleanup_inventory();
+    assert!(problems.is_empty(), "{problems:?}");
+    let worktrees = worktree_entries(&entries);
+    assert_eq!(worktrees.len(), 1, "{entries:?}");
+    assert_eq!(
+        worktrees[0].protection, None,
+        "an abandoned review no longer holds its worktree: {entries:?}"
+    );
+    let report = app.cleanup_selected_with(&worktrees, true).await;
+    assert_eq!(report.removed.len(), 1, "{report:?}");
+    assert!(
+        !review_tree.exists(),
+        "the abandoned review's worktree is removed"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // current-thread runtime; the lock pins the roots
 async fn test_cleanup_inventory_lists_a_worktree_no_session_owns() {
     // A checkout git knows that no session row mentions - the case a dialog built
     // from the session table alone can never show. Nothing owns it, so it is not

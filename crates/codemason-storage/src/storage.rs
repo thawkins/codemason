@@ -35,6 +35,8 @@ use rand::RngExt;
 
 use codemason_types::message::{Message, MessagePart, Role};
 
+use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_abandoned};
+
 /// Monotonically increasing schema version.
 ///
 /// Bumped whenever the migration batch in [`Storage::migrate`] changes (new
@@ -139,7 +141,16 @@ use codemason_types::message::{Message, MessagePart, Role};
 /// lowercased lookup and the pull request would read as unreviewed. A
 /// version-25 database takes the fast path and keeps the mixed-case rows, so
 /// `tests/test_pr_reviews_migration.rs` holds one to the repair.
-pub const SCHEMA_VERSION: u32 = 26;
+///
+/// Version 27 adds `pr_reviews.owner`, the identity of the process that claimed
+/// the review (spec `prreview` FR-017). A run whose process died leaves its
+/// `running` row behind; with the owner recorded, the next `/review` can tell a
+/// dead process from a live one and take the pull request over at once instead
+/// of waiting out [`PR_REVIEW_ABANDONED_AFTER_MINS`]. Rows written before the
+/// column existed hold an empty owner, which is judged by the window alone, so
+/// `tests/test_pr_reviews_migration.rs` holds a version-26 database to the
+/// repair.
+pub const SCHEMA_VERSION: u32 = 27;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -1144,6 +1155,7 @@ const SCHEMA_DDL: &str = "
              detail TEXT NOT NULL DEFAULT '',
              started_at TEXT NOT NULL,
              finished_at TEXT,
+             owner TEXT NOT NULL DEFAULT '',
              PRIMARY KEY (host, repo, number, started_at)
              );
 
@@ -1807,6 +1819,24 @@ fn migrate_pr_reviews(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Adds `pr_reviews.owner` to a table created before it existed (version 27,
+/// spec `prreview` FR-017).
+///
+/// Rows already in the table keep the empty default, which
+/// [`review_is_abandoned`](crate::pr_review_owner::review_is_abandoned) judges
+/// by the abandonment window alone, as before.
+fn add_pr_review_owner(tx: &Connection) -> Result<()> {
+    let has_owner: bool = tx
+        .prepare_cached("SELECT COUNT(*) FROM pragma_table_info('pr_reviews') WHERE name='owner'")?
+        .query_row([], |r| r.get::<_, i64>(0))
+        .unwrap_or(0)
+        > 0;
+    if !has_owner {
+        tx.execute_batch("ALTER TABLE pr_reviews ADD COLUMN owner TEXT NOT NULL DEFAULT '';")?;
+    }
+    Ok(())
+}
+
 /// Record [`SCHEMA_VERSION`] and rebuild a legacy message index, inside the
 /// migration transaction.
 fn record_schema_version(tx: &Connection) -> Result<()> {
@@ -2149,6 +2179,7 @@ impl Storage {
         migrate_projects(&tx)?;
         add_memory_columns(&tx)?;
         migrate_pr_reviews(&tx)?;
+        add_pr_review_owner(&tx)?;
         record_schema_version(&tx)?;
 
         // `commit` consumes the transaction, so there is no dangling `tx` to
@@ -4854,10 +4885,15 @@ impl Storage {
     /// runs twice. The `WHERE NOT EXISTS` and the partial unique index on running
     /// rows make that hold even across processes.
     ///
-    /// With [`PrReviewClaimMode::OnDemand`] a `running` row older than
-    /// [`PR_REVIEW_ABANDONED_AFTER_MINS`] is first marked `failed`, in the same
+    /// With [`PrReviewClaimMode::OnDemand`] a `running` row that is abandoned -
+    /// its owner process is gone, or it is older than
+    /// [`PR_REVIEW_ABANDONED_AFTER_MINS`] - is first marked `failed`, in the same
     /// immediate transaction as the insert, so `/review` can take over a review
     /// whose process died while a live running review still refuses it (FR-017).
+    ///
+    /// The claim records the process that made it ([`current_process_owner`]),
+    /// which is what lets a later claim tell a row left behind by a process that
+    /// ended (a crash or a kill) from one a live process is still running.
     ///
     /// # Returns
     ///
@@ -4881,6 +4917,7 @@ impl Storage {
         let (host_key, repo_key) = pr_review_key(host, repo);
         let now = Utc::now();
         let started_at = now.to_rfc3339();
+        let owner = current_process_owner();
         let mut conn = lock_conn!(self)?;
         // IMMEDIATE for the reason `claim_autofix_merge` uses it: the check and
         // the insert are one step, so two processes claiming the same pull
@@ -4890,34 +4927,57 @@ impl Storage {
         let inserted = match mode {
             PrReviewClaimMode::Automatic => tx.execute(
                 "INSERT OR IGNORE INTO pr_reviews \
-                 (host, repo, number, head_sha, state, model, started_at) \
-                 SELECT ?1, ?2, ?3, ?4, 'running', ?5, ?6 \
+                 (host, repo, number, head_sha, state, model, started_at, owner) \
+                 SELECT ?1, ?2, ?3, ?4, 'running', ?5, ?6, ?7 \
                  WHERE NOT EXISTS (SELECT 1 FROM pr_reviews \
                                    WHERE host = ?1 AND repo = ?2 AND number = ?3)",
-                params![host_key, repo_key, number_key, head_sha, model, started_at],
+                params![
+                    host_key, repo_key, number_key, head_sha, model, started_at, owner
+                ],
             )?,
             PrReviewClaimMode::OnDemand => {
-                let cutoff =
-                    (now - chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)).to_rfc3339();
-                tx.execute(
-                    "UPDATE pr_reviews SET state = 'failed', finished_at = ?4, \
-                     detail = CASE WHEN detail = '' THEN ?5 ELSE detail END \
-                     WHERE host = ?1 AND repo = ?2 AND number = ?3 \
-                       AND state = 'running' AND started_at < ?6",
-                    params![
-                        host_key,
-                        repo_key,
-                        number_key,
-                        started_at,
-                        PR_REVIEW_ABANDONED_DETAIL,
-                        cutoff
-                    ],
-                )?;
+                // FR-017: only an abandoned running row is taken over. A row
+                // whose owner process is gone is abandoned at once; one whose
+                // owner cannot be checked is judged by the window alone.
+                let running = tx
+                    .prepare_cached(
+                        "SELECT host, repo, number, head_sha, state, model, review_id, \
+                         findings, body_findings, detail, started_at, finished_at, owner \
+                         FROM pr_reviews WHERE host = ?1 AND repo = ?2 AND number = ?3 \
+                           AND state = 'running'",
+                    )?
+                    .query_row(params![host_key, repo_key, number_key], pr_review_from_row)
+                    .optional()?;
+                if let Some(review) = running
+                    && review_is_abandoned(&review, now)
+                {
+                    let detail = if owner_is_alive(&review.owner) == Some(false) {
+                        PR_REVIEW_ABANDONED_OWNER_DETAIL
+                    } else {
+                        PR_REVIEW_ABANDONED_DETAIL
+                    };
+                    tx.execute(
+                        "UPDATE pr_reviews SET state = 'failed', finished_at = ?4, \
+                         detail = CASE WHEN detail = '' THEN ?5 ELSE detail END \
+                         WHERE host = ?1 AND repo = ?2 AND number = ?3 \
+                           AND state = 'running' AND started_at = ?6",
+                        params![
+                            host_key,
+                            repo_key,
+                            number_key,
+                            started_at,
+                            detail,
+                            review.started_at
+                        ],
+                    )?;
+                }
                 tx.execute(
                     "INSERT OR IGNORE INTO pr_reviews \
-                     (host, repo, number, head_sha, state, model, started_at) \
-                     VALUES (?1, ?2, ?3, ?4, 'running', ?5, ?6)",
-                    params![host_key, repo_key, number_key, head_sha, model, started_at],
+                     (host, repo, number, head_sha, state, model, started_at, owner) \
+                     VALUES (?1, ?2, ?3, ?4, 'running', ?5, ?6, ?7)",
+                    params![
+                        host_key, repo_key, number_key, head_sha, model, started_at, owner
+                    ],
                 )?
             }
         };
@@ -4938,7 +4998,43 @@ impl Storage {
             detail: String::new(),
             started_at,
             finished_at: None,
+            owner: owner.to_string(),
         }))
+    }
+
+    /// Rewrites the owner recorded on one `pr_reviews` row, for tests that need
+    /// a running claim from a process that is no longer alive (spec `prreview`
+    /// FR-017).
+    ///
+    /// The row is identified by `started_at`, the last component of its primary
+    /// key, so the test must pass the `started_at` of the claim it rewrites.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the update fails.
+    #[doc(hidden)]
+    pub fn set_pr_review_owner_for_test(
+        &self,
+        host: &str,
+        repo: &str,
+        number: u64,
+        started_at: &str,
+        owner: &str,
+    ) -> Result<()> {
+        let (host_key, repo_key) = pr_review_key(host, repo);
+        let conn = lock_conn!(self)?;
+        conn.execute(
+            "UPDATE pr_reviews SET owner = ?1 \
+             WHERE host = ?2 AND repo = ?3 AND number = ?4 AND started_at = ?5",
+            params![
+                owner,
+                host_key,
+                repo_key,
+                i64::try_from(number).unwrap_or(i64::MAX),
+                started_at
+            ],
+        )?;
+        Ok(())
     }
 
     /// Records that the claimed review `claim` has started running: moves its
@@ -5053,7 +5149,7 @@ impl Storage {
         let row = conn
             .prepare_cached(
                 "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
-                 body_findings, detail, started_at, finished_at \
+                 body_findings, detail, started_at, finished_at, owner \
                  FROM pr_reviews WHERE host = ?1 AND repo = ?2 AND number = ?3 \
                  ORDER BY started_at DESC LIMIT 1",
             )?
@@ -5084,7 +5180,7 @@ impl Storage {
         let conn = lock_conn_read!(self)?;
         let mut stmt = conn.prepare_cached(
             "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
-             body_findings, detail, started_at, finished_at \
+             body_findings, detail, started_at, finished_at, owner \
              FROM pr_reviews WHERE state = 'running' ORDER BY started_at",
         )?;
         let reviews = stmt
@@ -5144,7 +5240,7 @@ impl Storage {
         let (host_key, repo_key) = pr_review_key(host, repo);
         let mut stmt = conn.prepare_cached(
             "SELECT host, repo, number, head_sha, state, model, review_id, findings, \
-             body_findings, detail, started_at, finished_at \
+             body_findings, detail, started_at, finished_at, owner \
              FROM pr_reviews WHERE host = ?1 AND repo = ?2 AND number = ?3 \
                AND state = 'posted' AND review_id IS NOT NULL \
              ORDER BY started_at",
@@ -10150,12 +10246,19 @@ pub type RequestKey = (String, String, u64);
 /// and claims the pull request again (spec `prreview` FR-017).
 ///
 /// A review whose process died leaves its row in state `running` for ever;
-/// without this window the pull request could never be reviewed again.
+/// without this window the pull request could never be reviewed again. A row
+/// whose owner is known to be gone is abandoned at once
+/// ([`review_is_abandoned`](crate::pr_review_owner::review_is_abandoned)); the
+/// window is the backstop for one whose owner cannot be checked.
 pub const PR_REVIEW_ABANDONED_AFTER_MINS: i64 = 60;
 
 /// The `detail` written when a `running` review row is marked `failed` as
 /// abandoned (FR-017).
 const PR_REVIEW_ABANDONED_DETAIL: &str = "abandoned: no result within 60 minutes";
+
+/// The `detail` written when a `running` review row is marked `failed` because
+/// the process that claimed it is no longer running (FR-017).
+const PR_REVIEW_ABANDONED_OWNER_DETAIL: &str = "abandoned: the process that ran it has ended";
 
 /// The state of one `pr_reviews` row (spec `prreview` FR-017, FR-029).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10262,6 +10365,10 @@ pub struct PrReview {
     pub started_at: String,
     /// RFC 3339 time the review ended; `None` while running.
     pub finished_at: Option<String>,
+    /// The process that claimed the review, as
+    /// [`current_process_owner`](crate::pr_review_owner::current_process_owner)
+    /// built it; empty on a row written before owners were recorded.
+    pub owner: String,
 }
 
 /// The key a `pr_reviews` row is stored under: `host` and `repo` lowercased
@@ -10295,6 +10402,7 @@ fn pr_review_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PrReview> {
         detail: row.get(9)?,
         started_at: row.get(10)?,
         finished_at: row.get(11)?,
+        owner: row.get(12)?,
     })
 }
 

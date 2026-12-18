@@ -570,6 +570,61 @@ async fn test_review_request_refuses_a_pull_request_already_running() {
     );
 }
 
+#[tokio::test]
+async fn test_review_request_takes_over_a_review_whose_process_is_gone() {
+    let (_guard, _env, temp) = enter_project("{}");
+    let mock = spawn_pull_server("open").await;
+    let _global = support::GlobalConfigGuard::install(temp.path(), &review_on_config(mock.addr));
+    let mut app = app_on_main_model();
+    let checkout =
+        checkout_with_origin("dead_owner", &format!("https://{}/acme/app.git", mock.addr));
+    let _token = ScopedEnv::set("GITHUB_ENTERPRISE_TOKEN", "ghe-test");
+
+    // FR-017: a running row left behind by a process that has ended (a crash or
+    // a kill) is abandoned at once, not refused for the rest of the window.
+    let stale = app
+        .storage
+        .claim_pr_review(
+            &mock.addr.to_string(),
+            "acme/app",
+            12,
+            "1111111111111111111111111111111111111111",
+            "anthropic/claude-sonnet-4",
+            PrReviewClaimMode::OnDemand,
+        )
+        .expect("claim")
+        .expect("the pull request is free");
+    let (prefix, _) = stale
+        .owner
+        .rsplit_once(':')
+        .expect("the owner identity has a start time");
+    app.storage
+        .set_pr_review_owner_for_test(
+            &mock.addr.to_string(),
+            "acme/app",
+            12,
+            &stale.started_at,
+            &format!("{prefix}:1"),
+        )
+        .expect("rewrite the owner to a dead process");
+
+    let notice =
+        run_review_against(&mut app, checkout, "review failed", Arc::clone(&mock.gate)).await;
+    assert!(
+        notice.contains("has no usable key"),
+        "the dead review was taken over and the new one ran: {notice}"
+    );
+    let row = app
+        .storage
+        .last_pr_review(&mock.addr.to_string(), "acme/app", 12)
+        .expect("read")
+        .expect("a row is recorded");
+    assert_ne!(
+        row.started_at, stale.started_at,
+        "the dead claim was replaced by a fresh one"
+    );
+}
+
 /// Binds `app`'s focused session to pull request `number` of `repo` on `host`.
 fn bind(app: &App, host: &str, repo: &str, number: u64) {
     let session_id = app.session.session_id.clone().expect("session id");

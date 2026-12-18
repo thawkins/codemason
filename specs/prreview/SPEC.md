@@ -244,7 +244,14 @@ transcript) and then runs the review.
 
 The claim is one storage write, so a window and a headless process on one database
 cannot both start. A `running` record older than 60 minutes counts as abandoned and
-can be claimed by `/review`.
+can be claimed by `/review`. The claim also records the process that made it
+(`hostname:user-id:pid:start-time`), so a record whose owning process has ended (a
+crash, a kill, a closed window) is abandoned at once rather than outliving the process
+for the rest of the window: `/review` takes the pull request over, `/review status`
+reports it as abandoned rather than running, Auto-fix stops holding the ready verdict
+for it, and the Cleanup dialog stops treating its leftover worktree as a live review's.
+A record owned by another user or another host is never judged: an unprivileged read
+cannot tell another user's live process from a dead pid, so only the window applies.
 
 ### FR-018 - Chosen model (optional feature)
 
@@ -456,6 +463,7 @@ one. Primary key `(host, repo, number, started_at)`. A unique index on
 | `findings`, `body_findings` | Count of all findings, and of those only in the body |
 | `detail` | Review URL when posted; redacted reason when failed |
 | `started_at`, `finished_at` | RFC 3339 times |
+| `owner` | The process that claimed it (`hostname:user-id:pid:start-time`); empty on a row written before FR-017's owner check |
 
 An automatic claim inserts only when the pull request has no row (FR-012, FR-027). A
 `/review` claim first marks an abandoned `running` row as `failed`, then inserts (FR-017).

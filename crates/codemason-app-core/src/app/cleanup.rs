@@ -90,7 +90,7 @@ use codemason_agent::project::worktree::{
     review_worktrees_dir, worktree_is_dirty,
 };
 use codemason_agent::team::{TeamManager, TeamStatus, TeamStore, blocking_members};
-use codemason_storage::PR_REVIEW_ABANDONED_AFTER_MINS;
+use codemason_storage::review_is_abandoned;
 use codemason_types::event::Event;
 
 use crate::app::App;
@@ -513,9 +513,10 @@ impl App {
 
     /// The review worktrees a live review holds for `project`: the ones this
     /// process's review engine has open, and the worktree of every review row
-    /// still `running` and younger than the abandonment window (spec `prreview`
-    /// FR-013, FR-017, FR-034), which is how a review running in another
-    /// process is seen.
+    /// still `running` that is not abandoned (spec `prreview` FR-013, FR-017,
+    /// FR-034) - its owner process is still running and it is younger than the
+    /// abandonment window - which is how a review running in another process is
+    /// seen.
     ///
     /// Returns the storage error when the running rows could not be read, so
     /// the caller keeps every review worktree rather than guessing.
@@ -541,16 +542,7 @@ impl App {
             .map_err(|e| e.to_string())?;
         let now = chrono::Utc::now();
         for review in running {
-            let fresh = match chrono::DateTime::parse_from_rfc3339(&review.started_at) {
-                Ok(started) => {
-                    now - started.with_timezone(&chrono::Utc)
-                        < chrono::Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS)
-                }
-                // An unreadable start time counts as live, the safe side
-                // (FR-017).
-                Err(_) => true,
-            };
-            if fresh {
+            if !review_is_abandoned(&review, now) {
                 held.push(comparable_path(&review_worktree_path(
                     root,
                     project,

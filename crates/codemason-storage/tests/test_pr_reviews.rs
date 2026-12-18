@@ -33,6 +33,23 @@ fn key(number: u64) -> i64 {
 }
 
 #[test]
+fn test_process_owner_identity_is_four_colon_free_parts() {
+    // host:user:pid:start - the format is split on ':', so no component may
+    // carry one (on Windows a uid's Debug output does: `Sid { sid: [...] }`,
+    // which once broke every Windows owner check).
+    let owner = codemason_storage::current_process_owner();
+    let parts: Vec<&str> = owner.split(':').collect();
+    assert_eq!(parts.len(), 4, "host:user:pid:start, got {owner}");
+    assert!(!parts[0].is_empty(), "the host is named: {owner}");
+    assert!(!parts[1].is_empty(), "the user is named: {owner}");
+    assert_eq!(parts[2], std::process::id().to_string(), "{owner}");
+    assert!(
+        parts[3].parse::<u64>().is_ok_and(|secs| secs > 0),
+        "the start time is an epoch second: {owner}"
+    );
+}
+
+#[test]
 fn test_claim_finish_and_read_round_trip() {
     let storage = Storage::open_in_memory().expect("open in-memory storage");
     assert_eq!(
@@ -607,5 +624,150 @@ fn test_start_pr_review_restarts_the_abandonment_window() {
             )
             .expect("finish"),
         "the row is finished under its new start time"
+    );
+}
+
+/// Rewrites the owner recorded on a `running` row to `owner`.
+fn set_owner(storage: &Storage, started_at: &str, owner: &str) {
+    let conn = storage.conn_lock_for_test().expect("lock");
+    conn.execute(
+        "UPDATE pr_reviews SET owner = ?1 \
+         WHERE host = ?2 AND repo = ?3 AND number = ?4 AND started_at = ?5",
+        rusqlite::params![owner, HOST, REPO, key(NUMBER), started_at],
+    )
+    .expect("rewrite the owner");
+}
+
+/// The owner identity `claim` recorded, with its process start time replaced by
+/// `start`: the same host, user and pid but a process that started at another
+/// time is a reused pid, which is what a row left behind by a crashed review
+/// looks like to a later process.
+fn owner_with_start(claim: &PrReview, start: &str) -> String {
+    let (prefix, _) = claim
+        .owner
+        .rsplit_once(':')
+        .expect("the owner identity has a start time");
+    format!("{prefix}:{start}")
+}
+
+/// The owner identity `claim` recorded, with its user replaced by `user`: the
+/// same host, pid and start time but a process of another local user, which
+/// this process may not be allowed to inspect (macOS `EPERM`, Linux `hidepid`).
+fn owner_with_user(claim: &PrReview, user: &str) -> String {
+    let parts: Vec<&str> = claim.owner.split(':').collect();
+    assert_eq!(parts.len(), 4, "host:user:pid:start: {}", claim.owner);
+    format!("{}:{user}:{}:{}", parts[0], parts[2], parts[3])
+}
+
+#[test]
+fn test_review_owned_by_a_dead_process_is_taken_over_at_once() {
+    // FR-017: a process that died mid-review (a crash or a kill) leaves its
+    // running row behind; the owner it recorded says it is gone, so `/review`
+    // takes the pull request over without waiting out the abandonment window.
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let stale = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        !stale.owner.is_empty(),
+        "the claim records the process that made it"
+    );
+    set_owner(&storage, &stale.started_at, &owner_with_start(&stale, "1"));
+
+    let fresh = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        fresh.started_at > stale.started_at,
+        "the new review starts after the dead one"
+    );
+    assert_eq!(
+        fresh.owner,
+        codemason_storage::current_process_owner(),
+        "the new claim records this process"
+    );
+
+    let conn = storage.conn_lock_for_test().expect("lock");
+    let (state, detail, finished): (String, String, Option<String>) = conn
+        .query_row(
+            "SELECT state, detail, finished_at FROM pr_reviews \
+             WHERE host = ?1 AND repo = ?2 AND number = ?3 AND started_at = ?4",
+            rusqlite::params![HOST, REPO, key(NUMBER), stale.started_at],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("read the abandoned row");
+    assert_eq!(state, "failed");
+    assert_eq!(detail, "abandoned: the process that ran it has ended");
+    assert!(finished.is_some());
+}
+
+#[test]
+fn test_review_owned_by_a_live_process_is_not_taken_over() {
+    // The owner recorded by this process is alive, so a second on-demand claim
+    // is still refused: FR-017 is not weakened for a running review.
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let running = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    assert!(
+        codemason_storage::owner_is_alive(&running.owner).unwrap_or(true),
+        "the test process's own owner identity is alive"
+    );
+    assert!(
+        storage
+            .claim_pr_review(
+                HOST,
+                REPO,
+                NUMBER,
+                "head222",
+                MODEL,
+                PrReviewClaimMode::OnDemand
+            )
+            .expect("claim")
+            .is_none(),
+        "a live review still refuses a second one"
+    );
+}
+
+#[test]
+fn test_review_is_abandoned_checks_the_owner_then_the_window() {
+    let storage = Storage::open_in_memory().expect("open in-memory storage");
+    let running = claim(&storage, NUMBER, PrReviewClaimMode::OnDemand);
+    let now = Utc::now();
+
+    assert!(!codemason_storage::review_is_abandoned(&running, now));
+    let mut dead = running.clone();
+    dead.owner = owner_with_start(&running, "1");
+    assert!(
+        codemason_storage::review_is_abandoned(&dead, now),
+        "a row whose owner process is gone is abandoned at once"
+    );
+
+    // A row written before owners were recorded (empty), one naming another
+    // host, and one owned by another local user are judged by the window alone:
+    // an owner that cannot be checked is not guessed at. The other user's case
+    // is the one an unprivileged read cannot tell from a dead pid.
+    let mut unknown = running.clone();
+    unknown.owner = String::new();
+    assert!(!codemason_storage::review_is_abandoned(&unknown, now));
+    unknown.owner = "some-other-host:1000:1:1".to_string();
+    assert!(!codemason_storage::review_is_abandoned(&unknown, now));
+    let other_user = owner_with_user(&running, "424242");
+    assert_eq!(
+        codemason_storage::owner_is_alive(&other_user),
+        None,
+        "another user's process is unknown, never gone"
+    );
+    unknown.owner = other_user;
+    assert!(
+        !codemason_storage::review_is_abandoned(&unknown, now),
+        "another user's running review is not taken over on a guess"
+    );
+    unknown.started_at = (now - Duration::minutes(PR_REVIEW_ABANDONED_AFTER_MINS + 1)).to_rfc3339();
+    assert!(
+        codemason_storage::review_is_abandoned(&unknown, now),
+        "a row past the window is abandoned even when its owner is unknown"
+    );
+
+    let mut posted = running.clone();
+    posted.state = PrReviewState::Posted;
+    posted.owner = owner_with_start(&running, "1");
+    assert!(
+        !codemason_storage::review_is_abandoned(&posted, now),
+        "a finished review is never abandoned"
     );
 }

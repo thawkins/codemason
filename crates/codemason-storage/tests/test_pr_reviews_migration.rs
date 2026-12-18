@@ -137,3 +137,74 @@ fn test_pr_reviews_mixed_case_running_rows_leave_one_running() {
         PrReviewState::Running
     );
 }
+
+/// The `schema_version` of the release whose `pr_reviews` table had no `owner`
+/// column. Frozen.
+const PRE_OWNER_VERSION: &str = "26";
+
+#[test]
+fn test_pr_reviews_owner_column_added_on_upgrade() {
+    // Version 27 records which process claimed a `running` review so a row left
+    // behind by a process that died can be taken over at once (FR-017). A
+    // version-26 database takes the fast path and keeps a table without the
+    // column, so every claim insert naming it would fail; a row that existed
+    // before the upgrade has an empty owner, which is judged by the abandonment
+    // window alone.
+    let dir = crate::test_temp_dir().expect("create fixture dir");
+    let path = dir.path().join("codemason.db");
+    {
+        let storage = Storage::open(&path).expect("open");
+        let guard = storage.conn_lock_for_test().expect("lock");
+        guard
+            .execute_batch(&format!(
+                "DROP TABLE pr_reviews;
+                 CREATE TABLE pr_reviews (
+                     host TEXT NOT NULL,
+                     repo TEXT NOT NULL,
+                     number INTEGER NOT NULL,
+                     head_sha TEXT NOT NULL,
+                     state TEXT NOT NULL,
+                     model TEXT NOT NULL DEFAULT '',
+                     review_id INTEGER,
+                     findings INTEGER NOT NULL DEFAULT 0,
+                     body_findings INTEGER NOT NULL DEFAULT 0,
+                     detail TEXT NOT NULL DEFAULT '',
+                     started_at TEXT NOT NULL,
+                     finished_at TEXT,
+                     PRIMARY KEY (host, repo, number, started_at)
+                 );
+                 CREATE UNIQUE INDEX idx_pr_reviews_running
+                 ON pr_reviews(host, repo, number) WHERE state = 'running';
+                 INSERT INTO pr_reviews \
+                 (host, repo, number, head_sha, state, model, started_at) \
+                 VALUES ('github.com', 'acme/widget', 7, 'head111', 'posted', 'm', \
+                         '2026-01-01T00:00:00+00:00');
+                 UPDATE settings SET value = '{PRE_OWNER_VERSION}' \
+                 WHERE key = 'schema_version';"
+            ))
+            .expect("rewind to a version-26 schema with a posted review");
+    }
+
+    let storage = Storage::open(&path).expect("reopen");
+    let row = storage
+        .last_pr_review("github.com", "acme/widget", 7)
+        .expect("read")
+        .expect("the posted row survives the upgrade");
+    assert_eq!(row.state, PrReviewState::Posted);
+    assert_eq!(
+        row.owner, "",
+        "a row written before owners has none recorded"
+    );
+    let claim = storage
+        .claim_pr_review(
+            "github.com",
+            "acme/widget",
+            8,
+            "head222",
+            "m",
+            PrReviewClaimMode::OnDemand,
+        )
+        .expect("the claim writes the owner column")
+        .expect("claimed");
+    assert_eq!(claim.owner, codemason_storage::current_process_owner());
+}
