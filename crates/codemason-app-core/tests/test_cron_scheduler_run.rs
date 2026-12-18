@@ -417,6 +417,7 @@ async fn test_cron_run_now_refuses_to_restart_a_session_a_run_is_writing() {
         child_session_id: session.to_string(),
         agent_name: "general".to_string(),
         task_prompt: "write the report".to_string(),
+        model: None,
         background: true,
         detached: false,
         status: TaskStatus::Running,

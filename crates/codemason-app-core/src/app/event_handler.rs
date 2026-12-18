@@ -2504,7 +2504,19 @@ impl App {
 
         // Add to active_tasks so the agent panel shows it immediately
         // (FR-047); a replayed spawn refreshes the painted row instead
-        // of appending a second one (FR-072).
+        // of appending a second one (FR-072). The model is read from the
+        // task registry, which recorded it when the run was spawned.
+        let model = self
+            .session_processor
+            .agent_manager
+            .get()
+            .and_then(|manager| {
+                manager
+                    .tasks_now()
+                    .into_iter()
+                    .find(|t| t.id == task_id)
+                    .and_then(|t| t.model)
+            });
         let appended = self.note_subagent_started(
             session_id,
             task_id,
@@ -2513,6 +2525,7 @@ impl App {
             task,
             background,
             detached,
+            model,
         );
         if appended {
             // FR-020: the log line names the same three contracts the

@@ -101,6 +101,7 @@ fn running_task(parent: &str, child: &str, agent: &str) -> codemason_agent::task
         child_session_id: child.to_string(),
         agent_name: agent.to_string(),
         task_prompt: "lead the team".to_string(),
+        model: None,
         background: true,
         detached: false,
         status: codemason_agent::task::TaskStatus::Running,

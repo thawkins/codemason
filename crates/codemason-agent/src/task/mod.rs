@@ -154,6 +154,7 @@ fn build_task_entry(
     background: bool,
     detached: bool,
     time_bound_secs: Option<u64>,
+    model: Option<String>,
 ) -> TaskEntry {
     TaskEntry {
         id: task_id.to_string(),
@@ -161,6 +162,7 @@ fn build_task_entry(
         child_session_id: child_sid.to_string(),
         agent_name: agent_name.to_string(),
         task_prompt: task_prompt.to_string(),
+        model,
         background,
         detached,
         status: TaskStatus::Running,
@@ -463,6 +465,12 @@ pub struct TaskEntry {
     pub task_prompt: String,
     /// Whether this task runs in the background.
     pub background: bool,
+    /// The provider/model the sub-agent runs with, as `provider/model`,
+    /// resolved at spawn from the agent definition, the caller's model
+    /// override and the user's selected model. `None` when it could not be
+    /// resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Fire-and-forget flag: a detached task runs in the background but is
     /// never waited on (`wait_agents`), never listed (`list_agents`), and
     /// never announced to the session as a run-completion injection target -
@@ -854,6 +862,8 @@ impl AgentManager {
         let child_sid = child_session.id.clone();
 
         // Register task entry
+        let model =
+            self.resolve_subagent_model(agent_name, model_override, working_dir, "sub-agent");
         let entry = build_task_entry(
             &task_id,
             parent_session_id,
@@ -863,6 +873,7 @@ impl AgentManager {
             false,
             false,
             time_bound_secs,
+            model,
         );
         self.tasks.insert(task_id.clone(), entry);
         // P-11: a spawn_sync task is never injected by `drain_completed` (it
@@ -1394,6 +1405,12 @@ impl AgentManager {
         };
 
         // Register task entry
+        let model = self.resolve_subagent_model(
+            agent_name,
+            model_override,
+            working_dir,
+            "background agent",
+        );
         let entry = build_task_entry(
             &task_id,
             parent_session_id,
@@ -1403,6 +1420,7 @@ impl AgentManager {
             true,
             detached,
             time_bound_secs,
+            model,
         );
         self.tasks.insert(task_id.clone(), entry.clone());
         // P-11: mark that there is at least one pending background task so
@@ -2299,6 +2317,35 @@ impl AgentManager {
                 );
             }
         }
+    }
+
+    /// The provider/model a sub-agent run will use, as `provider/model`.
+    ///
+    /// Resolves the agent and applies `model_override` (or the persisted
+    /// `selected_model` fallback) exactly as the run itself does, so the
+    /// model recorded on the task entry is the one the sub-agent actually
+    /// runs with. `None` when the agent cannot be resolved or has no model.
+    fn resolve_subagent_model(
+        &self,
+        agent_name: &str,
+        model_override: Option<&str>,
+        working_dir: &std::path::Path,
+        log_kind: &str,
+    ) -> Option<String> {
+        let config = self.processor.load_config_cached();
+        let resolved = crate::agent::resolve_agent_with_customs_and_model(
+            agent_name,
+            &config,
+            working_dir,
+            &self.processor.provider_registry,
+        )
+        .ok()?;
+        let mut agent = Arc::unwrap_or_clone(resolved);
+        apply_model_override(&mut agent, model_override, &self.processor, log_kind);
+        agent
+            .model
+            .as_ref()
+            .map(|model| format!("{}/{}", model.provider_id, model.model_id))
     }
 
     /// Internal helper: resolve agent and run through the processor loop.

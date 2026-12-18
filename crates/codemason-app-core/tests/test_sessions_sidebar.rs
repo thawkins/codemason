@@ -374,6 +374,7 @@ fn running_subagent(app: &App, parent: &str, child: &str) -> codemason_agent::ta
         child_session_id: child.to_string(),
         agent_name: "explore".to_string(),
         task_prompt: "map the code\nsecond line".to_string(),
+        model: None,
         background: true,
         detached: false,
         status: codemason_agent::task::TaskStatus::Running,

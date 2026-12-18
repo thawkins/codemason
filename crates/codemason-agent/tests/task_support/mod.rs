@@ -85,6 +85,7 @@ pub fn entry_full(
         child_session_id: format!("child-{id}"),
         agent_name: "explore".to_string(),
         task_prompt: "x".to_string(),
+        model: None,
         background,
         detached,
         status,

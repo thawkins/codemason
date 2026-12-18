@@ -238,6 +238,7 @@ async fn test_swarm_cancel_stops_the_leader() {
         child_session_id: "swarm-leader-sess".to_string(),
         agent_name: "team-leader".to_string(),
         task_prompt: "lead the swarm".to_string(),
+        model: None,
         background: true,
         detached: false,
         status: codemason_agent::task::TaskStatus::Running,

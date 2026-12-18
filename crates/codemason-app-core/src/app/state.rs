@@ -297,6 +297,8 @@ pub struct CompletedTaskRow {
     pub parent_session_id: String,
     /// Agent definition name the run used.
     pub agent_name: String,
+    /// Provider/model the run used, as `provider/model`, when it was known.
+    pub model: Option<String>,
     /// The prompt the run was given; its first line is shown on the row.
     pub task_prompt: String,
     /// Terminal status the run finished with: `completed`, `failed`,
@@ -6137,6 +6139,9 @@ impl App {
         for (id, entry) in &registry {
             if let Some(existing) = self.active_tasks.iter_mut().find(|t| &t.id == id) {
                 existing.status = entry.status.clone();
+                if existing.model.is_none() {
+                    existing.model = entry.model.clone();
+                }
                 // FR-012: the registry is authoritative for the waiter tally
                 // too - an in-flight `wait_agents` caller increments it, so a
                 // refresh that only copied the status would leave the Agents

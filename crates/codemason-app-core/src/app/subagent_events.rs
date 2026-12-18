@@ -65,6 +65,7 @@ impl App {
         task: &str,
         background: bool,
         detached: bool,
+        model: Option<String>,
     ) -> bool {
         if let Some(idx) = self.painted_task_index(task_id, child_session_id) {
             if let Some(entry) = self.active_tasks.get_mut(idx) {
@@ -73,6 +74,7 @@ impl App {
                 entry.child_session_id = child_session_id.to_string();
                 entry.agent_name = agent.to_string();
                 entry.task_prompt = task.to_string();
+                entry.model = model;
                 entry.background = background;
                 entry.detached = detached;
                 // A replayed spawn restarts the run: the row is live again and
@@ -92,6 +94,7 @@ impl App {
             child_session_id: child_session_id.to_string(),
             agent_name: agent.to_string(),
             task_prompt: task.to_string(),
+            model,
             background,
             detached,
             status: TaskStatus::Running,
@@ -216,6 +219,7 @@ impl App {
         };
         let mut entry = self.active_tasks.remove(idx);
         entry.status = registry.status.clone();
+        entry.model = registry.model.clone().or(entry.model);
         entry.output_file = registry.output_file.clone();
         entry.report_status = registry.report_status;
         entry.completed_at = registry.completed_at.or_else(|| Some(chrono::Utc::now()));
@@ -249,6 +253,7 @@ impl App {
             child_session_id: entry.child_session_id.clone(),
             parent_session_id: entry.parent_session_id.clone(),
             agent_name: entry.agent_name.clone(),
+            model: entry.model.clone(),
             task_prompt: entry.task_prompt.clone(),
             status: entry.status.clone(),
             background: entry.background,

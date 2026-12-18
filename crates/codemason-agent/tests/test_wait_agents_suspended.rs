@@ -92,6 +92,7 @@ async fn seed_task(
         child_session_id: format!("child-{task_id}"),
         agent_name: "explore".to_string(),
         task_prompt: "ignored".to_string(),
+        model: None,
         background: true,
         detached: false,
         status,
