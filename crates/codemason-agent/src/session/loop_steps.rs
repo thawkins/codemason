@@ -223,12 +223,20 @@ impl SessionProcessor {
                 .ok()
                 .flatten(),
             "generic_openai" => {
-                self.resolve_api_base(&cfg, "generic_openai", "GENERIC_OPENAI_API_BASE")
+                self.resolve_api_base(&cfg, "generic_openai", Some("GENERIC_OPENAI_API_BASE"))
                     .await
             }
             "azure_foundry" => {
-                self.resolve_api_base(&cfg, "azure_foundry", "AZURE_AI_FOUNDRY_BASE")
+                self.resolve_api_base(&cfg, "azure_foundry", Some("AZURE_AI_FOUNDRY_BASE"))
                     .await
+            }
+            "openai_account" => {
+                self.resolve_api_base(
+                    &cfg,
+                    crate::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID,
+                    None,
+                )
+                .await
             }
             "azure_resource" => self
                 .storage_op(|s| {
@@ -1921,14 +1929,14 @@ impl SessionProcessor {
     }
 
     /// Resolve the API base URL for a provider, falling back through the
-    /// persisted setting, the provider's config block, and an environment
-    /// variable. Shared by the `generic_openai` and `azure_foundry` arms so
-    /// the resolution order stays identical.
+    /// persisted setting, the provider's config block, and an optional
+    /// environment variable. Shared by the `generic_openai`, `azure_foundry`
+    /// and `openai_account` arms so the resolution order stays identical.
     async fn resolve_api_base(
         &self,
         cfg: &Arc<crate::Config>,
         provider_id: &str,
-        env_var: &str,
+        env_var: Option<&str>,
     ) -> Option<String> {
         let setting_key = format!("{provider_id}_api_base");
         let provider_cfg = cfg.provider.get(provider_id).cloned();
@@ -1942,7 +1950,7 @@ impl SessionProcessor {
                     .and_then(|p| p.api.and_then(|a| a.base_url))
                     .filter(|s| !s.trim().is_empty())
             })
-            .or_else(|| codemason_config::credential_env::read_credential_env(env_var))
+            .or_else(|| env_var.and_then(codemason_config::credential_env::read_credential_env))
     }
 }
 

@@ -22,8 +22,10 @@ use crate::agent::ModelRef;
 ///
 /// This is a lightweight standalone version of the resolver used by
 /// [`SessionProcessor`](crate::session::SessionProcessor); it covers the
-/// standard environment-variable providers and falls back to the database.
-fn resolve_api_key(provider_id: &str, storage: Option<&Arc<Storage>>) -> Result<String> {
+/// standard environment-variable providers, the `openai_account` credential
+/// document (stored first, then the Codex CLI sign-in, refreshed when expiring)
+/// and falls back to the database.
+async fn resolve_api_key(provider_id: &str, storage: Option<&Arc<Storage>>) -> Result<String> {
     if provider_id == "router" {
         return Ok(String::new());
     }
@@ -32,6 +34,25 @@ fn resolve_api_key(provider_id: &str, storage: Option<&Arc<Storage>>) -> Result<
             codemason_config::credential_env::read_credential_env("OLLAMA_API_KEY")
                 .unwrap_or_default(),
         );
+    }
+
+    if provider_id == crate::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID {
+        let stored = match storage {
+            Some(storage) => storage.get_provider_auth(provider_id)?,
+            None => None,
+        };
+        let credential = crate::provider::openai_account::resolve_credential_for_request(
+            stored.as_deref(),
+            crate::provider::openai_account::now_unix_secs(),
+        )
+        .await?;
+        let document = credential.to_json()?;
+        // ANTIPAT 3.6: register the credential material for redaction.
+        crate::sanitize::register_secret(&credential.access_token);
+        crate::sanitize::register_secret(&credential.refresh_token);
+        crate::sanitize::register_secret(&credential.id_token);
+        crate::sanitize::register_secret(&document);
+        return Ok(document);
     }
 
     if let Some(key) = crate::provider::env_key::provider_env_key(provider_id) {
@@ -85,18 +106,33 @@ pub async fn send_one_shot(
         .get(&model_ref.provider_id)
         .ok_or_else(|| anyhow::anyhow!("Provider '{}' not found", model_ref.provider_id))?;
 
-    let api_key = resolve_api_key(&model_ref.provider_id, storage.as_ref())?;
+    let api_key = resolve_api_key(&model_ref.provider_id, storage.as_ref()).await?;
+    let loaded_config = codemason_config::Config::load().ok();
     // Without a loadable config only the model is passed.
-    let options = codemason_config::Config::load()
+    let options = loaded_config
+        .as_ref()
         .map(|cfg| cfg.provider_client_options(&model_ref.provider_id, &model_ref.model_id))
-        .unwrap_or_else(|_| {
+        .unwrap_or_else(|| {
             HashMap::from([(
                 "model_id".to_string(),
                 serde_json::Value::String(model_ref.model_id.clone()),
             )])
         });
+    // NFR-003: the OpenAI account inference base URL is overridable through
+    // the provider's `api.base_url` configuration.
+    let base_url =
+        if model_ref.provider_id == crate::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID {
+            loaded_config
+                .as_ref()
+                .and_then(|cfg| cfg.provider.get(&model_ref.provider_id))
+                .and_then(|provider| provider.api.as_ref())
+                .and_then(|api| api.base_url.clone())
+                .filter(|url| !url.trim().is_empty())
+        } else {
+            None
+        };
     let client = provider
-        .create_client(&api_key, None, &options)
+        .create_client(&api_key, base_url.as_deref(), &options)
         .await
         .map_err(|e| anyhow::anyhow!("failed to create LLM client: {e}"))?;
 

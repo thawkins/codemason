@@ -37,6 +37,7 @@ futures = { workspace = true }
 async-stream = { workspace = true }
 
 # Utilities
+base64 = { workspace = true }
 chrono = { workspace = true }
 regex = { workspace = true }
 dirs = { workspace = true }

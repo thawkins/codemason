@@ -74,6 +74,9 @@ mod test_event_publish_move;
 #[path = "test_event_variants.rs"]
 mod test_event_variants;
 
+#[path = "test_openai_account_events.rs"]
+mod test_openai_account_events;
+
 #[path = "test_finish_reason.rs"]
 mod test_finish_reason;
 

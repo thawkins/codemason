@@ -4,12 +4,29 @@
 
 ### Added
 
-- New spec `codexauth` (`specs/codexauth/`: SPEC.md, PLAN.md, TESTPLAN.md), not
-  yet implemented: an `openai_account` provider that signs in with an OpenAI
-  (ChatGPT) account through the device-authorization flow, as the GitHub Copilot
-  provider does, stores the access, refresh and id tokens in the encrypted
-  `provider_auth` store with the account id, refreshes them automatically, and
-  runs turns on the ChatGPT Codex Responses backend.
+- OpenAI Account (ChatGPT) provider (spec `codexauth`, `specs/codexauth/`):
+  `openai_account` ("OpenAI Account (ChatGPT)") is registered immediately after
+  `OpenAI (GPT)` in the provider registry, provider picker and setup flow. It
+  signs in with a ChatGPT subscription through OpenAI's device-authorization
+  flow — the approval page `https://auth.openai.com/codex/device`, a short code
+  with copy-code and cancel actions, polling at least every 5 seconds with
+  `slow_down` backoff and expiry/denial handling, and no local listener or
+  browser — and stores the access token, refresh token, id token, account id
+  and expiry as one JSON document in the encrypted `provider_auth` store.
+  Tokens refresh automatically within 60 seconds of expiry and once after an
+  HTTP 401, persisting the rotated credential through the credential sink;
+  model discovery uses `https://chatgpt.com/backend-api/codex/models` with a
+  built-in fallback catalog, health checks report availability, and turns
+  stream from `https://chatgpt.com/backend-api/codex/responses` with
+  `store: false`, `stream: true`, `include: ["reasoning.encrypted_content"]`,
+  `ChatGPT-Account-ID`, `OpenAI-Beta: responses=experimental` and
+  `originator: codex_cli_rs`. When `$CODEX_HOME/auth.json` (default
+  `~/.codex/auth.json`) holds an `auth_mode: "chatgpt"` sign-in, codemason
+  offers to import its tokens without modifying the file. Stored credentials
+  skip the device flow; `/provider_reset` removes the credential and disables
+  detection. Credentials, device codes and tokens never reach logs or SSE
+  payloads, and the GUI dialogs use an "OpenAI account sign in" title with a
+  copy-code action.
 
 ## [1.0.192] - 2026-12-18
 

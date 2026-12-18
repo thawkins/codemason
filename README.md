@@ -18,7 +18,7 @@
 
 codemason is an AI coding agent with a native desktop GUI (egui, Material
 Design 3), a headless CLI, an HTTP/SSE server and an ACP endpoint. It drives
-any of 15 LLM provider integrations — cloud or local — through one agent loop
+any of 16 LLM provider integrations — cloud or local — through one agent loop
 with a large, permission-gated tool set, and compiles to a single binary
 (`cdmn`) that links only against the system C runtime (libc, libm, libgcc_s).
 
@@ -27,9 +27,9 @@ What you get out of the box:
 - **A desktop workspace** — a word-processor style window with a ribbon,
   a transcript page, dockable side panels (sessions, log, tasks,
   memory, context, agents, teams) and Material light/dark themes
-- **Any model** — Anthropic, OpenAI, Gemini, Copilot, Bedrock, Azure,
-  OpenRouter, Ollama and more; local providers are preferred when nothing is
-  configured
+- **Any model** — Anthropic, OpenAI, OpenAI Account (ChatGPT), Gemini, Copilot,
+  Bedrock, Azure, OpenRouter, Ollama and more; local providers are preferred
+  when nothing is configured
 - **Real tools, with guard rails** — file, shell, git, GitHub/GitLab, web,
   code-index, PDF and memory tools behind a per-category permission system and a
   7-layer bash validator
@@ -58,10 +58,10 @@ per-project state lives in `.codemason/`. Start with
 ## Features
 
 - **Multi-provider LLM support** — Anthropic, OpenAI (Chat Completions and the
-  Responses API), Google Gemini, Hugging Face, GitHub Copilot, xAI, Ollama (local
-  and cloud), Generic OpenAI-compatible endpoints, Azure AI Foundry, Azure Resource
-  (File), Amazon Bedrock, OpenRouter, and a Model Router cluster — 15 registry
-  entries behind an extensible provider trait
+  Responses API), OpenAI Account (ChatGPT), Google Gemini, Hugging Face, GitHub
+  Copilot, xAI, Ollama (local and cloud), Generic OpenAI-compatible endpoints,
+  Azure AI Foundry, Azure Resource (File), Amazon Bedrock, OpenRouter, and a
+  Model Router cluster — 16 registry entries behind an extensible provider trait
 
 - **Local-first defaults** — when no model is explicitly configured, codemason resolves
   to the first available local/self-hosted provider (e.g. Ollama) rather than

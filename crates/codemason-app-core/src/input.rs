@@ -1546,6 +1546,11 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
             )
         )
     {
+        // Cancelling while the OpenAI device flow is starting or waiting
+        // stops its background poll (FR-003, FR-011).
+        if let Some(cancel) = app.openai_account_device_flow.as_ref() {
+            cancel.cancel();
+        }
         app.provider_setup = None;
         app.clear_review_model_pick();
         return;
@@ -1580,7 +1585,11 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
             flow,
             user_code,
             verification_uri,
-        } => on_device_flow_pending(app, key, flow, user_code, verification_uri),
+            error,
+        } => on_device_flow_pending(app, key, flow, user_code, verification_uri, error),
+        ProviderSetupStep::OfferCodexImport { path, error } => {
+            on_offer_codex_import(app, key, path, error)
+        }
         ProviderSetupStep::SelectModel {
             provider_id,
             provider_name,
@@ -1643,6 +1652,11 @@ pub(crate) fn handle_provider_setup_key(app: &mut App, key: KeyInput) {
         ProviderSetupStep::LoadingModels { .. } => {
             // Loading state is read-only; any key besides Esc just keeps it alive.
             if key.key == Key::Esc {
+                // Cancelling while the OpenAI device flow is starting or
+                // waiting stops its background poll (FR-003, FR-011).
+                if let Some(cancel) = app.openai_account_device_flow.as_ref() {
+                    cancel.cancel();
+                }
                 app.provider_setup = None;
                 app.model_loading_state = None;
             } else {
@@ -1778,6 +1792,26 @@ fn on_select_provider(app: &mut App, key: KeyInput, selected: usize, force_key_e
                     provider_name: pname.to_string(),
                 });
                 app.start_model_discovery(pid.to_string(), pname.to_string());
+            } else if pid == "openai_account" {
+                // FR-013: a stored credential skips the device-authorization
+                // flow and goes straight to live model discovery; otherwise
+                // FR-002 starts the device-authorization flow.
+                if openai_account_has_stored_credential(app) {
+                    let _ = app // INTENTIONAL: fallible wiring/persistence call; the in-memory state is authoritative
+                        .storage
+                        .delete_setting("provider_openai_account_disabled");
+                    app.refresh_provider();
+                    app.provider_setup = Some(ProviderSetupStep::LoadingModels {
+                        provider_id: pid.to_string(),
+                        provider_name: pname.to_string(),
+                    });
+                    app.start_model_discovery(pid.to_string(), pname.to_string());
+                } else if let Some(path) = openai_account_codex_import_path() {
+                    app.provider_setup =
+                        Some(ProviderSetupStep::OfferCodexImport { path, error: None });
+                } else {
+                    start_openai_account_device_flow_setup(app);
+                }
             } else if pid == "copilot" {
                 // Copilot: try auto-discover and verify token exchange
                 let storage = app.storage.clone();
@@ -2064,6 +2098,18 @@ fn on_enter_key(
     }
 }
 
+/// Handle a key while the provider setup dialog offers the Codex CLI sign-in
+/// (FR-012).
+fn on_offer_codex_import(app: &mut App, key: KeyInput, path: String, error: Option<String>) {
+    match key.key {
+        Key::Enter => import_openai_account_from_codex(app, &path),
+        Key::Char('d') => start_openai_account_device_flow_setup(app),
+        _ => {
+            app.provider_setup = Some(ProviderSetupStep::OfferCodexImport { path, error });
+        }
+    }
+}
+
 /// Handle a key while the provider setup dialog shows the pending device-flow sign-in.
 fn on_device_flow_pending(
     app: &mut App,
@@ -2071,18 +2117,25 @@ fn on_device_flow_pending(
     flow: crate::app::DeviceFlowKind,
     user_code: String,
     verification_uri: String,
+    error: Option<String>,
 ) {
     match key.key {
         Key::Esc => {
+            if flow == crate::app::DeviceFlowKind::OpenAiAccount
+                && let Some(cancel) = app.openai_account_device_flow.as_ref()
+            {
+                cancel.cancel();
+            }
             app.provider_setup = None;
         }
-        Key::Char('c') => {
+        Key::Char('c') if !user_code.is_empty() => {
             crate::clipboard::set_clipboard_text(&user_code);
             app.status = "[ok] Device code copied to clipboard".to_string();
             app.provider_setup = Some(ProviderSetupStep::DeviceFlowPending {
                 flow,
                 user_code,
                 verification_uri,
+                error,
             });
         }
         _ => {
@@ -2093,6 +2146,7 @@ fn on_device_flow_pending(
                 flow,
                 user_code,
                 verification_uri,
+                error,
             });
         }
     }
@@ -2582,7 +2636,12 @@ fn on_reset_provider(app: &mut App, key: KeyInput, selected: usize) {
             let _ = app // INTENTIONAL: fallible wiring/persistence call; the in-memory state is authoritative
                 .storage
                 .delete_setting(&format!("provider_{pid}_last_model"));
-            if pid == "copilot" {
+            if pid == "openai_account" {
+                if let Some(cancel) = app.openai_account_device_flow.as_ref() {
+                    cancel.cancel();
+                }
+                let _ = app.storage.delete_setting("openai_account_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+            } else if pid == "copilot" {
                 let _ = app.storage.delete_setting("copilot_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
             } else if pid == "generic_openai" {
                 let _ = app.storage.delete_setting("generic_openai_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
@@ -2714,6 +2773,199 @@ fn on_gitlab_validating(app: &mut App, key: KeyInput, instance_url: String, toke
             token,
         });
     }
+}
+
+/// Whether a non-empty OpenAI account credential document is stored.
+fn openai_account_has_stored_credential(app: &App) -> bool {
+    match app.storage.get_provider_auth("openai_account") {
+        Ok(Some(document)) => !document.trim().is_empty(),
+        Ok(None) => false,
+        Err(error) => {
+            tracing::debug!(
+                error = %error,
+                "could not read the stored openai_account credential"
+            );
+            false
+        }
+    }
+}
+
+/// The Codex CLI auth file path when it holds an importable ChatGPT sign-in
+/// (FR-012).
+fn openai_account_codex_import_path() -> Option<String> {
+    let path = codemason_agent::provider::openai_account::codex_cli_auth_path()?;
+    match codemason_agent::provider::openai_account::read_codex_cli_credential(&path) {
+        Ok(Some(_)) => Some(path.display().to_string()),
+        Ok(None) => None,
+        Err(error) => {
+            tracing::debug!(
+                error = %error,
+                "could not inspect the Codex CLI credential at {}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// Copy the Codex CLI ChatGPT sign-in into `provider_auth` without modifying
+/// the Codex file (FR-012), then open model discovery for the provider.
+fn import_openai_account_from_codex(app: &mut App, path: &str) {
+    let show_failure = |app: &mut App, message: String| {
+        app.status = format!("[warn] {message}");
+        app.push_log_no_agent(crate::app::LogLevel::Warn, message.clone());
+        app.provider_setup = Some(ProviderSetupStep::OfferCodexImport {
+            path: path.to_string(),
+            error: Some(message),
+        });
+    };
+    let credential = match codemason_agent::provider::openai_account::read_codex_cli_credential(
+        std::path::Path::new(path),
+    ) {
+        Ok(Some(credential)) => credential,
+        Ok(None) => {
+            show_failure(
+                app,
+                "The Codex CLI sign-in is no longer available; choose another sign-in method."
+                    .to_string(),
+            );
+            return;
+        }
+        Err(error) => {
+            show_failure(
+                app,
+                format!("Could not read the Codex CLI sign-in: {error}"),
+            );
+            return;
+        }
+    };
+    let document = match credential.to_json() {
+        Ok(document) => document,
+        Err(error) => {
+            show_failure(
+                app,
+                format!("Could not prepare the Codex CLI sign-in for storage: {error}"),
+            );
+            return;
+        }
+    };
+    if let Err(error) = app.storage.set_provider_auth("openai_account", &document) {
+        show_failure(
+            app,
+            format!("Failed to save the OpenAI account credential: {error}"),
+        );
+        return;
+    }
+    if let Err(error) = app
+        .storage
+        .delete_setting("provider_openai_account_disabled")
+    {
+        tracing::warn!(
+            provider = "openai_account",
+            error = %error,
+            "failed to clear the openai_account disabled flag after Codex import"
+        );
+    }
+    app.refresh_provider();
+    app.attach_provider_storage();
+    app.status = "[ok] OpenAI account credential imported from Codex CLI".to_string();
+    app.push_log_no_agent(
+        crate::app::LogLevel::Info,
+        "OpenAI account credential imported from Codex CLI".to_string(),
+    );
+    tracing::info!(
+        provider = "openai_account",
+        outcome = "imported",
+        "OpenAI account credential imported from Codex CLI"
+    );
+    app.provider_setup = Some(ProviderSetupStep::LoadingModels {
+        provider_id: "openai_account".to_string(),
+        provider_name: "OpenAI Account (ChatGPT)".to_string(),
+    });
+    app.start_model_discovery(
+        "openai_account".to_string(),
+        "OpenAI Account (ChatGPT)".to_string(),
+    );
+}
+
+/// Starts the OpenAI account device-authorization flow (FR-002, FR-003,
+/// FR-004, FR-006) and spawns the background task that polls and exchanges.
+///
+/// The start call and the polling loop run off the UI thread. The task
+/// publishes [`Event::OpenAiDeviceFlowStartResult`] once the user code is
+/// available (so the dialog can show it) and [`Event::OpenAiDeviceFlowComplete`]
+/// when the credential is issued or the flow fails; it never writes storage.
+pub(crate) fn start_openai_account_device_flow_setup(app: &mut App) {
+    let handle = match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle,
+        Err(_) => {
+            app.status =
+                "[warn] Async runtime not available for OpenAI account sign-in".to_string();
+            app.provider_setup = None;
+            app.push_log_no_agent(
+                crate::app::LogLevel::Warn,
+                "OpenAI account sign-in failed: no async runtime".to_string(),
+            );
+            return;
+        }
+    };
+
+    let cancel = codemason_agent::provider::openai_account::DeviceFlowCancel::new();
+    app.openai_account_device_flow = Some(cancel.clone());
+    app.provider_setup = Some(ProviderSetupStep::LoadingModels {
+        provider_id: "openai_account".to_string(),
+        provider_name: "OpenAI Account (ChatGPT)".to_string(),
+    });
+    app.model_loading_state = Some(crate::app::ModelLoadingState {
+        provider_id: "openai_account".to_string(),
+        provider_name: "OpenAI Account (ChatGPT)".to_string(),
+        started_at: std::time::Instant::now(),
+    });
+
+    let event_bus = app.event_bus.clone();
+    handle.spawn(async move {
+        let client = codemason_agent::provider::openai_account::OpenAiAccountDeviceClient::new();
+        let start = match client.start_device_authorization().await {
+            Ok(start) => start,
+            Err(error) => {
+                event_bus.publish(codemason_agent::event::Event::OpenAiDeviceFlowStartResult {
+                    user_code: None,
+                    verification_uri: None,
+                    device_auth_id: None,
+                    interval: None,
+                    expires_in: None,
+                    error: Some(format!("{error:#}")),
+                });
+                return;
+            }
+        };
+        event_bus.publish(codemason_agent::event::Event::OpenAiDeviceFlowStartResult {
+            user_code: Some(start.user_code.clone()),
+            verification_uri: Some(start.approval_url().to_string()),
+            device_auth_id: Some(start.device_auth_id.clone()),
+            interval: Some(start.interval.as_secs()),
+            expires_in: Some(start.expires_in.as_secs()),
+            error: None,
+        });
+        let outcome = client.run_device_authorization(&start, &cancel).await;
+        let event = match outcome {
+            Ok(credential) => match credential.to_json() {
+                Ok(document) => codemason_agent::event::Event::OpenAiDeviceFlowComplete {
+                    credential: Some(document),
+                    error: None,
+                },
+                Err(error) => codemason_agent::event::Event::OpenAiDeviceFlowComplete {
+                    credential: None,
+                    error: Some(format!("{error:#}")),
+                },
+            },
+            Err(error) => codemason_agent::event::Event::OpenAiDeviceFlowComplete {
+                credential: None,
+                error: Some(format!("{error:#}")),
+            },
+        };
+        event_bus.publish(event);
+    });
 }
 
 /// Starts the Copilot device flow and spawns a background polling task.

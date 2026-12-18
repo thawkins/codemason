@@ -187,6 +187,8 @@ mod test_codeindex_indicators;
 mod test_codeindex_skillgen;
 #[path = "test_codeindex_toggle_safety.rs"]
 mod test_codeindex_toggle_safety;
+#[path = "test_codexauth_e2e.rs"]
+mod test_codexauth_e2e;
 #[path = "test_command_catalog.rs"]
 mod test_command_catalog;
 #[path = "test_compaction_result.rs"]
@@ -399,6 +401,12 @@ mod test_new_command;
 mod test_new_session_dialog;
 #[path = "test_open_in.rs"]
 mod test_open_in;
+#[path = "test_openai_account_flow.rs"]
+mod test_openai_account_flow;
+#[path = "test_openai_account_health.rs"]
+mod test_openai_account_health;
+#[path = "test_openai_account_provider_list.rs"]
+mod test_openai_account_provider_list;
 #[path = "test_osinfo_command.rs"]
 mod test_osinfo_command;
 #[path = "test_osinfo_registration.rs"]

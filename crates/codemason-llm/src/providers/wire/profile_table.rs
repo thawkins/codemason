@@ -16,7 +16,7 @@
 //! defaulted contract, because a defaulted profile would be a silent, wrong
 //! answer for exactly the case the assertion exists to catch.
 //!
-//! ## Six families, fifteen providers
+//! ## Six families, sixteen providers
 //!
 //! The families are the six wire formats the tree actually implements:
 //! `OPENAI_CHAT` (chat completions), `ANTHROPIC_MESSAGES`, `GEMINI`,
@@ -24,12 +24,14 @@
 //! `/api/chat` shape). [`FAMILIES`] lists each one exactly once, under its
 //! `const` name in lower case, which is what turns "one profile per family" into
 //! an assertion: the table is many-to-one, so on its own it cannot tell a shared
-//! declared contract from fifteen literals that happen to be equal today. Several
+//! declared contract from sixteen literals that happen to be equal today. Several
 //! providers share a family because they speak the same wire format: `openai`,
 //! `azure_foundry`, `copilot`, `openrouter`, `xai`, `generic_openai`,
 //! `huggingface` and local `ollama` all build their request body through
 //! `OpenAiCompat`, and `huggingface`'s `t_` tool-name prefix is a name
 //! transformation inside the same envelope, not a different contract.
+//! `openai_responses` and `openai_account` share `OPENAI_RESPONSES`: the Codex
+//! inference endpoint is a Responses API call.
 //!
 //! ## Two providers have a second client behind the same id
 //!
@@ -239,6 +241,7 @@ pub const PROVIDER_WIRE: &[(&str, ToolWireProfile)] = &[
     ("ollama", OPENAI_CHAT),
     ("ollama_cloud", OLLAMA_NATIVE),
     ("openai", OPENAI_CHAT),
+    ("openai_account", OPENAI_RESPONSES),
     ("openai_responses", OPENAI_RESPONSES),
     ("openrouter", OPENAI_CHAT),
     ("router", OPENAI_CHAT),

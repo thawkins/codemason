@@ -40,6 +40,8 @@ mod test_memory_api;
 mod test_ms04_server_guards;
 #[path = "test_ms6_hardening.rs"]
 mod test_ms6_hardening;
+#[path = "test_openai_account_events.rs"]
+mod test_openai_account_events;
 #[path = "test_openai_surface.rs"]
 mod test_openai_surface;
 #[path = "test_openapi_document.rs"]

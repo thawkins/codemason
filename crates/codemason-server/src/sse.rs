@@ -443,6 +443,8 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::GitLabSetupComplete { .. } => "gitlab_setup_complete",
         Event::CopilotTokenExchangeResult { .. } => "copilot_token_exchange_result",
         Event::CopilotDeviceFlowStartResult { .. } => "copilot_device_flow_start_result",
+        Event::OpenAiDeviceFlowStartResult { .. } => "openai_device_flow_start_result",
+        Event::OpenAiDeviceFlowComplete { .. } => "openai_device_flow_complete",
         Event::ServiceStartError { .. } => "service_start_error",
         Event::ProviderLoadingStarted { .. } => "provider_loading_started",
         Event::ProviderLoadingFinished { .. } => "provider_loading_finished",
@@ -1344,6 +1346,31 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             "interval": interval,
             "error": error,
         })),
+        Event::OpenAiDeviceFlowStartResult {
+            user_code,
+            verification_uri,
+            device_auth_id,
+            interval,
+            expires_in,
+            error,
+        } => to_data(&serde_json::json!({
+            // FR-018: the user code and device authorization id are secrets;
+            // the SSE stream receives presence flags only.
+            "user_code_present": user_code.as_ref().is_some_and(|c| !c.is_empty()),
+            "verification_uri": verification_uri,
+            "device_auth_id_present": device_auth_id.as_ref().is_some_and(|c| !c.is_empty()),
+            "interval": interval,
+            "expires_in": expires_in,
+            "error": error,
+        })),
+        Event::OpenAiDeviceFlowComplete { credential, error } => {
+            to_data(&serde_json::json!({
+                // FR-018: the credential document carries access, refresh and id
+                // tokens; the SSE stream receives presence only.
+                "credential_present": credential.as_ref().is_some_and(|c| !c.is_empty()),
+                "error": error,
+            }))
+        }
         Event::SecurityVerdict {
             session_id,
             tool,

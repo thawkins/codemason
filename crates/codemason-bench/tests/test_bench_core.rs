@@ -292,6 +292,52 @@ fn test_resolve_model_context_uses_registry_config_storage_and_explicit_thinking
 }
 
 #[test]
+fn test_resolve_model_context_uses_openai_account_api_base_url() {
+    // NFR-003: the OpenAI account inference base URL is overridable through the
+    // provider's `api.base_url` configuration (and a stored setting).
+    let storage = Storage::open_in_memory().expect("in-memory storage");
+    let registry = provider::create_default_registry();
+    let mut config = Config::default();
+    config.provider.insert(
+        "openai_account".to_string(),
+        serde_json::from_value(serde_json::json!({
+            "api": { "base_url": "http://127.0.0.1:9999/backend-api/codex" }
+        }))
+        .expect("provider config from json"),
+    );
+
+    let resolved = resolve_model_context(
+        "openai_account/gpt-5.1-codex",
+        &registry,
+        &storage,
+        &config,
+        None,
+    )
+    .expect("resolve model context");
+    assert_eq!(resolved.provider_id, "openai_account");
+    assert_eq!(
+        resolved.base_url.as_deref(),
+        Some("http://127.0.0.1:9999/backend-api/codex")
+    );
+
+    storage
+        .set_setting("openai_account_api_base", "http://127.0.0.1:8888/codex")
+        .expect("set api base");
+    let resolved = resolve_model_context(
+        "openai_account/gpt-5.1-codex",
+        &registry,
+        &storage,
+        &config,
+        None,
+    )
+    .expect("resolve model context");
+    assert_eq!(
+        resolved.base_url.as_deref(),
+        Some("http://127.0.0.1:8888/codex")
+    );
+}
+
+#[test]
 fn test_init_suite_reuses_existing_valid_data_root() {
     let root = crate::test_temp_dir().expect("tempdir");
     let first = init_suite(root.path(), "humaneval", false, false).expect("first init");

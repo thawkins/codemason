@@ -189,6 +189,7 @@ impl App {
             launch_root,
             git_branch,
             provider_setup: None,
+            openai_account_device_flow: None,
             review_model_pick: false,
             review_model_pick_result: None,
             configured_provider,

@@ -11548,6 +11548,19 @@ impl codemason_types::provider_auth::ProviderAuthSource for Storage {
     fn get_provider_auth(&self, provider_id: &str) -> Result<Option<String>> {
         Self::get_provider_auth(self, provider_id)
     }
+
+    fn get_setting(&self, key: &str) -> Result<Option<String>> {
+        Self::get_setting(self, key)
+    }
+}
+
+/// `codemason-llm` persists a provider credential it rotated itself through
+/// this sink so it does not depend on `codemason-storage` (spec `codexauth`
+/// D-5).
+impl codemason_types::provider_auth::ProviderAuthSink for Storage {
+    fn set_provider_auth(&self, provider_id: &str, credential: &str) -> Result<()> {
+        Self::set_provider_auth(self, provider_id, credential)
+    }
 }
 
 /// Whether the session row for `binding` is still bound to that same request

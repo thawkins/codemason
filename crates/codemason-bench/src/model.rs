@@ -161,10 +161,27 @@ impl LiveBenchModelRunner {
         if provider_registry.get(&selection.provider_id).is_none() {
             bail!("unknown provider '{}'", selection.provider_id);
         }
-        let api_key = storage
-            .get_provider_auth(&selection.provider_id)
-            .with_context(|| format!("read auth for provider '{}'", selection.provider_id))?
-            .unwrap_or_default();
+        let api_key = if selection.provider_id
+            == codemason_llm::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID
+        {
+            // FR-007: stored document first, then an importable Codex CLI
+            // sign-in, returned whole for the provider client.
+            let stored = storage
+                .get_provider_auth(&selection.provider_id)
+                .with_context(|| format!("read auth for provider '{}'", selection.provider_id))?;
+            let codex_path = codemason_llm::provider::openai_account::codex_cli_auth_path();
+            let credential =
+                codemason_llm::provider::openai_account::resolve_credential_from_sources(
+                    stored.as_deref(),
+                    codex_path.as_deref(),
+                )?;
+            credential.to_json()?
+        } else {
+            storage
+                .get_provider_auth(&selection.provider_id)
+                .with_context(|| format!("read auth for provider '{}'", selection.provider_id))?
+                .unwrap_or_default()
+        };
         Ok(Self {
             selection,
             provider_registry,
@@ -451,6 +468,21 @@ fn resolve_base_url(provider_id: &str, storage: &Storage, config: &Config) -> Op
                     .and_then(|api| api.base_url.clone())
             })
             .or_else(|| codemason_llm::provider::env_key::provider_env_base_url("azure_foundry")),
+        // NFR-003: the OpenAI account inference base URL is overridable
+        // through the provider's `api.base_url` configuration.
+        "openai_account" => storage
+            .get_setting("openai_account_api_base")
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                config
+                    .provider
+                    .get("openai_account")
+                    .and_then(|provider| provider.api.as_ref())
+                    .and_then(|api| api.base_url.clone())
+                    .filter(|s| !s.trim().is_empty())
+            }),
         _ => None,
     }
 }

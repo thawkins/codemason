@@ -412,6 +412,101 @@ fn working_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// Install `storage` as the process-wide provider credential sink (spec
+/// `codexauth` D-5).
+///
+/// Every front end shares this startup, so a provider that rotates its refresh
+/// token mid-turn (including the headless `run`, `serve` and ACP paths) can
+/// persist the rotated credential without holding a storage handle.
+fn install_provider_auth_sink(storage: &Arc<Storage>) {
+    let concrete: Arc<Storage> = Arc::clone(storage);
+    let sink: Arc<dyn codemason_types::provider_auth::ProviderAuthSink> = concrete;
+    codemason_types::provider_auth::set_provider_auth_sink(Some(sink));
+}
+
+/// The provider an entry point should health-check at startup: the active
+/// model's provider when there is one, otherwise the remembered selected model
+/// or the configured provider detected from storage.
+fn startup_provider_id(storage: &Storage, model: Option<&agent::ModelRef>) -> Option<String> {
+    if let Some(model) = model {
+        return Some(model.provider_id.clone());
+    }
+    let selected = match storage.get_setting("selected_model") {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::debug!(error = %error, "could not read the selected_model setting");
+            None
+        }
+    };
+    if let Some(selected) = selected
+        && let Some((provider_id, _)) = selected.split_once('/')
+    {
+        return Some(provider_id.to_string());
+    }
+    codemason_app_core::app::App::detect_provider(storage).map(|provider| provider.id)
+}
+
+/// FR-021: when `openai_account` is the configured provider, request its model
+/// list with the stored credential inside the eight-second health budget and
+/// report it unavailable when the check fails. Other providers are left to
+/// their own health paths.
+async fn check_entry_provider_health(
+    storage: &Arc<Storage>,
+    config: &Config,
+    provider_id: Option<&str>,
+) {
+    if provider_id != Some(provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID) {
+        return;
+    }
+    let stored =
+        match storage.get_provider_auth(provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID) {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::debug!(
+                    error = %error,
+                    "could not read the openai_account credential for the health check"
+                );
+                None
+            }
+        };
+    let setting = match storage.get_setting("openai_account_api_base") {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::debug!(error = %error, "could not read the openai_account_api_base setting");
+            None
+        }
+    };
+    let base_url = setting.filter(|url| !url.trim().is_empty()).or_else(|| {
+        config
+            .provider
+            .get(provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID)
+            .and_then(|provider| provider.api.as_ref())
+            .and_then(|api| api.base_url.clone())
+            .filter(|url| !url.trim().is_empty())
+    });
+    let started = Instant::now();
+    let available = provider::openai_account::check_openai_account_health(
+        stored.as_deref(),
+        base_url.as_deref(),
+    )
+    .await;
+    if available {
+        tracing::info!(
+            provider = provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID,
+            available = true,
+            elapsed_ms = started.elapsed().as_millis(),
+            "Provider health check completed"
+        );
+    } else {
+        tracing::warn!(
+            provider = provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID,
+            available = false,
+            elapsed_ms = started.elapsed().as_millis(),
+            "provider unavailable: OpenAI account model-list health check failed"
+        );
+    }
+}
+
 /// Run the dry-run readiness check and exit the process.
 ///
 /// This helper is intentionally terminal: it prints the report and calls
@@ -506,8 +601,13 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
 
     let (db_path, storage) = open_storage(&config, &mut startup)?;
 
+    // Spec `codexauth` D-5: install the process-wide credential sink for every
+    // entry point (headless `run`, `serve`, ACP and the GUI) so a mid-turn
+    // refresh persists the rotated refresh token.
+    install_provider_auth_sink(&storage);
+
     let (event_bus, provider_registry, tool_registry) =
-        create_event_bus_and_registries(&storage, &mut startup);
+        create_event_bus_and_registries(&storage, &config, &mut startup);
 
     let permission_checker = create_permission_checker(&config, &mut startup);
 
@@ -851,6 +951,7 @@ fn open_storage(config: &Config, startup: &mut StartupTimings) -> Result<(PathBu
 /// The event bus, the provider registry and the tool registry.
 fn create_event_bus_and_registries(
     storage: &Arc<Storage>,
+    config: &Config,
     startup: &mut StartupTimings,
 ) -> (
     Arc<EventBus>,
@@ -863,7 +964,7 @@ fn create_event_bus_and_registries(
     tracing::debug!(capacity = 2048, "Event bus created");
 
     // Create registries
-    let (provider_registry, tool_registry) = build_registries(storage);
+    let (provider_registry, tool_registry) = build_registries(storage, config);
     let provider_count = provider_registry.list().len();
     let tool_count = tool_registry.list().len();
     startup.record("Provider & tool registries", t0.elapsed());
@@ -1644,6 +1745,7 @@ fn seed_secret_registry(storage: &Arc<Storage>) {
 /// Build the provider and tool registries and wire storage into providers.
 fn build_registries(
     storage: &Arc<Storage>,
+    config: &Config,
 ) -> (Arc<provider::ProviderRegistry>, Arc<tool::ToolRegistry>) {
     let provider_registry = Arc::new(provider::create_default_registry());
     // Attach the provider registry to the router so it can delegate to
@@ -1662,6 +1764,23 @@ fn build_registries(
         .and_then(|p| p.downcast_ref::<codemason_llm::providers::openrouter::OpenRouterProvider>())
     {
         openrouter_provider.set_storage(Arc::clone(&storage));
+    }
+    // Attach storage and the configured Codex base URL to the OpenAI account
+    // provider so model discovery resolves the stored credential (FR-015,
+    // NFR-003).
+    if let Some(account_provider) = provider_registry
+        .get_as_any("openai_account")
+        .and_then(|p| {
+            p.downcast_ref::<codemason_llm::providers::openai_account::OpenAiAccountProvider>()
+        })
+    {
+        account_provider.set_storage(Arc::clone(&storage));
+        let base_url = config
+            .provider
+            .get("openai_account")
+            .and_then(|provider| provider.api.as_ref())
+            .and_then(|api| api.base_url.as_deref());
+        account_provider.set_base_url(base_url);
     }
     let tool_registry = Arc::new(tool::create_default_registry());
     (provider_registry, tool_registry)
@@ -1981,6 +2100,8 @@ async fn run_plain_interactive(
 
     let mut resolved_agent = resolved_agent.clone();
     let config_guard = config.read().await;
+    let provider_id = startup_provider_id(storage, resolved_agent.model.as_ref());
+    check_entry_provider_health(storage, &config_guard, provider_id.as_deref()).await;
     // No `App` is built on this path either, so the watcher is started here:
     // a request bound from the plain interactive mode is polled like any
     // other. It is started with its consumer in the same step, because a
@@ -2092,6 +2213,8 @@ async fn run_headless(
     tracing::info!("Starting headless run mode");
     let mut resolved_agent = resolved_agent.clone();
     let config_guard = config.read().await;
+    let provider_id = startup_provider_id(storage, resolved_agent.model.as_ref());
+    check_entry_provider_health(storage, &config_guard, provider_id.as_deref()).await;
     // A headless run builds no `App`, so this is the only place the Auto-fix
     // watcher can start for it: a request bound by a tool call in this run is
     // then polled like any other (see `start_headless_autofix`). Its consumer
@@ -2229,6 +2352,15 @@ async fn serve(
     session_processor: Arc<SessionProcessor>,
 ) -> Result<()> {
     tracing::info!(address = %addr, "Starting HTTP server");
+    // FR-021: health-check the configured OpenAI account provider at startup
+    // without delaying the listener; a failure logs the provider unavailable.
+    let health_provider = startup_provider_id(&storage, None);
+    let health_storage = Arc::clone(&storage);
+    let health_config = { config.read().await.clone() };
+    tokio::spawn(async move {
+        check_entry_provider_health(&health_storage, &health_config, health_provider.as_deref())
+            .await;
+    });
     // FR-012, FR-024, FR-032: when the OpenAI-compatible surface is
     // explicitly enabled, its bearer token must be configured. The token
     // is the server's one bearer token (FR-024) - codemason does not run a

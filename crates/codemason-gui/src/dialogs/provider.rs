@@ -440,16 +440,37 @@ fn view(step: &ProviderSetupStep) -> StepView {
             flow,
             user_code,
             verification_uri,
+            error,
         } => {
             let title = match flow {
                 DeviceFlowKind::Copilot => "Copilot sign in",
                 DeviceFlowKind::GitHub => "GitHub sign in",
+                DeviceFlowKind::OpenAiAccount => "OpenAI account sign in",
             };
             let mut view = StepView::new(title, "c copy code  Esc cancel");
-            view.lines.push(format!("Open {verification_uri}"));
-            view.lines.push(format!("and enter the code {user_code}"));
+            if !user_code.is_empty() || !verification_uri.is_empty() {
+                view.lines.push(format!("Open {verification_uri}"));
+                view.lines.push(format!("and enter the code {user_code}"));
+            }
+            view.error = error.clone();
             view.buttons = vec![
                 ("Copy code", plain(Key::Char('c'))),
+                (CANCEL, plain(Key::Esc)),
+            ];
+            view
+        }
+        ProviderSetupStep::OfferCodexImport { path, error } => {
+            let mut view = StepView::new(
+                "Import Codex CLI sign-in",
+                "Enter import  d use device code  Esc cancel",
+            );
+            view.lines
+                .push("Found an existing ChatGPT sign-in from the Codex CLI.".to_string());
+            view.lines.push(format!("File: {path}"));
+            view.error = error.clone();
+            view.buttons = vec![
+                ("Import sign-in", plain(Key::Enter)),
+                ("Use device code", plain(Key::Char('d'))),
                 (CANCEL, plain(Key::Esc)),
             ];
             view
@@ -540,6 +561,7 @@ fn set_selected(app: &mut App, index: usize) {
         Some(
             ProviderSetupStep::EnterKey { .. }
             | ProviderSetupStep::DeviceFlowPending { .. }
+            | ProviderSetupStep::OfferCodexImport { .. }
             | ProviderSetupStep::LoadingModels { .. }
             | ProviderSetupStep::SelectModel { .. }
             | ProviderSetupStep::Done { .. }

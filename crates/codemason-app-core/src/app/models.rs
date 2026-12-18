@@ -1475,6 +1475,10 @@ impl App {
     /// `ProviderLoadingStarted` / `ProviderLoadingFinished` events so the UI
     /// can show a spinner and populate the picker when results arrive.
     pub(crate) fn start_model_discovery(&self, provider_id: String, provider_name: String) {
+        // Providers that discover from a stored credential (OpenRouter, the
+        // OpenAI account) need the storage handle attached before the task
+        // starts; a front end that skipped `run_startup` still works.
+        self.attach_provider_storage();
         let registry = self.provider_registry.clone();
         let event_bus = self.event_bus.clone();
         event_bus.publish(Event::ProviderLoadingStarted {
@@ -2041,6 +2045,7 @@ impl App {
         self.session.provider_health.store(0, Ordering::Relaxed);
         let health = self.session.provider_health.clone();
         let storage = self.storage.clone();
+        let cwd_path = self.cwd_path.clone();
 
         tokio::spawn(async move {
             // Resolve the copilot token inside the async task so the `gh`
@@ -2080,6 +2085,55 @@ impl App {
                     } else {
                         false
                     }
+                }
+                // FR-021: request the account's model list with the stored
+                // credential inside the 8-second health budget and report the
+                // provider unavailable when that check fails. The Codex API
+                // base URL override (`api.base_url`) is honoured so a mock
+                // server can exercise this check (NFR-003).
+                "openai_account" => {
+                    let stored = match storage.get_provider_auth("openai_account") {
+                        Ok(value) => value,
+                        Err(error) => {
+                            tracing::debug!(
+                                error = %error,
+                                "could not read the openai_account credential for the health check"
+                            );
+                            None
+                        }
+                    };
+                    let setting = match storage.get_setting("openai_account_api_base") {
+                        Ok(value) => value,
+                        Err(error) => {
+                            tracing::debug!(
+                                error = %error,
+                                "could not read the openai_account_api_base setting"
+                            );
+                            None
+                        }
+                    };
+                    let base_url = setting
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| match codemason_agent::Config::load_for(&cwd_path) {
+                            Ok(cfg) => cfg
+                                .provider
+                                .get("openai_account")
+                                .and_then(|p| p.api.as_ref())
+                                .and_then(|api| api.base_url.clone())
+                                .filter(|s| !s.trim().is_empty()),
+                            Err(error) => {
+                                tracing::debug!(
+                                    error = %error,
+                                    "could not load the configuration for the openai_account health check"
+                                );
+                                None
+                            }
+                        });
+                    codemason_agent::provider::openai_account::check_openai_account_health(
+                        stored.as_deref(),
+                        base_url.as_deref(),
+                    )
+                    .await
                 }
                 // For API-key providers we trust the key is present
                 _ => true,

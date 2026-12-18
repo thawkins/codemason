@@ -11,7 +11,7 @@ configuration, and common workflows.
 
 - **Rust 1.95+** (edition 2024) — install via [rustup](https://rustup.rs)
 - **cargo-nextest** to run the tests — `cargo install cargo-nextest --locked`
-- An LLM provider: **Anthropic**, **OpenAI**, **Hugging Face**, **Amazon Bedrock**, or a local **Ollama** server
+- An LLM provider: **Anthropic**, **OpenAI** (API key or **OpenAI Account (ChatGPT)**), **Hugging Face**, **Amazon Bedrock**, or a local **Ollama** server
 
 ## Installation
 
@@ -45,8 +45,8 @@ cdmn        # launch codemason (opens the GUI window)
 ```
 
 The dialog walks you through:
-1. **Selecting a provider** (Anthropic, OpenAI, Google Gemini, Hugging Face, GitHub Copilot, Amazon Bedrock, OpenRouter, or Ollama)
-2. **Entering your API key** (if required — Copilot auto-discovers, Ollama needs none, OpenRouter needs `OPENROUTER_API_KEY`)
+1. **Selecting a provider** (Anthropic, OpenAI, OpenAI Account (ChatGPT), Google Gemini, Hugging Face, GitHub Copilot, Amazon Bedrock, OpenRouter, or Ollama)
+2. **Entering your API key** (if required — Copilot auto-discovers, Ollama needs none, OpenRouter needs `OPENROUTER_API_KEY`; OpenAI Account (ChatGPT) signs in with a browser code or imports an existing Codex CLI sign-in)
 3. **Choosing a model** from the provider's available models
 
 Every step is a list wearing the same calm-slate chrome the `/plugins` and
@@ -82,6 +82,29 @@ export OPENAI_API_KEY="sk-..."
 # or store persistently:
 cdmn auth openai sk-your-key-here
 ```
+
+### Option B2: OpenAI Account (ChatGPT — Browser Sign-in, No API Key)
+
+If you have a ChatGPT subscription instead of an OpenAI platform API key, you
+can sign in with your OpenAI account using the same device-authorization flow
+as GitHub Copilot:
+
+1. Run `/provider` in the GUI or TUI (or open the provider setup dialog).
+2. Choose **OpenAI Account (ChatGPT)** — it is listed immediately below
+   **OpenAI (GPT)** in the provider picker.
+3. If codemason finds an existing Codex CLI sign-in at `$CODEX_HOME/auth.json`
+   (default `~/.codex/auth.json`) whose `auth_mode` is `"chatgpt"`, accept the
+   import offer to copy its tokens. Otherwise open the approval page
+   `https://auth.openai.com/codex/device`, enter the short code shown in the
+   dialog, and wait for model discovery to finish.
+4. Pick a model from the model picker and start using the session.
+
+The credential is stored in the encrypted `provider_auth` store and refreshed
+automatically (including a single retry after an HTTP 401). The Codex CLI
+`auth.json` file is only read during import and is never modified. There is no
+environment variable for this provider; use `/provider` to sign in and
+`/provider_reset` to remove the stored credential. Once signed in, you can also
+select it with `cdmn run --model openai_account/<model>`.
 
 ### Option C: Google Gemini
 
@@ -182,7 +205,7 @@ Bedrock supports both Anthropic Claude models (via Messages API) and
 non-Anthropic models like Amazon Nova and Meta Llama (via Converse API).
 No API key is needed — authentication uses your AWS credentials.
 
-**API key resolution order:** environment variable → provider auto-discovery (Copilot, OpenRouter discovery without chat) → database.
+**API key resolution order:** environment variable → provider auto-discovery (Copilot, OpenRouter discovery without chat) → database. **OpenAI Account (ChatGPT)** has no environment variable: it signs in through `/provider` and stores/refreshes its credential in the encrypted database.
 
 ---
 

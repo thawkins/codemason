@@ -51,6 +51,7 @@ fn test_registry_register_get_list_and_default() {
         "copilot",
         "gemini",
         "openai",
+        "openai_account",
         "openai_responses",
         "huggingface",
         "generic_openai",

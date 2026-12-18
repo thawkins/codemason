@@ -5082,6 +5082,27 @@ impl SessionProcessor {
             );
         }
 
+        // OpenAI Account (ChatGPT): resolution returns the stored document whole
+        // (FR-007) - or an importable Codex CLI sign-in - after refreshing it
+        // when the access token is within the refresh margin (FR-009). A
+        // missing credential fails naming `/provider` (FR-014).
+        if provider_id == crate::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID {
+            let pid = provider_id.to_string();
+            let stored = self.storage_op(move |s| s.get_provider_auth(&pid)).await?;
+            let credential = crate::provider::openai_account::resolve_credential_for_request(
+                stored.as_deref(),
+                crate::provider::openai_account::now_unix_secs(),
+            )
+            .await?;
+            let document = credential.to_json()?;
+            // ANTIPAT 3.6: register the credential material for redaction.
+            crate::sanitize::register_secret(&credential.access_token);
+            crate::sanitize::register_secret(&credential.refresh_token);
+            crate::sanitize::register_secret(&credential.id_token);
+            crate::sanitize::register_secret(&document);
+            return Ok(document);
+        }
+
         // Copilot: prefer DB-stored device flow token (works for token
         // exchange), then fall back to env var -> IDE discovery.
         if provider_id == "copilot" {

@@ -59,6 +59,30 @@ impl super::App {
         {
             openrouter.set_storage(Arc::clone(&self.storage));
         }
+        if let Some(account) = self
+            .provider_registry
+            .get_as_any("openai_account")
+            .and_then(|p| {
+                p.downcast_ref::<codemason_llm::providers::openai_account::OpenAiAccountProvider>()
+            })
+        {
+            account.set_storage(Arc::clone(&self.storage));
+            let base_url = match codemason_agent::Config::load_for(&self.cwd_path) {
+                Ok(config) => config
+                    .provider
+                    .get("openai_account")
+                    .and_then(|provider| provider.api.as_ref())
+                    .and_then(|api| api.base_url.clone()),
+                Err(error) => {
+                    tracing::debug!(
+                        error = %error,
+                        "could not load config for openai_account model discovery base URL"
+                    );
+                    None
+                }
+            };
+            account.set_base_url(base_url.as_deref());
+        }
     }
 
     /// Focus the first session of a launch.
