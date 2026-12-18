@@ -1522,6 +1522,11 @@ through its configured API URL. When it cannot merge it raises a `Can't merge`
 box naming the request and what holds it (a failing or unfinished check, a
 conflict, an unresolved review thread, a reviewer still asking for changes)
 rather than a click that appears to do nothing.
+Every ribbon entry describes what it does in a one-sentence tooltip that
+appears once the pointer rests on it, and the Agent > Run group's entries read
+in the order the work happens: **Wrap it**, **Review it**, **Check it**,
+**Merge it**. The title strip's quick-access buttons keep their short label
+hover instead.
 Auto-merge belongs to that one request: when the session is bound to a
 different request (a new pull request the agent opens, say), it is off again
 until you turn it on for the new one. A GitHub App that is installed on the

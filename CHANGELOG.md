@@ -4,6 +4,13 @@
 
 ### Added
 
+- Desktop GUI: every ribbon entry shows a one-sentence Material tooltip once
+  the pointer rests on it (the title strip's quick-access buttons keep their
+  short label hover). The **Agent > Run** group's pull-request entries now read
+  in workflow order - **Wrap it**, **Review it**, **Check it**, **Merge it** -
+  with **Review it** and **Check it** moved ahead of **Merge it** so the first
+  action taken sits first.
+
 - OpenAI Account (ChatGPT) provider (spec `codexauth`, `specs/codexauth/`):
   `openai_account` ("OpenAI Account (ChatGPT)") is registered immediately after
   `OpenAI (GPT)` in the provider registry, provider picker and setup flow. It

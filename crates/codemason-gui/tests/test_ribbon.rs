@@ -111,7 +111,13 @@ fn test_ribbon_commands_are_ones_the_window_has() {
 
 #[test]
 fn test_ribbon_items_carry_a_one_sentence_tooltip() {
-    for item in items() {
+    // Only the band's entries draw their tooltip; the title strip's
+    // quick-access buttons keep `icon_button`'s label hover.
+    let band = TABS
+        .iter()
+        .flat_map(|tab| tab.groups.iter())
+        .flat_map(|group| group.items.iter());
+    for item in band {
         let tip = item.tooltip;
         assert!(!tip.is_empty(), "{} has no tooltip", item.label);
         assert!(
@@ -140,7 +146,11 @@ fn test_ribbon_items_carry_a_one_sentence_tooltip() {
 }
 
 #[test]
-fn test_ribbon_entry_shows_its_tooltip_on_hover() {
+fn test_ribbon_entry_shows_its_tooltip_once_the_pointer_rests() {
+    // The tooltip waits for `rested_for_tooltip`'s delay, as the sessions
+    // pane's row cards and egui's own tooltips do: crossing an entry flashes
+    // nothing, and resting on it shows the tooltip and schedules the frame
+    // that draws it.
     let mut rig = rig("codemason-dark");
     let compact = TABS[HOME_TAB]
         .groups
@@ -150,17 +160,25 @@ fn test_ribbon_entry_shows_its_tooltip_on_hover() {
         .expect("Compact entry");
     assert!(
         rig.harness.query_by_label(compact.tooltip).is_none(),
-        "the tooltip showed before the pointer rested on the entry"
+        "the tooltip showed before the pointer arrived"
     );
     {
         let node = rig.harness.get_by_label("Compact");
         node.hover();
     }
-    rig.harness.run();
-    rig.harness.run();
+    // The frame the pointer arrives on and the one after it: the pointer is
+    // still travelling and the delay has not run, so nothing is drawn.
+    for _ in 0..2 {
+        rig.harness.step();
+        assert!(
+            rig.harness.query_by_label(compact.tooltip).is_none(),
+            "a tooltip shown before the pointer rested"
+        );
+    }
+    rig.harness.run_steps(8);
     assert!(
         rig.harness.query_by_label(compact.tooltip).is_some(),
-        "hovering Compact did not show its tooltip: {}",
+        "resting on Compact did not show its tooltip: {}",
         compact.tooltip
     );
 }

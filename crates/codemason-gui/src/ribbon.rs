@@ -50,7 +50,7 @@ use egui::{CornerRadius, Rect, Response, Role, Sense, Stroke, Vec2, WidgetInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::icons::Icon;
-use crate::material::feedback::plain_tooltip;
+use crate::material::feedback::{plain_tooltip, rested_for_tooltip};
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::{
     content_colour, icon_galley, label_large, motion_time, paint_focus_ring, paint_state_layer,
@@ -114,7 +114,10 @@ pub struct RibbonItem {
     pub icon: Icon,
     /// What a click runs.
     pub action: RibbonAction,
-    /// One sentence describing what the entry does, shown on hover.
+    /// One sentence describing what the entry does, shown once the pointer
+    /// rests on it by the ribbon band's buttons; the title strip's
+    /// quick-access buttons keep their `icon_button` label hover and show no
+    /// tooltip.
     pub tooltip: &'static str,
 }
 
@@ -1047,7 +1050,14 @@ fn ribbon_button(ui: &mut egui::Ui, palette: &Palette, item: &RibbonItem, rect: 
     );
     ui.painter().galley(text_pos, text, content);
     paint_focus_ring(ui, &response, corner, palette);
-    plain_tooltip(response, palette, item.tooltip)
+    // Rest-gated like the sessions pane's row cards and egui's own tooltips:
+    // sweeping the pointer across a tab's band must not flash a tooltip under
+    // every entry it crosses.
+    if rested_for_tooltip(ui.ctx()) {
+        plain_tooltip(response, palette, item.tooltip)
+    } else {
+        response
+    }
 }
 
 /// File name of the persisted ribbon state inside the codemason config
