@@ -808,6 +808,124 @@ impl App {
         Self::get_configured_providers_impl(storage)
     }
 
+    /// The ids, in [`PROVIDER_LIST`] order, of the providers that have a
+    /// credential stored in the encrypted credential store.
+    ///
+    /// Only a stored credential is listed: a provider configured from an
+    /// environment variable has nothing here for codemason to clear, and an
+    /// empty stored value (the marker keyless providers such as Ollama keep) is
+    /// not a credential. These are the providers whose stored credential
+    /// [`Self::clear_provider_credential`] removes.
+    ///
+    /// # Returns
+    ///
+    /// The provider ids with a stored credential, in [`PROVIDER_LIST`] order.
+    #[must_use]
+    pub fn providers_with_stored_credentials(&self) -> Vec<&'static str> {
+        let stored = match self.storage.stored_provider_credential_ids() {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::debug!(
+                    error = %error,
+                    "could not list the providers with a stored credential"
+                );
+                return Vec::new();
+            }
+        };
+        PROVIDER_LIST
+            .iter()
+            .filter(|(id, _)| stored.iter().any(|stored_id| stored_id == id))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Clear the stored credential of `provider_id` and forget the provider.
+    ///
+    /// Removes the credential from the encrypted credential store, records the
+    /// provider as opted out (`provider_{id}_disabled`) so an environment
+    /// variable does not bring it straight back, drops the model remembered for
+    /// it, and - when it was the active provider - clears the active model so
+    /// nothing keeps naming a provider that has no credential.
+    ///
+    /// # Arguments
+    ///
+    /// * `provider_id` - the provider's id in [`PROVIDER_LIST`].
+    pub fn clear_provider_credential(&mut self, provider_id: &str) {
+        let _ = self.storage.delete_provider_auth(provider_id); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+        let _ = self // INTENTIONAL: fallible wiring/persistence call; the in-memory state is authoritative
+            .storage
+            .set_setting(&format!("provider_{provider_id}_disabled"), "true");
+        // Clear provider-specific settings
+        let _ = self // INTENTIONAL: fallible wiring/persistence call; the in-memory state is authoritative
+            .storage
+            .delete_setting(&format!("provider_{provider_id}_last_model"));
+        if provider_id == "openai_account" {
+            if let Some(cancel) = self.openai_account_device_flow.as_ref() {
+                cancel.cancel();
+            }
+            let _ = self.storage.delete_setting("openai_account_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+        } else if provider_id == "copilot" {
+            let _ = self.storage.delete_setting("copilot_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+        } else if provider_id == "generic_openai" {
+            let _ = self.storage.delete_setting("generic_openai_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+        } else if provider_id == "azure_foundry" {
+            let _ = self.storage.delete_setting("azure_foundry_api_base"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+        }
+        let is_active = self
+            .configured_provider
+            .as_ref()
+            .is_some_and(|p| p.id == provider_id);
+        if is_active {
+            self.configured_provider = None;
+            self.session.selected_model = None;
+            self.session.selected_model_ctx_window = None;
+            self.session.selected_thinking_level = None;
+            let _ = self.storage.delete_setting("selected_model"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+            let _ = self.storage.delete_setting("selected_model_ctx_window"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+            let _ = self.storage.delete_setting("thinking_level"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+            let _ = self.storage.delete_setting("thinking_level_explicit"); // INTENTIONAL: best-effort persistence; the in-memory state is authoritative
+            self.session
+                .provider_health
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Ask before clearing a provider's stored credential.
+    ///
+    /// Moves the provider dialog from the provider list
+    /// ([`ProviderSetupStep::SelectProvider`]) to the question
+    /// ([`ProviderSetupStep::ClearCredentialConfirm`]), keeping the list step so
+    /// answering returns to it. A provider with no stored credential is not
+    /// asked about: there is nothing to clear.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - the provider's index in [`PROVIDER_LIST`].
+    pub fn ask_clear_provider_credential(&mut self, index: usize) {
+        let Some(&(provider_id, provider_name)) = PROVIDER_LIST.get(index) else {
+            return;
+        };
+        let Some(ProviderSetupStep::SelectProvider {
+            force_key_entry, ..
+        }) = self.provider_setup.as_ref()
+        else {
+            return;
+        };
+        let force_key_entry = *force_key_entry;
+        if !self
+            .providers_with_stored_credentials()
+            .contains(&provider_id)
+        {
+            return;
+        }
+        self.provider_setup = Some(ProviderSetupStep::ClearCredentialConfirm {
+            provider_id: provider_id.to_string(),
+            provider_name: provider_name.to_string(),
+            selected: index,
+            force_key_entry,
+        });
+    }
+
     /// Shared implementation of configured-provider enumeration.
     ///
     /// Only providers with an explicit credential source are returned:

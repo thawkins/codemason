@@ -6660,6 +6660,57 @@ impl Storage {
         }
     }
 
+    /// The ids of the providers that have a non-empty credential in the
+    /// encrypted credential store.
+    ///
+    /// An empty stored value is not a credential: keyless providers such as
+    /// Ollama keep one as the marker that they were selected. A row that cannot
+    /// be decrypted is skipped (and logged) rather than reported as a
+    /// credential.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database query fails.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use codemason_storage::storage::Storage;
+    ///
+    /// let storage = Storage::open_in_memory().unwrap();
+    /// storage.set_provider_auth("anthropic", "sk-ant-my-key").unwrap();
+    /// storage.set_provider_auth("ollama", "").unwrap();
+    /// assert_eq!(
+    ///     storage.stored_provider_credential_ids().unwrap(),
+    ///     vec!["anthropic".to_string()]
+    /// );
+    /// ```
+    pub fn stored_provider_credential_ids(&self) -> Result<Vec<String>> {
+        let rows: Vec<(String, String)> = {
+            let conn = lock_conn_read!(self)?;
+            let mut stmt = conn.prepare_cached("SELECT provider_id, api_key FROM provider_auth")?;
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let mut ids = Vec::new();
+        for (provider_id, encoded) in rows {
+            match decrypt_key_checked(&encoded) {
+                Ok(key) if !key.trim().is_empty() => ids.push(provider_id),
+                Ok(_) => {}
+                Err(reason) => {
+                    tracing::debug!(
+                        provider_id,
+                        reason,
+                        "stored_provider_credential_ids: skipping an undecryptable credential"
+                    );
+                }
+            }
+        }
+        Ok(ids)
+    }
+
     /// Seeds the global secret registry with all stored provider credentials.
     ///
     /// Call this once at startup so that [`crate::sanitize::redact_secrets`]

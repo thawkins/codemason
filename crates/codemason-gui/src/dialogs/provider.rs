@@ -10,6 +10,11 @@
 //! - a step that picks from a list draws it as Material list items; clicking an
 //!   entry moves the step's highlight (what Up and Down move), a double click
 //!   or Continue sends Enter, and a newly highlighted entry scrolls into view;
+//! - the Select provider list marks each provider whose credential is in the
+//!   credential store (`App::providers_with_stored_credentials`) and gives its
+//!   row a Clear button; the press moves the flow to the confirmation step,
+//!   which names the provider and clears the stored credential on Enter or
+//!   leaves it on Esc;
 //! - a step with text fields shows them as the App holds them (secrets
 //!   masked by `codemason_app_core::text_utils::mask_secret` until the eye at
 //!   the field's trailing edge opens them, which shows the key being typed or
@@ -36,7 +41,8 @@ use codemason_types::ThinkingLevel;
 use egui::Id;
 
 use super::{material_actions, material_hint, material_modal, plain, send_key};
-use crate::material::list::list_item;
+use crate::material::button::small_button;
+use crate::material::list::list_item_with;
 use crate::material::text_field::{
     ValueCursor, outlined_editable_value, outlined_revealable_editable_value,
 };
@@ -168,8 +174,22 @@ fn reveal_chord_pressed(ctx: &egui::Context) -> bool {
     })
 }
 
+/// What one frame of a step's list did.
+#[derive(Debug, Default)]
+struct ListClicks {
+    /// The entry clicked, and whether the click was a double click, which
+    /// chooses it as Enter does.
+    picked: Option<(usize, bool)>,
+    /// The entry whose Clear button was pressed.
+    cleared: Option<usize>,
+}
+
 /// Draw a step's list as Material list items, labelled with the list's
 /// label (`Role::List`), with the App's highlight selected.
+///
+/// A row whose provider has a stored credential (`Choice::stored`) carries the
+/// [`STORED_CREDENTIAL`] marker and a [`CLEAR`] button in its trailing slot,
+/// which is named for the provider it acts on.
 ///
 /// # Arguments
 ///
@@ -182,15 +202,15 @@ fn reveal_chord_pressed(ctx: &egui::Context) -> bool {
 ///
 /// # Returns
 ///
-/// The clicked entry, if any, and whether it was double-clicked (chosen).
+/// What the frame's clicks did ([`ListClicks`]).
 fn choice_list(
     ui: &mut egui::Ui,
     palette: &crate::palette::Palette,
     choice: &Choice,
     selected: usize,
     moved: bool,
-) -> (Option<usize>, bool) {
-    let mut clicked = (None, false);
+) -> ListClicks {
+    let mut clicks = ListClicks::default();
     let list = egui::ScrollArea::vertical()
         .id_salt("codemason_provider_choice")
         .max_height(LIST_HEIGHT.min(super::body_height(ui.ctx(), 1.0, super::DIALOG_CHROME)))
@@ -199,14 +219,22 @@ fn choice_list(
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, option) in choice.options.iter().enumerate() {
-                    let item = list_item(ui, palette, option, None, None, i == selected);
+                    let stored = choice.stored.get(i).copied().unwrap_or(false);
+                    let trailing = stored.then_some(STORED_CREDENTIAL);
+                    let (item, cleared) =
+                        list_item_with(ui, palette, option, None, trailing, i == selected, |ui| {
+                            stored && clear_button(ui, palette, option).clicked()
+                        });
                     if i == selected && moved {
                         item.scroll_to_me(None);
                     }
                     if item.double_clicked() {
-                        clicked = (Some(i), true);
+                        clicks.picked = Some((i, true));
                     } else if item.clicked() {
-                        clicked = (Some(i), false);
+                        clicks.picked = Some((i, false));
+                    }
+                    if cleared {
+                        clicks.cleared = Some(i);
                     }
                 }
             })
@@ -214,7 +242,34 @@ fn choice_list(
         });
     list.inner
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::List, true, choice.label));
-    clicked
+    clicks
+}
+
+/// Draw the Clear button of a provider row, named for the provider it clears.
+///
+/// The visible label is the short [`CLEAR`]; the accessible name carries the
+/// provider too, so a reader meets one "Clear Anthropic (Claude)" per row
+/// rather than a list of identical "Clear" buttons.
+///
+/// # Arguments
+///
+/// * `ui` - the row's trailing slot.
+/// * `palette` - the colours.
+/// * `provider` - the provider's display name, the row's own label.
+///
+/// # Returns
+///
+/// The button's response; `clicked()` is true when it was pressed.
+fn clear_button(
+    ui: &mut egui::Ui,
+    palette: &crate::palette::Palette,
+    provider: &str,
+) -> egui::Response {
+    let response = small_button(ui, palette, CLEAR, None);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_label(format!("{CLEAR} {provider}"));
+    });
+    response
 }
 
 /// The button that confirms the current step (Enter).
@@ -229,12 +284,29 @@ pub const PROVIDER_CHOICE_LABEL: &str = "Provider";
 /// Title of the provider list step (`/provider`, first-time setup).
 pub const SELECT_PROVIDER_TITLE: &str = "Select provider";
 
+/// The marker a provider row carries when its credential is in the credential
+/// store.
+pub const STORED_CREDENTIAL: &str = "Stored credential";
+
+/// The button that asks to clear a provider's stored credential.
+pub const CLEAR: &str = "Clear";
+
+/// Title of the confirmation asked before a stored credential is cleared, also
+/// its accessible name.
+pub const CLEAR_CONFIRM_TITLE: &str = "Clear stored credential?";
+
+/// The button that clears the stored credential.
+pub const CONFIRM_CLEAR: &str = "Clear credential";
+
 /// A step's list: the entries and the highlighted one.
 struct Choice {
     label: &'static str,
     options: Vec<String>,
     selected: usize,
     empty: &'static str,
+    /// Per entry, whether it has a stored credential to mark and offer to
+    /// clear. Empty for a list whose entries have none.
+    stored: Vec<bool>,
 }
 
 /// One read-only text field of a step.
@@ -290,7 +362,17 @@ impl StepView {
             options,
             selected,
             empty,
+            stored: Vec::new(),
         });
+        self
+    }
+
+    /// Mark the step's list entries that have a stored credential, one flag per
+    /// entry.
+    fn stored(mut self, stored: Vec<bool>) -> Self {
+        if let Some(choice) = self.choice.as_mut() {
+            choice.stored = stored;
+        }
         self
     }
 }
@@ -315,17 +397,41 @@ fn provider_names() -> Vec<String> {
 }
 
 /// Build the view of `step`.
+///
+/// The provider list marks each provider whose credential is in the credential
+/// store (`App::providers_with_stored_credentials`), which is what its Clear
+/// button acts on.
 #[allow(clippy::too_many_lines)] // one arm per step, each short
-fn view(step: &ProviderSetupStep) -> StepView {
+fn view(step: &ProviderSetupStep, app: &App) -> StepView {
     const LIST_HINT: &str = "Up/Down move  Enter continue  Esc cancel";
     match step {
         ProviderSetupStep::SelectProvider { selected, .. } => {
-            StepView::new(SELECT_PROVIDER_TITLE, LIST_HINT).choice(
-                PROVIDER_CHOICE_LABEL,
-                provider_names(),
-                *selected,
-                "No providers",
-            )
+            let stored = app.providers_with_stored_credentials();
+            StepView::new(SELECT_PROVIDER_TITLE, LIST_HINT)
+                .choice(
+                    PROVIDER_CHOICE_LABEL,
+                    provider_names(),
+                    *selected,
+                    "No providers",
+                )
+                .stored(
+                    PROVIDER_LIST
+                        .iter()
+                        .map(|(id, _)| stored.contains(id))
+                        .collect(),
+                )
+        }
+        ProviderSetupStep::ClearCredentialConfirm { provider_name, .. } => {
+            let mut view = StepView::new(CLEAR_CONFIRM_TITLE, "Enter clears it  Esc cancels");
+            view.lines.push(format!(
+                "This removes the credential codemason stored for {provider_name}. The provider \
+                 stays unconfigured until a new one is entered."
+            ));
+            view.buttons = vec![
+                (CONFIRM_CLEAR, plain(Key::Enter)),
+                (CANCEL, plain(Key::Esc)),
+            ];
+            view
         }
         ProviderSetupStep::ResetProvider { selected } => {
             let mut view = StepView::new("Reset provider", "Up/Down move  Enter reset  Esc cancel")
@@ -560,6 +666,7 @@ fn set_selected(app: &mut App, index: usize) {
         ) => *selected = index,
         Some(
             ProviderSetupStep::EnterKey { .. }
+            | ProviderSetupStep::ClearCredentialConfirm { .. }
             | ProviderSetupStep::DeviceFlowPending { .. }
             | ProviderSetupStep::OfferCodexImport { .. }
             | ProviderSetupStep::LoadingModels { .. }
@@ -623,9 +730,10 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     let Some(step) = app.provider_setup.as_ref() else {
         return false;
     };
-    let view = view(step);
+    let view = view(step, app);
     let palette = palette_for(app, ctx);
     let mut picked = None;
+    let mut clear_requested = None;
     let highlight = view.choice.as_ref().map(|c| c.selected);
     let moved = ctx.data_mut(|d| {
         let last = d.get_temp::<Option<usize>>(last_highlight_id()).flatten();
@@ -656,8 +764,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
                     );
                 } else {
                     let selected = choice.selected.min(choice.options.len() - 1);
-                    let (clicked, choose) = choice_list(ui, &palette, choice, selected, moved);
-                    if let Some(i) = clicked {
+                    let clicks = choice_list(ui, &palette, choice, selected, moved);
+                    if let Some(i) = clicks.cleared {
+                        // A Clear press asks rather than clears: the question
+                        // is the flow's own step, so the click only moves the
+                        // flow to it (`App::ask_clear_provider_credential`).
+                        // A click on the row is not also a click on its button,
+                        // so `picked` stays unset for the same frame.
+                        clear_requested = Some(i);
+                    } else if let Some((i, choose)) = clicks.picked {
                         picked = Some(i);
                         if choose {
                             send_key(ui.ctx(), plain(Key::Enter));
@@ -753,6 +868,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     if let Some(index) = picked {
         set_selected(app, index);
     }
+    if let Some(index) = clear_requested {
+        app.ask_clear_provider_credential(index);
+    }
     true
 }
 
@@ -775,7 +893,7 @@ pub fn caret_field_for_label(app: &App, label: &str) -> Option<u8> {
     let step = app.provider_setup.as_ref()?;
     // The rows carry the caret their step keeps, so a value with no caret
     // names no field to move.
-    view(step)
+    view(step, app)
         .fields
         .iter()
         .position(|f| f.label == label && f.cursor.is_some())
