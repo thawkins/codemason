@@ -1513,7 +1513,7 @@ on a protected branch - `main`, `master`, `devel`, or whatever the checkout's
 remote calls its default branch, read from git itself rather than from a cached
 project row - and it re-checks the branch when the instruction leaves the input
 queue, in case the turn it waited behind switched the checkout. **Merge it**,
-after **Wrap it**, merges the request the session is bound to, but only when the
+after **Check it**, merges the request the session is bound to, but only when the
 same fail-closed ready verdict Auto-merge acts on allows it, and it merges at
 the commit that check approved: the merge is done on the binding's own
 repository and host, so a session bound to a request elsewhere cannot merge that
@@ -1572,7 +1572,7 @@ sets the provider/model reviews run on - **Choose model...** opens the
 provider and model pickers, and **Use main model** (or leaving it undefined)
 makes reviews use the main agent's model - and the **Auto-Review** switch, the
 same `vcs.review.enabled` setting `/review on` and `/review off` write.
-The **Agent > Run** group's **Review it**, after **Check it**, asks for
+The **Agent > Run** group's **Review it**, directly after **Wrap it**, asks for
 confirmation and then runs the review on the pull request the session is bound
 to, turning reviews on first when they are off (a typed `/review` request while
 reviews are off still just answers with the `/review on` hint).

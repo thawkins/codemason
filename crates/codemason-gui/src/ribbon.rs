@@ -50,6 +50,7 @@ use egui::{CornerRadius, Rect, Response, Role, Sense, Stroke, Vec2, WidgetInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::icons::Icon;
+use crate::material::feedback::plain_tooltip;
 use crate::material::icon_button::{IconButtonKind, icon_button};
 use crate::material::{
     content_colour, icon_galley, label_large, motion_time, paint_focus_ring, paint_state_layer,
@@ -113,6 +114,8 @@ pub struct RibbonItem {
     pub icon: Icon,
     /// What a click runs.
     pub action: RibbonAction,
+    /// One sentence describing what the entry does, shown on hover.
+    pub tooltip: &'static str,
 }
 
 /// A labelled group of commands in a tab's band.
@@ -134,20 +137,32 @@ pub struct RibbonTab {
 }
 
 /// A ribbon item running a UI operation directly (no slash-command text).
-const fn command(label: &'static str, icon: Icon, command: UiCommand) -> RibbonItem {
+const fn command(
+    label: &'static str,
+    icon: Icon,
+    command: UiCommand,
+    tooltip: &'static str,
+) -> RibbonItem {
     RibbonItem {
         label,
         icon,
         action: RibbonAction::Menu(MenuAction::Command(command)),
+        tooltip,
     }
 }
 
 /// A ribbon item opening a file dialog.
-const fn files(label: &'static str, icon: Icon, intent: FileIntent) -> RibbonItem {
+const fn files(
+    label: &'static str,
+    icon: Icon,
+    intent: FileIntent,
+    tooltip: &'static str,
+) -> RibbonItem {
     RibbonItem {
         label,
         icon,
         action: RibbonAction::Files(intent),
+        tooltip,
     }
 }
 
@@ -159,15 +174,36 @@ const STOP: RibbonItem = RibbonItem {
         key: Key::Esc,
         mods: Modifiers::NONE,
     })),
+    tooltip: "Stop the running turn (Esc).",
 };
 
 /// The quick access toolbar in the title strip.
 pub const QUICK_ACCESS: &[RibbonItem] = &[
-    command("New session", Icon::Add, UiCommand::NewSession),
-    command("Undo", Icon::Undo, UiCommand::Undo),
-    command("Copy transcript", Icon::Copy, UiCommand::CopyTranscript),
+    command(
+        "New session",
+        Icon::Add,
+        UiCommand::NewSession,
+        "Start a new session in the current project.",
+    ),
+    command(
+        "Undo",
+        Icon::Undo,
+        UiCommand::Undo,
+        "Remove the last turn and the files it changed.",
+    ),
+    command(
+        "Copy transcript",
+        Icon::Copy,
+        UiCommand::CopyTranscript,
+        "Copy the rendered transcript to the clipboard.",
+    ),
     STOP,
-    command("Resume", Icon::Resume, UiCommand::Resume),
+    command(
+        "Resume",
+        Icon::Resume,
+        UiCommand::Resume,
+        "Continue a halted agent.",
+    ),
 ];
 
 /// The ribbon's tabs.
@@ -178,13 +214,28 @@ pub const TABS: &[RibbonTab] = &[
             RibbonGroup {
                 label: "Project",
                 items: &[
-                    files("Open project", Icon::FolderOpen, FileIntent::OpenProject),
-                    files("New folder", Icon::NewFolder, FileIntent::NewProjectDir),
+                    files(
+                        "Open project",
+                        Icon::FolderOpen,
+                        FileIntent::OpenProject,
+                        "Open an existing project folder as a project.",
+                    ),
+                    files(
+                        "New folder",
+                        Icon::NewFolder,
+                        FileIntent::NewProjectDir,
+                        "Create a new folder to open as a project.",
+                    ),
                 ],
             },
             RibbonGroup {
                 label: "Application",
-                items: &[command("Quit", Icon::Quit, UiCommand::Quit)],
+                items: &[command(
+                    "Quit",
+                    Icon::Quit,
+                    UiCommand::Quit,
+                    "Close the window and exit codemason.",
+                )],
             },
         ],
     },
@@ -197,6 +248,7 @@ pub const TABS: &[RibbonTab] = &[
                     label: "Websearch",
                     icon: Icon::Search,
                     action: RibbonAction::Menu(MenuAction::Websearch),
+                    tooltip: "Choose which search engines web search uses and keep their API keys.",
                 }],
             },
             RibbonGroup {
@@ -205,6 +257,7 @@ pub const TABS: &[RibbonTab] = &[
                     label: "Websearch test",
                     icon: Icon::Check,
                     action: RibbonAction::Menu(MenuAction::WebsearchTest),
+                    tooltip: "Probe every configured search engine and report what it returns.",
                 }],
             },
         ],
@@ -215,21 +268,54 @@ pub const TABS: &[RibbonTab] = &[
             RibbonGroup {
                 label: "Session",
                 items: &[
-                    command("New session", Icon::Add, UiCommand::NewSession),
-                    command("Sessions", Icon::Sessions, UiCommand::ListSessions),
+                    command(
+                        "New session",
+                        Icon::Add,
+                        UiCommand::NewSession,
+                        "Start a new session in the current project.",
+                    ),
+                    command(
+                        "Sessions",
+                        Icon::Sessions,
+                        UiCommand::ListSessions,
+                        "List the open sessions in the message window.",
+                    ),
                 ],
             },
             RibbonGroup {
                 label: "Edit",
                 items: &[
-                    command("Undo", Icon::Undo, UiCommand::Undo),
-                    command("Redo", Icon::Redo, UiCommand::Redo),
-                    command("Copy transcript", Icon::Copy, UiCommand::CopyTranscript),
+                    command(
+                        "Undo",
+                        Icon::Undo,
+                        UiCommand::Undo,
+                        "Remove the last turn and the files it changed.",
+                    ),
+                    command(
+                        "Redo",
+                        Icon::Redo,
+                        UiCommand::Redo,
+                        "Put back the last undone turn.",
+                    ),
+                    command(
+                        "Copy transcript",
+                        Icon::Copy,
+                        UiCommand::CopyTranscript,
+                        "Copy the rendered transcript to the clipboard.",
+                    ),
                 ],
             },
             RibbonGroup {
                 label: "Turn",
-                items: &[STOP, command("Compact", Icon::Compact, UiCommand::Compact)],
+                items: &[
+                    STOP,
+                    command(
+                        "Compact",
+                        Icon::Compact,
+                        UiCommand::Compact,
+                        "Compact the conversation now to free context space.",
+                    ),
+                ],
             },
             RibbonGroup {
                 label: "Resources",
@@ -237,6 +323,7 @@ pub const TABS: &[RibbonTab] = &[
                     label: "CodeIndex",
                     icon: Icon::Database,
                     action: RibbonAction::Menu(MenuAction::CodeIndex),
+                    tooltip: "Report the code index's state, size and graph.",
                 }],
             },
         ],
@@ -246,8 +333,18 @@ pub const TABS: &[RibbonTab] = &[
         groups: &[RibbonGroup {
             label: "Attach",
             items: &[
-                files("Images", Icon::Image, FileIntent::Attach),
-                command("Template", Icon::Template, UiCommand::Template),
+                files(
+                    "Images",
+                    Icon::Image,
+                    FileIntent::Attach,
+                    "Attach images to the next message.",
+                ),
+                command(
+                    "Template",
+                    Icon::Template,
+                    UiCommand::Template,
+                    "Pick a prompt template and fill in its arguments.",
+                ),
             ],
         }],
     },
@@ -257,38 +354,100 @@ pub const TABS: &[RibbonTab] = &[
             RibbonGroup {
                 label: "Setup",
                 items: &[
-                    command("Provider", Icon::Provider, UiCommand::Provider),
-                    command("Model", Icon::Model, UiCommand::Model),
-                    command("Agent", Icon::Agent, UiCommand::Agent),
+                    command(
+                        "Provider",
+                        Icon::Provider,
+                        UiCommand::Provider,
+                        "Open the provider setup dialog.",
+                    ),
+                    command(
+                        "Model",
+                        Icon::Model,
+                        UiCommand::Model,
+                        "Open the model picker for this session.",
+                    ),
+                    command(
+                        "Agent",
+                        Icon::Agent,
+                        UiCommand::Agent,
+                        "Open the agent profile picker.",
+                    ),
                     RibbonItem {
                         label: "Reviews",
                         icon: Icon::Search,
                         action: RibbonAction::Menu(MenuAction::Reviews),
+                        tooltip: "Set the review model and whether automatic reviews are on.",
                     },
                 ],
             },
             RibbonGroup {
                 label: "Run",
                 items: &[
-                    command("Loop", Icon::Loop, UiCommand::Loop),
+                    command(
+                        "Loop",
+                        Icon::Loop,
+                        UiCommand::Loop,
+                        "Open the loop setup form to run a goal until it is met.",
+                    ),
                     RibbonItem {
                         label: "Swarm",
                         icon: Icon::Agent,
                         action: RibbonAction::Menu(MenuAction::Swarm),
+                        tooltip: "Start a swarm of agents working on one goal.",
                     },
-                    command("Resume", Icon::Resume, UiCommand::Resume),
-                    command("Wrap it", Icon::Clapper, UiCommand::WrapIt),
-                    command("Merge it", Icon::Merge, UiCommand::MergeIt),
-                    command("Check it", Icon::Search, UiCommand::CheckIt),
-                    command("Review it", Icon::Search, UiCommand::ReviewIt),
+                    command(
+                        "Resume",
+                        Icon::Resume,
+                        UiCommand::Resume,
+                        "Continue a halted agent.",
+                    ),
+                    command(
+                        "Wrap it",
+                        Icon::Clapper,
+                        UiCommand::WrapIt,
+                        "Commit this session's work, push the branch and open a pull request with Auto-fix on.",
+                    ),
+                    command(
+                        "Review it",
+                        Icon::Search,
+                        UiCommand::ReviewIt,
+                        "Review the pull request this session is bound to.",
+                    ),
+                    command(
+                        "Check it",
+                        Icon::Search,
+                        UiCommand::CheckIt,
+                        "Check the pull request this session is bound to and say what it finds.",
+                    ),
+                    command(
+                        "Merge it",
+                        Icon::Merge,
+                        UiCommand::MergeIt,
+                        "Merge the pull request this session is bound to once it is ready.",
+                    ),
                 ],
             },
             RibbonGroup {
                 label: "Addons",
                 items: &[
-                    command("Plugins", Icon::Plugins, UiCommand::Plugins),
-                    command("Connectors", Icon::Connectors, UiCommand::Connectors),
-                    command("MCP Servers", Icon::Mcp, UiCommand::McpDiscover),
+                    command(
+                        "Plugins",
+                        Icon::Plugins,
+                        UiCommand::Plugins,
+                        "Open the plugin catalogue to install and manage plugins.",
+                    ),
+                    command(
+                        "Connectors",
+                        Icon::Connectors,
+                        UiCommand::Connectors,
+                        "Open the connector catalogue to set up external services.",
+                    ),
+                    command(
+                        "MCP Servers",
+                        Icon::Mcp,
+                        UiCommand::McpDiscover,
+                        "Scan for Model Context Protocol servers and manage them.",
+                    ),
                 ],
             },
             RibbonGroup {
@@ -297,6 +456,7 @@ pub const TABS: &[RibbonTab] = &[
                     label: "Cleanup",
                     icon: Icon::Delete,
                     action: RibbonAction::Menu(MenuAction::Cleanup),
+                    tooltip: "Remove leftover worktrees, swarm folders and team folders.",
                 }],
             },
             // Last on the tab: the scheduled agent runs are managed on their
@@ -307,6 +467,7 @@ pub const TABS: &[RibbonTab] = &[
                     label: "Cron",
                     icon: Icon::Loop,
                     action: RibbonAction::Menu(MenuAction::Cron),
+                    tooltip: "Schedule agent runs and manage the scheduled ones.",
                 }],
             },
         ],
@@ -315,7 +476,12 @@ pub const TABS: &[RibbonTab] = &[
         label: "View",
         groups: &[RibbonGroup {
             label: "Look",
-            items: &[command("Theme", Icon::Theme, UiCommand::Theme)],
+            items: &[command(
+                "Theme",
+                Icon::Theme,
+                UiCommand::Theme,
+                "Pick the window's colour theme.",
+            )],
         }],
     },
     RibbonTab {
@@ -323,9 +489,24 @@ pub const TABS: &[RibbonTab] = &[
         groups: &[RibbonGroup {
             label: "Usage",
             items: &[
-                command("Cost", Icon::Cost, UiCommand::Cost),
-                command("Stats", Icon::Stats, UiCommand::Stats),
-                command("Doctor", Icon::Doctor, UiCommand::Doctor),
+                command(
+                    "Cost",
+                    Icon::Cost,
+                    UiCommand::Cost,
+                    "Show the focused session's cost summary.",
+                ),
+                command(
+                    "Stats",
+                    Icon::Stats,
+                    UiCommand::Stats,
+                    "Show usage across sessions.",
+                ),
+                command(
+                    "Doctor",
+                    Icon::Doctor,
+                    UiCommand::Doctor,
+                    "Run the environment diagnostics.",
+                ),
             ],
         }],
     },
@@ -338,16 +519,19 @@ pub const TABS: &[RibbonTab] = &[
                     label: "Create",
                     icon: Icon::Add,
                     action: RibbonAction::Menu(MenuAction::SpecCreate),
+                    tooltip: "Create a specification from a name and a requirement.",
                 },
                 RibbonItem {
                     label: "List",
                     icon: Icon::Tasks,
                     action: RibbonAction::Menu(MenuAction::SpecList),
+                    tooltip: "List this project's specifications.",
                 },
                 RibbonItem {
                     label: "Implement",
                     icon: Icon::Resume,
                     action: RibbonAction::Menu(MenuAction::SpecImplement),
+                    tooltip: "Implement a specification's tasks with the agent.",
                 },
             ],
         }],
@@ -361,11 +545,13 @@ pub const TABS: &[RibbonTab] = &[
                     label: "Create",
                     icon: Icon::Add,
                     action: RibbonAction::Menu(MenuAction::ResearchCreate),
+                    tooltip: "Start a research run on a topic.",
                 },
                 RibbonItem {
                     label: "List",
                     icon: Icon::Tasks,
                     action: RibbonAction::Menu(MenuAction::ResearchList),
+                    tooltip: "Browse this project's research items.",
                 },
                 // "Stop", like the run card's button: a "Cancel" here would
                 // share its accessible name with the Create dialog's Cancel.
@@ -373,6 +559,7 @@ pub const TABS: &[RibbonTab] = &[
                     label: "Stop",
                     icon: Icon::Stop,
                     action: RibbonAction::Menu(MenuAction::ResearchCancel),
+                    tooltip: "Stop the running research run.",
                 },
             ],
         }],
@@ -385,6 +572,7 @@ pub const TABS: &[RibbonTab] = &[
                 label: "About",
                 icon: Icon::Info,
                 action: RibbonAction::Menu(MenuAction::About),
+                tooltip: "Show the version and the repository link.",
             }],
         }],
     },
@@ -859,7 +1047,7 @@ fn ribbon_button(ui: &mut egui::Ui, palette: &Palette, item: &RibbonItem, rect: 
     );
     ui.painter().galley(text_pos, text, content);
     paint_focus_ring(ui, &response, corner, palette);
-    response
+    plain_tooltip(response, palette, item.tooltip)
 }
 
 /// File name of the persisted ribbon state inside the codemason config
