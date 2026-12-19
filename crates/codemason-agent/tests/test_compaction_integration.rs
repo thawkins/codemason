@@ -98,6 +98,7 @@ impl Provider for CompactionMockProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 
@@ -401,6 +402,7 @@ async fn test_pre_send_compaction_reads_discovered_model_context_window() {
                 max_output: Some(8_192),
                 request_multiplier: None,
                 thinking_config: None,
+                max_context_window: None,
             }])
             .expect("serialize discovered model"),
         )
@@ -642,6 +644,7 @@ impl Provider for OverflowMockProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 
@@ -922,6 +925,7 @@ impl Provider for SkippedNoticeMockProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 

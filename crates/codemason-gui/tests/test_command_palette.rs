@@ -231,6 +231,7 @@ fn test_f2_cycles_the_recent_models() {
                 max_output: None,
                 request_multiplier: None,
                 thinking_config: None,
+                max_context_window: None,
             })
             .collect();
         app.storage

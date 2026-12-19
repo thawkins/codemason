@@ -52,6 +52,7 @@ fn model_entry(id: &str, thinking: Vec<codemason_types::ThinkingLevel>) -> Model
         thinking_config: None,
         cost_tier: "Free".to_string(),
         cost_multiplier: "0x".to_string(),
+        max_context_window: None,
     }
 }
 

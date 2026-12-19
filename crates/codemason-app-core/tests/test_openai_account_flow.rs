@@ -38,6 +38,7 @@ const MODELS_JSON: &str = r#"{
       "visibility": "list",
       "priority": 0,
       "context_window": 272000,
+      "max_context_window": 872000,
       "supported_reasoning_levels": ["low", "medium", "high"]
     }
   ]
@@ -437,13 +438,38 @@ async fn test_openai_device_flow_complete_stores_credential_clears_disabled_and_
             ..
         } => {
             assert_eq!(provider_id, "openai_account");
-            assert!(
-                models.iter().any(|model| model.id == "gpt-5.1-codex"),
-                "FR-006/FR-015: the discovered model is offered: {models:?}"
+            let entry = models
+                .iter()
+                .find(|model| model.id == "gpt-5.1-codex")
+                .unwrap_or_else(|| {
+                    panic!("FR-006/FR-015: the discovered model is offered: {models:?}")
+                });
+            assert_eq!(
+                entry.context_window, 272_000,
+                "the runtime budget stays the Codex context_window"
+            );
+            assert_eq!(
+                entry.max_context_window,
+                Some(872_000),
+                "the Codex max_context_window reaches the picker"
+            );
+            assert_eq!(
+                entry.display_context_window(),
+                872_000,
+                "the picker shows the model's advertised maximum"
             );
         }
         other => panic!("expected SelectModel, got {other:?}"),
     }
+    // Selecting the model keeps the runtime budget for compaction even though
+    // the picker showed the larger advertised maximum.
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    app.handle_key_event(key(KeyCode::Enter)).await;
+    assert_eq!(
+        app.session.selected_model_ctx_window,
+        Some(272_000),
+        "compaction keeps the runtime budget, not the advertised maximum"
+    );
     let request = captured.lock().expect("capture lock").clone();
     assert!(
         request.starts_with("GET /backend-api/codex/models?client_version="),

@@ -174,6 +174,7 @@ fn model(id: &str, name: &str) -> ModelPickerEntry {
         thinking_config: None,
         cost_tier: "Low".to_string(),
         cost_multiplier: "1x".to_string(),
+        max_context_window: None,
     }
 }
 
@@ -452,6 +453,34 @@ fn test_model_picker_rows_show_capabilities_and_context_window() {
             "the {capability} badge sits inside the row: {badge:?} in {row:?}"
         );
     }
+}
+
+#[test]
+fn test_model_picker_row_shows_advertised_max_context_window() {
+    let (_rt, _events, mut harness) = rig(|app| {
+        app.provider_setup = Some(ProviderSetupStep::SelectModel {
+            provider_id: "openai_account".to_string(),
+            provider_name: "OpenAI Account (ChatGPT)".to_string(),
+            models: vec![ModelPickerEntry {
+                context_window: 272_000,
+                max_context_window: Some(872_000),
+                ..model("gpt-6.3-astra", "GPT-6.3-Astra")
+            }],
+            selected: 0,
+        });
+    });
+    harness.run();
+
+    assert_eq!(
+        harness.query_all_by_label_contains("872K context").count(),
+        1,
+        "the row shows the model's advertised maximum"
+    );
+    assert_eq!(
+        harness.query_all_by_label_contains("272K context").count(),
+        0,
+        "the runtime budget is not what the picker shows"
+    );
 }
 
 #[test]

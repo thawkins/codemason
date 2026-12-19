@@ -1475,6 +1475,7 @@ pub async fn list_copilot_models(github_token: &str) -> Result<Vec<ModelInfo>> {
                 max_output,
                 request_multiplier,
                 thinking_config: None,
+                max_context_window: None,
             }
         })
         .collect();

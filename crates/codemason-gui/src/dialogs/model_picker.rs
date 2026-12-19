@@ -271,6 +271,10 @@ fn capabilities(model: &ModelPickerEntry) -> Vec<&'static str> {
 /// The row's supporting line: the context window the model holds and its cost
 /// tier, e.g. `128K context  Low`.
 ///
+/// The window shown is the model's advertised maximum
+/// ([`ModelPickerEntry::display_context_window`]); a provider that reports a
+/// separate runtime budget keeps it for compaction.
+///
 /// # Arguments
 ///
 /// * `model` - the entry the row is drawn for.
@@ -280,14 +284,11 @@ fn capabilities(model: &ModelPickerEntry) -> Vec<&'static str> {
 /// The line's text; a model that advertises no window says so rather than
 /// reading `0 context`.
 fn supporting_line(model: &ModelPickerEntry) -> String {
-    if model.context_window == 0 {
+    let window = model.display_context_window();
+    if window == 0 {
         return format!("context unknown  {}", model.cost_tier);
     }
-    format!(
-        "{} context  {}",
-        context_label(model.context_window),
-        model.cost_tier
-    )
+    format!("{} context  {}", context_label(window), model.cost_tier)
 }
 
 /// Draw the model picker while the App shows a model list.

@@ -52,6 +52,7 @@ fn seed_anthropic_models(app: &App) {
             max_output: Some(16_384),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         },
         provider::ModelInfo {
             id: "claude-3-5-haiku-latest".to_string(),
@@ -72,6 +73,7 @@ fn seed_anthropic_models(app: &App) {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         },
     ];
     let json = serde_json::to_string(&models).expect("serialize anthropic models");

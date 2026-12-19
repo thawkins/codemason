@@ -299,17 +299,22 @@ fn test_build_request_body_encodes_tool_history() {
 }
 
 #[test]
-fn test_build_request_body_wire_loss_on_image() {
-    // FR-018: an ImageUrl part has no slot on the Responses input list, so the
-    // encoder must refuse the request rather than silently dropping it.
+fn test_build_request_body_carries_image_as_input_image() {
+    // The Responses input list carries an attached image as an `input_image`
+    // content part beside the text, instead of refusing it with WireLoss.
     let client = ResponsesApiClient::new("test-key", "https://api.openai.com");
     let request = ChatRequest {
         model: "gpt-5.6".to_string(),
         messages: Arc::new(vec![ChatMessage {
             role: "user".to_string(),
-            content: ChatContent::Parts(vec![ContentPart::ImageUrl {
-                url: "https://example.com/img.png".to_string(),
-            }]),
+            content: ChatContent::Parts(vec![
+                ContentPart::ImageUrl {
+                    url: "data:image/png;base64,AAA".to_string(),
+                },
+                ContentPart::Text {
+                    text: "what is this?".to_string(),
+                },
+            ]),
         }]),
         tools: Arc::new(vec![]),
         temperature: None,
@@ -323,17 +328,58 @@ fn test_build_request_body_wire_loss_on_image() {
         thinking: None,
     };
 
-    let err = client
+    let body = client
         .build_request_body(&request)
-        .expect_err("ImageUrl must be WireLoss on Responses");
-    let msg = err.to_string();
+        .expect("an image reaches the Responses wire");
+    let input = body["input"].as_array().expect("input is array");
+    assert_eq!(input.len(), 1);
+    assert_eq!(input[0]["role"], "user");
+    let content = input[0]["content"].as_array().expect("content is an array");
     assert!(
-        msg.contains("wire loss") && msg.contains("ImageUrl") && msg.contains("openai_responses"),
-        "WireLoss names construct and provider: {msg}"
+        content.iter().any(|part| part["type"] == "input_image"
+            && part["image_url"] == "data:image/png;base64,AAA"),
+        "the image must be an input_image part: {content:?}"
     );
-    // And it does not issue the request: the anyhow conversion in chat() surfaces it.
     assert!(
-        msg.contains("cannot carry"),
-        "message states the construct cannot be carried: {msg}"
+        content
+            .iter()
+            .any(|part| part["type"] == "input_text" && part["text"] == "what is this?"),
+        "the text beside the image must be an input_text part: {content:?}"
     );
+}
+
+#[test]
+fn test_build_request_body_omits_sampling_parameters() {
+    // The ChatGPT Codex backend answers HTTP 400
+    // `{"detail":"Unsupported parameter: temperature"}`; compaction's summary
+    // request asks for a temperature, so it must not reach the Responses body.
+    let client = ResponsesApiClient::new("test-key", "https://api.openai.com");
+    let request = ChatRequest {
+        model: "gpt-5.6".to_string(),
+        messages: Arc::new(vec![ChatMessage {
+            role: "user".to_string(),
+            content: ChatContent::Text("Hello".to_string()),
+        }]),
+        tools: Arc::new(vec![]),
+        temperature: Some(0.2),
+        top_p: Some(0.9),
+        max_tokens: None,
+        system: None,
+        options: HashMap::new(),
+        session_id: None,
+        request_id: None,
+        stream_timeout_secs: None,
+        thinking: None,
+    };
+
+    let body = client.build_request_body(&request).expect("body builds");
+    assert!(
+        body.get("temperature").is_none(),
+        "temperature must not reach the reasoning body: {body}"
+    );
+    assert!(
+        body.get("top_p").is_none(),
+        "top_p must not reach the reasoning body: {body}"
+    );
+    assert_eq!(body["reasoning"]["effort"], "medium");
 }

@@ -82,6 +82,7 @@ impl Provider for MockProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: Some(ThinkingConfig::new(ThinkingLevel::Auto)),
+            max_context_window: None,
         }]
     }
 

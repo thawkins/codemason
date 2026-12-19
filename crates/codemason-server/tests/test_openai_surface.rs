@@ -148,6 +148,7 @@ impl Provider for ScriptedProvider {
             max_output: Some(4_096),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 

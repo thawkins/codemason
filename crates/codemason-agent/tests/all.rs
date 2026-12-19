@@ -209,6 +209,9 @@ mod test_dynamic_trigger;
 #[path = "test_editrenewal_aliases.rs"]
 mod test_editrenewal_aliases;
 
+#[path = "test_empty_truncated_retry.rs"]
+mod test_empty_truncated_retry;
+
 #[path = "test_escape_hatch_audit.rs"]
 mod test_escape_hatch_audit;
 

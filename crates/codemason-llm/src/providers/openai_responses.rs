@@ -18,7 +18,7 @@
 use super::streaming_caps;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 
 use super::http_client::{create_http_client, create_streaming_http_client};
@@ -178,6 +178,7 @@ impl Provider for ResponsesApiProvider {
                             max_output: Some(50_000),
                             request_multiplier: None,
                             thinking_config: None,
+                            max_context_window: None,
                         });
                     }
                 }
@@ -288,6 +289,20 @@ impl ResponsesApiClient {
             // previous chunk so a UTF-8 sequence split across TCP chunks is not
             // corrupted.
             let mut pending_utf8: Vec<u8> = Vec::new();
+            // A function-call item is announced as `item.id` (`fc_...`) plus
+            // `item.call_id` (`call_...`), while the argument deltas are keyed
+            // only by `item_id` on the Responses wire. Remember the mapping so
+            // every delta reaches the call id the agent loop opened.
+            let mut item_ids: HashMap<String, String> = HashMap::new();
+            // The argument text yielded so far for each call, so a done frame
+            // can supply whatever the deltas did not: the whole string when no
+            // delta arrived, the missing suffix when the stream carried only a
+            // prefix.
+            let mut delta_args: HashMap<String, String> = HashMap::new();
+            // Calls whose `ToolCallStart` was emitted, so an `output_item.done`
+            // that arrives without an `output_item.added` still opens the call.
+            let mut started_calls: HashSet<String> = HashSet::new();
+            let mut ended_calls: HashSet<String> = HashSet::new();
             futures::pin_mut!(stream);
 
             loop {
@@ -383,6 +398,15 @@ impl ResponsesApiClient {
                             "response.reasoning_summary_text.done" => {
                                 yield StreamEvent::ReasoningEnd;
                             }
+                            // Raw reasoning text (used when the request asks for
+                            // reasoning without a summary); without this arm the
+                            // thought was dropped silently.
+                            "response.reasoning_text.delta" => {
+                                yield StreamEvent::ReasoningStart;
+                                if let Some(delta) = event.get("delta").and_then(|v| v.as_str()) {
+                                    yield StreamEvent::ReasoningDelta { text: delta.to_string() };
+                                }
+                            }
                             "response.output_item.added" => {
                                 // F1: the function-call item announces the call
                                 // id and name BEFORE the argument deltas
@@ -393,33 +417,121 @@ impl ResponsesApiClient {
                                 if let Some(item) = event.get("item")
                                     && item.get("type").and_then(|v| v.as_str())
                                         == Some("function_call")
-                                    && let (Some(call_id), Some(name)) = (
-                                        item.get("call_id").and_then(|v| v.as_str()),
-                                        item.get("name").and_then(|v| v.as_str()),
-                                    )
                                 {
-                                    yield StreamEvent::ToolCallStart {
-                                        id: call_id.to_string(),
-                                        name: name.to_string(),
-                                    };
+                                    let item_id = item.get("id").and_then(|v| v.as_str());
+                                    let call_id = item
+                                        .get("call_id")
+                                        .and_then(|v| v.as_str())
+                                        .or(item_id);
+                                    if let (Some(call_id), Some(name)) = (
+                                        call_id,
+                                        item.get("name").and_then(|v| v.as_str()),
+                                    ) {
+                                        if let Some(item_id) = item_id {
+                                            item_ids.insert(item_id.to_string(), call_id.to_string());
+                                        }
+                                        started_calls.insert(call_id.to_string());
+                                        yield StreamEvent::ToolCallStart {
+                                            id: call_id.to_string(),
+                                            name: name.to_string(),
+                                        };
+                                    }
                                 }
                             }
                             "response.function_call_arguments.delta" => {
-                                if let (Some(call_id), Some(delta)) = (
-                                    event.get("call_id").and_then(|v| v.as_str()),
-                                    event.get("delta").and_then(|v| v.as_str()),
-                                ) {
+                                if let Some(delta) = event.get("delta").and_then(|v| v.as_str())
+                                    && let Some(call_id) = responses_call_id(&event, &item_ids)
+                                {
+                                    delta_args
+                                        .entry(call_id.clone())
+                                        .or_default()
+                                        .push_str(delta);
                                     yield StreamEvent::ToolCallDelta {
-                                        id: call_id.to_string(),
+                                        id: call_id,
                                         args_json: delta.to_string(),
                                     };
                                 }
                             }
                             "response.function_call_arguments.done" => {
-                                if let Some(call_id) = event.get("call_id").and_then(|v| v.as_str()) {
-                                    yield StreamEvent::ToolCallEnd {
-                                        id: call_id.to_string(),
-                                    };
+                                if let Some(call_id) = responses_call_id(&event, &item_ids) {
+                                    // The done frame carries the complete
+                                    // arguments too; if the deltas never arrived
+                                    // (a backend that omits them) or stopped
+                                    // short, send what is still missing so the
+                                    // call is not left with a partial payload.
+                                    if let Some(arguments) =
+                                        event.get("arguments").and_then(|v| v.as_str())
+                                        && let Some(missing) = missing_arguments(
+                                            delta_args.get(&call_id).map(String::as_str),
+                                            arguments,
+                                        )
+                                    {
+                                        delta_args.insert(call_id.clone(), arguments.to_string());
+                                        yield StreamEvent::ToolCallDelta {
+                                            id: call_id.clone(),
+                                            args_json: missing,
+                                        };
+                                    }
+                                    if ended_calls.insert(call_id.clone()) {
+                                        yield StreamEvent::ToolCallEnd { id: call_id };
+                                    }
+                                }
+                            }
+                            // Some backends emit the completed item without a
+                            // separate `function_call_arguments.done` frame; it
+                            // carries the same full `arguments` string and the
+                            // `call_id`, so use it to finish the call.
+                            "response.output_item.done" => {
+                                if let Some(item) = event.get("item")
+                                    && item.get("type").and_then(|v| v.as_str())
+                                        == Some("function_call")
+                                {
+                                    let item_id = item.get("id").and_then(|v| v.as_str());
+                                    let call_id = item
+                                        .get("call_id")
+                                        .and_then(|v| v.as_str())
+                                        .or(item_id);
+                                    if let Some(call_id) = call_id {
+                                        if let Some(item_id) = item_id {
+                                            item_ids
+                                                .entry(item_id.to_string())
+                                                .or_insert_with(|| call_id.to_string());
+                                        }
+                                        // A backend that announces the item only in
+                                        // `output_item.done` still needs the call
+                                        // opened: without a start the loop has no
+                                        // pending call and drops the arguments and
+                                        // the end that follow.
+                                        if !started_calls.contains(call_id)
+                                            && let Some(name) =
+                                                item.get("name").and_then(Value::as_str)
+                                        {
+                                            started_calls.insert(call_id.to_string());
+                                            yield StreamEvent::ToolCallStart {
+                                                id: call_id.to_string(),
+                                                name: name.to_string(),
+                                            };
+                                        }
+                                        if let Some(arguments) =
+                                            item.get("arguments").and_then(|v| v.as_str())
+                                            && let Some(missing) = missing_arguments(
+                                                delta_args.get(call_id).map(String::as_str),
+                                                arguments,
+                                            )
+                                        {
+                                            delta_args
+                                                .insert(call_id.to_string(), arguments.to_string());
+                                            yield StreamEvent::ToolCallDelta {
+                                                id: call_id.to_string(),
+                                                args_json: missing,
+                                            };
+                                        }
+                                        if ended_calls.insert(call_id.to_string()) {
+                                            yield StreamEvent::ToolCallEnd {
+                                                id: call_id.to_string(),
+                                            };
+                                        }
+                                    }
                                 }
                             }
                             "response.completed" => {
@@ -447,11 +559,91 @@ impl ResponsesApiClient {
                                     };
                                 }
 
-                                yield StreamEvent::Finish { reason: FinishReason::Stop };
+                                // A backend that folds the terminal state into
+                                // `response.completed` still reports it on
+                                // `response.status`; read it so a failed or cut
+                                // reply is not presented as a clean stop.
+                                let status = responses_status(&event);
+                                if status == Some("failed") {
+                                    yield StreamEvent::Error {
+                                        message: responses_error_message(&event).unwrap_or_else(|| {
+                                            "the provider reported the response as failed"
+                                                .to_string()
+                                        }),
+                                    };
+                                    return;
+                                }
+                                let reason = if status == Some("incomplete") {
+                                    tracing::warn!(
+                                        provider,
+                                        reason = responses_incomplete_reason(&event),
+                                        "Responses API response incomplete"
+                                    );
+                                    if responses_incomplete_without_processing(&event) {
+                                        yield StreamEvent::Error {
+                                            message: refusal_message(&event),
+                                        };
+                                        return;
+                                    }
+                                    responses_incomplete_finish_reason(&event)
+                                } else {
+                                    FinishReason::Stop
+                                };
+                                yield StreamEvent::Finish { reason };
+                            }
+                            // The reply was cut short by the provider (for
+                            // example `max_output_tokens` spent while
+                            // reasoning). Ignoring this frame made the stream
+                            // end silently, so the turn was reported as an
+                            // unexplained truncation with an empty reply.
+                            "response.incomplete" => {
+                                tracing::warn!(
+                                    provider,
+                                    reason = responses_incomplete_reason(&event),
+                                    "Responses API response incomplete"
+                                );
+                                if responses_incomplete_without_processing(&event) {
+                                    yield StreamEvent::Error {
+                                        message: refusal_message(&event),
+                                    };
+                                    return;
+                                }
+                                // A cut reply still reports the tokens it used;
+                                // yield them like the completed arm so the
+                                // session's input-token anchor is not left stale.
+                                if let Some((input_tokens, output_tokens)) =
+                                    responses_usage(&event)
+                                {
+                                    yield StreamEvent::Usage {
+                                        input_tokens,
+                                        output_tokens,
+                                    };
+                                }
+                                yield StreamEvent::Finish {
+                                    reason: responses_incomplete_finish_reason(&event),
+                                };
+                                return;
+                            }
+                            "response.failed" => {
+                                let message = responses_error_message(&event).unwrap_or_else(|| {
+                                    "the provider reported the response as failed".to_string()
+                                });
+                                tracing::warn!(
+                                    provider,
+                                    error = %message,
+                                    "Responses API response failed"
+                                );
+                                yield StreamEvent::Error { message };
+                                return;
                             }
                             "error" => {
-                                if let Some(error_msg) = event.get("error").and_then(|e| e.get("message").and_then(|v| v.as_str())) {
-                                    yield StreamEvent::Error { message: error_msg.to_string() };
+                                if let Some(message) = responses_error_message(&event) {
+                                    yield StreamEvent::Error { message };
+                                } else {
+                                    tracing::warn!(
+                                        provider,
+                                        "Responses API error frame carried no message"
+                                    );
                                 }
                             }
                             _ => {
@@ -511,7 +703,8 @@ impl LlmClient for ResponsesApiClient {
 /// # Errors
 ///
 /// Returns `Err(CodemasonError::WireLoss)` when the history contains a
-/// construct the Responses input list has no slot for (FR-018).
+/// construct the Responses input list has no slot for (FR-018; an unknown
+/// message role).
 pub(crate) fn build_responses_request_body(
     request: &ChatRequest,
 ) -> Result<Value, codemason_types::CodemasonError> {
@@ -562,13 +755,12 @@ pub(crate) fn build_responses_request_body(
         body["max_output_tokens"] = Value::Number(max_tokens.into());
     }
 
-    if let Some(temp) = request.temperature {
-        body["temperature"] = json!(temp);
-    }
-
-    if let Some(top_p) = request.top_p {
-        body["top_p"] = json!(top_p);
-    }
+    // `temperature` and `top_p` are deliberately not forwarded. Every request
+    // here is a reasoning request (`reasoning.effort` above) and the Responses
+    // reasoning models reject sampling parameters with HTTP 400, the ChatGPT
+    // Codex backend answering `{"detail":"Unsupported parameter: temperature"}`.
+    // The compaction summary request asks for a temperature, so forwarding it
+    // broke context compression on the OpenAI Account provider.
 
     // Include system prompt as instructions if present
     if let Some(system) = &request.system {
@@ -603,6 +795,174 @@ pub(crate) fn build_responses_request_body(
     }
 
     Ok(body)
+}
+
+/// The `response.status` of a terminal Responses frame (`response.completed`
+/// carries `failed` or `incomplete` there when the reply did not finish).
+fn responses_status(event: &Value) -> Option<&str> {
+    event
+        .get("response")
+        .and_then(|response| response.get("status"))
+        .and_then(Value::as_str)
+}
+
+/// The call id a Responses function-call frame belongs to.
+///
+/// `response.output_item.added` announces an item by `item.id` (`fc_...`) and
+/// names the call `item.call_id` (`call_...`); the argument delta and done
+/// frames reference only `item_id` on the Responses wire. Resolve that back to
+/// the call id the agent loop keyed the pending call by, so a delta is not
+/// dropped and the tool call does not reach the loop with empty arguments.
+fn responses_call_id(event: &Value, item_ids: &HashMap<String, String>) -> Option<String> {
+    // Resolve through the item map first: a start frame was keyed by the id
+    // `output_item.added` named (its `call_id`, else its `item.id`), so every
+    // later frame that names the item - with or without its own `call_id` -
+    // agrees with the id the loop opened.
+    if let Some(item_id) = event.get("item_id").and_then(Value::as_str)
+        && let Some(call_id) = item_ids.get(item_id)
+    {
+        return Some(call_id.clone());
+    }
+    if let Some(call_id) = event.get("call_id").and_then(Value::as_str) {
+        return Some(call_id.to_string());
+    }
+    event
+        .get("item_id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+/// The `(input_tokens, output_tokens)` a terminal Responses frame reports, when
+/// both are present.
+fn responses_usage(event: &Value) -> Option<(u64, u64)> {
+    let usage = event.get("response")?.get("usage")?;
+    Some((
+        usage.get("input_tokens").and_then(Value::as_u64)?,
+        usage.get("output_tokens").and_then(Value::as_u64)?,
+    ))
+}
+
+/// The argument text a done frame still has to contribute, given the deltas
+/// already yielded for its call.
+///
+/// * no delta seen (or only empty ones): the whole `complete` string;
+/// * the deltas are a prefix of it: only the missing suffix;
+/// * the deltas disagree with it: nothing, because whatever is already
+///   accumulated is what the call keeps.
+fn missing_arguments(seen: Option<&str>, complete: &str) -> Option<String> {
+    if complete.is_empty() {
+        return None;
+    }
+    match seen {
+        None | Some("") => Some(complete.to_string()),
+        Some(seen) => complete
+            .strip_prefix(seen)
+            .filter(|rest| !rest.is_empty())
+            .map(str::to_string),
+    }
+}
+
+/// The human-readable message of a Responses error frame, which arrives as
+/// `{"error": {"message": ...}}`, under the response object of a
+/// `response.failed` / `response.completed` frame
+/// (`{"response": {"error": {"message": ...}}}`), or flat on the frame
+/// (`{"message": ...}`). Dropping a frame whose shape was not matched made the
+/// stream end silently, which the session loop reports as an unexplained
+/// truncation.
+fn responses_error_message(event: &Value) -> Option<String> {
+    /// The message, code or string body of one error object.
+    fn from_error(error: &Value) -> Option<String> {
+        error
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| error.get("code").and_then(Value::as_str))
+            .or_else(|| error.as_str())
+            .map(str::to_string)
+    }
+    event
+        .get("error")
+        .and_then(from_error)
+        .or_else(|| {
+            event
+                .get("response")
+                .and_then(|response| response.get("error"))
+                .and_then(from_error)
+        })
+        .or_else(|| {
+            event
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+}
+
+/// The `incomplete_details.reason` of a `response.incomplete` frame (for
+/// example `max_output_tokens` or `content_filter`), for the log line.
+fn responses_incomplete_reason(event: &Value) -> &str {
+    event
+        .get("response")
+        .and_then(|response| response.get("incomplete_details"))
+        .and_then(|details| details.get("reason"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+}
+
+/// The finish reason an incomplete response reports.
+///
+/// A `content_filter` cut is a content filter; every other reason (for example
+/// `max_output_tokens` spent while reasoning) is reported as a length cut, so
+/// the session loop warns about an incomplete reply instead of presenting it
+/// as a clean stop.
+fn responses_incomplete_finish_reason(event: &Value) -> FinishReason {
+    match responses_incomplete_reason(event) {
+        "content_filter" => FinishReason::ContentFilter,
+        _ => FinishReason::Length,
+    }
+}
+
+/// Whether an incomplete terminal was **refused before any work was done**.
+///
+/// The ChatGPT Codex backend answers a request it declines to process with
+/// HTTP 200 and a terminal `response.incomplete` whose every usage counter is
+/// zero and whose `output` array is empty - the same shape an output-limit
+/// truncation has, except a real truncation always reports non-zero usage (the
+/// request was actually run). Reading the zeros is what tells the two apart: a
+/// zero-usage incomplete is a rejection of the request (for example because it
+/// carried too many tool definitions), not a cut reply.
+fn responses_incomplete_without_processing(event: &Value) -> bool {
+    let Some(response) = event.get("response") else {
+        return false;
+    };
+    // No usage object at all (absent or null): nothing to tell the two apart,
+    // keep the truncation reading.
+    let Some(usage) = response.get("usage").and_then(Value::as_object) else {
+        return false;
+    };
+    // Both counters must be present and zero: a missing or non-integer counter
+    // is not evidence that the request was refused.
+    let (Some(input_tokens), Some(output_tokens)) = (
+        usage.get("input_tokens").and_then(Value::as_u64),
+        usage.get("output_tokens").and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    // An absent `output` array is not evidence either: only a present, empty
+    // one counts as "the model produced nothing".
+    let output_empty = response
+        .get("output")
+        .and_then(Value::as_array)
+        .is_some_and(|items| items.is_empty());
+    input_tokens == 0 && output_tokens == 0 && output_empty
+}
+
+/// The error message for a request the backend refused before processing it.
+fn refusal_message(event: &Value) -> String {
+    format!(
+        "the provider refused the request before processing it (zero tokens used, incomplete \
+         reason: {}). The request was rejected, not truncated: reduce its tool definitions or \
+         prompt and try again",
+        responses_incomplete_reason(event)
+    )
 }
 
 /// Parse a Responses API SSE reply through the shared Responses decoder,

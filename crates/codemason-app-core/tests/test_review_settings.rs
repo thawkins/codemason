@@ -37,6 +37,7 @@ fn model_entry(
         thinking_config: None,
         cost_tier: "Free".to_string(),
         cost_multiplier: "0x".to_string(),
+        max_context_window: None,
     }
 }
 

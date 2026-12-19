@@ -74,8 +74,20 @@ pub struct ModelInfo {
     pub cost: Cost,
     /// Feature flags indicating what the model supports.
     pub capabilities: Capabilities,
-    /// Maximum number of tokens in the model's context window.
+    /// The runtime context budget in tokens: the window compaction and the
+    /// context panel measure against.
+    ///
+    /// A provider that reports a separate, larger maximum context window
+    /// carries it in [`Self::max_context_window`]; display surfaces show that
+    /// larger figure through [`Self::display_context_window`].
     pub context_window: usize,
+    /// The provider's advertised maximum context window in tokens, when it
+    /// reports one separately from the runtime budget in
+    /// [`Self::context_window`] (the Codex catalog names it
+    /// `max_context_window`). `None` when the provider reports a single window,
+    /// which is then also the displayed window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_context_window: Option<usize>,
     /// Maximum number of output tokens, if limited.
     pub max_output: Option<usize>,
     /// Premium request multiplier for Copilot models (e.g., 0.33, 1.0, 3.0).
@@ -126,10 +138,25 @@ impl ModelInfo {
             cost: Cost { input, output },
             capabilities,
             context_window,
+            max_context_window: None,
             max_output,
             request_multiplier: None,
             thinking_config: None,
         }
+    }
+
+    /// The context window to show for this model: the provider's advertised
+    /// maximum when it reports one, else the runtime budget in
+    /// [`Self::context_window`].
+    ///
+    /// Display surfaces (the model picker, `/provider show`, the `model_info`
+    /// tool) use this; compaction and the context panel keep using
+    /// [`Self::context_window`] so a reported maximum never loosens the
+    /// runtime budget.
+    #[must_use]
+    pub fn display_context_window(&self) -> usize {
+        self.max_context_window
+            .map_or(self.context_window, |max| max.max(self.context_window))
     }
 }
 

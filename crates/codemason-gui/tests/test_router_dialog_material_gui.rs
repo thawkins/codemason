@@ -88,6 +88,7 @@ fn seed_models(app: &App) {
         max_output: None,
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     };
     let json = serde_json::to_string(&vec![model]).expect("serialize models");
     app.storage

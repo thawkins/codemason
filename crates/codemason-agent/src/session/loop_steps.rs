@@ -8,7 +8,8 @@
 //! ## Step order
 //!
 //! 1. [`Self::prepare_client`] - resolve model / provider / API key / client.
-//! 2. [`Self::build_turn_system_prompt`] - assemble the system prompt.
+//! 2. [`Self::collect_turn_prompt`] - collect the inputs the system prompt
+//!    ([`TurnPrompt`]) is rendered from.
 //! 3. [`Self::build_turn_chat_messages`] - load history, optionally compress,
 //!    convert to `ChatMessage`s.
 //! 4. (loop) [`Self::call_llm_step`] - call the LLM with retry + stream
@@ -129,6 +130,67 @@ pub(crate) struct LlmStepResult {
     pub tool_calls: Vec<PendingToolCall>,
     pub last_input_tokens: u64,
     pub last_output_tokens: u64,
+}
+
+/// The per-turn system-prompt inputs that do not depend on which MCP tool
+/// definitions survive the request fit: the collected context on either side of
+/// the tool reference, and the definitions that reference is rendered from.
+///
+/// Assembled once per turn by [`SessionProcessor::collect_turn_prompt`];
+/// [`Self::render`] then produces the prompt for a step's excluded-tool set
+/// without repeating the file-tree, skill, memory, initiative, spec or `git`
+/// reads.
+pub(crate) struct TurnPrompt {
+    /// Everything before the tool reference: the base prompt, the goal loop
+    /// section and the initiatives section.
+    head: String,
+    /// Everything after the tool reference: the question flow, the codeindex
+    /// guidance, the tool-calling guidance, the team rules and the active spec.
+    tail: String,
+    /// The definitions the tool reference is rendered from (allowlist, loop
+    /// tool set, sub-agent interactive filter and forge filter applied).
+    effective_defs: Arc<Vec<ToolDefinition>>,
+}
+
+impl TurnPrompt {
+    /// Render the system prompt for a step that excludes `excluded_tools`.
+    ///
+    /// The excluded names are the MCP bridge definitions dropped to fit the
+    /// model's request window; the advertised tool reference must name the same
+    /// surface the wire list carries.
+    ///
+    /// # Arguments
+    ///
+    /// * `excluded_tools` - names of the definitions not sent on the wire; an
+    ///   empty set renders the full surface.
+    ///
+    /// # Returns
+    ///
+    /// The assembled system prompt, frozen into an `Arc<str>` (PERF-006).
+    #[must_use]
+    pub(crate) fn render(&self, excluded_tools: &std::collections::HashSet<String>) -> Arc<str> {
+        // Sub-agents use the compact reference too: the full tool schemas are
+        // already on the wire, and duplicating them as a detailed prose
+        // reference added ~78k characters to every sub-agent request (enough
+        // to exceed a 32k-context model before the task prompt). `/prompt
+        // subagent` still renders the detailed form for inspection.
+        let reference = if excluded_tools.is_empty() {
+            build_tool_reference_from_defs(&self.effective_defs)
+        } else {
+            let kept: Vec<ToolDefinition> = self
+                .effective_defs
+                .iter()
+                .filter(|d| !excluded_tools.contains(&d.name))
+                .cloned()
+                .collect();
+            build_tool_reference_from_defs(&kept)
+        };
+        let mut prompt = String::with_capacity(self.head.len() + reference.len() + self.tail.len());
+        prompt.push_str(&self.head);
+        prompt.push_str(&reference);
+        prompt.push_str(&self.tail);
+        Arc::from(prompt)
+    }
 }
 
 impl SessionProcessor {
@@ -462,10 +524,26 @@ impl SessionProcessor {
         })
     }
 
-    /// Assemble the per-turn system prompt: base prompt + tool reference +
-    /// question/codeindex guidance + team guidelines + active spec context.
-    /// Returns the prompt frozen into an `Arc<str>` (PERF-006).
-    pub(crate) async fn build_turn_system_prompt(
+    /// Collect the per-turn system-prompt inputs: the base prompt with its goal
+    /// and initiative sections, everything that follows the tool reference
+    /// (question flow, codeindex guidance, tool-calling guidance, team rules,
+    /// active spec), and the tool definitions the reference is rendered from.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session whose loop spec, goal and active spec are
+    ///   read.
+    /// * `agent` - the agent profile the prompt is written for.
+    /// * `session_config` - the turn's resolved config (skills, memory, tools).
+    /// * `working_dir` - the checkout whose files, git state and README are
+    ///   summarised.
+    /// * `team_context` - the team membership, when the session is in a team.
+    /// * `alias_table` - the tool alias table the advertised names come from.
+    ///
+    /// # Returns
+    ///
+    /// The collected prompt inputs, renderable once per drop set.
+    pub(crate) async fn collect_turn_prompt(
         &self,
         session_id: &str,
         agent: &AgentInfo,
@@ -473,7 +551,7 @@ impl SessionProcessor {
         working_dir: &std::path::Path,
         team_context: Option<&Arc<TeamContext>>,
         alias_table: &crate::tool::alias_table::AliasTable,
-    ) -> Result<Arc<str>> {
+    ) -> Result<TurnPrompt> {
         let tool_registry = self.tool_registry_for(working_dir);
         let is_subagent = agent.mode == crate::agent::AgentMode::Subagent;
         // Load skill registry for system prompt injection. C-001: the
@@ -501,7 +579,7 @@ impl SessionProcessor {
             })
             .await
         };
-        let mut system_prompt = {
+        let mut head = {
             crate::agent::build_system_prompt_with_storage_and_memory_and_config(
                 agent,
                 working_dir,
@@ -526,7 +604,7 @@ impl SessionProcessor {
             spec.as_deref().map(build_goal_loop_section)
         };
         if let Some(section) = goal_section {
-            system_prompt.push_str(&section);
+            head.push_str(&section);
         }
         // T-009 (FR-008): when a goal-driven loop with a configured tool set
         // is active, the system-prompt tool reference is restricted to that
@@ -614,21 +692,22 @@ impl SessionProcessor {
         } else {
             effective_defs
         };
-        // Sub-agents use the compact reference too: the full tool schemas are
-        // already on the wire, and duplicating them as a detailed prose
-        // reference added ~78k characters to every sub-agent request (enough
-        // to exceed a 32k-context model before the task prompt). `/prompt
-        // subagent` still renders the detailed form for inspection.
-        let tool_reference = build_tool_reference_from_defs(&effective_defs);
+        // Only the forge family the checkout belongs to is advertised, matching
+        // the wire list `turn_tool_definitions` sends: the GitHub tools for a
+        // GitHub remote, the GitLab tools for a GitLab one, and neither
+        // otherwise.
+        let forge = self.repo_forge_kind(working_dir, session_config).await;
+        let effective_defs: Arc<Vec<ToolDefinition>> =
+            crate::tool::filter_forge_tools(effective_defs, forge, alias_table);
         if !initiatives_section.is_empty() {
-            system_prompt.push_str(&initiatives_section);
+            head.push_str(&initiatives_section);
         }
-        system_prompt.push_str(&tool_reference);
+        let mut tail = String::new();
 
         // Interactive-tool block (subagent): do not advertise the question
         // flow to runs that have no user attached.
         if !is_subagent {
-            system_prompt.push_str(
+            tail.push_str(
                 "\n## Question Tool Usage\n\
                  When you need to ask the user a question, use the `question` tool. \
                  If the answer should be one of a fixed set of choices, provide the `options` \
@@ -658,12 +737,12 @@ impl SessionProcessor {
                 })
                 .unwrap_or_default()
         };
-        system_prompt.push_str(&codeindex_section);
+        tail.push_str(&codeindex_section);
 
-        system_prompt.push_str(TOOL_CALLING_GUIDANCE);
+        tail.push_str(TOOL_CALLING_GUIDANCE);
 
         if team_context.map(|tc| tc.is_lead).unwrap_or(false) {
-            system_prompt.push_str(
+            tail.push_str(
                 "\n## Team Lead - Task Distribution Rules\n\n\
                  When you receive a request that involves a list of N independent items \
                  (e.g. N competitors, N modules, N documents), ALWAYS spawn **exactly one \
@@ -703,7 +782,7 @@ impl SessionProcessor {
                  items, the spawn will fail. This is intentional - it forces correct distribution.\n\n",
             );
         } else if team_context.is_some() {
-            system_prompt.push_str(
+            tail.push_str(
                 "\n## Teammate - Task Workflow\n\n\
                  You are a member of a team. Always follow this workflow:\n\n\
                  **CRITICAL:** Before starting any work:\n\
@@ -737,7 +816,7 @@ impl SessionProcessor {
             match spec_mgr.read_spec(&spec_id).await {
                 Ok(spec) => {
                     if let Some(cached) = cache.get_spec_section(active_spec_id, spec.modified_at) {
-                        system_prompt.push_str(&cached);
+                        tail.push_str(&cached);
                     } else {
                         let mut spec_section = format!(
                             "\n## Active Specification: {}\n\n\
@@ -772,7 +851,7 @@ impl SessionProcessor {
                             spec.modified_at,
                             spec_section.clone(),
                         );
-                        system_prompt.push_str(&spec_section);
+                        tail.push_str(&spec_section);
                     }
                     tracing::info!(spec_id = %active_spec_id, "Injected active spec into system prompt");
                 }
@@ -782,7 +861,11 @@ impl SessionProcessor {
             }
         }
 
-        Ok(Arc::from(system_prompt))
+        Ok(TurnPrompt {
+            head,
+            tail,
+            effective_defs,
+        })
     }
 
     /// Resolve the context window (tokens) of `model_ref`.
@@ -983,6 +1066,16 @@ impl SessionProcessor {
         let mut reasoning_signature: Option<String> = None;
         let mut tool_calls: Vec<PendingToolCall> = Vec::new();
         let mut attempted_truncation_continuation = false;
+        // An empty truncated reply is retried once (see `settle_finish_reason`).
+        let mut attempted_empty_truncated_retry = false;
+        // Armed by that retry: the retry is the one attempt that must not
+        // resend the identical request. A cut that carried no content at all
+        // came back empty because the reasoning pass spent the whole output
+        // budget (the Codex backend answers `response.incomplete` with
+        // `max_output_tokens` while thinking), so the retry is sent at the
+        // lowest reasoning effort the model accepts instead of repeating the
+        // same cut.
+        let mut retry_without_reasoning = false;
         let mut last_input_tokens: u64 = 0;
         let mut last_output_tokens: u64 = 0;
 
@@ -1058,6 +1151,20 @@ impl SessionProcessor {
             // `attempt_request` moves the original Arc into `chat()`, so take a
             // refcount bump now.
             let usage_anchor_messages = Arc::clone(&attempt_messages);
+            let attempt_thinking = if retry_without_reasoning {
+                retry_without_reasoning = false;
+                // The lowest level every supported reasoning model declares.
+                // No Codex or GPT-6 model accepts `reasoning.effort: "none"`
+                // (gpt-6.3-astra answers HTTP 400 "does not support 'none' with
+                // this model", and the gpt-5.x-codex family starts at "low"),
+                // so the retry asks for the least reasoning the model will do
+                // rather than a value it rejects.
+                Some(codemason_types::ThinkingConfig::new(
+                    codemason_types::ThinkingLevel::Low,
+                ))
+            } else {
+                agent.thinking.clone()
+            };
             let attempt_request = ChatRequest {
                 model: turn.model_ref.model_id.clone(),
                 messages: attempt_messages,
@@ -1070,7 +1177,7 @@ impl SessionProcessor {
                 session_id: Some(session_id.to_string()),
                 request_id: Some(Uuid::new_v4().to_string()),
                 stream_timeout_secs: Some(self.stream_config.initial_response_timeout_secs),
-                thinking: agent.thinking.clone(),
+                thinking: attempt_thinking,
             };
             self.event_bus.publish(Event::RequestStarted {
                 session_id: session_id.to_string(),
@@ -1367,20 +1474,11 @@ impl SessionProcessor {
                 continue 'retry;
             }
 
-            if self.settle_finish_reason(
-                session_id,
-                turn,
-                agent,
-                loop_state,
-                saw_finish_reason,
-                tool_calls_ever_started,
-                &tool_calls,
-                &text_buffer,
-                &mut attempted_truncation_continuation,
-            ) {
-                continue 'retry;
-            }
-
+            // A fatal stream error ends the attempt before the finish-reason
+            // settlement runs: the stream never completed, so there is no
+            // finish to settle (the empty-truncated retry in
+            // `settle_finish_reason` would otherwise swallow the failure and
+            // resend the request).
             if let Some(error) = fatal_stream_error {
                 let error_message = error.clone();
                 crate::hooks::fire_hooks(
@@ -1394,6 +1492,29 @@ impl SessionProcessor {
                     attempt + 1,
                     error_message
                 );
+            }
+
+            let was_empty_truncated_retry = attempted_empty_truncated_retry;
+            if self.settle_finish_reason(
+                session_id,
+                turn,
+                agent,
+                loop_state,
+                saw_finish_reason,
+                tool_calls_ever_started,
+                &tool_calls,
+                &text_buffer,
+                &mut attempted_truncation_continuation,
+                &mut attempted_empty_truncated_retry,
+                attempt < max_retries,
+            ) {
+                // The flag flipping false -> true names the empty-truncated
+                // retry: the next attempt drops reasoning rather than
+                // resending the request that was just cut with nothing in it.
+                if !was_empty_truncated_retry && attempted_empty_truncated_retry {
+                    retry_without_reasoning = true;
+                }
+                continue 'retry;
             }
 
             break;
@@ -1551,8 +1672,10 @@ impl SessionProcessor {
     ///
     /// A silent end of stream with no tool calls is a truncation; a tool-use
     /// finish with no parsed call is too (FR-022); a truncation before tool
-    /// calls is relabelled `ToolUse`. Returns `true` when a background
-    /// sub-agent's truncated text reply should be retried once as a
+    /// calls is relabelled `ToolUse`. Returns `true` when the request must be
+    /// sent again: a truncated reply that carried no content at all is retried
+    /// once (only while the retry budget can still send another attempt), and
+    /// a background sub-agent's truncated text reply is retried once as a
     /// truncation continuation.
     fn settle_finish_reason(
         &self,
@@ -1565,7 +1688,17 @@ impl SessionProcessor {
         tool_calls: &[PendingToolCall],
         text_buffer: &str,
         attempted_truncation_continuation: &mut bool,
+        attempted_empty_truncated_retry: &mut bool,
+        can_retry: bool,
     ) -> bool {
+        // A cut the provider itself reported (`FinishReason::Length` or an
+        // explicit `Truncation`). A silent end of stream or the FR-022 relabel
+        // below is codemason's own reading, not the provider saying it ran out
+        // of output, so the lower-effort retry is not for those.
+        let provider_reported_cut = matches!(
+            &saw_finish_reason,
+            Some(FinishReason::Length | FinishReason::Truncation)
+        );
         // Propagate the finish reason observed for this attempt into the
         // shared loop state so the caller (processor / sub-agent runner)
         // can flag truncated results.
@@ -1609,6 +1742,41 @@ impl SessionProcessor {
                     .to_string(),
             });
             loop_state.last_finish_reason = Some(FinishReason::Truncation);
+        }
+
+        // A truncated reply that carried no content at all is not a partial
+        // answer - the provider cut the response before it produced anything
+        // (the Codex backend answers `response.incomplete` with
+        // `max_output_tokens`, for example while reasoning). Ending the turn
+        // there leaves an empty assistant message and a notice with no reply,
+        // so the request is sent again once (within the existing retry budget)
+        // instead of presenting the cut as the answer. The retry carries no
+        // reasoning (`call_llm_step` arms `retry_without_reasoning`): the cut
+        // came back empty because thinking spent the output budget, and an
+        // identical resend reproduces the same cut.
+        if matches!(
+            loop_state.last_finish_reason,
+            Some(FinishReason::Length | FinishReason::Truncation)
+        ) && tool_calls.is_empty()
+            && text_buffer.trim().is_empty()
+            && !*attempted_empty_truncated_retry
+            && can_retry
+            && provider_reported_cut
+        {
+            *attempted_empty_truncated_retry = true;
+            self.event_bus.publish(Event::AgentNotice {
+                session_id: session_id.to_string(),
+                message: "The provider ended the response without completing it \
+                          and sent no content - retrying the request once at \
+                          the lowest reasoning effort..."
+                    .to_string(),
+            });
+            tracing::warn!(
+                session_id,
+                provider = %turn.model_ref.provider_id,
+                "empty truncated reply; retrying the request once"
+            );
+            return true;
         }
 
         // Truncation-continuation kick: for background sub-agents, the

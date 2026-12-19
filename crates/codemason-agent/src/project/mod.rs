@@ -24,8 +24,9 @@ use codemason_storage::{ProjectRow, Storage};
 use serde::{Deserialize, Serialize};
 
 pub use remote::{
-    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_with_hosts,
-    github_host_entry, parse_remote_url, parse_remote_url_with_hosts, split_instance_url,
+    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_kind_with_hosts,
+    detect_remote_with_hosts, github_host_entry, parse_remote_url, parse_remote_url_with_hosts,
+    split_instance_url,
 };
 
 use crate::agent::ModelRef;

@@ -1005,16 +1005,17 @@ particular on the OpenAI Responses API path if it is configured.
 is the drop, and this case's last two expected results are the two shapes of it:
 a silent drop on a carryable history (T-006's cases) and a *loud* refusal on a
 history the shape genuinely cannot carry, with no request issued. The Responses
-input list has two such constructs, and both are now refusals rather than
-omissions. `test_a_refused_construct_refuses_the_whole_conversation` covers the
-first - an image part - and `test_a_role_the_responses_input_list_has_no_item_for_is_refused`
-covers the second: `ChatMessage::role` is a `String`, the input list has an item
-for `user`, `assistant`, `system` and `developer` only, and an unknown role used
-to emit nothing at all, which shortened the history in exactly the way this
-requirement forbids. Both assert the error *names the construct and the
-provider* (`WireLoss { construct: "ImageUrl" | "role:tool", provider: "openai_responses" }`)
-and that the other five profiles still accept the same history. "No request is
-issued" is
+input list carries an image as an `input_image` content part beside the text and
+still refuses the one construct it has no item for: a message role.
+`test_a_role_the_responses_input_list_has_no_item_for_is_refused` covers that
+construct: `ChatMessage::role` is a `String`, the input list has an item for
+`user`, `assistant`, `system` and `developer` only, and an unknown role used to
+emit nothing at all, which shortened the history in exactly the way this
+requirement forbids. It asserts the error *names the construct and the provider*
+(`WireLoss { construct: "role:tool", provider: "openai_responses" }`) and that
+the other five profiles still accept the same history.
+`test_an_image_reaches_every_family_including_the_responses_input_list` asserts
+the image is carried as an `input_image` part. "No request is issued" is
 `test_the_responses_client_refuses_to_build_a_body_it_would_shorten`, which
 drives `ResponsesApiClient::build_request_body` - the function `chat` applies `?`
 to - so the refusal leaves the body builder as an error rather than as a body
@@ -1035,11 +1036,13 @@ the Responses path no longer filters tool history out;
 conversation form emits the same entries as the per-message loop for every
 declared profile, so no family can drop a turn while the others keep it. The
 "fails loudly, no request is sent" expectation is
-`test_a_refused_construct_refuses_the_whole_conversation`: the Responses input
-list returns `WireLoss { construct: "ImageUrl", provider: "openai_responses" }`
-for an image and the other five profiles accept the same history, so the refusal
-is the family's and not a global strip. Confirming the *body* on a live
-connection (the payload trace from TC-018) stays manual.
+`test_the_responses_client_refuses_to_build_a_body_it_would_shorten`: the
+Responses input list returns `WireLoss { construct: "role:tool", provider:
+"openai_responses" }` for an unknown role and the other five profiles accept the
+same history, so the refusal is the family's and not a global strip.
+`test_an_image_reaches_every_family_including_the_responses_input_list` asserts
+an image reaches the Responses wire as an `input_image` content part. Confirming
+the *body* on a live connection (the payload trace from TC-018) stays manual.
 
 ---
 

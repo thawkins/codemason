@@ -828,6 +828,8 @@ mod test_context_menu_keys;
 mod test_history_merge;
 #[path = "test_merge_it.rs"]
 mod test_merge_it;
+#[path = "test_model_picker_fallback_window.rs"]
+mod test_model_picker_fallback_window;
 #[path = "test_quit_confirmation.rs"]
 mod test_quit_confirmation;
 #[path = "test_slash_mid_turn.rs"]

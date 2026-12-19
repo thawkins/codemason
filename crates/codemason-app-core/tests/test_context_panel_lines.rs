@@ -256,3 +256,38 @@ fn test_text_reads_unknown_without_a_window() {
     );
     assert!(all.contains("2.0 KB up  1.0 KB down"), "{all}");
 }
+
+/// The two tool rows carry how many tools they hold, so the catalog size is
+/// readable without opening the row; every other row keeps its bare label.
+#[test]
+fn test_tool_rows_carry_the_tool_count() {
+    let mut snap = snapshot(Some(128_000));
+    snap.items.built_in_tools = vec![
+        ContextItem {
+            name: "read".to_string(),
+            tokens: 10,
+        },
+        ContextItem {
+            name: "Bash".to_string(),
+            tokens: 10,
+        },
+    ];
+    let view = context_view(&snap, 0, 0);
+    let label = |category| {
+        view.rows
+            .iter()
+            .find(|row| row.category == category)
+            .map(codemason_app_core::context_panel::ContextRow::label)
+            .expect("row present")
+    };
+    assert_eq!(label(ContextCategory::BuiltInTools), "Built-in tools (2)");
+    assert_eq!(label(ContextCategory::McpTools), "MCP tools (1)");
+    assert_eq!(
+        label(ContextCategory::History),
+        "History",
+        "rows without a tool catalog keep the bare label"
+    );
+    let text = view.text_lines().join("\n");
+    assert!(text.contains("Built-in tools (2)"), "{text}");
+    assert!(text.contains("MCP tools (1)"), "{text}");
+}

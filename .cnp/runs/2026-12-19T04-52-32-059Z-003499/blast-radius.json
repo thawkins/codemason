@@ -1,0 +1,3036 @@
+{
+  "schema": "cnp.blast-radius/1",
+  "method": "whole-word text search; read each reference to confirm it is a real use",
+  "symbols": [
+    {
+      "name": "Some",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": true,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 20888,
+      "testRefs": 8968,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 6,
+          "text": "\"name\": \"Some\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 17,
+          "text": "\"text\": \"Some(remote)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 22,
+          "text": "\"text\": \"+                Some(codemason_types::ThinkingConfig::new(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 27,
+          "text": "\"text\": \"session_id: Some(session_id.to_string()),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 32,
+          "text": "\"text\": \"request_id: Some(Uuid::new_v4().to_string()),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 37,
+          "text": "\"text\": \"stream_timeout_secs: Some(self.stream_config.initial_response_timeout_secs),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 42,
+          "text": "\"text\": \"if let Some(error) = fatal_stream_error {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 47,
+          "text": "\"text\": \"loop_state.last_finish_reason = Some(FinishReason::Truncation);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 52,
+          "text": "\"text\": \"+            Some(FinishReason::Length | FinishReason::Truncation)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 57,
+          "text": "\"text\": \"+        Some(crate::project::RemoteKind::GitHub)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 62,
+          "text": "\"text\": \"+        Some(crate::project::RemoteKind::GitLab)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 67,
+          "text": "\"text\": \"+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 72,
+          "text": "\"text\": \"max_output: Some(8_192),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 77,
+          "text": "\"text\": \"max_output: Some(8_192),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 82,
+          "text": "\"text\": \"max_output: Some(8_192),\""
+        }
+      ]
+    },
+    {
+      "name": "let",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 86465,
+      "testRefs": 55272,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 42,
+          "text": "\"text\": \"if let Some(error) = fatal_stream_error {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 67,
+          "text": "\"text\": \"+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 92,
+          "text": "\"name\": \"let\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 103,
+          "text": "\"text\": \"+    let mut bytes = message.role.len();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 108,
+          "text": "\"text\": \"+    let mut images = 0usize;\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 113,
+          "text": "\"text\": \"+    let mut bytes = system.len();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 118,
+          "text": "\"text\": \"+    let mut images = 0usize;\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 123,
+          "text": "\"text\": \"+        let (message_bytes, message_images) = message_payload_bytes(message);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 128,
+          "text": "\"text\": \"+    let text_tokens = (bytes as f64 / REQUEST_CHARS_PER_TOKEN).round() as usize;\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 133,
+          "text": "\"text\": \"+    let total = estimate_request_fit_tokens(system, messages, tools);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 138,
+          "text": "\"text\": \"+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 143,
+          "text": "\"text\": \"+    let mut candidates: Vec<usize> = (0..tools.len())\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 148,
+          "text": "\"text\": \"+    let mut dropped = vec![false; tools.len()];\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 153,
+          "text": "\"text\": \"+    let mut remaining = total;\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 158,
+          "text": "\"text\": \"+    let mut kept = tools.len();\""
+        }
+      ]
+    },
+    {
+      "name": "label",
+      "file": "crates/codemason-app-core/src/context_panel.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3796,
+      "testRefs": 1119,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 178,
+          "text": "\"name\": \"label\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 189,
+          "text": "\"text\": \"+    /// The row's label as the panel shows it.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 194,
+          "text": "\"text\": \"+    /// [`ContextCategory::label`].\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 199,
+          "text": "\"text\": \"+    /// The title-case label, with the item count in parentheses for the tool\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 204,
+          "text": "\"text\": \"+    pub fn label(&self) -> String {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 209,
+          "text": "\"text\": \"+                format!(\\\"{} ({})\\\", self.category.label(), self.items.len())\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 214,
+          "text": "\"text\": \"+            _ => self.category.label().to_string(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 219,
+          "text": "\"text\": \"-                row.category.label(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 224,
+          "text": "\"text\": \"+                row.label(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 229,
+          "text": "\"text\": \"+/// readable without opening the row; every other row keeps its bare label.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 234,
+          "text": "\"text\": \"+    let label = |category| {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 239,
+          "text": "\"text\": \"+            .map(codemason_app_core::context_panel::ContextRow::label)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 244,
+          "text": "\"text\": \"+    assert_eq!(label(ContextCategory::BuiltInTools), \\\"Built-in tools (2)\\\");\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 249,
+          "text": "\"text\": \"+    assert_eq!(label(ContextCategory::McpTools), \\\"MCP tools (1)\\\");\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 254,
+          "text": "\"text\": \"+        label(ContextCategory::History),\""
+        }
+      ]
+    },
+    {
+      "name": "capabilities",
+      "file": "crates/codemason-gui/src/dialogs/model_picker.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 428,
+      "testRefs": 109,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 264,
+          "text": "\"name\": \"capabilities\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 275,
+          "text": "\"text\": \"-- OpenAI Account (ChatGPT) provider hardening: model capabilities now declare\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 280,
+          "text": "\"text\": \"+- OpenAI Account (ChatGPT) provider hardening: model capabilities map the\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 285,
+          "text": "\"text\": \"capabilities: ModelCapabilities {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 290,
+          "text": "\"text\": \"reasoning: model.capabilities.reasoning,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 295,
+          "text": "\"text\": \"@@ -271,6 +271,10 @@ fn capabilities(model: &ModelPickerEntry) -> Vec<&'static str> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 300,
+          "text": "\"text\": \"@@ -280,14 +284,11 @@ fn capabilities(model: &ModelPickerEntry) -> Vec<&'static str> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 305,
+          "text": "\"text\": \"pub capabilities: Capabilities,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 310,
+          "text": "\"text\": \"capabilities,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 315,
+          "text": "\"text\": \"-        capabilities: streaming_caps(true, false, true, thinking_levels),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 320,
+          "text": "\"text\": \"+        capabilities: streaming_caps(true, vision, true, thinking_levels),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 325,
+          "text": "\"text\": \"+            .capabilities\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 330,
+          "text": "\"text\": \"-        models.iter().all(|model| !model.capabilities.vision),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 335,
+          "text": "\"text\": \"+        models.iter().all(|model| model.capabilities.vision),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 340,
+          "text": "\"text\": \"latest.capabilities.thinking_levels,\""
+        }
+      ]
+    },
+    {
+      "name": "fits",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 133,
+      "testRefs": 21,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 436,
+          "text": "\"name\": \"fits\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 447,
+          "text": "\"text\": \"+/// Token estimate of a whole request, for deciding whether it fits the model's\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 452,
+          "text": "\"text\": \"+    /// Whether the fitted request fits its budget.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 457,
+          "text": "\"text\": \"+    pub fn fits(&self) -> bool {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 462,
+          "text": "\"text\": \"+/// Drop MCP bridge tool definitions until the request fits `budget` tokens and\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 467,
+          "text": "\"text\": \"+/// A request that already fits is returned unchanged with no drops recorded.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 472,
+          "text": "\"text\": \"+        // are dropped until the request fits, and the prompt is rebuilt without\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 477,
+          "text": "\"text\": \"+    assert!(fit.fits());\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 482,
+          "text": "\"text\": \"+    assert!(fit.fits());\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 487,
+          "text": "\"text\": \"+    assert!(!fit.fits());\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 492,
+          "text": "\"text\": \"headline, `Esc` or a click outside dismisses it, it fits the smallest window,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 497,
+          "text": "\"text\": \"outside dismisses it, it fits the smallest window, and app shortcuts do not\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 502,
+          "text": "\"text\": \"1. Pick the team blueprint that best fits the task.\\\\n\\\\\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 507,
+          "text": "\"text\": \"// Fewer than `max` characters: the whole string fits.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 512,
+          "text": "\"text\": \"/// A verdict plus a short rationale fits comfortably in a few hundred tokens.\""
+        }
+      ]
+    },
+    {
+      "name": "partition",
+      "file": "crates/codemason-gui/src/panels/context.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 133,
+      "testRefs": 28,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 350,
+          "text": "\"name\": \"partition\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 361,
+          "text": "\"text\": \"+    /// readable without opening the row. Every other partition shows its bare\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 366,
+          "text": "\"text\": \"@@ -193,7 +193,7 @@ fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 371,
+          "text": "\"text\": \"- one **stacked bar** with a coloured segment per partition;\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 376,
+          "text": "\"text\": \"- one row per partition, each with its colour swatch, token estimate and\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 381,
+          "text": "\"text\": \"- `/bench init humaneval --full` now pulls every HumanEvalPack language partition by default; use `--language <lang>` to target just one partition such"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 386,
+          "text": "\"text\": \"- `/bench init mbpp --full` now pulls every BC-MBPP language partition by default; use `--language <lang>` to target just one partition such as `rust`."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 391,
+          "text": "\"text\": \"stacked usage bar and one row per partition that opens to list its tools,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 396,
+          "text": "\"text\": \"/// measure the skills context partition (contextpanel FR-009) without\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 401,
+          "text": "\"text\": \"// above (no second serialisation pass), then partition the owned history in\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 406,
+          "text": "\"text\": \"/// Reads `/sys/block` (the whole-disk view, not `/sys/class/block`, so partition\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 411,
+          "text": "\"text\": \"//! identifier so teammates can partition notes into named buckets. The\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 416,
+          "text": "\"text\": \"/// teammates can partition notes into named buckets. Defaults to `path-memory`.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 421,
+          "text": "\"text\": \"/// teammates can partition notes into named buckets. Defaults to `path-memory`.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 426,
+          "text": "\"text\": \"\\\"local partition: `benches/data/{}/{}`\\\",\""
+        }
+      ]
+    },
+    {
+      "name": "display_context_window",
+      "file": "crates/codemason-app-core/src/app/state.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 47,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 568,
+          "text": "\"name\": \"display_context_window\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 579,
+          "text": "\"text\": \"+        context_window: model.display_context_window(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 584,
+          "text": "\"text\": \"+                entry.display_context_window(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 589,
+          "text": "\"text\": \"+                    m.display_context_window(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 594,
+          "text": "\"text\": \"+    /// [`Self::display_context_window`].\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 599,
+          "text": "\"text\": \"+    pub fn display_context_window(&self) -> usize {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 604,
+          "text": "\"text\": \"+                entry.display_context_window(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 609,
+          "text": "\"text\": \"+/// ([`ModelPickerEntry::display_context_window`]); a provider that reports a\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 614,
+          "text": "\"text\": \"+    let window = model.display_context_window();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 619,
+          "text": "\"text\": \"+    /// larger figure through [`Self::display_context_window`].\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 624,
+          "text": "\"text\": \"+    pub fn display_context_window(&self) -> usize {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 629,
+          "text": "\"text\": \"+        latest.display_context_window(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 634,
+          "text": "\"text\": \"+        astra.display_context_window(),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 639,
+          "text": "\"text\": \"+    assert_eq!(sol.display_context_window(), 872_000);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 644,
+          "text": "\"text\": \"+    assert_eq!(legacy.display_context_window(), 272_000);\""
+        }
+      ]
+    },
+    {
+      "name": "detect_remote_with_hosts",
+      "file": "crates/codemason-agent/src/project/remote.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 30,
+      "testRefs": 11,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 522,
+          "text": "\"name\": \"detect_remote_with_hosts\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 533,
+          "text": "\"text\": \"-    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_with_hosts,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 538,
+          "text": "\"text\": \"+    detect_remote_with_hosts, github_host_entry, parse_remote_url, parse_remote_url_with_hosts,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 543,
+          "text": "\"text\": \"@@ -413,3 +413,24 @@ pub fn detect_remote_with_hosts(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 548,
+          "text": "\"text\": \"+/// Lighter than [`detect_remote_with_hosts`] (one `git remote get-url` call,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 553,
+          "text": "\"text\": \"use crate::project::{ProjectRemote, RemoteKind, detect_remote_with_hosts};\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 558,
+          "text": "\"text\": \"detect_remote_with_hosts(&dir, gitlab_host.as_deref(), &hosts)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 563,
+          "text": "\"text\": \"and `detect_remote_with_hosts` take the `vcs.github.hosts` list.\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 397,
+          "text": "-    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 400,
+          "text": "+    detect_remote_with_hosts, github_host_entry, parse_remote_url, parse_remote_url_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 409,
+          "text": "@@ -413,3 +413,24 @@ pub fn detect_remote_with_hosts("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 417,
+          "text": "+/// Lighter than [`detect_remote_with_hosts`] (one `git remote get-url` call,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 397,
+          "text": "-    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 400,
+          "text": "+    detect_remote_with_hosts, github_host_entry, parse_remote_url, parse_remote_url_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 409,
+          "text": "@@ -413,3 +413,24 @@ pub fn detect_remote_with_hosts("
+        }
+      ]
+    },
+    {
+      "name": "estimate_request_fit_tokens",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 24,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 133,
+          "text": "\"text\": \"+    let total = estimate_request_fit_tokens(system, messages, tools);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 715,
+          "text": "\"name\": \"estimate_request_fit_tokens\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 726,
+          "text": "\"text\": \"+pub fn estimate_request_fit_tokens(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 731,
+          "text": "\"text\": \"+    let total = estimate_request_fit_tokens(system, messages, tools);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 736,
+          "text": "\"text\": \"+    let estimated_tokens = estimate_request_fit_tokens(system, messages, &definitions);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 741,
+          "text": "\"text\": \"+    estimate_message_tokens, estimate_request_fit_tokens, estimate_request_tokens,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 746,
+          "text": "\"text\": \"+    let fit = crate::compaction::estimate_request_fit_tokens(\\\"\\\", &[], &[tool]);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 751,
+          "text": "\"text\": \"+    let total = crate::compaction::estimate_request_fit_tokens(\\\"\\\", &[], &tools);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 756,
+          "text": "\"text\": \"+        crate::compaction::estimate_request_fit_tokens(\\\"\\\", &[], std::slice::from_ref(&big));\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1701,
+          "text": "\"estimate_request_fit_tokens\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 233,
+          "text": "+pub fn estimate_request_fit_tokens("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 313,
+          "text": "+    let total = estimate_request_fit_tokens(system, messages, tools);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 356,
+          "text": "+    let estimated_tokens = estimate_request_fit_tokens(system, messages, &definitions);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 383,
+          "text": "+    estimate_message_tokens, estimate_request_fit_tokens, estimate_request_tokens,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 884,
+          "text": "+    let fit = crate::compaction::estimate_request_fit_tokens(\"\", &[], &[tool]);"
+        }
+      ]
+    },
+    {
+      "name": "fit_mcp_tools_to_budget",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 24,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 761,
+          "text": "\"name\": \"fit_mcp_tools_to_budget\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 772,
+          "text": "\"text\": \"+pub fn fit_mcp_tools_to_budget(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 777,
+          "text": "\"text\": \"+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 782,
+          "text": "\"text\": \"+        let fit = crate::compaction::fit_mcp_tools_to_budget(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 787,
+          "text": "\"text\": \"+        crate::compaction::fit_mcp_tools_to_budget(\\\"prompt\\\", &[], &tools, 100_000, usize::MAX);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 792,
+          "text": "\"text\": \"+    let fit = crate::compaction::fit_mcp_tools_to_budget(\\\"\\\", &[], &tools, 1_000_000, 6);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 797,
+          "text": "\"text\": \"+    let fit = crate::compaction::fit_mcp_tools_to_budget(\\\"\\\", &[], &tools, budget, usize::MAX);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 802,
+          "text": "\"text\": \"+    let fit = crate::compaction::fit_mcp_tools_to_budget(\\\"\\\", &[], &tools, 5, usize::MAX);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 931,
+          "text": "\"text\": \"+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1702,
+          "text": "\"fit_mcp_tools_to_budget\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 306,
+          "text": "+pub fn fit_mcp_tools_to_budget("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 384,
+          "text": "+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 659,
+          "text": "+        let fit = crate::compaction::fit_mcp_tools_to_budget("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 916,
+          "text": "+        crate::compaction::fit_mcp_tools_to_budget(\"prompt\", &[], &tools, 100_000, usize::MAX);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 939,
+          "text": "+    let fit = crate::compaction::fit_mcp_tools_to_budget(\"\", &[], &tools, 1_000_000, 6);"
+        }
+      ]
+    },
+    {
+      "name": "filter_forge_tools",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 23,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 807,
+          "text": "\"name\": \"filter_forge_tools\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 818,
+          "text": "\"text\": \"+            crate::tool::filter_forge_tools(effective_defs, forge);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 823,
+          "text": "\"text\": \"+        crate::tool::filter_forge_tools(defs, forge)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 828,
+          "text": "\"text\": \"+pub fn filter_forge_tools(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 833,
+          "text": "\"text\": \"+/// `filter_forge_tools` keeps the forge family that matches the checkout and\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 838,
+          "text": "\"text\": \"+    use codemason_agent::tool::filter_forge_tools;\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 843,
+          "text": "\"text\": \"+        filter_forge_tools(Arc::clone(&defs), kind)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 848,
+          "text": "\"text\": \"+    let kept = filter_forge_tools(Arc::clone(&only_read), Some(RemoteKind::GitHub));\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1703,
+          "text": "\"filter_forge_tools\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 470,
+          "text": "+            crate::tool::filter_forge_tools(effective_defs, forge);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 728,
+          "text": "+        crate::tool::filter_forge_tools(defs, forge)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 805,
+          "text": "+pub fn filter_forge_tools("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1404,
+          "text": "+/// `filter_forge_tools` keeps the forge family that matches the checkout and"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1410,
+          "text": "+    use codemason_agent::tool::filter_forge_tools;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1423,
+          "text": "+        filter_forge_tools(Arc::clone(&defs), kind)"
+        }
+      ]
+    },
+    {
+      "name": "responses_items",
+      "file": "crates/codemason-llm/src/providers/wire/encode.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 23,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 654,
+          "text": "\"name\": \"responses_items\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 665,
+          "text": "\"text\": \"fn responses_items(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 670,
+          "text": "\"text\": \"@@ -1244,18 +1240,27 @@ fn responses_items(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 675,
+          "text": "\"text\": \"@@ -1281,16 +1286,8 @@ fn responses_items(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 690,
+          "text": "\"text\": \"it**. `responses_items` returns `Result<_, CodemasonError>` and fails on an image,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 695,
+          "text": "\"text\": \"in `wire::encode::responses_items`, and it moved the image refusal there with\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 700,
+          "text": "\"text\": \"`system` and `developer`, and `responses_items` answered every other role with\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 705,
+          "text": "\"text\": \"| `wire/encode.rs` | `responses_items` refuses an unknown role; `RESPONSES_PROVIDER_ID`; two doc paragraphs |\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 710,
+          "text": "\"text\": \"| 1 | `responses_items` back to `return Ok(Vec::new())` for an unknown role | both new cases: `a role ... must be refused rather than dropped (FR-018):"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1700,
+          "text": "\"responses_items\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3291,
+          "text": "fn responses_items("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3294,
+          "text": "@@ -1244,18 +1240,27 @@ fn responses_items("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3326,
+          "text": "@@ -1281,16 +1286,8 @@ fn responses_items("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3291,
+          "text": "fn responses_items("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3294,
+          "text": "@@ -1244,18 +1240,27 @@ fn responses_items("
+        }
+      ]
+    },
+    {
+      "name": "evaluate_trigger",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 18,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 777,
+          "text": "\"text\": \"+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 910,
+          "text": "\"name\": \"evaluate_trigger\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 921,
+          "text": "\"text\": \"@@ -526,6 +526,196 @@ pub fn evaluate_trigger(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 926,
+          "text": "\"text\": \"-    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, publish_compaction_started,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 931,
+          "text": "\"text\": \"+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 936,
+          "text": "\"text\": \"- `evaluate_trigger` — `estimator.rs:236` → returns `TriggerDecision` (`estimator.rs:170`)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 941,
+          "text": "\"text\": \"→ `evaluate_trigger` → `compact(...)`; persist the compaction message\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 946,
+          "text": "\"text\": \"attempted this turn, the request is token-estimated and `evaluate_trigger`\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1704,
+          "text": "\"evaluate_trigger\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 171,
+          "text": "@@ -526,6 +526,196 @@ pub fn evaluate_trigger("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 379,
+          "text": "-    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, publish_compaction_started,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 384,
+          "text": "+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 171,
+          "text": "@@ -526,6 +526,196 @@ pub fn evaluate_trigger("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 379,
+          "text": "-    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, publish_compaction_started,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 384,
+          "text": "+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,"
+        }
+      ]
+    },
+    {
+      "name": "tool_definition_bytes",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 18,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 138,
+          "text": "\"text\": \"+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 951,
+          "text": "\"name\": \"tool_definition_bytes\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 962,
+          "text": "\"text\": \"+fn tool_definition_bytes(tool: &ToolDefinition) -> usize {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 967,
+          "text": "\"text\": \"+    bytes += tools.iter().map(tool_definition_bytes).sum::<usize>();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 972,
+          "text": "\"text\": \"+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 977,
+          "text": "\"text\": \"/// When `tool_definition_bytes` is `Some`, the per-tool\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 982,
+          "text": "\"text\": \"tool_definition_bytes: Option<u64>,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 987,
+          "text": "\"text\": \"total += match tool_definition_bytes {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1705,
+          "text": "\"tool_definition_bytes\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 217,
+          "text": "+fn tool_definition_bytes(tool: &ToolDefinition) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 245,
+          "text": "+    bytes += tools.iter().map(tool_definition_bytes).sum::<usize>();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 322,
+          "text": "+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 217,
+          "text": "+fn tool_definition_bytes(tool: &ToolDefinition) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 245,
+          "text": "+    bytes += tools.iter().map(tool_definition_bytes).sum::<usize>();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 322,
+          "text": "+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();"
+        }
+      ]
+    },
+    {
+      "name": "account_model_info",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 17,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1055,
+          "text": "\"name\": \"account_model_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1066,
+          "text": "\"text\": \"fn account_model_info(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1071,
+          "text": "\"text\": \"@@ -638,11 +644,12 @@ fn account_model_info(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1076,
+          "text": "\"text\": \"account_model_info(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1081,
+          "text": "\"text\": \"-        account_model_info(id, name, context_window, max_output, levels),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1086,
+          "text": "\"text\": \"+        account_model_info(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1706,
+          "text": "\"account_model_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2623,
+          "text": "fn account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2633,
+          "text": "@@ -638,11 +644,12 @@ fn account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2780,
+          "text": "account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2820,
+          "text": "-        account_model_info(id, name, context_window, max_output, levels),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2821,
+          "text": "+        account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2623,
+          "text": "fn account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2633,
+          "text": "@@ -638,11 +644,12 @@ fn account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2780,
+          "text": "account_model_info("
+        }
+      ]
+    },
+    {
+      "name": "responses_incomplete_reason",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 17,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1091,
+          "text": "\"name\": \"responses_incomplete_reason\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1102,
+          "text": "\"text\": \"+                                        reason = responses_incomplete_reason(&event),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1107,
+          "text": "\"text\": \"+                                    reason = responses_incomplete_reason(&event),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1112,
+          "text": "\"text\": \"+fn responses_incomplete_reason(event: &Value) -> &str {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1117,
+          "text": "\"text\": \"+    match responses_incomplete_reason(event) {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1122,
+          "text": "\"text\": \"+        responses_incomplete_reason(event)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1707,
+          "text": "\"responses_incomplete_reason\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3020,
+          "text": "+                                        reason = responses_incomplete_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3043,
+          "text": "+                                    reason = responses_incomplete_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3181,
+          "text": "+fn responses_incomplete_reason(event: &Value) -> &str {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3197,
+          "text": "+    match responses_incomplete_reason(event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3242,
+          "text": "+        responses_incomplete_reason(event)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3020,
+          "text": "+                                        reason = responses_incomplete_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3043,
+          "text": "+                                    reason = responses_incomplete_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3181,
+          "text": "+fn responses_incomplete_reason(event: &Value) -> &str {"
+        }
+      ]
+    },
+    {
+      "name": "request_input_budget",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 14,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1127,
+          "text": "\"name\": \"request_input_budget\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1138,
+          "text": "\"text\": \"+pub fn request_input_budget(context_window: usize, config: &CompactionConfig) -> usize {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1143,
+          "text": "\"text\": \"+    publish_compaction_started, request_input_budget,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1148,
+          "text": "\"text\": \"+        let budget = crate::compaction::request_input_budget(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1153,
+          "text": "\"text\": \"+        crate::compaction::request_input_budget(272_000, &config),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1708,
+          "text": "\"request_input_budget\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 257,
+          "text": "+pub fn request_input_budget(context_window: usize, config: &CompactionConfig) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 385,
+          "text": "+    publish_compaction_started, request_input_budget,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 655,
+          "text": "+        let budget = crate::compaction::request_input_budget("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 999,
+          "text": "+        crate::compaction::request_input_budget(272_000, &config),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 257,
+          "text": "+pub fn request_input_budget(context_window: usize, config: &CompactionConfig) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 385,
+          "text": "+    publish_compaction_started, request_input_budget,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 655,
+          "text": "+        let budget = crate::compaction::request_input_budget("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 999,
+          "text": "+        crate::compaction::request_input_budget(272_000, &config),"
+        }
+      ]
+    },
+    {
+      "name": "discover_openai_models",
+      "file": "crates/codemason-llm/src/providers/openai.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 14,
+      "testRefs": 2,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 853,
+          "text": "\"name\": \"discover_openai_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 864,
+          "text": "\"text\": \"@@ -381,6 +381,7 @@ pub async fn discover_openai_models(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 869,
+          "text": "\"text\": \"use crate::provider::openai::{OPENAI_API_BASE, OpenAiClient, discover_openai_models};\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 874,
+          "text": "\"text\": \"let models = discover_openai_models(&api_key, &base_url, \\\"generic_openai\\\")\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 879,
+          "text": "\"text\": \"use crate::provider::openai::{OpenAiClient, discover_openai_models};\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 884,
+          "text": "\"text\": \"let models = discover_openai_models(&api_key, &base_url, \\\"xai\\\")\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2603,
+          "text": "@@ -381,6 +381,7 @@ pub async fn discover_openai_models("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2603,
+          "text": "@@ -381,6 +381,7 @@ pub async fn discover_openai_models("
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/generic_openai.rs",
+          "line": 11,
+          "text": "use crate::provider::openai::{OPENAI_API_BASE, OpenAiClient, discover_openai_models};"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/generic_openai.rs",
+          "line": 70,
+          "text": "let models = discover_openai_models(&api_key, &base_url, \"generic_openai\")"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/xai.rs",
+          "line": 26,
+          "text": "use crate::provider::openai::{OpenAiClient, discover_openai_models};"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/xai.rs",
+          "line": 183,
+          "text": "let models = discover_openai_models(&api_key, &base_url, \"xai\")"
+        }
+      ]
+    },
+    {
+      "name": "responses_error_message",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 14,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1221,
+          "text": "\"name\": \"responses_error_message\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1232,
+          "text": "\"text\": \"+                                        message: responses_error_message(&event).unwrap_or_else(|| {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1237,
+          "text": "\"text\": \"+                                let message = responses_error_message(&event).unwrap_or_else(|| {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1242,
+          "text": "\"text\": \"+                                if let Some(message) = responses_error_message(&event) {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1247,
+          "text": "\"text\": \"+fn responses_error_message(event: &Value) -> Option<String> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1710,
+          "text": "\"responses_error_message\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3010,
+          "text": "+                                        message: responses_error_message(&event).unwrap_or_else(|| {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3058,
+          "text": "+                                let message = responses_error_message(&event).unwrap_or_else(|| {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3072,
+          "text": "+                                if let Some(message) = responses_error_message(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3152,
+          "text": "+fn responses_error_message(event: &Value) -> Option<String> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3010,
+          "text": "+                                        message: responses_error_message(&event).unwrap_or_else(|| {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3058,
+          "text": "+                                let message = responses_error_message(&event).unwrap_or_else(|| {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3072,
+          "text": "+                                if let Some(message) = responses_error_message(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3152,
+          "text": "+fn responses_error_message(event: &Value) -> Option<String> {"
+        }
+      ]
+    },
+    {
+      "name": "openai_account_fallback_models",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 13,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 992,
+          "text": "\"name\": \"openai_account_fallback_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1003,
+          "text": "\"text\": \"pub fn openai_account_fallback_models() -> Vec<ModelInfo> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1008,
+          "text": "\"text\": \"@@ -689,31 +703,95 @@ pub fn openai_account_fallback_models() -> Vec<ModelInfo> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1013,
+          "text": "\"text\": \"+    let models = openai_account_fallback_models();\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2671,
+          "text": "pub fn openai_account_fallback_models() -> Vec<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2684,
+          "text": "@@ -689,31 +703,95 @@ pub fn openai_account_fallback_models() -> Vec<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4023,
+          "text": "+    let models = openai_account_fallback_models();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2671,
+          "text": "pub fn openai_account_fallback_models() -> Vec<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2684,
+          "text": "@@ -689,31 +703,95 @@ pub fn openai_account_fallback_models() -> Vec<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 4023,
+          "text": "+    let models = openai_account_fallback_models();"
+        }
+      ]
+    },
+    {
+      "name": "build_metadata",
+      "file": "crates/codemason-agent/src/tool/model_info.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 12,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1158,
+          "text": "\"name\": \"build_metadata\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1169,
+          "text": "\"text\": \"@@ -174,6 +174,7 @@ async fn build_metadata(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1174,
+          "text": "\"text\": \"@@ -181,7 +182,10 @@ async fn build_metadata(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1179,
+          "text": "\"text\": \"let metadata = build_metadata(url, &result);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1184,
+          "text": "\"text\": \"fn build_metadata(start_url: &str, result: &super::super::crawl::CrawlResult) -> Option<Value> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1709,
+          "text": "\"build_metadata\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 828,
+          "text": "@@ -174,6 +174,7 @@ async fn build_metadata("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 836,
+          "text": "@@ -181,7 +182,10 @@ async fn build_metadata("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 828,
+          "text": "@@ -174,6 +174,7 @@ async fn build_metadata("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 836,
+          "text": "@@ -181,7 +182,10 @@ async fn build_metadata("
+        },
+        {
+          "file": "crates/codemason-tools-extended/src/masterfetch/tools/crawl_tool.rs",
+          "line": 246,
+          "text": "let metadata = build_metadata(url, &result);"
+        },
+        {
+          "file": "crates/codemason-tools-extended/src/masterfetch/tools/crawl_tool.rs",
+          "line": 516,
+          "text": "fn build_metadata(start_url: &str, result: &super::super::crawl::CrawlResult) -> Option<Value> {"
+        }
+      ]
+    },
+    {
+      "name": "detect_remote_kind_with_hosts",
+      "file": "crates/codemason-agent/src/project/remote.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1252,
+          "text": "\"name\": \"detect_remote_kind_with_hosts\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1263,
+          "text": "\"text\": \"+    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_kind_with_hosts,\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1268,
+          "text": "\"text\": \"+pub fn detect_remote_kind_with_hosts(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1273,
+          "text": "\"text\": \"+            crate::project::detect_remote_kind_with_hosts(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1711,
+          "text": "\"detect_remote_kind_with_hosts\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 399,
+          "text": "+    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_kind_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 426,
+          "text": "+pub fn detect_remote_kind_with_hosts("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 751,
+          "text": "+            crate::project::detect_remote_kind_with_hosts("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 399,
+          "text": "+    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_kind_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 426,
+          "text": "+pub fn detect_remote_kind_with_hosts("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 751,
+          "text": "+            crate::project::detect_remote_kind_with_hosts("
+        }
+      ]
+    },
+    {
+      "name": "repo_forge_kind",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1278,
+          "text": "\"name\": \"repo_forge_kind\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1289,
+          "text": "\"text\": \"+        let forge = self.repo_forge_kind(working_dir, session_config).await;\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1294,
+          "text": "\"text\": \"+            .repo_forge_kind(&turn.working_dir, &turn.session_config)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1299,
+          "text": "\"text\": \"+    pub(crate) async fn repo_forge_kind(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1712,
+          "text": "\"repo_forge_kind\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 468,
+          "text": "+        let forge = self.repo_forge_kind(working_dir, session_config).await;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 726,
+          "text": "+            .repo_forge_kind(&turn.working_dir, &turn.session_config)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 739,
+          "text": "+    pub(crate) async fn repo_forge_kind("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 468,
+          "text": "+        let forge = self.repo_forge_kind(working_dir, session_config).await;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 726,
+          "text": "+            .repo_forge_kind(&turn.working_dir, &turn.session_config)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 739,
+          "text": "+    pub(crate) async fn repo_forge_kind("
+        }
+      ]
+    },
+    {
+      "name": "check_openai_account_health",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 11,
+      "testRefs": 5,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 889,
+          "text": "\"name\": \"check_openai_account_health\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 900,
+          "text": "\"text\": \"@@ -621,11 +621,17 @@ pub async fn check_openai_account_health(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 905,
+          "text": "\"text\": \"let available = provider::openai_account::check_openai_account_health(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2615,
+          "text": "@@ -621,11 +621,17 @@ pub async fn check_openai_account_health("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2615,
+          "text": "@@ -621,11 +621,17 @@ pub async fn check_openai_account_health("
+        },
+        {
+          "file": "src/main.rs",
+          "line": 488,
+          "text": "let available = provider::openai_account::check_openai_account_health("
+        }
+      ]
+    },
+    {
+      "name": "responses_incomplete_without_processing",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1325,
+          "text": "\"name\": \"responses_incomplete_without_processing\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1336,
+          "text": "\"text\": \"+                                    if responses_incomplete_without_processing(&event) {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1341,
+          "text": "\"text\": \"+                                if responses_incomplete_without_processing(&event) {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1346,
+          "text": "\"text\": \"+fn responses_incomplete_without_processing(event: &Value) -> bool {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1713,
+          "text": "\"responses_incomplete_without_processing\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3023,
+          "text": "+                                    if responses_incomplete_without_processing(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3046,
+          "text": "+                                if responses_incomplete_without_processing(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3212,
+          "text": "+fn responses_incomplete_without_processing(event: &Value) -> bool {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3023,
+          "text": "+                                    if responses_incomplete_without_processing(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3046,
+          "text": "+                                if responses_incomplete_without_processing(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3212,
+          "text": "+fn responses_incomplete_without_processing(event: &Value) -> bool {"
+        }
+      ]
+    },
+    {
+      "name": "build_responses_request_body",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1351,
+          "text": "\"name\": \"build_responses_request_body\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1362,
+          "text": "\"text\": \"pub(crate) fn build_responses_request_body(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1367,
+          "text": "\"text\": \"@@ -562,13 +712,12 @@ pub(crate) fn build_responses_request_body(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1372,
+          "text": "\"text\": \"@@ -605,6 +754,136 @@ pub(crate) fn build_responses_request_body(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1714,
+          "text": "\"build_responses_request_body\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3089,
+          "text": "pub(crate) fn build_responses_request_body("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3092,
+          "text": "@@ -562,13 +712,12 @@ pub(crate) fn build_responses_request_body("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3112,
+          "text": "@@ -605,6 +754,136 @@ pub(crate) fn build_responses_request_body("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3089,
+          "text": "pub(crate) fn build_responses_request_body("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3092,
+          "text": "@@ -562,13 +712,12 @@ pub(crate) fn build_responses_request_body("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3112,
+          "text": "@@ -605,6 +754,136 @@ pub(crate) fn build_responses_request_body("
+        }
+      ]
+    },
+    {
+      "name": "responses_call_id",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1377,
+          "text": "\"name\": \"responses_call_id\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1388,
+          "text": "\"text\": \"+                                    && let Some(call_id) = responses_call_id(&event, &item_ids)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1393,
+          "text": "\"text\": \"+                                if let Some(call_id) = responses_call_id(&event, &item_ids) {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1398,
+          "text": "\"text\": \"+fn responses_call_id(event: &Value, item_ids: &HashMap<String, String>) -> Option<String> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1715,
+          "text": "\"responses_call_id\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2922,
+          "text": "+                                    && let Some(call_id) = responses_call_id(&event, &item_ids)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2937,
+          "text": "+                                if let Some(call_id) = responses_call_id(&event, &item_ids) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3132,
+          "text": "+fn responses_call_id(event: &Value, item_ids: &HashMap<String, String>) -> Option<String> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2922,
+          "text": "+                                    && let Some(call_id) = responses_call_id(&event, &item_ids)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2937,
+          "text": "+                                if let Some(call_id) = responses_call_id(&event, &item_ids) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3132,
+          "text": "+fn responses_call_id(event: &Value, item_ids: &HashMap<String, String>) -> Option<String> {"
+        }
+      ]
+    },
+    {
+      "name": "from_error",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1403,
+          "text": "\"name\": \"from_error\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1414,
+          "text": "\"text\": \"+    fn from_error(error: &Value) -> Option<String> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1419,
+          "text": "\"text\": \"+        .and_then(from_error)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1424,
+          "text": "\"text\": \"+                .and_then(from_error)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1716,
+          "text": "\"from_error\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3154,
+          "text": "+    fn from_error(error: &Value) -> Option<String> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3164,
+          "text": "+        .and_then(from_error)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3169,
+          "text": "+                .and_then(from_error)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3154,
+          "text": "+    fn from_error(error: &Value) -> Option<String> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3164,
+          "text": "+        .and_then(from_error)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3169,
+          "text": "+                .and_then(from_error)"
+        }
+      ]
+    },
+    {
+      "name": "responses_incomplete_finish_reason",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1429,
+          "text": "\"name\": \"responses_incomplete_finish_reason\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1440,
+          "text": "\"text\": \"+                                    responses_incomplete_finish_reason(&event)\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1445,
+          "text": "\"text\": \"+                                    reason: responses_incomplete_finish_reason(&event),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1450,
+          "text": "\"text\": \"+fn responses_incomplete_finish_reason(event: &Value) -> FinishReason {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1717,
+          "text": "\"responses_incomplete_finish_reason\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3029,
+          "text": "+                                    responses_incomplete_finish_reason(&event)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3053,
+          "text": "+                                    reason: responses_incomplete_finish_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3196,
+          "text": "+fn responses_incomplete_finish_reason(event: &Value) -> FinishReason {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3029,
+          "text": "+                                    responses_incomplete_finish_reason(&event)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3053,
+          "text": "+                                    reason: responses_incomplete_finish_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3196,
+          "text": "+fn responses_incomplete_finish_reason(event: &Value) -> FinishReason {"
+        }
+      ]
+    },
+    {
+      "name": "refusal_message",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 11,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1455,
+          "text": "\"name\": \"refusal_message\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1466,
+          "text": "\"text\": \"+                                            message: refusal_message(&event),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1471,
+          "text": "\"text\": \"+                                        message: refusal_message(&event),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1476,
+          "text": "\"text\": \"+fn refusal_message(event: &Value) -> String {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1718,
+          "text": "\"refusal_message\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3025,
+          "text": "+                                            message: refusal_message(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3048,
+          "text": "+                                        message: refusal_message(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3237,
+          "text": "+fn refusal_message(event: &Value) -> String {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3025,
+          "text": "+                                            message: refusal_message(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3048,
+          "text": "+                                        message: refusal_message(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3237,
+          "text": "+fn refusal_message(event: &Value) -> String {"
+        }
+      ]
+    },
+    {
+      "name": "message_payload_bytes",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 9,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 123,
+          "text": "\"text\": \"+        let (message_bytes, message_images) = message_payload_bytes(message);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1481,
+          "text": "\"name\": \"message_payload_bytes\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1492,
+          "text": "\"text\": \"+fn message_payload_bytes(message: &ChatMessage) -> (usize, usize) {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1497,
+          "text": "\"text\": \"+        let (message_bytes, message_images) = message_payload_bytes(message);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1719,
+          "text": "\"message_payload_bytes\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 189,
+          "text": "+fn message_payload_bytes(message: &ChatMessage) -> (usize, usize) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 241,
+          "text": "+        let (message_bytes, message_images) = message_payload_bytes(message);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 189,
+          "text": "+fn message_payload_bytes(message: &ChatMessage) -> (usize, usize) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 241,
+          "text": "+        let (message_bytes, message_images) = message_payload_bytes(message);"
+        }
+      ]
+    },
+    {
+      "name": "forge_tool_kind",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 9,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 67,
+          "text": "\"text\": \"+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1502,
+          "text": "\"name\": \"forge_tool_kind\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1513,
+          "text": "\"text\": \"+pub fn forge_tool_kind(name: &str) -> Option<crate::project::RemoteKind> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1518,
+          "text": "\"text\": \"+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1720,
+          "text": "\"forge_tool_kind\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 777,
+          "text": "+pub fn forge_tool_kind(name: &str) -> Option<crate::project::RemoteKind> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 809,
+          "text": "+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 777,
+          "text": "+pub fn forge_tool_kind(name: &str) -> Option<crate::project::RemoteKind> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 809,
+          "text": "+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);"
+        }
+      ]
+    },
+    {
+      "name": "list_ollama_cloud_models",
+      "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 9,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1034,
+          "text": "\"name\": \"list_ollama_cloud_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1045,
+          "text": "\"text\": \"@@ -862,6 +862,7 @@ pub async fn list_ollama_cloud_models(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1050,
+          "text": "\"text\": \"match codemason_agent::provider::ollama_cloud::list_ollama_cloud_models(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2591,
+          "text": "@@ -862,6 +862,7 @@ pub async fn list_ollama_cloud_models("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2591,
+          "text": "@@ -862,6 +862,7 @@ pub async fn list_ollama_cloud_models("
+        },
+        {
+          "file": "src/main.rs",
+          "line": 2702,
+          "text": "match codemason_agent::provider::ollama_cloud::list_ollama_cloud_models("
+        }
+      ]
+    },
+    {
+      "name": "discover_azure_foundry_models",
+      "file": "crates/codemason-llm/src/providers/azure_foundry.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 8,
+      "testRefs": 4,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1018,
+          "text": "\"name\": \"discover_azure_foundry_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1029,
+          "text": "\"text\": \"@@ -187,6 +187,7 @@ pub async fn discover_azure_foundry_models(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2454,
+          "text": "@@ -187,6 +187,7 @@ pub async fn discover_azure_foundry_models("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2454,
+          "text": "@@ -187,6 +187,7 @@ pub async fn discover_azure_foundry_models("
+        }
+      ]
+    },
+    {
+      "name": "fallback_reasoning_levels",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 8,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1539,
+          "text": "\"name\": \"fallback_reasoning_levels\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1550,
+          "text": "\"text\": \"@@ -665,20 +672,27 @@ fn fallback_reasoning_levels(efforts: &[&str]) -> Vec<ThinkingLevel> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1555,
+          "text": "\"text\": \"fallback_reasoning_levels(efforts),\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1721,
+          "text": "\"fallback_reasoning_levels\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2650,
+          "text": "@@ -665,20 +672,27 @@ fn fallback_reasoning_levels(efforts: &[&str]) -> Vec<ThinkingLevel> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2788,
+          "text": "fallback_reasoning_levels(efforts),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2650,
+          "text": "@@ -665,20 +672,27 @@ fn fallback_reasoning_levels(efforts: &[&str]) -> Vec<ThinkingLevel> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2788,
+          "text": "fallback_reasoning_levels(efforts),"
+        }
+      ]
+    },
+    {
+      "name": "parse_account_model_entry",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 8,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1560,
+          "text": "\"name\": \"parse_account_model_entry\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1571,
+          "text": "\"text\": \"@@ -819,6 +897,10 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1576,
+          "text": "\"text\": \"@@ -827,11 +909,29 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1722,
+          "text": "\"parse_account_model_entry\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2791,
+          "text": "@@ -819,6 +897,10 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2802,
+          "text": "@@ -827,11 +909,29 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2791,
+          "text": "@@ -819,6 +897,10 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2802,
+          "text": "@@ -827,11 +909,29 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {"
+        }
+      ]
+    },
+    {
+      "name": "responses_status",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 8,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1581,
+          "text": "\"name\": \"responses_status\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1592,
+          "text": "\"text\": \"+                                let status = responses_status(&event);\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1597,
+          "text": "\"text\": \"+fn responses_status(event: &Value) -> Option<&str> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1723,
+          "text": "\"responses_status\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3007,
+          "text": "+                                let status = responses_status(&event);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3118,
+          "text": "+fn responses_status(event: &Value) -> Option<&str> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3007,
+          "text": "+                                let status = responses_status(&event);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3118,
+          "text": "+fn responses_status(event: &Value) -> Option<&str> {"
+        }
+      ]
+    },
+    {
+      "name": "gemini_discovered_model_to_info",
+      "file": "crates/codemason-llm/src/providers/gemini.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 7,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1189,
+          "text": "\"name\": \"gemini_discovered_model_to_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1200,
+          "text": "\"text\": \"@@ -286,6 +286,7 @@ fn gemini_discovered_model_to_info(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2502,
+          "text": "@@ -286,6 +286,7 @@ fn gemini_discovered_model_to_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2502,
+          "text": "@@ -286,6 +286,7 @@ fn gemini_discovered_model_to_info("
+        }
+      ]
+    },
+    {
+      "name": "router_model_to_info",
+      "file": "crates/codemason-llm/src/providers/huggingface.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 7,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1205,
+          "text": "\"name\": \"router_model_to_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1216,
+          "text": "\"text\": \"@@ -818,6 +818,7 @@ fn router_model_to_info(model: HfRouterModelEntry) -> Option<ModelInfo> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2514,
+          "text": "@@ -818,6 +818,7 @@ fn router_model_to_info(model: HfRouterModelEntry) -> Option<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2514,
+          "text": "@@ -818,6 +818,7 @@ fn router_model_to_info(model: HfRouterModelEntry) -> Option<ModelInfo> {"
+        }
+      ]
+    },
+    {
+      "name": "list_ollama_models",
+      "file": "crates/codemason-llm/src/providers/ollama.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 7,
+      "testRefs": 1,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1304,
+          "text": "\"name\": \"list_ollama_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1315,
+          "text": "\"text\": \"@@ -803,6 +803,7 @@ pub async fn list_ollama_models(base_url: Option<&str>) -> Result<Vec<ModelInfo>\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1320,
+          "text": "\"text\": \"match codemason_agent::provider::ollama::list_ollama_models(ollama_url.as_deref()).await {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2579,
+          "text": "@@ -803,6 +803,7 @@ pub async fn list_ollama_models(base_url: Option<&str>) -> Result<Vec<ModelInfo>"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2579,
+          "text": "@@ -803,6 +803,7 @@ pub async fn list_ollama_models(base_url: Option<&str>) -> Result<Vec<ModelInfo>"
+        },
+        {
+          "file": "src/main.rs",
+          "line": 2763,
+          "text": "match codemason_agent::provider::ollama::list_ollama_models(ollama_url.as_deref()).await {"
+        }
+      ]
+    },
+    {
+      "name": "always_allowed_tool_names",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1602,
+          "text": "\"name\": \"always_allowed_tool_names\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1613,
+          "text": "\"text\": \"@@ -1617,6 +1617,56 @@ pub(crate) fn always_allowed_tool_names() -> Vec<&'static str> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1724,
+          "text": "\"always_allowed_tool_names\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 767,
+          "text": "@@ -1617,6 +1617,56 @@ pub(crate) fn always_allowed_tool_names() -> Vec<&'static str> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 767,
+          "text": "@@ -1617,6 +1617,56 @@ pub(crate) fn always_allowed_tool_names() -> Vec<&'static str> {"
+        }
+      ]
+    },
+    {
+      "name": "anthropic_model_to_info",
+      "file": "crates/codemason-llm/src/providers/anthropic.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 1,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1523,
+          "text": "\"name\": \"anthropic_model_to_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1534,
+          "text": "\"text\": \"@@ -218,6 +218,7 @@ fn anthropic_model_to_info(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2442,
+          "text": "@@ -218,6 +218,7 @@ fn anthropic_model_to_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2442,
+          "text": "@@ -218,6 +218,7 @@ fn anthropic_model_to_info("
+        }
+      ]
+    },
+    {
+      "name": "entry_to_model_info",
+      "file": "crates/codemason-llm/src/providers/azure_resource.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1618,
+          "text": "\"name\": \"entry_to_model_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1629,
+          "text": "\"text\": \"@@ -376,6 +376,7 @@ fn entry_to_model_info(entry: AzureResourceEntry) -> ModelInfo {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1725,
+          "text": "\"entry_to_model_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2466,
+          "text": "@@ -376,6 +376,7 @@ fn entry_to_model_info(entry: AzureResourceEntry) -> ModelInfo {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2466,
+          "text": "@@ -376,6 +376,7 @@ fn entry_to_model_info(entry: AzureResourceEntry) -> ModelInfo {"
+        }
+      ]
+    },
+    {
+      "name": "discover_bedrock_models",
+      "file": "crates/codemason-llm/src/providers/bedrock.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1634,
+          "text": "\"name\": \"discover_bedrock_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1645,
+          "text": "\"text\": \"@@ -1202,6 +1202,7 @@ pub async fn discover_bedrock_models(\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1726,
+          "text": "\"discover_bedrock_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2478,
+          "text": "@@ -1202,6 +1202,7 @@ pub async fn discover_bedrock_models("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2478,
+          "text": "@@ -1202,6 +1202,7 @@ pub async fn discover_bedrock_models("
+        }
+      ]
+    },
+    {
+      "name": "list_copilot_models",
+      "file": "crates/codemason-llm/src/providers/copilot.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1650,
+          "text": "\"name\": \"list_copilot_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1661,
+          "text": "\"text\": \"@@ -1475,6 +1475,7 @@ pub async fn list_copilot_models(github_token: &str) -> Result<Vec<ModelInfo>> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1727,
+          "text": "\"list_copilot_models\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2490,
+          "text": "@@ -1475,6 +1475,7 @@ pub async fn list_copilot_models(github_token: &str) -> Result<Vec<ModelInfo>> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 2490,
+          "text": "@@ -1475,6 +1475,7 @@ pub async fn list_copilot_models(github_token: &str) -> Result<Vec<ModelInfo>> {"
+        }
+      ]
+    },
+    {
+      "name": "openrouter_model_to_info",
+      "file": "crates/codemason-llm/src/providers/openrouter.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1666,
+          "text": "\"name\": \"openrouter_model_to_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1677,
+          "text": "\"text\": \"@@ -386,6 +386,7 @@ fn openrouter_model_to_info(entry: OpenRouterModelEntry) -> Option<ModelInfo> {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1728,
+          "text": "\"openrouter_model_to_info\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3253,
+          "text": "@@ -386,6 +386,7 @@ fn openrouter_model_to_info(entry: OpenRouterModelEntry) -> Option<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3253,
+          "text": "@@ -386,6 +386,7 @@ fn openrouter_model_to_info(entry: OpenRouterModelEntry) -> Option<ModelInfo> {"
+        }
+      ]
+    },
+    {
+      "name": "gemini_image_part",
+      "file": "crates/codemason-llm/src/providers/wire/encode.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1682,
+          "text": "\"name\": \"gemini_image_part\","
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1693,
+          "text": "\"text\": \"@@ -1213,20 +1213,16 @@ fn gemini_image_part(url: &str) -> serde_json::Value {\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/blast-radius.json",
+          "line": 1729,
+          "text": "\"gemini_image_part\""
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3265,
+          "text": "@@ -1213,20 +1213,16 @@ fn gemini_image_part(url: &str) -> serde_json::Value {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-52-32-059Z-003499/diff.patch",
+          "line": 3265,
+          "text": "@@ -1213,20 +1213,16 @@ fn gemini_image_part(url: &str) -> serde_json::Value {"
+        }
+      ]
+    }
+  ],
+  "untested": [
+    "display_context_window",
+    "estimate_request_fit_tokens",
+    "fit_mcp_tools_to_budget",
+    "filter_forge_tools",
+    "responses_items",
+    "evaluate_trigger",
+    "tool_definition_bytes",
+    "account_model_info",
+    "responses_incomplete_reason",
+    "request_input_budget",
+    "responses_error_message",
+    "build_metadata",
+    "detect_remote_kind_with_hosts",
+    "repo_forge_kind",
+    "responses_incomplete_without_processing",
+    "build_responses_request_body",
+    "responses_call_id",
+    "from_error",
+    "responses_incomplete_finish_reason",
+    "refusal_message",
+    "message_payload_bytes",
+    "forge_tool_kind",
+    "fallback_reasoning_levels",
+    "parse_account_model_entry",
+    "responses_status",
+    "always_allowed_tool_names",
+    "entry_to_model_info",
+    "discover_bedrock_models",
+    "list_copilot_models",
+    "openrouter_model_to_info",
+    "gemini_image_part"
+  ]
+}

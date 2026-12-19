@@ -218,6 +218,7 @@ fn anthropic_model_to_info(
             .or_else(|| default.and_then(|model| model.max_output)),
         request_multiplier: default.and_then(|model| model.request_multiplier),
         thinking_config: default.and_then(|model| model.thinking_config.clone()),
+        max_context_window: None,
     })
 }
 

@@ -103,6 +103,189 @@ fn test_estimate_request_tokens_with_tools() {
     assert_eq!(total, 23);
 }
 
+/// Regression: the request-fit estimate must use the calibrated 2.4
+/// characters-per-token density, not the compaction estimator's prose ratio.
+/// A request carrying 544 tool definitions measured 809 kB of payload and the
+/// provider counted ~334k tokens; at 4 chars/token the estimator reported 197k,
+/// so the request was sent and came back `response.incomplete` with
+/// `max_output_tokens` and no reply at all.
+#[test]
+fn test_request_fit_tokens_match_the_measured_provider_density() {
+    // 240 kB of payload is 100k tokens at 2.4 chars/token, not 60k at 4.
+    let tool = ToolDefinition {
+        name: "t".to_string(),
+        description: String::new(),
+        parameters: serde_json::json!({ "description": "x".repeat(240_000) }),
+    };
+    let fit = crate::compaction::estimate_request_fit_tokens("", &[], &[tool]);
+    let compact = estimate_request_tokens(None, &[], &[]);
+    assert_eq!(compact, 0);
+    assert!(
+        (99_000..=102_000).contains(&fit),
+        "240 kB of schema should cost ~100k tokens, got {fit}"
+    );
+    // The compaction estimator still uses the prose ratio for the same bytes.
+    let prose = estimate_text_tokens(&"x".repeat(240_000));
+    assert_eq!(prose, 60_000);
+    assert!(fit > prose, "the fit estimate must be the stricter one");
+}
+
+fn mcp_tool(name: &str, schema_padding: usize) -> ToolDefinition {
+    ToolDefinition {
+        name: name.to_string(),
+        description: "an mcp tool".to_string(),
+        parameters: serde_json::json!({ "description": "x".repeat(schema_padding) }),
+    }
+}
+
+#[test]
+fn test_fit_mcp_tools_to_budget_keeps_everything_when_it_fits() {
+    let tools = vec![
+        ToolDefinition {
+            name: "read".to_string(),
+            description: "Read a file".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+        },
+        mcp_tool("mcp_pdfcraft_doc_open", 100),
+    ];
+    let fit = crate::compaction::fit_mcp_tools_to_budget(
+        "prompt",
+        &[],
+        &tools,
+        100_000,
+        usize::MAX,
+        &Default::default(),
+        crate::compaction::REQUEST_CHARS_PER_TOKEN,
+    );
+    assert_eq!(fit.dropped, Vec::<String>::new());
+    assert!(fit.fits());
+    // Nothing was dropped, so the fit carries no copy: the caller keeps its own
+    // list rather than paying a clone of every tool schema.
+    assert!(fit.definitions.is_none());
+}
+
+/// Regression: the ChatGPT Codex backend refuses a request before processing it
+/// (zero-usage, empty `response.incomplete`) once the `tools` array passes
+/// about 383 definitions - 384 and 383 kept were refused, 380 accepted. The fit
+/// must drop MCP definitions to stay under the cap even when the token budget
+/// has room to spare.
+#[test]
+fn test_fit_mcp_tools_to_budget_enforces_the_tool_count_cap() {
+    let builtin = ToolDefinition {
+        name: "read".to_string(),
+        description: "Read a file".to_string(),
+        parameters: serde_json::json!({"type": "object"}),
+    };
+    let mut tools = vec![builtin];
+    for i in 0..10 {
+        tools.push(mcp_tool(&format!("mcp_server_tool_{i}"), 20));
+    }
+    // A generous token budget, but room for only 6 definitions.
+    let fit = crate::compaction::fit_mcp_tools_to_budget(
+        "",
+        &[],
+        &tools,
+        1_000_000,
+        6,
+        &Default::default(),
+        crate::compaction::REQUEST_CHARS_PER_TOKEN,
+    );
+    let kept = fit
+        .definitions
+        .as_deref()
+        .expect("drops were recorded, so the kept list is returned");
+    assert_eq!(kept.len(), 6);
+    assert_eq!(fit.dropped.len(), 5);
+    assert!(
+        kept.iter().any(|t| t.name == "read"),
+        "the built-in tool must survive"
+    );
+    assert!(
+        fit.dropped.iter().all(|name| name.starts_with("mcp_")),
+        "only MCP definitions may be dropped: {:?}",
+        fit.dropped
+    );
+}
+
+#[test]
+fn test_fit_mcp_tools_to_budget_drops_the_largest_mcp_schemas_first() {
+    let builtin = ToolDefinition {
+        name: "read".to_string(),
+        description: "Read a file".to_string(),
+        parameters: serde_json::json!({"type": "object"}),
+    };
+    let small = mcp_tool("mcp_small_a", 100);
+    let big = mcp_tool("mcp_big_b", 10_000);
+    let tools = vec![builtin.clone(), small.clone(), big.clone()];
+    let total = crate::compaction::estimate_request_fit_tokens("", &[], &tools);
+    // A budget that one drop can satisfy: the big schema must go first.
+    let dropped_cost =
+        crate::compaction::estimate_request_fit_tokens("", &[], std::slice::from_ref(&big));
+    let budget = total - dropped_cost + 10;
+    let fit = crate::compaction::fit_mcp_tools_to_budget(
+        "",
+        &[],
+        &tools,
+        budget,
+        usize::MAX,
+        &Default::default(),
+        crate::compaction::REQUEST_CHARS_PER_TOKEN,
+    );
+    assert_eq!(fit.dropped, vec!["mcp_big_b".to_string()]);
+    assert!(fit.fits());
+    let kept: Vec<&str> = fit
+        .definitions
+        .as_deref()
+        .expect("a drop was recorded")
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(kept, vec!["read", "mcp_small_a"]);
+}
+
+#[test]
+fn test_fit_mcp_tools_to_budget_never_drops_builtin_tools_and_reports_unfit() {
+    let tools = vec![
+        ToolDefinition {
+            name: "read".to_string(),
+            description: "Read a file".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+        },
+        mcp_tool("mcp_pdfcraft_doc_open", 200),
+    ];
+    // A budget smaller than the built-in tool alone: everything droppable is
+    // dropped and the fit still reports that the request does not fit.
+    let fit = crate::compaction::fit_mcp_tools_to_budget(
+        "",
+        &[],
+        &tools,
+        5,
+        usize::MAX,
+        &Default::default(),
+        crate::compaction::REQUEST_CHARS_PER_TOKEN,
+    );
+    assert_eq!(fit.dropped, vec!["mcp_pdfcraft_doc_open".to_string()]);
+    assert!(!fit.fits());
+    let kept: Vec<&str> = fit
+        .definitions
+        .as_deref()
+        .expect("a drop was recorded")
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(kept, vec!["read"]);
+}
+
+#[test]
+fn test_request_input_budget_leaves_room_for_the_reply() {
+    let config = CompactionConfig::default();
+    // Default buffer model: window - 10% buffer (above the 70% floor).
+    assert_eq!(
+        crate::compaction::request_input_budget(272_000, &config),
+        244_800
+    );
+}
+
 #[test]
 fn test_effective_request_tokens_prefers_reported() {
     // Reported > 0 wins.
@@ -443,4 +626,159 @@ fn test_explicit_threshold_is_not_raised_to_the_floor() {
     let above = evaluate_trigger(&config, 120_000, 0, 200_000, 0);
     assert!(above.should_compact);
     assert_eq!(above.threshold, 100_000);
+}
+
+fn plugin_tool(name: &str) -> ToolDefinition {
+    ToolDefinition {
+        name: name.to_string(),
+        description: "a plugin tool".to_string(),
+        parameters: serde_json::json!({ "description": "x".repeat(100) }),
+    }
+}
+
+fn alias_table(entries: &[(&str, &str)]) -> crate::tool::alias_table::AliasTable {
+    let object: serde_json::Map<String, serde_json::Value> = entries
+        .iter()
+        .map(|(spelling, target)| ((*spelling).to_string(), serde_json::json!(target)))
+        .collect();
+    let aliases: codemason_config::AliasesConfig =
+        serde_json::from_value(serde_json::Value::Object(object)).expect("aliases parse");
+    crate::tool::alias_table::AliasTable::from_aliases(&aliases)
+}
+
+fn builtin_tool(name: &str) -> ToolDefinition {
+    ToolDefinition {
+        name: name.to_string(),
+        description: "Read a file".to_string(),
+        parameters: serde_json::json!({"type": "object"}),
+    }
+}
+
+/// Plugin-contributed definitions are optional like MCP ones, so the cap can
+/// be met on a surface made of built-ins and plugins; a built-in is never
+/// dropped.
+#[test]
+fn test_fit_mcp_tools_to_budget_drops_plugin_definitions_but_never_builtins() {
+    let tools = vec![
+        builtin_tool("read"),
+        plugin_tool("plugin_search_x"),
+        mcp_tool("mcp_server_y", 100),
+    ];
+    let fit = crate::compaction::fit_mcp_tools_to_budget(
+        "",
+        &[],
+        &tools,
+        1_000_000,
+        1,
+        &Default::default(),
+        crate::compaction::REQUEST_CHARS_PER_TOKEN,
+    );
+    let mut dropped = fit.dropped.clone();
+    dropped.sort();
+    assert_eq!(
+        dropped,
+        vec!["mcp_server_y".to_string(), "plugin_search_x".to_string()]
+    );
+    let kept = fit.definitions.as_deref().expect("drops were recorded");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name, "read", "the built-in tool survives");
+}
+
+/// An advertised alias spelling of a droppable tool is dropped with the tool
+/// it maps onto, so the drop actually reduces the payload.
+#[test]
+fn test_fit_mcp_tools_to_budget_drops_alias_spellings_of_dropped_definitions() {
+    let tools = vec![
+        builtin_tool("read"),
+        mcp_tool("mcp_server_y", 100),
+        ToolDefinition {
+            name: "browse".to_string(),
+            ..mcp_tool("ignored", 100)
+        },
+    ];
+    let table = alias_table(&[("browse", "mcp_server_y")]);
+    let fit = crate::compaction::fit_mcp_tools_to_budget(
+        "",
+        &[],
+        &tools,
+        1_000_000,
+        1,
+        &table,
+        crate::compaction::REQUEST_CHARS_PER_TOKEN,
+    );
+    let mut dropped = fit.dropped.clone();
+    dropped.sort();
+    assert_eq!(
+        dropped,
+        vec!["browse".to_string(), "mcp_server_y".to_string()]
+    );
+}
+
+/// The drop loop re-measures the payload from the remaining bytes, so it stops
+/// on the same estimate it reports. Subtracting a per-tool rounded cost let it
+/// stop one drop early: 150-byte definitions cost 62.5 tokens each, counted as
+/// 63, so nine drops read as 58 tokens under a 60-token budget while the real
+/// request was 63.
+#[test]
+fn test_fit_mcp_tools_to_budget_drops_until_the_recomputed_estimate_fits() {
+    let tools: Vec<ToolDefinition> = (0..10)
+        .map(|i| {
+            let base = ToolDefinition {
+                name: format!("mcp_s_{i}"),
+                description: String::new(),
+                parameters: serde_json::json!({}),
+            };
+            let pad =
+                150usize.saturating_sub(crate::compaction::estimator::tool_definition_bytes(&base));
+            ToolDefinition {
+                description: "d".repeat(pad),
+                ..base
+            }
+        })
+        .collect();
+    for tool in &tools {
+        assert_eq!(
+            crate::compaction::estimator::tool_definition_bytes(tool),
+            150
+        );
+    }
+    let fit = crate::compaction::fit_mcp_tools_to_budget(
+        "",
+        &[],
+        &tools,
+        60,
+        usize::MAX,
+        &Default::default(),
+        crate::compaction::REQUEST_CHARS_PER_TOKEN,
+    );
+    assert!(
+        fit.fits(),
+        "the reported estimate {} must be within the 60-token budget",
+        fit.estimated_tokens
+    );
+    assert_eq!(fit.dropped.len(), 10);
+}
+
+/// The 2.4 chars/token ratio and the 380-definition cap were measured on the
+/// Codex backend; no other provider is held to them.
+#[test]
+fn test_request_fit_limits_apply_the_codex_measurements_only_to_codex() {
+    use crate::compaction::estimator::{
+        CHARS_PER_TOKEN, MAX_TOOL_DEFINITIONS, REQUEST_CHARS_PER_TOKEN,
+    };
+    use crate::compaction::{request_fit_chars_per_token, request_fit_max_tools};
+
+    assert_eq!(
+        request_fit_chars_per_token("openai_account"),
+        REQUEST_CHARS_PER_TOKEN
+    );
+    assert_eq!(
+        request_fit_chars_per_token("anthropic"),
+        CHARS_PER_TOKEN as f64
+    );
+    assert_eq!(
+        request_fit_max_tools("openai_account"),
+        MAX_TOOL_DEFINITIONS
+    );
+    assert_eq!(request_fit_max_tools("anthropic"), usize::MAX);
 }

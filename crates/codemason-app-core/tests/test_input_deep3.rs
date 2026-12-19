@@ -68,6 +68,7 @@ fn model_entry(
         thinking_config: None,
         cost_tier: "Free".to_string(),
         cost_multiplier: "0x".to_string(),
+        max_context_window: None,
     }
 }
 
@@ -142,6 +143,7 @@ fn seed_discovered_models(app: &codemason_app_core::app::App, provider_id: &str,
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         })
         .collect();
     let json = serde_json::to_string(&models).expect("serialize models");

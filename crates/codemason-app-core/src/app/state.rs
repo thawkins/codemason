@@ -561,8 +561,14 @@ pub struct ModelPickerEntry {
     pub id: String,
     /// Human-readable display name.
     pub name: String,
-    /// Context window size in tokens.
+    /// Runtime context budget in tokens (what compaction and the context panel
+    /// measure against).
     pub context_window: usize,
+    /// The provider's advertised maximum context window, when it reports one
+    /// larger than [`Self::context_window`]; display surfaces (the model
+    /// picker, `/provider show`) show this through
+    /// [`Self::display_context_window`].
+    pub max_context_window: Option<usize>,
     /// Max output tokens, if specified.
     pub max_output: Option<usize>,
     /// Input cost per million tokens.
@@ -586,6 +592,17 @@ pub struct ModelPickerEntry {
     /// For Copilot, this is the premium request multiplier from GitHub docs.
     /// For other providers, this is relative to the least expensive model.
     pub cost_multiplier: String,
+}
+
+impl ModelPickerEntry {
+    /// The context window to show for this model: the advertised maximum when
+    /// the provider reports one, else the runtime budget in
+    /// [`Self::context_window`].
+    #[must_use]
+    pub fn display_context_window(&self) -> usize {
+        self.max_context_window
+            .map_or(self.context_window, |max| max.max(self.context_window))
+    }
 }
 
 /// Cached rendered lines for a single message (FR-003, FR-006).

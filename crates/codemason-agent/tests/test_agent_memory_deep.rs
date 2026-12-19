@@ -72,6 +72,7 @@ impl StubProvider {
             max_output: None,
             request_multiplier: None,
             thinking_config: self.thinking.clone(),
+            max_context_window: None,
         }
     }
 }

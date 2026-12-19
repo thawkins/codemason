@@ -117,7 +117,9 @@ fn sample_payload() -> Value {
                 "visibility": "list",
                 "priority": 2,
                 "context_window": 272_000,
+                "max_context_window": 400_000,
                 "max_output_tokens": 128_000,
+                "input_modalities": ["text", "image"],
                 "supported_reasoning_levels": [
                     {"effort": "low"},
                     {"effort": "medium"},
@@ -146,6 +148,7 @@ fn sample_payload() -> Value {
                 "visibility": "list",
                 "priority": 1,
                 "context_window": 200_000,
+                "input_modalities": ["text", "image"],
                 "supported_reasoning_levels": ["minimal", "high"]
             },
             {
@@ -153,10 +156,78 @@ fn sample_payload() -> Value {
                 "supported_in_api": true,
                 "visibility": "list",
                 "priority": 2,
-                "context_window": 128_000
+                "context_window": 128_000,
+                "input_modalities": ["text", "image"]
+
             }
         ]
     })
+}
+
+#[test]
+fn test_parse_account_models_sets_vision_from_input_modalities() {
+    let payload = json!({
+        "models": [
+            {
+                "slug": "vision-model",
+                "supported_in_api": true,
+                "visibility": "list",
+                "context_window": 1000,
+                "input_modalities": ["text", "image"]
+            },
+            {
+                "slug": "text-only-model",
+                "supported_in_api": true,
+                "visibility": "list",
+                "context_window": 1000,
+                "input_modalities": ["text"]
+            },
+            {
+                "slug": "undeclared-model",
+                "supported_in_api": true,
+                "visibility": "list",
+                "context_window": 1000
+            }
+        ]
+    });
+    let models = parse_openai_account_models(&payload).expect("payload parses");
+    let vision = |id: &str| {
+        models
+            .iter()
+            .find(|model| model.id == id)
+            .unwrap_or_else(|| panic!("missing model {id}"))
+            .capabilities
+            .vision
+    };
+    assert!(
+        vision("vision-model"),
+        "image in input_modalities means vision"
+    );
+    assert!(
+        !vision("text-only-model"),
+        "text-only input means no vision"
+    );
+    assert!(
+        vision("undeclared-model"),
+        "absent input_modalities keeps the fallback catalogue's vision"
+    );
+}
+
+#[test]
+fn test_fallback_catalog_gpt_5_6_carries_no_advertised_maximum() {
+    let models = openai_account_fallback_models();
+    for id in ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"] {
+        let model = models
+            .iter()
+            .find(|model| model.id == id)
+            .unwrap_or_else(|| panic!("{id} is in the fallback catalog"));
+        assert_eq!(model.context_window, 272_000);
+        assert_eq!(
+            model.max_context_window, None,
+            "{id}: no advertised maximum is recorded until live discovery reports one"
+        );
+        assert_eq!(model.display_context_window(), 272_000);
+    }
 }
 
 #[test]
@@ -182,8 +253,8 @@ async fn test_model_discovery_filters_orders_and_maps_models() {
         "FR-015: filtered to visible API models, ordered by priority"
     );
     assert!(
-        models.iter().all(|model| !model.capabilities.vision),
-        "the shared Responses encoder cannot carry images, so models must not declare vision"
+        models.iter().all(|model| model.capabilities.vision),
+        "the Responses encoder carries image parts and the catalog lists image input, so models declare vision"
     );
 
     let codex = &models[0];
@@ -196,7 +267,20 @@ async fn test_model_discovery_filters_orders_and_maps_models() {
 
     let latest = &models[1];
     assert_eq!(latest.name, "GPT-5.1 Codex");
-    assert_eq!(latest.context_window, 272_000);
+    assert_eq!(
+        latest.context_window, 272_000,
+        "the runtime budget stays the Codex context_window"
+    );
+    assert_eq!(
+        latest.max_context_window,
+        Some(400_000),
+        "the Codex max_context_window is carried separately"
+    );
+    assert_eq!(
+        latest.display_context_window(),
+        400_000,
+        "display surfaces show the advertised maximum, not the runtime budget"
+    );
     assert_eq!(latest.max_output, Some(128_000));
     assert_eq!(
         latest.capabilities.thinking_levels,
@@ -285,8 +369,8 @@ async fn test_provider_default_models_and_discover_without_storage_use_the_fallb
             .all(|model| model.provider_id == OPENAI_ACCOUNT_PROVIDER_ID)
     );
     assert!(
-        defaults.iter().all(|model| !model.capabilities.vision),
-        "fallback models must not declare vision while the Responses encoder refuses images"
+        defaults.iter().all(|model| model.capabilities.vision),
+        "fallback models accept images and the Responses encoder carries input_image parts"
     );
     assert!(defaults.iter().any(|model| model.id == "gpt-6.3-astra"));
 
@@ -295,6 +379,66 @@ async fn test_provider_default_models_and_discover_without_storage_use_the_fallb
         .await
         .expect("discovery without a stored credential falls back");
     assert_eq!(discovered.len(), defaults.len());
+}
+
+#[test]
+fn test_fallback_catalog_advertises_the_codex_max_context_window() {
+    let models = openai_account_fallback_models();
+    let astra = models
+        .iter()
+        .find(|model| model.id == "gpt-6.3-astra")
+        .expect("gpt-6.3-astra is in the fallback catalog");
+    assert_eq!(
+        astra.context_window, 272_000,
+        "the runtime budget is the Codex catalog's context_window"
+    );
+    assert_eq!(
+        astra.max_context_window,
+        Some(872_000),
+        "the advertised maximum is the Codex catalog's max_context_window"
+    );
+    assert_eq!(
+        astra.display_context_window(),
+        872_000,
+        "display surfaces show 872K, not the 272K runtime budget"
+    );
+
+    let sol = models
+        .iter()
+        .find(|model| model.id == "gpt-6.2-sol")
+        .expect("gpt-6.2-sol is in the fallback catalog");
+    assert_eq!(sol.context_window, 500_000);
+    assert_eq!(sol.display_context_window(), 872_000);
+
+    let legacy = models
+        .iter()
+        .find(|model| model.id == "gpt-5.5")
+        .expect("gpt-5.5 is in the fallback catalog");
+    assert_eq!(legacy.context_window, 272_000, "gpt-5.5 reports one window");
+    assert_eq!(legacy.max_context_window, None);
+    assert_eq!(legacy.display_context_window(), 272_000);
+}
+
+#[test]
+fn test_model_discovery_falls_back_to_max_context_window_for_the_runtime_budget() {
+    let payload = json!({
+        "models": [{
+            "slug": "gpt-6.3-astra",
+            "display_name": "GPT-6.3-Astra",
+            "supported_in_api": true,
+            "visibility": "list",
+            "priority": 1,
+            "max_context_window": 872_000
+        }]
+    });
+    let models = parse_openai_account_models(&payload).expect("parse payload");
+    assert_eq!(models.len(), 1);
+    assert_eq!(
+        models[0].context_window, 872_000,
+        "without context_window, Codex resolves max_context_window as the window"
+    );
+    assert_eq!(models[0].max_context_window, Some(872_000));
+    assert_eq!(models[0].display_context_window(), 872_000);
 }
 
 #[tokio::test]

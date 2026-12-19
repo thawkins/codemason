@@ -207,6 +207,7 @@ impl Provider for ScriptedProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 
@@ -344,6 +345,8 @@ struct SeenEvents {
     model_response: bool,
     run_cost_summary: bool,
     agent_notice: bool,
+    /// Every `AgentNotice` message, in the order they were published.
+    notices: Vec<String>,
     quota_update: bool,
     compression_started: bool,
     compression_finished: bool,
@@ -375,7 +378,10 @@ fn collect_events(rx: &mut tokio::sync::broadcast::Receiver<Event>) -> SeenEvent
             Event::AgentError { .. } => seen.agent_error = true,
             Event::ModelResponse { .. } => seen.model_response = true,
             Event::RunCostSummary { .. } => seen.run_cost_summary = true,
-            Event::AgentNotice { .. } => seen.agent_notice = true,
+            Event::AgentNotice { message, .. } => {
+                seen.agent_notice = true;
+                seen.notices.push(message);
+            }
             Event::QuotaUpdate { .. } => seen.quota_update = true,
             Event::CompressionStarted { .. } => seen.compression_started = true,
             Event::CompressionFinished { .. } => seen.compression_finished = true,
@@ -667,7 +673,8 @@ async fn test_finish_length_records_reason_and_publishes_notice() -> Result<()> 
 }
 
 /// `Finish { ContentFilter }` records `ContentFilter` as the terminal reason and
-/// does NOT emit the truncation notice.
+/// publishes a content-filter notice naming the stop, so an empty filtered reply
+/// is not presented as a clean stop.
 #[tokio::test]
 async fn test_finish_content_filter_records_reason() -> Result<()> {
     let event_bus = Arc::new(EventBus::new(4096));
@@ -703,7 +710,15 @@ async fn test_finish_content_filter_records_reason() -> Result<()> {
         processor.last_message_end_reason(&session.id),
         Some(FinishReason::ContentFilter)
     );
-    assert!(collect_events(&mut rx).message_end_content_filter);
+    let seen = collect_events(&mut rx);
+    assert!(seen.message_end_content_filter);
+    assert!(
+        seen.notices
+            .iter()
+            .any(|notice| notice.contains("(content_filter)")),
+        "a content-filter stop must be announced: {:?}",
+        seen.notices
+    );
     Ok(())
 }
 
@@ -2227,6 +2242,208 @@ async fn test_rotated_api_key_rebuilds_the_cached_client() -> Result<()> {
         seen,
         vec!["first-key".to_string(), "second-key".to_string()],
         "the turn after a key change must build its client with the new key"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tool-budget fit (turn start)
+// ---------------------------------------------------------------------------
+
+/// A minimal MCP bridge tool, so the turn's tool surface carries a droppable
+/// definition.
+struct DummyMcpTool(&'static str);
+
+#[async_trait::async_trait]
+impl tool::Tool for DummyMcpTool {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn description(&self) -> &'static str {
+        "an MCP bridge tool"
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    fn permission_category(&self) -> &'static str {
+        "none"
+    }
+
+    async fn execute(
+        &self,
+        _input: serde_json::Value,
+        _ctx: &tool::ToolContext,
+    ) -> Result<tool::ToolOutput> {
+        Ok(tool::ToolOutput {
+            content: "ok".to_string(),
+            metadata: None,
+        })
+    }
+}
+
+/// A request that cannot be made to fit even after dropping every MCP tool keeps
+/// its tools and says the request does not fit: it must not strip the MCP tools
+/// and publish a notice claiming that made it fit.
+#[tokio::test]
+async fn test_turn_that_cannot_fit_keeps_mcp_tools_and_says_so() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let mut rx = event_bus.subscribe();
+    // Auto-compaction off, and a context window whose input budget (900) is
+    // below the built-in tool schemas alone, so no drop can make the request fit.
+    let config: CodemasonConfig =
+        serde_json::from_str(r#"{"compaction":{"auto":false}}"#).expect("config");
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![ScriptedReply::Text("done".to_string())],
+        Vec::new(),
+        false,
+        StreamConfig {
+            max_retries: 0,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        1_000,
+        config,
+    )?;
+    processor
+        .tool_registry
+        .register(Arc::new(DummyMcpTool("mcp_test_echo")));
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    processor
+        .process_message(
+            &session.id,
+            "go",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("turn succeeds");
+
+    let seen = collect_events(&mut rx);
+    assert!(
+        seen.notices
+            .iter()
+            .any(|notice| notice.contains("even after dropping all 1 optional tool definition(s)")),
+        "the turn must say the request does not fit: {:?}",
+        seen.notices
+    );
+    assert!(
+        !seen
+            .notices
+            .iter()
+            .any(|notice| notice.contains("to fit what the provider")),
+        "a request that cannot fit must not report a successful fit: {:?}",
+        seen.notices
+    );
+    let sent = captured_requests(&captured);
+    assert_eq!(sent.len(), 1, "one request was sent");
+    assert!(
+        sent[0].tools.iter().any(|t| t.name == "mcp_test_echo"),
+        "the MCP tool must stay on the wire when dropping it cannot help"
+    );
+    Ok(())
+}
+
+/// The tool-budget fit runs per step, after the pre-send compaction: a session
+/// whose stored history is over the window is compacted first, and the MCP tool
+/// that would have been dropped for the pre-compaction request is still offered
+/// on the request that is actually sent.
+#[tokio::test]
+async fn test_mcp_tools_survive_when_compaction_brings_the_request_under_budget() -> Result<()> {
+    let event_bus = Arc::new(EventBus::new(4096));
+    let mut rx = event_bus.subscribe();
+    let config: CodemasonConfig =
+        serde_json::from_str(r#"{"compaction":{"auto":true,"threshold":0.7}}"#).expect("config");
+    let (processor, working_dir, captured, _dir) = make_processor(
+        event_bus.clone(),
+        vec![
+            ScriptedReply::Text("summary of earlier work".to_string()),
+            ScriptedReply::Text("main reply".to_string()),
+        ],
+        Vec::new(),
+        false,
+        StreamConfig {
+            max_retries: 0,
+            retry_backoff_secs: 0,
+            ..Default::default()
+        },
+        300_000,
+        config,
+    )?;
+    processor
+        .tool_registry
+        .register(Arc::new(DummyMcpTool("mcp_test_echo")));
+    let session = processor
+        .session_manager
+        .create_session(working_dir)
+        .expect("session created");
+
+    // 1.2M characters of history: over the 70% compaction trigger (~210k tokens
+    // at 4 chars/token) and far over the fit budget (~486k tokens at 2.4).
+    let pad = "x".repeat(4_000);
+    for i in 0..300 {
+        let role = if i % 2 == 0 {
+            Role::User
+        } else {
+            Role::Assistant
+        };
+        let msg = Message::new(
+            &session.id,
+            role,
+            vec![MessagePart::Text {
+                text: format!("m{i} {pad}"),
+            }],
+        );
+        processor
+            .session_manager
+            .storage()
+            .create_message(&msg)
+            .expect("seed message");
+    }
+
+    let reply = processor
+        .process_message(
+            &session.id,
+            "continue",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await
+        .expect("compacted turn succeeds");
+    assert_eq!(reply.text_content(), "main reply");
+
+    let requests = captured_requests(&captured);
+    assert_eq!(
+        requests.len(),
+        2,
+        "one summary request then the main request"
+    );
+    let main = &requests[1];
+    assert!(
+        main.tools.iter().any(|t| t.name == "mcp_test_echo"),
+        "the MCP tool must survive: the compacted request fits the budget"
+    );
+    assert!(
+        main.system
+            .as_deref()
+            .is_some_and(|prompt| prompt.contains("mcp_test_echo")),
+        "the prompt names the tool the wire list carries"
+    );
+    let seen = collect_events(&mut rx);
+    assert!(
+        !seen
+            .notices
+            .iter()
+            .any(|notice| notice.contains("Dropped ")),
+        "no drop notice when the compacted request fits: {:?}",
+        seen.notices
     );
     Ok(())
 }

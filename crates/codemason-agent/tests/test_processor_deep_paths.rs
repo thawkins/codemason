@@ -182,6 +182,7 @@ impl Provider for ScriptedProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 
@@ -1616,6 +1617,253 @@ async fn tools_sent_advertises_the_loop_filtered_tool_surface() -> Result<()> {
     assert!(
         !tools.iter().any(|t| t == "Bash"),
         "ToolsSent must not advertise a tool the loop tool set filtered out: {tools:?}"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Forge tool filtering (GitHub / GitLab)
+// ---------------------------------------------------------------------------
+
+/// `filter_forge_tools` keeps the forge family that matches the checkout and
+/// drops the other one, and drops both when the checkout belongs to neither.
+#[test]
+fn filter_forge_tools_keeps_only_the_checkouts_forge_family() {
+    use codemason_agent::llm::ToolDefinition;
+    use codemason_agent::project::RemoteKind;
+    use codemason_agent::tool::filter_forge_tools;
+
+    let def = |name: &str| ToolDefinition {
+        name: name.to_string(),
+        description: String::new(),
+        parameters: serde_json::json!({"type": "object"}),
+    };
+    let defs = Arc::new(vec![
+        def("read"),
+        def("github_list_issues"),
+        def("gitlab_list_issues"),
+    ]);
+    let names = |kind| -> Vec<String> {
+        filter_forge_tools(Arc::clone(&defs), kind, &Default::default())
+            .iter()
+            .map(|d| d.name.clone())
+            .collect()
+    };
+    assert_eq!(
+        names(Some(RemoteKind::GitHub)),
+        vec!["read", "github_list_issues"]
+    );
+    assert_eq!(
+        names(Some(RemoteKind::GitLab)),
+        vec!["read", "gitlab_list_issues"]
+    );
+    assert_eq!(names(None), vec!["read"]);
+
+    // Nothing to drop: the input allocation is shared, not copied.
+    let only_read = Arc::new(vec![def("read")]);
+    let kept = filter_forge_tools(
+        Arc::clone(&only_read),
+        Some(RemoteKind::GitHub),
+        &Default::default(),
+    );
+    assert!(Arc::ptr_eq(&only_read, &kept));
+}
+
+/// The two review-thread reply tools take only a thread node id and need no
+/// repository, so the forge filter keeps them even when the checkout belongs to
+/// neither forge (or is not a checkout at all).
+#[test]
+fn filter_forge_tools_keeps_the_repo_independent_review_thread_tools() {
+    use codemason_agent::llm::ToolDefinition;
+    use codemason_agent::project::RemoteKind;
+    use codemason_agent::tool::filter_forge_tools;
+
+    let def = |name: &str| ToolDefinition {
+        name: name.to_string(),
+        description: String::new(),
+        parameters: serde_json::json!({"type": "object"}),
+    };
+    let defs = Arc::new(vec![
+        def("read"),
+        def("github_reply_review_thread"),
+        def("github_resolve_review_thread"),
+        def("github_list_issues"),
+        def("gitlab_list_issues"),
+    ]);
+    let names = |kind| -> Vec<String> {
+        filter_forge_tools(Arc::clone(&defs), kind, &Default::default())
+            .iter()
+            .map(|d| d.name.clone())
+            .collect()
+    };
+    assert_eq!(
+        names(None),
+        vec![
+            "read",
+            "github_reply_review_thread",
+            "github_resolve_review_thread"
+        ]
+    );
+    assert_eq!(
+        names(Some(RemoteKind::GitLab)),
+        vec![
+            "read",
+            "github_reply_review_thread",
+            "github_resolve_review_thread",
+            "gitlab_list_issues"
+        ]
+    );
+    assert_eq!(
+        names(Some(RemoteKind::GitHub)),
+        vec![
+            "read",
+            "github_reply_review_thread",
+            "github_resolve_review_thread",
+            "github_list_issues"
+        ]
+    );
+}
+
+/// An alias spelling of the other forge's tool is filtered with the tool it
+/// maps onto.
+#[test]
+fn filter_forge_tools_withholds_alias_spellings_of_the_other_forges_tools() {
+    use codemason_agent::llm::ToolDefinition;
+    use codemason_agent::project::RemoteKind;
+    use codemason_agent::tool::alias_table::AliasTable;
+    use codemason_agent::tool::filter_forge_tools;
+
+    let def = |name: &str| ToolDefinition {
+        name: name.to_string(),
+        description: String::new(),
+        parameters: serde_json::json!({"type": "object"}),
+    };
+    let aliases: codemason_config::AliasesConfig =
+        serde_json::from_value(serde_json::json!({"create_issue": "github_create_issue"}))
+            .expect("aliases parse");
+    let table = AliasTable::from_aliases(&aliases);
+    let defs = Arc::new(vec![
+        def("read"),
+        def("github_create_issue"),
+        def("create_issue"),
+        def("gitlab_list_issues"),
+    ]);
+    let names: Vec<String> =
+        filter_forge_tools(Arc::clone(&defs), Some(RemoteKind::GitLab), &table)
+            .iter()
+            .map(|d| d.name.clone())
+            .collect();
+    assert_eq!(names, vec!["read", "gitlab_list_issues"]);
+}
+
+/// A fresh git checkout at `dir` whose `origin` remote is `url`.
+fn init_repo_with_origin(dir: &std::path::Path, url: &str) {
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    std::fs::create_dir_all(dir).expect("repo dir");
+    run(&["init", "--quiet"]);
+    run(&["remote", "add", "origin", url]);
+}
+
+/// The tool names one turn sends to the model for a session whose checkout
+/// has `origin` at `url`.
+async fn turn_tool_names_with_origin(url: &str) -> Result<Vec<String>> {
+    let event_bus = Arc::new(EventBus::new(64));
+    let (processor, working_dir, captured, _dir) =
+        make_plain(event_bus, vec![ScriptedReply::Text("ok".into())])?;
+    let repo = working_dir.join("checkout");
+    init_repo_with_origin(&repo, url);
+    let session = processor.session_manager.create_session(repo)?;
+    processor
+        .process_message(
+            &session.id,
+            "hi",
+            &make_agent(),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .await?;
+    let requests = captured_requests(&captured);
+    assert!(!requests.is_empty(), "the turn reaches the model");
+    Ok(requests[0].tools.iter().map(|t| t.name.clone()).collect())
+}
+
+/// A checkout whose `origin` is GitHub is offered the GitHub tools and none of
+/// the GitLab ones.
+#[tokio::test]
+async fn github_checkout_offers_only_github_forge_tools() -> Result<()> {
+    let names = turn_tool_names_with_origin("git@github.com:acme/app.git").await?;
+    assert!(
+        names.iter().any(|n| n == "github_list_issues"),
+        "the GitHub tools are offered: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.starts_with("gitlab_")),
+        "the GitLab tools are withheld: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == "read"),
+        "non-forge tools are unaffected: {names:?}"
+    );
+    Ok(())
+}
+
+/// A checkout whose `origin` is GitLab is offered the GitLab tools and none of
+/// the repository-dependent GitHub ones.
+#[tokio::test]
+async fn gitlab_checkout_offers_only_gitlab_forge_tools() -> Result<()> {
+    let names = turn_tool_names_with_origin("git@gitlab.com:acme/app.git").await?;
+    assert!(
+        names.iter().any(|n| n == "gitlab_list_issues"),
+        "the GitLab tools are offered: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.starts_with("github_")
+            && n != "github_reply_review_thread"
+            && n != "github_resolve_review_thread"),
+        "the repository-dependent GitHub tools are withheld: {names:?}"
+    );
+    Ok(())
+}
+
+/// A checkout on a host that is neither GitHub nor GitLab is offered neither
+/// forge family; only the repository-independent review-thread tools stay.
+#[tokio::test]
+async fn unknown_remote_checkout_offers_neither_forge_tool() -> Result<()> {
+    let names = turn_tool_names_with_origin("https://example.invalid/acme/app.git").await?;
+    let repo_dependent: Vec<&String> = names
+        .iter()
+        .filter(|n| {
+            (n.starts_with("github_") || n.starts_with("gitlab_"))
+                && *n != "github_reply_review_thread"
+                && *n != "github_resolve_review_thread"
+        })
+        .collect();
+    assert!(
+        repo_dependent.is_empty(),
+        "neither forge family is offered: {repo_dependent:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == "github_reply_review_thread")
+            && names.iter().any(|n| n == "github_resolve_review_thread"),
+        "the repository-independent review-thread tools stay: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == "read"),
+        "non-forge tools are unaffected: {names:?}"
     );
     Ok(())
 }

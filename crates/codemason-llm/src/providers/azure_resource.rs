@@ -376,6 +376,7 @@ fn entry_to_model_info(entry: AzureResourceEntry) -> ModelInfo {
         max_output: None,
         request_multiplier: None,
         thinking_config: entry.thinking,
+        max_context_window: None,
     }
 }
 

@@ -871,6 +871,7 @@ impl Provider for ScriptedProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 
@@ -944,22 +945,46 @@ fn make_agent() -> AgentInfo {
     agent
 }
 
+/// A fresh git checkout at `dir` whose `origin` remote is `url`, so the turn's
+/// forge-tool filter reads a known forge rather than the ambient repository
+/// `target/temp` happens to live in.
+fn init_git_checkout(dir: &std::path::Path, url: &str) {
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    std::fs::create_dir_all(dir).expect("repo dir");
+    run(&["init", "--quiet"]);
+    run(&["remote", "add", "origin", url]);
+}
+
 #[tokio::test]
 async fn test_the_outbound_provider_tool_list_is_the_registry_surface() {
     // T-041 §4: the list codemason sends a provider is `get_cached_tool_definitions`,
     // which returns `tool_registry.definitions()` - not a parallel copy that could
     // drift. This case proves it end to end: one real turn through a scripted
     // provider, and the `ChatRequest` that actually left the process is compared
-    // against the registry.
+    // against the registry. The one subtraction is the forge filter: a GitHub
+    // checkout offers the GitHub tools and withholds the GitLab ones.
     let event_bus = Arc::new(EventBus::new(512));
     let mut rx = event_bus.subscribe();
     let (processor, working_dir, captured) = make_processor(
         event_bus.clone(),
         vec![ScriptedReply::Text("the surface is unchanged")],
     );
+    let checkout = working_dir.path().join("checkout");
+    init_git_checkout(&checkout, "git@github.com:acme/app.git");
     let session = processor
         .session_manager
-        .create_session(working_dir.path().to_path_buf())
+        .create_session(checkout)
         .expect("session created");
 
     processor
@@ -980,19 +1005,24 @@ async fn test_the_outbound_provider_tool_list_is_the_registry_surface() {
         .iter()
         .map(|definition| definition.name.clone())
         .collect();
-    assert_eq!(
-        sent.len(),
-        FR030_TOTAL,
-        "FR-030: the outbound provider list carries {} tools, not the {FR030_TOTAL} \
-         the baseline records",
-        sent.len()
-    );
     let registry = create_default_registry();
+    let full = registry.list();
+    assert_eq!(
+        full.len(),
+        FR030_TOTAL,
+        "FR-030: the registry carries {} tools, not the {FR030_TOTAL} the baseline \
+         records",
+        full.len()
+    );
+    let expected: Vec<String> = full
+        .into_iter()
+        .filter(|name| !name.starts_with("gitlab_"))
+        .collect();
     sent.sort();
     assert_eq!(
-        sent,
-        registry.list(),
-        "FR-030: the tool list sent to the provider is not the registry's surface"
+        sent, expected,
+        "FR-030: the tool list sent to a GitHub checkout is not the registry's \
+         surface minus the other forge's tools"
     );
     assert!(
         tools
@@ -1013,8 +1043,7 @@ async fn test_the_outbound_provider_tool_list_is_the_registry_surface() {
     let mut reported = reported.expect("FR-030: the turn publishes a `ToolsSent` event");
     reported.sort();
     assert_eq!(
-        reported,
-        registry.list(),
+        reported, expected,
         "FR-030: the `ToolsSent` event advertises a different surface than the \
          request it describes"
     );

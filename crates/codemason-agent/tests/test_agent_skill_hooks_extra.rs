@@ -69,6 +69,7 @@ impl Provider for StubProvider {
             max_output: None,
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
     fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {

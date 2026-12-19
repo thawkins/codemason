@@ -174,6 +174,7 @@ async fn build_metadata(
         max_output: None,
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     });
 
     Ok(ModelMetadata {
@@ -181,7 +182,10 @@ async fn build_metadata(
         provider_name,
         model_id: model.id.clone(),
         model_name: model.name.clone(),
-        context_window: model.context_window,
+        // The model's advertised window: a provider that also reports a
+        // separate runtime budget keeps it for compaction, but the window the
+        // user is asking about is the model's real maximum.
+        context_window: model.display_context_window(),
         max_output: model.max_output,
         capabilities: ModelCapabilities {
             reasoning: model.capabilities.reasoning,

@@ -1,0 +1,818 @@
+{
+  "schema": "cnp.packet/1",
+  "id": "2026-12-19T04-50-16-911Z-003499",
+  "mode": "branch",
+  "base": "2a7cf530f8b736144ee231cd79ec3022a15079aa",
+  "head": "WORKTREE",
+  "meta": {
+    "baseRef": "origin/main",
+    "headCommit": "2a7cf530f8b736144ee231cd79ec3022a15079aa"
+  },
+  "repo": "/home/thawkins/Projects/codemason",
+  "created": "2026-12-19T04:50:16.913Z",
+  "stats": {
+    "files": 99,
+    "additions": 2606,
+    "deletions": 205,
+    "testFiles": 65,
+    "patchBytes": 209572
+  },
+  "files": [
+    {
+      "path": "CHANGELOG.md",
+      "additions": 88,
+      "deletions": 2,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "SPEC.md",
+      "additions": 32,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/compaction/estimator.rs",
+      "additions": 190,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/compaction/mod.rs",
+      "additions": 6,
+      "deletions": 4,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/project/mod.rs",
+      "additions": 3,
+      "deletions": 2,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/project/remote.rs",
+      "additions": 21,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/session/loop_steps.rs",
+      "additions": 105,
+      "deletions": 18,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/session/processor.rs",
+      "additions": 98,
+      "deletions": 2,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/tool/mod.rs",
+      "additions": 50,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/src/tool/model_info.rs",
+      "additions": 5,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/tests/all.rs",
+      "additions": 3,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/inline/test_compaction_estimator.rs",
+      "additions": 134,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/support/scripted_llm.rs",
+      "additions": 8,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_acp_server.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_agent_memory_deep.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_agent_skill_hooks_extra.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_automation_runtime.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_compaction_integration.rs",
+      "additions": 4,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_compaction_session_ops.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_drift_loop.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_fr026_no_alias_survives.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_fr030_surface_agreement.rs",
+      "additions": 41,
+      "deletions": 12,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_loop_error_stop.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_loop_goal_prompt.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_loop_steps_extra.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_loop_steps_harness.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_loop_stop_guard.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_model_info_tool.rs",
+      "additions": 24,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_one_shot_more.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_parallel_gate.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_processor_deep_paths.rs",
+      "additions": 144,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_processor_loop_paths.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_processor_more_paths.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_refusal_outcome.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_run_cost_summary.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_security_analyzer_loop.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_subagent_interactive_block.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_subagent_summary_nudge.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_thinking_pipeline.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_tool_alias_resolution.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_tool_repeat_guard.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_tool_task_abort.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_unified_dispatch.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_verification_gate.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/src/app/models.rs",
+      "additions": 4,
+      "deletions": 2,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-app-core/src/app/slash.rs",
+      "additions": 5,
+      "deletions": 3,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-app-core/src/app/state.rs",
+      "additions": 18,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-app-core/src/context_panel.rs",
+      "additions": 24,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-app-core/tests/inline/tests_app_tests.rs",
+      "additions": 8,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_completer_stream_error.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_context_panel_lines.rs",
+      "additions": 35,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_input_deep2.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_input_deep3.rs",
+      "additions": 2,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_loop_dialog.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_mcp_notifications.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_model_favorites.rs",
+      "additions": 2,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_openai_account_flow.rs",
+      "additions": 29,
+      "deletions": 3,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_review_settings.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_rollback_flow.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_router_setup.rs",
+      "additions": 2,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_setup_dialog_chrome.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_slash_commands.rs",
+      "additions": 7,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_startup_provider_prompt.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_thinking_defaults.rs",
+      "additions": 2,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-app-core/tests/test_thinking_selector.rs",
+      "additions": 3,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-gui/src/dialogs/model_picker.rs",
+      "additions": 7,
+      "deletions": 6,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-gui/src/panels/context.rs",
+      "additions": 1,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-gui/tests/test_command_palette.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-gui/tests/test_dialogs.rs",
+      "additions": 29,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-gui/tests/test_material_dialogs.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-gui/tests/test_reviews_dialog_gui.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-gui/tests/test_router_dialog_material_gui.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-gui/tests/test_router_setup_gui.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-llm/DOCS.md",
+      "additions": 1,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/anthropic.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/azure_foundry.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/azure_resource.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/bedrock.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/copilot.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/gemini.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/huggingface.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/mod.rs",
+      "additions": 28,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/ollama.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/openai.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/openai_account.rs",
+      "additions": 122,
+      "deletions": 22,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "additions": 308,
+      "deletions": 29,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/openrouter.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/src/providers/wire/encode.rs",
+      "additions": 23,
+      "deletions": 26,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-llm/tests/inline/openai_responses_tests.rs",
+      "additions": 60,
+      "deletions": 14,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-llm/tests/test_model_discovery_extra.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-llm/tests/test_openai_account_codex_client.rs",
+      "additions": 410,
+      "deletions": 1,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-llm/tests/test_openai_account_model_discovery.rs",
+      "additions": 133,
+      "deletions": 6,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-llm/tests/test_router_client.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-llm/tests/test_wire_encode_message.rs",
+      "additions": 45,
+      "deletions": 21,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "crates/codemason-server/tests/test_openai_surface.rs",
+      "additions": 1,
+      "deletions": 0,
+      "binary": false,
+      "status": "modified",
+      "test": true
+    },
+    {
+      "path": "specs/codexauth/SPEC.md",
+      "additions": 23,
+      "deletions": 10,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "specs/uniformtools/TESTPLAN.md",
+      "additions": 18,
+      "deletions": 15,
+      "binary": false,
+      "status": "modified",
+      "test": false
+    },
+    {
+      "path": "crates/codemason-agent/tests/test_empty_truncated_retry.rs",
+      "additions": 247,
+      "deletions": 0,
+      "binary": false,
+      "status": "untracked",
+      "test": true
+    }
+  ],
+  "untracked": [
+    "crates/codemason-agent/tests/test_empty_truncated_retry.rs"
+  ],
+  "patchFile": "/home/thawkins/Projects/codemason/.cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch"
+}

@@ -587,6 +587,37 @@ fn test_detect_repo_parses_ssh_and_https_remotes() {
 }
 
 #[test]
+fn test_detect_repo_with_hosts_accepts_a_configured_enterprise_host() {
+    let n = UNIQUE.fetch_add(1, Ordering::SeqCst);
+    let dir = crate::test_temp_root().join(format!("vcs_detect_ghe_{}_{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    git_in(&dir, &["init"]);
+    git_in(
+        &dir,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@github.example.com:acme/widget.git",
+        ],
+    );
+
+    // Without the configured host the remote is not a github.com URL.
+    assert_eq!(GitHubClient::detect_repo(&dir), None);
+    let hosts = vec![codemason_config::GitHubHost {
+        host: "github.example.com".to_string(),
+        api_url: "https://github.example.com/api/v3".to_string(),
+    }];
+    assert_eq!(
+        GitHubClient::detect_repo_with_hosts(&dir, &hosts),
+        Some(("acme".to_string(), "widget".to_string())),
+        "a configured enterprise host is recognised, matching the forge filter"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn test_detect_repo_no_repo_returns_none() {
     let n = UNIQUE.fetch_add(1, Ordering::SeqCst);
     // System temp dir on purpose: this test needs a directory outside any git

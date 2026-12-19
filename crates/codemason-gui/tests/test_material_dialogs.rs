@@ -410,6 +410,7 @@ fn model(id: &str, name: &str) -> ModelPickerEntry {
         thinking_config: None,
         cost_tier: "Low".to_string(),
         cost_multiplier: "1x".to_string(),
+        max_context_window: None,
     }
 }
 

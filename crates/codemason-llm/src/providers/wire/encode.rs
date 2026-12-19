@@ -1213,20 +1213,16 @@ fn gemini_image_part(url: &str) -> serde_json::Value {
     })
 }
 
-/// The Responses input list: a message item for the text content, then one item
-/// per tool construct (`function_call` and `function_call_output`).
+/// The Responses input list: a message item for a turn's text and images, then
+/// one item per tool construct (`function_call` and `function_call_output`).
 ///
-/// One construct *is* refused rather than dropped: an image part has no item
-/// shape on the Responses input path, so a history that carries one fails the
-/// request instead of silently losing it (FR-018). The refusal lives here, in the
-/// family that cannot carry the construct, because this is the only place that
-/// knows which constructs the shape has a slot for.
-///
-/// A message *role* the input list does not accept is refused for the same
-/// reason and under the same requirement: the shape has no item for it, so the
+/// Images travel as `input_image` content parts beside the text (`input_text`),
+/// which is the Responses API's slot for them. A message *role* the input list
+/// does not accept is refused (FR-018): the shape has no item for it, so the
 /// turn cannot be written without losing it, and the encoder's own signature
-/// (`impl Into<String>`) lets an unknown role reach it. A text part, a tool call,
-/// a tool result and a reasoning part all have their slot; a role does not.
+/// (`impl Into<String>`) lets an unknown role reach it. A text part, a tool
+/// call, a tool result, an image part and a reasoning part all have their slot;
+/// a role does not.
 fn responses_items(
     profile: ToolWireProfile,
     msg: &ChatMessage,
@@ -1244,18 +1240,27 @@ fn responses_items(
             items.push(serde_json::json!({ "role": role, "content": text }));
         }
         ChatContent::Parts(parts) => {
-            let text_parts: Vec<serde_json::Value> = parts
+            // A Responses input message content part is input_text for text and
+            // input_image for an image, whichever role the message carries:
+            // an EasyInputMessage replayed into the input list takes input_text
+            // even with role assistant (`output_text` belongs to a
+            // ResponseOutputMessage output item only).
+            let content_parts: Vec<serde_json::Value> = parts
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Text { text } => Some(serde_json::json!({
-                        "type": "text",
+                        "type": "input_text",
                         "text": text
+                    })),
+                    ContentPart::ImageUrl { url } => Some(serde_json::json!({
+                        "type": "input_image",
+                        "image_url": url
                     })),
                     _ => None,
                 })
                 .collect();
-            if !text_parts.is_empty() {
-                items.push(serde_json::json!({ "role": role, "content": text_parts }));
+            if !content_parts.is_empty() {
+                items.push(serde_json::json!({ "role": role, "content": content_parts }));
             }
             for part in parts {
                 match part {
@@ -1281,16 +1286,8 @@ fn responses_items(
                             "output": output
                         }));
                     }
-                    // A text part already reached the wire above.
-                    ContentPart::Text { .. } => {}
-                    // FR-018: the Responses input list has no image slot, so the
-                    // request is refused rather than silently stripped.
-                    ContentPart::ImageUrl { .. } => {
-                        return Err(CodemasonError::WireLoss {
-                            construct: "ImageUrl".to_string(),
-                            provider: RESPONSES_PROVIDER_ID.to_string(),
-                        });
-                    }
+                    // Text and image parts already reached the wire above.
+                    ContentPart::Text { .. } | ContentPart::ImageUrl { .. } => {}
                     // FR-011: the Responses API has no signed-reasoning input
                     // item, so a reasoning part is omitted rather than refused -
                     // the omission is declared by the profile

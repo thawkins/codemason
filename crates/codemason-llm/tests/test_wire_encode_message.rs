@@ -17,8 +17,8 @@
 //! 3. **The dialects the encoder absorbed**, so a future edit cannot quietly put
 //!    a copy back: the Converse role policy, the HuggingFace name prefix, native
 //!    Ollama's name-keyed result and image rules, the Responses input list that
-//!    carries tool history (FR-018's `WireLoss` refusal for a construct the input
-//!    shape has no slot for - an image part or a message role), and the two
+//!    carries tool history and images (FR-018's `WireLoss` refusal for a message
+//!    role the input shape has no slot for), and the two
 //!    dialect switches that died with the loops (`strict_single_text_collapse` and
 //!    Copilot's unconditional collapse).
 //!
@@ -857,10 +857,9 @@ fn test_native_ollama_content_is_always_a_string() {
 #[test]
 fn test_responses_input_carries_tool_history_instead_of_only_text() {
     // FR-018's subject is that the Responses path used to drop every non-text part.
-    // The carrier now reaches the wire; the `WireLoss` policy for the constructs
+    // The carrier now reaches the wire; the `WireLoss` policy for the construct
     // this shape genuinely has no slot for is
-    // `test_a_role_the_responses_input_list_has_no_item_for_is_refused` and
-    // `test_a_refused_construct_refuses_the_whole_conversation`.
+    // `test_a_role_the_responses_input_list_has_no_item_for_is_refused`.
     let ctx = MessageContext::default();
     let request = conversation();
     let input: Vec<Value> = request
@@ -881,6 +880,10 @@ fn test_responses_input_carries_tool_history_instead_of_only_text() {
     // output. The text item is a `role`/`content` entry like any other message.
     assert_eq!(input[0]["role"], "user");
     assert_eq!(input[1]["role"], "assistant");
+    assert_eq!(
+        input[1]["content"][0]["type"], "input_text",
+        "a replayed assistant message is an input message too, so its text part is input_text"
+    );
     assert_eq!(
         input[1]["content"][0]["text"], "reading",
         "the assistant text beside the call is not lost either"
@@ -1204,8 +1207,8 @@ fn test_the_responses_client_refuses_to_build_a_body_it_would_shorten() {
     // FR-018 says "shall not issue the request", and the client's `chat` uses `?`
     // on this builder, so the refusal has to leave the *body builder* as an error
     // rather than as a body with fewer entries. The construct used here is a role
-    // the input list has no item for, because it is the one a session can reach
-    // without a provider that sends images.
+    // the input list has no item for: images are carried as `input_image` parts,
+    // so an unknown role is the construct a session can still reach.
     use codemason_llm::provider::openai_responses::ResponsesApiClient;
 
     let client = ResponsesApiClient::new("test-key", "https://api.openai.com");
@@ -1287,27 +1290,48 @@ fn test_encode_messages_equals_the_per_message_calls_for_every_profile() {
 }
 
 #[test]
-fn test_a_refused_construct_refuses_the_whole_conversation() {
-    // FR-018: the Responses input list has no image slot. The refusal must not
-    // arrive as a shortened history - the caller may not issue that request - and
-    // must not leak into the six families that carry images fine.
+fn test_an_image_reaches_every_family_including_the_responses_input_list() {
+    // The Responses API carries an attached image as an `input_image` content
+    // part beside the text (`input_text`). The old encoder refused it with
+    // WireLoss, which broke image attachments on the OpenAI Account and OpenAI
+    // Responses providers.
     let image = ChatMessage {
         role: "user".to_string(),
-        content: ChatContent::Parts(vec![ContentPart::ImageUrl {
-            url: "data:image/png;base64,AAA".to_string(),
-        }]),
+        content: ChatContent::Parts(vec![
+            ContentPart::ImageUrl {
+                url: "data:image/png;base64,AAA".to_string(),
+            },
+            ContentPart::Text {
+                text: "what is this?".to_string(),
+            },
+        ]),
     };
     let mut history = conversation();
     history.push(image);
 
-    let refused = encode_messages(OPENAI_RESPONSES, &history, &MessageContext::default());
+    let encoded = encode_messages(OPENAI_RESPONSES, &history, &MessageContext::default())
+        .expect("the Responses input list carries an image as input_image");
+    let with_image = encoded
+        .iter()
+        .find(|item| {
+            item["role"] == "user"
+                && item["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(|p| p["type"] == "input_image"))
+        })
+        .expect("a user message item carrying the input_image part");
+    let parts = with_image["content"].as_array().expect("content parts");
     assert!(
-        matches!(
-            refused,
-            Err(codemason_types::CodemasonError::WireLoss { ref construct, ref provider })
-                if construct == "ImageUrl" && provider == "openai_responses"
-        ),
-        "the Responses input list must refuse an image rather than strip it: {refused:?}"
+        parts
+            .iter()
+            .any(|p| p["type"] == "input_image" && p["image_url"] == "data:image/png;base64,AAA"),
+        "the image must reach the wire as input_image: {parts:?}"
+    );
+    assert!(
+        parts
+            .iter()
+            .any(|p| p["type"] == "input_text" && p["text"] == "what is this?"),
+        "the text beside the image must be input_text: {parts:?}"
     );
 
     for profile in [

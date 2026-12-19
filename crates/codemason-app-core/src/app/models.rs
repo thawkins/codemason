@@ -1417,6 +1417,7 @@ impl App {
             id: m.id,
             name: m.name,
             context_window: m.context_window,
+            max_context_window: m.max_context_window,
             max_output: m.max_output,
             cost_input: m.cost.input,
             cost_output: m.cost.output,
@@ -1501,11 +1502,15 @@ impl App {
         if selected_provider != provider_id {
             return Vec::new();
         }
+        // The provider's own catalog, when it knows the model, carries the
+        // advertised maximum the picker shows beside the runtime budget.
+        let catalog = self.provider_registry.resolve_model(provider_id, model_id);
         vec![ModelPickerEntry {
             provider_id: provider_id.to_string(),
             id: model_id.to_string(),
             name: model_id.to_string(),
             context_window: self.session.selected_model_ctx_window.unwrap_or(0),
+            max_context_window: catalog.as_ref().and_then(|m| m.max_context_window),
             max_output: None,
             cost_input: 0.0,
             cost_output: 0.0,
@@ -1746,7 +1751,7 @@ impl App {
                 if entry.reasoning { "Yes" } else { "No" },
                 if entry.vision { "Yes" } else { "No" },
                 if entry.tool_use { "Yes" } else { "No" },
-                entry.context_window,
+                entry.display_context_window(),
                 max_output,
                 entry.cost_input,
                 entry.cost_output,
@@ -2050,7 +2055,7 @@ impl App {
                 report.push_str(&format!(
                     "- `{}` (ctx: {} tokens{})\n",
                     m.id,
-                    m.context_window,
+                    m.display_context_window(),
                     if m.name != m.id {
                         format!(", {}", m.name)
                     } else {

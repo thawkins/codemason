@@ -623,6 +623,17 @@ impl GitHubClient {
     /// Detect the GitHub owner/repo from the current git repository remote.
     #[must_use]
     pub fn detect_repo(working_dir: &std::path::Path) -> Option<(String, String)> {
+        Self::detect_repo_with_hosts(working_dir, &[])
+    }
+
+    /// Detect the GitHub owner/repo from the `origin` remote, accepting a
+    /// github.com URL or one on a configured GitHub Enterprise host
+    /// (`vcs.github.hosts`), which the forge filter offers the GitHub tools for.
+    #[must_use]
+    pub fn detect_repo_with_hosts(
+        working_dir: &std::path::Path,
+        hosts: &[codemason_config::GitHubHost],
+    ) -> Option<(String, String)> {
         // FUNC-050: use the timeout-bounded git runner so a hung
         // credential/network prompt cannot block the caller indefinitely.
         let output =
@@ -633,14 +644,16 @@ impl GitHubClient {
         let url = String::from_utf8(output.stdout).ok()?;
         let url = url.trim();
 
-        // Parse: git@github.com:owner/repo.git  or  https://github.com/owner/repo
-        let path = if url.contains("github.com:") {
-            url.split("github.com:").nth(1)?
-        } else if url.contains("github.com/") {
-            url.split("github.com/").nth(1)?
-        } else {
-            return None;
-        };
+        // Parse: git@github.com:owner/repo.git  or  https://github.com/owner/repo,
+        // on github.com or a configured GitHub Enterprise host.
+        let path = std::iter::once("github.com")
+            .chain(hosts.iter().map(|h| h.host.as_str()))
+            .find_map(|host| {
+                let separator = format!("{host}:");
+                url.split(&separator)
+                    .nth(1)
+                    .or_else(|| url.split(&format!("{host}/")).nth(1))
+            })?;
 
         let path = path.trim_end_matches(".git");
         let mut parts = path.splitn(2, '/');

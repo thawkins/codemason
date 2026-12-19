@@ -30,7 +30,12 @@ pub fn make_client() -> Result<GitHubClient> {
 ///
 /// Returns an error when no GitHub remote is detected.
 pub fn detect_repo(ctx: &ToolContext) -> Result<(String, String)> {
-    GitHubClient::detect_repo(&ctx.working_dir).ok_or_else(|| {
+    let hosts: &[codemason_config::GitHubHost] = ctx
+        .config
+        .as_deref()
+        .map(|config| config.vcs.github.hosts.as_slice())
+        .unwrap_or(&[]);
+    GitHubClient::detect_repo_with_hosts(&ctx.working_dir, hosts).ok_or_else(|| {
         anyhow::anyhow!(
             "Could not detect GitHub repository from git remote. \
              Ensure you're in a git repo with a GitHub remote."

@@ -100,13 +100,15 @@ Bare form (`From: /mcp`, `MCP Servers:`):
   `mcp` section of `codemason.json` to activate them; enabled plugins that declare
   an `mcpServers` section are bridged automatically.
 - Otherwise a Markdown table with one row per server and the columns
-  `Server`, `Enabled`, `Status`, `Transport`, `Endpoint` and `Tools`: the
+  `Server`, `Enabled`, `Status`, `Transport`, `Tools` and `Endpoint`: the
   `Enabled` column is `yes`/`no` from the persisted enable ledger, `Status` is
   one of connected, disabled, needs auth, or failed with the error text,
-  `Transport` is the declared wire protocol, `Endpoint` is the full launch
-  invocation for a stdio server or its URL for `sse`/`http`, and `Tools` is the
-  number the server advertises (printed even when it is zero). Every cell is
-  escaped, so an endpoint carrying a pipe stays in its own cell.
+  `Transport` is the declared wire protocol, `Tools` is the number the server
+  advertises (printed even when it is zero, and kept ahead of the endpoint so a
+  long stdio command line does not push it out of a narrow transcript), and
+  `Endpoint` is the full launch invocation for a stdio server or its URL for
+  `sse`/`http`. Every cell is escaped, so an endpoint carrying a pipe stays in
+  its own cell.
 - A summary line: `<connected>/<total> server(s) connected`.
 - A `Defined in:` block naming the file each server is declared in (keyed by id
   rather than added as a seventh column, which would overflow the table).

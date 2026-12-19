@@ -1,0 +1,1731 @@
+{
+  "schema": "cnp.blast-radius/1",
+  "method": "whole-word text search; read each reference to confirm it is a real use",
+  "symbols": [
+    {
+      "name": "Some",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": true,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 20726,
+      "testRefs": 8968,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 411,
+          "text": "Some(remote)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 496,
+          "text": "+                Some(codemason_types::ThinkingConfig::new("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 506,
+          "text": "session_id: Some(session_id.to_string()),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 507,
+          "text": "request_id: Some(Uuid::new_v4().to_string()),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 508,
+          "text": "stream_timeout_secs: Some(self.stream_config.initial_response_timeout_secs),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 537,
+          "text": "if let Some(error) = fatal_stream_error {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 592,
+          "text": "loop_state.last_finish_reason = Some(FinishReason::Truncation);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 607,
+          "text": "+            Some(FinishReason::Length | FinishReason::Truncation)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 779,
+          "text": "+        Some(crate::project::RemoteKind::GitHub)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 781,
+          "text": "+        Some(crate::project::RemoteKind::GitLab)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 809,
+          "text": "+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1033,
+          "text": "max_output: Some(8_192),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1045,
+          "text": "max_output: Some(8_192),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1081,
+          "text": "max_output: Some(8_192),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1093,
+          "text": "max_output: Some(8_192),"
+        }
+      ]
+    },
+    {
+      "name": "let",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 86146,
+      "testRefs": 55272,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 190,
+          "text": "+    let mut bytes = message.role.len();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 191,
+          "text": "+    let mut images = 0usize;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 238,
+          "text": "+    let mut bytes = system.len();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 239,
+          "text": "+    let mut images = 0usize;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 241,
+          "text": "+        let (message_bytes, message_images) = message_payload_bytes(message);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 246,
+          "text": "+    let text_tokens = (bytes as f64 / REQUEST_CHARS_PER_TOKEN).round() as usize;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 313,
+          "text": "+    let total = estimate_request_fit_tokens(system, messages, tools);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 322,
+          "text": "+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 323,
+          "text": "+    let mut candidates: Vec<usize> = (0..tools.len())"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 332,
+          "text": "+    let mut dropped = vec![false; tools.len()];"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 333,
+          "text": "+    let mut remaining = total;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 334,
+          "text": "+    let mut kept = tools.len();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 341,
+          "text": "+        let cost = (bytes[index] as f64 / REQUEST_CHARS_PER_TOKEN).round() as usize;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 344,
+          "text": "+    let definitions: Vec<ToolDefinition> = tools"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 350,
+          "text": "+    let dropped_names: Vec<String> = tools"
+        }
+      ]
+    },
+    {
+      "name": "label",
+      "file": "crates/codemason-app-core/src/context_panel.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3763,
+      "testRefs": 1119,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1809,
+          "text": "+    /// The row's label as the panel shows it."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1814,
+          "text": "+    /// [`ContextCategory::label`]."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1818,
+          "text": "+    /// The title-case label, with the item count in parentheses for the tool"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1821,
+          "text": "+    pub fn label(&self) -> String {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1824,
+          "text": "+                format!(\"{} ({})\", self.category.label(), self.items.len())"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1826,
+          "text": "+            _ => self.category.label().to_string(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1838,
+          "text": "-                row.category.label(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1839,
+          "text": "+                row.label(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1933,
+          "text": "+/// readable without opening the row; every other row keeps its bare label."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1948,
+          "text": "+    let label = |category| {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1952,
+          "text": "+            .map(codemason_app_core::context_panel::ContextRow::label)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1955,
+          "text": "+    assert_eq!(label(ContextCategory::BuiltInTools), \"Built-in tools (2)\");"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1956,
+          "text": "+    assert_eq!(label(ContextCategory::McpTools), \"MCP tools (1)\");"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1958,
+          "text": "+        label(ContextCategory::History),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1960,
+          "text": "+        \"rows without a tool catalog keep the bare label\""
+        }
+      ]
+    },
+    {
+      "name": "capabilities",
+      "file": "crates/codemason-gui/src/dialogs/model_picker.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 396,
+      "testRefs": 109,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 85,
+          "text": "-- OpenAI Account (ChatGPT) provider hardening: model capabilities now declare"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 87,
+          "text": "+- OpenAI Account (ChatGPT) provider hardening: model capabilities map the"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 846,
+          "text": "capabilities: ModelCapabilities {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 847,
+          "text": "reasoning: model.capabilities.reasoning,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2276,
+          "text": "@@ -271,6 +271,10 @@ fn capabilities(model: &ModelPickerEntry) -> Vec<&'static str> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2287,
+          "text": "@@ -280,14 +284,11 @@ fn capabilities(model: &ModelPickerEntry) -> Vec<&'static str> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2529,
+          "text": "pub capabilities: Capabilities,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2550,
+          "text": "capabilities,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2640,
+          "text": "-        capabilities: streaming_caps(true, false, true, thinking_levels),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2644,
+          "text": "+        capabilities: streaming_caps(true, vision, true, thinking_levels),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3953,
+          "text": "+            .capabilities"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3977,
+          "text": "-        models.iter().all(|model| !model.capabilities.vision),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3979,
+          "text": "+        models.iter().all(|model| model.capabilities.vision),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4005,
+          "text": "latest.capabilities.thinking_levels,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4010,
+          "text": "-        defaults.iter().all(|model| !model.capabilities.vision),"
+        }
+      ]
+    },
+    {
+      "name": "partition",
+      "file": "crates/codemason-gui/src/panels/context.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 115,
+      "testRefs": 28,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1813,
+          "text": "+    /// readable without opening the row. Every other partition shows its bare"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2309,
+          "text": "@@ -193,7 +193,7 @@ fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &"
+        },
+        {
+          "file": "GUI-QUICKSTART.md",
+          "line": 1158,
+          "text": "- one **stacked bar** with a coloured segment per partition;"
+        },
+        {
+          "file": "GUI-QUICKSTART.md",
+          "line": 1160,
+          "text": "- one row per partition, each with its colour swatch, token estimate and"
+        },
+        {
+          "file": "QUICKSTART.md",
+          "line": 2883,
+          "text": "- `/bench init humaneval --full` now pulls every HumanEvalPack language partition by default; use `--language <lang>` to target just one partition such as `rust"
+        },
+        {
+          "file": "QUICKSTART.md",
+          "line": 2884,
+          "text": "- `/bench init mbpp --full` now pulls every BC-MBPP language partition by default; use `--language <lang>` to target just one partition such as `rust`."
+        },
+        {
+          "file": "README.md",
+          "line": 276,
+          "text": "stacked usage bar and one row per partition that opens to list its tools,"
+        },
+        {
+          "file": "crates/codemason-agent/src/agent/mod.rs",
+          "line": 2343,
+          "text": "/// measure the skills context partition (contextpanel FR-009) without"
+        },
+        {
+          "file": "crates/codemason-agent/src/compaction/runner.rs",
+          "line": 235,
+          "text": "// above (no second serialisation pass), then partition the owned history in"
+        },
+        {
+          "file": "crates/codemason-agent/src/tool/os_info.rs",
+          "line": 1749,
+          "text": "/// Reads `/sys/block` (the whole-disk view, not `/sys/class/block`, so partition"
+        },
+        {
+          "file": "crates/codemason-agent/src/tool/team_memory_common.rs",
+          "line": 4,
+          "text": "//! identifier so teammates can partition notes into named buckets. The"
+        },
+        {
+          "file": "crates/codemason-agent/src/tool/team_memory_read.rs",
+          "line": 13,
+          "text": "/// teammates can partition notes into named buckets. Defaults to `path-memory`."
+        },
+        {
+          "file": "crates/codemason-agent/src/tool/team_memory_write.rs",
+          "line": 14,
+          "text": "/// teammates can partition notes into named buckets. Defaults to `path-memory`."
+        },
+        {
+          "file": "crates/codemason-app-core/src/app/bench.rs",
+          "line": 321,
+          "text": "\"local partition: `benches/data/{}/{}`\","
+        },
+        {
+          "file": "crates/codemason-app-core/src/app/session_ops.rs",
+          "line": 408,
+          "text": "/// Replace the history partition with the session's stored history: the"
+        }
+      ]
+    },
+    {
+      "name": "fits",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 108,
+      "testRefs": 21,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 224,
+          "text": "+/// Token estimate of a whole request, for deciding whether it fits the model's"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 275,
+          "text": "+    /// Whether the fitted request fits its budget."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 280,
+          "text": "+    pub fn fits(&self) -> bool {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 296,
+          "text": "+/// Drop MCP bridge tool definitions until the request fits `budget` tokens and"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 304,
+          "text": "+/// A request that already fits is returned unchanged with no drops recorded."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 653,
+          "text": "+        // are dropped until the request fits, and the prompt is rebuilt without"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 918,
+          "text": "+    assert!(fit.fits());"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 970,
+          "text": "+    assert!(fit.fits());"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 989,
+          "text": "+    assert!(!fit.fits());"
+        },
+        {
+          "file": "GUI-QUICKSTART.md",
+          "line": 438,
+          "text": "headline, `Esc` or a click outside dismisses it, it fits the smallest window,"
+        },
+        {
+          "file": "README.md",
+          "line": 485,
+          "text": "outside dismisses it, it fits the smallest window, and app shortcuts do not"
+        },
+        {
+          "file": "crates/codemason-agent/src/agent/mod.rs",
+          "line": 1082,
+          "text": "1. Pick the team blueprint that best fits the task.\\n\\"
+        },
+        {
+          "file": "crates/codemason-agent/src/compaction/serializer.rs",
+          "line": 183,
+          "text": "// Fewer than `max` characters: the whole string fits."
+        },
+        {
+          "file": "crates/codemason-agent/src/security/mod.rs",
+          "line": 79,
+          "text": "/// A verdict plus a short rationale fits comfortably in a few hundred tokens."
+        },
+        {
+          "file": "crates/codemason-agent/src/session/history.rs",
+          "line": 378,
+          "text": "/// Truncate tool-result content so it fits within the LLM context window."
+        }
+      ]
+    },
+    {
+      "name": "detect_remote_with_hosts",
+      "file": "crates/codemason-agent/src/project/remote.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 18,
+      "testRefs": 11,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 397,
+          "text": "-    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 400,
+          "text": "+    detect_remote_with_hosts, github_host_entry, parse_remote_url, parse_remote_url_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 409,
+          "text": "@@ -413,3 +413,24 @@ pub fn detect_remote_with_hosts("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 417,
+          "text": "+/// Lighter than [`detect_remote_with_hosts`] (one `git remote get-url` call,"
+        },
+        {
+          "file": "crates/codemason-agent/src/tool/autofix_add.rs",
+          "line": 27,
+          "text": "use crate::project::{ProjectRemote, RemoteKind, detect_remote_with_hosts};"
+        },
+        {
+          "file": "crates/codemason-agent/src/tool/autofix_add.rs",
+          "line": 497,
+          "text": "detect_remote_with_hosts(&dir, gitlab_host.as_deref(), &hosts)"
+        },
+        {
+          "file": "docs/plans/SESSIONMENU.md",
+          "line": 497,
+          "text": "and `detect_remote_with_hosts` take the `vcs.github.hosts` list."
+        }
+      ]
+    },
+    {
+      "name": "display_context_window",
+      "file": "crates/codemason-app-core/src/app/state.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 15,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 844,
+          "text": "+        context_window: model.display_context_window(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1723,
+          "text": "+                entry.display_context_window(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1732,
+          "text": "+                    m.display_context_window(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1777,
+          "text": "+    /// [`Self::display_context_window`]."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1791,
+          "text": "+    pub fn display_context_window(&self) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2077,
+          "text": "+                entry.display_context_window(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2281,
+          "text": "+/// ([`ModelPickerEntry::display_context_window`]); a provider that reports a"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2292,
+          "text": "+    let window = model.display_context_window();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2536,
+          "text": "+    /// larger figure through [`Self::display_context_window`]."
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2568,
+          "text": "+    pub fn display_context_window(&self) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3999,
+          "text": "+        latest.display_context_window(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4038,
+          "text": "+        astra.display_context_window(),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4048,
+          "text": "+    assert_eq!(sol.display_context_window(), 872_000);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4056,
+          "text": "+    assert_eq!(legacy.display_context_window(), 272_000);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4078,
+          "text": "+    assert_eq!(models[0].display_context_window(), 872_000);"
+        }
+      ]
+    },
+    {
+      "name": "responses_items",
+      "file": "crates/codemason-llm/src/providers/wire/encode.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 10,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3291,
+          "text": "fn responses_items("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3294,
+          "text": "@@ -1244,18 +1240,27 @@ fn responses_items("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3326,
+          "text": "@@ -1281,16 +1286,8 @@ fn responses_items("
+        },
+        {
+          "file": "specs/uniformtools/PLAN.md",
+          "line": 195,
+          "text": "| T-006 | Implement one profile-driven `encode_message` covering all four result carriers, and remove the per-provider message branches. Delivered as `wire/enco"
+        },
+        {
+          "file": "specs/uniformtools/PLAN.md",
+          "line": 196,
+          "text": "| T-007 | Replace the Responses-API text-only part filter with a real tool-item encoding path; raise `WireLoss` instead of dropping parts. Landed as the refusal"
+        },
+        {
+          "file": "specs/uniformtools/T-006-MESSAGE-ENCODER.md",
+          "line": 109,
+          "text": "it**. `responses_items` returns `Result<_, CodemasonError>` and fails on an image,"
+        },
+        {
+          "file": "specs/uniformtools/T-007-RESPONSES-WIRE-LOSS.md",
+          "line": 21,
+          "text": "in `wire::encode::responses_items`, and it moved the image refusal there with"
+        },
+        {
+          "file": "specs/uniformtools/T-007-RESPONSES-WIRE-LOSS.md",
+          "line": 42,
+          "text": "`system` and `developer`, and `responses_items` answered every other role with"
+        },
+        {
+          "file": "specs/uniformtools/T-007-RESPONSES-WIRE-LOSS.md",
+          "line": 97,
+          "text": "| `wire/encode.rs` | `responses_items` refuses an unknown role; `RESPONSES_PROVIDER_ID`; two doc paragraphs |"
+        },
+        {
+          "file": "specs/uniformtools/T-007-RESPONSES-WIRE-LOSS.md",
+          "line": 130,
+          "text": "| 1 | `responses_items` back to `return Ok(Vec::new())` for an unknown role | both new cases: `a role ... must be refused rather than dropped (FR-018): Ok([...4"
+        }
+      ]
+    },
+    {
+      "name": "estimate_request_fit_tokens",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 7,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 233,
+          "text": "+pub fn estimate_request_fit_tokens("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 313,
+          "text": "+    let total = estimate_request_fit_tokens(system, messages, tools);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 356,
+          "text": "+    let estimated_tokens = estimate_request_fit_tokens(system, messages, &definitions);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 383,
+          "text": "+    estimate_message_tokens, estimate_request_fit_tokens, estimate_request_tokens,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 884,
+          "text": "+    let fit = crate::compaction::estimate_request_fit_tokens(\"\", &[], &[tool]);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 963,
+          "text": "+    let total = crate::compaction::estimate_request_fit_tokens(\"\", &[], &tools);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 966,
+          "text": "+        crate::compaction::estimate_request_fit_tokens(\"\", &[], std::slice::from_ref(&big));"
+        }
+      ]
+    },
+    {
+      "name": "fit_mcp_tools_to_budget",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 7,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 306,
+          "text": "+pub fn fit_mcp_tools_to_budget("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 384,
+          "text": "+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 659,
+          "text": "+        let fit = crate::compaction::fit_mcp_tools_to_budget("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 916,
+          "text": "+        crate::compaction::fit_mcp_tools_to_budget(\"prompt\", &[], &tools, 100_000, usize::MAX);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 939,
+          "text": "+    let fit = crate::compaction::fit_mcp_tools_to_budget(\"\", &[], &tools, 1_000_000, 6);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 968,
+          "text": "+    let fit = crate::compaction::fit_mcp_tools_to_budget(\"\", &[], &tools, budget, usize::MAX);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 987,
+          "text": "+    let fit = crate::compaction::fit_mcp_tools_to_budget(\"\", &[], &tools, 5, usize::MAX);"
+        }
+      ]
+    },
+    {
+      "name": "filter_forge_tools",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 7,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 470,
+          "text": "+            crate::tool::filter_forge_tools(effective_defs, forge);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 728,
+          "text": "+        crate::tool::filter_forge_tools(defs, forge)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 805,
+          "text": "+pub fn filter_forge_tools("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1404,
+          "text": "+/// `filter_forge_tools` keeps the forge family that matches the checkout and"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1410,
+          "text": "+    use codemason_agent::tool::filter_forge_tools;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1423,
+          "text": "+        filter_forge_tools(Arc::clone(&defs), kind)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 1440,
+          "text": "+    let kept = filter_forge_tools(Arc::clone(&only_read), Some(RemoteKind::GitHub));"
+        }
+      ]
+    },
+    {
+      "name": "discover_openai_models",
+      "file": "crates/codemason-llm/src/providers/openai.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 7,
+      "testRefs": 2,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2603,
+          "text": "@@ -381,6 +381,7 @@ pub async fn discover_openai_models("
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/generic_openai.rs",
+          "line": 11,
+          "text": "use crate::provider::openai::{OPENAI_API_BASE, OpenAiClient, discover_openai_models};"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/generic_openai.rs",
+          "line": 70,
+          "text": "let models = discover_openai_models(&api_key, &base_url, \"generic_openai\")"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/xai.rs",
+          "line": 26,
+          "text": "use crate::provider::openai::{OpenAiClient, discover_openai_models};"
+        },
+        {
+          "file": "crates/codemason-llm/src/providers/xai.rs",
+          "line": 183,
+          "text": "let models = discover_openai_models(&api_key, &base_url, \"xai\")"
+        }
+      ]
+    },
+    {
+      "name": "check_openai_account_health",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 7,
+      "testRefs": 5,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2615,
+          "text": "@@ -621,11 +621,17 @@ pub async fn check_openai_account_health("
+        },
+        {
+          "file": "src/main.rs",
+          "line": 488,
+          "text": "let available = provider::openai_account::check_openai_account_health("
+        }
+      ]
+    },
+    {
+      "name": "evaluate_trigger",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 6,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 171,
+          "text": "@@ -526,6 +526,196 @@ pub fn evaluate_trigger("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 379,
+          "text": "-    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, publish_compaction_started,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 384,
+          "text": "+    estimate_text_tokens, estimate_tool_tokens, evaluate_trigger, fit_mcp_tools_to_budget,"
+        },
+        {
+          "file": "docs/agentorch.md",
+          "line": 290,
+          "text": "- `evaluate_trigger` — `estimator.rs:236` → returns `TriggerDecision` (`estimator.rs:170`)"
+        },
+        {
+          "file": "docs/agentorch.md",
+          "line": 329,
+          "text": "→ `evaluate_trigger` → `compact(...)`; persist the compaction message"
+        },
+        {
+          "file": "docs/howtos/reactagent.md",
+          "line": 100,
+          "text": "attempted this turn, the request is token-estimated and `evaluate_trigger`"
+        }
+      ]
+    },
+    {
+      "name": "tool_definition_bytes",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 6,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 217,
+          "text": "+fn tool_definition_bytes(tool: &ToolDefinition) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 245,
+          "text": "+    bytes += tools.iter().map(tool_definition_bytes).sum::<usize>();"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 322,
+          "text": "+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();"
+        },
+        {
+          "file": "crates/codemason-agent/src/session/history.rs",
+          "line": 676,
+          "text": "/// When `tool_definition_bytes` is `Some`, the per-tool"
+        },
+        {
+          "file": "crates/codemason-agent/src/session/history.rs",
+          "line": 682,
+          "text": "tool_definition_bytes: Option<u64>,"
+        },
+        {
+          "file": "crates/codemason-agent/src/session/history.rs",
+          "line": 721,
+          "text": "total += match tool_definition_bytes {"
+        }
+      ]
+    },
+    {
+      "name": "openai_account_fallback_models",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 6,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2671,
+          "text": "pub fn openai_account_fallback_models() -> Vec<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2684,
+          "text": "@@ -689,31 +703,95 @@ pub fn openai_account_fallback_models() -> Vec<ModelInfo> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 4023,
+          "text": "+    let models = openai_account_fallback_models();"
+        }
+      ]
+    },
+    {
+      "name": "discover_azure_foundry_models",
+      "file": "crates/codemason-llm/src/providers/azure_foundry.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 4,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2454,
+          "text": "@@ -187,6 +187,7 @@ pub async fn discover_azure_foundry_models("
+        }
+      ]
+    },
+    {
+      "name": "list_ollama_cloud_models",
+      "file": "crates/codemason-llm/src/providers/ollama_cloud.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2591,
+          "text": "@@ -862,6 +862,7 @@ pub async fn list_ollama_cloud_models("
+        },
+        {
+          "file": "src/main.rs",
+          "line": 2702,
+          "text": "match codemason_agent::provider::ollama_cloud::list_ollama_cloud_models("
+        }
+      ]
+    },
+    {
+      "name": "account_model_info",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2623,
+          "text": "fn account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2633,
+          "text": "@@ -638,11 +644,12 @@ fn account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2780,
+          "text": "account_model_info("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2820,
+          "text": "-        account_model_info(id, name, context_window, max_output, levels),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2821,
+          "text": "+        account_model_info("
+        }
+      ]
+    },
+    {
+      "name": "responses_incomplete_reason",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 5,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3020,
+          "text": "+                                        reason = responses_incomplete_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3043,
+          "text": "+                                    reason = responses_incomplete_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3181,
+          "text": "+fn responses_incomplete_reason(event: &Value) -> &str {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3197,
+          "text": "+    match responses_incomplete_reason(event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3242,
+          "text": "+        responses_incomplete_reason(event)"
+        }
+      ]
+    },
+    {
+      "name": "request_input_budget",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 4,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 257,
+          "text": "+pub fn request_input_budget(context_window: usize, config: &CompactionConfig) -> usize {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 385,
+          "text": "+    publish_compaction_started, request_input_budget,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 655,
+          "text": "+        let budget = crate::compaction::request_input_budget("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 999,
+          "text": "+        crate::compaction::request_input_budget(272_000, &config),"
+        }
+      ]
+    },
+    {
+      "name": "build_metadata",
+      "file": "crates/codemason-agent/src/tool/model_info.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 4,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 828,
+          "text": "@@ -174,6 +174,7 @@ async fn build_metadata("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 836,
+          "text": "@@ -181,7 +182,10 @@ async fn build_metadata("
+        },
+        {
+          "file": "crates/codemason-tools-extended/src/masterfetch/tools/crawl_tool.rs",
+          "line": 246,
+          "text": "let metadata = build_metadata(url, &result);"
+        },
+        {
+          "file": "crates/codemason-tools-extended/src/masterfetch/tools/crawl_tool.rs",
+          "line": 516,
+          "text": "fn build_metadata(start_url: &str, result: &super::super::crawl::CrawlResult) -> Option<Value> {"
+        }
+      ]
+    },
+    {
+      "name": "gemini_discovered_model_to_info",
+      "file": "crates/codemason-llm/src/providers/gemini.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 4,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2502,
+          "text": "@@ -286,6 +286,7 @@ fn gemini_discovered_model_to_info("
+        }
+      ]
+    },
+    {
+      "name": "router_model_to_info",
+      "file": "crates/codemason-llm/src/providers/huggingface.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 4,
+      "testRefs": 3,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2514,
+          "text": "@@ -818,6 +818,7 @@ fn router_model_to_info(model: HfRouterModelEntry) -> Option<ModelInfo> {"
+        }
+      ]
+    },
+    {
+      "name": "responses_error_message",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 4,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3010,
+          "text": "+                                        message: responses_error_message(&event).unwrap_or_else(|| {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3058,
+          "text": "+                                let message = responses_error_message(&event).unwrap_or_else(|| {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3072,
+          "text": "+                                if let Some(message) = responses_error_message(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3152,
+          "text": "+fn responses_error_message(event: &Value) -> Option<String> {"
+        }
+      ]
+    },
+    {
+      "name": "detect_remote_kind_with_hosts",
+      "file": "crates/codemason-agent/src/project/remote.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 399,
+          "text": "+    ProjectRemote, RemoteKind, RequestNoun, detect_remote, detect_remote_kind_with_hosts,"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 426,
+          "text": "+pub fn detect_remote_kind_with_hosts("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 751,
+          "text": "+            crate::project::detect_remote_kind_with_hosts("
+        }
+      ]
+    },
+    {
+      "name": "repo_forge_kind",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 468,
+          "text": "+        let forge = self.repo_forge_kind(working_dir, session_config).await;"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 726,
+          "text": "+            .repo_forge_kind(&turn.working_dir, &turn.session_config)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 739,
+          "text": "+    pub(crate) async fn repo_forge_kind("
+        }
+      ]
+    },
+    {
+      "name": "list_ollama_models",
+      "file": "crates/codemason-llm/src/providers/ollama.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 3,
+      "testRefs": 1,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2579,
+          "text": "@@ -803,6 +803,7 @@ pub async fn list_ollama_models(base_url: Option<&str>) -> Result<Vec<ModelInfo>"
+        },
+        {
+          "file": "src/main.rs",
+          "line": 2763,
+          "text": "match codemason_agent::provider::ollama::list_ollama_models(ollama_url.as_deref()).await {"
+        }
+      ]
+    },
+    {
+      "name": "responses_incomplete_without_processing",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3023,
+          "text": "+                                    if responses_incomplete_without_processing(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3046,
+          "text": "+                                if responses_incomplete_without_processing(&event) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3212,
+          "text": "+fn responses_incomplete_without_processing(event: &Value) -> bool {"
+        }
+      ]
+    },
+    {
+      "name": "build_responses_request_body",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3089,
+          "text": "pub(crate) fn build_responses_request_body("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3092,
+          "text": "@@ -562,13 +712,12 @@ pub(crate) fn build_responses_request_body("
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3112,
+          "text": "@@ -605,6 +754,136 @@ pub(crate) fn build_responses_request_body("
+        }
+      ]
+    },
+    {
+      "name": "responses_call_id",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2922,
+          "text": "+                                    && let Some(call_id) = responses_call_id(&event, &item_ids)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2937,
+          "text": "+                                if let Some(call_id) = responses_call_id(&event, &item_ids) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3132,
+          "text": "+fn responses_call_id(event: &Value, item_ids: &HashMap<String, String>) -> Option<String> {"
+        }
+      ]
+    },
+    {
+      "name": "from_error",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3154,
+          "text": "+    fn from_error(error: &Value) -> Option<String> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3164,
+          "text": "+        .and_then(from_error)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3169,
+          "text": "+                .and_then(from_error)"
+        }
+      ]
+    },
+    {
+      "name": "responses_incomplete_finish_reason",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3029,
+          "text": "+                                    responses_incomplete_finish_reason(&event)"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3053,
+          "text": "+                                    reason: responses_incomplete_finish_reason(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3196,
+          "text": "+fn responses_incomplete_finish_reason(event: &Value) -> FinishReason {"
+        }
+      ]
+    },
+    {
+      "name": "refusal_message",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 3,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3025,
+          "text": "+                                            message: refusal_message(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3048,
+          "text": "+                                        message: refusal_message(&event),"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3237,
+          "text": "+fn refusal_message(event: &Value) -> String {"
+        }
+      ]
+    },
+    {
+      "name": "message_payload_bytes",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 2,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 189,
+          "text": "+fn message_payload_bytes(message: &ChatMessage) -> (usize, usize) {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 241,
+          "text": "+        let (message_bytes, message_images) = message_payload_bytes(message);"
+        }
+      ]
+    },
+    {
+      "name": "forge_tool_kind",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 2,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 777,
+          "text": "+pub fn forge_tool_kind(name: &str) -> Option<crate::project::RemoteKind> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 809,
+          "text": "+    let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);"
+        }
+      ]
+    },
+    {
+      "name": "anthropic_model_to_info",
+      "file": "crates/codemason-llm/src/providers/anthropic.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 2,
+      "testRefs": 1,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2442,
+          "text": "@@ -218,6 +218,7 @@ fn anthropic_model_to_info("
+        }
+      ]
+    },
+    {
+      "name": "fallback_reasoning_levels",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 2,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2650,
+          "text": "@@ -665,20 +672,27 @@ fn fallback_reasoning_levels(efforts: &[&str]) -> Vec<ThinkingLevel> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2788,
+          "text": "fallback_reasoning_levels(efforts),"
+        }
+      ]
+    },
+    {
+      "name": "parse_account_model_entry",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 2,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2791,
+          "text": "@@ -819,6 +897,10 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2802,
+          "text": "@@ -827,11 +909,29 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {"
+        }
+      ]
+    },
+    {
+      "name": "responses_status",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": false,
+      "refCount": 2,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3007,
+          "text": "+                                let status = responses_status(&event);"
+        },
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3118,
+          "text": "+fn responses_status(event: &Value) -> Option<&str> {"
+        }
+      ]
+    },
+    {
+      "name": "always_allowed_tool_names",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 1,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 767,
+          "text": "@@ -1617,6 +1617,56 @@ pub(crate) fn always_allowed_tool_names() -> Vec<&'static str> {"
+        }
+      ]
+    },
+    {
+      "name": "entry_to_model_info",
+      "file": "crates/codemason-llm/src/providers/azure_resource.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 1,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2466,
+          "text": "@@ -376,6 +376,7 @@ fn entry_to_model_info(entry: AzureResourceEntry) -> ModelInfo {"
+        }
+      ]
+    },
+    {
+      "name": "discover_bedrock_models",
+      "file": "crates/codemason-llm/src/providers/bedrock.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 1,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2478,
+          "text": "@@ -1202,6 +1202,7 @@ pub async fn discover_bedrock_models("
+        }
+      ]
+    },
+    {
+      "name": "list_copilot_models",
+      "file": "crates/codemason-llm/src/providers/copilot.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 1,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 2490,
+          "text": "@@ -1475,6 +1475,7 @@ pub async fn list_copilot_models(github_token: &str) -> Result<Vec<ModelInfo>> {"
+        }
+      ]
+    },
+    {
+      "name": "openrouter_model_to_info",
+      "file": "crates/codemason-llm/src/providers/openrouter.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 1,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3253,
+          "text": "@@ -386,6 +386,7 @@ fn openrouter_model_to_info(entry: OpenRouterModelEntry) -> Option<ModelInfo> {"
+        }
+      ]
+    },
+    {
+      "name": "gemini_image_part",
+      "file": "crates/codemason-llm/src/providers/wire/encode.rs",
+      "signatureChanged": false,
+      "removed": false,
+      "bodyChangedOnly": true,
+      "refCount": 1,
+      "testRefs": 0,
+      "refs": [
+        {
+          "file": ".cnp/runs/2026-12-19T04-50-16-911Z-003499/diff.patch",
+          "line": 3265,
+          "text": "@@ -1213,20 +1213,16 @@ fn gemini_image_part(url: &str) -> serde_json::Value {"
+        }
+      ]
+    }
+  ],
+  "untested": [
+    "display_context_window",
+    "responses_items",
+    "estimate_request_fit_tokens",
+    "fit_mcp_tools_to_budget",
+    "filter_forge_tools",
+    "evaluate_trigger",
+    "tool_definition_bytes",
+    "account_model_info",
+    "responses_incomplete_reason",
+    "request_input_budget",
+    "build_metadata",
+    "responses_error_message",
+    "detect_remote_kind_with_hosts",
+    "repo_forge_kind",
+    "responses_incomplete_without_processing",
+    "build_responses_request_body",
+    "responses_call_id",
+    "from_error",
+    "responses_incomplete_finish_reason",
+    "refusal_message",
+    "message_payload_bytes",
+    "forge_tool_kind",
+    "fallback_reasoning_levels",
+    "parse_account_model_entry",
+    "responses_status",
+    "always_allowed_tool_names",
+    "entry_to_model_info",
+    "discover_bedrock_models",
+    "list_copilot_models",
+    "openrouter_model_to_info",
+    "gemini_image_part"
+  ]
+}

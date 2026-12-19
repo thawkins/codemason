@@ -45,6 +45,7 @@ fn discovered_model(
         max_output: Some(8_192),
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     }
 }
 
@@ -663,6 +664,7 @@ async fn test_router_setup_rejects_recursive_router_assignment() {
             thinking_config: None,
             cost_tier: "Unknown".to_string(),
             cost_multiplier: "0x".to_string(),
+            max_context_window: None,
         }],
         selected: 0,
         target_tier: Tier::Simple,

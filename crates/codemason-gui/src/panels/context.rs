@@ -193,7 +193,7 @@ fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &
         0.0,
         disclosure,
         Some(category_colour(row.category, palette)),
-        row.category.label(),
+        &row.label(),
         &[&tokens, &percent],
     );
     if response.clicked() {

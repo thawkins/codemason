@@ -862,6 +862,7 @@ pub async fn list_ollama_cloud_models(
                 max_output: None,
                 request_multiplier: None,
                 thinking_config,
+                max_context_window: None,
             }
         })
         .collect())

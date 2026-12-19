@@ -100,6 +100,7 @@ fn model_info(id: &str, vision: bool) -> ModelInfo {
         max_output: None,
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     }
 }
 

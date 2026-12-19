@@ -2785,8 +2785,8 @@ impl SessionProcessor {
         } = scope;
 
         // 3. Build system prompt
-        let system_prompt = self
-            .build_turn_system_prompt(
+        let turn_prompt = self
+            .collect_turn_prompt(
                 session_id,
                 agent,
                 &turn.session_config,
@@ -2795,6 +2795,10 @@ impl SessionProcessor {
                 &turn.alias_table,
             )
             .await?;
+        // The prompt with every advertised tool: what each step's tool-budget
+        // fit renders from (and the estimate the pre-send compaction uses before
+        // the first fit has run).
+        let system_prompt = turn_prompt.render(&std::collections::HashSet::new());
 
         // 4. Build chat messages from history
         // P-3: `build_turn_chat_messages` also returns the resolved
@@ -2821,23 +2825,18 @@ impl SessionProcessor {
                 agent.allowed_tools.as_deref(),
             )
             .await;
+        // The tool-budget fit runs per step (see `fit_tools_for_step`), after
+        // the pre-send compaction has settled the history the step sends.
         // P-7: prime the tool-definition byte cache alongside the definitions
         // cache so the per-step request-size estimator can reuse the sum.
         let _ = self.get_cached_tool_definition_bytes();
-        // The write-capable subset of the surface just resolved. A read-only run
-        // (an `explore` sub-agent, a plan reviewer, a loop restricted to reads)
-        // yields an empty set and therefore no automatic YOLO scope; any run
-        // that *can* write carries the whole set, so a tool the model was never
-        // offered cannot be waved through by a name it never had.
+        // The write-capable subset of the surface the turn starts from; the fit
+        // narrows it per step. A read-only run (an `explore` sub-agent, a plan
+        // reviewer, a loop restricted to reads) yields an empty set and
+        // therefore no automatic YOLO scope; any run that *can* write carries
+        // the whole set, so a tool the model was never offered cannot be waved
+        // through by a name it never had.
         let write_capable_tools = self.write_capable_tools(&turn.tool_registry, &tool_definitions);
-        // `ToolsSent` must advertise the surface this turn actually sends - the
-        // filtered definitions above - not the global registry cache, which
-        // would include tools the loop tool set or sub-agent filter removed.
-        let cached_tool_names: Option<std::sync::Arc<[String]>> = if max_steps > 1 {
-            Some(tool_definitions.iter().map(|t| t.name.clone()).collect())
-        } else {
-            None
-        };
         let total_start = Instant::now();
         // Clear any stale entry from a previous turn on this session so the
         // `last_message_end_reason()` getter only ever observes THIS run's
@@ -2885,12 +2884,11 @@ impl SessionProcessor {
             run_id,
             turn_user_msg_id,
             publish_run_cost_summary,
-            system_prompt,
+            system_prompt: std::sync::Arc::clone(&system_prompt),
+            turn_prompt,
             context_window,
             max_steps,
-            tool_definitions,
-            write_capable_tools,
-            cached_tool_names,
+            tool_definitions: std::sync::Arc::clone(&tool_definitions),
             assistant_msg_id,
             total_start,
         };
@@ -2900,6 +2898,13 @@ impl SessionProcessor {
             // instead of cloning the entire `Vec` on every attempt.
             chat_messages,
             last_reported_input_tokens,
+            // The step's effective request surface starts at the full one; the
+            // per-step fit replaces it when MCP definitions have to be dropped.
+            system_prompt,
+            tool_definitions,
+            write_capable_tools,
+            dropped_tools: std::collections::HashSet::new(),
+            unfittable_notified: false,
             // Compression hysteresis for this turn starts false; the LLM stage
             // sets it through `LoopState` when compaction actually runs.
             compressed_this_turn: false,
@@ -2962,8 +2967,6 @@ impl SessionProcessor {
             &env.turn.working_dir,
             step,
         );
-        self.publish_tools_sent(env, step);
-
         // Maybe compact (per-iteration pre-send check) - T-008, FR-003,
         // FR-006, FR-008. When `compaction.auto` is enabled and compaction
         // has not already run this turn, estimate the request token load
@@ -2972,6 +2975,14 @@ impl SessionProcessor {
         // the user prompt to the LLM.
         let llm_request_start = std::time::Instant::now();
         self.maybe_compact_before_send(env, state).await;
+
+        // Fit the tool surface to the request budget AFTER compaction settled
+        // the history this step sends, so tools are dropped only when the
+        // request really is over the window and the tools survive on a turn
+        // compaction brings back under it.
+        self.fit_tools_for_step(env, state).await;
+        // After the fit, so `ToolsSent` advertises the surface this step sends.
+        self.publish_tools_sent(env, state, step);
 
         let mut llm_result = self.run_llm_exchange(env, state).await?;
         self.collect_response_parts(env, state, step, &llm_result, llm_request_start)
@@ -3220,23 +3231,18 @@ impl SessionProcessor {
     /// # Arguments
     ///
     /// * `env` - the turn's read-only context.
+    /// * `state` - the turn's mutable loop state; `tool_definitions` is the
+    ///   surface this step's fit settled on.
     /// * `step` - the 1-based number of the current step.
-    fn publish_tools_sent(&self, env: &TurnEnv<'_>, step: usize) {
-        // P-4: only publish `ToolsSent` on the first step of the turn -
-        // the TUI only renders the tool list once and the previous form
-        // cloned ~111 `String`s (or cloned the cached `Arc<[String]>`
-        // into a `Vec<String>`) on every step. When `cached_tool_names`
-        // is populated we hand the `Arc<[String]>` straight to the event
-        // (P-4/D-1), so the publish is a single refcount bump.
-        if step == 1 && !env.tool_definitions.is_empty() {
-            let tool_names: Vec<String> = match &env.cached_tool_names {
-                Some(names) => names.iter().cloned().collect(),
-                None => env
-                    .tool_definitions
-                    .iter()
-                    .map(|t| t.name.clone())
-                    .collect(),
-            };
+    fn publish_tools_sent(&self, env: &TurnEnv<'_>, state: &TurnState, step: usize) {
+        // P-4: only publish `ToolsSent` on the first step of the turn - the TUI
+        // only renders the tool list once.
+        if step == 1 && !state.tool_definitions.is_empty() {
+            let tool_names: Vec<String> = state
+                .tool_definitions
+                .iter()
+                .map(|t| t.name.clone())
+                .collect();
             self.event_bus.publish(Event::ToolsSent {
                 session_id: env.session_id_arc.to_string(),
                 tools: tool_names,
@@ -3265,9 +3271,9 @@ impl SessionProcessor {
             // previous request and misses the reply and tool results
             // appended since, which only the local estimate can measure.
             let estimate = state.token_tracker.estimate(
-                Some(env.system_prompt.as_ref()),
+                Some(state.system_prompt.as_ref()),
                 &state.chat_messages,
-                &env.tool_definitions[..],
+                &state.tool_definitions[..],
                 self.get_cached_tool_definition_bytes(),
             );
             let current_tokens = crate::compaction::anchored_request_tokens(
@@ -3354,6 +3360,173 @@ impl SessionProcessor {
         }
     }
 
+    /// Fit this step's tool surface to the model's request budget.
+    ///
+    /// The system prompt, the built-in tool schemas and the connected MCP
+    /// servers' schemas are a standing cost paid on every request. When that
+    /// cost plus the conversation is over the model's context window, the
+    /// provider cuts the reply (`response.incomplete`, `max_output_tokens`)
+    /// with no output at all, whatever the reasoning effort. MCP tool
+    /// definitions are the optional part of that cost: the largest schemas are
+    /// dropped until the request fits, and the prompt is rendered without them
+    /// so the advertised tool list and the wire list agree. Runs once per step
+    /// after the pre-send compaction settled the history the step sends, so the
+    /// drop set follows the request that is actually sent: a turn compaction
+    /// brings back under the window keeps every tool, and a turn that grows past
+    /// it loses them.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context.
+    /// * `state` - the turn's mutable loop state; `system_prompt`,
+    ///   `tool_definitions`, `write_capable_tools`, `dropped_tools` and
+    ///   `unfittable_notified` are updated in place.
+    async fn fit_tools_for_step(&self, env: &TurnEnv<'_>, state: &mut TurnState) {
+        let session_id = env.session_id;
+        let context_window = env.context_window;
+        let budget = crate::compaction::request_input_budget(
+            context_window,
+            &env.turn.session_config.compaction,
+        );
+        // The 2.4 chars/token ratio and the 380-definition cap were measured
+        // against the Codex backend; other providers use their own limits.
+        let provider_id = env.turn.model_ref.provider_id.as_str();
+        let chars_per_token = crate::compaction::request_fit_chars_per_token(provider_id);
+        let fit = crate::compaction::fit_mcp_tools_to_budget(
+            env.system_prompt.as_ref(),
+            state.chat_messages.as_slice(),
+            &env.tool_definitions,
+            budget,
+            crate::compaction::request_fit_max_tools(provider_id),
+            &env.turn.alias_table,
+            chars_per_token,
+        );
+        // Whether the request fits the full surface, read before the kept
+        // definitions are moved out of the fit.
+        let fits_full_surface = fit.fits();
+        // The surface a step sends is a function of the drop set alone, so the
+        // prompt is rendered and the write-capable set resolved only when that
+        // set changes (step 1 starts from the full surface).
+        let dropped: std::collections::HashSet<String> = fit.dropped.iter().cloned().collect();
+        let drop_set_changed = dropped != state.dropped_tools;
+        if drop_set_changed {
+            let (prompt, definitions) = if dropped.is_empty() {
+                (
+                    std::sync::Arc::clone(&env.system_prompt),
+                    std::sync::Arc::clone(&env.tool_definitions),
+                )
+            } else {
+                (
+                    env.turn_prompt.render(&dropped),
+                    match fit.definitions {
+                        Some(definitions) => std::sync::Arc::new(definitions),
+                        // `dropped` is non-empty, so the fit carries the kept
+                        // list; keep the full list rather than send none if it
+                        // ever does not.
+                        None => std::sync::Arc::clone(&env.tool_definitions),
+                    },
+                )
+            };
+            self.set_step_surface(env, state, prompt, definitions);
+            state.dropped_tools = dropped.clone();
+        }
+        // The fit measured the base prompt, which still names the dropped
+        // tools; a step that dropped any measures the request it actually
+        // sends.
+        let fits = if state.dropped_tools.is_empty() {
+            fits_full_surface
+        } else {
+            crate::compaction::estimate_request_fit_tokens_with(
+                state.system_prompt.as_ref(),
+                state.chat_messages.as_slice(),
+                &state.tool_definitions,
+                chars_per_token,
+            ) <= budget
+        };
+        if fits {
+            state.unfittable_notified = false;
+            if drop_set_changed && !dropped.is_empty() {
+                tracing::warn!(
+                    session_id,
+                    dropped = dropped.len(),
+                    kept = state.tool_definitions.len(),
+                    context_window,
+                    "dropped MCP tool definitions to fit the model's request limits"
+                );
+                self.event_bus.publish(Event::AgentNotice {
+                    session_id: session_id.to_string(),
+                    message: format!(
+                        "Dropped {} tool definition(s) ({} of {} kept) to fit what the \
+                         provider accepts in one request. Disable unused MCP servers to keep \
+                         more tools.",
+                        dropped.len(),
+                        state.tool_definitions.len(),
+                        env.tool_definitions.len(),
+                    ),
+                });
+            }
+            return;
+        }
+        // Nothing this step can drop makes the request fit: built-in schemas,
+        // system prompt and history alone are over the budget. Keep every tool
+        // and say the request does not fit rather than stripping MCP tools for
+        // a request that is refused anyway.
+        if !state.dropped_tools.is_empty() {
+            self.set_step_surface(
+                env,
+                state,
+                std::sync::Arc::clone(&env.system_prompt),
+                std::sync::Arc::clone(&env.tool_definitions),
+            );
+            state.dropped_tools.clear();
+        }
+        if !state.unfittable_notified {
+            state.unfittable_notified = true;
+            tracing::warn!(
+                session_id,
+                estimated_tokens = fit.estimated_tokens,
+                budget,
+                droppable = fit.dropped.len(),
+                context_window,
+                "request exceeds the model's input budget even with every MCP tool dropped"
+            );
+            self.event_bus.publish(Event::AgentNotice {
+                session_id: session_id.to_string(),
+                message: format!(
+                    "This request needs about {} tokens even after dropping all {} optional tool \
+                     definition(s), but the model's input budget is {}. Start a new session \
+                     or disable unused MCP servers.",
+                    fit.estimated_tokens,
+                    fit.dropped.len(),
+                    budget,
+                ),
+            });
+        }
+    }
+
+    /// Store the system prompt and tool definitions one step sends, with the
+    /// write-capable subset resolved from that surface.
+    ///
+    /// # Arguments
+    ///
+    /// * `env` - the turn's read-only context (the tool registry resolves
+    ///   write-capable permission categories).
+    /// * `state` - the turn's mutable loop state.
+    /// * `system_prompt` - the rendered prompt for this surface.
+    /// * `tool_definitions` - the definitions this step sends.
+    fn set_step_surface(
+        &self,
+        env: &TurnEnv<'_>,
+        state: &mut TurnState,
+        system_prompt: Arc<str>,
+        tool_definitions: Arc<Vec<ToolDefinition>>,
+    ) {
+        state.write_capable_tools =
+            self.write_capable_tools(&env.turn.tool_registry, &tool_definitions);
+        state.system_prompt = system_prompt;
+        state.tool_definitions = tool_definitions;
+    }
+
     /// Call the LLM for this step (with its internal retry) and fold the
     /// exchange's bookkeeping back into the turn state: the loop-state fields
     /// the stage updated, the provider-reported input tokens, the compaction
@@ -3385,6 +3558,10 @@ impl SessionProcessor {
             last_finish_reason: state.last_finish_reason.clone(),
             token_tracker: std::mem::take(&mut state.token_tracker),
         };
+        // The surface this step's fit settled on: the prompt and tool
+        // definitions the request carries (see `fit_tools_for_step`).
+        let system_prompt = std::sync::Arc::clone(&state.system_prompt);
+        let tool_definitions = std::sync::Arc::clone(&state.tool_definitions);
         // T-007 (FR-011): an exhausted LLM-stage failure (transport error
         // after the internal retry budget, permanent API error, context
         // overflow that no compaction path could recover) is unrecoverable
@@ -3396,8 +3573,8 @@ impl SessionProcessor {
                 env.agent,
                 turn,
                 &mut loop_state,
-                &env.tool_definitions,
-                &env.system_prompt,
+                &tool_definitions,
+                &system_prompt,
                 env.context_window,
             )
             .await;
@@ -3437,9 +3614,9 @@ impl SessionProcessor {
             // is turned back on.
             let anchor = if turn.session_config.compaction.auto {
                 Some(state.token_tracker.estimate(
-                    Some(env.system_prompt.as_ref()),
+                    Some(system_prompt.as_ref()),
                     &state.chat_messages,
-                    &env.tool_definitions[..],
+                    &tool_definitions[..],
                     self.get_cached_tool_definition_bytes(),
                 ))
             } else {
@@ -4165,7 +4342,7 @@ impl SessionProcessor {
         // loop restricts the set, take the version-keyed cache entry instead;
         // restricted turns keep the fused filter (they are rare and depend on
         // the agent/loop spec).
-        if max_steps <= 1 {
+        let defs = if max_steps <= 1 {
             std::sync::Arc::new(Vec::new())
         } else if !allowed_set.is_empty() || loop_tool_set.is_some() {
             let all = self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table);
@@ -4201,6 +4378,66 @@ impl SessionProcessor {
                 })
         } else {
             self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table)
+        };
+        // Only the forge family the checkout belongs to is offered to the
+        // model: the GitHub tools for a GitHub remote, the GitLab tools for a
+        // GitLab one, and neither for any other directory. The other family
+        // could only answer with a remote-detection error, so offering it
+        // wastes schema tokens and invites a call that cannot work.
+        let forge = self
+            .repo_forge_kind(&turn.working_dir, &turn.session_config)
+            .await;
+        crate::tool::filter_forge_tools(defs, forge, &turn.alias_table)
+    }
+
+    /// The hosting system of the checkout at `working_dir`, read from its
+    /// `origin` remote, the configured GitHub Enterprise hosts and the
+    /// configured GitLab instance.
+    ///
+    /// Returns `None` when the directory is not a git checkout, has no
+    /// `origin` remote, or the remote is on a host that is neither GitHub nor
+    /// GitLab. Read once per turn, off the async executor: both the GitLab
+    /// instance lookup (a SQLite setting plus the config file) and the `git`
+    /// call block, so they run inside the blocking task.
+    pub(crate) async fn repo_forge_kind(
+        &self,
+        working_dir: &std::path::Path,
+        config: &codemason_config::Config,
+    ) -> Option<crate::project::RemoteKind> {
+        let storage = std::sync::Arc::clone(self.session_manager.storage());
+        let configured_gitlab_host = config.gitlab.instance_url.clone();
+        let github_hosts = config.vcs.github.hosts.clone();
+        let dir = working_dir.to_path_buf();
+        let logged_dir = dir.clone();
+        let detected = tokio::task::spawn_blocking(move || {
+            let gitlab_host = codemason_tools_vcs::gitlab::auth::load_config(storage.as_ref())
+                .map(|c| c.instance_url)
+                .or(configured_gitlab_host);
+            crate::project::detect_remote_kind_with_hosts(
+                &dir,
+                gitlab_host.as_deref(),
+                &github_hosts,
+            )
+        })
+        .await;
+        match detected {
+            Ok(kind) => {
+                if kind.is_none() {
+                    tracing::debug!(
+                        working_dir = %logged_dir.display(),
+                        "no forge host detected for the checkout; no forge tools offered"
+                    );
+                }
+                kind
+            }
+            Err(error) => {
+                tracing::warn!(
+                    working_dir = %logged_dir.display(),
+                    %error,
+                    "forge host detection task failed; no forge tools offered"
+                );
+                None
+            }
         }
     }
 
@@ -4859,9 +5096,12 @@ impl SessionProcessor {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), end_reason.clone());
         // Interactive sessions get a visible hint when the provider
-        // silently truncated the reply.
+        // silently truncated the reply or stopped it at a content filter.
         if agent.mode != crate::agent::AgentMode::Subagent
-            && matches!(end_reason, FinishReason::Length | FinishReason::Truncation)
+            && matches!(
+                end_reason,
+                FinishReason::Length | FinishReason::Truncation | FinishReason::ContentFilter
+            )
         {
             self.event_bus.publish(Event::AgentNotice {
                 session_id: session_id.to_string(),
@@ -5351,18 +5591,19 @@ struct TurnEnv<'a> {
     turn_user_msg_id: String,
     /// Publishes the turn's `Event::RunCostSummary` for a run duration.
     publish_run_cost_summary: &'a (dyn Fn(u64) + Sync),
-    /// The turn's system prompt.
+    /// The turn's system prompt with every advertised tool (the surface each
+    /// step's fit renders from).
     system_prompt: Arc<str>,
+    /// The collected prompt inputs, rendered per drop set without repeating
+    /// the file-tree, skill, memory, initiative, spec or `git` reads.
+    turn_prompt: crate::session::loop_steps::TurnPrompt,
     /// The model's context window, resolved with the chat history.
     context_window: usize,
     /// The agent's step limit for this turn.
     max_steps: usize,
-    /// The tool definitions offered to the model this turn.
+    /// The tool definitions the turn started from (the wire list before the
+    /// per-step fit narrows it).
     tool_definitions: Arc<Vec<ToolDefinition>>,
-    /// The write-capable subset of `tool_definitions`.
-    write_capable_tools: Arc<std::collections::HashSet<String>>,
-    /// The cached tool names for the first step's `Event::ToolsSent`.
-    cached_tool_names: Option<Arc<[String]>>,
     /// The id of the assistant placeholder message this turn fills in.
     assistant_msg_id: String,
     /// When the agent loop started.
@@ -5391,6 +5632,20 @@ struct TurnState {
     chat_messages: Arc<Vec<ChatMessage>>,
     /// The provider's most recent `input_tokens` report.
     last_reported_input_tokens: u64,
+    /// The system prompt this step sends (the base prompt when the fit dropped
+    /// no MCP definitions).
+    system_prompt: Arc<str>,
+    /// The tool definitions this step sends (the turn's wire list narrowed by
+    /// the fit).
+    tool_definitions: Arc<Vec<ToolDefinition>>,
+    /// The write-capable subset of `tool_definitions`.
+    write_capable_tools: Arc<std::collections::HashSet<String>>,
+    /// The MCP definitions the fit dropped for the current step, so the prompt
+    /// is re-rendered and the drop notice published only when this set changes.
+    dropped_tools: std::collections::HashSet<String>,
+    /// Whether the "request does not fit" notice has been published for the
+    /// current over-budget run, so it is announced once and not every step.
+    unfittable_notified: bool,
     /// Whether compaction ran this turn (compression hysteresis).
     compressed_this_turn: bool,
     /// The parts of the assistant message this turn builds.
@@ -5772,6 +6027,7 @@ mod tool_phase {
                     agent_complete_requested,
                     watchdog_timed_out,
                     turn_snapshot_taken,
+                    write_capable_tools,
                     loop_tracker,
                     ..
                 } = &mut *state;
@@ -6129,7 +6385,7 @@ mod tool_phase {
                         // resolved once from the surface this turn was offered. A
                         // read-only run yields an empty set, so an `explore`
                         // sub-agent keeps the ordinary prompt policy.
-                        write_capable_tools: env.write_capable_tools.clone(),
+                        write_capable_tools: write_capable_tools.clone(),
                         auto_approve,
                         loop_checkpoint,
                         checkpoint_timeout_secs,

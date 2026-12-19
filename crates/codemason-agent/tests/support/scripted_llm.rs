@@ -33,6 +33,13 @@ pub enum ScriptedReply {
     ToolCallNamed { name: &'static str, args: String },
     /// Text-only response ending with `Finish { Stop }`.
     TextOnly(&'static str),
+    /// A reply the provider cut with `Finish { Length }` before sending any
+    /// content (the shape of a Codex `response.incomplete` with
+    /// `max_output_tokens`).
+    EmptyTruncated,
+    /// A stream that ends with no events at all (a connection that closed with
+    /// no finish signal and no content).
+    SilentEof,
 }
 
 /// The mock provider. Build it with a struct literal and
@@ -125,6 +132,10 @@ impl LlmClient for ScriptedClient {
                     reason: LlmFinishReason::ToolUse,
                 },
             ],
+            ScriptedReply::EmptyTruncated => vec![StreamEvent::Finish {
+                reason: LlmFinishReason::Length,
+            }],
+            ScriptedReply::SilentEof => Vec::new(),
         };
         Ok(Box::pin(stream::iter(events)))
     }
@@ -158,6 +169,7 @@ impl Provider for ScriptedProvider {
             max_output: Some(8_192),
             request_multiplier: None,
             thinking_config: self.thinking_config.clone(),
+            max_context_window: None,
         }]
     }
     fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {

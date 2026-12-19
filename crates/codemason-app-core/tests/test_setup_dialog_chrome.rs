@@ -35,6 +35,7 @@ fn entry(id: &str, name: &str) -> ModelPickerEntry {
         thinking_config: Some(ThinkingConfig::new(ThinkingLevel::Auto)),
         cost_tier: "Premium".to_string(),
         cost_multiplier: "1x".to_string(),
+        max_context_window: None,
     }
 }
 

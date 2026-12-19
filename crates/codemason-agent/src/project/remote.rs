@@ -413,3 +413,24 @@ pub fn detect_remote_with_hosts(
     .and_then(|head| head.strip_prefix("origin/").map(str::to_string));
     Some(remote)
 }
+
+/// The hosting system of the checkout at `worktree`, read from its `origin`
+/// remote.
+///
+/// Lighter than [`detect_remote_with_hosts`] (one `git remote get-url` call,
+/// no default-branch lookup): the per-turn tool-surface filter asks only which
+/// forge the checkout belongs to, not for the repository description.
+///
+/// # Returns
+///
+/// `None` when `worktree` is not a git checkout, has no `origin` remote, or
+/// the remote is on a host that is neither GitHub nor GitLab.
+#[must_use]
+pub fn detect_remote_kind_with_hosts(
+    worktree: &Path,
+    gitlab_host: Option<&str>,
+    github_hosts: &[GitHubHost],
+) -> Option<RemoteKind> {
+    let url = git_line(&["remote", "get-url", "origin"], worktree)?;
+    parse_remote_url_with_hosts(&url, "origin", gitlab_host, github_hosts).map(|r| r.kind)
+}

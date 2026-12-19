@@ -1,0 +1,6 @@
+{
+  "schema": "cnp.gate-leads/1",
+  "count": 0,
+  "leads": [],
+  "note": "Leads only. A tests reviewer must read each hunk and decide; a gate relaxation is a question for a human, never an automatic fix."
+}

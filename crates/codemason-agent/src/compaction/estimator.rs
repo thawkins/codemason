@@ -526,6 +526,276 @@ pub fn evaluate_trigger(
     }
 }
 
+/// Characters per token for the request-fit estimate.
+///
+/// Measured against the Codex backend's own `input_tokens`: the system prompt,
+/// the serialised tool definitions and the history together run at about 2.4
+/// characters per token, because the prompt carries code, paths and JSON and
+/// every tool definition is JSON. The compaction estimator's prose ratio
+/// ([`CHARS_PER_TOKEN`], 4) reported a request carrying 544 tool definitions as
+/// 197k tokens when the provider counted ~334k, so a request over the model's
+/// 272k window was sent anyway and came back `response.incomplete` with
+/// `max_output_tokens` and no reply at all.
+pub const REQUEST_CHARS_PER_TOKEN: f64 = 2.4;
+
+/// Serialised payload bytes of one message, with image URLs priced by count
+/// rather than by their (possibly megabyte) data-URI length.
+fn message_payload_bytes(message: &ChatMessage) -> (usize, usize) {
+    let mut bytes = message.role.len();
+    let mut images = 0usize;
+    match &message.content {
+        ChatContent::Text(text) => bytes += text.len(),
+        ChatContent::Parts(parts) => {
+            for part in parts {
+                match part {
+                    ContentPart::Text { text } => bytes += text.len(),
+                    ContentPart::ToolUse { id, name, input } => {
+                        bytes += id.len() + name.len() + json_serialized_len(input);
+                    }
+                    ContentPart::ToolResult {
+                        tool_use_id,
+                        content,
+                        ..
+                    } => bytes += tool_use_id.len() + content.len(),
+                    ContentPart::ImageUrl { .. } => images += 1,
+                    ContentPart::Reasoning { text, .. } => bytes += text.len(),
+                }
+            }
+        }
+    }
+    (bytes, images)
+}
+
+/// Serialised bytes of one tool definition: name, description, JSON schema and
+/// the per-definition envelope.
+fn tool_definition_bytes(tool: &ToolDefinition) -> usize {
+    tool.name.len()
+        + tool.description.len()
+        + json_serialized_len(&tool.parameters)
+        + TOOL_DEFINITION_OVERHEAD_BYTES
+}
+
+/// Token estimate of a whole request, for deciding whether it fits the model's
+/// context window.
+///
+/// Costs the payload at [`REQUEST_CHARS_PER_TOKEN`] and each image at
+/// [`IMAGE_TOKEN_ESTIMATE`]. Deliberately separate from
+/// [`estimate_request_tokens`]: that one keeps the prose ratio and drives
+/// compaction, while this one answers "will the provider accept this request
+/// at all?" and is calibrated against provider-reported counts.
+/// Characters per token for the request-fit estimate for `provider_id`.
+///
+/// [`REQUEST_CHARS_PER_TOKEN`] was measured against the ChatGPT Codex backend
+/// on this payload shape, and Codex is the provider that silently cuts a reply
+/// (`response.incomplete`, `max_output_tokens`) when the request is over the
+/// window, so Codex keeps that ratio. Every other provider tokenises the same
+/// payload closer to the compaction estimator's prose ratio and answers an
+/// over-window request with an error the loop compacts on, so it is measured
+/// at [`CHARS_PER_TOKEN`] rather than dropping MCP tools it does not need to.
+#[must_use]
+pub fn request_fit_chars_per_token(provider_id: &str) -> f64 {
+    if provider_id == codemason_llm::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID {
+        REQUEST_CHARS_PER_TOKEN
+    } else {
+        CHARS_PER_TOKEN as f64
+    }
+}
+
+/// The tool-definition cap the request fit enforces for `provider_id`.
+///
+/// [`MAX_TOOL_DEFINITIONS`] is a Codex-backend measurement (that backend refuses
+/// a request before processing it once the `tools` array passes ~383
+/// definitions); no other provider's count limit has been measured, so none is
+/// enforced for it.
+#[must_use]
+pub fn request_fit_max_tools(provider_id: &str) -> usize {
+    if provider_id == codemason_llm::provider::openai_account::OPENAI_ACCOUNT_PROVIDER_ID {
+        MAX_TOOL_DEFINITIONS
+    } else {
+        usize::MAX
+    }
+}
+
+/// Serialised payload bytes and image count of a whole request.
+fn request_fit_bytes(
+    system: &str,
+    messages: &[ChatMessage],
+    tools: &[ToolDefinition],
+) -> (usize, usize) {
+    let mut bytes = system.len();
+    let mut images = 0usize;
+    for message in messages {
+        let (message_bytes, message_images) = message_payload_bytes(message);
+        bytes += message_bytes;
+        images += message_images;
+    }
+    bytes += tools.iter().map(tool_definition_bytes).sum::<usize>();
+    (bytes, images)
+}
+
+/// Tokens for `bytes` of payload at `chars_per_token`, plus the image cost.
+fn fit_tokens(bytes: usize, images: usize, chars_per_token: f64) -> usize {
+    let text_tokens = (bytes as f64 / chars_per_token).round() as usize;
+    text_tokens + images.saturating_mul(IMAGE_TOKEN_ESTIMATE)
+}
+
+/// Token estimate of a whole request at `chars_per_token`.
+#[must_use]
+pub fn estimate_request_fit_tokens_with(
+    system: &str,
+    messages: &[ChatMessage],
+    tools: &[ToolDefinition],
+    chars_per_token: f64,
+) -> usize {
+    let (bytes, images) = request_fit_bytes(system, messages, tools);
+    fit_tokens(bytes, images, chars_per_token)
+}
+
+/// Token estimate of a whole request at [`REQUEST_CHARS_PER_TOKEN`].
+///
+/// The ratio was measured against the ChatGPT Codex backend; use
+/// [`estimate_request_fit_tokens_with`] and
+/// [`request_fit_chars_per_token`] for another provider.
+#[must_use]
+pub fn estimate_request_fit_tokens(
+    system: &str,
+    messages: &[ChatMessage],
+    tools: &[ToolDefinition],
+) -> usize {
+    estimate_request_fit_tokens_with(system, messages, tools, REQUEST_CHARS_PER_TOKEN)
+}
+
+/// The input budget one request may use: the model's context window minus the
+/// room a reply needs.
+///
+/// Uses the default buffer model (`context_window - buffer`), not the user's
+/// compaction threshold: a request that fills 72 % of the window is fine to
+/// send, it only has to leave the model room to answer.
+#[must_use]
+pub fn request_input_budget(context_window: usize, config: &CompactionConfig) -> usize {
+    compaction_threshold(context_window, 0, config.buffer, None)
+}
+
+/// How a turn's tool definitions were fitted to the model's context window.
+#[derive(Debug, Clone)]
+pub struct ToolBudgetFit {
+    /// The definitions to send, in their original order; `None` when nothing
+    /// was dropped, meaning the caller keeps the list it passed in.
+    pub definitions: Option<Vec<ToolDefinition>>,
+    /// Names of the MCP bridge definitions dropped to make the request fit.
+    pub dropped: Vec<String>,
+    /// Estimated request tokens left after the drop.
+    pub estimated_tokens: usize,
+    /// The budget the request was fitted to.
+    pub budget: usize,
+}
+
+impl ToolBudgetFit {
+    /// Whether the fitted request fits its budget.
+    ///
+    /// `false` means even the built-in tool surface, system prompt and history
+    /// alone are over the window: nothing this turn can drop will make it fit.
+    #[must_use]
+    pub fn fits(&self) -> bool {
+        self.estimated_tokens <= self.budget
+    }
+}
+
+/// Most tool definitions one request may carry.
+///
+/// The ChatGPT Codex backend refuses a request before processing it (HTTP 200
+/// with a zero-usage, empty `response.incomplete`) once the `tools` array
+/// grows past about 383 definitions. Measured against gpt-5.6-luna: 384 and
+/// 383 kept definitions were refused on every attempt, 382 was refused once
+/// and accepted on the retry, and 380 was accepted; requests carrying the 157
+/// built-in tools alone were never affected. The surface is capped at 380 so a
+/// large MCP catalogue cannot push the request into that refusal.
+pub const MAX_TOOL_DEFINITIONS: usize = 380;
+
+/// Drop optional tool definitions until the request fits `budget` tokens and
+/// carries at most `max_tools` definitions.
+///
+/// Only MCP bridge and plugin-contributed definitions (the registry's
+/// `mcp_<server>_<tool>` and `plugin_<plugin>_<tool>` entries, or an advertised
+/// alias spelling of one) are candidates: the built-in tools, the system prompt
+/// and the history are never dropped. The largest schemas go first, so the
+/// fewest definitions are lost to make room, and the survivors keep their
+/// original order.
+///
+/// A request that already fits is returned unchanged with no drops recorded.
+#[must_use]
+pub fn fit_mcp_tools_to_budget(
+    system: &str,
+    messages: &[ChatMessage],
+    tools: &[ToolDefinition],
+    budget: usize,
+    max_tools: usize,
+    alias_table: &crate::tool::alias_table::AliasTable,
+    chars_per_token: f64,
+) -> ToolBudgetFit {
+    let total = estimate_request_fit_tokens_with(system, messages, tools, chars_per_token);
+    if total <= budget && tools.len() <= max_tools {
+        return ToolBudgetFit {
+            definitions: None,
+            dropped: Vec::new(),
+            estimated_tokens: total,
+            budget,
+        };
+    }
+    let bytes: Vec<usize> = tools.iter().map(tool_definition_bytes).collect();
+    let (base_bytes, images) = request_fit_bytes(system, messages, &[]);
+    // The payload is re-measured from its remaining bytes after every drop, so
+    // the loop stops on the same estimate the caller reports: subtracting a
+    // per-tool rounded cost drifts from the recomputed total and can stop one
+    // drop early.
+    let mut remaining_bytes: usize = base_bytes + bytes.iter().sum::<usize>();
+    let mut candidates: Vec<usize> = (0..tools.len())
+        .filter(|&i| is_droppable_tool(&tools[i].name, alias_table))
+        .collect();
+    // Largest schema first: the fewest definitions lost to make room.
+    candidates.sort_by_key(|&i| std::cmp::Reverse(bytes[i]));
+    let mut dropped = vec![false; tools.len()];
+    let mut kept = tools.len();
+    for index in candidates {
+        if fit_tokens(remaining_bytes, images, chars_per_token) <= budget && kept <= max_tools {
+            break;
+        }
+        dropped[index] = true;
+        kept -= 1;
+        remaining_bytes = remaining_bytes.saturating_sub(bytes[index]);
+    }
+    let definitions: Vec<ToolDefinition> = tools
+        .iter()
+        .zip(dropped.iter())
+        .filter(|(_, drop)| !**drop)
+        .map(|(tool, _)| tool.clone())
+        .collect();
+    let dropped_names: Vec<String> = tools
+        .iter()
+        .zip(dropped.iter())
+        .filter(|(_, drop)| **drop)
+        .map(|(tool, _)| tool.name.clone())
+        .collect();
+    let estimated_tokens =
+        estimate_request_fit_tokens_with(system, messages, &definitions, chars_per_token);
+    ToolBudgetFit {
+        definitions: Some(definitions),
+        dropped: dropped_names,
+        estimated_tokens,
+        budget,
+    }
+}
+
+/// Whether `name` may be dropped to fit the request: an MCP bridge or
+/// plugin-contributed tool, or the tool an advertised alias maps onto.
+fn is_droppable_tool(name: &str, alias_table: &crate::tool::alias_table::AliasTable) -> bool {
+    fn droppable(name: &str) -> bool {
+        name.starts_with(codemason_types::tool_bridge::MCP_TOOL_PREFIX)
+            || name.starts_with(codemason_types::tool_bridge::PLUGIN_TOOL_PREFIX)
+    }
+    droppable(name) || alias_table.resolve(name).is_some_and(droppable)
+}
+
 /// Publish the compaction-started event for a session (FR-003).
 ///
 /// Emits [`Event::CompressionStarted`] - the existing compaction-lifecycle

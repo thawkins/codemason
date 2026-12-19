@@ -55,6 +55,7 @@ fn model_entry(provider_id: &str, id: &str, name: &str) -> ModelPickerEntry {
         thinking_config: None,
         cost_tier: "Free".to_string(),
         cost_multiplier: "0x".to_string(),
+        max_context_window: None,
     }
 }
 

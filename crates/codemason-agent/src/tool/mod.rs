@@ -1617,6 +1617,75 @@ pub(crate) fn always_allowed_tool_names() -> Vec<&'static str> {
     names
 }
 
+/// The forge family a built-in tool belongs to, read from its name prefix.
+///
+/// Every GitHub-hosted tool is named `github_*` and every GitLab-hosted one
+/// `gitlab_*`; every other tool (git, file, web, MCP bridge, ...) belongs to
+/// no forge and yields `None`.
+#[must_use]
+pub fn forge_tool_kind(name: &str) -> Option<crate::project::RemoteKind> {
+    if name.starts_with("github_") {
+        Some(crate::project::RemoteKind::GitHub)
+    } else if name.starts_with("gitlab_") {
+        Some(crate::project::RemoteKind::GitLab)
+    } else {
+        None
+    }
+}
+
+/// Forge tools that name no repository and so work on any checkout, whichever
+/// hosting system it has (or none): the two review-thread tools take only a
+/// review-thread node id, and the Auto-fix prompt tells the model to call them
+/// from sessions that are not GitHub checkouts.
+const REPO_INDEPENDENT_FORGE_TOOLS: [&str; 2] =
+    ["github_reply_review_thread", "github_resolve_review_thread"];
+
+/// Remove the forge tools that do not match the checkout's hosting system.
+///
+/// A session's model-facing tool surface offers the GitHub tools only when
+/// the session's checkout has a GitHub `origin` remote, and the GitLab tools
+/// only when it has a GitLab one. When `kind` is `None` (not a git checkout,
+/// no `origin` remote, or a host that is neither) neither family is offered,
+/// except the repository-independent review-thread tools
+/// ([`REPO_INDEPENDENT_FORGE_TOOLS`]). Every other tool passes through
+/// unchanged, and the input list is shared when nothing needs removing.
+///
+/// # Arguments
+///
+/// * `defs` - the candidate tool definitions.
+/// * `kind` - the hosting system of the session's checkout, if any.
+/// * `alias_table` - resolves an advertised alias spelling to the tool it
+///   maps onto, so an alias of the other forge's tool is filtered with it.
+///
+/// # Returns
+///
+/// The definitions to send to the model.
+#[must_use]
+pub fn filter_forge_tools(
+    defs: Arc<Vec<ToolDefinition>>,
+    kind: Option<crate::project::RemoteKind>,
+    alias_table: &alias_table::AliasTable,
+) -> Arc<Vec<ToolDefinition>> {
+    let keeps = |name: &str| {
+        let canonical = alias_table.resolve(name);
+        let repo_independent = |name: &str| REPO_INDEPENDENT_FORGE_TOOLS.contains(&name);
+        if repo_independent(name) || canonical.is_some_and(repo_independent) {
+            return true;
+        }
+        let forge = forge_tool_kind(name).or_else(|| canonical.and_then(forge_tool_kind));
+        forge.is_none_or(|forge| Some(forge) == kind)
+    };
+    if defs.iter().all(|def| keeps(&def.name)) {
+        return defs;
+    }
+    Arc::new(
+        defs.iter()
+            .filter(|def| keeps(&def.name))
+            .cloned()
+            .collect(),
+    )
+}
+
 /// A registry that maps tool names to their implementations.
 ///
 /// Tools are registered by name and can be looked up, listed, or exported

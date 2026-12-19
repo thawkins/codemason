@@ -306,6 +306,7 @@ fn test_backfill_model_ctx_window_refreshes_stale_ollama_cloud_cache() {
         max_output: None,
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     }];
     let discovered_json = serde_json::to_string(&discovered).expect("serialize discovered models");
     app.storage
@@ -1359,6 +1360,7 @@ async fn test_slash_model_show_displays_metadata_for_active_model() {
         max_output: Some(16_384),
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     }];
     let discovered_json =
         serde_json::to_string(&discovered).expect("serialize openai discovered models");
@@ -1583,6 +1585,7 @@ async fn test_slash_provider_selection_updates_displayed_provider() {
             thinking_config: None,
             cost_tier: "Free".to_string(),
             cost_multiplier: "0x".to_string(),
+            max_context_window: None,
         }],
         selected: 0,
     });
@@ -1653,6 +1656,7 @@ async fn test_model_selector_navigation_wraps_top_and_bottom() {
                 thinking_config: None,
                 cost_tier: "Free".to_string(),
                 cost_multiplier: "0x".to_string(),
+                max_context_window: None,
             },
             codemason_app_core::app::ModelPickerEntry {
                 provider_id: "copilot".to_string(),
@@ -1669,6 +1673,7 @@ async fn test_model_selector_navigation_wraps_top_and_bottom() {
                 thinking_config: None,
                 cost_tier: "Free".to_string(),
                 cost_multiplier: "0x".to_string(),
+                max_context_window: None,
             },
             codemason_app_core::app::ModelPickerEntry {
                 provider_id: "copilot".to_string(),
@@ -1685,6 +1690,7 @@ async fn test_model_selector_navigation_wraps_top_and_bottom() {
                 thinking_config: None,
                 cost_tier: "Free".to_string(),
                 cost_multiplier: "0x".to_string(),
+                max_context_window: None,
             },
         ],
         selected: 0,
@@ -4432,6 +4438,7 @@ async fn test_model_selector_preserves_openrouter_vendor_slug() {
             thinking_config: None,
             cost_tier: "Paid".to_string(),
             cost_multiplier: "1x".to_string(),
+            max_context_window: None,
         }],
         selected: 0,
     });
@@ -5382,12 +5389,14 @@ async fn test_slash_mcp_list_shows_transport_and_endpoint() {
             .and_then(|l| l.split('|').map(str::trim).nth(col).map(str::to_string))
             .unwrap_or_default()
     };
-    // Column 4 is the transport, column 5 the endpoint (stdio command plus
-    // args, or URL).
+    // Column 4 is the transport, column 5 the tool count and column 6 the
+    // endpoint (stdio command plus args, or URL).
     assert_eq!(cell("| fetcher", 4), "stdio", "{joined}");
-    assert_eq!(cell("| fetcher", 5), "uvx fetch-server", "{joined}");
+    assert_eq!(cell("| fetcher", 5), "0", "{joined}");
+    assert_eq!(cell("| fetcher", 6), "uvx fetch-server", "{joined}");
     assert_eq!(cell("| remote", 4), "http", "{joined}");
-    assert_eq!(cell("| remote", 5), "http://127.0.0.1:3000/mcp", "{joined}");
+    assert_eq!(cell("| remote", 5), "0", "{joined}");
+    assert_eq!(cell("| remote", 6), "http://127.0.0.1:3000/mcp", "{joined}");
 }
 
 /// Disconnecting an MCP server must drop its tools from the session registry:

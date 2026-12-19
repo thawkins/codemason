@@ -1,0 +1,608 @@
+{
+  "schema": "cnp.candidates/2",
+  "summary": "Passes: A 20, B 15, C 12 (subagents)",
+  "counts": {
+    "A": 20,
+    "B": 15,
+    "C": 12
+  },
+  "by": [
+    "subagent"
+  ],
+  "candidates": [
+    {
+      "id": "A1",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 839,
+      "quote": "\"content_filter\" => FinishReason::ContentFilter,",
+      "what": "the new content-filter finish reason has no user-facing notice in the session loop: publish_turn_end only notices Length|Truncation (processor.rs:4960) and is_stalled_turn explicitly exempts ContentFilter (stall_guard.rs:94-97), so an incomplete content-filtered reply with no text ends the turn as an empty assistant message presented as a clean stop - the exact outcome the spec says the change prevents. Before this change the same frame fell through to a synthesised Truncation and did show a notice.",
+      "trigger": "`response.incomplete` (or `response.completed` with `status: \"incomplete\"`) whose `incomplete_details.reason` is `content_filter` and which carried no text deltas",
+      "confidence": "medium",
+      "why": "both ends are verified in code (no ContentFilter notice anywhere in agent/app-core/gui); only the frequency of that provider frame is uncertain"
+    },
+    {
+      "id": "A2",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 855,
+      "quote": "let Some(usage) = response.get(\"usage\") else {",
+      "what": "the refusal heuristic reads `usage` as an object only when the key exists, so `\"usage\": null` passes the guard the comment relies on ('No usage object at all ... keep the truncation reading'). With `usage: null` both counters read as 0 via `unwrap_or(0)` and, because `output` also uses `is_none_or(|items| items.is_empty())` (line 873), a missing `output` key counts as empty too - a real max_output_tokens truncation is then reported as an outright refusal (`StreamEvent::Error`, Fatal, no retry, no length notice).",
+      "trigger": "a terminal incomplete frame with `\"usage\": null` (or absent counters typed as floats/strings, which `Value::as_u64` also maps to None) and no `output` array",
+      "confidence": "medium",
+      "why": "the null/missing-shape holes are certain from the code; whether the Codex backend emits them is not verified"
+    },
+    {
+      "id": "A3",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 567,
+      "quote": "\"response.incomplete\" => {",
+      "what": "the `response.incomplete` arm reads `response.usage` for the refusal test but never yields `StreamEvent::Usage` from it, while the sibling `response.completed` arm does (lines 507-528). Token counts reported on a cut reply are discarded, so `last_input_tokens` stays 0 and the session's reported-input-token anchor is not updated for that request.",
+      "trigger": "any `response.incomplete` frame that carries a non-zero `response.usage` (the test at test_openai_account_codex_client.rs:3664 asserts this shape exists)",
+      "confidence": "medium",
+      "why": "the omission is certain; the consequence is a stale compaction anchor rather than a wrong answer"
+    },
+    {
+      "id": "A4",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 470,
+      "quote": "\"response.output_item.done\" => {",
+      "what": "`response.output_item.done` finishes a function call (delta + end) but never emits `ToolCallStart`. A backend that announces the function-call item only in `output_item.done` (no `response.output_item.added`), or whose `added` frame lacks `name` (the start is gated on `name` at lines 419-422), produces deltas keyed by a call id the agent loop has no pending call for - `append_tool_call_args` finds no match and the whole tool call is lost.",
+      "trigger": "a Responses-compatible backend that sends `response.output_item.done {item:{type:function_call,...}}` without a matching `output_item.added` carrying `name`",
+      "confidence": "low",
+      "why": "the missing start path is certain; whether any real backend uses the done-only shape is unknown"
+    },
+    {
+      "id": "A5",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 450,
+      "quote": "if !delta_calls.contains(&call_id)",
+      "what": "the full `arguments` carried by `function_call_arguments.done` (and by `output_item.done`) is used only when NO delta was seen for that call. If at least one delta frame arrived and a later one was dropped or the stream cut, the done frame's complete arguments are ignored and the accumulated prefix - invalid JSON - is what the tool call keeps, so the recovery this code adds does not cover the partial-delta case.",
+      "trigger": "a function call whose delta frames stop early but whose done frame carries the full `arguments` string",
+      "confidence": "low",
+      "why": "the guard's behaviour is certain; a mid-stream delta loss is uncommon on HTTP/2"
+    },
+    {
+      "id": "A6",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 774,
+      "quote": "if let Some(call_id) = event.get(\"call_id\").and_then(Value::as_str) {",
+      "what": "`responses_call_id` prefers a frame's own `call_id` over the item_ids map. If `output_item.added` supplied only `item.id` (no `call_id`), ToolCallStart is keyed by the item id (`fc_...`, lines 414-418) while a later `function_call_arguments.done`/`output_item.done` that carries `call_id` resolves to `call_...`; the delta and end then target an id no pending call has, so the arguments and the end are dropped.",
+      "trigger": "added frame `{id:\"fc_1\", name:\"x\"}` followed by done frame `{item_id:\"fc_1\", call_id:\"call_1\", arguments:...}`",
+      "confidence": "low",
+      "why": "internally consistent code, but it assumes every frame names the call the same way"
+    },
+    {
+      "id": "A7",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "line": 681,
+      "quote": ".starts_with(codemason_types::tool_bridge::MCP_TOOL_PREFIX)",
+      "what": "only `mcp_*` definitions are droppable, while the limit being enforced (`MAX_TOOL_DEFINITIONS`, and the provider's refusal) counts every definition. A surface made of built-ins plus `plugin_*` tools (PLUGIN_TOOL_PREFIX, not droppable) that exceeds 380 has no candidates at all: `dropped` stays empty, the cap is not met, and the processor takes the `fit.dropped.is_empty()` path with no notice - the request still gets refused for carrying too many definitions.",
+      "trigger": "a session with ~157 built-in tools plus >223 plugin-contributed (`plugin_*`) tools and no MCP servers",
+      "confidence": "medium",
+      "why": "prefix scoping is certain; how many plugin tools a user can realistically register is the uncertainty"
+    },
+    {
+      "id": "A8",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 2844,
+      "quote": "let (system_prompt, tool_definitions) = if fit.dropped.is_empty() {",
+      "what": "`ToolBudgetFit::fits()`, `estimated_tokens` and `budget` have no production caller (grep: tests only). The processor keys solely on `dropped.is_empty()`, so when the request still cannot fit after every MCP tool is dropped (system prompt + history alone over the window), it drops them all and publishes 'Dropped N MCP tool definition(s) ... to fit what the provider accepts in one request' - the user is told the fit succeeded and loses the tools, while the request goes out over budget and is refused anyway.",
+      "trigger": "a session whose system prompt (skills/memory/instructions) plus history exceeds `context_window - buffer` with MCP servers connected",
+      "confidence": "high",
+      "why": "fits() is only called from tests; the notice text is emitted unconditionally in the dropped branch"
+    },
+    {
+      "id": "A9",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 2837,
+      "quote": "let fit = crate::compaction::fit_mcp_tools_to_budget(",
+      "what": "the fit runs once at turn start against the pre-compaction history and at REQUEST_CHARS_PER_TOKEN (2.4) while the compaction trigger uses CHARS_PER_TOKEN (4): a session at ~60% of the window by the compaction estimator is already over the fit budget. MCP tools are dropped for the whole turn even though the pre-send compaction on the first loop step (processor.rs:3358) would have shrunk the history under the budget. Nothing re-runs the fit after compaction.",
+      "trigger": "an auto-compaction session with a large MCP catalogue and a history between roughly 60% and 80% of the window",
+      "confidence": "medium",
+      "why": "both ratios and the ordering are verified; the practical overlap depends on MCP schema size"
+    },
+    {
+      "id": "A10",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "line": 648,
+      "quote": "pub const MAX_TOOL_DEFINITIONS: usize = 380;",
+      "what": "the Codex backend's measured ceiling (~383 rejected) is applied to every provider and model. On a provider with no such limit, a large MCP catalogue is truncated to 380 and the notice tells the user this is 'what the provider accepts in one request', which is false for that provider; the same applies to the `budget` model, which is calibrated only against Codex-reported input tokens.",
+      "trigger": "any non-Codex provider session with more than 380 tool definitions (built-ins ~157 + ~220 MCP tools)",
+      "confidence": "medium",
+      "why": "the constant is passed unconditionally from processor.rs:2842; only the user-visible claim is wrong, and it is a deliberate trade-off per the doc comment"
+    },
+    {
+      "id": "A11",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "line": 611,
+      "quote": "pub fn request_input_budget(context_window: usize, config: &CompactionConfig) -> usize {",
+      "what": "the budget passes `output_tokens = 0` to compaction_threshold, so the room left for the reply is only `context_window * config.buffer` (27,200 for a 272,000 window at the default 0.10 buffer), not the model's output limit. The doc comment claims the budget is 'the model's context window minus the room a reply needs', but a request at 244,800 tokens leaves less output room than the model advertises (max_output 50,000 hardcoded for openai_account; 128,000 in the catalog payload), so the reply can still be cut with max_output_tokens.",
+      "trigger": "a turn whose request sits just under the budget on a model whose output limit exceeds 10% of the window",
+      "confidence": "low",
+      "why": "matches the pre-existing compaction trigger (which also passes 0), so this is a doc/assumption mismatch more than a regression"
+    },
+    {
+      "id": "A12",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 4299,
+      "quote": ".ok()",
+      "what": "repo_forge_kind collapses every failure of the single `git remote get-url origin` call - git not installed, the timeout-bounded runner killing a slow git, a repo lock, a cwd that is not the checkout - into None, and filter_forge_tools treats None as 'offer neither forge family'. All 13 github_* and 20 gitlab_* tools silently vanish from the model's surface for that turn with no log line and no notice; the user only sees the model stop using them.",
+      "trigger": "`git` missing or slow in the sandboxed/timeout-bounded runner, or a session whose working_dir is not a git checkout with an `origin` remote",
+      "confidence": "medium",
+      "why": "the swallow is verified (`git_line` -> None on any error, then `.ok().flatten()`); the frequency of a git failure is environment-dependent"
+    },
+    {
+      "id": "A13",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/project/remote.rs",
+      "line": 435,
+      "quote": "parse_remote_url_with_hosts(&url, \"origin\", gitlab_host, github_hosts).map(|r| r.kind)",
+      "what": "the new kind-only helper inherits the strictness of the full remote parser: a GitHub URL must have exactly two path segments and a host must be github.com, `gitlab.*`, or a configured instance. A GitHub Enterprise host configured in `vcs.github.hosts` classifies as GitHub (tools kept), but GitHubClient::detect_repo (crates/codemason-tools-vcs/src/github/client.rs:637) only accepts URLs containing the literal \"github.com\", so every github_* call kept by the filter still fails with 'Could not detect GitHub repository'. Conversely a self-hosted GitLab whose instance_url is unset (remote like git@code.example.com:g/p) classifies as None and all gitlab_* tools are hidden even when a GitLab token is stored.",
+      "trigger": "a checkout on a GitHub Enterprise host, or a self-hosted GitLab remote with no configured instance_url",
+      "confidence": "medium",
+      "why": "both parses are verified in source; the GHE mismatch predates the change but the new filter now depends on it"
+    },
+    {
+      "id": "A14",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "line": 1658,
+      "quote": "let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);",
+      "what": "the filter matches on names, and the same name-matching is used for the MCP drop (estimator.rs:681). With `tools.expose_alias_names` on, AliasTable::outbound_definitions advertises an MCP tool twice - the canonical `mcp_<server>_<tool>` plus the alias spelling - so dropping the `mcp_*` entry leaves the alias copy (identical schema) on the wire and in the rebuilt prompt: the drop does not reduce the payload and the model is still offered a tool the notice says was dropped.",
+      "trigger": "`tools.expose_alias_names = true` with an alias entry whose target is an MCP tool, and a request over the budget or the 380-definition cap",
+      "confidence": "low",
+      "why": "both code paths verified; the configuration is off by default and needs an alias aimed at an MCP tool"
+    },
+    {
+      "id": "A15",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "line": 1092,
+      "quote": "let attempt_thinking = if retry_without_reasoning {",
+      "what": "the empty-truncated retry forces ThinkingLevel::Off for every provider, and build_responses_request_body maps Off to `\"reasoning\": {\"effort\": \"none\"}`. The Codex catalog's models declare efforts low/medium/high/xhigh/max and never 'none' (openai_account_fallback_models), so if the backend validates the effort value the retry is answered with an HTTP 400, which is classified as Fatal - a recoverable empty cut becomes a hard turn failure instead of the previous truncation notice.",
+      "trigger": "the first empty truncated attempt on the OpenAI Account/Codex provider followed by the reasoning-off retry",
+      "confidence": "low",
+      "why": "the request body is verifiable; whether the Codex backend accepts effort 'none' is not"
+    },
+    {
+      "id": "A16",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "line": 1680,
+      "quote": "Some(FinishReason::Length | FinishReason::Truncation)",
+      "what": "the retry fires for `Truncation` too, which settle_finish_reason synthesises for a stream that ended silently with no events (line 1633) - no reasoning pass was involved. A transient clean connection close or an empty body therefore turns into a retry sent with reasoning disabled on a model that was never reasoning-limited, and the notice tells the user the retry is 'with reasoning off' for a cut that had nothing to do with reasoning.",
+      "trigger": "a provider stream that closes without a Finish frame and without content (e.g. an early clean EOF) on a model with thinking enabled",
+      "confidence": "low",
+      "why": "the code path is certain; whether a clean EOF is a common provider behaviour is not"
+    },
+    {
+      "id": "A17",
+      "pass": "A",
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "line": 1445,
+      "quote": "if !was_empty_truncated_retry && attempted_empty_truncated_retry {",
+      "what": "settle_finish_reason returns true on the final attempt too (`attempt == max_retries`, or max_retries 0): the AgentNotice 'retrying the request once with reasoning off...' is published, `continue 'retry` exits the for loop, and call_llm_step returns the empty buffers. The user is told a retry is happening when no request is ever sent.",
+      "trigger": "the first empty truncated reply landing on the last permitted attempt (max_retries == 0 or earlier attempts already spent the budget)",
+      "confidence": "medium",
+      "why": "follows directly from the loop shape; the same pattern already exists for the truncation-continuation notice"
+    },
+    {
+      "id": "A18",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 715,
+      "quote": "// `temperature` and `top_p` are deliberately not forwarded. Every request",
+      "what": "the body builder drops `request.temperature` and `request.top_p` for every Responses client, not only the Codex account one. The user's configured agent temperature/top_p (loop_steps.rs:1104-1105) is now silently ignored on the plain OpenAI Responses provider and on summarisation requests, with no setting to restore it - a value the request carries is discarded rather than conditional on provider/model.",
+      "trigger": "any Responses-provider request with `temperature` or `top_p` set (agent config, compaction summary request)",
+      "confidence": "low",
+      "why": "documented and intentional for reasoning models; the loss for non-reasoning Responses models is the questionable part"
+    },
+    {
+      "id": "A19",
+      "pass": "A",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "line": 922,
+      "quote": ".any(|modality| modality.eq_ignore_ascii_case(\"image\"))",
+      "what": "vision is now derived only from a catalog `input_modalities` array, while the built-in fallback catalog hardcodes vision=true for the same model ids and an absent/renamed field yields vision=false. Two producers of the same capability disagree, so a model discovered through the live catalog whose payload omits `input_modalities` is advertised as text-only (and the send path warns '[attach] {model} does not declare vision'), while the same model id from the fallback list declares vision.",
+      "trigger": "a Codex catalog entry without `input_modalities` (or with the modalities under another key) for a model the fallback list marks vision-capable",
+      "confidence": "low",
+      "why": "the divergence is certain; whether the live catalog always carries the field is not verified"
+    },
+    {
+      "id": "A20",
+      "pass": "A",
+      "file": "crates/codemason-app-core/src/app/state.rs",
+      "line": 602,
+      "quote": "pub fn display_context_window(&self) -> usize {",
+      "what": "the same model now reports two different 'context window' numbers: the model picker, `/provider show` (limits and available models) and the `model_info` tool show 872,000, while the context panel percentages, `selected_model_ctx_window`, `selected_model_context_window` and compaction use the 272,000 runtime budget. A user comparing the picker line with the context panel sees the panel claim the window is 272K for a model the picker called 872K, and `/provider show` shows 872K next to a session that compacts at 272K.",
+      "trigger": "any OpenAI Account gpt-6.x model selected; open the model picker, then the Context panel",
+      "confidence": "low",
+      "why": "documented split by design, but there is no label distinguishing the two meanings on any surface"
+    },
+    {
+      "id": "B1",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 2844,
+      "quote": "let (system_prompt, tool_definitions) = if fit.dropped.is_empty() {",
+      "what": "The caller never checks ToolBudgetFit::fits(), so when the request cannot fit even after dropping every MCP definition (built-ins + prompt + history alone exceed budget) the fit still returns a non-empty `dropped`, the turn strips ALL MCP tools, rebuilds the prompt and publishes 'Dropped N MCP tool definitions ... to fit what the provider accepts', even though `fits()` is false and the request is still over budget and unchanged in outcome.",
+      "trigger": "Any model whose context window is small (the Model Router resolves to the 128,000-token default in loop_steps.rs::resolve_context_window, local Ollama models 8k/32k) or any long session: built-ins alone (~157 defs, ~230 kB at the measured 1.5 kB/def) already estimate ~97k tokens at 2.4 chars/token, so 115.2k budget (128k window, 10% buffer) is exceeded before any MCP tool is added.",
+      "confidence": "high",
+      "why": "fits() has zero production callers (only tests/inline/test_compaction_estimator.rs), and the drop loop has no 'give up and keep the tools' branch."
+    },
+    {
+      "id": "B2",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "line": 539,
+      "quote": "pub const REQUEST_CHARS_PER_TOKEN: f64 = 2.4;",
+      "what": "The 2.4 chars/token density was calibrated against the Codex backend's JSON-heavy payload but is applied to every provider in prepare_turn_loop; for Anthropic/Gemini/Ollama (~4 chars/token) it inflates the token estimate ~60%, so MCP tool definitions are silently dropped while the real request is far inside the model's context window.",
+      "trigger": "A session on any non-Codex provider with enough MCP tools that bytes/2.4 exceeds 90% of context_window while bytes/4 does not, e.g. 200 MCP tools (~300 kB) on a 128k-window local model: real ~75k tokens vs estimate ~125k -> tools dropped and notice shown.",
+      "confidence": "medium",
+      "why": "The constant's own doc says it is measured against the Codex backend (`input_tokens`), but request_input_budget/fit_mcp_tools_to_budget are called unconditionally for every provider in prepare_turn_loop."
+    },
+    {
+      "id": "B3",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "line": 648,
+      "quote": "pub const MAX_TOOL_DEFINITIONS: usize = 380;",
+      "what": "The 380-definition cap measured against the ChatGPT Codex backend is enforced for every provider; a provider that accepts more definitions loses MCP tools to a limit that does not exist on its wire.",
+      "trigger": "A user with >380 registered MCP bridge tools on Anthropic/OpenAI/ollama (any non-Codex provider): 380-cap drops the excess MCP definitions and announces it.",
+      "confidence": "medium",
+      "why": "The constant is documented as a Codex-backend measurement ('Measured against gpt-5.6-luna'), yet processor.rs:2842 passes it unconditionally."
+    },
+    {
+      "id": "B4",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 2837,
+      "quote": "let fit = crate::compaction::fit_mcp_tools_to_budget(",
+      "what": "The fit runs in prepare_turn_loop before the per-step pre-send compaction check (maybe_compact_before_send), using the un-compacted history. A long conversation that is about to be compacted to fit instead causes the fit to drop every MCP tool for the whole turn and publish the drop notice, even though after compaction the request would fit with all tools.",
+      "trigger": "Session whose stored history pushes the request over budget (the normal case that triggers auto-compaction): turn start drops all MCP tools, then the loop compacts and sends the request without them for every step of that turn.",
+      "confidence": "medium",
+      "why": "Ordering is visible in prepare_turn_loop (fit at 2833-2879, compaction only later in the loop); nothing re-fits after compaction reduces chat_messages."
+    },
+    {
+      "id": "B5",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 2848,
+      "quote": "let prompt = self",
+      "what": "When any MCP tool is dropped the whole system prompt is rebuilt a second time, which re-runs build_turn_system_prompt: collect_prompt_context (file tree walk, README, git status), skill registry, memory section and initiatives section (spawn_blocking + disk/DB reads). Combined with the unconditional 2.4-ratio fit this doubles prompt cost on every turn for many models, and the second prompt is built from a re-read working tree so it can differ from the first.",
+      "trigger": "Any turn where fit.dropped is non-empty (per the 128k-window/default-ratio cases, essentially every turn on such a model).",
+      "confidence": "medium",
+      "why": "build_turn_system_prompt does the heavy prompt context collection inline; the new second call passes &dropped and repeats all of it."
+    },
+    {
+      "id": "B6",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 4285,
+      "quote": "let gitlab_host =",
+      "what": "repo_forge_kind claims to run off the async executor, but codemason_tools_vcs::gitlab::auth::load_config (a SQLite get_setting plus Config::load() file read/parse) runs synchronously on the async worker before spawn_blocking, and it is invoked 2-3 times per turn (prompt build, turn_tool_definitions, prompt rebuild).",
+      "trigger": "Every turn of every session; on a current-thread tokio runtime or under DB/config load it blocks the executor thread repeatedly.",
+      "confidence": "medium",
+      "why": "gitlab/auth.rs::load_config calls load_config_from_db (storage.get_setting) and Config::load; other processors route the same work through storage_op/spawn_blocking."
+    },
+    {
+      "id": "B7",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "line": 1654,
+      "quote": "pub fn filter_forge_tools(",
+      "what": "The name-prefix forge filter removes the whole github_* family whenever the session's `origin` remote is not GitHub, including tools that need no repository at all: github_reply_review_thread and github_resolve_review_thread take only a GraphQL `thread_id` node id (github_prs.rs:687 explicitly says no repository detection is needed). autofix.rs:4489 instructs the model to call exactly those two.",
+      "trigger": "Auto-fix or review session whose working_dir is not a GitHub checkout (no git, no `origin`, origin on another host, or only an `upstream` GitHub remote): the prompt demands tools that the wire list no longer offers, so the model cannot reply to/resolve the review thread.",
+      "confidence": "medium",
+      "why": "forge_tool_kind only inspects the name prefix; the tools' own implementations show no remote dependency for these two."
+    },
+    {
+      "id": "B8",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "line": 1626,
+      "quote": "pub fn forge_tool_kind(name: &str) -> Option<crate::project::RemoteKind> {",
+      "what": "filter_forge_tools (and fit_mcp_tools_to_budget's MCP_TOOL_PREFIX test and the prompt's excluded_tools name test) match on the advertised definition name. With tools.expose_alias_names = true, alias-spelled duplicates do not match: (a) an alias of the other forge's tool (e.g. create_pr -> github_create_pr) stays on the wire and in the prompt, defeating the forge filter; (b) an alias of a dropped MCP tool stays as a definition, still counting against the 380 cap/token budget while fit.dropped reports the canonical name as dropped, and the prompt keeps advertising the alias.",
+      "trigger": "Config with `tools.aliases` entries targeting mcp_* or the other forge's tools and `tools.expose_alias_names = true`.",
+      "confidence": "medium",
+      "why": "alias_table.rs:315 clones the target ToolDefinition under the alias name, so the prefix-based checks miss those entries."
+    },
+    {
+      "id": "B9",
+      "pass": "B",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 677,
+      "quote": "ThinkingLevel::Off => \"none\",",
+      "what": "The new empty-truncated retry forces ChatRequest.thinking = Some(ThinkingConfig::new(ThinkingLevel::Off)) (loop_steps.rs:1092-1098), which build_responses_request_body encodes as `\"reasoning\": {\"effort\": \"none\"}`. The openai_account fallback catalog (CODE_LEVELS/MAX_LEVELS, lines 686-687) does not list Off among a model's levels, so the retry sends a reasoning effort the Codex backend may reject with HTTP 400; that surfaces as a non-retryable StreamEvent::Error and turns a recoverable empty cut into a fatal turn failure.",
+      "trigger": "An empty truncated reply from an openai_account/Codex model (the exact condition that arms the retry).",
+      "confidence": "low",
+      "why": "No test covers the wire body of the retry (test_empty_truncated_retry.rs only checks ChatRequest.thinking); whether the Codex backend accepts effort 'none' is unverified here."
+    },
+    {
+      "id": "B10",
+      "pass": "B",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 470,
+      "quote": "\"response.output_item.done\" => {",
+      "what": "The new output_item.done arm emits ToolCallDelta/ToolCallEnd for a function_call item even when no ToolCallStart was ever emitted (output_item.added missing, or its item lacked name/call_id so no start was yielded). The loop's ToolCallDelta handler looks up an existing PendingToolCall by id (find(...) returns None) and ToolCallEnd only marks saw_completed_tool_call if found, so the call is still lost and the FR-022 recovery treats the step as having zero parsed calls.",
+      "trigger": "A Responses-compatible backend that emits only response.output_item.done for a function call, or an added frame without a usable name.",
+      "confidence": "low",
+      "why": "The arm does not track or synthesise the start it assumed had happened."
+    },
+    {
+      "id": "B11",
+      "pass": "B",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 773,
+      "quote": "fn responses_call_id(event: &Value, item_ids: &HashMap<String, String>) -> Option<String> {",
+      "what": "responses_call_id prefers event.call_id over the item_id mapping, while output_item.added falls back to item_id when call_id is absent. If `added` has no call_id (start id = fc_...) but the delta/done frames carry call_id (call_...), the deltas resolve to a different id than the ToolCallStart id: the loop's ToolCallDelta find() misses them and args stay `{}` (the exact bug being fixed), and ToolCallEnd never marks the call complete.",
+      "trigger": "Backend whose response.output_item.added omits call_id but whose function_call_arguments.delta/done frames include call_id.",
+      "confidence": "low",
+      "why": "The two arms use opposite precedence for the same fallback mapping."
+    },
+    {
+      "id": "B12",
+      "pass": "B",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 853,
+      "quote": "fn responses_incomplete_without_processing(event: &Value) -> bool {",
+      "what": "The refusal test treats a missing `output` field as empty (is_none_or) and reads usage only as input_tokens/output_tokens with unwrap_or(0). A backend/proxy that reports usage under other names (prompt_tokens/completion_tokens) or emits zero usage on a folded terminal frame with no `output` turns a genuine max_output_tokens truncation into StreamEvent::Error ('the provider refused the request before processing it'), which is non-retryable/fatal instead of FinishReason::Length.",
+      "trigger": "Any OpenAI-compatible Responses proxy using chat-style usage key names or omitting usage counts, on an incomplete response.",
+      "confidence": "low",
+      "why": "The parser is shared by openai_responses (custom base_url support) and openai_account, but the classification assumes the exact Codex payload shape."
+    },
+    {
+      "id": "B13",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "line": 1678,
+      "quote": "if matches!(\n            loop_state.last_finish_reason,\n            Some(FinishReason::Length | FinishReason::Truncation)\n        ) && tool_calls.is_empty()",
+      "what": "The empty-truncated retry also fires on the `Truncation` that finish_was_tool_use_without_a_call just synthesised for a ToolUse finish with zero parsed calls and empty text. That path exists for providers that narrate tool invocations as text; the new branch burns one extra request with reasoning off (identical conversation) before the narration-recovery path runs, and it publishes its notice even when attempt == max_retries (continue exits the loop without a next attempt), telling the user a retry is happening when none will.",
+      "trigger": "A ToolUse finish with zero parsed calls and empty text (FR-022), or a truncated empty reply arriving on the last retry attempt (stream.max_retries=0 or budget exhausted).",
+      "confidence": "low",
+      "why": "settle_finish_reason returns true after publishing the notice without checking attempt < max_retries, and the condition does not distinguish a provider Length from the synthesised FR-022 Truncation."
+    },
+    {
+      "id": "B14",
+      "pass": "B",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "line": 670,
+      "quote": "definitions: tools.to_vec(),",
+      "what": "fit_mcp_tools_to_budget always clones every ToolDefinition (description strings + JSON parameter trees, ~157 built-ins + MCP) into ToolBudgetFit.definitions on the already-fits path, and the caller discards that clone whenever fit.dropped.is_empty(). Every turn of every session therefore pays a full clone of all tool schemas and two full estimate passes (start and end) when over budget with no MCP candidates.",
+      "trigger": "Every turn: the early return at line 667 clones tools, and processor.rs:2844 drops fit.definitions when nothing was dropped.",
+      "confidence": "medium",
+      "why": "The clone is unconditional in the fast path and the Arc returned by turn_tool_definitions is deliberately kept when dropped is empty."
+    },
+    {
+      "id": "B15",
+      "pass": "B",
+      "file": "crates/codemason-llm/src/providers/openai_account.rs",
+      "line": 759,
+      "quote": "Some(872_000),",
+      "what": "The gpt-5.6-sol/terra/luna fallback entries (lines 759, 766, 773) are given max_context_window 872_000, although the changelog and the doc comment attribute 872,000 to the gpt-6.x family (the discovery test sample gives a gpt-5.x entry 400,000). If the real gpt-5.6 maximum is smaller, the picker / `/provider show` / `model_info` report an inflated window for the fallback catalog until live discovery replaces it.",
+      "trigger": "Offline/first-run openai_account catalog (no stored credential or discovery failure) using the fallback list for a gpt-5.6-* model.",
+      "confidence": "low",
+      "why": "Documentation says gpt-6.x, code applies 872K to every gpt-6.* AND gpt-5.6-* entry; the tests pin only gpt-6.3 and gpt-6.2."
+    },
+    {
+      "id": "C1",
+      "pass": "C",
+      "file": "crates/codemason-agent/tests/all.rs",
+      "line": 212,
+      "quote": "#[path = \"test_empty_truncated_retry.rs\"]\nmod test_empty_truncated_retry;",
+      "what": "the new test file crates/codemason-agent/tests/test_empty_truncated_retry.rs is untracked in git (git status shows '??') while all.rs already declares the module, so any commit that omits `git add` produces a test binary that fails to compile",
+      "trigger": "commit the change without adding the untracked file; the agent `all` target then fails with 'file not found for module test_empty_truncated_retry'",
+      "confidence": "high",
+      "why": "git status in the packet shows ?? crates/codemason-agent/tests/test_empty_truncated_retry.rs and packet.json marks it status=untracked"
+    },
+    {
+      "id": "C2",
+      "pass": "C",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 870,
+      "quote": "let output_empty = response\n        .get(\"output\")\n        .and_then(Value::as_array)\n        .is_none_or(|items| items.is_empty());",
+      "what": "a missing `output` key (or a missing input_tokens/output_tokens key defaulting to 0) counts as 'empty', so any `response.incomplete` whose response object omits `output` while reporting zero/unset usage is classified as a refusal and becomes a fatal StreamEvent::Error instead of FinishReason::Length",
+      "trigger": "a proxy or backend that strips `output` from the terminal `response.incomplete` frame, or reports usage as absent/zero on a genuine max_output_tokens cut that produced no text; the turn now dies with 'the provider refused the request' and is never retried with reasoning off",
+      "confidence": "medium",
+      "why": "the classification rests on the backend always populating `output` and non-zero usage, which is an observation about one backend, not a wire guarantee"
+    },
+    {
+      "id": "C3",
+      "pass": "C",
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "line": 1654,
+      "quote": "let keeps = |name: &str| forge_tool_kind(name).is_none_or(|forge| Some(forge) == kind);",
+      "what": "the forge filter classifies a checkout on a `vcs.github.hosts` Enterprise host as RemoteKind::GitHub (project/remote.rs classify_host) and so offers the github_* tools, but GitHubClient::detect_repo (crates/codemason-tools-vcs/src/github/client.rs:637) only recognises `github.com` URLs, so every offered github_* tool still fails with 'Could not detect GitHub repository'",
+      "trigger": "origin remote on a GitHub Enterprise host listed in vcs.github.hosts; the model is shown 20+ github_* tools that can only answer with a remote-detection error - the exact waste the filter exists to remove",
+      "confidence": "medium",
+      "why": "both sides read in full: classify_host returns GitHub for github_hosts entries, detect_repo requires the literal 'github.com' substring"
+    },
+    {
+      "id": "C4",
+      "pass": "C",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 437,
+      "quote": "delta_calls.insert(call_id.clone());",
+      "what": "any delta at all - including a zero-length `\"delta\": \"\"` - marks the call as having received its arguments, so the complete-arguments fallback in function_call_arguments.done and output_item.done is skipped and the call reaches the loop with empty arguments",
+      "trigger": "a backend that emits an initial empty argument delta followed by a done frame carrying the full arguments; the tool call arrives as {} (the bug this PR fixes re-appears for that shape)",
+      "confidence": "low",
+      "why": "no evidence the Codex backend sends empty deltas, but the guard is 'any delta seen' rather than 'non-empty arguments seen'"
+    },
+    {
+      "id": "C5",
+      "pass": "C",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 470,
+      "quote": "\"response.output_item.done\" => {",
+      "what": "the new output_item.done arm emits ToolCallDelta/ToolCallEnd but never ToolCallStart, so a backend that omits response.output_item.added for a function_call produces a delta and end for a call id the session loop never opened (loop_steps.rs:1272 drops deltas with no matching PendingToolCall)",
+      "trigger": "a Responses-compatible backend that only sends the completed item (no added frame): the tool call is lost entirely",
+      "confidence": "low",
+      "why": "the wire contract says added comes first, and this path was not handled at all before, so it is a gap rather than a regression"
+    },
+    {
+      "id": "C6",
+      "pass": "C",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 567,
+      "quote": "\"response.incomplete\" => {",
+      "what": "the arm reads usage only to classify the frame and then returns without yielding StreamEvent::Usage, so a truncated turn leaves the loop's last_input_tokens at 0 and the provider-reported count plus compaction anchor are never written",
+      "trigger": "any response.incomplete truncation; the context panel and the next turn's compaction threshold keep the stale/zero count for that turn",
+      "confidence": "low",
+      "why": "StreamEvent::Usage is emitted only in the response.completed arm; this was already true when the frame was ignored, but the new branch has the numbers in hand"
+    },
+    {
+      "id": "C7",
+      "pass": "C",
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "line": 1689,
+      "quote": "and sent no content - retrying the request once with \\",
+      "what": "the notice promises a retry that can never happen when the attempt is already the last one in `for attempt in 0..=max_retries` (max_retries == 0, or the empty cut lands on the final attempt): settle returns true, `continue 'retry` falls out of the loop and the step returns an empty result",
+      "trigger": "stream_config.max_retries = 0 (or an earlier retry already consumed the budget) plus an empty truncated reply: the user is told the request is being retried and nothing is sent",
+      "confidence": "low",
+      "why": "same shape as the pre-existing truncation-continuation notice, so it is a consistency wart rather than a new logic error"
+    },
+    {
+      "id": "C8",
+      "pass": "C",
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "line": 1094,
+      "quote": "Some(codemason_types::ThinkingConfig::new(",
+      "what": "the retry forces `Some(ThinkingConfig::new(Off))` even when the agent had `thinking: None`; for the Responses family that turns the default `reasoning.effort: \"medium\"` into `\"none\"` on the retry only",
+      "trigger": "a provider that rejects `reasoning.effort: none` (or a model for which 'none' is not in its supported levels): the first attempt fails with Length, the retry fails with HTTP 400 instead of repeating the cut",
+      "confidence": "low",
+      "why": "ThinkingLevel::Off -> \"none\" is an existing user-selectable value, but the retry introduces it for users who never selected it"
+    },
+    {
+      "id": "C9",
+      "pass": "C",
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "line": 695,
+      "quote": "let cost = (bytes[index] as f64 / REQUEST_CHARS_PER_TOKEN).round() as usize;",
+      "what": "the drop loop subtracts a per-tool rounded cost from the rounded whole-request total, so `remaining` drifts from the real estimate by up to ~0.5 token per dropped definition; it can break out thinking the request fits while `estimated_tokens` (recomputed) is still over budget, or drop one definition more than needed",
+      "trigger": "many small MCP schemas whose individual bytes/2.4 rounds up (e.g. ~150-byte definitions): ten drops over-count by up to 5 tokens",
+      "confidence": "low",
+      "why": "the drift is a few tokens against a ~240k budget, so the practical effect is one needless or one missing drop"
+    },
+    {
+      "id": "C10",
+      "pass": "C",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 2844,
+      "quote": "let (system_prompt, tool_definitions) = if fit.dropped.is_empty() {",
+      "what": "production only tests `fit.dropped.is_empty()`; `ToolBudgetFit::fits()` (estimator.rs:634) is never consulted, so when the request cannot be made to fit (built-ins + prompt + history alone over budget, or still more than 380 definitions after every MCP definition is dropped) the turn is sent unchanged with no warning that it does not fit",
+      "trigger": "a small-window model (e.g. ollama <1B reports 32_768 -> budget 29_491) where built-in schemas alone exceed the budget: every turn drops all MCP tools, publishes the drop notice, and still sends the oversized request",
+      "confidence": "low",
+      "why": "the field and its doc promise a signal that no production code reads"
+    },
+    {
+      "id": "C11",
+      "pass": "C",
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "line": 2837,
+      "quote": "let fit = crate::compaction::fit_mcp_tools_to_budget(",
+      "what": "the fit is computed once per turn from the turn-start history; the request grows as tool results are appended to the history, so a turn that fitted at step 1 can exceed the budget (or the 380 cap is unchanged but tokens grow) by step N with nothing re-fitting or warning",
+      "trigger": "a long multi-step turn whose early steps fit and whose later tool results push the payload past the budget; the provider then refuses or truncates mid-turn",
+      "confidence": "low",
+      "why": "the PR and SPEC both say 'before each turn', so this is a declared limit, not a mistake"
+    },
+    {
+      "id": "C12",
+      "pass": "C",
+      "file": "crates/codemason-app-core/src/app/models.rs",
+      "line": 1509,
+      "quote": "context_window: self.session.selected_model_ctx_window.unwrap_or(0),",
+      "what": "the fallback picker entry built when no model list is cached still carries the runtime budget and `max_context_window: None`, so the picker row shows 272K where the same model from discovery or the fallback catalog shows 872K",
+      "trigger": "opening the provider/model picker for an openai_account model before discovery has populated the cache",
+      "confidence": "low",
+      "why": "the fallback entry also has no cost/capability data, so it is a degraded row by design; the max window is simply one more field it cannot know"
+    }
+  ],
+  "same_lines": [
+    {
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "ids": [
+        "A2",
+        "B12"
+      ]
+    },
+    {
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "ids": [
+        "A3",
+        "C6"
+      ]
+    },
+    {
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "ids": [
+        "A4",
+        "B10",
+        "C5"
+      ]
+    },
+    {
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "ids": [
+        "A6",
+        "B11"
+      ]
+    },
+    {
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "ids": [
+        "A8",
+        "B1",
+        "B5",
+        "C10"
+      ]
+    },
+    {
+      "file": "crates/codemason-agent/src/session/processor.rs",
+      "ids": [
+        "A9",
+        "B4",
+        "C11"
+      ]
+    },
+    {
+      "file": "crates/codemason-agent/src/compaction/estimator.rs",
+      "ids": [
+        "A10",
+        "B3"
+      ]
+    },
+    {
+      "file": "crates/codemason-agent/src/tool/mod.rs",
+      "ids": [
+        "A14",
+        "B7",
+        "C3"
+      ]
+    },
+    {
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "ids": [
+        "A15",
+        "C8"
+      ]
+    },
+    {
+      "file": "crates/codemason-agent/src/session/loop_steps.rs",
+      "ids": [
+        "A16",
+        "B13"
+      ]
+    }
+  ]
+}

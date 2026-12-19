@@ -381,6 +381,7 @@ pub async fn discover_openai_models(
                 max_output: Some(DEFAULT_DISCOVERED_MAX_OUTPUT),
                 request_multiplier: None,
                 thinking_config: None,
+                max_context_window: None,
             }
         })
         .collect())

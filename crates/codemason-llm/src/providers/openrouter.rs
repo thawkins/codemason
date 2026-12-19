@@ -386,6 +386,7 @@ fn openrouter_model_to_info(entry: OpenRouterModelEntry) -> Option<ModelInfo> {
         max_output: None,
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     })
 }
 

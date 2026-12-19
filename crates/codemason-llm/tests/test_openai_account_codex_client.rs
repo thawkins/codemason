@@ -15,7 +15,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use codemason_llm::Provider;
 use codemason_llm::llm::{
-    ChatContent, ChatMessage, ChatRequest, LlmClient, StreamEvent, ToolDefinition,
+    ChatContent, ChatMessage, ChatRequest, ContentPart, LlmClient, StreamEvent, ToolDefinition,
 };
 use codemason_llm::provider::openai_account::{
     CodexResponsesClient, OPENAI_ACCOUNT_CLIENT_ID, OPENAI_ACCOUNT_CODEX_BASE_URL,
@@ -513,6 +513,652 @@ async fn test_codex_client_decodes_tool_call_stream_through_responses_profile() 
             }
         )),
         "stream must finish: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_maps_item_id_only_deltas_to_parallel_call_ids() {
+    // The Responses wire names the call (`call_...`) only on the added item;
+    // the argument delta and done frames carry `item_id` (`fc_...`) alone.
+    // Requiring `call_id` on those frames dropped every argument of a parallel
+    // tool call, so each call reached the loop with empty arguments
+    // ("missing required parameter").
+    let frames = sse_body(&[
+        json!({
+            "type": "response.output_item.added",
+            "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "new_agent"}
+        }),
+        json!({
+            "type": "response.output_item.added",
+            "item": {"type": "function_call", "id": "fc_2", "call_id": "call_2", "name": "new_agent"}
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta",
+            "item_id": "fc_1",
+            "delta": "{\"agent\":"
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta",
+            "item_id": "fc_2",
+            "delta": "{\"agent\":\"build\","
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta",
+            "item_id": "fc_1",
+            "delta": "\"explore\"}"
+        }),
+        json!({
+            "type": "response.function_call_arguments.delta",
+            "item_id": "fc_2",
+            "delta": "\"task\":\"x\"}"
+        }),
+        json!({
+            "type": "response.function_call_arguments.done",
+            "item_id": "fc_1",
+            "arguments": "{\"agent\":\"explore\"}"
+        }),
+        json!({
+            "type": "response.function_call_arguments.done",
+            "item_id": "fc_2",
+            "arguments": "{\"agent\":\"build\",\"task\":\"x\"}"
+        }),
+        json!({
+            "type": "response.completed",
+            "response": {"usage": {"input_tokens": 5, "output_tokens": 3}}
+        }),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.1-codex"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    let args_for = |id: &str| -> String {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                StreamEvent::ToolCallDelta {
+                    id: call,
+                    args_json,
+                } if call == id => Some(args_json.as_str()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(args_for("call_1"), "{\"agent\":\"explore\"}");
+    assert_eq!(args_for("call_2"), "{\"agent\":\"build\",\"task\":\"x\"}");
+    for id in ["call_1", "call_2"] {
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                StreamEvent::ToolCallEnd { id: ended } if ended == id
+            )),
+            "tool call end missing for {id}: {events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_codex_client_response_incomplete_finishes_as_length() {
+    // A reply cut off by the provider (here `max_output_tokens` spent while
+    // reasoning) used to leave the stream with no Finish at all, so the session
+    // loop reported an unexplained "truncation" with an empty reply.
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"}
+            }
+        }),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Finish {
+                reason: FinishReason::Length
+            }
+        )),
+        "an incomplete response must finish as Length: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_zero_usage_incomplete_is_a_refusal_not_a_truncation() {
+    // The ChatGPT Codex backend answers a request it refuses to process with
+    // HTTP 200 and a terminal `response.incomplete` whose usage is all zeros
+    // and whose output array is empty. That is a rejection of the request, not
+    // a cut reply: a real `max_output_tokens` truncation always reports non-zero
+    // usage. Reporting it as Length made the session loop retry with reasoning
+    // off and then tell the user the "reply may be incomplete".
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+                "output": []
+            }
+        }),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Error { message } if message.contains("refused the request")
+        )),
+        "a zero-usage incomplete must surface as a refusal error: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Finish {
+                reason: FinishReason::Length
+            }
+        )),
+        "a refusal must not be reported as a length truncation: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_incomplete_with_usage_still_finishes_as_length() {
+    // A real truncation reports the tokens it used: reading those non-zero
+    // numbers must keep the Length finish it always had.
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "usage": {"input_tokens": 120_000, "output_tokens": 4_096}
+            }
+        }),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Finish {
+                reason: FinishReason::Length
+            }
+        )),
+        "a real truncation must still finish as Length: {events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Usage {
+                input_tokens: 120_000,
+                output_tokens: 4_096
+            }
+        )),
+        "a cut reply reports the tokens it used: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_output_item_done_alone_opens_the_call() {
+    // A backend that announces the function-call item only in
+    // `output_item.done` must still open the call: without a start the loop has
+    // no pending call and drops the arguments and the end that follow.
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({
+            "type": "response.output_item.done",
+            "item": {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "read",
+                "arguments": "{\"path\":\"a.txt\"}"
+            }
+        }),
+        json!({"type": "response.completed", "response": {"usage": {"input_tokens": 5, "output_tokens": 3}}}),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::ToolCallStart { id, name } if id == "call_1" && name == "read"
+        )),
+        "the done item must open the call: {events:?}"
+    );
+    let args: String = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolCallDelta { id, args_json } if id == "call_1" => {
+                Some(args_json.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(args, "{\"path\":\"a.txt\"}");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallEnd { id } if id == "call_1")),
+        "the done item must end the call: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_done_frame_completes_the_arguments_after_deltas() {
+    // An empty or partial delta must not stop the done frame from supplying
+    // the rest of the arguments.
+    for (deltas, expected) in [
+        (vec![""], "{\"path\":\"a.txt\"}"),
+        (vec!["{\"pa"], "{\"path\":\"a.txt\"}"),
+    ] {
+        let mut frames = vec![
+            json!({"type": "response.created", "response": {}}),
+            json!({
+                "type": "response.output_item.added",
+                "item": {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read"}
+            }),
+        ];
+        for delta in deltas {
+            frames.push(json!({
+                "type": "response.function_call_arguments.delta",
+                "item_id": "fc_1",
+                "delta": delta
+            }));
+        }
+        frames.push(json!({
+            "type": "response.output_item.done",
+            "item": {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "read",
+                "arguments": "{\"path\":\"a.txt\"}"
+            }
+        }));
+        frames.push(json!({
+            "type": "response.completed",
+            "response": {"usage": {"input_tokens": 5, "output_tokens": 3}}
+        }));
+        let (base, _captured) = spawn_server(vec![MockResponse::sse(sse_body(&frames))]).await;
+        let client = CodexResponsesClient::new(
+            credential("access", "refresh", "acct-1", NOW + 3600),
+            &format!("{base}/backend-api/codex"),
+        );
+        let events = drain(
+            client
+                .chat(make_request("gpt-5.6-luna"))
+                .await
+                .expect("chat succeeds"),
+        )
+        .await;
+        let args: String = events
+            .iter()
+            .filter_map(|event| match event {
+                StreamEvent::ToolCallDelta { id, args_json } if id == "call_1" => {
+                    Some(args_json.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(args, expected);
+    }
+}
+
+#[tokio::test]
+async fn test_codex_client_call_id_from_the_item_map_wins_over_a_frame_call_id() {
+    // `output_item.added` named no `call_id`, so the start is keyed by the item
+    // id; a done frame naming both the item and a different `call_id` must
+    // still resolve to the id the call was opened with.
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({
+            "type": "response.output_item.added",
+            "item": {"type": "function_call", "id": "fc_1", "name": "read"}
+        }),
+        json!({
+            "type": "response.function_call_arguments.done",
+            "item_id": "fc_1",
+            "call_id": "call_1",
+            "arguments": "{\"path\":\"a\"}"
+        }),
+        json!({"type": "response.completed", "response": {"usage": {"input_tokens": 5, "output_tokens": 3}}}),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallStart { id, .. } if id == "fc_1")),
+        "the start is keyed by the item id: {events:?}"
+    );
+    let args: String = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolCallDelta { id, args_json } if id == "fc_1" => {
+                Some(args_json.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(args, "{\"path\":\"a\"}");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallEnd { id } if id == "fc_1")),
+        "the end is keyed by the item id: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_incomplete_without_usage_or_output_is_a_length_cut() {
+    // Only present, zero usage counters beside a present, empty `output` array
+    // prove the request was refused before processing. `"usage": null` (the key
+    // exists, the object does not) and an incomplete frame that omits `output`
+    // must keep the truncation reading, not become a fatal refusal.
+    for response in [
+        json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": null
+        }),
+        json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 0, "output_tokens": 0}
+        }),
+    ] {
+        let frames = sse_body(&[
+            json!({"type": "response.created", "response": {}}),
+            json!({"type": "response.incomplete", "response": response}),
+        ]);
+        let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+        let client = CodexResponsesClient::new(
+            credential("access", "refresh", "acct-1", NOW + 3600),
+            &format!("{base}/backend-api/codex"),
+        );
+        let events = drain(
+            client
+                .chat(make_request("gpt-5.6-luna"))
+                .await
+                .expect("chat succeeds"),
+        )
+        .await;
+
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                StreamEvent::Finish {
+                    reason: FinishReason::Length
+                }
+            )),
+            "an incomplete frame without a present empty output array must finish as Length: {events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, StreamEvent::Error { .. })),
+            "it must not be reported as a refusal: {events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_codex_client_content_filter_incomplete_finishes_as_content_filter() {
+    // An incomplete response whose `incomplete_details.reason` is
+    // `content_filter` is a content filter, not a length cut: the session loop
+    // names the reason in its notice, so the two must not collapse into one.
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "content_filter"}
+            }
+        }),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Finish {
+                reason: FinishReason::ContentFilter
+            }
+        )),
+        "a content-filter incomplete response must finish as ContentFilter: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_response_failed_yields_the_provider_error() {
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({
+            "type": "response.failed",
+            "response": {
+                "status": "failed",
+                "error": {"code": "server_error", "message": "The model is overloaded"}
+            }
+        }),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Error { message } if message == "The model is overloaded"
+        )),
+        "the provider's failure message must be surfaced: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_flat_error_frame_yields_its_message() {
+    // Codex error frames carry the message flat on the frame; the nested-only
+    // read dropped them, which looked like a silent end of stream.
+    let frames = sse_body(&[
+        json!({"type": "response.created", "response": {}}),
+        json!({"type": "error", "code": "rate_limit_exceeded", "message": "Rate limit reached"}),
+    ]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Error { message } if message == "Rate limit reached"
+        )),
+        "a flat error frame's message must be surfaced: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_client_completed_frame_with_failed_status_is_an_error() {
+    let frames = sse_body(&[json!({
+        "type": "response.completed",
+        "response": {
+            "status": "failed",
+            "error": {"message": "account quota exhausted"}
+        }
+    })]);
+    let (base, _captured) = spawn_server(vec![MockResponse::sse(frames)]).await;
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        &format!("{base}/backend-api/codex"),
+    );
+    let events = drain(
+        client
+            .chat(make_request("gpt-5.6-luna"))
+            .await
+            .expect("chat succeeds"),
+    )
+    .await;
+
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Error { message } if message == "account quota exhausted"
+        )),
+        "a failed status on the completed frame must be an error: {events:?}"
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            StreamEvent::Finish {
+                reason: FinishReason::Stop
+            }
+        )),
+        "a failed response must not also finish cleanly: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_codex_request_body_omits_sampling_parameters_and_carries_images() {
+    let client = CodexResponsesClient::new(
+        credential("access", "refresh", "acct-1", NOW + 3600),
+        OPENAI_ACCOUNT_CODEX_BASE_URL,
+    );
+    let mut request = make_request("gpt-5.6-luna");
+    request.temperature = Some(0.2);
+    request.top_p = Some(0.9);
+    request.messages = Arc::new(vec![ChatMessage {
+        role: "user".to_string(),
+        content: ChatContent::Parts(vec![
+            ContentPart::ImageUrl {
+                url: "data:image/png;base64,AAA".to_string(),
+            },
+            ContentPart::Text {
+                text: "what is this?".to_string(),
+            },
+        ]),
+    }]);
+
+    let body = client
+        .build_request_body(&request)
+        .expect("an image request body builds");
+    assert!(
+        body.get("temperature").is_none(),
+        "the Codex backend rejects temperature: {body}"
+    );
+    assert!(
+        body.get("top_p").is_none(),
+        "the Codex backend rejects sampling parameters: {body}"
+    );
+    let input = body["input"].as_array().expect("input is an array");
+    assert_eq!(input[0]["role"], "user");
+    let content = input[0]["content"].as_array().expect("content is an array");
+    assert!(
+        content.iter().any(|part| part["type"] == "input_image"
+            && part["image_url"] == "data:image/png;base64,AAA"),
+        "the image must be an input_image part: {content:?}"
+    );
+    assert!(
+        content
+            .iter()
+            .any(|part| part["type"] == "input_text" && part["text"] == "what is this?"),
+        "the text beside the image must be an input_text part: {content:?}"
     );
 }
 

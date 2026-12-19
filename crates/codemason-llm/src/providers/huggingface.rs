@@ -818,6 +818,7 @@ fn router_model_to_info(model: HfRouterModelEntry) -> Option<ModelInfo> {
         max_output,
         request_multiplier: None,
         thinking_config: None,
+        max_context_window: None,
     })
 }
 

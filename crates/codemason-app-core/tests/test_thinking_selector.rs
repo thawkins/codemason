@@ -29,6 +29,7 @@ fn reasoning_entry() -> ModelPickerEntry {
         thinking_config: Some(ThinkingConfig::new(ThinkingLevel::Auto)),
         cost_tier: "Premium".to_string(),
         cost_multiplier: "1x".to_string(),
+        max_context_window: None,
     }
 }
 
@@ -124,6 +125,7 @@ async fn test_ollama_model_with_empty_levels_still_opens_thinking_selector() {
             thinking_config: None,
             cost_tier: "Free".to_string(),
             cost_multiplier: "0x".to_string(),
+            max_context_window: None,
         }],
         selected: 0,
     });
@@ -169,6 +171,7 @@ async fn test_ollama_reasoning_model_defaults_to_low_thinking() {
             thinking_config: None,
             cost_tier: "Free".to_string(),
             cost_multiplier: "0x".to_string(),
+            max_context_window: None,
         }],
         selected: 0,
     });

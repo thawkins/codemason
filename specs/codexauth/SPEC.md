@@ -223,7 +223,10 @@ byte-identical afterwards.
   request carrying the headers `Authorization: Bearer <access_token>`,
   `ChatGPT-Account-ID: <account_id>`, `OpenAI-Beta: responses=experimental` and
   `originator: codex_cli_rs`, and a body that sets `store` to `false`, `stream`
-  to `true` and `include` to `["reasoning.encrypted_content"]`.
+  to `true` and `include` to `["reasoning.encrypted_content"]`. Requests omit
+  the sampling parameters the Codex backend rejects (`temperature`, `top_p`),
+  and an attached image travels as a Responses `input_image` content part beside
+  the message `input_text` parts.
 
 - **FR-021** (Event-driven) When `openai_account` is the configured provider, the
   system shall health-check it by requesting its model list with the stored
@@ -237,15 +240,25 @@ byte-identical afterwards.
   account headers and the `client_version` query parameter naming the Codex CLI
   release it mirrors (`OPENAI_ACCOUNT_CODEX_CLIENT_VERSION`, `0.179.0`), offer
   every model whose `supported_in_api` is true and whose `visibility` is `list`,
-  ordered by `priority`, carrying the context window from the response, and when
-  discovery fails shall fall back to a built-in catalog so the picker is never
-  empty. The Codex backend prunes the catalog by `client_version` (each entry
-  declares a `minimal_client_version`), so a request without it returns only the
-  legacy subset. The built-in catalog mirrors the Codex CLI's own visible
-  entries (`gpt-6.3-astra` down to `gpt-5.5`) with their context windows and
-  reasoning efforts; the retired `gpt-5.1-codex` family is not listed, because a
-  ChatGPT account cannot use those ids (HTTP 400, model not supported when using
-  Codex with a ChatGPT account).
+  ordered by `priority` (a model whose `input_modalities` lists `image` is
+  marked vision-capable), and when discovery fails shall fall back to a built-in
+  catalog so the picker is never empty. Each entry's two Codex windows stay
+  apart: `context_window` (falling back to `max_context_window` when absent) is
+  the runtime budget carried as `context_window`, which compaction and the
+  context panel measure against, while `max_context_window` is carried as the
+  model's advertised maximum (`max_context_window`), which display surfaces
+  (the model picker, `/provider show`, the `model_info` tool) show. The two
+  differ in the Codex catalog - its `context_window` is the conservative
+  default budget (272,000 for most of the current family) and its
+  `max_context_window` the model's real maximum (872,000 for the gpt-6.x
+  family) - so reporting only one of them either hides most of the window or
+  loosens compaction. The Codex backend prunes the catalog by `client_version`
+  (each entry declares a `minimal_client_version`), so a request without it
+  returns only the legacy subset. The built-in catalog mirrors the Codex CLI's
+  own visible entries (`gpt-6.3-astra` down to `gpt-5.5`) with both windows and
+  their reasoning efforts; the retired `gpt-5.1-codex` family is not listed,
+  because a ChatGPT account cannot use those ids (HTTP 400, model not supported
+  when using Codex with a ChatGPT account).
 
 - **FR-016** (Optional) Where a discovered model declares
   `supported_reasoning_levels`, the system shall map those levels onto the

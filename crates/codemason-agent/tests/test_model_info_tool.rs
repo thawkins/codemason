@@ -86,6 +86,30 @@ async fn test_model_info_json_format_omits_markdown() {
 }
 
 #[tokio::test]
+async fn test_model_info_reports_the_advertised_max_context_window() {
+    let registry = create_tool_registry();
+    let tool = registry.get("model_info").expect("model_info registered");
+    // The openai_account fallback catalog carries the Codex runtime budget
+    // (272,000) and the model's advertised maximum (872,000) separately.
+    let ctx = base_ctx(Some(ModelRef {
+        provider_id: "openai_account".to_string(),
+        model_id: "gpt-6.3-astra".to_string(),
+    }));
+
+    let output = tool.execute(json!({}), &ctx).await.expect("execute ok");
+    let meta = output.metadata.expect("metadata present");
+    assert_eq!(
+        meta["context_window"], 872_000,
+        "model_info reports the model's advertised maximum"
+    );
+    assert!(
+        output.content.contains("872000"),
+        "the report shows the advertised maximum: {}",
+        output.content
+    );
+}
+
+#[tokio::test]
 async fn test_model_info_errors_without_active_model() {
     let registry = create_tool_registry();
     let tool = registry.get("model_info").expect("model_info registered");

@@ -64,6 +64,7 @@ impl Provider for StubProvider {
             max_output: Some(2_048),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         }]
     }
 

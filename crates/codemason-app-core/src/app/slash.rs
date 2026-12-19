@@ -6090,7 +6090,9 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                                  bridged automatically.\n",
                     );
                 } else {
-                    out.push_str("| Server | Enabled | Status | Transport | Endpoint | Tools |\n");
+                    // Keep the count before the potentially very long endpoint so
+                    // narrow GUI transcript tables show it without horizontal scrolling.
+                    out.push_str("| Server | Enabled | Status | Transport | Tools | Endpoint |\n");
                     out.push_str("|---|---|---|---|---|---|\n");
                     for s in &listed {
                         let status_icon = match &s.status {
@@ -6131,8 +6133,8 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                             },
                             cell(status_icon),
                             s.config.type_,
-                            cell(&endpoint),
-                            s.tools.len()
+                            s.tools.len(),
+                            cell(&endpoint)
                         ));
                     }
                     let connected = self

@@ -621,11 +621,17 @@ pub async fn check_openai_account_health(
 }
 
 /// Build a [`ModelInfo`] for the OpenAI account provider.
+///
+/// `context_window` is the runtime budget the Codex catalog declares in
+/// `context_window`; `max_context_window` is the model's advertised maximum
+/// (`max_context_window` in the same payload), which display surfaces show.
 fn account_model_info(
     id: &str,
     name: &str,
     context_window: usize,
+    max_context_window: Option<usize>,
     max_output: Option<usize>,
+    vision: bool,
     thinking_levels: Vec<ThinkingLevel>,
 ) -> ModelInfo {
     ModelInfo {
@@ -638,11 +644,12 @@ fn account_model_info(
             input: 0.0,
             output: 0.0,
         },
-        // The shared Responses wire encoder has no `input_image` slot and
-        // refuses image parts, so declaring vision here would let attachments
-        // reach a request the client cannot encode.
-        capabilities: streaming_caps(true, false, true, thinking_levels),
+        // The Responses wire encoder carries an attached image as an
+        // `input_image` content part, so the catalog entry's `input_modalities`
+        // decides whether the model declares vision.
+        capabilities: streaming_caps(true, vision, true, thinking_levels),
         context_window,
+        max_context_window,
         max_output,
         request_multiplier: None,
         thinking_config: None,
@@ -665,20 +672,27 @@ fn fallback_reasoning_levels(efforts: &[&str]) -> Vec<ThinkingLevel> {
 /// never empty (FR-015).
 ///
 /// Mirrors the visible (`visibility: list`) entries of the Codex CLI's own
-/// bundled catalog, in its priority order, with the context window and
-/// reasoning efforts each entry declares there. The `gpt-5.1-codex` family
-/// these replace is no longer served to ChatGPT accounts: the Codex backend
-/// answers those ids with HTTP 400, so offering them sent the user straight to
-/// a failed turn.
+/// bundled catalog, in its priority order, with the runtime context window
+/// (`context_window`) and advertised maximum (`max_context_window`) each entry
+/// declares there, plus its reasoning efforts. The two windows differ: the
+/// Codex catalog's `context_window` is the conservative default budget the CLI
+/// runs with (272,000 tokens for most of this family), while its
+/// `max_context_window` is the model's real maximum (872,000 for the gpt-6.x
+/// family). The picker shows the maximum; compaction keeps the budget.
+///
+/// The `gpt-5.1-codex` family these replace is no longer served to ChatGPT
+/// accounts: the Codex backend answers those ids with HTTP 400, so offering
+/// them sent the user straight to a failed turn.
 #[must_use]
 pub fn openai_account_fallback_models() -> Vec<ModelInfo> {
     const CODE_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
     const MAX_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
-    const ENTRIES: &[(&str, &str, usize, &[&str])] = &[
+    const ENTRIES: &[(&str, &str, usize, Option<usize>, &[&str])] = &[
         (
             "gpt-6.3-astra",
             "GPT-6.3-Astra",
             272_000,
+            Some(872_000),
             &[
                 "low",
                 "medium",
@@ -689,31 +703,80 @@ pub fn openai_account_fallback_models() -> Vec<ModelInfo> {
                 "persistent",
             ],
         ),
-        ("gpt-6.2-sol", "GPT-6.2-Sol", 500_000, CODE_LEVELS),
-        ("gpt-6.2-astra", "GPT-6.2-Astra", 272_000, CODE_LEVELS),
-        ("gpt-6.1-terra", "GPT-6.1 Terra", 500_000, CODE_LEVELS),
-        ("gpt-6.1-sol", "GPT-6.1-Sol", 500_000, CODE_LEVELS),
-        ("gpt-6-astra", "GPT-6-Astra", 272_000, CODE_LEVELS),
-        ("gpt-6-sol", "GPT-6-Sol", 272_000, CODE_LEVELS),
-        ("gpt-6-luna", "GPT-6-Luna", 272_000, MAX_LEVELS),
-        ("gpt-5.6-sol", "GPT-5.6-Sol", 272_000, CODE_LEVELS),
-        ("gpt-5.6-terra", "GPT-5.6-Terra", 272_000, CODE_LEVELS),
-        ("gpt-5.6-luna", "GPT-5.6-Luna", 272_000, MAX_LEVELS),
+        (
+            "gpt-6.2-sol",
+            "GPT-6.2-Sol",
+            500_000,
+            Some(872_000),
+            CODE_LEVELS,
+        ),
+        (
+            "gpt-6.2-astra",
+            "GPT-6.2-Astra",
+            272_000,
+            Some(872_000),
+            CODE_LEVELS,
+        ),
+        (
+            "gpt-6.1-terra",
+            "GPT-6.1 Terra",
+            500_000,
+            Some(872_000),
+            CODE_LEVELS,
+        ),
+        (
+            "gpt-6.1-sol",
+            "GPT-6.1-Sol",
+            500_000,
+            Some(872_000),
+            CODE_LEVELS,
+        ),
+        (
+            "gpt-6-astra",
+            "GPT-6-Astra",
+            272_000,
+            Some(872_000),
+            CODE_LEVELS,
+        ),
+        (
+            "gpt-6-sol",
+            "GPT-6-Sol",
+            272_000,
+            Some(872_000),
+            CODE_LEVELS,
+        ),
+        (
+            "gpt-6-luna",
+            "GPT-6-Luna",
+            272_000,
+            Some(872_000),
+            MAX_LEVELS,
+        ),
+        // The gpt-5.6 family's advertised maximum is not recorded here: only
+        // the gpt-6.x family's 872,000 figure is known, so these entries carry
+        // the runtime budget until live discovery reports the real maximum.
+        ("gpt-5.6-sol", "GPT-5.6-Sol", 272_000, None, CODE_LEVELS),
+        ("gpt-5.6-terra", "GPT-5.6-Terra", 272_000, None, CODE_LEVELS),
+        ("gpt-5.6-luna", "GPT-5.6-Luna", 272_000, None, MAX_LEVELS),
         (
             "gpt-5.5",
             "GPT-5.5",
             272_000,
+            None,
             &["low", "medium", "high", "xhigh"],
         ),
     ];
     ENTRIES
         .iter()
-        .map(|(id, name, context_window, efforts)| {
+        .map(|(id, name, context_window, max_context_window, efforts)| {
             account_model_info(
                 id,
                 name,
                 *context_window,
+                *max_context_window,
                 None,
+                // Every model in the built-in Codex catalog accepts images.
+                true,
                 fallback_reasoning_levels(efforts),
             )
         })
@@ -819,6 +882,10 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or(id);
+    // Codex's `context_window` is the runtime budget the CLI compacts against;
+    // `max_context_window` is the model's real maximum (FR-015). Keep the two
+    // apart: compaction uses `context_window`, the picker shows the maximum.
+    let max_context_window = entry_usize(entry, &["max_context_window"]);
     let context_window = entry_usize(
         entry,
         &[
@@ -827,11 +894,32 @@ fn parse_account_model_entry(entry: &Value) -> Option<(ModelInfo, f64)> {
             "max_context_window_tokens",
         ],
     )
+    .or(max_context_window)
     .unwrap_or(DEFAULT_OPENAI_ACCOUNT_CONTEXT_WINDOW);
     let max_output = entry_usize(entry, &["max_output_tokens", "max_output"]);
+    // A catalog entry that carries no `input_modalities` is treated as
+    // vision-capable, matching the built-in fallback catalog; an explicit list
+    // without `image` is what marks a model text-only.
+    let vision = entry
+        .get("input_modalities")
+        .and_then(Value::as_array)
+        .is_none_or(|modalities| {
+            modalities
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|modality| modality.eq_ignore_ascii_case("image"))
+        });
     let levels = reasoning_levels_for_entry(entry, id);
     Some((
-        account_model_info(id, name, context_window, max_output, levels),
+        account_model_info(
+            id,
+            name,
+            context_window,
+            max_context_window,
+            max_output,
+            vision,
+            levels,
+        ),
         priority,
     ))
 }

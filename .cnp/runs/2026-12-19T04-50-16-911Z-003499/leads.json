@@ -1,0 +1,21 @@
+{
+  "schema": "cnp.leads/1",
+  "leads": [
+    {
+      "kind": "code",
+      "rule": "timing-compare",
+      "file": "crates/codemason-llm/src/providers/openai_responses.rs",
+      "line": 874,
+      "snippet": "input_tokens == 0 && output_tokens == 0 && output_empty",
+      "check": "secret compared with ==: use a constant-time compare"
+    }
+  ],
+  "tools": [
+    {
+      "tool": "actionlint",
+      "what": "GitHub Actions lint",
+      "command": "actionlint -format '{{json .}}'"
+    }
+  ],
+  "note": "Leads only. Confirm each from the code before reporting."
+}

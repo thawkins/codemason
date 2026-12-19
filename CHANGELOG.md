@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.193] - 2026-12-19
 
 ### Added
 
@@ -51,6 +51,84 @@
 
 ### Fixed
 
+- Parallel tool calls from the OpenAI Account (ChatGPT) provider no longer
+  arrive with empty arguments. The Responses stream names a function call
+  `call_id` on the `response.output_item.added` item but references it only by
+  `item_id` on the argument delta and done frames; the parser required
+  `call_id` on every delta, so every argument was dropped and each call reached
+  the loop as `{}` (`missing required parameter 'agent'` on seven `new_agent`
+  calls in one turn). The parser now maps `item_id` back to the call id, emits
+  the complete arguments from the done or `response.output_item.done` frame
+  when no deltas arrive, and closes each call once.
+- A ChatGPT Codex reply that the provider refused before processing no longer
+  looks like a truncated answer. The Codex backend answers a request it refuses
+  with HTTP 200 and a terminal `response.incomplete` whose every usage counter
+  is zero and whose `output` array is empty - the same shape an output-limit
+  truncation has, except a real truncation always reports the tokens it used.
+  The Responses parser now reads those zeros and reports the frame as an error
+  naming the refusal ("the provider refused the request before processing it"),
+  instead of finishing as `length`, retrying once at the lowest reasoning effort
+  (which cannot help a request that was never run) and ending the turn with "the
+  saved reply may be incomplete" and an empty assistant message. Only a present
+  zero-counter `usage` object beside a present, empty `output` array counts as a
+  refusal: a missing or null `usage`, a missing counter or an absent `output`
+  array keeps the truncation reading. A real truncation (non-zero usage) keeps
+  the `length` finish, the announced retry at the lowest reasoning effort, and
+  the notice; a `content_filter` incomplete response reports `content_filter`
+  and now publishes a notice of its own.
+- A session with a large MCP or plugin catalogue no longer sends a request the
+  Codex backend refuses. Measured against gpt-5.6-luna, the backend refused every
+  request carrying 383 or 384 tool definitions and accepted 380 (382 was refused
+  once and accepted on the retry); the 9 configured MCP servers here added 387
+  bridge tools on top of the 157 built-in ones. Once per step, after the pre-send
+  compaction has settled the history that step sends, the model-facing tool
+  definitions are now fitted to what the provider accepts: MCP bridge and plugin
+  definitions (`mcp_*`, `plugin_*`, and an advertised alias spelling of one) are
+  dropped, largest schema first, until the request is within the context-window
+  input budget and its definition cap, and the system prompt's advertised list
+  is rendered without them from the prompt context collected once per turn. Both
+  the ~2.4 characters-per-token ratio and the 380-definition cap are Codex
+  measurements, so only the OpenAI Account (Codex) provider uses them; every
+  other provider uses the compaction estimator's prose ratio and no definition
+  cap. The turn announces how many definitions were dropped and keeps the
+  built-in tools; when the request still exceeds the budget after every optional
+  definition is dropped, nothing is dropped and the turn says the request does
+  not fit.
+- The OpenAI Account (ChatGPT) provider no longer sends the sampling parameters
+  its Codex backend rejects or refuses image attachments during request
+  encoding. The shared Responses request body no longer forwards `temperature`
+  or `top_p` (reasoning requests reject them; the Codex backend answered HTTP
+  400 `{"detail":"Unsupported parameter: temperature"}`, which broke context
+  compression because the compaction summary request sets a temperature), and
+  the Responses wire encoder now carries an attached image as an `input_image`
+  content part beside the `input_text` text parts instead of returning
+  `WireLoss` for `ImageUrl`. An OpenAI Account model declares vision from its
+  catalog entry's `input_modalities` (an entry with no such list is
+  vision-capable, matching the built-in fallback catalog's models; an explicit
+  list without `image` marks a model text-only), so image attachments route to
+  it rather than erroring.
+- The OpenAI Account (ChatGPT) provider no longer ends a truncated or failed
+  turn as an unexplained `truncation` with an empty reply. The Responses stream
+  parser ignored the provider's terminal frames - `response.incomplete` (for
+  example a reply cut off by `max_output_tokens` while the reasoning ran),
+  `response.failed`, a `response.completed` frame whose `response.status` is
+  `failed` or `incomplete`, and an `error` frame whose message is flat on the
+  frame instead of nested under `error` - so the stream ended with no finish
+  signal and the session loop could only report a silent cut. An incomplete
+  response now finishes as `length` (keeping whatever text arrived), and a
+  failed one surfaces the provider's own error message. The parser also reads
+  `response.reasoning_text.delta`, so reasoning streamed as raw text is shown
+  rather than dropped.
+- The OpenAI Account (ChatGPT) model picker no longer reports the Codex
+  catalog's reduced runtime budget as the model's context window. The catalog
+  carries two figures per model, and codemason now keeps them apart: the
+  runtime budget (`context_window`, e.g. 272,000 or 500,000 tokens) stays in
+  `ModelInfo.context_window`, which compaction and the context panel measure
+  against, while the model's advertised maximum (`max_context_window`, 872,000
+  tokens for the gpt-6.x family) is carried in the new
+  `ModelInfo.max_context_window` and shown by the model picker, `/provider show`
+  and the `model_info` tool. The built-in fallback catalog carries both figures
+  too, so a discovered model and a fallback entry report the same window.
 - The OpenAI Account (ChatGPT) model picker lists the account's real catalog
   again. The model-list request now carries the `client_version` query
   parameter the Codex CLI sends (`0.179.0`, the Codex release this provider
@@ -89,14 +167,63 @@
   structured JSON answer, the review prompt asks for the JSON object in
   `agent_complete`'s `summary`, and the one-shot restatement call uses a
   JSON-only system prompt.
-- OpenAI Account (ChatGPT) provider hardening: model capabilities now declare
-  `vision: false` because the shared Responses encoder has no image slot; the
+- OpenAI Account (ChatGPT) provider hardening: model capabilities map the
+  Codex catalog's `input_modalities` onto `vision`; the
   device-authorization start requests the Codex CLI OAuth scopes (`openid
   profile email offline_access`) so refresh and id tokens are issued; token
   refreshes are serialized process-wide with single-flight reuse of a
   concurrent rotation; startup health checks run in the background for
   headless/plain modes; and device-flow events carry a flow id so stale
   completions cannot clear or overwrite a newer sign-in flow.
+
+- The empty-truncated-reply retry no longer sends `reasoning.effort: "none"`,
+  which no Codex or GPT-6 model accepts (GPT-6 Astra answers HTTP 400 "does not
+  support 'none' with this model", and the gpt-5.x-codex family starts at
+  `low`). The retry is sent at `low`, the lowest level every supported reasoning
+  model declares. It also runs only while the retry budget allows another
+  attempt and only for a cut the provider itself reported (`length` or
+  `truncation`), not a silent end of stream or a tool-use finish with zero
+  parsed calls, so a lost cut is no longer announced as a retry that is never
+  sent and a silent EOF no longer turns reasoning down.
+- Responses stream frames that named a function call in different ways now
+  agree: `response.output_item.done` opens a call when no `output_item.added`
+  frame announced it, a done frame supplies the whole arguments when no non-empty
+  delta arrived and the missing suffix when the deltas stopped short, and a call
+  is resolved through its `item_id` map before a frame's own `call_id`, so the
+  arguments and the end reach the pending call the start created.
+- The `response.incomplete` arm of the Responses parser now yields the `Usage`
+  counters the frame reports, so a truncated turn's input-token anchor is
+  written instead of staying stale.
+- The forge tool filter is alias-aware (an advertised alias spelling of the
+  other forge's tool is filtered with the tool it maps onto), and
+  `github_reply_review_thread` / `github_resolve_review_thread` are kept on every
+  checkout: they take only a review-thread node id and need no repository, which
+  the Auto-fix review prompt relies on. GitHub's `detect_repo` now accepts a
+  remote on a host configured in `vcs.github.hosts` (a GitHub Enterprise host),
+  matching the checkout classification that offers those tools.
+- An OpenAI Account model whose discovered catalog entry carries no
+  `input_modalities` is vision-capable (matching the fallback catalog), and the
+  `gpt-5.6-*` fallback entries no longer claim an advertised maximum window
+  (only the gpt-6.x family's 872,000 figure is recorded; live discovery supplies
+  the rest). The model picker's selected-model fallback row carries the
+  advertised maximum when the provider catalog knows the model.
+
+### Changed
+
+- The model is offered only the forge tools its checkout belongs to: the
+  `github_*` tools when the session's working directory has a GitHub `origin`
+  remote (a `vcs.github.hosts` host counts as GitHub), the `gitlab_*` tools
+  when it has a GitLab one (the configured instance included), and neither in
+  a directory with no recognised remote. The filter applies to both the tool
+  definitions sent on the wire and the tool reference in the system prompt, so
+  the two surfaces still name the same tools; the registry is unchanged, so
+  `/tools` and `tool_info` still list every built-in tool.
+- `/mcp list` prints the **Tools** count before the **Endpoint** column, so a
+  long stdio command line no longer pushes the count out of a narrow GUI
+  transcript.
+- The Context panel's **Built-in tools** and **MCP tools** rows carry their
+  tool count, e.g. `Built-in tools (111)` and `MCP tools (3)`, in the panel
+  and in its copied text.
 
 ## [1.0.192] - 2026-12-18
 

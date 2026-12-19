@@ -162,6 +162,7 @@ pub(crate) fn test_picker_entries_sort_case_insensitively() {
             max_output: Some(16_384),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         },
         codemason_agent::provider::ModelInfo {
             id: "gpt-4o-mini".to_string(),
@@ -182,6 +183,7 @@ pub(crate) fn test_picker_entries_sort_case_insensitively() {
             max_output: Some(16_384),
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         },
     ];
 
@@ -216,6 +218,7 @@ pub(crate) fn test_default_thinking_level_defaults_to_off_when_unconfigured() {
         thinking_config: None,
         cost_tier: "Free".to_string(),
         cost_multiplier: "0x".to_string(),
+        max_context_window: None,
     };
 
     assert_eq!(
@@ -241,6 +244,7 @@ pub(crate) fn test_default_thinking_level_falls_back_to_off_for_nonthinking_mode
         thinking_config: None,
         cost_tier: "Free".to_string(),
         cost_multiplier: "0x".to_string(),
+        max_context_window: None,
     };
 
     assert_eq!(
@@ -271,6 +275,7 @@ pub(crate) fn test_default_thinking_level_uses_explicit_entry_config() {
         thinking_config: Some(ThinkingConfig::new(ThinkingLevel::High)),
         cost_tier: "Free".to_string(),
         cost_multiplier: "0x".to_string(),
+        max_context_window: None,
     };
 
     assert_eq!(
@@ -296,6 +301,7 @@ pub(crate) fn test_picker_entries_from_models_sorts_unsorted_input() {
             max_output: None,
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         },
         codemason_agent::provider::ModelInfo {
             id: "a".to_string(),
@@ -310,6 +316,7 @@ pub(crate) fn test_picker_entries_from_models_sorts_unsorted_input() {
             max_output: None,
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         },
         codemason_agent::provider::ModelInfo {
             id: "m".to_string(),
@@ -324,6 +331,7 @@ pub(crate) fn test_picker_entries_from_models_sorts_unsorted_input() {
             max_output: None,
             request_multiplier: None,
             thinking_config: None,
+            max_context_window: None,
         },
     ];
 

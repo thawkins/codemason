@@ -286,6 +286,7 @@ fn gemini_discovered_model_to_info(
             .or_else(|| default.and_then(|existing| existing.max_output)),
         request_multiplier: default.and_then(|existing| existing.request_multiplier),
         thinking_config: default.and_then(|existing| existing.thinking_config.clone()),
+        max_context_window: None,
     })
 }
 

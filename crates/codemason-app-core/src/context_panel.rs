@@ -173,6 +173,29 @@ pub struct ContextRow {
     pub items: Vec<ContextItem>,
 }
 
+impl ContextRow {
+    /// The row's label as the panel shows it.
+    ///
+    /// The two tool partitions carry how many tools they hold, e.g.
+    /// `Built-in tools (111)` and `MCP tools (3)`, so the catalog size is
+    /// readable without opening the row. Every other partition shows its bare
+    /// [`ContextCategory::label`].
+    ///
+    /// # Returns
+    ///
+    /// The title-case label, with the item count in parentheses for the tool
+    /// rows.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self.category {
+            ContextCategory::BuiltInTools | ContextCategory::McpTools => {
+                format!("{} ({})", self.category.label(), self.items.len())
+            }
+            _ => self.category.label().to_string(),
+        }
+    }
+}
+
 /// What the Context panel shows, built by [`context_view`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContextView {
@@ -225,7 +248,7 @@ impl ContextView {
         for row in &self.rows {
             lines.push(format!(
                 "{}  {}  {}",
-                row.category.label(),
+                row.label(),
                 format_tokens(row.tokens),
                 format_percent(row.percent)
             ));
