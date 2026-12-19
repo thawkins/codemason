@@ -25,10 +25,10 @@ mod session {
 
 use llm::ToolDefinition;
 use prompt_builders::{
-    TOOL_CALLING_GUIDANCE, build_codeindex_guidance_section_active,
-    build_codeindex_guidance_section_disabled, build_detailed_tool_reference_from_defs,
-    build_detailed_tool_reference_section, build_goal_loop_section, build_tool_reference_from_defs,
-    build_tool_reference_section,
+    DEFERRED_MANIFEST_MAX_CHARS, TOOL_CALLING_GUIDANCE, build_codeindex_guidance_section_active,
+    build_codeindex_guidance_section_disabled, build_deferred_manifest_section,
+    build_detailed_tool_reference_from_defs, build_detailed_tool_reference_section,
+    build_goal_loop_section, build_tool_reference_from_defs, build_tool_reference_section,
 };
 use session::loop_state::LoopSpec;
 
@@ -275,4 +275,24 @@ fn language_reminder_is_appended_through_the_shim() {
     }];
     prompt_builders::append_language_reminder(&mut msgs, Some("English"));
     assert!(matches!(&msgs[0].content, ChatContent::Text(t) if t.ends_with("[Reply in English.]")));
+}
+
+#[test]
+fn deferred_manifest_builder_lists_bundles_only_and_respects_the_cap() {
+    assert_eq!(build_deferred_manifest_section(&[]), "");
+    let manifest = build_deferred_manifest_section(&[("git", 19), ("web", 6)]);
+    assert!(manifest.contains("## Deferred Tools"), "{manifest}");
+    assert!(manifest.contains("| `git` | 19 |"), "{manifest}");
+    assert!(manifest.contains("| `web` | 6 |"), "{manifest}");
+    assert!(!manifest.contains("git_status"), "{manifest}");
+
+    let names: Vec<String> = (0..500).map(|i| format!("b{i}")).collect();
+    let bundles: Vec<(&str, usize)> = names.iter().map(|name| (name.as_str(), 1)).collect();
+    let capped = build_deferred_manifest_section(&bundles);
+    assert!(
+        capped.len() <= DEFERRED_MANIFEST_MAX_CHARS,
+        "capped at {DEFERRED_MANIFEST_MAX_CHARS}, got {}",
+        capped.len()
+    );
+    assert!(capped.contains(" more bundles"), "{capped}");
 }

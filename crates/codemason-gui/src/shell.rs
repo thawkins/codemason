@@ -1511,6 +1511,9 @@ impl Shell {
         crate::panels::diff::take_pane_keys(ui.ctx(), &mut self.app);
         // An image pasted with Ctrl+V/Cmd+V is staged as Alt+V stages one.
         clipboard::attach_pasted_images(ui.ctx(), &mut self.app);
+        // Ctrl+Shift+V pastes wherever Ctrl+V does, as the focused editor's
+        // `Event::Paste`.
+        clipboard::request_paste_for_shift_chord(ui.ctx());
         let focus = self.prompt.prepare(ui.ctx(), &mut self.app);
         dialogs::prepare(ui.ctx(), &mut self.app);
         // While an overlay dialog (`dialogs::overlay_open`) is up, keys

@@ -60,10 +60,10 @@ mod session {
 
 use llm::ToolDefinition;
 use prompt_builders::{
-    TOOL_CALLING_GUIDANCE, build_codeindex_guidance_section_active,
-    build_codeindex_guidance_section_disabled, build_detailed_tool_reference_from_defs,
-    build_detailed_tool_reference_section, build_goal_loop_section, build_tool_reference_from_defs,
-    build_tool_reference_section,
+    DEFERRED_MANIFEST_MAX_CHARS, TOOL_CALLING_GUIDANCE, build_codeindex_guidance_section_active,
+    build_codeindex_guidance_section_disabled, build_deferred_manifest_section,
+    build_detailed_tool_reference_from_defs, build_detailed_tool_reference_section,
+    build_goal_loop_section, build_tool_reference_from_defs, build_tool_reference_section,
 };
 use session::loop_state::LoopSpec;
 
@@ -209,6 +209,16 @@ fn test_blank_spans_noop_and_out_of_range() {
 fn test_tool_calling_guidance_is_present() {
     assert!(TOOL_CALLING_GUIDANCE.contains("Tool Use - Critical Instructions"));
     assert!(TOOL_CALLING_GUIDANCE.contains("IMMEDIATELY"));
+}
+
+#[test]
+fn test_deferred_manifest_section_names_bundles_only() {
+    assert_eq!(build_deferred_manifest_section(&[]), "");
+    let section = build_deferred_manifest_section(&[("git", 19)]);
+    assert!(section.contains("## Deferred Tools"), "{section}");
+    assert!(section.contains("| `git` | 19 |"), "{section}");
+    assert!(!section.contains("git_status"), "{section}");
+    assert!(DEFERRED_MANIFEST_MAX_CHARS >= section.len());
 }
 
 #[test]

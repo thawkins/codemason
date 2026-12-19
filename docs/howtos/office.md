@@ -48,7 +48,8 @@ Both are implemented in `crates/codemason-tools-extended/src/` (modules
 ## 2. Enabling the tools
 
 The PDF family needs no switch: both tools register at startup and every
-registered tool is advertised to the model. `/tools list` shows them.
+registered tool is advertised to the model. `/tools list` shows them, with the
+`Model` column saying whether the model is sent each one.
 
 ---
 

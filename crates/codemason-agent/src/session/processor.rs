@@ -582,7 +582,46 @@ async fn permit_resource(
 /// `tools.expose_alias_names` switch and the turn's alias table both change which
 /// names the list carries while the registry is untouched, so all three are part
 /// of the key and a config change takes effect on the next call.
-type ToolDefinitionCacheKey = (u64, bool, AliasTable);
+///
+/// The fourth element is the adopted-set fingerprint (spec `metatoolspec`
+/// FR-003, FR-008): in lazy mode the outbound list is the adopted set's order,
+/// and a `load_tools` call appends a block and bumps the fingerprint, so a
+/// cached array built before the load can never be served after it.
+type ToolDefinitionCacheKey = (u64, bool, AliasTable, AdoptedFingerprint);
+
+/// The adopted-set fingerprint that is part of [`ToolDefinitionCacheKey`]
+/// (spec `metatoolspec` FR-003, FR-008).
+///
+/// `epoch` identifies the cache epoch (FR-016) and `order` hashes the adopted
+/// names in outbound order (the base set then each loaded block), so a load -
+/// which appends to that order inside the same epoch - changes the fingerprint
+/// too. The default is `epoch: 0, order: 0`: no adopted set (lazy mode `off`),
+/// which a real set can never collide with because its epoch starts at 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AdoptedFingerprint {
+    /// The adopted set's epoch (0 when the session has no set).
+    epoch: u64,
+    /// Hash of the adopted names in outbound order (0 when there is no set).
+    order: u64,
+}
+
+impl AdoptedFingerprint {
+    /// The fingerprint of `set`, or the default when the session has no set.
+    fn of(set: Option<&crate::tool::lazy_load::AdoptedSet>) -> Self {
+        let Some(set) = set else {
+            return Self::default();
+        };
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for name in set.names() {
+            name.hash(&mut hasher);
+        }
+        Self {
+            epoch: set.epoch(),
+            order: hasher.finish(),
+        }
+    }
+}
 
 /// A project's own MCP client and the tool registry its sessions use
 /// (spec MULTISESSION M8).
@@ -617,7 +656,7 @@ fn build_project_registry(
     base: &ToolRegistry,
     wrappers: &[Arc<dyn crate::tool::Tool>],
 ) -> Arc<ToolRegistry> {
-    let registry = ToolRegistry::new();
+    let registry = ToolRegistry::new_sharing_lazy_state(base);
     for tool in base.all_tools() {
         if tool.mcp_wrapper_info().is_none() {
             registry.register(tool);
@@ -1921,6 +1960,231 @@ impl SessionProcessor {
         client.write().await.shutdown().await;
     }
 
+    /// The per-session adopted tool sets for lazy tool loading (spec
+    /// `metatoolspec` FR-003, FR-004): the ordered base set (core tools,
+    /// meta-tools, pinned bundles) plus one block per bundle loaded this cache
+    /// epoch.
+    ///
+    /// The store lives on the tool registry so a running tool reaches it through
+    /// [`ToolContext::tool_registry`]; this accessor is the processor-side view of
+    /// the same store, for the epoch resets and the `/tools` surfaces.
+    #[must_use]
+    pub fn adopted_sets(&self) -> &crate::tool::lazy_load::AdoptedSetStore {
+        self.tool_registry.adopted_sets()
+    }
+
+    /// Start a new lazy-load cache epoch for `session_id` (spec `metatoolspec`
+    /// FR-016).
+    ///
+    /// Rebuilds the bundle catalogue from the registry, the base set (core
+    /// tools, the meta-tools and the `tools.lazy_load.always_load` pinned
+    /// bundles) and an empty loaded list, installs the result as the session's
+    /// adopted set under the next epoch number, and logs one debug line naming
+    /// `reason`. This is the only operation permitted to change an entry's
+    /// position in the advertised array (FR-021).
+    ///
+    /// Entry points: the session's first turn ([`EpochReason::SessionStart`]),
+    /// a completed compaction ([`EpochReason::Compaction`]), and the `/tools
+    /// lazy` mode change and refresh (which call this with
+    /// [`EpochReason::ModeChanged`] / [`EpochReason::Refresh`]).
+    ///
+    /// While lazy mode is `off` the session's set is dropped instead and one
+    /// debug line is logged: nothing is deferred, so there is no set to keep
+    /// (FR-012).
+    pub fn reset_epoch(&self, session_id: &str, reason: crate::tool::lazy_load::EpochReason) {
+        let definitions = self.get_cached_tool_definitions(
+            &self.tool_registry,
+            &AliasTable::default(),
+            AdoptedFingerprint::default(),
+        );
+        drop(self.start_epoch(session_id, reason, &self.tool_registry, definitions));
+    }
+
+    /// Whether lazy loading is active for `session_id` right now (spec
+    /// `metatoolspec` FR-012, FR-013).
+    ///
+    /// `off` never defers, `on` always does, and `auto` follows the session's
+    /// first-request decision, which is taken here when it has not been yet.
+    pub(crate) fn session_defers(
+        &self,
+        session_id: &str,
+        registry: &ToolRegistry,
+        context_window: usize,
+        definitions: &[ToolDefinition],
+    ) -> bool {
+        match codemason_config::tools_lazy_load::mode() {
+            codemason_config::LazyLoadMode::Off => false,
+            codemason_config::LazyLoadMode::On => true,
+            codemason_config::LazyLoadMode::Auto => {
+                self.auto_defers(session_id, registry, context_window, definitions)
+            }
+        }
+    }
+
+    /// The session's `auto` decision (FR-013), taken once and then frozen.
+    ///
+    /// The deferred definitions - everything in `definitions` that is not in
+    /// the base set (core tools, meta-tools and pinned bundles) - are measured
+    /// with the request-size byte estimate and converted to tokens as
+    /// `bytes / 4`, the Context panel's convention. Deferral is chosen when that
+    /// estimate exceeds `auto_threshold_percent` of the model's context window;
+    /// with no usable window it defers (the mode's purpose) and logs one debug
+    /// line. The answer is recorded on the adopted-set store: a recorded answer
+    /// is returned as-is on every later call, so the session cannot flip
+    /// between deferring and eager.
+    fn auto_defers(
+        &self,
+        session_id: &str,
+        registry: &ToolRegistry,
+        context_window: usize,
+        definitions: &[ToolDefinition],
+    ) -> bool {
+        let store = registry.adopted_sets();
+        if let Some(recorded) = store.auto_decision(session_id) {
+            return recorded;
+        }
+        let config = self.load_config_cached();
+        let threshold_percent = u64::from(config.tools.lazy_load.auto_threshold_percent);
+        let defer = if context_window == 0 {
+            debug!(
+                session_id,
+                "auto lazy-load: no context window resolved; deferring"
+            );
+            true
+        } else {
+            let catalogue = Arc::new(crate::tool::lazy_load::ToolCatalogue::build(registry));
+            let pinned = config.tools.lazy_load.always_load.clone();
+            // The base-plus-deferred split comes from `AdoptedSet::new`, so the
+            // measurement uses the same base set the epoch would advertise.
+            let base_set = crate::tool::lazy_load::AdoptedSet::new(
+                0,
+                crate::tool::lazy_load::EpochReason::SessionStart,
+                Arc::new(definitions.to_vec()),
+                catalogue,
+                &pinned,
+            );
+            let base: std::collections::HashSet<&str> =
+                base_set.base().iter().map(String::as_str).collect();
+            let deferred: Vec<ToolDefinition> = definitions
+                .iter()
+                .filter(|definition| !base.contains(definition.name.as_str()))
+                .cloned()
+                .collect();
+            let deferred_tokens = estimate_tool_definition_bytes(&deferred) / 4;
+            let threshold_tokens = (context_window as u64) * threshold_percent / 100;
+            let defer = deferred_tokens > threshold_tokens;
+            debug!(
+                session_id,
+                deferred_tokens,
+                threshold_tokens,
+                context_window,
+                threshold_percent,
+                defer,
+                "auto lazy-load decision"
+            );
+            defer
+        };
+        store.set_auto_decision(session_id, defer);
+        defer
+    }
+
+    /// Publish the FR-014 fallback notice once per session per epoch.
+    ///
+    /// The lazy machinery could not resolve the session's tool set, so the turn
+    /// falls back to the eager array; the one notice names the failure and the
+    /// fallback. A later failure in the same epoch is silent.
+    pub(crate) fn warn_lazy_fallback(&self, session_id: &str, error: &str) {
+        if !self.adopted_sets().mark_failure_warned(session_id) {
+            return;
+        }
+        warn!(
+            session_id,
+            error, "lazy-load resolution failed; falling back to the eager tool set (FR-014)"
+        );
+        self.event_bus.publish(crate::event::Event::AgentNotice {
+            session_id: session_id.to_string(),
+            message: format!(
+                "Lazy tool loading could not resolve this session's tool set ({error}); \
+                 falling back to the eager tool set for this turn."
+            ),
+        });
+    }
+
+    /// Start a new lazy-load cache epoch for `session_id` on `registry`, built
+    /// from `definitions` (spec `metatoolspec` FR-016).
+    ///
+    /// `definitions` is the session's advertisable array, so a caller that has
+    /// applied the turn's filters ([`Self::turn_tool_definitions`]) starts an
+    /// epoch whose set can never adopt a withheld tool (FR-010). While lazy
+    /// loading is not active for the session (mode `off`, or `auto` with no
+    /// defer decision) the session's set is dropped instead and `None` is
+    /// returned: nothing is deferred, so there is no set to keep (FR-012).
+    ///
+    /// # Returns
+    ///
+    /// The new set, or `None` when the session is not deferring.
+    pub(crate) fn start_epoch(
+        &self,
+        session_id: &str,
+        reason: crate::tool::lazy_load::EpochReason,
+        registry: &ToolRegistry,
+        definitions: Arc<Vec<ToolDefinition>>,
+    ) -> Option<crate::tool::lazy_load::AdoptedSet> {
+        use crate::tool::lazy_load::ToolCatalogue;
+        let store = registry.adopted_sets();
+        let mode = codemason_config::tools_lazy_load::mode();
+        let lazy_active = match mode {
+            codemason_config::LazyLoadMode::Off => false,
+            codemason_config::LazyLoadMode::On => true,
+            // `auto` defers only once the session's first request has decided
+            // so; before that (or on an eager decision) there is no set to keep.
+            codemason_config::LazyLoadMode::Auto => {
+                store.auto_decision(session_id).unwrap_or(false)
+            }
+        };
+        if !lazy_active {
+            if mode == codemason_config::LazyLoadMode::Off {
+                store.remove(session_id);
+            } else {
+                // Keep the `auto` decision: the session must not re-decide.
+                store.remove_set(session_id);
+            }
+            debug!(
+                session_id,
+                reason = reason.label(),
+                "lazy-load cache epoch reset while lazy loading is not active for this session; no adopted set kept"
+            );
+            return None;
+        }
+        let catalogue = Arc::new(ToolCatalogue::build(registry));
+        let requested_pins = self
+            .load_config_cached()
+            .tools
+            .lazy_load
+            .always_load
+            .clone();
+        let (pinned, unknown_pins) =
+            crate::tool::lazy_load::resolve_pinned_bundles(&catalogue, &requested_pins);
+        for name in &unknown_pins {
+            // FR-011: an unknown bundle name in `always_load` is ignored, never
+            // a session failure - one warning per unknown name at epoch reset.
+            warn!(
+                session_id,
+                bundle = %name,
+                "tools.lazy_load.always_load names a bundle the catalogue does not have; ignoring it"
+            );
+        }
+        let set = store.reset(session_id, reason, definitions, catalogue, &pinned);
+        debug!(
+            session_id,
+            epoch = set.epoch(),
+            reason = reason.label(),
+            base = set.base().len(),
+            "lazy-load cache epoch reset"
+        );
+        Some(set)
+    }
+
     /// Invalidate the cached tool definitions so they are rebuilt on the next loop step.
     pub fn invalidate_tool_cache(&self) {
         {
@@ -1958,6 +2222,7 @@ impl SessionProcessor {
         &self,
         tool_registry: &ToolRegistry,
         alias_table: &AliasTable,
+        adopted: AdoptedFingerprint,
     ) -> Arc<Vec<ToolDefinition>> {
         let expose = self.tool_names_exposed(alias_table);
         {
@@ -1966,6 +2231,7 @@ impl SessionProcessor {
                 && key.0 == tool_registry.version()
                 && key.1 == expose
                 && key.2 == *alias_table
+                && key.3 == adopted
             {
                 return defs.clone();
             }
@@ -1981,7 +2247,12 @@ impl SessionProcessor {
         {
             let mut guard = self.cached_tool_definitions.write();
             *guard = Some((
-                (tool_registry.version(), expose, alias_table.clone()),
+                (
+                    tool_registry.version(),
+                    expose,
+                    alias_table.clone(),
+                    adopted,
+                ),
                 defs.clone(),
             ));
         }
@@ -2661,6 +2932,20 @@ impl SessionProcessor {
             }
         };
 
+        // A session's first turn starts its lazy-load cache epoch (spec
+        // `metatoolspec` FR-016): the adopted set is built once per session so
+        // later loads append to one stable array, and an epoch reset is what
+        // rebuilds it. A session that already has a set keeps it.
+        if codemason_config::tools_lazy_load::mode() != codemason_config::LazyLoadMode::Off
+            && crate::tool::lazy_load::resolve_failure().is_none()
+            && self.adopted_sets().get(session_id).is_none()
+        {
+            self.reset_epoch(
+                session_id,
+                crate::tool::lazy_load::EpochReason::SessionStart,
+            );
+        }
+
         // T-012: per-run cost tracking. Set up a listener for `Event::TokenUsage`
         // so we can accumulate usage across all loop iterations, then publish a single `Event::RunCostSummary` when the
         // run ends. The listener is aborted on return so it never leaks.
@@ -2789,6 +3074,7 @@ impl SessionProcessor {
             .collect_turn_prompt(
                 session_id,
                 agent,
+                &turn.model_ref,
                 &turn.session_config,
                 &turn.working_dir,
                 turn.team_context.as_ref(),
@@ -2816,7 +3102,10 @@ impl SessionProcessor {
         // denied at dispatch (fail closed).
         let agent_is_subagent = agent.mode == crate::agent::AgentMode::Subagent;
         self.event_bus.set_step(session_id, 0);
-        let tool_definitions: std::sync::Arc<Vec<ToolDefinition>> = self
+        let (tool_definitions, tool_filters): (
+            std::sync::Arc<Vec<ToolDefinition>>,
+            TurnToolFilters,
+        ) = self
             .turn_tool_definitions(
                 session_id,
                 turn,
@@ -2889,6 +3178,7 @@ impl SessionProcessor {
             context_window,
             max_steps,
             tool_definitions: std::sync::Arc::clone(&tool_definitions),
+            tool_filters,
             assistant_msg_id,
             total_start,
         };
@@ -3392,10 +3682,15 @@ impl SessionProcessor {
         // against the Codex backend; other providers use their own limits.
         let provider_id = env.turn.model_ref.provider_id.as_str();
         let chars_per_token = crate::compaction::request_fit_chars_per_token(provider_id);
+        // Lazy tool loading (spec `metatoolspec` FR-007): re-resolve the
+        // session's adopted set so a tool `load_tools` appended during an
+        // earlier step of this turn reaches this step's request. Off, or with no
+        // adopted set, this is the turn-start array.
+        let surface = self.step_tool_definitions(env);
         let fit = crate::compaction::fit_mcp_tools_to_budget(
             env.system_prompt.as_ref(),
             state.chat_messages.as_slice(),
-            &env.tool_definitions,
+            &surface,
             budget,
             crate::compaction::request_fit_max_tools(provider_id),
             &env.turn.alias_table,
@@ -3409,11 +3704,16 @@ impl SessionProcessor {
         // set changes (step 1 starts from the full surface).
         let dropped: std::collections::HashSet<String> = fit.dropped.iter().cloned().collect();
         let drop_set_changed = dropped != state.dropped_tools;
-        if drop_set_changed {
+        // spec `metatoolspec` FR-007: the lazy surface grew since the previous
+        // step (a `load_tools` call appended a block), so this step sends the
+        // new array under the same prompt.
+        let lazy_surface_changed =
+            dropped.is_empty() && !std::sync::Arc::ptr_eq(&state.tool_definitions, &surface);
+        if drop_set_changed || lazy_surface_changed {
             let (prompt, definitions) = if dropped.is_empty() {
                 (
                     std::sync::Arc::clone(&env.system_prompt),
-                    std::sync::Arc::clone(&env.tool_definitions),
+                    std::sync::Arc::clone(&surface),
                 )
             } else {
                 (
@@ -3423,7 +3723,7 @@ impl SessionProcessor {
                         // `dropped` is non-empty, so the fit carries the kept
                         // list; keep the full list rather than send none if it
                         // ever does not.
-                        None => std::sync::Arc::clone(&env.tool_definitions),
+                        None => std::sync::Arc::clone(&surface),
                     },
                 )
             };
@@ -3461,7 +3761,7 @@ impl SessionProcessor {
                          more tools.",
                         dropped.len(),
                         state.tool_definitions.len(),
-                        env.tool_definitions.len(),
+                        surface.len(),
                     ),
                 });
             }
@@ -3476,7 +3776,7 @@ impl SessionProcessor {
                 env,
                 state,
                 std::sync::Arc::clone(&env.system_prompt),
-                std::sync::Arc::clone(&env.tool_definitions),
+                std::sync::Arc::clone(&surface),
             );
             state.dropped_tools.clear();
         }
@@ -3502,6 +3802,50 @@ impl SessionProcessor {
                 ),
             });
         }
+    }
+
+    /// The tool definitions this step advertises (spec `metatoolspec` FR-007).
+    ///
+    /// While lazy mode is active the session's adopted set is re-resolved
+    /// against the live registry (so a tool unregistered mid-epoch drops out,
+    /// FR-021) and filtered with the turn's own filters, so a tool `load_tools`
+    /// appended during an earlier step of this turn is in this step's request.
+    /// With lazy mode `off`, a session with no adopted set, or a single-step
+    /// turn, the turn-start array is returned unchanged (the same `Arc`).
+    fn step_tool_definitions(&self, env: &TurnEnv<'_>) -> Arc<Vec<ToolDefinition>> {
+        let registry = &env.turn.tool_registry;
+        let lazy_active = match codemason_config::tools_lazy_load::mode() {
+            codemason_config::LazyLoadMode::Off => false,
+            codemason_config::LazyLoadMode::On => true,
+            codemason_config::LazyLoadMode::Auto => {
+                registry.adopted_sets().auto_decision(env.session_id) == Some(true)
+            }
+        };
+        // FR-014: while the lazy resolution is failing the step keeps the eager
+        // turn-start array rather than re-resolving the adopted set.
+        if !lazy_active || env.max_steps <= 1 || crate::tool::lazy_load::resolve_failure().is_some()
+        {
+            return std::sync::Arc::clone(&env.tool_definitions);
+        }
+        let Some(set) = registry.adopted_sets().get(env.session_id) else {
+            return std::sync::Arc::clone(&env.tool_definitions);
+        };
+        let filtered = env
+            .tool_filters
+            .apply(set.resolved_live(registry), &env.turn.alias_table);
+        let unchanged = filtered.len() == env.tool_definitions.len()
+            && filtered
+                .iter()
+                .zip(env.tool_definitions.iter())
+                .all(|(next, previous)| {
+                    next.name == previous.name
+                        && next.description == previous.description
+                        && next.parameters == previous.parameters
+                });
+        if unchanged {
+            return std::sync::Arc::clone(&env.tool_definitions);
+        }
+        filtered
     }
 
     /// Store the system prompt and tool definitions one step sends, with the
@@ -4304,7 +4648,7 @@ impl SessionProcessor {
         max_steps: usize,
         agent_is_subagent: bool,
         allowed_tools: Option<&[String]>,
-    ) -> std::sync::Arc<Vec<ToolDefinition>> {
+    ) -> (std::sync::Arc<Vec<ToolDefinition>>, TurnToolFilters) {
         let allowed_set = crate::tool::build_allowed_tool_set(allowed_tools);
         // T-009 (FR-008): when a goal-driven loop with a configured tool set
         // is active, the loop's tool surface is exactly that set plus the
@@ -4342,22 +4686,27 @@ impl SessionProcessor {
         // loop restricts the set, take the version-keyed cache entry instead;
         // restricted turns keep the fused filter (they are rare and depend on
         // the agent/loop spec).
+        //
+        // The adopted-set fingerprint is part of the cache key (spec
+        // `metatoolspec` FR-008): a `load_tools` call appends to the adopted
+        // order, and a cached array built before the load must never be served
+        // after it.
+        let adopted =
+            AdoptedFingerprint::of(turn.tool_registry.adopted_sets().get(session_id).as_ref());
         let defs = if max_steps <= 1 {
             std::sync::Arc::new(Vec::new())
         } else if !allowed_set.is_empty() || loop_tool_set.is_some() {
-            let all = self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table);
+            let all =
+                self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table, adopted);
             std::sync::Arc::new(
                 all.iter()
                     .filter(|def| {
-                        (allowed_set.is_empty()
-                            || crate::tool::is_allowed_tool(&def.name, &allowed_set))
-                            && loop_tool_set.as_ref().is_none_or(|allowed| {
-                                allowed.is_empty()
-                                    || allowed.contains(def.name.as_str())
-                                    || crate::tool::is_allowed_tool(&def.name, allowed)
-                            })
-                            && !(agent_is_subagent
-                                && crate::session::permissions::is_interactive_tool(&def.name))
+                        crate::tool::session_may_advertise(
+                            &def.name,
+                            &allowed_set,
+                            loop_tool_set.as_ref(),
+                            agent_is_subagent,
+                        )
                     })
                     .cloned()
                     .collect(),
@@ -4374,10 +4723,14 @@ impl SessionProcessor {
                     turn.session_config.tools.expose_alias_names,
                 )
                 .unwrap_or_else(|| {
-                    self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table)
+                    self.get_cached_tool_definitions(
+                        &turn.tool_registry,
+                        &turn.alias_table,
+                        adopted,
+                    )
                 })
         } else {
-            self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table)
+            self.get_cached_tool_definitions(&turn.tool_registry, &turn.alias_table, adopted)
         };
         // Only the forge family the checkout belongs to is offered to the
         // model: the GitHub tools for a GitHub remote, the GitLab tools for a
@@ -4387,7 +4740,80 @@ impl SessionProcessor {
         let forge = self
             .repo_forge_kind(&turn.working_dir, &turn.session_config)
             .await;
-        crate::tool::filter_forge_tools(defs, forge, &turn.alias_table)
+        let filters = TurnToolFilters {
+            allowed_set,
+            loop_tool_set,
+            agent_is_subagent,
+            forge,
+        };
+        let eager = crate::tool::filter_forge_tools(defs, forge, &turn.alias_table);
+
+        // Lazy tool loading (spec `metatoolspec` FR-003, FR-008, FR-012,
+        // FR-013, FR-014).
+        //
+        // FR-012: while the lazy decision is eager - mode `off`, or `auto` whose
+        // first-request decision kept the full array - the eager array above is
+        // returned unchanged (the same `Arc` when nothing was filtered out, so
+        // the eager path allocates nothing).
+        let lazy_active = match codemason_config::tools_lazy_load::mode() {
+            codemason_config::LazyLoadMode::Off => false,
+            codemason_config::LazyLoadMode::On => true,
+            codemason_config::LazyLoadMode::Auto => {
+                if let Some(recorded) = turn.tool_registry.adopted_sets().auto_decision(session_id)
+                {
+                    recorded
+                } else {
+                    let context_window = self.resolve_context_window(&turn.model_ref).await;
+                    self.session_defers(
+                        session_id,
+                        &turn.tool_registry,
+                        context_window,
+                        eager.as_slice(),
+                    )
+                }
+            }
+        };
+        if !lazy_active {
+            return (eager, filters);
+        }
+
+        // FR-014: a lazy-resolution failure falls back to the eager array with
+        // one warning line on the session, never a failed turn.
+        if let Some(reason) = crate::tool::lazy_load::resolve_failure() {
+            self.warn_lazy_fallback(session_id, &reason);
+            return (eager, filters);
+        }
+
+        // FR-003, FR-004: while lazy mode is active the adopted set is the
+        // single source of the outbound order - the base set in registry-name
+        // order, then one contiguous block per load - resolved by the same
+        // filters as the eager array. A session with no set yet starts its
+        // epoch from the filtered eager array, so a tool the filters withhold is
+        // not in the set's definitions either.
+        let store = turn.tool_registry.adopted_sets();
+        let set = match store.get(session_id) {
+            Some(set) => set,
+            None => match self.start_epoch(
+                session_id,
+                crate::tool::lazy_load::EpochReason::SessionStart,
+                &turn.tool_registry,
+                eager.clone(),
+            ) {
+                Some(set) => set,
+                None => {
+                    self.warn_lazy_fallback(
+                        session_id,
+                        "the session's adopted set could not be built",
+                    );
+                    return (eager, filters);
+                }
+            },
+        };
+        // A tool unregistered mid-epoch (an MCP server disconnecting) keeps its
+        // position in the adopted set but is dropped from this request, warned
+        // once per epoch (spec `metatoolspec` FR-021, T-014).
+        let resolved = set.resolved_live(&turn.tool_registry);
+        (filters.apply(resolved, &turn.alias_table), filters)
     }
 
     /// The hosting system of the checkout at `working_dir`, read from its
@@ -4399,7 +4825,7 @@ impl SessionProcessor {
     /// GitLab. Read once per turn, off the async executor: both the GitLab
     /// instance lookup (a SQLite setting plus the config file) and the `git`
     /// call block, so they run inside the blocking task.
-    pub(crate) async fn repo_forge_kind(
+    pub async fn repo_forge_kind(
         &self,
         working_dir: &std::path::Path,
         config: &codemason_config::Config,
@@ -4512,6 +4938,10 @@ impl SessionProcessor {
                     assistant_msg_id,
                 )
                 .await;
+                // Compaction replaced the history the cached array was built
+                // against: start a new lazy-load cache epoch (spec
+                // `metatoolspec` FR-016).
+                self.reset_epoch(session_id, crate::tool::lazy_load::EpochReason::Compaction);
                 Some(outcome)
             }
             Err(e) => {
@@ -5604,6 +6034,10 @@ struct TurnEnv<'a> {
     /// The tool definitions the turn started from (the wire list before the
     /// per-step fit narrows it).
     tool_definitions: Arc<Vec<ToolDefinition>>,
+    /// The filters the turn applied to the outbound array, kept so a step can
+    /// re-resolve the session's adopted set after a mid-turn `load_tools`
+    /// append (spec `metatoolspec` FR-004, FR-007).
+    tool_filters: TurnToolFilters,
     /// The id of the assistant placeholder message this turn fills in.
     assistant_msg_id: String,
     /// When the agent loop started.
@@ -5623,6 +6057,52 @@ impl TurnEnv<'_> {
                 .loop_interrupt_flag
                 .as_ref()
                 .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+}
+
+/// The filters `turn_tool_definitions` applies to the outbound tool array
+/// (spec `metatoolspec` FR-004, FR-007).
+///
+/// Kept on the turn so each step can re-resolve the session's adopted set with
+/// the very same predicates after a mid-turn `load_tools` append, without
+/// recomputing the agent allowlist, the loop tool set or the checkout's forge.
+struct TurnToolFilters {
+    /// The agent allowlist (`build_allowed_tool_set`; empty admits everything).
+    allowed_set: std::collections::HashSet<String>,
+    /// The active loop's tool set, when a restricted loop is running.
+    loop_tool_set: Option<std::collections::HashSet<String>>,
+    /// Whether this is a sub-agent run (interactive tools withheld).
+    agent_is_subagent: bool,
+    /// The hosting system of the session's checkout (the forge filter).
+    forge: Option<crate::project::RemoteKind>,
+}
+
+impl TurnToolFilters {
+    /// Filter `definitions` with the turn's filters, in order: the agent
+    /// allowlist, the active loop's tool set, the sub-agent interactive block,
+    /// then the forge filter.
+    ///
+    /// This is the one place the outbound array's filters are applied to an
+    /// adopted-set resolution - the turn's first array and each step's
+    /// refreshed array both go through it.
+    fn apply(
+        &self,
+        definitions: Arc<Vec<ToolDefinition>>,
+        alias_table: &AliasTable,
+    ) -> Arc<Vec<ToolDefinition>> {
+        let admitted: Vec<ToolDefinition> = definitions
+            .iter()
+            .filter(|definition| {
+                crate::tool::session_may_advertise(
+                    &definition.name,
+                    &self.allowed_set,
+                    self.loop_tool_set.as_ref(),
+                    self.agent_is_subagent,
+                )
+            })
+            .cloned()
+            .collect();
+        crate::tool::filter_forge_tools(Arc::new(admitted), self.forge, alias_table)
     }
 }
 
@@ -6186,7 +6666,25 @@ mod tool_phase {
                     // sentence, the record status and the `is_error` flag are one
                     // derivation and a call can be measured against the tool it
                     // will not run.
-                    let resolved = resolve_tool_call(&turn.tool_registry, tc);
+                    let mut resolved = resolve_tool_call(&turn.tool_registry, tc);
+                    // FR-020: a tool the deferred catalogue holds but the session
+                    // has not loaded is refused here, naming its bundle and the
+                    // `load_tools` call that would make it callable. The adopted
+                    // set and the advertised array are unchanged.
+                    if resolved.tool.is_ok()
+                        && let Some(deferred) = crate::tool::lazy_load::deferred_tool_call(
+                            &turn.tool_registry,
+                            session_id,
+                            &tc.name,
+                        )
+                    {
+                        resolved.tool = Err(
+                            crate::session::tool_input_error::ToolInputError::deferred_tool(
+                                &deferred.tool,
+                                &deferred.bundle,
+                            ),
+                        );
+                    }
                     // The decoded, schema-validated arguments. A refused call
                     // keeps them in its record so the TUI can render what the
                     // model sent; it is `Value::Null` only when the payload would

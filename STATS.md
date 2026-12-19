@@ -1,6 +1,6 @@
 # Project Statistics
 
-**Version:** 1.0.192
+**Version:** 1.0.193
 
 **Change history:** this file records project statistics only. Release notes,
 per-version change summaries and the commits behind the figures below live in
@@ -19,14 +19,14 @@ per-version change summaries and the commits behind the figures below live in
 | Tests executed | 18,595 listed by `cargo nextest list --workspace` on 2026-12-19 (19 consolidated `all` targets, 11 crate lib targets and the root bin); the last full `cargo test --workspace --all-targets --no-fail-fast` run, on the 2026-12-13 tree, executed 17,617 across 40 reporting targets (17,598 passed / 3 failed / 16 ignored; the three failures are one-process-only races that pass under `cargo nextest`) |
 | Line coverage | 87.32% (181,353 of 207,677 instrumented lines; measured 2026-12-13, not re-measured this pass) |
 | Benchmark files | 16 (+1 in `vendor/html2text`) |
-| Tools registered | 156 in 21 families (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs |
+| Tools registered | 159 in 22 families (`mf_screenshot` engine-gated above the shown count); 152 at the `1.0.171` tree, +4 from the GitHub and GitLab review-thread pairs, +1 `trigger_add`, +2 the lazy-loading meta-tools `tool_search` and `load_tools` |
 | Supported languages (code index) | 15+ (Rust, Python, TypeScript/JavaScript, Go, C/C++, Java, OpenSCAD, Terraform, CMake, Gradle, Maven) |
 | Workspace crates | 18 crates in `crates/` plus the root `codemason` binary package (19 workspace members) |
-| Specs on disk | 68 directories in `specs/` |
+| Specs on disk | 69 directories in `specs/` |
 | Research output formats | 6 (`report`, `executive-summary`, `comparison-table`, `source-bibliography`, `imrad`, `newsletter`) |
 | Documentation | 24 top-level how-tos (+ 48 generated PDFs), 23 files in `docs/howtos/tools/` (22 per-category tool how-tos + `INDEX.md`, + 46 generated PDFs), 85 files in `docs/howtos/slashcommands/` (command pages + `INDEX.md`, + 178 generated PDFs) |
 | Authors | 1 |
-| Version | 1.0.192 |
+| Version | 1.0.193 |
 
 The registry stands at **156 tools across 21 families** at `1.0.191`: the GitHub
 and GitLab review follow-through added four tools (`github_reply_review_thread`
@@ -72,17 +72,19 @@ links one integration binary per crate plus one for the root package
 `cargo nextest run -p <crate> -E 'test(test_foo::)'`.
 
 The registered-tool count is a live registry fact, not a constant: `cdmn run
---dry-run --json <prompt>` prints the per-family breakdown, and 21 families
+--dry-run --json <prompt>` prints the per-family breakdown, and 22 families
 currently sum to
-156 (`file: 27`, `team: 20`, `gitlab: 21`, `git: 19`, `github: 13`,
-`codeindex: 10`, `none: 8`, `web: 5`, `cron: 5`, `spec: 5`, `agent: 5`,
+159 (`file: 27`, `team: 20`, `gitlab: 21`, `git: 19`, `github: 13`,
+`codeindex: 10`, `none: 10`, `web: 5`, `cron: 5`, `spec: 5`, `agent: 5`,
 `task: 4`, `bash: 3`, `system: 3`, `plan: 2`, and one each for `model`,
-`network`, `shell`, `skill`, `storage`, `ask_user`). `team_task_cancel` is
+`network`, `shell`, `skill`, `storage`, `ask_user`, `trigger`). `team_task_cancel` is
 what moved `team` 19 -> 20; the `agent` family reads 5 because `team_wait` is
-classified `agent:spawn` (it always was), and `none` reads 8 because
-`list_agents` moved to `agent:read`. `mf_screenshot` joins the registry only
+classified `agent:spawn` (it always was), and `none` reads 10 because
+`list_agents` moved to `agent:read` and the two lazy-loading meta-tools
+(`tool_search`, `load_tools`) register there; `trigger_add` opened the `trigger`
+family at `1.0.193`. `mf_screenshot` joins the registry only
 when a drivable headless browser resolves on `PATH`, which is why the advertised
-total is 156 rather than 157. MCP bridge tools are per-server and are not part
+total is 159 rather than 160. MCP bridge tools are per-server and are not part
 of the total; they are reported under the `mcp` section of the same output.
 
 ---

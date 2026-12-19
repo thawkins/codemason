@@ -435,6 +435,19 @@ pub struct ContextPartitionSnapshot {
     /// Per-tool provider wire-envelope overhead added to the catalog
     /// (FR-007).
     pub tool_metadata_tokens: u64,
+    /// Number of tool definitions the next request advertises: the adopted
+    /// set's size in lazy mode, the registry's in eager mode (spec
+    /// `metatoolspec` FR-018).
+    pub tool_advertised_count: usize,
+    /// Number of deferred tool definitions the session can load with
+    /// `load_tools` (0 when lazy mode is off).
+    pub tool_deferred_count: usize,
+    /// Number of tools loaded into the adopted set this session.
+    pub tool_loaded_count: usize,
+    /// Estimated tokens of the deferred definitions. Not counted in
+    /// [`Self::tool_catalog_tokens`], which counts the advertised definitions
+    /// only (FR-018).
+    pub tool_deferred_tokens: u64,
     /// Byte/token estimate of the conversation history (FR-008).
     pub history_tokens: u64,
     /// Number of messages in the conversation history (FR-008): the stored
@@ -1291,7 +1304,7 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
     },
     SlashCommandDef {
         trigger: "tools",
-        description: "List every registered tool: /tools (help) | /tools list|show | /tools help",
+        description: "List every registered tool or control lazy loading: /tools (help) | /tools list [<filter>]|show [<filter>] | /tools lazy on|off|auto[:N]|show|refresh|help | /tools help",
     },
     SlashCommandDef {
         trigger: "router",

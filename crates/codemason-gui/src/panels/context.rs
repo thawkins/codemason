@@ -257,6 +257,25 @@ fn body(ui: &mut egui::Ui, view: &ContextView, palette: &Palette) {
         "Free space",
         &[&free, &free_percent],
     );
+    // spec `metatoolspec` FR-018: the deferred tools are not part of the used
+    // total; their count and estimated tokens sit beside the tool partitions.
+    if view.tool_deferred_count > 0 {
+        let deferred = format!(
+            "{} tools  {}",
+            view.tool_deferred_count,
+            format_tokens(view.tool_deferred_tokens)
+        );
+        let loaded = format!("{} loaded", view.tool_loaded_count);
+        dense_item(
+            ui,
+            palette,
+            0.0,
+            Disclosure::None,
+            None,
+            "Deferred tools",
+            &[&deferred, &loaded],
+        );
+    }
     let streamed = format!("Streamed  {}", view.streamed_text());
     dense_item(ui, palette, 0.0, Disclosure::None, None, &streamed, &[]);
 }

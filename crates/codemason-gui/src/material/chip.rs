@@ -96,6 +96,7 @@ pub fn chip(
         PADDING,
         Sense::click(),
         None,
+        None,
     )
 }
 
@@ -135,6 +136,48 @@ pub fn chip_dense(
         DENSE_PADDING,
         Sense::CLICK,
         None,
+        None,
+    )
+}
+
+/// Draw a dense chip whose label and icon are tinted `tint` instead of its
+/// kind's own content colour.
+///
+/// A status cell of the `/tools list` table is such a chip (spec
+/// `metatoolspec` FR-037): its label is the status word and its colour the
+/// tool's status colour, so the colour is never the only signal (NFR-006).
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `kind` - assist, filter or status, with its state.
+/// * `icon` - an optional leading icon.
+/// * `label` - the chip's text, also its accessible name.
+/// * `tint` - the colour of the label and icon.
+///
+/// # Returns
+///
+/// The chip's response; a filter chip's caller flips its state on a click.
+pub fn chip_dense_tinted(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    kind: ChipKind,
+    icon: Option<Icon>,
+    label: &str,
+    tint: egui::Color32,
+) -> Response {
+    draw(
+        ui,
+        palette,
+        kind,
+        icon,
+        label,
+        DENSE_HEIGHT,
+        DENSE_PADDING,
+        Sense::CLICK,
+        None,
+        Some(tint),
     )
 }
 
@@ -180,6 +223,7 @@ pub fn chip_dense_capped(
         DENSE_PADDING,
         Sense::CLICK,
         Some(max_width),
+        None,
     )
 }
 
@@ -270,7 +314,7 @@ pub fn chip_dense_width(ui: &egui::Ui, kind: ChipKind, icon: Option<Icon>, label
 
 /// Draw a chip `height` points high with `padding` beside its label,
 /// responding to `sense`.
-#[allow(clippy::too_many_arguments)] // The three public wrappers fix the rest.
+#[allow(clippy::too_many_arguments)] // The public wrappers fix the rest.
 fn draw(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -281,6 +325,7 @@ fn draw(
     padding: f32,
     sense: Sense,
     max_width: Option<f32>,
+    tint: Option<egui::Color32>,
 ) -> Response {
     let m3 = &palette.m3;
     let selected = matches!(
@@ -293,25 +338,22 @@ fn draw(
         leading,
         icon_width,
     } = geometry(kind, icon, height, padding);
-    let content = content_colour(
-        ui,
-        palette,
-        match kind {
-            ChipKind::Filter { selected: true }
-            | ChipKind::Status {
-                on: true,
-                caution: false,
-            } => rgb(m3.on_secondary_container),
-            ChipKind::Status {
-                on: true,
-                caution: true,
-            } => rgb(m3.on_error_container),
-            ChipKind::Filter { selected: false } | ChipKind::Status { on: false, .. } => {
-                rgb(m3.on_surface_variant)
-            }
-            ChipKind::Assist => rgb(m3.on_surface),
-        },
-    );
+    let default_content = match kind {
+        ChipKind::Filter { selected: true }
+        | ChipKind::Status {
+            on: true,
+            caution: false,
+        } => rgb(m3.on_secondary_container),
+        ChipKind::Status {
+            on: true,
+            caution: true,
+        } => rgb(m3.on_error_container),
+        ChipKind::Filter { selected: false } | ChipKind::Status { on: false, .. } => {
+            rgb(m3.on_surface_variant)
+        }
+        ChipKind::Assist => rgb(m3.on_surface),
+    };
+    let content = content_colour(ui, palette, tint.unwrap_or(default_content));
     // A capped chip gives its label the room that is left once the padding and
     // the icon have theirs, and cuts the label there rather than growing past
     // the row it was given.

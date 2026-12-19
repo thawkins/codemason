@@ -98,11 +98,12 @@ use codemason_app_core::app::{
 use codemason_app_core::markdown::{
     MarkdownPiece, autolink_bare_urls, has_table, split_standalone_images,
 };
-use codemason_app_core::message_blocks::{ToolState, TranscriptBlock, message_to_blocks};
+use codemason_app_core::message_blocks::{ToolState, TranscriptBlock, message_to_blocks_with_view};
 use codemason_app_core::message_lines::MESSAGE_STREAM_MIN_INTERVAL;
 use codemason_app_core::message_text::canonical_tool_name;
 use codemason_app_core::research_progress::ResearchProgress;
-use codemason_app_core::styled::StyledLine;
+use codemason_app_core::styled::{StyledLine, ThemeColor};
+use codemason_app_core::tool_list_view::{ToolRow, ToolTableView};
 use codemason_app_core::transcript_prefs::{ThinkingDisplay, TranscriptPrefs, Verbosity};
 use codemason_types::sanitize_terminal::sanitize_terminal;
 use egui::{FontId, Rect, Role, ScrollArea, Sense, WidgetInfo, pos2, vec2};
@@ -110,8 +111,10 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
 use crate::dialogs::image_view::ImageRef;
 use crate::icons::{Icon, icon_label};
+use crate::material::chip::{ChipKind, chip_dense_tinted};
 use crate::material::feedback::plain_tooltip;
 use crate::material::paint_focus_ring;
+use crate::material::table::{TableColumn, column_widths, dense_table_row, table_header};
 use crate::metrics::{radius, space, text_size};
 use crate::palette::Palette;
 use crate::panels::code_block::{CodeAction, code_block_ui};
@@ -318,7 +321,12 @@ impl Entry {
     /// Split `msg` into blocks through the core and estimate its height.
     fn render(msg: &Message, app: &App, rows: RowHeights) -> Self {
         let blocks = group_activity(
-            message_to_blocks(msg, &app.tool_step_map, &app.cwd),
+            message_to_blocks_with_view(
+                msg,
+                &app.tool_step_map,
+                &app.cwd,
+                app.session.tool_list_views.get(&msg.id),
+            ),
             app.transcript_prefs.verbosity,
         );
         let mut entry = Self {
@@ -553,6 +561,7 @@ impl Entry {
                         rows.code,
                         rows.header + space::XS + CARD_PADDING + CARD_STROKE,
                     ),
+                    TranscriptBlock::ToolList(view) => tool_list_height(view, rows),
                     TranscriptBlock::Notice(_)
                     | TranscriptBlock::Thinking(_)
                     | TranscriptBlock::Tool { .. } => lines * rows.styled,
@@ -577,6 +586,18 @@ impl Entry {
         };
         text.max(rows.label) + gaps + card + space::MD
     }
+}
+
+/// The height of a `/tools list` table block, in points (FR-037): the FR-035
+/// summary line, the column heading row, then each section's heading row and
+/// its one-line rows.
+fn tool_list_height(view: &ToolTableView, rows: RowHeights) -> f32 {
+    let tool_rows: usize = view.sections.iter().map(|section| section.rows.len()).sum();
+    let lines = (view.sections.len() + tool_rows) as f32;
+    lines.mul_add(
+        crate::material::table::DENSE_ROW_HEIGHT,
+        rows.label + crate::material::table::HEADER_HEIGHT,
+    )
 }
 
 /// The estimated height of one pending question's card, in points: its
@@ -2192,6 +2213,7 @@ fn draw_blocks(
                 let job = styled_to_layout_job(lines, palette, ui.available_width(), bold);
                 ui.add(egui::Label::new(job).wrap());
             }
+            TranscriptBlock::ToolList(view) => tool_list_ui(ui, id, view, palette),
             TranscriptBlock::Thinking(lines) => thinking_ui(ui, id, lines, style),
             TranscriptBlock::Diff(diff) => diff_ui(ui, id, entry, diff, palette, actions),
             TranscriptBlock::Activity(group) => activity_ui(ui, id, entry, group, style, actions),
@@ -2390,6 +2412,7 @@ fn hides_as_thinking(block: &TranscriptBlock) -> bool {
         | TranscriptBlock::Plain(_)
         | TranscriptBlock::Autofix { .. }
         | TranscriptBlock::Notice(_)
+        | TranscriptBlock::ToolList(_)
         | TranscriptBlock::Tool { .. }
         | TranscriptBlock::Image { .. }
         | TranscriptBlock::Diff(_)
@@ -3026,6 +3049,192 @@ pub fn thinking_lines_label(count: usize) -> String {
     }
 }
 
+/// The columns of the `/tools list` table (spec `metatoolspec` FR-034): the
+/// tool's name, its status, its source and the FR-038 one-line summary.
+const TOOL_LIST_COLUMNS: [TableColumn<'static>; 4] = [
+    TableColumn {
+        label: "Tool",
+        share: 1.3,
+        min_width: 120.0,
+        sortable: false,
+    },
+    TableColumn {
+        label: "Status",
+        share: 0.8,
+        min_width: 92.0,
+        sortable: false,
+    },
+    TableColumn {
+        label: "Source",
+        share: 0.9,
+        min_width: 80.0,
+        sortable: false,
+    },
+    TableColumn {
+        label: "Summary",
+        share: 3.0,
+        min_width: 160.0,
+        sortable: false,
+    },
+];
+
+/// Draw a `/tools list` report as a Material table (FR-037).
+///
+/// The FR-035 summary line opens the block; the column headings are drawn
+/// once, then each bundle section is headed (`git - 19 tools`) with one
+/// one-line row per tool: the name, a Material chip carrying the status word
+/// in the status colour, the source and the FR-038 summary cell.
+///
+/// Only the rows that intersect the viewport are laid out (NFR-005): a row
+/// above or below it just advances the cursor, so a 159-row table costs the
+/// rows in view and no more.
+///
+/// A row's full description is reachable without leaving the transcript: it
+/// is the row's hover tooltip, and a click on the row opens it in place.
+/// Each row's accessible name is `<tool>: <status>`.
+fn tool_list_ui(ui: &mut egui::Ui, id: egui::Id, view: &ToolTableView, palette: &Palette) {
+    ui.add(egui::Label::new(egui::RichText::new(view.summary_line()).color(palette.muted)).wrap());
+    let widths = column_widths(&TOOL_LIST_COLUMNS, ui.available_width());
+    let width = crate::material::table::table_width(&widths);
+    let _ = table_header(ui, palette, &TOOL_LIST_COLUMNS, &widths, None); // INTENTIONAL: no column is sortable, so no heading click is ever reported
+    let clip = ui.clip_rect();
+    let row_height = crate::material::table::DENSE_ROW_HEIGHT;
+    for section in &view.sections {
+        let mut y = ui.cursor().top();
+        if y + row_height > clip.top() && y < clip.bottom() {
+            tool_list_heading_ui(ui, &section.heading(), width, palette);
+        } else {
+            ui.add_space(row_height);
+        }
+        for row in &section.rows {
+            y = ui.cursor().top();
+            let row_id = id.with(("tool", row.name.as_str()));
+            let open = row_open(ui, row_id, false);
+            let extra = if open {
+                tool_list_description_height(ui, &row.description)
+            } else {
+                0.0
+            };
+            if y + row_height + extra > clip.top() && y < clip.bottom() {
+                tool_list_row_ui(ui, id, row, &widths, palette);
+                if open {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(&row.description).color(palette.text))
+                            .wrap(),
+                    );
+                }
+            } else {
+                ui.add_space(row_height + extra);
+            }
+        }
+    }
+}
+
+/// Draw one section heading line of the `/tools list` table (`git - 19 tools`)
+/// in one row's height, so every line of the virtualised table shares the one
+/// height.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `heading` - the section's heading, `<bundle> - <n> tools`.
+/// * `width` - the table's width, in points.
+/// * `palette` - the colours.
+fn tool_list_heading_ui(ui: &mut egui::Ui, heading: &str, width: f32, palette: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(width, crate::material::table::DENSE_ROW_HEIGHT),
+        Sense::hover(),
+    );
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    row.add(egui::Label::new(
+        egui::RichText::new(heading).strong().color(palette.text),
+    ));
+}
+
+/// The height an expanded row's full description takes, wrapped to the ui's
+/// width: measured before the row is laid out, so the rows under it keep
+/// their places and a row outside the viewport can be skipped by its height.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the description would be drawn in.
+/// * `description` - the tool's full description.
+///
+/// # Returns
+///
+/// The description's wrapped height plus the gap above it, in points.
+fn tool_list_description_height(ui: &egui::Ui, description: &str) -> f32 {
+    let width = ui.available_width().max(1.0);
+    let galley = ui.painter().layout(
+        description.to_string(),
+        egui::FontId::proportional(text_size::BODY),
+        egui::Color32::PLACEHOLDER,
+        width,
+    );
+    galley.size().y + space::XS
+}
+
+/// Draw one row of the `/tools list` table: its four cells, its accessible
+/// name `<tool>: <status>`, its hover tooltip, and the click that opens its
+/// full description under the row.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `id` - the block's id, which salts the row's own state.
+/// * `row` - the tool's row.
+/// * `widths` - the columns' widths, from [`column_widths`].
+/// * `palette` - the colours.
+fn tool_list_row_ui(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    row: &ToolRow,
+    widths: &[f32],
+    palette: &Palette,
+) {
+    let row_id = id.with(("tool", row.name.as_str()));
+    let open = row_open(ui, row_id, false);
+    let response = dense_table_row(ui, palette, widths, false, |cell_ui, column| match column {
+        0 => tool_list_cell(cell_ui, &row.name, palette.text),
+        1 => {
+            let colour = palette.color(row.status.theme_color().unwrap_or(ThemeColor::Text));
+            chip_dense_tinted(
+                cell_ui,
+                palette,
+                ChipKind::Assist,
+                None,
+                row.status.label(),
+                colour,
+            );
+        }
+        2 => tool_list_cell(cell_ui, &row.source, palette.muted),
+        _ => tool_list_cell(cell_ui, &row.summary, palette.text),
+    });
+    let name = row.name.as_str();
+    let status_word = row.status.label();
+    let response = response.interact(Sense::click());
+    response.widget_info(move || {
+        WidgetInfo::labeled(Role::Label, true, format!("{name}: {status_word}"))
+    });
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_expanded(open));
+    let response = plain_tooltip(response, palette, &row.description);
+    if response.clicked() {
+        set_row_open(ui, row_id, Some(!open));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Draw one text cell of the `/tools list` table: one line, elided at the
+/// cell's edge rather than wrapping or widening the column (FR-038).
+fn tool_list_cell(ui: &mut egui::Ui, text: &str, colour: egui::Color32) {
+    ui.add(egui::Label::new(egui::RichText::new(text).color(colour)).truncate());
+}
+
 /// A thinking block, as [`ThinkingDisplay`] asks: hidden, in full, or under a
 /// "Thinking" row that shows the thought's line count.
 ///
@@ -3249,6 +3458,7 @@ fn activity_ui(
                     | TranscriptBlock::Plain(_)
                     | TranscriptBlock::Autofix { .. }
                     | TranscriptBlock::Notice(_)
+                    | TranscriptBlock::ToolList(_)
                     | TranscriptBlock::Image { .. }
                     | TranscriptBlock::Activity(_)
                     // Never folded into a group (`activity::folds`), so a
@@ -3282,6 +3492,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
                     | TranscriptBlock::Plain(_)
                     | TranscriptBlock::Autofix { .. }
                     | TranscriptBlock::Notice(_)
+                    | TranscriptBlock::ToolList(_)
                     | TranscriptBlock::Tool { .. }
                     | TranscriptBlock::Thinking(_)
                     | TranscriptBlock::Image { .. }
@@ -3300,6 +3511,7 @@ fn entry_diffs(entry: &Entry) -> Vec<&codemason_app_core::diff_view::FileDiff> {
             | TranscriptBlock::Plain(_)
             | TranscriptBlock::Autofix { .. }
             | TranscriptBlock::Notice(_)
+            | TranscriptBlock::ToolList(_)
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Thinking(_)
             | TranscriptBlock::Image { .. }
@@ -3357,6 +3569,7 @@ fn thinking_only(group: &ActivityGroup) -> Option<Vec<&[StyledLine]>> {
             | TranscriptBlock::Plain(_)
             | TranscriptBlock::Autofix { .. }
             | TranscriptBlock::Notice(_)
+            | TranscriptBlock::ToolList(_)
             | TranscriptBlock::Tool { .. }
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Activity(_)

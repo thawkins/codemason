@@ -405,6 +405,11 @@ pub struct SessionView {
     /// until the session is created or loaded; focusing the session makes it
     /// the TUI's `cwd_path` (spec MULTISESSION M6).
     pub directory: std::path::PathBuf,
+    /// The `ToolTableView` built by each `/tools list` command, keyed by the
+    /// message id the report record went into (spec `metatoolspec` NFR-005:
+    /// the report is built once per command and reused by the GUI block,
+    /// never rebuilt from the record rows).
+    pub tool_list_views: HashMap<String, crate::tool_list_view::ToolTableView>,
 }
 
 /// What a session needs from the user, derived from its state
@@ -545,6 +550,7 @@ impl SessionView {
             unread: false,
             errored: false,
             directory: std::path::PathBuf::new(),
+            tool_list_views: HashMap::new(),
         }
     }
 

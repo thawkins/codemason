@@ -35,6 +35,11 @@ pub const HEADER_HEIGHT: f32 = 40.0;
 /// and below it, so a row's actions sit inside the row.
 pub const ROW_HEIGHT: f32 = 48.0;
 
+/// Height of a dense row, in points: one line of small text with a dense chip's
+/// 20 points inside it, for a table with many rows where no row may grow past
+/// its one line.
+pub const DENSE_ROW_HEIGHT: f32 = 22.0;
+
 /// Gap between two columns, in points.
 pub const COLUMN_GAP: f32 = 8.0;
 
@@ -217,10 +222,50 @@ pub fn table_row(
     palette: &Palette,
     widths: &[f32],
     selected: bool,
+    cell: impl FnMut(&mut egui::Ui, usize),
+) -> Response {
+    row_with_height(ui, palette, widths, ROW_HEIGHT, selected, cell)
+}
+
+/// Draw one dense row: [`table_row`] at [`DENSE_ROW_HEIGHT`].
+///
+/// The row is one line of text: a cell's content is cut at its edge rather
+/// than growing the row, so a long cell never makes the table taller.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `widths` - the columns' widths, from [`column_widths`].
+/// * `selected` - whether the row is selected.
+/// * `cell` - draws cell `column` into the ui it is given.
+///
+/// # Returns
+///
+/// The row's response, hovered while the pointer is over it.
+pub fn dense_table_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    widths: &[f32],
+    selected: bool,
+    cell: impl FnMut(&mut egui::Ui, usize),
+) -> Response {
+    ROWS_LAID_OUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    row_with_height(ui, palette, widths, DENSE_ROW_HEIGHT, selected, cell)
+}
+
+/// Draw one row `height` points tall: its state layer, its divider and its
+/// cells.
+fn row_with_height(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    widths: &[f32],
+    height: f32,
+    selected: bool,
     mut cell: impl FnMut(&mut egui::Ui, usize),
 ) -> Response {
     let m3 = &palette.m3;
-    let size = Vec2::new(table_width(widths), ROW_HEIGHT);
+    let size = Vec2::new(table_width(widths), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     if selected {
         ui.painter()
@@ -242,8 +287,7 @@ pub fn table_row(
     );
     let mut x = rect.left();
     for (index, width) in widths.iter().enumerate() {
-        let cell_rect =
-            Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(*width, ROW_HEIGHT));
+        let cell_rect = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(*width, height));
         x += width + COLUMN_GAP;
         let mut cell_ui = ui.new_child(
             egui::UiBuilder::new()

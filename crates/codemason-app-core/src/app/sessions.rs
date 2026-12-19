@@ -2174,6 +2174,7 @@ impl App {
     /// which described the transcript that has just been deleted.
     fn reset_view_transcript(&mut self) {
         self.session.messages.clear();
+        self.session.tool_list_views.clear();
         self.session.scroll_offset = 0;
         self.session.force_new_message = false;
         self.session.last_prompt.clear();

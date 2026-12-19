@@ -953,6 +953,28 @@ blank). With no `i18n` config section, a non-English `LANG`/`LC_ALL` with an
 installed catalog enables translation automatically. A catalog is JSON:
 `{"locale":"fr","messages":{"status.project":"Projet : "}}`.
 
+### Lazy tool loading
+
+With a large catalogue (built-in tools plus MCP servers), `/tools lazy on`
+advertises only the core base set plus two meta-tools - `tool_search` (find a
+deferred tool and its bundle without sending schemas) and `load_tools` (append a
+tool or a whole bundle, e.g. `{"bundles": ["git"]}`) - and appends what the model
+loads, in load order, so the prompt prefix stays byte-identical within a session
+epoch. `/tools lazy off` returns to the full registry (the default); `/tools lazy
+auto[:N]` defers only when the deferred definitions exceed `N`% of the model's
+context window, decided once per session; `/tools lazy show` reports the mode,
+the threshold, the pinned bundles and the epoch's counts; `/tools lazy refresh`
+starts a new epoch. `tools.lazy_load.always_load` pins bundles into the base set
+from the first request, and `/tools list` prints the registry as a grouped,
+four-column table (Tool, Status, Source, Summary) with a summary line and bundle
+sections (`git - 19 tools`), the Status column naming each tool's status
+(`sent`, `pinned`, `loaded`, `deferred`, `not sent`); `/tools list <filter>`
+narrows it by bundle name, status word or tool-name substring. Calling a
+deferred tool that was not loaded is refused with the bundle and the
+`load_tools` call that would make it callable, and the Context panel and
+`tool_info` report the advertised and deferred counts separately. See
+`docs/howtos/lazytools.md` and `docs/howtos/slashcommands/tools.md`.
+
 ---
 
 ## 6b-2. Format Files After Edits
@@ -2444,8 +2466,11 @@ The GUI supports mouse interaction:
 - **Drag a pane tab** — move, split or float a dockable pane; the layout is
   saved and restored on the next start (see `GUI-QUICKSTART.md`, "Panes and
   layout").
-- **Right-click** — opens a context menu in the prompt: **Copy**, **Cut** or
-  **Paste**. In provider-setup dialogs right-click pastes into the active field.
+- **Right-click** — opens a context menu: **Copy**, **Cut** or **Paste** on the
+  prompt, and **Cut**, **Copy**, **Paste** or **Select all** on any dialog text
+  field (the field it is opened on takes the keyboard and keeps the selection
+  the click landed on; Cut and Copy are disabled in a masked field and without
+  a selection).
 
 Pasting via right-click or **`Ctrl+V` | `Cmd+V`** behaves the same way: any
 active selection is replaced by the pasted text. Press **`Alt+V`** (Linux/Windows)
@@ -2457,10 +2482,12 @@ The dialog text fields behave the same way. In the project **Properties**
 dialog's description, the **New session** dialog's name and branch, **Rename**
 and all seven `/loop` setup fields:
 
-- A click places the caret on the character it landed on, and dragging selects.
-- **`Ctrl+A` | `Cmd+A`**, **`Ctrl+C` | `Cmd+C`**, **`Ctrl+X` | `Cmd+X`** and
-  **`Ctrl+V` | `Cmd+V`** select all, copy, cut and paste, replacing any active
-  selection.
+- A click places the caret on the character it landed on, and dragging selects;
+  a right-click opens the Cut / Copy / Paste / Select all menu on every dialog
+  text field.
+- **`Ctrl+A` | `Cmd+A`**, **`Ctrl+C` | `Cmd+C`**, **`Ctrl+X` | `Cmd+X`**,
+  **`Ctrl+V` | `Cmd+V`** (and **`Ctrl+Shift+V`** | **`Cmd+Shift+V`**) select
+  all, copy, cut and paste, replacing any active selection.
 - **`Tab`** and **`Shift+Tab`** move between the fields, and typing goes to the
   field the Tab selected.
 - **`Enter`** or **`Esc`** sees what you just typed or pasted, even when the

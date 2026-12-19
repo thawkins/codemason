@@ -103,7 +103,15 @@ use serde_json::Value;
 ///
 /// **Recomputed for `trigger_add`** (dynamic trigger rules, FR-002): one
 /// legitimate addition, 156 -> 157, in a new `trigger` family.
-const FR030_TOTAL: usize = 157;
+///
+/// **Recomputed for `tool_search`** (spec `metatoolspec` FR-005, the lazy-load
+/// discovery meta-tool): one legitimate addition, 157 -> 158, in the existing
+/// `none` family.
+///
+/// **Recomputed for `load_tools`** (spec `metatoolspec` FR-006, the lazy-load
+/// loading meta-tool): one legitimate addition, 158 -> 159, in the existing
+/// `none` family.
+const FR030_TOTAL: usize = 159;
 
 /// One canary family per T-041 §2.1: the pair whose split tells a family count
 /// taken from `permission_category()` from one taken off the name prefix.
@@ -340,8 +348,14 @@ fn test_the_registry_names_match_the_recorded_after_rename_digest() {
     //
     // Recomputed for the 157-name surface with `trigger_add`; `e3e053b2...`
     // was the 156-name digest.
+    //
+    // Recomputed for the 158-name surface with `tool_search` (spec
+    // `metatoolspec` FR-005); `d79f0f98...` was the 157-name digest.
+    //
+    // Recomputed for the 159-name surface with `load_tools` (spec
+    // `metatoolspec` FR-006); `220d6995...` was the 158-name digest.
     const AFTER_RENAME_DIGEST: &str =
-        "d79f0f98c9d6453639d70a64511e9007d7c2e4116506d072545ea49ad5711498";
+        "2d94cb666b43a8a87b58e112016469a8efcc2e725724603959eb5a1b4c55c261";
     assert_eq!(
         names_digest(&names),
         AFTER_RENAME_DIGEST,
@@ -779,13 +793,14 @@ async fn test_commands_info_catalogue_is_intact_and_names_no_retired_tool() {
          not the `TOOLS_SUBS` table every `/tools` reader shares"
     );
     // Every advertised subcommand must be one the handler acts on: the fixed
-    // words the dispatch arm matches. The seven family-visibility switches that
-    // used to sit beside them are gone with tool-family visibility.
+    // words the dispatch arm matches (`lazy` is the meta-tool lazy-loading
+    // switch, spec `metatoolspec` FR-002). The seven family-visibility switches
+    // that used to sit beside them are gone with tool-family visibility.
     for sub in &subcommands {
         assert!(
-            matches!(*sub, "list" | "show" | "help"),
+            matches!(*sub, "list" | "show" | "lazy" | "help"),
             "FR-030: `commands_info` advertises `/tools {sub}`, which is not one of \
-             `list`, `show`, `help`"
+             `list`, `show`, `lazy`, `help`"
         );
     }
 }

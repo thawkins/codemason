@@ -31,6 +31,7 @@ pub mod retention;
 pub mod runtime_flag;
 pub mod security_analyzer;
 pub mod tools;
+pub mod tools_lazy_load;
 pub mod trigger;
 pub mod user_dirs;
 pub mod websearch;
@@ -68,11 +69,12 @@ pub use permission::{
 pub use plugins::{MarketplaceEntry, PluginStoreEndpoint, PluginStoresConfig, PluginsConfig};
 pub use security_analyzer::{AnalyzerModelRef, SecurityAnalyzerConfig};
 pub use tools::{AliasesConfig, RetiredAliasSpelling, TOOLS_ALIASES_KEY, ToolsConfig};
+pub use tools_lazy_load::{CORE_BUNDLE_NAME, LazyLoadMode, ToolsLazyLoadConfig};
 pub use trigger::{McpNotificationMode, TriggerConfig};
 pub use websearch::{SEARCH_ENGINES, WebsearchConfig};
 
 /// Re-synchronise every process-wide runtime flag (`yolo`, `edit_log`,
-/// `activity_log`, `gcf`) from an already-loaded [`Config`].
+/// `activity_log`, `gcf`, `tools.lazy_load`) from an already-loaded [`Config`].
 ///
 /// Callers that have just loaded or rewritten the config pass the values they
 /// already hold here instead of reaching into each module, so the "which
@@ -83,6 +85,9 @@ pub fn sync_runtime_flags(config: &Config) {
     edit_log::sync_from_config_value(config.edit_log);
     activity_log::sync_from_config_value(config.activity_log);
     gcf::sync_from_config_value(config.gcf.enabled);
+    // Lazy tool loading (spec `metatoolspec` FR-002, FR-012): the process-wide
+    // mode the request builder reads; `off` keeps the eager tool array.
+    tools_lazy_load::sync_from_config_value(config.tools.lazy_load.mode);
     // UI i18n (spec `openhands` FR-027): resolve the locale + catalogue from the
     // loaded section (or the ambient locale when the section is absent) so the
     // status bar and help surface render the configured language immediately.

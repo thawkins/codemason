@@ -502,6 +502,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
 /// * `ctx` - the frame's context, before the router reads input.
 /// * `app` - the App whose dialog state is read.
 pub fn prepare(ctx: &egui::Context, app: &mut App) {
+    // A text field's context menu takes Esc for itself, closing the menu without
+    // closing the dialog behind it.
+    text_field::close_menu_on_escape(ctx);
     banner::prepare(ctx, app);
     // A bound dialog field applies this frame's typing while the dialog is
     // drawn, which runs after the router, so a key press that follows an edit
@@ -529,7 +532,21 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
         Some(ActiveDialog::LoopSetup) => loop_setup::prepare(ctx, app),
         Some(ActiveDialog::ContextMenu) => context_menu::prepare(ctx, app),
         Some(ActiveDialog::Palette) => palette::prepare(ctx),
-        Some(ActiveDialog::ConnectorStore) => stores::prepare_connector_store(ctx, app),
+        Some(ActiveDialog::ConnectorStore) => {
+            stores::prepare_connector_store(ctx, app);
+            // The catalogue's search field is painted over an App-owned query,
+            // not an egui editor, so a paste the server-address prompt did not
+            // take travels the router as the characters it carries.
+            if !ctx.text_edit_focused() {
+                rewrite_pastes_as_text(ctx);
+            }
+        }
+        Some(ActiveDialog::PluginStore) => {
+            // The plugin catalogue's painted search field, as the connector one.
+            if !ctx.text_edit_focused() {
+                rewrite_pastes_as_text(ctx);
+            }
+        }
         Some(
             ActiveDialog::ConfigSavePicker
             | ActiveDialog::ThemeEditor
@@ -537,7 +554,6 @@ pub fn prepare(ctx: &egui::Context, app: &mut App) {
             | ActiveDialog::HistoryPicker
             | ActiveDialog::RouterSave
             | ActiveDialog::Router
-            | ActiveDialog::PluginStore
             | ActiveDialog::BackendPanel
             | ActiveDialog::McpDiscover
             | ActiveDialog::PluginsList
@@ -805,7 +821,12 @@ fn apply_caret_press(app: &mut App, press: &text_field::ValuePress) {
         }
         Some(ActiveDialog::Provider) => {
             if let Some(field) = provider::caret_field_for_label(app, label) {
-                app.provider_setup_set_caret(field, index);
+                // A right-click on an inactive field makes that field the active
+                // one, so the menu's Cut and Copy act on it; on the field already
+                // active it keeps the selection the field's menu copies.
+                if !press.secondary || !provider::field_active(app, field) {
+                    app.provider_setup_set_caret(field, index);
+                }
             }
         }
         Some(ActiveDialog::PluginStore) => {

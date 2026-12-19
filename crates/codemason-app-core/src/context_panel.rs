@@ -228,6 +228,16 @@ pub struct ContextView {
     pub stream_out_bytes: u64,
     /// Bytes streamed from the model this session.
     pub stream_in_bytes: u64,
+    /// Tool definitions the next request advertises (spec `metatoolspec`
+    /// FR-018).
+    pub tool_advertised_count: usize,
+    /// Tool definitions deferred behind `load_tools` (0 with lazy mode off).
+    pub tool_deferred_count: usize,
+    /// Tools loaded into the session's adopted set.
+    pub tool_loaded_count: usize,
+    /// Estimated tokens of the deferred definitions; not part of the used
+    /// total because the request does not send them.
+    pub tool_deferred_tokens: u64,
 }
 
 impl ContextView {
@@ -267,6 +277,15 @@ impl ContextView {
                 .map_or_else(|| "unknown".to_string(), format_tokens),
             format_percent(self.free_percent)
         ));
+        if self.tool_deferred_count > 0 {
+            lines.push(format!(
+                "Deferred tools  {}  {}  ({} loaded, {} advertised)",
+                self.tool_deferred_count,
+                format_tokens(self.tool_deferred_tokens),
+                self.tool_loaded_count,
+                self.tool_advertised_count,
+            ));
+        }
         lines.push(format!("Streamed  {}", self.streamed_text()));
         lines
     }
@@ -465,5 +484,9 @@ pub fn context_view(
         rows,
         stream_out_bytes,
         stream_in_bytes,
+        tool_advertised_count: snapshot.tool_advertised_count,
+        tool_deferred_count: snapshot.tool_deferred_count,
+        tool_loaded_count: snapshot.tool_loaded_count,
+        tool_deferred_tokens: snapshot.tool_deferred_tokens,
     }
 }

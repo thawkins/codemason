@@ -172,6 +172,12 @@ mod test_tools_config;
 #[path = "test_tools_config_load.rs"]
 mod test_tools_config_load;
 
+#[path = "test_tools_lazy_load_config.rs"]
+mod test_tools_lazy_load_config;
+
+#[path = "test_tools_lazy_load_runtime.rs"]
+mod test_tools_lazy_load_runtime;
+
 #[path = "test_user_dirs_helpers.rs"]
 mod test_user_dirs_helpers;
 

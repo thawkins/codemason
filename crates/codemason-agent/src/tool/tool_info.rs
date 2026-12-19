@@ -170,8 +170,28 @@ impl Tool for ToolInfoTool {
     async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let entries = registry_snapshot(&ctx.tool_registry);
         let total = entries.len();
+        // FR-018: while the session holds an adopted set (lazy mode), the
+        // advertised, deferred and loaded counts come from that one set - the
+        // source the request is built from - beside the whole-registry total.
+        // Without a set nothing is deferred and every tool is advertised.
+        let accounting = ctx
+            .tool_registry
+            .adopted_sets()
+            .get(&ctx.session_id)
+            .map(|set| set.accounting());
+        let (advertised, deferred, loaded) = match accounting {
+            Some(accounting) => (
+                accounting.advertised,
+                accounting.deferred,
+                accounting.loaded,
+            ),
+            None => (total, 0, 0),
+        };
         let value = json!({
             "total": total,
+            "advertised": advertised,
+            "deferred": deferred,
+            "loaded": loaded,
             "tools": entries,
         });
         Ok(ToolOutput {

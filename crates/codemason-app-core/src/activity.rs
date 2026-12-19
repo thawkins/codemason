@@ -127,6 +127,7 @@ impl ActivitySummary {
             // into a run would hide the reason the session woke.
             | TranscriptBlock::Autofix { .. }
             | TranscriptBlock::Notice(_)
+            | TranscriptBlock::ToolList(_)
             | TranscriptBlock::Image { .. }
             | TranscriptBlock::Activity(_)
             | TranscriptBlock::Diff(_)

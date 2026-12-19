@@ -2298,35 +2298,136 @@ impl App {
     }
 
     /// Build the `/tools` report: every registered tool, with the source it
-    /// comes from and a one-line description.
+    /// comes from, whether the model is offered it, and a one-line description.
     ///
-    /// Every registered tool is listed - there is no family switch that hides a
-    /// tool from the model, so the listing and the tool definitions the agent
-    /// sends are the same set.
-    pub(crate) fn render_tool_list(&self) -> String {
-        let defs = self.session_processor.tool_registry.definitions();
+    /// Every registered tool is listed, including the ones the model does not
+    /// receive: a session is offered only the forge family of its checkout's
+    /// hosting system, so the other family's tools are filtered out of the
+    /// outbound definitions by
+    /// [`filter_forge_tools`](codemason_agent::tool::filter_forge_tools). Their
+    /// `Model` column says `not sent`, and a frontend draws those names in its
+    /// error colour ([`crate::message_blocks::split_tool_list`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `forge` - the hosting system of the session's checkout, if any, as
+    ///   [`SessionProcessor::repo_forge_kind`] reads it.
+    /// * `filter` - the optional `/tools list <filter>` argument (FR-036): a
+    ///   bundle name, a status word or a tool-name substring.
+    ///
+    /// # Returns
+    ///
+    /// The report as Markdown source, a `|`-table so the columns line up in the
+    /// GUI's Markdown viewer instead of running together as one paragraph, and
+    /// the `ToolTableView` built beside it from the same rows (spec
+    /// `metatoolspec` NFR-005: one build per command, reused by the GUI block),
+    /// or `None` when `filter` matched nothing (the caller prints the usage
+    /// line and changes nothing).
+    pub(crate) fn render_tool_list(
+        &self,
+        forge: Option<codemason_agent::project::RemoteKind>,
+        filter: Option<&str>,
+    ) -> Option<(String, crate::tool_list_view::ToolTableView)> {
+        let registry = &self.session_processor.tool_registry;
+        let defs = registry.definitions();
         if defs.is_empty() {
-            return String::from("From: /tools\n\nNo tools are registered.\n");
+            let empty = crate::tool_list_view::ToolTableView::default();
+            return filter.is_none().then(|| {
+                (
+                    String::from("From: /tools\n\nNo tools are registered.\n"),
+                    empty,
+                )
+            });
         }
-        // A Markdown table, so the descriptions line up in the GUI's Markdown
-        // viewer instead of running together as one paragraph.
-        let rows: Vec<Vec<String>> = defs
+        // The definitions the next request carries: the same filter the agent
+        // loop applies to the outbound tool list, so a row that says `sent` is a
+        // tool the model is actually offered.
+        let sent: std::collections::HashSet<String> = codemason_agent::tool::filter_forge_tools(
+            std::sync::Arc::clone(&defs),
+            forge,
+            &codemason_agent::tool::alias_table::AliasTable::default(),
+        )
+        .iter()
+        .map(|def| def.name.clone())
+        .collect();
+        // With an adopted set (lazy mode) the Model column is the tool's status
+        // in that set - sent, pinned, loaded, deferred, or `not sent` for one
+        // the session's filters withhold (spec `metatoolspec` FR-011, FR-017).
+        // Without one (lazy mode off) it is the eager array's sent/not-sent
+        // split, exactly as before.
+        let adopted = self
+            .session
+            .session_id
+            .as_ref()
+            .and_then(|session_id| self.session_processor.adopted_sets().get(session_id));
+        let catalogue = codemason_agent::tool::lazy_load::ToolCatalogue::build(registry);
+        let rows: Vec<crate::message_blocks::ToolListRow> = defs
             .iter()
             .map(|def| {
+                // A tool the checkout's filters withhold (the other forge
+                // family, an allowlist entry) is `not sent` whichever set the
+                // session holds: an epoch started outside a turn is built from
+                // the unfiltered registry, so `status_of` alone would call it
+                // `deferred` (spec `metatoolspec` FR-017).
+                let status = if !sent.contains(&def.name) {
+                    crate::message_blocks::ToolModelStatus::NotSent
+                } else if let Some(set) = adopted.as_ref() {
+                    match set.status_of(&def.name) {
+                        Some(codemason_agent::tool::lazy_load::AdoptedStatus::Sent) => {
+                            crate::message_blocks::ToolModelStatus::Sent
+                        }
+                        Some(codemason_agent::tool::lazy_load::AdoptedStatus::Pinned) => {
+                            crate::message_blocks::ToolModelStatus::Pinned
+                        }
+                        Some(codemason_agent::tool::lazy_load::AdoptedStatus::Loaded) => {
+                            crate::message_blocks::ToolModelStatus::Loaded
+                        }
+                        Some(codemason_agent::tool::lazy_load::AdoptedStatus::Deferred) => {
+                            crate::message_blocks::ToolModelStatus::Deferred
+                        }
+                        None => crate::message_blocks::ToolModelStatus::NotSent,
+                    }
+                } else {
+                    crate::message_blocks::ToolModelStatus::Sent
+                };
+                crate::message_blocks::ToolListRow {
+                    name: def.name.clone(),
+                    status,
+                    sent_to_model: status.sent_to_model(),
+                    bundle: catalogue.bundle_of(&def.name).map(str::to_string),
+                    source: self.tool_source(registry, &def.name),
+                    description: def.description.clone(),
+                }
+            })
+            .collect();
+        let view = crate::tool_list_view::ToolTableView::build(&rows);
+        let view = match filter {
+            Some(filter) => view.filtered(filter)?,
+            None => view,
+        };
+        // The flat FR-040 record: one row per registered tool in FR-034
+        // section order, so a filtered report lists only what matched while
+        // the FR-030 guard still reads the count from `Tools (N total):`.
+        let rows: Vec<Vec<String>> = view
+            .sections
+            .iter()
+            .flat_map(|section| section.rows.iter())
+            .map(|row| {
                 vec![
-                    codemason_types::mdtable::cell(&def.name),
-                    codemason_types::mdtable::cell(
-                        &self.tool_source(&self.session_processor.tool_registry, &def.name),
-                    ),
-                    codemason_types::mdtable::cell(&def.description),
+                    codemason_types::mdtable::cell(&row.name),
+                    row.status.label().to_string(),
+                    codemason_types::mdtable::cell(&row.source),
+                    codemason_types::mdtable::cell(&row.description),
                 ]
             })
             .collect();
-        format!(
-            "From: /tools\n\nTools ({} total):\n\n{}",
+        let text = format!(
+            "From: /tools\n\nTools ({} total):\n\n{}\n\n{}",
             defs.len(),
-            codemason_types::mdtable::table(&["Tool", "Source", "Description"], rows)
-        )
+            view.summary_line(),
+            codemason_types::mdtable::table(&["Tool", "Model", "Source", "Description"], rows)
+        );
+        Some((text, view))
     }
 
     /// Resolve where a registered tool is provided from, for the `/tools`
