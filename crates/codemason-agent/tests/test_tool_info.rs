@@ -121,6 +121,78 @@ async fn test_tool_info_lists_every_tool_and_reports_categories() {
     assert_eq!(tool_info_entry["source"], "internal");
 }
 
+#[tokio::test]
+async fn test_tool_info_reports_advertised_deferred_and_loaded_from_the_adopted_set() {
+    // FR-018: with a session adopted set the advertised/deferred/loaded counts
+    // come from that set, and `total` keeps reporting the whole registry.
+    use codemason_agent::tool::lazy_load::{AdoptedSet, EpochReason, ToolCatalogue};
+
+    let registry_handle = Arc::new(create_default_registry());
+    let tool = registry_handle
+        .get("tool_info")
+        .expect("tool_info registered");
+    let mut ctx = registry_ctx();
+    let catalogue = Arc::new(ToolCatalogue::build(&registry_handle));
+    let mut set = AdoptedSet::new(
+        1,
+        EpochReason::SessionStart,
+        registry_handle.definitions(),
+        catalogue,
+        &[],
+    );
+    let catalogue_total: usize = set
+        .catalogue()
+        .bundles()
+        .iter()
+        .map(|bundle| bundle.tools.len())
+        .sum();
+    let git = set
+        .catalogue()
+        .get("git")
+        .expect("git bundle")
+        .tools
+        .clone();
+    assert_eq!(set.append("git", git).len(), 19);
+    let accounting = set.accounting();
+    assert_eq!(accounting.advertised, set.names().len());
+    assert_eq!(accounting.loaded, 19);
+    assert_eq!(accounting.deferred, catalogue_total - accounting.advertised);
+    registry_handle.adopted_sets().install(&ctx.session_id, set);
+    ctx.tool_registry = registry_handle.clone();
+
+    let output = tool.execute(json!({}), &ctx).await.expect("execute ok");
+    let parsed = parse_output_json(&output);
+
+    assert_eq!(
+        parsed["total"].as_u64().expect("total") as usize,
+        registry_handle.list().len(),
+        "the existing `total` field still reports the whole registry"
+    );
+    assert_eq!(
+        parsed["advertised"].as_u64().expect("advertised") as usize,
+        accounting.advertised
+    );
+    assert_eq!(
+        parsed["deferred"].as_u64().expect("deferred") as usize,
+        accounting.deferred
+    );
+    assert_eq!(parsed["loaded"].as_u64().expect("loaded") as usize, 19);
+    // Without an adopted set, everything is advertised and nothing is deferred.
+    let mut plain_ctx = registry_ctx();
+    plain_ctx.tool_registry = Arc::new(create_default_registry());
+    let output = tool
+        .execute(json!({}), &plain_ctx)
+        .await
+        .expect("execute ok");
+    let parsed = parse_output_json(&output);
+    assert_eq!(
+        parsed["advertised"].as_u64().expect("advertised") as usize,
+        parsed["total"].as_u64().expect("total") as usize
+    );
+    assert_eq!(parsed["deferred"].as_u64().expect("deferred"), 0);
+    assert_eq!(parsed["loaded"].as_u64().expect("loaded"), 0);
+}
+
 // ---------------------------------------------------------------------------
 // commands_info
 // ---------------------------------------------------------------------------

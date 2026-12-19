@@ -805,7 +805,30 @@ against a remembered number:
 | `/bug-report` `Tools registered` line | `list().len()` | GUI case 2 |
 
 `/tools list` reports every tool the registry holds - the same set `definitions()`
-returns and the same set sent to the provider - so its row count is the tool count.
+returns - so its row count is the tool count, in every lazy mode too (spec
+`metatoolspec` FR-030: lazy mode changes a row's status, never the set of
+rows). It renders the report as a grouped, four-column table (spec `metatoolspec`
+FR-034-FR-041): a summary line naming the total and each status present
+(`159 tools - 10 sent, 149 deferred`), then bundle sections (`core` first, then
+the permission families alphabetically, then `mcp:*`, then `plugin:*`, each
+headed `git - 19 tools`), with the columns Tool, Status, Source and Summary (the
+description's first sentence, one line, capped at 80 characters with `…`, or
+`(no description)`). The GUI draws it as a Material table - a Status chip carrying
+the status word as well as its colour, the full description on hover or opened in
+place by a click, only the rows in view laid out per frame - and the plain-text
+frontends (headless CLI, terminal `messages_to_lines`, copy-out) print the same
+rows as fixed-width columns; `/tools list <filter>` (alias `/tools show <filter>`)
+narrows it by bundle name, status word or tool-name substring, stating `Showing
+19 of 159 tools - ...`, and a filter matching nothing is a usage error. The
+message text itself stays the flat `| Tool | Model | Source | Description |`
+Markdown record (`FR-040`), whose `Model` column says which of the tools the next
+request carries: `sent` (a base-set core or meta-tool), `pinned` (a bundle named
+by `tools.lazy_load.always_load`), `loaded` (appended this epoch by `load_tools`),
+`deferred` (reachable through `tool_search` and `load_tools`, not advertised) or
+`not sent` (withheld by a filter - the forge family of the checkout's hosting
+system, which `filter_forge_tools` removes, or another filter of `metatoolspec`
+FR-010). The GUI draws `not sent` names in the error colour and `deferred` names
+in a distinct, non-error colour, with `pinned`/`loaded` status words muted.
 The family is the leading segment of `permission_category()`, never the tool name:
 `team_wait` reports `agent:spawn`, so the split is `agent` 5 / `team` 20 and a
 name-prefix reading gives the wrong 3 / 21 for the same 150 total. (`agent` grew
@@ -3443,7 +3466,7 @@ reason it failed (FR-014).
 | `/websearch help` | Show `/websearch` subcommand help |
 | `/websearch test` | Test configured web-search backends; the report (like a `/websearch` search's) is queued and shown in the session that ran it |
 | `/webapi enable\|disable\|help` | Manage the HTTP REST API |
-| `/tools` | List every registered tool: `/tools list` (alias `show`) prints the registry with each tool's source and description, `/tools help` prints help |
+| `/tools` | List every registered tool or control lazy loading: `/tools list [<filter>]` (alias `show`) prints the registry as a grouped four-column table (Tool, Status, Source, Summary) with a summary line and bundle sections (`git - 19 tools`), the filter naming a bundle, a status word (`sent`, `pinned`, `loaded`, `deferred`, `not sent`) or a tool-name substring (`log`); `/tools lazy on\|off\|auto[:N]\|show\|refresh\|help` sets and persists the lazy-load mode, reports the epoch's counts or starts a new epoch; `/tools help` prints help (spec `metatoolspec`) |
 | `/codeindex on\|off` | Enable/disable code index |
 | `/codeindex lang <language>` | Filter code index by language |
 | `/gcf on\|off\|show\|help` | Toggle GCF token-efficient tool-result encoding; `show` reports state and source |

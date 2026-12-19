@@ -398,8 +398,13 @@ mod test_tasks_panel_gui;
 mod test_teams_tui_gui;
 #[path = "test_template_dialog_gui.rs"]
 mod test_template_dialog_gui;
+#[path = "test_text_field_clipboard.rs"]
+mod test_text_field_clipboard;
 #[path = "test_title_bar.rs"]
 mod test_title_bar;
+
+#[path = "test_tool_list_gui.rs"]
+mod test_tool_list_gui;
 #[path = "test_websearch_dialog_gui.rs"]
 mod test_websearch_dialog_gui;
 #[path = "test_websearch_test_dialog_gui.rs"]

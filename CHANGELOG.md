@@ -1,5 +1,73 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `/tools list` is now a readable table (spec `metatoolspec` FR-034-FR-041): the
+  reply opens with a summary line naming the registered tool count and how many
+  carry each status present (`159 tools - 10 sent, 149 deferred`), the rows are
+  grouped into bundle sections (`core` first, then the permission families
+  alphabetically, then `mcp:*`, then `plugin:*`, each headed `git - 19 tools`,
+  rows sorted by tool name), and the table has four columns - Tool, Status,
+  Source and Summary (the description's first sentence, one line, newlines/tabs/`|`
+  collapsed, cut at 80 characters with `…`, `(no description)` when empty). The
+  desktop GUI draws it as a Material table with the Status cell as a chip
+  carrying the status word as well as its colour, the tool's full description
+  reachable on hover or by clicking the row to open it in place, and only the
+  rows in view laid out each frame; the headless CLI, terminal and copy-out text
+  print the same rows as fixed-width columns. `/tools list <filter>` (alias
+  `/tools show <filter>`) narrows the report by bundle name (`git`, `mcp:files`),
+  status word (`sent`, `pinned`, `loaded`, `deferred`, `not sent`) or tool-name
+  substring (`log`), stating `Showing 19 of 159 tools - ...`; a filter matching
+  nothing is a usage error (`tools error`). The message text stays the flat
+  `| Tool | Model | Source | Description |` Markdown record, so copying the reply
+  and the FR-030 guard read the same rows. See
+  `docs/howtos/slashcommands/tools.md`.
+- Desktop GUI: every dialog text field now supports Cut, Copy, Paste and Select
+  all: a right-click opens a Material context menu on the field (which takes
+  the keyboard and keeps the selection the click landed on, with Cut and Copy
+  disabled in a masked field and without a selection), and `Ctrl+Shift+V`
+  (`Cmd+Shift+V`) pastes as `Ctrl+V` does in every field, the prompt included.
+  Painted App-owned fields (provider setup, connector/plugin catalogue search
+  and the connector server-address prompt) get the same menu, and the catalogue
+  search field now takes pasted text.
+- Lazy tool loading (spec `metatoolspec`): `/tools lazy on` advertises only the
+  core base set plus two meta-tools — `tool_search` (search the deferred
+  catalogue for a tool, its bundle and a one-line summary, without schemas) and
+  `load_tools` (append a tool or a whole bundle to the session's adopted set) —
+  and loads every other tool on demand. Modes are `off` (the default, unchanged
+  behaviour), `on` and `auto[:N]` (defer only when the deferred definitions
+  exceed `N`% of the model's context window, decided once per session and never
+  flipped), configured under `tools.lazy_load` (`mode`, `auto_threshold_percent`,
+  `always_load` pinned bundles) and persisted by `/tools lazy on|off|auto[:N]`.
+  The wire tool array is the base set plus one contiguous, name-sorted block per
+  load, append-only within a session epoch so the prompt cache prefix stays
+  valid; the deferred-bundle manifest and the prompt's tool reference are frozen
+  per epoch, and a load changes the tool array only. `/tools lazy show` reports
+  the mode, threshold, pins and the epoch's advertised/sent/pinned/loaded/deferred
+  counts, `/tools lazy refresh` and `/compact` start a new epoch. Calling a
+  deferred tool that was never loaded is refused naming its bundle and the
+  `load_tools` call; `load_tools` refuses unknown or filtered tools leaving the
+  set unchanged; a tool unregistered mid-epoch keeps its slot and drops from the
+  next request with one warning; and a lazy-resolution failure fails open to the
+  eager array with one warning per session per epoch. `/tools list` gained the
+  `pinned`, `loaded` and `deferred` statuses (with `sent`/`not sent` in `off`
+  mode), the GUI colours `not sent` in the error colour and `deferred` in the
+  warning colour, and the Context panel, `tool_info` and `/tools lazy show`
+  report the advertised/deferred/loaded counts from the same adopted set. See
+  `docs/howtos/lazytools.md`.
+- `/tools list` now names the tools the model is not sent. The report has a
+  `Model` column for every registered tool: `sent`, `pinned`, `loaded`,
+  `deferred` or `not sent` in lazy mode, and `sent` / `not sent` with lazy mode
+  off, filled from the session's adopted set and the same `filter_forge_tools`
+  filter the agent loop applies to the outbound tool definitions, so a GitHub
+  checkout's `gitlab_*` tools (or a GitLab checkout's `github_*` ones, or both
+  families where the directory has neither remote) read `not sent` while the
+  rest of the registry reads `sent`. The desktop GUI draws the withheld tools'
+  names in red and the deferred ones in the warning colour; the message text
+  stays a Markdown table for copy and the plain frontends.
+
 ## [1.0.193] - 2026-12-19
 
 ### Added

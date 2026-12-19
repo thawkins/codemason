@@ -64,6 +64,45 @@ pub fn forward_copies(ctx: &egui::Context) {
     }
 }
 
+/// Turn a `Ctrl+Shift+V` (or `Cmd+Shift+V` on macOS) press into the window's
+/// paste request, as `Ctrl+V` already is.
+///
+/// `egui-winit` translates only the unshifted chord into an [`egui::Event::Paste`],
+/// so without this the shifted chord reaches a dialog field as a plain key press
+/// nothing applies. Removing it and requesting a paste gives the focused editor
+/// the same paste event `Ctrl+V` produces.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the prompt and dialogs read input.
+pub fn request_paste_for_shift_chord(ctx: &egui::Context) {
+    let shifted = ctx.input(|input| input.events.iter().any(is_shift_paste_key));
+    if !shifted {
+        return;
+    }
+    ctx.input_mut(|input| {
+        input.events.retain(|event| !is_shift_paste_key(event));
+    });
+    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+}
+
+/// Whether `event` is a `Ctrl+Shift+V` (`Cmd+Shift+V`) key press.
+///
+/// # Arguments
+///
+/// * `event` - one of the frame's input events.
+fn is_shift_paste_key(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key {
+            key: egui::Key::V,
+            pressed: true,
+            modifiers,
+            ..
+        } if modifiers.command && modifiers.shift && !modifiers.alt
+    )
+}
+
 /// Stage the images pasted this frame as attachments, through app-core's
 /// clipboard-image step, and remove their events from the input.
 ///

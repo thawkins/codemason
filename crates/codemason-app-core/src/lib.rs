@@ -48,6 +48,7 @@ pub mod styled;
 pub mod syntax_highlight;
 pub mod text_utils;
 pub mod theme_tokens;
+pub mod tool_list_view;
 pub mod tracing_layer;
 pub mod transcript_prefs;
 pub mod usage_stats;

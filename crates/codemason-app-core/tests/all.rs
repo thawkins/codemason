@@ -744,6 +744,17 @@ mod test_thinking_selector;
 mod test_tool_display;
 #[path = "test_tool_event_state.rs"]
 mod test_tool_event_state;
+#[path = "test_tool_list.rs"]
+mod test_tool_list;
+
+#[path = "test_tool_list_view.rs"]
+mod test_tool_list_view;
+
+#[path = "test_tool_accounting.rs"]
+mod test_tool_accounting;
+
+#[path = "test_lazy_surfaces.rs"]
+mod test_lazy_surfaces;
 #[path = "test_transcript_context_menu.rs"]
 mod test_transcript_context_menu;
 #[path = "test_transcript_prefs.rs"]

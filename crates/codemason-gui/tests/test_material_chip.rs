@@ -6,7 +6,8 @@ mod support_material;
 
 use codemason_gui::icons::Icon;
 use codemason_gui::material::chip::{
-    ChipKind, DENSE_HEIGHT, HEIGHT, chip, chip_dense, chip_dense_capped, chip_dense_width,
+    ChipKind, DENSE_HEIGHT, HEIGHT, chip, chip_dense, chip_dense_capped, chip_dense_tinted,
+    chip_dense_width,
 };
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -169,4 +170,15 @@ fn test_material_chip_capped_dense_chip_fits_the_room_it_is_given() {
     assert!(width > 0.0, "the sample was measured");
     // The whole label is what a screen reader hears, however much of it fits.
     harness.get_by_label(long);
+}
+
+#[test]
+fn test_material_chip_dense_tinted_keeps_the_dense_height_and_its_label() {
+    let palette = support_material::palette();
+    let tint = egui::Color32::from_rgb(200, 30, 40);
+    let harness = support_material::builder().build_ui(move |ui| {
+        chip_dense_tinted(ui, &palette, ChipKind::Assist, None, "deferred", tint);
+    });
+    let rect = harness.get_by_label("deferred").rect();
+    assert!((rect.height() - DENSE_HEIGHT).abs() < 0.5);
 }

@@ -46,7 +46,7 @@ pub struct CommandCatalogEntry {
 /// The split from `--flags` is purely lexical (a leading `--` or `-h` marks a
 /// flag), so the accepted aliases `--help`, `-h` and `usage` stay out of the
 /// suggestion list.
-pub const TOOLS_SUBS: &[&str] = &["list", "show", "help"];
+pub const TOOLS_SUBS: &[&str] = &["list", "show", "lazy", "help"];
 
 /// Subcommand suggestions mirrored from `get_command_suggestions`
 /// (`crates/codemason-app-core/src/app/slash.rs`), which does not split plain
@@ -636,7 +636,7 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     },
     CommandCatalogEntry {
         trigger: "tools",
-        description: "List every registered tool: /tools (help) | /tools list|show | /tools help",
+        description: "List every registered tool or control lazy loading: /tools (help) | /tools list [<filter>]|show [<filter>] | /tools lazy on|off|auto[:N]|show|refresh|help | /tools help",
         subcommands: TOOLS_SUBS,
         flags: EMPTY,
     },

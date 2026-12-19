@@ -24,6 +24,9 @@
 //!   so they resolve by exact lookup and have no alias entry to advertise.
 //! - [`ToolsConfig::wire_trace`] (FR-017) writes each step's request body,
 //!   redacted, to `target/temp/wire-trace/<session>-<step>.json`.
+//! - [`ToolsConfig::lazy_load`] (spec `metatoolspec` FR-001) is the
+//!   `tools.lazy_load` block of lazy tool loading; see
+//!   [`crate::tools_lazy_load`].
 //!
 //! ## Four values, four meanings
 //!
@@ -52,6 +55,8 @@ use std::collections::BTreeMap;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+
+use crate::tools_lazy_load::ToolsLazyLoadConfig;
 
 /// The config path this section is read from, used verbatim in load errors so a
 /// reader is sent to the key they wrote.
@@ -83,6 +88,11 @@ pub struct ToolsConfig {
     /// send.
     #[serde(default, skip_serializing_if = "is_false")]
     pub wire_trace: bool,
+    /// Lazy tool loading (spec `metatoolspec` FR-001): the `tools.lazy_load`
+    /// block. Omitted while every field holds its default, so a file that never
+    /// set it keeps a byte-identical `codemason.json`.
+    #[serde(default, skip_serializing_if = "ToolsLazyLoadConfig::is_default")]
+    pub lazy_load: ToolsLazyLoadConfig,
 }
 
 impl ToolsConfig {
@@ -90,7 +100,10 @@ impl ToolsConfig {
     /// omitted from a serialised config.
     #[must_use]
     pub fn is_default(&self) -> bool {
-        self.aliases.is_unspecified() && !self.expose_alias_names && !self.wire_trace
+        self.aliases.is_unspecified()
+            && !self.expose_alias_names
+            && !self.wire_trace
+            && self.lazy_load.is_default()
     }
 
     /// Merge `other` (the higher-precedence overlay) into `self`.
@@ -108,6 +121,7 @@ impl ToolsConfig {
         self.aliases.merge_with(&other.aliases);
         self.expose_alias_names |= other.expose_alias_names;
         self.wire_trace |= other.wire_trace;
+        self.lazy_load.merge(&other.lazy_load);
     }
 
     /// Refuse every `tools.aliases` entry that names a retired codemason tool

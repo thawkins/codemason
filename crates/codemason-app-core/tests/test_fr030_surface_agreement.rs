@@ -66,7 +66,11 @@ use slash_support::{app_with_session, enter_project, last_message};
 /// expectation would agree with whatever the tree did.
 ///
 /// **Recomputed for `trigger_add`** (dynamic trigger rules, FR-002), 156 -> 157.
-const FR030_TOTAL: usize = 157;
+///
+/// **Recomputed for `tool_search`** (spec `metatoolspec` FR-005), 157 -> 158.
+///
+/// **Recomputed for `load_tools`** (spec `metatoolspec` FR-006), 158 -> 159.
+const FR030_TOTAL: usize = 159;
 
 /// An app in an isolated project with a live session.
 ///

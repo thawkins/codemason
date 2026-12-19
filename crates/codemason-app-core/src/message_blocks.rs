@@ -47,7 +47,7 @@ use codemason_types::sanitize_terminal::sanitize_terminal;
 
 use crate::message_lines::part_lines;
 use crate::message_text::{canonical_tool_name, capitalize_tool_name, is_agent_notice};
-use crate::styled::StyledLine;
+use crate::styled::{StyledLine, ThemeColor};
 
 /// Where a tool call is in its lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +101,194 @@ pub fn split_research_progress(text: &str) -> Option<&str> {
     (!name.is_empty() && !name.contains('`')).then_some(name)
 }
 
+/// The `Model` status of one `/tools list` row (spec `metatoolspec` FR-017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolModelStatus {
+    /// In the base set (a core tool or a meta-tool).
+    Sent,
+    /// Advertised from the first request by `tools.lazy_load.always_load`.
+    Pinned,
+    /// Appended to the adopted set this epoch by `load_tools`.
+    Loaded,
+    /// Reachable through `tool_search` and `load_tools`, not advertised.
+    Deferred,
+    /// Withheld by a filter (the forge family of another hosting system, or
+    /// another filter of FR-010).
+    NotSent,
+}
+
+impl ToolModelStatus {
+    /// Parse the `Model` cell's status word, or `None` for anything else.
+    #[must_use]
+    pub fn parse(cell: &str) -> Option<Self> {
+        match cell.trim() {
+            "sent" => Some(Self::Sent),
+            "pinned" => Some(Self::Pinned),
+            "loaded" => Some(Self::Loaded),
+            "deferred" => Some(Self::Deferred),
+            "not sent" => Some(Self::NotSent),
+            _ => None,
+        }
+    }
+
+    /// The status word the report's `Model` column prints.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sent => "sent",
+            Self::Pinned => "pinned",
+            Self::Loaded => "loaded",
+            Self::Deferred => "deferred",
+            Self::NotSent => "not sent",
+        }
+    }
+
+    /// Whether the model is offered the tool's definition: `sent`, `pinned`
+    /// and `loaded` are advertised, `deferred` and `not sent` are not.
+    #[must_use]
+    pub const fn sent_to_model(self) -> bool {
+        !matches!(self, Self::Deferred | Self::NotSent)
+    }
+
+    /// The colour a status word is drawn in (FR-037): `not sent` is the error
+    /// colour, `deferred` the warning colour, `pinned` and `loaded` muted, and
+    /// `sent` the default text colour (`None`).
+    #[must_use]
+    pub const fn colour(self) -> Option<ThemeColor> {
+        match self {
+            Self::Sent => None,
+            Self::Pinned | Self::Loaded => Some(ThemeColor::Muted),
+            Self::Deferred => Some(ThemeColor::Warning),
+            Self::NotSent => Some(ThemeColor::Error),
+        }
+    }
+
+    /// The colour the tool's *name* is drawn in (FR-017): withheld names keep
+    /// the error colour and deferred names take a distinct, non-error colour;
+    /// every advertised tool keeps the default colour.
+    #[must_use]
+    pub const fn name_colour(self) -> Option<ThemeColor> {
+        match self {
+            Self::NotSent => Some(ThemeColor::Error),
+            Self::Deferred => Some(ThemeColor::Warning),
+            Self::Sent | Self::Pinned | Self::Loaded => None,
+        }
+    }
+}
+
+/// One row of a `/tools list` report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolListRow {
+    /// The tool's registered name.
+    pub name: String,
+    /// The `Model` column's status (spec `metatoolspec` FR-017).
+    pub status: ToolModelStatus,
+    /// Whether the model is offered the tool, read from the `Model` column.
+    pub sent_to_model: bool,
+    /// The bundle that owns the tool, when the report names it.
+    ///
+    /// The flat `/tools list` record (FR-040) has no bundle column, so this is
+    /// `None` from the record alone; a grouped view fills it from the adopted
+    /// set's catalogue.
+    pub bundle: Option<String>,
+    /// Where the tool comes from: `internal`, `mcp:<id>` or `plugin:<id>`.
+    pub source: String,
+    /// The tool's one-line description.
+    pub description: String,
+}
+
+/// Split a `/tools list` report into its rows.
+///
+/// The report is `From: /tools`, a `Tools (N total):` line, then a Markdown
+/// table whose columns are the tool's name, its `Model` column (`sent`,
+/// `pinned`, `loaded`, `deferred` or `not sent`), its source and its
+/// description. Anything that does not hold that shape - the `/tools help`
+/// page, a usage warning, prose that merely quotes the header, or a `Model`
+/// cell outside the five status words - yields `None`, so it is left as
+/// Markdown.
+///
+/// # Arguments
+///
+/// * `text` - an assistant message's text.
+///
+/// # Returns
+///
+/// One [`ToolListRow`] per table row, or `None` when `text` is not a report.
+#[must_use]
+pub fn split_tool_list(text: &str) -> Option<Vec<ToolListRow>> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "From: /tools" {
+        return None;
+    }
+    let mut lines = lines.skip_while(|line| !line.starts_with("Tools ("));
+    lines.next()?;
+    // The optional FR-035 summary line sits between the header and the table;
+    // the table header is the first `|`-prefixed line, whatever precedes it.
+    let header = lines.find(|line| line.trim_start().starts_with('|'))?;
+    let headers = table_cells(header);
+    let column = |name: &str| headers.iter().position(|cell| cell == name);
+    let (name_column, model_column, source_column, description_column) = (
+        column("Tool")?,
+        column("Model")?,
+        column("Source")?,
+        column("Description")?,
+    );
+    // The delimiter row (`| --- | --- | ... |`) separates the header from the
+    // rows; a table without one is not the report's table.
+    if !lines.next()?.trim().starts_with('|') {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            break;
+        }
+        let cells = table_cells(trimmed);
+        if cells.len() != headers.len() {
+            break;
+        }
+        let cell = |index: usize| cells.get(index).cloned().unwrap_or_default();
+        let status = ToolModelStatus::parse(&cell(model_column))?;
+        rows.push(ToolListRow {
+            name: cell(name_column),
+            status,
+            sent_to_model: status.sent_to_model(),
+            bundle: None,
+            source: cell(source_column),
+            description: cell(description_column),
+        });
+    }
+    (!rows.is_empty()).then_some(rows)
+}
+
+/// The cells of one Markdown table row, un-escaped.
+///
+/// A `\|` is a literal bar inside a cell, not a column boundary (the same
+/// escape [`codemason_types::mdtable::cell`] writes), so a description holding
+/// a bar keeps its own column.
+fn table_cells(line: &str) -> Vec<String> {
+    let trimmed = line.trim();
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.clone().next() == Some('|') {
+            current.push('|');
+            chars.next();
+        } else if c == '|' {
+            cells.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(c);
+        }
+    }
+    cells.push(current.trim().to_string());
+    cells
+}
+
 /// One block of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptBlock {
@@ -135,8 +323,14 @@ pub enum TranscriptBlock {
         /// The rest of the prompt: the quoted details and the ask, verbatim.
         details: String,
     },
-    /// An agent notice, as styled lines.
+    /// Styled lines a frontend draws as they carry meaning per span: an agent
+    /// notice.
     Notice(Vec<StyledLine>),
+    /// A `/tools list` report, as the grouped four-column table
+    /// ([`crate::tool_list_view::ToolTableView`]): the bundle sections, their
+    /// rows with the Tool / Status / Source / Summary columns, and the FR-035
+    /// summary line, built once from the report's rows (FR-037, FR-040).
+    ToolList(Box<crate::tool_list_view::ToolTableView>),
     /// A tool call: its header and result lines, and its status label
     /// (`"<Tool>: <status>"`, for assistive technology).
     Tool {
@@ -364,6 +558,7 @@ impl TranscriptBlock {
                 .map(StyledLine::text)
                 .collect::<Vec<_>>()
                 .join("\n"),
+            Self::ToolList(view) => view.plain_text(),
             Self::Image { name, .. } => format!("[image: {name}]"),
             Self::Activity(group) => group.summary.label(),
             Self::Diff(diff) => {
@@ -628,10 +823,38 @@ pub fn message_to_blocks<S: BuildHasher>(
     tool_step_map: &HashMap<String, (String, u32, u32), S>,
     cwd: &str,
 ) -> Vec<TranscriptBlock> {
+    message_to_blocks_with_view(msg, tool_step_map, cwd, None)
+}
+
+/// Split `msg` into blocks, reusing a prebuilt `/tools list` view when one is
+/// supplied (spec `metatoolspec` NFR-005).
+///
+/// The `/tools list` command builds the [`ToolTableView`](crate::tool_list_view::ToolTableView)
+/// beside its Markdown record, once per command; passing that view here means
+/// the GUI block reuses it (with the bundle sections the record's flat rows do
+/// not carry) instead of rebuilding it from the record rows.
+///
+/// # Arguments
+///
+/// * `msg` - the message.
+/// * `tool_step_map` - the `[step.substep]` tag of each tool call id.
+/// * `cwd` - the working directory tool-call paths are shown relative to.
+/// * `tool_list_view` - the view built for this message by `/tools list`, if
+///   any.
+///
+/// # Returns
+///
+/// The message's blocks, as [`message_to_blocks`].
+pub fn message_to_blocks_with_view<S: BuildHasher>(
+    msg: &Message,
+    tool_step_map: &HashMap<String, (String, u32, u32), S>,
+    cwd: &str,
+    tool_list_view: Option<&crate::tool_list_view::ToolTableView>,
+) -> Vec<TranscriptBlock> {
     msg.parts
         .iter()
         .flat_map(|part| {
-            let block = part_block(&msg.role, part, tool_step_map, cwd);
+            let block = part_block(&msg.role, part, tool_step_map, cwd, tool_list_view);
             let diffs = match part {
                 // A dry run reports the change without making it.
                 MessagePart::ToolCall { tool, state, .. }
@@ -791,6 +1014,7 @@ fn part_block<S: BuildHasher>(
     part: &MessagePart,
     tool_step_map: &HashMap<String, (String, u32, u32), S>,
     cwd: &str,
+    tool_list_view: Option<&crate::tool_list_view::ToolTableView>,
 ) -> Option<TranscriptBlock> {
     let lines = || {
         let mut lines = part_lines(role, part, tool_step_map, cwd);
@@ -825,7 +1049,14 @@ fn part_block<S: BuildHasher>(
                         name: name.to_string(),
                         text,
                     },
-                    None => TranscriptBlock::Markdown(text),
+                    None => match split_tool_list(&text) {
+                        Some(rows) => TranscriptBlock::ToolList(Box::new(
+                            tool_list_view.cloned().unwrap_or_else(|| {
+                                crate::tool_list_view::ToolTableView::build(&rows)
+                            }),
+                        )),
+                        None => TranscriptBlock::Markdown(text),
+                    },
                 },
             })
         }

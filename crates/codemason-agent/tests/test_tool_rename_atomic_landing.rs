@@ -77,7 +77,13 @@ use codemason_agent::tool::rename::TOOL_RENAMES;
 ///
 /// **Recomputed for `trigger_add`** (dynamic trigger rules, FR-002): one
 /// legitimate addition, 156 -> 157, in a new `trigger` family.
-const FR030_TOTAL: usize = 157;
+///
+/// **Recomputed for `tool_search`** (spec `metatoolspec` FR-005): one
+/// legitimate addition, 157 -> 158, in the existing `none` family.
+///
+/// **Recomputed for `load_tools`** (spec `metatoolspec` FR-006): one
+/// legitimate addition, 158 -> 159, in the existing `none` family.
+const FR030_TOTAL: usize = 159;
 
 /// The two family counts T-041 records as the canary against a name-prefix count.
 ///

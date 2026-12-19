@@ -881,6 +881,27 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
     true
 }
 
+/// Whether `field` is the provider setup step's active field.
+///
+/// # Arguments
+///
+/// * `app` - the App whose provider setup step is read.
+/// * `field` - the field's index within its step.
+///
+/// # Returns
+///
+/// `true` when the step's typing goes to `field`.
+#[must_use]
+pub fn field_active(app: &App, field: u8) -> bool {
+    match app.provider_setup.as_ref() {
+        Some(
+            ProviderSetupStep::EnterKey { active_field, .. }
+            | ProviderSetupStep::GitLabSetup { active_field, .. },
+        ) => *active_field == field,
+        _ => false,
+    }
+}
+
 /// The step's field index for `label`, when the step edits a value under it.
 ///
 /// A press reports the accessible name of the field it hit, so this maps that

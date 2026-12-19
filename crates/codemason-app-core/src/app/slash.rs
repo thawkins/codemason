@@ -3670,7 +3670,7 @@ impl App {
                     return;
                 }
             }
-            "tools" => self.slash_tools(args),
+            "tools" => self.slash_tools(args).await,
 
             "skills" => {
                 if self.slash_skills(args).is_break() {
@@ -4790,6 +4790,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
     fn slash_clear(&mut self) {
         self.session.messages.clear();
         self.reset_message_cache();
+        self.session.tool_list_views.clear();
         self.session.scroll_offset = 0;
         self.tool_step_map.clear();
         self.last_step_per_session.clear();
@@ -5906,7 +5907,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     }
 
     /// Run the `/tools` slash command.
-    fn slash_tools(&mut self, args: &str) {
+    async fn slash_tools(&mut self, args: &str) {
         // FR-033: one table is the catalogue. `TOOLS_SUBS` is what the
         // autocomplete menu offers and its parameter hint renders, what
         // this arm's help page and every usage warning print, and what
@@ -5928,21 +5929,290 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                              | Subcommand | Description |\n|---|---|\n\
                              | `/tools` | Show this help |\n\
                              | `/tools list` | List every registered tool with its source and description |\n\
+                             | `/tools list <filter>` | Narrow the list to a bundle name (`git`, `mcp:stub`), a status word (`sent`, `pinned`, `loaded`, `deferred`, `not sent`) or a tool-name substring (`log`) |\n\
                              | `/tools show` | Same as `/tools list` |\n\
+                             | `/tools lazy` | Control meta-tool lazy loading: `/tools lazy on|off|auto[:N]|show|refresh|help` |\n\
                              | `/tools help` | Show this help |\n\n\
                              Accepted forms: {forms}."
                         ));
                 self.status = "tools help".to_string();
             }
-            ["list"] | ["show"] => {
-                self.append_assistant_text(&self.render_tool_list());
-                self.status = "tools".to_string();
+            // FR-036: `/tools list [<filter>]` and `/tools show [<filter>]` take
+            // one optional filter phrase (a status word such as `not sent` has
+            // a space in it, so the rest of the line is the filter).
+            ["list", rest @ ..] | ["show", rest @ ..] => {
+                let filter = rest.join(" ");
+                let filter = filter.trim();
+                let filter = (!filter.is_empty()).then_some(filter);
+                // Which forge family the model is offered is the checkout's
+                // hosting system, read the same way the agent loop reads it.
+                let working_dir = self.cwd_path.clone();
+                let config = self.session_processor.load_config_for(&working_dir);
+                let forge = self
+                    .session_processor
+                    .repo_forge_kind(&working_dir, &config)
+                    .await;
+                match self.render_tool_list(forge, filter) {
+                    Some((report, view)) => {
+                        self.append_assistant_text(&report);
+                        // NFR-005: the view built beside the record is kept
+                        // for the GUI block, keyed by the message the record
+                        // went into, so the block never rebuilds it.
+                        if let Some(message) = self.session.messages.last() {
+                            let id = message.id.clone();
+                            self.session.tool_list_views.retain(|key, _| {
+                                self.session.messages.iter().any(|m| &m.id == key)
+                            });
+                            self.session.tool_list_views.insert(id, view);
+                        }
+                        self.status = "tools".to_string();
+                    }
+                    None => {
+                        self.append_assistant_text(&format!(
+                            "From: /tools\n[warn] Usage: {forms}. No tool, bundle or status \
+                             matches `{}`.",
+                            filter.unwrap_or_default()
+                        ));
+                        self.status = "tools error".to_string();
+                    }
+                }
             }
+            ["lazy", rest @ ..] => self.slash_tools_lazy(rest),
             _ => {
                 self.append_assistant_text(&format!("From: /tools\n[warn] Usage: {forms}."));
                 self.status = "tools error".to_string();
             }
         }
+    }
+
+    /// Run the `/tools lazy` subcommand (spec `metatoolspec` FR-002, FR-016).
+    ///
+    /// `rest` is everything after `lazy`:
+    ///
+    /// - `on`, `off`, `auto` and `auto:N` persist the mode (and the `auto`
+    ///   threshold for `auto:N`) to the config source the process loaded, set
+    ///   the process-wide mode, start a new lazy-load cache epoch for the
+    ///   session and report the new mode;
+    /// - `refresh` starts a new epoch (clearing every loaded tool) and changes
+    ///   nothing else;
+    /// - `show` reports the mode, the `auto` threshold, the pinned bundles and
+    ///   the epoch's counts, changing nothing;
+    /// - no argument or `help` prints the usage table;
+    /// - anything else prints the usage line naming the forms derived from
+    ///   `command_catalog::TOOLS_SUBS` and changes nothing.
+    fn slash_tools_lazy(&mut self, rest: &[&str]) {
+        let subs = codemason_agent::tool::command_catalog::TOOLS_SUBS;
+        let accepted = subs
+            .iter()
+            .map(|sub| format!("`/tools {sub}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        match rest {
+            [] | ["help"] | ["--help"] | ["-h"] => {
+                self.append_assistant_text(&format!(
+                    "From: /tools lazy help\n\n## /tools lazy - Meta-tool lazy loading\n\n\
+                     | Form | Description |\n|---|---|\n\
+                     | `/tools lazy on` | Advertise the core base set and load the rest on demand; persist `tools.lazy_load.mode = \"on\"` |\n\
+                     | `/tools lazy off` | Advertise the full registry (the default); persist `mode = \"off\"` |\n\
+                     | `/tools lazy auto[:N]` | Defer only when the deferred definitions exceed `N`% of the model's context window; persist `mode = \"auto\"` and, with `:N`, `auto_threshold_percent` |\n\
+                     | `/tools lazy show` | Report the mode, the `auto` threshold, the pinned bundles and this session's epoch counts |\n\
+                     | `/tools lazy refresh` | Start a new epoch: rebuild the bundle catalogue and the base set, clearing every loaded tool |\n\
+                     | `/tools lazy help` | Show this help |\n\n\
+                     Accepted forms: {accepted}."
+                ));
+                self.status = "tools lazy help".to_string();
+            }
+            ["show"] => {
+                self.append_assistant_text(&self.render_tools_lazy_show(&session_id));
+                self.status = "tools lazy show".to_string();
+            }
+            ["refresh"] => {
+                self.session_processor.reset_epoch(
+                    &session_id,
+                    codemason_agent::tool::lazy_load::EpochReason::Refresh,
+                );
+                self.append_assistant_text(&format!(
+                    "From: /tools lazy refresh\n\nStarted a new lazy-load cache epoch (mode \
+                     `{}`): the bundle catalogue and base set were rebuilt and every loaded \
+                     tool was cleared.",
+                    codemason_config::tools_lazy_load::mode().as_str()
+                ));
+                self.status = "tools lazy".to_string();
+            }
+            ["on"] => self.apply_tools_lazy_mode(
+                "on",
+                codemason_config::LazyLoadMode::On,
+                None,
+                &session_id,
+            ),
+            ["off"] => {
+                self.apply_tools_lazy_mode(
+                    "off",
+                    codemason_config::LazyLoadMode::Off,
+                    None,
+                    &session_id,
+                );
+            }
+            ["auto"] => {
+                self.apply_tools_lazy_mode(
+                    "auto",
+                    codemason_config::LazyLoadMode::Auto,
+                    None,
+                    &session_id,
+                );
+            }
+            [arg] if arg.starts_with("auto:") => {
+                let value = &arg["auto:".len()..];
+                match value.parse::<u8>() {
+                    Ok(percent) if percent <= 100 => self.apply_tools_lazy_mode(
+                        "auto",
+                        codemason_config::LazyLoadMode::Auto,
+                        Some(percent),
+                        &session_id,
+                    ),
+                    _ => self.tools_lazy_usage_error(&accepted),
+                }
+            }
+            _ => self.tools_lazy_usage_error(&accepted),
+        }
+    }
+
+    /// Print the `/tools lazy` usage warning and record the error status.
+    fn tools_lazy_usage_error(&mut self, accepted: &str) {
+        self.append_assistant_text(&format!(
+            "From: /tools lazy\n[warn] Usage: `/tools lazy on|off|auto[:N]|show|refresh|help`. \
+             Accepted forms: {accepted}."
+        ));
+        self.status = "tools lazy error".to_string();
+    }
+
+    /// Apply and persist a lazy-load mode from `/tools lazy`, start a new
+    /// cache epoch for `session_id`, and report the result (FR-002, FR-016).
+    fn apply_tools_lazy_mode(
+        &mut self,
+        label: &str,
+        mode: codemason_config::LazyLoadMode,
+        threshold_percent: Option<u8>,
+        session_id: &str,
+    ) {
+        let mut note = String::new();
+        if let Err(e) = codemason_config::tools_lazy_load::persist_mode(mode) {
+            // The mode still takes effect for this run, as `/gcf` does when
+            // its write fails.
+            codemason_config::tools_lazy_load::set_mode(mode);
+            note.push_str(&format!("\n\n(not saved: {e})"));
+        }
+        if let Some(percent) = threshold_percent
+            && let Err(e) =
+                codemason_config::tools_lazy_load::persist_auto_threshold_percent(percent)
+        {
+            note.push_str(&format!("\n\n(auto threshold not saved: {e})"));
+        }
+        self.session_processor.invalidate_config_cache();
+        // A mode change starts a new cache epoch (FR-016): every adopted set
+        // held for the previous mode is stale, so drop them and rebuild this
+        // session's (or drop it too when the new mode is `off`).
+        self.session_processor.adopted_sets().clear();
+        if !session_id.is_empty() {
+            self.session_processor.reset_epoch(
+                session_id,
+                codemason_agent::tool::lazy_load::EpochReason::ModeChanged,
+            );
+        }
+        self.append_assistant_text(&format!(
+            "From: /tools lazy {label}\n\nLazy tool loading mode: **{}**{}\n\nThe next request \
+             advertises the {} tool set on a new cache epoch.{note}",
+            mode.as_str(),
+            threshold_percent
+                .map(|percent| format!(" (auto threshold {percent}% of the context window)"))
+                .unwrap_or_default(),
+            if mode == codemason_config::LazyLoadMode::Off {
+                "full"
+            } else {
+                "base"
+            },
+        ));
+        self.status = "tools lazy".to_string();
+    }
+
+    /// Render the `/tools lazy show` report (spec `metatoolspec` FR-002): the
+    /// mode, the `auto` threshold, the pinned bundles and the session's epoch
+    /// counts. Changes nothing.
+    fn render_tools_lazy_show(&self, session_id: &str) -> String {
+        let mode = codemason_config::tools_lazy_load::mode();
+        let config = self.session_processor.load_config_for(&self.cwd_path);
+        let lazy = &config.tools.lazy_load;
+        let pinned = if lazy.always_load.is_empty() {
+            "(none)".to_string()
+        } else {
+            lazy.always_load
+                .iter()
+                .map(|bundle| format!("`{bundle}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut report = format!(
+            "From: /tools lazy show\n\nLazy tool loading mode: **{}**\n\n\
+             | Setting | Value |\n|---|---|\n\
+             | Mode | `{}` |\n\
+             | Auto threshold | {}% of the model's context window |\n\
+             | Pinned bundles | {pinned} |\n",
+            mode.as_str(),
+            mode.as_str(),
+            lazy.auto_threshold_percent,
+        );
+        if mode == codemason_config::LazyLoadMode::Auto {
+            let decision = match self
+                .session_processor
+                .adopted_sets()
+                .auto_decision(session_id)
+            {
+                Some(true) => "defer (this session advertises the base set)".to_string(),
+                Some(false) => "eager (this session advertises the full array)".to_string(),
+                None => "not yet decided (taken at the session's first request)".to_string(),
+            };
+            report.push_str(&format!("| Auto decision | {decision} |\n"));
+        }
+        match self.session_processor.adopted_sets().get(session_id) {
+            Some(set) => {
+                let mut sent = 0usize;
+                let mut pinned_count = 0usize;
+                for bundle in set.catalogue().bundles() {
+                    for name in &bundle.tools {
+                        match set.status_of(name) {
+                            Some(codemason_agent::tool::lazy_load::AdoptedStatus::Sent) => {
+                                sent += 1;
+                            }
+                            Some(codemason_agent::tool::lazy_load::AdoptedStatus::Pinned) => {
+                                pinned_count += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // FR-018: the advertised, loaded and deferred counts come from
+                // the same `AdoptedSet::accounting` the Context panel and
+                // `tool_info` read.
+                let accounting = set.accounting();
+                report.push_str(&format!(
+                    "| Epoch | {} ({}) |\n\
+                     | Counts | {} advertised ({sent} sent, {pinned_count} pinned, {} loaded), {} deferred |\n",
+                    set.epoch(),
+                    set.reason().label(),
+                    accounting.advertised,
+                    accounting.loaded,
+                    accounting.deferred,
+                ));
+            }
+            None => {
+                report.push_str(
+                    "| Epoch | (no adopted set for this session: lazy mode is off, or the \
+                     session has not sent a request yet) |\n",
+                );
+            }
+        }
+        report
     }
 
     /// Run the `/skills` slash command.

@@ -232,6 +232,10 @@ impl SessionProcessor {
             outcome.original_tokens,
             outcome.compressed_tokens,
         );
+        // Compaction replaced the history the cached tool array was built
+        // against: start a new lazy-load cache epoch (spec `metatoolspec`
+        // FR-016).
+        self.reset_epoch(session_id, crate::tool::lazy_load::EpochReason::Compaction);
         Ok(outcome)
     }
 

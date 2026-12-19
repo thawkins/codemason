@@ -953,3 +953,96 @@ fn test_material_text_field_placeholder_shows_while_focused_and_empty() {
         Some("20")
     );
 }
+
+/// The copied text of the harness's last frame.
+fn copied_of<S>(harness: &egui_kittest::Harness<'_, S>) -> Vec<String> {
+    harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn test_material_text_area_menu_copies_the_selection() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 260.0))
+        .build_ui_state(
+            move |ui, text: &mut String| {
+                outlined_text_area(
+                    ui,
+                    &palette,
+                    egui::Id::unique("memory content"),
+                    "Content",
+                    text,
+                    160.0,
+                    None,
+                    false,
+                );
+            },
+            String::new(),
+        );
+    harness.run();
+    harness.get_by_label("Content").focus();
+    harness.get_by_label("Content").type_text("one two");
+    harness.run();
+    for _ in 0..3 {
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+    }
+    harness.run();
+    harness.get_by_label("Content").click_secondary();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::MenuItem, "Copy")
+        .click();
+    harness.step();
+    assert_eq!(copied_of(&harness), ["two"]);
+}
+
+#[test]
+fn test_material_secret_field_menu_refuses_cut_and_copy() {
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 160.0))
+        .build_ui_state(
+            move |ui, text: &mut String| {
+                codemason_gui::material::text_field::outlined_secret_field(
+                    ui, &palette, "Answer", text, None, false,
+                );
+            },
+            String::new(),
+        );
+    harness.run();
+    harness.get_by_label("Answer").focus();
+    harness.get_by_label("Answer").type_text("secret");
+    harness.run();
+    harness.key_press_modifiers(
+        egui::Modifiers::CTRL | egui::Modifiers::COMMAND,
+        egui::Key::A,
+    );
+    harness.run();
+    harness.get_by_label("Answer").click_secondary();
+    harness.run();
+    for item in ["Cut", "Copy"] {
+        assert!(
+            harness
+                .get_by_role_and_label(Role::MenuItem, item)
+                .accesskit_node()
+                .is_disabled(),
+            "{item} is refused in a masked field"
+        );
+    }
+    assert!(
+        !harness
+            .get_by_role_and_label(Role::MenuItem, "Paste")
+            .accesskit_node()
+            .is_disabled(),
+        "Paste stays available in a masked field"
+    );
+}

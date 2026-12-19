@@ -100,6 +100,18 @@ pub mod tool_info;
 /// `SLASH_COMMANDS` table; consumed by `commands_info`).
 pub mod command_catalog;
 
+/// Lazy tool loading: the bundle catalogue the deferred tool surface is grouped
+/// by, and the session's adopted set (spec `metatoolspec` FR-015, FR-003).
+pub mod lazy_load;
+
+/// The `tool_search` meta-tool: keyword ranking over the deferred catalogue
+/// (spec `metatoolspec` FR-005).
+pub mod tool_search;
+
+/// The `load_tools` meta-tool: appends a tool or a whole bundle to the
+/// session's adopted set (spec `metatoolspec` FR-006, FR-010, FR-019).
+pub mod load_tools;
+
 /// Spec management tools.
 pub mod spec_coverage;
 pub mod spec_list;
@@ -1640,6 +1652,56 @@ pub fn forge_tool_kind(name: &str) -> Option<crate::project::RemoteKind> {
 const REPO_INDEPENDENT_FORGE_TOOLS: [&str; 2] =
     ["github_reply_review_thread", "github_resolve_review_thread"];
 
+/// Whether `name` survives the forge filter for a checkout hosted on `kind`
+/// (spec `metatoolspec` FR-010).
+///
+/// The GitHub tools are offered only on a GitHub checkout and the GitLab tools
+/// only on a GitLab one; a tool that names no forge passes, as do the
+/// repository-independent forge tools ([`REPO_INDEPENDENT_FORGE_TOOLS`]). An
+/// alias spelling is judged by the tool it resolves to.
+///
+/// This is the one forge predicate [`filter_forge_tools`] and `load_tools`'
+/// validation both consult, so the advertised array and what a load will accept
+/// cannot drift apart.
+#[must_use]
+pub fn forge_allows_tool(
+    name: &str,
+    kind: Option<crate::project::RemoteKind>,
+    alias_table: &alias_table::AliasTable,
+) -> bool {
+    let canonical = alias_table.resolve(name);
+    let repo_independent = |name: &str| REPO_INDEPENDENT_FORGE_TOOLS.contains(&name);
+    if repo_independent(name) || canonical.is_some_and(repo_independent) {
+        return true;
+    }
+    let forge = forge_tool_kind(name).or_else(|| canonical.and_then(forge_tool_kind));
+    forge.is_none_or(|forge| Some(forge) == kind)
+}
+
+/// Whether the session's non-forge filters let `name` be advertised on this
+/// turn (spec `metatoolspec` FR-010): the agent's allowlist, the active loop's
+/// tool set and the sub-agent interactive-tool block.
+///
+/// `allowed` and `loop_allowed` use the "empty set admits everything" shape
+/// [`build_allowed_tool_set`] and the loop filter produce. This is the one
+/// predicate the turn's outbound tool array and `load_tools`' validation both
+/// read, so the two cannot drift apart.
+#[must_use]
+pub fn session_may_advertise<S: ::std::hash::BuildHasher>(
+    name: &str,
+    allowed: &HashSet<String, S>,
+    loop_allowed: Option<&HashSet<String, S>>,
+    agent_is_subagent: bool,
+) -> bool {
+    let allowed_ok = allowed.is_empty() || is_allowed_tool(name, allowed);
+    let loop_ok = loop_allowed.is_none_or(|loop_set| {
+        loop_set.is_empty() || loop_set.contains(name) || is_allowed_tool(name, loop_set)
+    });
+    let interactive_ok =
+        !(agent_is_subagent && crate::session::permissions::is_interactive_tool(name));
+    allowed_ok && loop_ok && interactive_ok
+}
+
 /// Remove the forge tools that do not match the checkout's hosting system.
 ///
 /// A session's model-facing tool surface offers the GitHub tools only when
@@ -1666,15 +1728,7 @@ pub fn filter_forge_tools(
     kind: Option<crate::project::RemoteKind>,
     alias_table: &alias_table::AliasTable,
 ) -> Arc<Vec<ToolDefinition>> {
-    let keeps = |name: &str| {
-        let canonical = alias_table.resolve(name);
-        let repo_independent = |name: &str| REPO_INDEPENDENT_FORGE_TOOLS.contains(&name);
-        if repo_independent(name) || canonical.is_some_and(repo_independent) {
-            return true;
-        }
-        let forge = forge_tool_kind(name).or_else(|| canonical.and_then(forge_tool_kind));
-        forge.is_none_or(|forge| Some(forge) == kind)
-    };
+    let keeps = |name: &str| forge_allows_tool(name, kind, alias_table);
     if defs.iter().all(|def| keeps(&def.name)) {
         return defs;
     }
@@ -1709,6 +1763,16 @@ pub struct ToolRegistry {
     /// T-008 (FR-014): storing the list behind `Arc` lets callers share the
     /// definitions rather than cloning the whole `Vec` on every request.
     definitions_cache: RwLock<Option<Arc<Vec<ToolDefinition>>>>,
+    /// Per-session adopted tool sets for lazy tool loading (spec `metatoolspec`
+    /// FR-003, FR-004), keyed by session id.
+    ///
+    /// Held on the registry rather than on the processor because the registry is
+    /// the handle a running tool already has ([`ToolContext::tool_registry`]): a
+    /// meta-tool (`tool_search`, `load_tools`) reads and appends the calling
+    /// session's set through it, with no extra context field. A registry derived
+    /// from another ([`ToolRegistry::new_sharing_lazy_state`]) shares the same
+    /// store, so a session whose turn uses a project registry still sees one set.
+    adopted_sets: Arc<lazy_load::AdoptedSetStore>,
 }
 
 impl ToolRegistry {
@@ -1736,7 +1800,32 @@ impl ToolRegistry {
             version: std::sync::atomic::AtomicU64::new(base),
             definitions_cache: RwLock::new(None),
             // T-008: `Arc` wrapper is created lazily in `definitions()`.
+            adopted_sets: Arc::new(lazy_load::AdoptedSetStore::new()),
         }
+    }
+
+    /// A new empty registry that shares `base`'s per-session adopted tool sets
+    /// (spec `metatoolspec` FR-003).
+    ///
+    /// A project registry (spec MULTISESSION M8) is built from the launch
+    /// registry plus that project's MCP wrappers. Sharing the adopted-set store
+    /// keeps a session's adopted set the same whichever registry its turn and
+    /// its tool calls use.
+    #[must_use]
+    pub(crate) fn new_sharing_lazy_state(base: &Self) -> Self {
+        let mut registry = Self::new();
+        registry.adopted_sets = Arc::clone(&base.adopted_sets);
+        registry
+    }
+
+    /// The per-session adopted tool sets this registry owns (spec `metatoolspec`
+    /// FR-003, FR-004).
+    ///
+    /// A running tool reaches the calling session's set through
+    /// `ctx.tool_registry.adopted_sets().get(&ctx.session_id)`.
+    #[must_use]
+    pub fn adopted_sets(&self) -> &lazy_load::AdoptedSetStore {
+        &self.adopted_sets
     }
 
     /// PERF-012: invalidate the `definitions` cache. Called by `register()`
@@ -2015,5 +2104,11 @@ pub fn create_default_registry() -> ToolRegistry {
     // Phase 1 - alias layer (commonly hallucinated tool names)
     registry.register(Arc::new(aliases::UpdateFileTool));
     registry.register(Arc::new(aliases::AskUserTool));
+    // Lazy tool loading (spec `metatoolspec` FR-005): the discovery meta-tool.
+    // Registered always so it can be dispatched, advertised only while lazy mode
+    // is active (the filter lives in the request builder, not here).
+    registry.register(Arc::new(tool_search::ToolSearchTool));
+    // Lazy tool loading (spec `metatoolspec` FR-006): the load meta-tool.
+    registry.register(Arc::new(load_tools::LoadToolsTool));
     registry
 }

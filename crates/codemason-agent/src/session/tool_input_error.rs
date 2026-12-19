@@ -81,6 +81,15 @@ pub enum ToolInputError {
         /// The closest registered name, when one is within the threshold.
         suggestion: Option<String>,
     },
+    /// The tool is in the session's deferred catalogue but the adopted set does
+    /// not advertise it, so it cannot run until it is loaded (spec
+    /// `metatoolspec` FR-020).
+    DeferredTool {
+        /// The tool the model tried to call.
+        tool: String,
+        /// The bundle that owns it in the deferred catalogue.
+        bundle: String,
+    },
 }
 
 impl ToolInputError {
@@ -139,12 +148,24 @@ impl ToolInputError {
         }
     }
 
+    /// Build the FR-020 refusal for a deferred tool the session has not loaded.
+    ///
+    /// `bundle` is the catalogue bundle that owns the tool, named in the
+    /// sentence beside the `load_tools` call that would make the tool callable.
+    pub fn deferred_tool(tool: &str, bundle: &str) -> Self {
+        Self::DeferredTool {
+            tool: tool.to_string(),
+            bundle: bundle.to_string(),
+        }
+    }
+
     /// The tool the model tried to call.
     pub fn tool(&self) -> &str {
         match self {
             Self::Undecodable { tool, .. }
             | Self::SchemaViolation { tool, .. }
-            | Self::UnknownTool { tool, .. } => tool,
+            | Self::UnknownTool { tool, .. }
+            | Self::DeferredTool { tool, .. } => tool,
         }
     }
 
@@ -206,6 +227,14 @@ impl std::fmt::Display for ToolInputError {
                      registered tool name."
                 ),
             },
+            Self::DeferredTool { tool, bundle } => write!(
+                f,
+                "Tool '{tool}' is deferred and has not been loaded in this session: it \
+                 belongs to the '{bundle}' bundle, so it is not in the advertised tool \
+                 array. Call `load_tools` with {{\"bundles\": [\"{bundle}\"]}} (or \
+                 {{\"tools\": [\"{tool}\"]}}) to load it, then call it. The tool was not \
+                 executed."
+            ),
         }
     }
 }

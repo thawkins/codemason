@@ -116,6 +116,34 @@ pub fn part_lines<S: BuildHasher>(
                 Role::Compaction => ("[compaction] ", TextStyle::new().fg(ThemeColor::Subtle), 13),
                 Role::Assistant => ("* ", TextStyle::new().fg(ThemeColor::Muted).bold(), 2),
             };
+            // A `/tools list` report is drawn as the FR-039 fixed-width table
+            // (its Markdown record stays the message's text, FR-040): the
+            // headless CLI and the copy-out print the same columns the GUI
+            // table shows, one line per row, none wrapped.
+            if !matches!(role, Role::User)
+                && let Some(rows) = crate::message_blocks::split_tool_list(text)
+            {
+                let view = crate::tool_list_view::ToolTableView::build(&rows);
+                for (i, line) in view
+                    .to_text(crate::tool_list_view::PLAIN_TEXT_WIDTH)
+                    .lines()
+                    .enumerate()
+                {
+                    if i == 0 {
+                        lines.push(StyledLine::from(vec![
+                            StyledSpan::styled(dot, dot_style),
+                            StyledSpan::raw(line.to_owned()),
+                        ]));
+                    } else {
+                        lines.push(StyledLine::from(vec![
+                            StyledSpan::raw(&INDENT_SPACES[..indent]),
+                            StyledSpan::raw(line.to_string()),
+                        ]));
+                    }
+                }
+                lines.push(StyledLine::default());
+                return lines;
+            }
             for (i, line) in text.lines().enumerate() {
                 if i == 0 {
                     // Blank line before the "You:" prompt for visual separation.

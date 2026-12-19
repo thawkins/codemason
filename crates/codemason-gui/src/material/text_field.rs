@@ -27,8 +27,13 @@
 //! owns and the key router edits (a provider API key), where the caller masks
 //! the text it passes in.
 //!
+//! Every editable field also answers a right-click with the Cut, Copy, Paste and
+//! Select all menu ([`editor_context_menu`] for an egui editor, and
+//! [`value_context_menu`] for a value the App owns), and keeps the selection the
+//! click landed on so Copy and Cut act on it.
+//!
 //! Dependencies: `egui`, `codemason-app-core` (the bound field's buffer), and
-//! this crate's palette, metrics and icons.
+//! this crate's palette, metrics, icons and dialogs' key queue.
 
 use codemason_app_core::input_field::InputField;
 use egui::{
@@ -85,6 +90,334 @@ pub const fn label_floats(focused: bool, empty: bool) -> bool {
 #[must_use]
 pub fn field_id(label: &str) -> Id {
     Id::unique(("material_text_field", label))
+}
+
+/// Width of a text field's context menu, in points.
+const FIELD_MENU_WIDTH: f32 = 180.0;
+
+/// The egui memory slot of the id of the open text field context menu.
+fn open_menu_id() -> Id {
+    Id::unique("codemason_text_field_context_menu")
+}
+
+/// The egui memory slot of an editor's state saved before a right-click.
+fn right_press_state_id(editor: Id) -> Id {
+    editor.with("right_press_state")
+}
+
+/// Save editor `id`'s state when a right-click lands inside `rect`, before the
+/// editor draws and moves its cursor to the pointer.
+///
+/// egui's `TextEdit` moves its cursor on any button press, so a right-click on a
+/// selection would drop it before the context menu could copy it; the state is
+/// put back by [`editor_context_menu`] while the button is held.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `id` - the editor's id.
+/// * `rect` - the box the click has to land in.
+fn save_state_before_right_press(ctx: &egui::Context, id: Id, rect: Rect) {
+    let pressed_over = ctx.input(|input| {
+        input.pointer.button_pressed(egui::PointerButton::Secondary)
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|pos| rect.contains(pos))
+    });
+    if pressed_over && let Some(state) = TextEdit::load_state(ctx, id) {
+        ctx.data_mut(|data| data.insert_temp(right_press_state_id(id), state));
+    }
+}
+
+/// Put back the state saved before a right-click while the button is held, and
+/// forget it once the button is released.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `id` - the editor's id.
+fn restore_state_after_right_press(ctx: &egui::Context, id: Id) {
+    let slot = right_press_state_id(id);
+    let Some(saved) = ctx.data(|data| data.get_temp::<egui::text_edit::TextEditState>(slot)) else {
+        return;
+    };
+    if !ctx.input(|input| input.pointer.button_down(egui::PointerButton::Secondary)) {
+        ctx.data_mut(|data| data.remove::<egui::text_edit::TextEditState>(slot));
+    }
+    saved.store(ctx, id);
+}
+
+/// The selected character range `(start, end)` of editor `id`, when it has a
+/// non-empty selection.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `id` - the editor's id.
+fn editor_selection_range(ctx: &egui::Context, id: Id) -> Option<(usize, usize)> {
+    let range = TextEdit::load_state(ctx, id)?.cursor.char_range()?;
+    let start = range.primary.index.0.min(range.secondary.index.0);
+    let end = range.primary.index.0.max(range.secondary.index.0);
+    (start < end).then_some((start, end))
+}
+
+/// Set editor `id`'s stored cursor to `range`, or collapse it at `at`.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `id` - the editor's id.
+/// * `range` - the character range to select, or `None` to collapse the caret.
+/// * `at` - the character position to collapse the caret at when `range` is
+///   `None`.
+fn set_editor_range(ctx: &egui::Context, id: Id, range: Option<(usize, usize)>, at: usize) {
+    let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    let cursors = match range {
+        Some((start, end)) => egui::text::CCursorRange::two(
+            egui::text::CCursor::new(start),
+            egui::text::CCursor::new(end),
+        ),
+        None => egui::text::CCursorRange::one(egui::text::CCursor::new(at)),
+    };
+    state.cursor.set_char_range(Some(cursors));
+    state.store(ctx, id);
+}
+
+/// The characters `start..end` of `text`.
+///
+/// # Arguments
+///
+/// * `text` - the text to slice.
+/// * `start` - first selected character.
+/// * `end` - one past the last selected character.
+fn char_slice(text: &str, start: usize, end: usize) -> String {
+    text.chars()
+        .skip(start)
+        .take(end.saturating_sub(start))
+        .collect()
+}
+
+/// Remove the characters `start..end` from `text`.
+///
+/// # Arguments
+///
+/// * `text` - the text to edit.
+/// * `start` - first character to remove.
+/// * `end` - one past the last character to remove.
+fn remove_char_range(text: &mut String, start: usize, end: usize) {
+    *text = text
+        .chars()
+        .enumerate()
+        .filter(|(index, _)| *index < start || *index >= end)
+        .map(|(_, c)| c)
+        .collect();
+}
+
+/// Draw one enabled-or-disabled Material menu item and say whether it was
+/// chosen.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw the item in.
+/// * `palette` - the colours.
+/// * `icon` - an optional leading icon.
+/// * `label` - the item's text, also its accessible name.
+/// * `enabled` - whether the item can be chosen.
+fn menu_option(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Option<Icon>,
+    label: &str,
+    enabled: bool,
+) -> bool {
+    ui.add_enabled_ui(enabled, |ui| {
+        crate::material::menu::menu_item(ui, palette, icon, label, None).clicked()
+    })
+    .inner
+}
+
+/// Give an editor the Cut / Copy / Paste / Select all context menu.
+///
+/// Right-clicking the field gives it the keyboard, as a click into it does. The
+/// items act on this field: Cut and Copy take the editor's selection (disabled
+/// while masked or with none), Paste asks the window for a paste chord so the
+/// editor inserts the clipboard's text at its caret, and Select all selects the
+/// field's text.
+///
+/// A menu opened while a dialog owns the keyboard is closed by
+/// [`close_menu_on_escape`], which takes the Esc so the dialog behind the menu
+/// stays open.
+///
+/// # Arguments
+///
+/// * `palette` - the colours.
+/// * `response` - the editor's response.
+/// * `id` - the editor's id, whose state holds its caret and selection.
+/// * `text` - the text the editor shows; Cut modifies it.
+/// * `masked` - whether the field masks its value, which refuses Cut and Copy.
+///
+/// # Returns
+///
+/// `true` when Cut removed text from `text`.
+fn editor_context_menu(
+    palette: &Palette,
+    response: &Response,
+    id: Id,
+    text: &mut String,
+    masked: bool,
+) -> bool {
+    restore_state_after_right_press(&response.ctx, id);
+    let popup_id = egui::Popup::default_response_id(response);
+    if response.secondary_clicked() {
+        response.ctx.memory_mut(|memory| memory.request_focus(id));
+        response
+            .ctx
+            .data_mut(|data| data.insert_temp(open_menu_id(), popup_id));
+    }
+    let mut cut = false;
+    // INTENTIONAL: the popup's shown/closed value is UI state; each item acts when chosen.
+    let _ = egui::Popup::context_menu(response)
+        .frame(crate::material::menu::menu_frame(palette))
+        .width(FIELD_MENU_WIDTH)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let selection = if masked {
+                None
+            } else {
+                editor_selection_range(ui.ctx(), id)
+            };
+            let has_selection = selection.is_some();
+            if menu_option(ui, palette, Some(Icon::Cut), "Cut", has_selection) {
+                if let Some((start, end)) = selection {
+                    ui.ctx().copy_text(char_slice(text, start, end));
+                    remove_char_range(text, start, end);
+                    set_editor_range(ui.ctx(), id, None, start);
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                    cut = true;
+                }
+                ui.close();
+            }
+            if menu_option(ui, palette, Some(Icon::Copy), "Copy", has_selection) {
+                if let Some((start, end)) = selection {
+                    ui.ctx().copy_text(char_slice(text, start, end));
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                }
+                ui.close();
+            }
+            if menu_option(ui, palette, Some(Icon::Paste), "Paste", true) {
+                ui.memory_mut(|memory| memory.request_focus(id));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                ui.close();
+            }
+            if menu_option(ui, palette, None, "Select all", !text.is_empty()) {
+                let end = text.chars().count();
+                set_editor_range(ui.ctx(), id, Some((0, end)), end);
+                ui.memory_mut(|memory| memory.request_focus(id));
+                ui.close();
+            }
+        });
+    cut
+}
+
+/// Close the open text field context menu when Esc is pressed, taking the Esc so
+/// the dialog behind the menu stays open.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, before the key router reads input.
+///
+/// # Returns
+///
+/// `true` when an open menu took the Esc.
+pub(crate) fn close_menu_on_escape(ctx: &egui::Context) -> bool {
+    let Some(popup_id) = ctx.data(|data| data.get_temp::<Id>(open_menu_id())) else {
+        return false;
+    };
+    if !egui::Popup::is_id_open(ctx, popup_id) {
+        return false;
+    }
+    if !ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        return false;
+    }
+    egui::Popup::close_id(ctx, popup_id);
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                }
+            )
+        });
+    });
+    true
+}
+
+/// Give an App-edited value field the Cut / Copy / Paste context menu.
+///
+/// The value's owner is the App, so Cut and Copy send it the Ctrl chords its
+/// `InputField` handles, and Paste asks the window for a paste (which the
+/// dialog's prepare step hands to the App, or which the key router delivers as
+/// characters).
+///
+/// # Arguments
+///
+/// * `ui` - the ui the field was drawn in.
+/// * `palette` - the colours.
+/// * `response` - the field's response.
+/// * `label` - the field's label, which names its menu.
+/// * `cursor` - the field's caret and selection, as the caller reports them.
+fn value_context_menu(
+    ui: &egui::Ui,
+    palette: &Palette,
+    response: &Response,
+    label: &str,
+    cursor: Option<ValueCursor>,
+) {
+    let popup_id = Id::unique(("material_value_field_menu", label));
+    if response.secondary_clicked() {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(open_menu_id(), popup_id));
+    }
+    let has_selection = cursor.and_then(|cursor| cursor.selection).is_some();
+    // INTENTIONAL: the popup's shown/closed value is UI state; each item acts when chosen.
+    let _ = egui::Popup::context_menu(response)
+        .id(popup_id)
+        .frame(crate::material::menu::menu_frame(palette))
+        .width(FIELD_MENU_WIDTH)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if menu_option(ui, palette, Some(Icon::Cut), "Cut", has_selection) {
+                crate::dialogs::send_key(ui.ctx(), ctrl_chord('x'));
+                ui.close();
+            }
+            if menu_option(ui, palette, Some(Icon::Copy), "Copy", has_selection) {
+                crate::dialogs::send_key(ui.ctx(), ctrl_chord('c'));
+                ui.close();
+            }
+            if menu_option(ui, palette, Some(Icon::Paste), "Paste", true) {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                ui.close();
+            }
+        });
+}
+
+/// The TUI key press for Ctrl+`c`.
+///
+/// # Arguments
+///
+/// * `c` - the character key the chord carries.
+fn ctrl_chord(c: char) -> codemason_app_core::input_event::KeyInput {
+    use codemason_app_core::input_event::{Key, KeyInput, Modifiers};
+    KeyInput {
+        key: Key::Char(c),
+        mods: Modifiers::CTRL,
+    }
 }
 
 /// Draw an outlined text field.
@@ -394,6 +727,7 @@ pub fn outlined_text_area(
     let border_slot = ui.painter().add(Shape::Noop);
     let input = area_rect(rect);
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
+    save_state_before_right_press(ui.ctx(), id, input);
     let response = ui
         .scope_builder(egui::UiBuilder::new().max_rect(input), |ui| {
             // The area is a fixed box: past its height the text scrolls
@@ -402,7 +736,7 @@ pub fn outlined_text_area(
                 .id_salt(id.with("scroll"))
                 .max_height(input.height())
                 .show(ui, |ui| {
-                    ui.add(
+                    let edit = ui.add(
                         TextEdit::multiline(text)
                             .id(id)
                             .frame(Frame::NONE)
@@ -410,7 +744,9 @@ pub fn outlined_text_area(
                             .text_color(on_surface)
                             .desired_width(ui.available_width())
                             .desired_rows(2),
-                    )
+                    );
+                    editor_context_menu(palette, &edit, id, text, false);
+                    edit
                 })
                 .inner
         })
@@ -613,7 +949,13 @@ fn bound_text(
     // field's padding (which focuses it without placing a caret) would then read
     // that stale selection back into the binding.
     seed_editor_caret(ui.ctx(), id, state);
+    save_state_before_right_press(ui.ctx(), id, input);
     let response = ui.place(input, edit);
+    let cut = editor_context_menu(palette, &response, id, text, false);
+    if cut && let Some((anchor, cursor)) = editor_selection(ui.ctx(), id) {
+        state.anchor = anchor;
+        state.cursor = cursor;
+    }
     if area.clicked() {
         ui.memory_mut(|m| m.request_focus(response.id));
     }
@@ -700,7 +1042,9 @@ pub fn outlined_dense_field(
         .font(font)
         .text_color(on_surface)
         .desired_width(input.width());
+    save_state_before_right_press(ui.ctx(), id, input);
     let response = ui.place(input, edit);
+    editor_context_menu(palette, &response, id, text, false);
     if area.clicked() {
         ui.memory_mut(|m| m.request_focus(response.id));
     }
@@ -763,7 +1107,7 @@ fn record_bound_geometry(ui: &egui::Ui, label: &str, rect: Rect, text: &str, col
                 .push(galley.pos_from_cursor(egui::text::CCursor::new(at)).left() + input.left());
         }
     }
-    record_geometry(ui, label, rect, caret_xs);
+    record_geometry(ui, label, rect, caret_xs, false);
 }
 
 /// Store `state` as editor `id`'s caret and selection, keeping the rest of its
@@ -868,7 +1212,9 @@ fn field_with_placeholder(
     if focused && let Some(placeholder) = placeholder {
         edit = edit.hint_text(egui::RichText::new(placeholder).color(rgb(m3.on_surface_variant)));
     }
+    save_state_before_right_press(ui.ctx(), id, edit_area);
     let response = ui.place(edit_area, edit);
+    editor_context_menu(palette, &response, id, text, password && !revealed);
     if field.clicked() {
         ui.memory_mut(|m| m.request_focus(response.id));
     }
@@ -1008,6 +1354,13 @@ pub struct ValuePress {
     /// be applied before, so the typing that follows lands where the press put
     /// the caret.
     pub after_key: bool,
+    /// Whether the press was a right-click.
+    ///
+    /// A right-click on an App-edited value field only makes that field the
+    /// active one (a right-click on the field already active keeps its
+    /// selection, which the field's context menu copies); a right-click
+    /// anywhere else moves no caret.
+    pub secondary: bool,
 }
 
 /// What one editable value looked like where it was last drawn.
@@ -1027,6 +1380,9 @@ struct ValueGeometry {
     /// Where a caret sits before each character and after the last, in
     /// absolute x: the nearest one to a press is the character it hit.
     caret_xs: Vec<f32>,
+    /// Whether the App edits this value through its own `InputField` (a
+    /// painted value field) rather than an egui editor bound to it.
+    app_edited: bool,
 }
 
 /// The id [`ValueGeometry`] is stored under.
@@ -1048,7 +1404,7 @@ pub fn begin_value_frame(ctx: &egui::Context) {
 }
 
 /// Record where an editable value was drawn, for the next frame's presses.
-fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>) {
+fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>, app_edited: bool) {
     ui.ctx().data_mut(|d| {
         let mut drawn = d
             .get_temp::<Vec<ValueGeometry>>(geometry_id())
@@ -1057,6 +1413,7 @@ fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>) {
             label: label.to_owned(),
             rect,
             caret_xs,
+            app_edited,
         });
         d.insert_temp(geometry_id(), drawn);
     });
@@ -1088,7 +1445,7 @@ fn record_geometry(ui: &egui::Ui, label: &str, rect: Rect, caret_xs: Vec<f32>) {
 /// One [`ValuePress`] per press that landed on an editable value.
 #[must_use]
 pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
-    let presses: Vec<(egui::Pos2, bool)> = ctx.input(|input| {
+    let presses: Vec<(egui::Pos2, bool, bool)> = ctx.input(|input| {
         let mut key_before = false;
         input
             .events
@@ -1096,10 +1453,11 @@ pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
             .filter_map(|event| match event {
                 egui::Event::PointerButton {
                     pos,
-                    button: egui::PointerButton::Primary,
+                    button: button
+                        @ (egui::PointerButton::Primary | egui::PointerButton::Secondary),
                     pressed: true,
                     ..
-                } => Some((*pos, key_before)),
+                } => Some((*pos, key_before, *button == egui::PointerButton::Secondary)),
                 // Anything the router turns into a key press or an edit of the
                 // field is what the press has to wait behind.
                 other => {
@@ -1117,8 +1475,14 @@ pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
         .unwrap_or_default();
     presses
         .into_iter()
-        .filter_map(|(pos, after_key)| {
-            let field = drawn.iter().rev().find(|f| f.rect.contains(pos))?;
+        .filter_map(|(pos, after_key, secondary)| {
+            // A right-click only lands on a value the App edits through its own
+            // `InputField`: a bound field is edited by egui's editor, whose
+            // selection the right-click must not move.
+            let field = drawn
+                .iter()
+                .rev()
+                .find(|f| f.rect.contains(pos) && (!secondary || f.app_edited))?;
             // The caret stop nearest the press is the character it hit, the way
             // a single-line editor reads a click.
             let index = field
@@ -1131,6 +1495,7 @@ pub fn value_presses(ctx: &egui::Context) -> Vec<ValuePress> {
                 label: field.label.clone(),
                 index,
                 after_key,
+                secondary,
             })
         })
         .collect()
@@ -1397,7 +1762,10 @@ fn field_value(
             rect.right()
         };
         let hit = Rect::from_min_max(rect.min, egui::pos2(box_right, rect.max.y));
-        record_geometry(ui, label, hit, caret_xs);
+        record_geometry(ui, label, hit, caret_xs, true);
+    }
+    if editable {
+        value_context_menu(ui, palette, &response, label, cursor);
     }
     if let Some(flag) = reveal
         && reveal_toggle(

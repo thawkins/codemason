@@ -186,6 +186,62 @@ pub fn build_codeindex_guidance_section_disabled() -> String {
         .to_string()
 }
 
+/// Maximum length of the deferred-bundle manifest section, in characters
+/// (spec `metatoolspec` FR-009).
+pub const DEFERRED_MANIFEST_MAX_CHARS: usize = 4_096;
+
+/// Build the deferred-bundle manifest section for the system prompt (spec
+/// `metatoolspec` FR-009).
+///
+/// The manifest names the deferred catalogue's bundles and how many tools each
+/// one holds - never an individual tool - so a `load_tools` call cannot change
+/// the manifest. It is computed once per cache epoch from the session's
+/// [`AdoptedSet`](crate::tool::lazy_load::AdoptedSet) and cached there.
+///
+/// The section is capped at [`DEFERRED_MANIFEST_MAX_CHARS`] characters: when
+/// the rows do not fit, the first bundles that do are listed and a
+/// `+ N more bundles` line reports how many were left out. An empty bundle
+/// list yields an empty string (no section).
+///
+/// # Arguments
+///
+/// * `bundles` - `(bundle name, deferred tool count)` pairs, in catalogue order.
+///
+/// # Returns
+///
+/// The markdown section, or an empty string when there is nothing deferred.
+#[must_use]
+pub fn build_deferred_manifest_section(bundles: &[(&str, usize)]) -> String {
+    if bundles.is_empty() {
+        return String::new();
+    }
+    let header = "\n## Deferred Tools\n\n\
+        The rest of the registered tool set is deferred: it is not in the tool array until \
+        loaded. Call `tool_search` to find a tool, or `load_tools` with a bundle name to \
+        append that bundle's tools to the tool array. This manifest names bundles only and \
+        does not change when a tool or bundle is loaded.\n\n\
+        | Bundle | Tools |\n|---|---|\n";
+    let mut section = String::with_capacity(512);
+    section.push_str(header);
+    // Reserve room for a `+ N more bundles` line so an overflow always reports
+    // how many bundles were left out.
+    const OVERFLOW_RESERVE: usize = 32;
+    let mut listed = 0usize;
+    for (name, count) in bundles {
+        let row = format!("| `{name}` | {count} |\n");
+        if section.len() + row.len() + OVERFLOW_RESERVE > DEFERRED_MANIFEST_MAX_CHARS {
+            break;
+        }
+        section.push_str(&row);
+        listed += 1;
+    }
+    if listed < bundles.len() {
+        let remaining = bundles.len() - listed;
+        section.push_str(&format!("+ {remaining} more bundles\n"));
+    }
+    section
+}
+
 /// Build a concise system-prompt section listing every registered tool by name and description.
 ///
 /// Injected into every session's system prompt so the model always knows the exact tool names

@@ -92,6 +92,25 @@ per-project state lives in `.codemason/`. Start with
   only when a drivable headless browser is present — spec `openhands` FR-029).
   `cdmn run --dry-run` prints the live total and per-category counts (see
   [docs/howtos/tools/INDEX.md](docs/howtos/tools/INDEX.md)); the groups are:
+  - **Lazy tool loading** (spec `metatoolspec`, off by default) — `/tools lazy
+    on` advertises only the core base set plus two meta-tools, `tool_search`
+    (find a deferred tool with its bundle and a one-line summary, without sending
+    schemas) and `load_tools` (append a tool or a whole bundle to the session's
+    adopted set), and every other tool is loaded on demand. `/tools lazy off`
+    returns to the full registry, `/tools lazy auto[:N]` defers only when the
+    deferred definitions exceed `N`% of the model's context window (decided once
+    per session), `/tools lazy show` reports the mode and the epoch's counts and
+    `/tools lazy refresh` starts a new epoch. `tools.lazy_load.always_load` pins
+    bundles into the base set from the first request; the array is append-only
+    within a session epoch so the prompt cache prefix stays valid. `/tools list`
+    prints the registry as a grouped, four-column table (Tool, Status, Source,
+    Summary) with a summary line and bundle sections (`git - 19 tools`), the
+    Status column naming each tool's status (`sent`, `pinned`, `loaded`,
+    `deferred`, `not sent`), and `/tools list <filter>` narrows it by bundle
+    name, status word or tool-name substring; the Context panel and `tool_info`
+    report the advertised and deferred counts separately. See
+    [docs/howtos/lazytools.md](docs/howtos/lazytools.md) and
+    [docs/howtos/slashcommands/tools.md](docs/howtos/slashcommands/tools.md)
 
 - **File** (27) — read, Write, create, Edit, multiedit, apply_patch, patch, rm,
   move_file, copy_file, make_directory, append_to_file, file_info, diff_files,
@@ -184,7 +203,7 @@ per-project state lives in `.codemason/`. Start with
 - **Task** (4) — TaskCreate, TaskUpdate, TaskGet, TaskList
 - **Cron** (5) — cron_add, cron_remove, cron_list, cron_enable, cron_disable
 - **Plan** (2) — EnterPlanMode, ExitPlanMode
-- **None** (8) — calculator, DateTime (current date/time from the system clock:
+- **None** (10) — calculator, DateTime (current date/time from the system clock:
   RFC 3339 UTC instant, the same instant rendered at an optional fixed UTC
   offset, individual date/time fields, and the Unix timestamp; it reads no `TZ`
   or host timezone database), think, agent_complete, codemason_info (running version,
@@ -192,7 +211,8 @@ per-project state lives in `.codemason/`. Start with
   thread count), os_info (read-only host report: OS identity and Linux
   distribution, CPU, graphics adapters and graphics-API versions, physical
   hardware, memory, uptime, and process environment; also `/osinfo show`),
-  tool_info and commands_info (registry and slash-command dumps)
+  tool_info and commands_info (registry and slash-command dumps), plus the two
+  lazy-loading meta-tools `tool_search` and `load_tools`
 - **System** (3) — mf_version, mf_cache_clear and autofix_status (watched
   PR/MR Auto-fix requests and watcher state)
 - One each: **model** (model_info), **network** (http_request), **skill**

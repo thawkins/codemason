@@ -547,6 +547,7 @@ impl SessionProcessor {
         &self,
         session_id: &str,
         agent: &AgentInfo,
+        model_ref: &crate::agent::ModelRef,
         session_config: &codemason_config::Config,
         working_dir: &std::path::Path,
         team_context: Option<&Arc<TeamContext>>,
@@ -699,8 +700,83 @@ impl SessionProcessor {
         let forge = self.repo_forge_kind(working_dir, session_config).await;
         let effective_defs: Arc<Vec<ToolDefinition>> =
             crate::tool::filter_forge_tools(effective_defs, forge, alias_table);
+
+        // Lazy tool loading (spec `metatoolspec` FR-009, FR-012, FR-013): in
+        // lazy mode the system prompt's tool reference and the deferred manifest
+        // come from the session's cache epoch and are frozen for it, so a
+        // `load_tools` call changes the tool array only - never the prompt. The
+        // epoch is started here when the turn has not yet (with the same
+        // filtered definitions the wire array would carry).
+        let defers = match codemason_config::tools_lazy_load::mode() {
+            codemason_config::LazyLoadMode::Off => false,
+            codemason_config::LazyLoadMode::On => true,
+            codemason_config::LazyLoadMode::Auto => {
+                // FR-013: the `auto` decision needs the model's context window;
+                // it is taken once per session and then reused.
+                let context_window = self.resolve_context_window(model_ref).await;
+                self.session_defers(
+                    session_id,
+                    &tool_registry,
+                    context_window,
+                    effective_defs.as_slice(),
+                )
+            }
+        };
+        // FR-014: a lazy-resolution failure falls back to the eager prompt (no
+        // manifest, the full tool reference) with one warning line on the
+        // session, never a failed turn.
+        let lazy_failure = if defers {
+            crate::tool::lazy_load::resolve_failure()
+        } else {
+            None
+        };
+        if let Some(reason) = &lazy_failure {
+            self.warn_lazy_fallback(session_id, reason);
+        }
+        let (effective_defs, deferred_manifest) = if !defers || lazy_failure.is_some() {
+            (effective_defs, String::new())
+        } else {
+            let set = match tool_registry.adopted_sets().get(session_id) {
+                Some(set) => Some(set),
+                None => self.start_epoch(
+                    session_id,
+                    crate::tool::lazy_load::EpochReason::SessionStart,
+                    &tool_registry,
+                    Arc::clone(&effective_defs),
+                ),
+            };
+            match set {
+                Some(set) => {
+                    // The prompt's tool reference lists the base set (the
+                    // epoch's frozen advertised surface), filtered with this
+                    // turn's allowlist, loop and sub-agent rules.
+                    let base: Vec<ToolDefinition> = set
+                        .base_definitions()
+                        .iter()
+                        .filter(|d| {
+                            (allowed_set.is_empty()
+                                || crate::tool::is_allowed_tool(&d.name, &allowed_set))
+                                && loop_tool_set.as_ref().is_none_or(|allowed| {
+                                    allowed.is_empty()
+                                        || allowed.contains(d.name.as_str())
+                                        || crate::tool::is_allowed_tool(&d.name, allowed)
+                                })
+                                && !(is_subagent
+                                    && crate::session::permissions::is_interactive_tool(&d.name))
+                        })
+                        .cloned()
+                        .collect();
+                    let base = crate::tool::filter_forge_tools(Arc::new(base), forge, alias_table);
+                    (base, set.manifest().to_string())
+                }
+                None => (effective_defs, String::new()),
+            }
+        };
         if !initiatives_section.is_empty() {
             head.push_str(&initiatives_section);
+        }
+        if !deferred_manifest.is_empty() {
+            head.push_str(&deferred_manifest);
         }
         let mut tail = String::new();
 

@@ -388,6 +388,10 @@ struct DiskContextPartitions {
 struct LiveContextPartitions {
     tool_catalog_tokens: u64,
     tool_metadata_tokens: u64,
+    tool_advertised_count: usize,
+    tool_deferred_count: usize,
+    tool_loaded_count: usize,
+    tool_deferred_tokens: u64,
     history_tokens: u64,
     history_message_count: usize,
     context_window_tokens: Option<usize>,
@@ -439,6 +443,10 @@ impl DiskContextPartitions {
             system_prompt_tokens: self.system_prompt,
             tool_catalog_tokens: live.tool_catalog_tokens,
             tool_metadata_tokens: live.tool_metadata_tokens,
+            tool_advertised_count: live.tool_advertised_count,
+            tool_deferred_count: live.tool_deferred_count,
+            tool_loaded_count: live.tool_loaded_count,
+            tool_deferred_tokens: live.tool_deferred_tokens,
             history_tokens: live.history_tokens,
             history_message_count: live.history_message_count,
             memory_message_count: live.memory_message_count,
@@ -546,8 +554,34 @@ impl App {
     /// count which is converted to tokens via [`bytes_to_tokens`] because
     /// exact tokenisation depends on the active provider.
     pub fn tool_catalog_token_count(&self) -> u64 {
-        let defs = self.session_processor.tool_registry.definitions();
+        // spec `metatoolspec` FR-018: count only the advertised definitions
+        // (the adopted set's in lazy mode), never the deferred ones.
+        let (defs, _) = self.advertised_tool_definitions();
         bytes_to_tokens(estimate_tool_definition_bytes(&defs) as usize)
+    }
+
+    /// The tool definitions the next request advertises, and the session's
+    /// adopted set when lazy mode is on (spec `metatoolspec` FR-018).
+    ///
+    /// In lazy mode the advertised array is the adopted set's resolved
+    /// definitions; with no adopted set it is the whole registry, exactly as
+    /// before lazy loading existed (FR-012).
+    fn advertised_tool_definitions(
+        &self,
+    ) -> (
+        std::sync::Arc<Vec<codemason_types::llm::ToolDefinition>>,
+        Option<codemason_agent::tool::lazy_load::AdoptedSet>,
+    ) {
+        let registry = &self.session_processor.tool_registry;
+        let set = self
+            .session
+            .session_id
+            .as_ref()
+            .and_then(|session_id| self.session_processor.adopted_sets().get(session_id));
+        match set {
+            Some(set) => (set.resolved(), Some(set)),
+            None => (registry.definitions(), None),
+        }
     }
 
     /// Return the provider id of the model that will serve the next request.
@@ -603,7 +637,9 @@ impl App {
     /// saturating at zero; converted to tokens via [`bytes_to_tokens`] like
     /// the rest of the context panel.
     pub fn tool_metadata_token_count(&self) -> u64 {
-        let defs = self.session_processor.tool_registry.definitions();
+        // FR-018: the wire-envelope overhead is measured over the advertised
+        // definitions, the same array the catalog partition counts.
+        let (defs, _) = self.advertised_tool_definitions();
         let catalog_bytes = estimate_tool_definition_bytes(&defs);
         let format = Self::tool_format_for_provider(
             self.active_provider_id()
@@ -650,15 +686,25 @@ impl App {
     fn live_context_partitions(&self) -> LiveContextPartitions {
         let echo_reasoning = self.reasoning_is_sent();
         let registry = &self.session_processor.tool_registry;
-        let defs = registry.definitions();
+        let (defs, adopted) = self.advertised_tool_definitions();
         let (built_in_tools, mcp_tools) = context_items::tool_items(&defs, |name| {
             let tool = registry.get(name)?;
             let (server, tool_name) = tool.mcp_wrapper_info()?;
             Some(format!("{server}: {tool_name}"))
         });
+        // FR-018: the advertised/deferred/loaded counts come from the adopted
+        // set the request is built from; with no set (lazy mode off) every
+        // registry tool is advertised and nothing is deferred.
+        let accounting = adopted.as_ref().map(|set| set.accounting());
         LiveContextPartitions {
             tool_catalog_tokens: self.tool_catalog_token_count(),
             tool_metadata_tokens: self.tool_metadata_token_count(),
+            tool_advertised_count: accounting.map_or(defs.len(), |a| a.advertised),
+            tool_deferred_count: accounting.map_or(0, |a| a.deferred),
+            tool_loaded_count: accounting.map_or(0, |a| a.loaded),
+            tool_deferred_tokens: bytes_to_tokens(
+                accounting.map_or(0, |a| a.deferred_bytes) as usize
+            ),
             history_tokens: self.conversation_history_token_count(),
             history_message_count: self.conversation_message_count(),
             context_window_tokens: self.active_context_window_tokens(),

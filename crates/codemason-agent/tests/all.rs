@@ -736,6 +736,42 @@ mod test_template_discovery;
 
 #[path = "test_language_reminder.rs"]
 mod test_language_reminder;
+
+#[path = "test_adopted_set.rs"]
+mod test_adopted_set;
+
+#[path = "test_tool_search.rs"]
+mod test_tool_search;
+
+#[path = "test_load_tools.rs"]
+mod test_load_tools;
+
+#[path = "test_lazy_load_outbound.rs"]
+mod test_lazy_load_outbound;
+
+#[path = "test_lazy_load_unregistered.rs"]
+mod test_lazy_load_unregistered;
+
+#[path = "test_lazy_load_manifest.rs"]
+mod test_lazy_load_manifest;
+
+#[path = "test_lazy_load_auto.rs"]
+mod test_lazy_load_auto;
+
+#[path = "test_lazy_load_failopen.rs"]
+mod test_lazy_load_failopen;
+
+#[path = "test_lazy_load_byte_prefix.rs"]
+mod test_lazy_load_byte_prefix;
+
+#[path = "test_lazy_load_dispatch.rs"]
+mod test_lazy_load_dispatch;
+
+#[path = "test_lazy_load_epoch.rs"]
+mod test_lazy_load_epoch;
+
+#[path = "test_lazy_load_catalogue.rs"]
+mod test_lazy_load_catalogue;
 #[path = "test_stall_guard.rs"]
 mod test_stall_guard;
 #[path = "test_text_toolcalls.rs"]

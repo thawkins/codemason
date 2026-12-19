@@ -6,8 +6,8 @@
 mod support_material;
 
 use codemason_gui::material::table::{
-    COLUMN_GAP, ROW_HEIGHT, SORT_BY_LABEL, TableColumn, TableSort, column_widths, table_header,
-    table_row, table_rows, table_width,
+    COLUMN_GAP, DENSE_ROW_HEIGHT, ROW_HEIGHT, SORT_BY_LABEL, TableColumn, TableSort, column_widths,
+    dense_table_row, table_header, table_row, table_rows, table_width,
 };
 use egui_kittest::kittest::Queryable;
 
@@ -124,4 +124,25 @@ fn test_material_table_rows_lay_out_only_those_in_view() {
     });
     let drawn = harness.query_all_by_label_contains("row ").count();
     assert!((5..=7).contains(&drawn), "drawn {drawn}");
+}
+
+#[test]
+fn test_material_table_dense_row_is_one_line_high() {
+    let palette = support_material::palette();
+    let harness = support_material::builder().build_ui(move |ui| {
+        let widths = column_widths(&COLUMNS, 400.0);
+        let response = dense_table_row(ui, &palette, &widths, false, |ui, column| {
+            ui.label(format!("cell {column}"));
+        });
+        assert!(
+            (response.rect.height() - DENSE_ROW_HEIGHT).abs() < 0.5,
+            "a dense row is one line: {}",
+            response.rect.height()
+        );
+    });
+    let cell = harness.get_by_label("cell 0").rect();
+    assert!(
+        cell.height() <= DENSE_ROW_HEIGHT + 0.5,
+        "the cell stays inside the dense row: {cell:?}"
+    );
 }
