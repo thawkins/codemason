@@ -17,10 +17,13 @@ use std::rc::Rc;
 
 use codemason_app_core::app::App;
 use codemason_app_core::log_channel::tui_log_channel;
+use codemason_config::dir_lists;
 use codemason_gui::Shell;
+use codemason_gui::dialogs::trust_folder;
 use codemason_gui::platform::files::FileIntent;
 use codemason_gui::ribbon::{RibbonAction, TABS};
 use craft_dialogs::{Answer, Kind, Request};
+use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
@@ -174,14 +177,64 @@ fn transcript(app: &App) -> String {
         .join("\n")
 }
 
-/// A folder named `name` inside a fresh scratch root that `harness`'s App
-/// may open sessions in (`dirs.allowed_roots`).
-fn permitted_folder(harness: &mut Harness<'static, Shell>, tag: &str, name: &str) -> PathBuf {
+/// A folder named `name` inside a fresh scratch root no configured root covers.
+fn untrusted_folder(tag: &str, name: &str) -> PathBuf {
     let root = scratch(tag);
     let folder = root.join(name);
     std::fs::create_dir_all(&folder).expect("create folder");
-    support::allow_session_root(harness.state().app(), &root);
     folder.canonicalize().expect("canonical folder")
+}
+
+/// The roots saved in the user-global config at `path`.
+fn saved_roots(path: &std::path::Path) -> Vec<String> {
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("read the user config"))
+            .expect("parse the user config");
+    written["dirs"]["allowed_roots"]
+        .as_array()
+        .map(|roots| {
+            roots
+                .iter()
+                .filter_map(|r| r.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Answer the trust-folder confirmation that the File-tab folder picker opened
+/// with **Trust folder**, and let the frames that follow run.
+fn trust_the_folder(harness: &mut Harness<'static, Shell>) {
+    assert!(
+        trust_folder::is_open(&harness.ctx),
+        "the chosen folder is asked about before it is opened"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Dialog, trust_folder::TITLE)
+            .is_some(),
+        "the confirmation is titled {:?}",
+        trust_folder::TITLE
+    );
+    harness.get_by_label(trust_folder::TRUST).click();
+    harness.run();
+    assert!(
+        !trust_folder::is_open(&harness.ctx),
+        "trusting the folder closes the confirmation"
+    );
+}
+
+/// Decline the trust-folder confirmation with **Cancel**.
+fn decline_the_folder(harness: &mut Harness<'static, Shell>) {
+    assert!(
+        trust_folder::is_open(&harness.ctx),
+        "the chosen folder is asked about before it is opened"
+    );
+    harness.get_by_label(trust_folder::CANCEL).click();
+    harness.run();
+    assert!(
+        !trust_folder::is_open(&harness.ctx),
+        "cancelling closes the confirmation"
+    );
 }
 
 /// Answer the shell's file dialogs with `answer` from now on, recording
@@ -209,16 +262,35 @@ fn assert_folder_dialog(requests: &Rc<RefCell<Vec<Request>>>) {
 }
 
 #[test]
-fn test_open_project_dialog_registers_the_folder_as_a_project() {
-    // The permitted roots read the process cwd and config overrides.
-    let _env = crate::global_env_lock();
+fn test_open_project_dialog_registers_the_folder_after_trust() {
+    // The trusted root is written to the user-global config and applied at once.
+    let global = support::scratch_global_config("{}");
+    dir_lists::load_from_config();
     let (_runtime, mut harness, _) = rig(Answer::Cancelled);
-    let folder = permitted_folder(&mut harness, "open-project", "Ann's App");
+    let folder = untrusted_folder("open-project", "Ann's App");
+    let folder_text = folder.display().to_string();
     let requests = answer_with(&mut harness, Answer::Paths(vec![folder.clone()]));
 
     choose(&mut harness, FileIntent::OpenProject);
 
     assert_folder_dialog(&requests);
+    assert!(
+        harness.query_by_label_contains(&folder_text).is_some(),
+        "the trust prompt names the chosen folder {folder_text}"
+    );
+    trust_the_folder(&mut harness);
+
+    // Trusting wrote the folder into the user-global roots at once.
+    assert_eq!(
+        saved_roots(global.path()),
+        vec![folder_text.clone()],
+        "the trusted folder is saved as a permitted root"
+    );
+    assert!(
+        dir_lists::get_allowed_roots().contains(&folder_text),
+        "the runtime directory lists report the root at once"
+    );
+
     // `/project add` registers the checkout the folder belongs to (here
     // the enclosing workspace repository), as it does for a typed path.
     let text = transcript(harness.state().app());
@@ -240,20 +312,26 @@ fn test_open_project_dialog_registers_the_folder_as_a_project() {
 
 #[test]
 fn test_new_project_dir_dialog_opens_a_session_in_any_folder_name() {
-    // The permitted roots read the process cwd and config overrides.
-    let _env = crate::global_env_lock();
+    // One user-global config collects the trusted roots across the cases.
+    let global = support::scratch_global_config("{}");
     for (tag, name) in [
         ("new-apostrophe", "Ann's App"),
         ("new-spaces", "two words here"),
         ("new-dashes", "draft --x"),
     ] {
+        dir_lists::load_from_config();
         let (_runtime, mut harness, _) = rig(Answer::Cancelled);
-        let folder = permitted_folder(&mut harness, tag, name);
+        let folder = untrusted_folder(tag, name);
         let requests = answer_with(&mut harness, Answer::Paths(vec![folder.clone()]));
 
         choose(&mut harness, FileIntent::NewProjectDir);
 
         assert_folder_dialog(&requests);
+        trust_the_folder(&mut harness);
+        assert!(
+            saved_roots(global.path()).contains(&folder.display().to_string()),
+            "{name:?}: the trusted folder was saved as a root"
+        );
         let app = harness.state().app();
         assert_eq!(
             app.session.directory, folder,
@@ -266,31 +344,118 @@ fn test_new_project_dir_dialog_opens_a_session_in_any_folder_name() {
 }
 
 #[test]
-fn test_new_project_dir_refusal_expires_like_a_typed_command() {
-    // The permitted roots read the process cwd and config overrides.
-    let _env = crate::global_env_lock();
+fn test_new_project_dir_declined_trust_opens_nothing() {
+    let global = support::scratch_global_config("{}");
+    dir_lists::load_from_config();
     let (_runtime, mut harness, _) = rig(Answer::Cancelled);
-    // A folder outside every permitted root (only a scratch root is allowed).
-    let root = scratch("refused-root");
-    let outside = scratch("refused-outside");
-    support::allow_session_root(harness.state().app(), &root);
-    let requests = answer_with(&mut harness, Answer::Paths(vec![outside]));
+    let folder = untrusted_folder("declined", "outside");
+    let requests = answer_with(&mut harness, Answer::Paths(vec![folder]));
 
     choose(&mut harness, FileIntent::NewProjectDir);
 
     assert_folder_dialog(&requests);
+    decline_the_folder(&mut harness);
+
     let app = harness.state().app();
+    assert_eq!(app.session.session_id.as_deref(), Some(SESSION));
     assert!(
-        app.status.starts_with("[warn] session: ") && app.status.contains("outside"),
-        "refused: {}",
+        saved_roots(global.path()).is_empty(),
+        "a declined folder is not trusted as a root"
+    );
+    assert!(
+        dir_lists::get_allowed_roots().is_empty(),
+        "a declined folder is not added to the runtime directory lists"
+    );
+}
+
+#[test]
+fn test_trust_prompt_enter_trusts_and_escape_declines() {
+    let global = support::scratch_global_config("{}");
+    dir_lists::load_from_config();
+
+    // Enter answers the prompt as **Trust folder** does.
+    let (_runtime, mut harness, _) = rig(Answer::Cancelled);
+    let folder = untrusted_folder("enter-trust", "Enters App");
+    let folder_text = folder.display().to_string();
+    let _requests = answer_with(&mut harness, Answer::Paths(vec![folder.clone()]));
+    choose(&mut harness, FileIntent::OpenProject);
+    assert!(
+        trust_folder::is_open(&harness.ctx),
+        "the trust prompt asks first"
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(
+        !trust_folder::is_open(&harness.ctx),
+        "Enter closes the trust prompt"
+    );
+    assert_eq!(
+        saved_roots(global.path()),
+        vec![folder_text.clone()],
+        "Enter trusts the folder"
+    );
+    assert!(
+        transcript(harness.state().app()).contains("registered at"),
+        "and the project the folder was chosen for opens"
+    );
+
+    // Escape declines: the folder is neither trusted nor opened.
+    let (_runtime2, mut harness2, _) = rig(Answer::Cancelled);
+    let other = untrusted_folder("escape-decline", "Escaped");
+    let _requests2 = answer_with(&mut harness2, Answer::Paths(vec![other]));
+    choose(&mut harness2, FileIntent::NewProjectDir);
+    assert!(
+        trust_folder::is_open(&harness2.ctx),
+        "the trust prompt asks first"
+    );
+    harness2.key_press(egui::Key::Escape);
+    harness2.run();
+    assert!(
+        !trust_folder::is_open(&harness2.ctx),
+        "Esc closes the trust prompt"
+    );
+    assert_eq!(
+        saved_roots(global.path()),
+        vec![folder_text],
+        "Esc trusts nothing"
+    );
+    assert_eq!(
+        harness2.state().app().session.session_id.as_deref(),
+        Some(SESSION),
+        "and opens nothing"
+    );
+}
+
+#[test]
+fn test_new_project_dir_trusted_folder_is_available_at_once() {
+    // A folder outside every configured root: trusting it is what makes it
+    // usable, and it works on the next turn without a reload.
+    let global = support::scratch_global_config("{}");
+    dir_lists::load_from_config();
+    let (_runtime, mut harness, _) = rig(Answer::Cancelled);
+    let folder = untrusted_folder("trusted-at-once", "fresh");
+    let folder_text = folder.display().to_string();
+    let requests = answer_with(&mut harness, Answer::Paths(vec![folder.clone()]));
+
+    choose(&mut harness, FileIntent::NewProjectDir);
+    assert_folder_dialog(&requests);
+    trust_the_folder(&mut harness);
+
+    assert_eq!(saved_roots(global.path()), vec![folder_text.clone()]);
+    let app = harness.state().app();
+    assert_eq!(
+        app.session.directory, folder,
+        "the trusted folder opens a session with no reload (status {:?})",
         app.status
     );
-    assert_eq!(app.session.session_id.as_deref(), Some(SESSION));
-    // A refusal is a warning, and warnings are never auto-cleared: the line
-    // keeps it until something else replaces it (`App::arm_status_expiry`).
+    assert_eq!(
+        app.cwd_path, folder,
+        "the App moved into the trusted folder"
+    );
     assert!(
-        app.status_set_at.is_none(),
-        "a [warn] refusal does not expire"
+        !app.status.starts_with("[warn]"),
+        "the folder is permitted at once, not refused: {}",
+        app.status
     );
 }
 

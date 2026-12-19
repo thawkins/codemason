@@ -42,6 +42,8 @@ pub mod md_worker;
 mod connector;
 /// Markdown table construction for slash-command reports.
 pub use codemason_types::mdtable;
+mod dirs_settings;
+pub use self::dirs_settings::{DirsSettings, RootTest};
 pub use connector::connector_marketplace_mutates;
 mod model_favorites;
 pub use self::model_favorites::{

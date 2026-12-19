@@ -104,6 +104,9 @@ pub enum MenuAction {
     /// Open the Websearch dialog ([`crate::dialogs::websearch`]): the search
     /// engines' switches, API keys and the OpenAlex polite-pool address.
     Websearch,
+    /// Open the Dirs dialog ([`crate::dialogs::dirs`]): the permitted root
+    /// directories, with a folder picker to add one.
+    Dirs,
     /// Open the Websearch test dialog ([`crate::dialogs::websearch_test`]): what
     /// `/websearch test` reports, one read-only card per engine.
     WebsearchTest,

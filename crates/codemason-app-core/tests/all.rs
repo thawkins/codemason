@@ -239,6 +239,8 @@ mod test_cron_scheduler_run;
 mod test_db_command;
 #[path = "test_diff_view.rs"]
 mod test_diff_view;
+#[path = "test_dirs_settings.rs"]
+mod test_dirs_settings;
 #[path = "test_dirs_show.rs"]
 mod test_dirs_show;
 #[path = "test_dispatch_ops_deep.rs"]

@@ -218,13 +218,13 @@ pub const TABS: &[RibbonTab] = &[
                 label: "Project",
                 items: &[
                     files(
-                        "Open project",
+                        "Open",
                         Icon::FolderOpen,
                         FileIntent::OpenProject,
                         "Open an existing project folder as a project.",
                     ),
                     files(
-                        "New folder",
+                        "New",
                         Icon::NewFolder,
                         FileIntent::NewProjectDir,
                         "Create a new folder to open as a project.",
@@ -247,12 +247,20 @@ pub const TABS: &[RibbonTab] = &[
         groups: &[
             RibbonGroup {
                 label: "Setup",
-                items: &[RibbonItem {
-                    label: "Websearch",
-                    icon: Icon::Search,
-                    action: RibbonAction::Menu(MenuAction::Websearch),
-                    tooltip: "Choose which search engines web search uses and keep their API keys.",
-                }],
+                items: &[
+                    RibbonItem {
+                        label: "Websearch",
+                        icon: Icon::Search,
+                        action: RibbonAction::Menu(MenuAction::Websearch),
+                        tooltip: "Choose which search engines web search uses and keep their API keys.",
+                    },
+                    RibbonItem {
+                        label: "Dirs",
+                        icon: Icon::FolderOpen,
+                        action: RibbonAction::Menu(MenuAction::Dirs),
+                        tooltip: "List the permitted root directories and add a folder to them.",
+                    },
+                ],
             },
             RibbonGroup {
                 label: "Test",

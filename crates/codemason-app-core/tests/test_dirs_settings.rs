@@ -1,0 +1,237 @@
+//! Tests for the root-directory settings behind `Config > Setup > Dirs`: the
+//! list the dialog shows and the add that is equivalent to
+//! `/dirs add roots <path> --global`, applied without a reload.
+//!
+//! These tests verify:
+//! - the list is every `dirs.allowed_roots` entry the runtime enforces now;
+//! - adding a root writes it into the user-global config, keeps the keys the
+//!   settings do not own, and changes nothing the second time;
+//! - the added root is enforced at once: the runtime directory lists report it
+//!   and a folder outside every earlier root opens a session with no `/reload`.
+
+mod support;
+
+use codemason_config::dir_lists;
+
+/// A folder outside the launch directory under a fresh temp root.
+fn outside_folder(temp: &tempfile::TempDir) -> std::path::PathBuf {
+    let folder = temp.path().join("trusted");
+    std::fs::create_dir_all(&folder).expect("create folder");
+    folder
+}
+
+#[test]
+fn test_dirs_settings_lists_every_configured_root() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(
+        temp.path(),
+        r#"{"dirs":{"allowed_roots":["/srv/alpha","/srv/beta"]}}"#,
+    );
+    dir_lists::load_from_config();
+    let app = support::make_app();
+    assert_eq!(
+        app.dirs_settings().allowed_roots,
+        vec!["/srv/alpha".to_string(), "/srv/beta".to_string()],
+        "the dialog lists every allowed root the runtime enforces"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // no await is held; the env lock pins the roots
+async fn test_add_allowed_root_writes_user_config_and_applies_at_once() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(
+        temp.path(),
+        r#"{"username":"alice","dirs":{"allowed_roots":["/srv/one"]}}"#,
+    );
+    dir_lists::load_from_config();
+    let root = outside_folder(&temp);
+    let root_text = root.display().to_string();
+    let canonical = root.canonicalize().expect("canonical folder");
+    let mut app = support::make_app();
+
+    // Outside the launch directory and every configured root: refused.
+    app.new_session_in_dir(&root);
+    assert!(
+        app.status.starts_with("[warn] session: "),
+        "a folder outside every permitted root is refused first: {}",
+        app.status
+    );
+    assert_ne!(app.session.directory, canonical);
+
+    app.add_allowed_root(&root_text).expect("the root is added");
+
+    // The user-global file holds the new root and the keys it does not own.
+    let global_path = temp.path().join(".config/codemason/codemason.json");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&global_path).expect("read the user config"))
+            .expect("parse the user config");
+    assert_eq!(
+        written["dirs"]["allowed_roots"],
+        serde_json::json!(["/srv/one", root_text]),
+        "the root is appended to dirs.allowed_roots: {written}"
+    );
+    assert_eq!(
+        written["username"], "alice",
+        "a key the settings do not own is kept: {written}"
+    );
+
+    // The runtime lists and the next folder check see it at once, no /reload.
+    assert!(
+        dir_lists::get_allowed_roots().contains(&root_text),
+        "/dirs show reports the new root"
+    );
+    assert_eq!(
+        app.dirs_settings().allowed_roots,
+        vec!["/srv/one".to_string(), root_text],
+        "the Dirs dialog lists the new root"
+    );
+    app.new_session_in_dir(&root);
+    assert_eq!(
+        app.session.directory, canonical,
+        "the trusted folder opens a session without a reload (status {:?})",
+        app.status
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // no await is held; the env lock pins the roots
+async fn test_remove_allowed_root_takes_it_back_out_at_once() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(temp.path(), "{}");
+    dir_lists::load_from_config();
+    let root = outside_folder(&temp);
+    let root_text = root.display().to_string();
+    let mut app = support::make_app();
+    app.add_allowed_root(&root_text).expect("the root is added");
+    app.new_session_in_dir(&root);
+    assert_eq!(
+        app.session.directory,
+        root.canonicalize().expect("canonical folder"),
+        "the added root is usable first"
+    );
+
+    assert!(
+        app.remove_allowed_root(&root_text)
+            .expect("the root is removed"),
+        "the user config held the root"
+    );
+    let written: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(temp.path().join(".config/codemason/codemason.json"))
+            .expect("read the user config"),
+    )
+    .expect("parse the user config");
+    assert_eq!(
+        written["dirs"]["allowed_roots"],
+        serde_json::json!([]),
+        "the removed root is gone from dirs.allowed_roots: {written}"
+    );
+    assert!(
+        !dir_lists::get_allowed_roots().contains(&root_text),
+        "/dirs show no longer lists the removed root"
+    );
+    assert!(
+        app.dirs_settings().allowed_roots.is_empty(),
+        "the dialog no longer lists it"
+    );
+    // The removed root is refused again on the next folder check, no reload.
+    let fresh = support::make_app();
+    let mut fresh = fresh;
+    fresh.new_session_in_dir(&root);
+    assert!(
+        fresh.status.starts_with("[warn] session: ") && fresh.status.contains("outside"),
+        "the removed root is refused again at once: {}",
+        fresh.status
+    );
+}
+
+#[test]
+fn test_remove_allowed_root_reports_a_root_it_did_not_hold() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(
+        temp.path(),
+        r#"{"dirs":{"allowed_roots":["/srv/one"]}}"#,
+    );
+    dir_lists::load_from_config();
+    let mut app = support::make_app();
+    assert!(
+        !app.remove_allowed_root("/srv/missing")
+            .expect("the update runs"),
+        "a root the user config does not hold is reported as not removed"
+    );
+    assert_eq!(
+        app.dirs_settings().allowed_roots,
+        vec!["/srv/one"],
+        "the other roots are left alone"
+    );
+}
+
+#[test]
+fn test_test_allowed_root_reports_ok_and_a_denylist_block() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(
+        temp.path(),
+        r#"{"dirs":{"denylist":["**/secrets/**"]}}"#,
+    );
+    dir_lists::load_from_config();
+    let app = support::make_app();
+
+    let ok = app.test_allowed_root(&temp.path().display().to_string());
+    assert!(
+        ok.is_ok() && ok.summary().starts_with("OK"),
+        "an ordinary folder passes: {ok:?}"
+    );
+
+    // The built-in denylist blocks the system directory and its contents.
+    let etc = app.test_allowed_root("/etc");
+    assert_eq!(etc.blocked_by.as_deref(), Some("/etc/**"));
+    assert!(!etc.is_ok(), "a blocked folder is not ok");
+    assert!(
+        etc.summary().contains("/etc/**"),
+        "the summary names the blocking pattern: {}",
+        etc.summary()
+    );
+
+    // A user denylist pattern under the folder blocks it too.
+    let blocked = temp.path().join("secrets");
+    std::fs::create_dir_all(&blocked).expect("create folder");
+    let user = app.test_allowed_root(&blocked.display().to_string());
+    assert_eq!(
+        user.blocked_by.as_deref(),
+        Some("**/secrets/**"),
+        "the user denylist pattern blocks the folder"
+    );
+
+    let missing = app.test_allowed_root(&temp.path().join("nope").display().to_string());
+    assert!(!missing.exists && !missing.is_ok());
+    assert!(
+        missing.summary().contains("does not exist"),
+        "{}",
+        missing.summary()
+    );
+}
+
+#[test]
+fn test_add_allowed_root_is_idempotent() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(temp.path(), "{}");
+    dir_lists::load_from_config();
+    let root = outside_folder(&temp);
+    let root_text = root.display().to_string();
+    let mut app = support::make_app();
+
+    app.add_allowed_root(&root_text).expect("first add");
+    app.add_allowed_root(&root_text).expect("second add");
+
+    assert_eq!(
+        app.dirs_settings().allowed_roots,
+        vec![root_text],
+        "the same folder is listed once"
+    );
+}

@@ -47,6 +47,7 @@ pub mod confirm;
 pub mod context_menu;
 pub mod cron;
 pub mod diff_view;
+pub mod dirs;
 pub mod image_view;
 pub mod lists;
 pub mod loop_setup;
@@ -80,6 +81,7 @@ pub mod stores;
 pub mod swarm;
 pub mod template;
 pub mod theme_editor;
+pub mod trust_folder;
 pub mod websearch;
 pub mod websearch_test;
 pub mod which_key;
@@ -356,7 +358,8 @@ pub fn locks_prompt(app: &App) -> bool {
 /// Cleanup, the Cleanup pass's progress or completion modal, the two Spec
 /// dialogs, the Research Create and Research List dialogs, the Cron dialog, the
 /// diff overlay, the image view, the Template dialog, the Memory editor, the
-/// Wrap it confirmation or the Web search settings.
+/// Wrap it confirmation, the Dirs dialog, the trust-folder confirmation or the
+/// Web search settings.
 ///
 /// Both the key router and the native-menu gate read this one list, so a
 /// new overlay cannot be added to one and missed by the other (the Template
@@ -390,6 +393,8 @@ pub fn overlay_open(ctx: &egui::Context) -> bool {
         || reviews::is_open(ctx)
         || websearch::is_open(ctx)
         || websearch_test::is_open(ctx)
+        || dirs::is_open(ctx)
+        || trust_folder::is_open(ctx)
 }
 
 /// Draw the active dialog ([`active`]), if any.

@@ -1670,7 +1670,50 @@ impl App {
             );
             return Ok(());
         }
-        self.open_directory_in(&dir, crate::open_in::OpenTarget::Terminal)
+        // Push a bash comment naming the branch (and, for an isolated session
+        // worktree, its project root) into the terminal that opens.
+        let checkout = self
+            .storage
+            .session_checkout(id)
+            .ok()
+            .flatten()
+            .or_else(|| self.sidebar.checkouts.get(id).cloned());
+        let branch = checkout
+            .as_ref()
+            .and_then(|c| c.branch.clone())
+            .or_else(|| {
+                codemason_tools_vcs::git::current_branch(&dir)
+                    .ok()
+                    .flatten()
+            });
+        let is_worktree = checkout
+            .as_ref()
+            .and_then(|c| c.worktree.as_deref())
+            .is_some_and(|w| {
+                let w = Path::new(w);
+                w == dir || w.canonicalize().ok() == dir.canonicalize().ok()
+            })
+            // A linked git worktree has a `.git` file; a clone's root has the
+            // `.git` directory.
+            || dir.join(".git").is_file();
+        let project_root = if is_worktree {
+            self.storage
+                .session_project_id(id)
+                .ok()
+                .flatten()
+                .and_then(|pid| self.storage.get_project(&pid).ok().flatten())
+                .map(|p| p.worktree)
+        } else {
+            None
+        };
+        let banner = branch.map(|branch| {
+            crate::open_in::terminal_banner_text(is_worktree, project_root.as_deref(), &branch)
+        });
+        self.open_directory_in_with_banner(
+            &dir,
+            crate::open_in::OpenTarget::Terminal,
+            banner.as_deref(),
+        )
     }
 
     /// Shows the single-button notice dialog: `message`, an optional `detail`
@@ -1709,8 +1752,20 @@ impl App {
         dir: &std::path::Path,
         target: crate::open_in::OpenTarget,
     ) -> Result<(), String> {
+        self.open_directory_in_with_banner(dir, target, None)
+    }
+
+    /// [`App::open_directory_in`] with an optional terminal startup `banner`
+    /// (a bash comment printed before the interactive shell, when `target` is
+    /// a terminal).
+    fn open_directory_in_with_banner(
+        &mut self,
+        dir: &std::path::Path,
+        target: crate::open_in::OpenTarget,
+        banner: Option<&str>,
+    ) -> Result<(), String> {
         let env = crate::open_in::LaunchEnv::current();
-        let spec = crate::open_in::launch_spec(target, &dir, &env)
+        let spec = crate::open_in::launch_spec_with_banner(target, &dir, banner, &env)
             .ok_or_else(|| format!("no {} found", target.label().to_lowercase()))?;
         match self.sidebar.launch_log.as_mut() {
             Some(log) => log.push(spec),

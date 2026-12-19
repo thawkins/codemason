@@ -120,6 +120,8 @@ mod test_dialogs;
 mod test_dialogs_more;
 #[path = "test_diff_pane.rs"]
 mod test_diff_pane;
+#[path = "test_dirs_dialog_gui.rs"]
+mod test_dirs_dialog_gui;
 #[path = "test_dock.rs"]
 mod test_dock;
 #[path = "test_dock_tab_counts.rs"]

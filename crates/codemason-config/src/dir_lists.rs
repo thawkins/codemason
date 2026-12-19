@@ -300,6 +300,35 @@ pub fn get_compiled_allowlist() -> Arc<GlobSet> {
     }
 }
 
+/// The first enforced denylist pattern (built-in or user) that would block
+/// `path` itself or a file directly inside it, or `None` when nothing denies
+/// the folder.
+///
+/// The `Dirs` dialog's **Test** button asks this so a reader can see whether a
+/// permitted root would still be refused by the denylist before trusting it.
+///
+/// # Arguments
+///
+/// * `path` - the directory path to test.
+#[must_use]
+pub fn denied_pattern_for(path: &str) -> Option<String> {
+    let cleaned = path.trim().trim_end_matches(['/', '\\']);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let probe = format!("{cleaned}/probe");
+    for pattern in get_denylist() {
+        let Ok(glob) = globset::Glob::new(&pattern) else {
+            continue;
+        };
+        let matcher = glob.compile_matcher();
+        if matcher.is_match(cleaned) || matcher.is_match(&probe) {
+            return Some(pattern);
+        }
+    }
+    None
+}
+
 /// Returns the compiled denylist for efficient matching.
 ///
 /// The returned `Arc<GlobSet>` is cheap to clone and avoids recompiling

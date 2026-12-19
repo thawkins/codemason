@@ -372,7 +372,16 @@ per-project state lives in `.codemason/`. Start with
   file rather than the merged config, so what the dialog shows is what a save
   replaces, and refused (rather than defaulted) when the file cannot be read,
   because the defaults would switch every engine on and overwrite the keys the
-  file still holds. The same tab's **Test** group carries **Websearch test**, a
+  file still holds. The same tab's **Setup** group also carries **Dirs**, a
+  dialog listing every permitted root directory with **Add folder...** to pick
+  another, and **Test** / **Remove** on each row: Test reports whether the
+  folder exists, is a directory and is not blocked by a denylist pattern
+  (naming the pattern), and Remove takes it out of the user roots at once. A
+  chosen folder is saved into the user-global `dirs.allowed_roots`
+  and applies at once, with no reload. **Open** and **New** (previously **Open project** and **New folder**) on
+  the **File** tab ask first whether to trust the chosen folder, and trusting
+  it adds the folder to those roots at once before the project or session
+  opens. The same tab's **Test** group carries **Websearch test**, a
   read-only dialog reporting what `/websearch test` reports: one card per engine
   with its `Enabled`/`Off` badge, whether it was probed and how many results its
   probe returned, and the error it answered with where there is one - an engine

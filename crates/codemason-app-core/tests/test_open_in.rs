@@ -7,7 +7,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use codemason_app_core::open_in::{LaunchEnv, LaunchSpec, OpenTarget, launch_spec};
+use codemason_app_core::open_in::{
+    LaunchEnv, LaunchSpec, OpenTarget, launch_spec, launch_spec_with_banner, terminal_banner_text,
+};
 
 const DIR: &str = "/work/project";
 
@@ -108,6 +110,54 @@ fn test_open_in_terminal_found_on_path() {
     let editor = resolve(OpenTarget::Editor, &e).expect("editor");
     assert_eq!(editor.program, "gnome-terminal");
     assert_eq!(args(&editor), ["--", "vim", "."]);
+}
+
+#[test]
+fn test_open_in_terminal_with_banner_prints_the_bash_comment_then_a_login_shell() {
+    let mut e = env(
+        "linux",
+        &[("TERMINAL", "gnome-terminal"), ("SHELL", "/bin/bash")],
+    );
+    e.path = vec![fake_path("banner", &["gnome-terminal"])];
+    let spec = launch_spec_with_banner(
+        OpenTarget::Terminal,
+        Path::new(DIR),
+        Some("# On branch: Ann's branch"),
+        &e,
+    )
+    .expect("terminal");
+    assert_eq!(
+        args(&spec),
+        [
+            "--",
+            "/bin/bash",
+            "-l",
+            "-c",
+            "printf '%s\\n' '# On branch: Ann'\\''s branch'; exec '/bin/bash' -l",
+        ],
+        "the comment is printed as a bash comment, then the interactive login shell takes over"
+    );
+    // Without a banner the command line is exactly what it was.
+    let plain = launch_spec(OpenTarget::Terminal, Path::new(DIR), &e).expect("terminal");
+    assert_eq!(args(&plain), ["--", "/bin/bash", "-l"]);
+}
+
+#[test]
+fn test_terminal_banner_text_names_the_project_root_for_a_worktree() {
+    assert_eq!(
+        terminal_banner_text(true, Some("/src/project"), "feature/x"),
+        "# This is an isolated worktree for the project /src/project on the branch: feature/x"
+    );
+    assert_eq!(
+        terminal_banner_text(false, Some("/src/project"), "main"),
+        "# On branch: main",
+        "a project-root folder only names the branch"
+    );
+    assert_eq!(
+        terminal_banner_text(true, None, "feature/x"),
+        "# On branch: feature/x",
+        "an unknown project root falls back to the branch line"
+    );
 }
 
 #[test]

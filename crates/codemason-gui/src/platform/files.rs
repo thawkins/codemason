@@ -11,12 +11,16 @@
 //! | [`FileIntent::AttachFolder`] | Folder | the prompt `+` menu's **add folder**: the folder named as an `@` reference |
 //! | [`FileIntent::OpenProject`] | Folder | `/project add <path>` |
 //! | [`FileIntent::NewProjectDir`] | Folder | `/session new <path>` (`App::new_session_in_dir`, its path branch), the directory `/new` then scaffolds into |
+//! | [`FileIntent::AddRoot`] | Folder | `/dirs add roots <path> --global` (`App::add_allowed_root`) |
 //!
 //! [`apply_answer`] hands a chosen path to the same app-core action the typed
 //! path reaches (`App::attach_image_path`, `App::attach_file_path`,
-//! `App::attach_folder_path`, `App::new_session_in_dir`, `App::add_project`),
-//! so the two frontends cannot drift. No folder is ever parsed as command
-//! text: a name with spaces, quotes or a leading `--` is the folder it names.
+//! `App::attach_folder_path`, `App::new_session_in_dir`, `App::add_project`,
+//! `App::add_allowed_root`), so the two frontends cannot drift. No folder is
+//! ever parsed as command text: a name with spaces, quotes or a leading `--`
+//! is the folder it names. The **Open** and **New** entries ask first
+//! ([`crate::dialogs::trust_folder`]): the folder is only opened once the user
+//! trusts it and the trust dialog has added it to the permitted roots.
 //! A cancelled dialog changes nothing; one that could not be shown is logged
 //! as a warning.
 //!
@@ -62,6 +66,9 @@ pub enum FileIntent {
     /// Start a session in the chosen folder (`/session new`), where `/new`
     /// scaffolds the new project.
     NewProjectDir,
+    /// Add the chosen folder to the permitted roots (`/dirs add roots
+    /// <path> --global`), from the `Config > Setup > Dirs` dialog.
+    AddRoot,
 }
 
 impl FileIntent {
@@ -88,6 +95,7 @@ impl FileIntent {
             Self::NewProjectDir => {
                 FileDialog::folder().title("Choose the folder for the new project")
             }
+            Self::AddRoot => FileDialog::folder().title("Add a root directory"),
         };
         match start {
             Some(dir) => dialog.directory(dir),
@@ -241,21 +249,25 @@ impl FileDialogs {
 /// Run what a dialog's answer asks for.
 ///
 /// - [`Answer::Paths`]: [`FileIntent::Attach`] stages each image with
-///   `App::attach_image_path`; [`FileIntent::OpenProject`] calls
-///   `App::add_project`, the backend `/project add <path>` reaches, with the
-///   path as a `Path`;
-///   [`FileIntent::NewProjectDir`] calls `App::new_session_in_dir`, the
-///   branch `/session new <path>` runs for a path, with the path as a
-///   `Path`.
+///   `App::attach_image_path`; [`FileIntent::AttachFiles`] stages each file
+///   with `App::attach_file_path`; [`FileIntent::AttachFolder`] mentions the
+///   folder with `App::attach_folder_path`; [`FileIntent::AddRoot`] adds the
+///   folder to the permitted roots with `App::add_allowed_root` and refreshes
+///   the open Dirs dialog;
+///   [`FileIntent::OpenProject`] and [`FileIntent::NewProjectDir`] open the
+///   trust-folder confirmation, which adds the root and then runs the action
+///   ([`run_trusted`]) only once the user trusts the folder.
 /// - [`Answer::Cancelled`]: nothing changes.
 /// - [`Answer::Unavailable`]: no dialog could be shown; logged as a warning.
 ///
 /// # Arguments
 ///
+/// * `ctx` - the frame's context, for the trust-folder confirmation and the
+///   Dirs dialog refresh.
 /// * `app` - the application the answer acts on.
 /// * `intent` - what the dialog was asked for.
 /// * `answer` - how it ended.
-pub async fn apply_answer(app: &mut App, intent: FileIntent, answer: Answer) {
+pub async fn apply_answer(ctx: &egui::Context, app: &mut App, intent: FileIntent, answer: Answer) {
     let paths = match answer {
         Answer::Paths(paths) => paths,
         // A file dialog never answers with a message-box button.
@@ -277,7 +289,6 @@ pub async fn apply_answer(app: &mut App, intent: FileIntent, answer: Answer) {
             for path in &paths {
                 app.attach_image_path(path);
             }
-            return;
         }
         FileIntent::AttachFiles => {
             // One entry point for both kinds: an image is staged as an image
@@ -286,20 +297,56 @@ pub async fn apply_answer(app: &mut App, intent: FileIntent, answer: Answer) {
             for path in &paths {
                 app.attach_file_path(path);
             }
-            return;
         }
         FileIntent::AttachFolder => {
             app.attach_folder_path(first);
-            return;
         }
-        FileIntent::NewProjectDir => {
-            app.new_session_in_dir(first);
-            return;
+        FileIntent::AddRoot => {
+            // The same effect as `/dirs add roots <path> --global`: saved into
+            // the user-global config and available at once.
+            let root = first.display().to_string();
+            match app.add_allowed_root(&root) {
+                Ok(()) => {
+                    app.status = "dirs: add".to_string();
+                    crate::dialogs::dirs::refresh(ctx, app);
+                }
+                Err(message) => {
+                    app.push_log(
+                        LogLevel::Warn,
+                        format!("[dirs] could not add `{root}`: {message}"),
+                        None,
+                    );
+                    app.status = format!("dirs: {message}");
+                    crate::dialogs::dirs::set_error(ctx, message);
+                }
+            }
         }
-        FileIntent::OpenProject => {}
+        FileIntent::OpenProject | FileIntent::NewProjectDir => {
+            // The folder is only opened once the user trusts it: the trust
+            // dialog adds the root and then runs the action ([`run_trusted`]).
+            crate::dialogs::trust_folder::open(ctx, first, intent);
+        }
     }
-    // A chosen folder is registered as a project directly: the path is never
-    // parsed as command text, so a name with spaces, quotes or a leading `--`
-    // is the folder it names.
-    app.add_project(first);
+}
+
+/// Run the File-tab action a trusted folder was chosen for.
+///
+/// Called by the window once the trust-folder confirmation has saved the folder
+/// as a permitted root. The path is taken as a [`Path`], never as command text,
+/// so a name with spaces, quotes or a leading `--` is the folder it names.
+///
+/// # Arguments
+///
+/// * `app` - the application the action acts on.
+/// * `intent` - what the folder was chosen for.
+/// * `folder` - the trusted folder.
+pub fn run_trusted(app: &mut App, intent: FileIntent, folder: &Path) {
+    match intent {
+        FileIntent::OpenProject => app.add_project(folder),
+        FileIntent::NewProjectDir => app.new_session_in_dir(folder),
+        FileIntent::Attach
+        | FileIntent::AttachFiles
+        | FileIntent::AttachFolder
+        | FileIntent::AddRoot => {}
+    }
 }
