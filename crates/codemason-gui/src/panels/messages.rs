@@ -3172,7 +3172,7 @@ fn tool_list_description_height(ui: &egui::Ui, description: &str) -> f32 {
     let galley = ui.painter().layout(
         description.to_string(),
         egui::FontId::proportional(text_size::BODY),
-        egui::Color32::PLACEHOLDER,
+        ui.visuals().text_color(),
         width,
     );
     galley.size().y + space::XS
