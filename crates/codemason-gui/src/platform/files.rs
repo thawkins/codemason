@@ -18,9 +18,11 @@
 //! `App::attach_folder_path`, `App::new_session_in_dir`, `App::add_project`,
 //! `App::add_allowed_root`), so the two frontends cannot drift. No folder is
 //! ever parsed as command text: a name with spaces, quotes or a leading `--`
-//! is the folder it names. The **Open** and **New** entries ask first
-//! ([`crate::dialogs::trust_folder`]): the folder is only opened once the user
-//! trusts it and the trust dialog has added it to the permitted roots.
+//! is the folder it names. The **Open** and **New** entries open a folder that
+//! the launch directory or a configured root already permits at once; only a
+//! folder outside every permitted root asks first
+//! ([`crate::dialogs::trust_folder`]), and is opened once the user trusts it
+//! and the trust dialog has added it to the permitted roots.
 //! A cancelled dialog changes nothing; one that could not be shown is logged
 //! as a warning.
 //!
@@ -254,9 +256,11 @@ impl FileDialogs {
 ///   folder with `App::attach_folder_path`; [`FileIntent::AddRoot`] adds the
 ///   folder to the permitted roots with `App::add_allowed_root` and refreshes
 ///   the open Dirs dialog;
-///   [`FileIntent::OpenProject`] and [`FileIntent::NewProjectDir`] open the
-///   trust-folder confirmation, which adds the root and then runs the action
-///   ([`run_trusted`]) only once the user trusts the folder.
+///   [`FileIntent::OpenProject`] and [`FileIntent::NewProjectDir`] run the
+///   action at once when [`App::session_path_permitted`] says the launch
+///   directory or a configured root already permits the folder, and otherwise
+///   open the trust-folder confirmation, which adds the root and then runs the
+///   action ([`run_trusted`]) only once the user trusts the folder.
 /// - [`Answer::Cancelled`]: nothing changes.
 /// - [`Answer::Unavailable`]: no dialog could be shown; logged as a warning.
 ///
@@ -322,9 +326,15 @@ pub async fn apply_answer(ctx: &egui::Context, app: &mut App, intent: FileIntent
             }
         }
         FileIntent::OpenProject | FileIntent::NewProjectDir => {
-            // The folder is only opened once the user trusts it: the trust
-            // dialog adds the root and then runs the action ([`run_trusted`]).
-            crate::dialogs::trust_folder::open(ctx, first, intent);
+            // A folder the launch directory or a configured root already permits
+            // needs no trust: run it at once. Only a folder outside every
+            // permitted root is asked about, so trusting it adds a root that is
+            // not already covered.
+            if app.session_path_permitted(first) {
+                run_trusted(app, intent, first);
+            } else {
+                crate::dialogs::trust_folder::open(ctx, first, intent);
+            }
         }
     }
 }

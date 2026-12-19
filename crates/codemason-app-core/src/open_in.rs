@@ -352,7 +352,17 @@ pub fn launch_spec_with_banner(
         (OpenTarget::Terminal, "windows") => {
             let mut args = vec!["/c".into(), "start".into(), "cmd".into()];
             if let Some(banner) = banner {
-                args.extend(["/k".into(), format!("echo {banner}")]);
+                // cmd parses `& | < > ^` (and `%` expands) inside the echo text:
+                // escape them so a branch or path name cannot end the echo and
+                // run a command.
+                let mut safe = String::with_capacity(banner.len());
+                for c in banner.chars() {
+                    if matches!(c, '&' | '|' | '<' | '>' | '^' | '%') {
+                        safe.push('^');
+                    }
+                    safe.push(c);
+                }
+                args.extend(["/k".into(), format!("echo {safe}")]);
             }
             Some(spec("cmd".into(), args))
         }
@@ -363,11 +373,13 @@ pub fn launch_spec_with_banner(
         // login shell there, after the terminal's exec separator.
         (OpenTarget::Terminal, _) => terminal(env).map(|(program, mut args)| {
             let shell = env.var("SHELL").unwrap_or("/bin/sh").to_string();
-            args.extend([shell.clone(), "-l".to_string()]);
             if let Some(banner) = banner {
-                // Print the bash comment, then hand the pty to the interactive
-                // login shell so the terminal stays usable.
+                // Print the bash comment from a plain `-c` shell (no `-l`: the
+                // login profile must run once, in the interactive shell the pty
+                // is handed to), then exec the interactive login shell so the
+                // terminal stays usable.
                 args.extend([
+                    shell.clone(),
                     "-c".to_string(),
                     format!(
                         "printf '%s\\n' {}; exec {} -l",
@@ -375,6 +387,8 @@ pub fn launch_spec_with_banner(
                         shell_quote(&shell)
                     ),
                 ]);
+            } else {
+                args.extend([shell, "-l".to_string()]);
             }
             spec(program, args)
         }),

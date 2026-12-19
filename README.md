@@ -399,9 +399,10 @@ per-project state lives in `.codemason/`. Start with
   (naming the pattern), and Remove takes it out of the user roots at once. A
   chosen folder is saved into the user-global `dirs.allowed_roots`
   and applies at once, with no reload. **Open** and **New** (previously **Open project** and **New folder**) on
-  the **File** tab ask first whether to trust the chosen folder, and trusting
-  it adds the folder to those roots at once before the project or session
-  opens. The same tab's **Test** group carries **Websearch test**, a
+  the **File** tab ask first whether to trust a chosen folder that lies
+  outside the launch directory and every configured root (one already covered
+  opens at once), and trusting it adds the folder to those roots at once
+  before the project or session opens. The same tab's **Test** group carries **Websearch test**, a
   read-only dialog reporting what `/websearch test` reports: one card per engine
   with its `Enabled`/`Off` badge, whether it was probed and how many results its
   probe returned, and the error it answered with where there is one - an engine

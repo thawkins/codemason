@@ -262,6 +262,37 @@ fn assert_folder_dialog(requests: &Rc<RefCell<Vec<Request>>>) {
 }
 
 #[test]
+fn test_an_already_permitted_folder_opens_without_a_trust_prompt() {
+    // A folder under a configured root needs no trust: it opens at once and no
+    // redundant root is appended.
+    let scratch = support::Scratch::new();
+    let folder = scratch.dir().join("inside");
+    std::fs::create_dir_all(&folder).expect("create folder");
+    let folder = folder.canonicalize().expect("canonical folder");
+    let root_text = scratch.dir().display().to_string();
+    let json = serde_json::json!({"dirs": {"allowed_roots": [root_text]}}).to_string();
+    let global = support::scratch_global_config(&json);
+    dir_lists::load_from_config();
+    let (_runtime, mut harness, _) = rig(Answer::Cancelled);
+    let requests = answer_with(&mut harness, Answer::Paths(vec![folder.clone()]));
+
+    choose(&mut harness, FileIntent::NewProjectDir);
+
+    assert_folder_dialog(&requests);
+    assert!(
+        !trust_folder::is_open(&harness.ctx),
+        "a folder already inside a permitted root is not asked about"
+    );
+    assert_eq!(
+        saved_roots(global.path()),
+        vec![root_text],
+        "no redundant root is added for an already-permitted folder"
+    );
+    let app = harness.state().app();
+    assert_eq!(app.session.directory, folder, "the session opens at once");
+}
+
+#[test]
 fn test_open_project_dialog_registers_the_folder_after_trust() {
     // The trusted root is written to the user-global config and applied at once.
     let global = support::scratch_global_config("{}");

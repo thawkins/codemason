@@ -73,21 +73,9 @@ impl RootTest {
                 "Blocked by the denylist pattern `{pattern}`: files in this folder would be refused."
             );
         }
-        "OK: this folder is not blocked by the denylist.".to_string()
+        "OK: this folder and typical files directly in it are not blocked by the denylist."
+            .to_string()
     }
-}
-
-/// Expand a leading `~/` to the home directory, as the permission checks do.
-fn expand_home(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/")
-        && let Some(home) = std::env::var_os("HOME")
-    {
-        return std::path::Path::new(&home)
-            .join(rest)
-            .to_string_lossy()
-            .into_owned();
-    }
-    path.to_string()
 }
 
 impl App {
@@ -100,7 +88,11 @@ impl App {
     /// * `path` - the folder to check; `~` is expanded.
     #[must_use]
     pub fn test_allowed_root(&self, path: &str) -> RootTest {
-        let expanded = expand_home(path.trim());
+        // The same expansion the permission checks use (a bare `~` and `~/...`,
+        // and no expansion when `$HOME` is empty).
+        let expanded = App::expand_home_path(std::path::Path::new(path.trim()))
+            .display()
+            .to_string();
         let meta = std::fs::metadata(&expanded);
         let exists = meta.is_ok();
         let is_dir = meta.is_ok_and(|m| m.is_dir());

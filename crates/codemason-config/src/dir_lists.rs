@@ -300,12 +300,32 @@ pub fn get_compiled_allowlist() -> Arc<GlobSet> {
     }
 }
 
+/// Representative direct-child file names, probed by [`denied_pattern_for`] so
+/// a denylist pattern aimed at a file type (`**/*.pem`, `**/.env`) is noticed.
+const DENYLIST_PROBES: &[&str] = &[
+    "probe",
+    "probe.txt",
+    "probe.md",
+    "probe.rs",
+    "probe.json",
+    "probe.log",
+    "probe.pem",
+    "probe.tar.gz",
+    ".env",
+    "id_rsa",
+];
+
 /// The first enforced denylist pattern (built-in or user) that would block
-/// `path` itself or a file directly inside it, or `None` when nothing denies
+/// `path` itself or a typical direct child file, or `None` when nothing denies
 /// the folder.
 ///
-/// The `Dirs` dialog's **Test** button asks this so a reader can see whether a
-/// permitted root would still be refused by the denylist before trusting it.
+/// Direct children are probed with the representative names in
+/// [`DENYLIST_PROBES`] - a single generic probe would miss a pattern aimed at
+/// one file type (`**/*.pem`). Subdirectories are not probed, so a pattern that
+/// only matches inside a named subdirectory (`**/secrets/**`) does not mark
+/// every folder as blocked. The `Dirs` dialog's **Test** button asks this so a
+/// reader can see whether a permitted root would still be refused by the
+/// denylist before trusting it.
 ///
 /// # Arguments
 ///
@@ -316,13 +336,19 @@ pub fn denied_pattern_for(path: &str) -> Option<String> {
     if cleaned.is_empty() {
         return None;
     }
-    let probe = format!("{cleaned}/probe");
+    let probes: Vec<String> = std::iter::once(cleaned.to_string())
+        .chain(
+            DENYLIST_PROBES
+                .iter()
+                .map(|name| format!("{cleaned}/{name}")),
+        )
+        .collect();
     for pattern in get_denylist() {
         let Ok(glob) = globset::Glob::new(&pattern) else {
             continue;
         };
         let matcher = glob.compile_matcher();
-        if matcher.is_match(cleaned) || matcher.is_match(&probe) {
+        if probes.iter().any(|p| matcher.is_match(p)) {
             return Some(pattern);
         }
     }

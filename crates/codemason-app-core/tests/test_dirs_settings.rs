@@ -217,6 +217,61 @@ fn test_test_allowed_root_reports_ok_and_a_denylist_block() {
 }
 
 #[test]
+fn test_test_allowed_root_reports_a_file_type_denylist_pattern() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global =
+        support::GlobalConfigGuard::install(temp.path(), r#"{"dirs":{"denylist":["**/*.pem"]}}"#);
+    dir_lists::load_from_config();
+    let app = support::make_app();
+    let folder = temp.path().display().to_string();
+
+    let pem = app.test_allowed_root(&folder);
+    assert_eq!(
+        pem.blocked_by.as_deref(),
+        Some("**/*.pem"),
+        "a denylist aimed at a file type is reported for the folder"
+    );
+    assert!(
+        pem.summary().contains("**/*.pem"),
+        "the summary names the blocking pattern: {}",
+        pem.summary()
+    );
+}
+
+#[test]
+#[allow(unsafe_code)]
+fn test_test_allowed_root_expands_a_bare_tilde_like_the_permission_checks() {
+    let _lock = crate::global_env_lock();
+    let temp = crate::test_temp_dir().expect("tempdir");
+    let _global = support::GlobalConfigGuard::install(temp.path(), "{}");
+    dir_lists::load_from_config();
+    let app = support::make_app();
+    let previous = std::env::var_os("HOME");
+    // env-isolation: the crate-wide env lock is held for the whole test.
+    // SAFETY: single-threaded under the crate-wide env lock.
+    unsafe { std::env::set_var("HOME", temp.path()) };
+    let tested = app.test_allowed_root("~");
+    // SAFETY: restoring the value under the same crate-wide env lock.
+    unsafe {
+        match previous {
+            Some(prev) => std::env::set_var("HOME", prev),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+    assert!(
+        tested.is_ok(),
+        "a bare `~` root expands to $HOME as the permission checks do: {tested:?}"
+    );
+    assert_eq!(
+        std::path::Path::new(&tested.path)
+            .canonicalize()
+            .expect("canonical"),
+        temp.path().canonicalize().expect("canonical")
+    );
+}
+
+#[test]
 fn test_add_allowed_root_is_idempotent() {
     let _lock = crate::global_env_lock();
     let temp = crate::test_temp_dir().expect("tempdir");

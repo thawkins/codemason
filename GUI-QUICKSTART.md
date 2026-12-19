@@ -433,7 +433,8 @@ The ribbon's **File** tab has **Open** (register a project folder, as
 `/project add <path>`) and **New** (start a session in a new folder, as
 `/session new <path>`). A folder you pick is handed to codemason as a path,
 never as command text, so a name with spaces, quotes or a leading `--` works,
-and it is asked about first: **Trust folder** adds it to your user
+and a folder outside the launch directory and every configured root is asked
+about first: **Trust folder** adds it to your user
 `dirs.allowed_roots` (in `~/.config/codemason/codemason.json`) and opens it at
 once, while **Cancel** opens nothing. **Config > Setup > Dirs** lists those
 roots and adds another folder the same way, as `/dirs add roots <path> --global`

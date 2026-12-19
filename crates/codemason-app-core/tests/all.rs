@@ -719,6 +719,8 @@ mod test_teams_multi;
 mod test_teams_tui;
 #[path = "test_teams_window_table.rs"]
 mod test_teams_window_table;
+#[path = "test_terminal_banner.rs"]
+mod test_terminal_banner;
 #[path = "test_text_selection.rs"]
 mod test_text_selection;
 #[path = "test_theme_command.rs"]

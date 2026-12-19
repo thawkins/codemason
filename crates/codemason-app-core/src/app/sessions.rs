@@ -1147,6 +1147,18 @@ impl App {
         self.allowed_session_path(Path::new(path))
     }
 
+    /// Whether the launch directory or a configured `dirs.allowed_roots` entry
+    /// already permits `path` (the containment rule a folder picker's choice is
+    /// checked against before it is opened).
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - the folder to check.
+    #[must_use]
+    pub fn session_path_permitted(&self, path: &Path) -> bool {
+        self.allowed_session_path(path).is_ok()
+    }
+
     /// [`App::allowed_session_directory`] for a path that is already a
     /// [`Path`] (a frontend's folder picker), so no quoting or option
     /// parsing touches it.
@@ -1690,17 +1702,19 @@ impl App {
             .as_ref()
             .and_then(|c| c.worktree.as_deref())
             .is_some_and(|w| {
-                let w = Path::new(w);
-                w == dir || w.canonicalize().ok() == dir.canonicalize().ok()
-            })
-            // A linked git worktree has a `.git` file; a clone's root has the
-            // `.git` directory.
-            || dir.join(".git").is_file();
+                // Only a session with a worktree on record is an isolated
+                // worktree; a submodule or a linked worktree added as a project
+                // is not. A session may work in a subdirectory of its worktree.
+                let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+                let w = canonical(Path::new(w));
+                canonical(&dir).starts_with(&w)
+            });
         let project_root = if is_worktree {
             self.storage
                 .session_project_id(id)
                 .ok()
                 .flatten()
+                // INTENTIONAL: an unreadable project row only drops the banner's root name
                 .and_then(|pid| self.storage.get_project(&pid).ok().flatten())
                 .map(|p| p.worktree)
         } else {
@@ -1714,6 +1728,17 @@ impl App {
             crate::open_in::OpenTarget::Terminal,
             banner.as_deref(),
         )
+    }
+
+    /// Test hook for the consolidated test target; not part of the crate's
+    /// public API surface.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::open_session_terminal`].
+    #[doc(hidden)]
+    pub fn open_session_terminal_for_test(&mut self, id: &str) -> Result<(), String> {
+        self.open_session_terminal(id)
     }
 
     /// Shows the single-button notice dialog: `message`, an optional `detail`

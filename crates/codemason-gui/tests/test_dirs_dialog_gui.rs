@@ -264,7 +264,7 @@ fn test_testing_a_root_reports_ok_and_a_denylist_block() {
     harness.run();
     assert!(
         harness
-            .query_by_label_contains("OK: this folder is not blocked")
+            .query_by_label_contains("OK: this folder and typical files directly in it")
             .is_some(),
         "an unblocked folder reports OK"
     );

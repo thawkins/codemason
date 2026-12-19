@@ -1,9 +1,10 @@
 //! The trust-folder confirmation: the File tab's **Open** and **New** entries
-//! ask before a folder they picked becomes a permitted root.
+//! ask before a folder they picked, outside every permitted root, becomes one.
 //!
-//! A folder chosen through the native picker may lie outside the launch
-//! directory and every `dirs.allowed_roots` entry, so it cannot be opened until
-//! the user trusts it. **Trust folder** (or Enter) adds it to the user-global
+//! A folder the launch directory or a configured `dirs.allowed_roots` entry
+//! already permits opens at once (`App::session_path_permitted`) and never
+//! reaches this dialog. A folder chosen through the native picker that may lie
+//! outside both cannot be opened until the user trusts it. **Trust folder** (or Enter) adds it to the user-global
 //! `codemason.json` through [`App::add_allowed_root`] - the same effect as
 //! `/dirs add roots <path> --global` and reloaded at once - and then lets the
 //! caller run the action that asked for the folder (`App::add_project` for Open,

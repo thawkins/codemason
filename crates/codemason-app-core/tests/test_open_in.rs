@@ -131,15 +131,56 @@ fn test_open_in_terminal_with_banner_prints_the_bash_comment_then_a_login_shell(
         [
             "--",
             "/bin/bash",
-            "-l",
             "-c",
             "printf '%s\\n' '# On branch: Ann'\\''s branch'; exec '/bin/bash' -l",
         ],
-        "the comment is printed as a bash comment, then the interactive login shell takes over"
+        "the comment is printed from a plain -c shell, then the interactive login shell takes over"
     );
     // Without a banner the command line is exactly what it was.
     let plain = launch_spec(OpenTarget::Terminal, Path::new(DIR), &e).expect("terminal");
     assert_eq!(args(&plain), ["--", "/bin/bash", "-l"]);
+}
+
+#[test]
+fn test_open_in_windows_terminal_banner_escapes_cmd_metacharacters() {
+    let e = env("windows", &[]);
+    let spec = launch_spec_with_banner(
+        OpenTarget::Terminal,
+        Path::new(DIR),
+        Some("# On branch: R&D | x < y > z ^ %PATH%"),
+        &e,
+    )
+    .expect("windows terminal");
+    assert_eq!(spec.program, "cmd");
+    assert_eq!(
+        args(&spec),
+        [
+            "/c",
+            "start",
+            "cmd",
+            "/k",
+            "echo # On branch: R^&D ^| x ^< y ^> z ^^ ^%PATH^%",
+        ],
+        "cmd metacharacters are escaped so a branch name cannot run a command"
+    );
+}
+
+#[test]
+fn test_open_in_macos_terminal_drops_the_banner() {
+    let e = env("macos", &[]);
+    let spec = launch_spec_with_banner(
+        OpenTarget::Terminal,
+        Path::new(DIR),
+        Some("# On branch: main"),
+        &e,
+    )
+    .expect("macos terminal");
+    assert_eq!(spec.program, "open");
+    assert_eq!(
+        args(&spec),
+        ["-a", "Terminal", DIR],
+        "Terminal.app cannot be given a startup command through open"
+    );
 }
 
 #[test]
