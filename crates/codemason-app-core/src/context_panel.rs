@@ -465,7 +465,16 @@ pub fn context_view(
     stream_in_bytes: u64,
 ) -> ContextView {
     let items = &snapshot.items;
-    let mcp_tokens: u64 = items.mcp_tools.iter().map(|item| item.tokens).sum();
+    // FR-018: the tool rows' totals count the tools the request actually sends.
+    // A deferred tool is listed (marked `deferred`) but is not part of the tool
+    // catalog partition, so its estimate must not leak into the MCP row or be
+    // subtracted from the Built-in row.
+    let mcp_tokens: u64 = items
+        .mcp_tools
+        .iter()
+        .filter(|item| item.sent != Some(false))
+        .map(|item| item.tokens)
+        .sum();
     let prompt_parts = snapshot.skills_tokens + snapshot.memory_tokens + snapshot.agents_md_tokens;
     let mut rows: Vec<ContextRow> = ContextCategory::ALL
         .into_iter()

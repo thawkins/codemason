@@ -332,3 +332,73 @@ fn test_tool_rows_carry_the_tool_count() {
         "a multi-tool group is headed with its count: {text}"
     );
 }
+
+/// A deferred MCP tool is listed but its tokens stay out of the MCP row and are
+/// not subtracted from the Built-in row: the two tool rows still sum to the
+/// advertised tool catalog (FR-018).
+#[test]
+fn test_deferred_mcp_tool_tokens_do_not_leak_into_the_tool_row_totals() {
+    let mut snap = snapshot(Some(128_000));
+    snap.items.built_in_tools = vec![
+        ContextItem {
+            name: "read".to_string(),
+            tokens: 400,
+            sent: Some(true),
+            group: Some("core".to_string()),
+        },
+        ContextItem {
+            name: "git_status".to_string(),
+            tokens: 7_000,
+            sent: Some(false),
+            group: Some("git".to_string()),
+        },
+    ];
+    snap.items.mcp_tools = vec![
+        ContextItem {
+            name: "github: create_issue".to_string(),
+            tokens: 1_000,
+            sent: Some(true),
+            group: Some("mcp:github".to_string()),
+        },
+        ContextItem {
+            name: "github: list_prs".to_string(),
+            tokens: 5_000,
+            sent: Some(false),
+            group: Some("mcp:github".to_string()),
+        },
+    ];
+    // The catalog holds the advertised definitions only: 4_000 built-in (not
+    // itemised fully here) + 1_000 MCP.
+    snap.tool_catalog_tokens = 5_000;
+    let view = context_view(&snap, 0, 0);
+    let tokens = |category| {
+        view.rows
+            .iter()
+            .find(|row| row.category == category)
+            .map(|row| row.tokens)
+            .expect("row present")
+    };
+    assert_eq!(
+        tokens(ContextCategory::McpTools),
+        1_000,
+        "only the sent MCP tool counts toward the MCP row"
+    );
+    assert_eq!(
+        tokens(ContextCategory::BuiltInTools),
+        4_000,
+        "the deferred MCP estimate is not subtracted from the Built-in row"
+    );
+    assert_eq!(
+        tokens(ContextCategory::BuiltInTools) + tokens(ContextCategory::McpTools),
+        snap.tool_catalog_tokens,
+        "the tool rows still add up to the advertised catalog"
+    );
+    // The deferred items themselves are still listed.
+    let mcp = view
+        .rows
+        .iter()
+        .find(|row| row.category == ContextCategory::McpTools)
+        .expect("mcp row");
+    assert_eq!(mcp.items.len(), 2);
+    assert_eq!(mcp.items[1].sent, Some(false));
+}

@@ -183,6 +183,8 @@ mod test_codeindex_disabled_guard;
 mod test_codeindex_empty_graph_guard;
 #[path = "test_codeindex_indicators.rs"]
 mod test_codeindex_indicators;
+#[path = "test_codeindex_lazy_epoch.rs"]
+mod test_codeindex_lazy_epoch;
 #[path = "test_codeindex_skillgen.rs"]
 mod test_codeindex_skillgen;
 #[path = "test_codeindex_toggle_safety.rs"]
