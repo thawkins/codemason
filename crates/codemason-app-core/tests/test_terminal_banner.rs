@@ -87,6 +87,39 @@ fn last_terminal_args(app: &App) -> Vec<String> {
     spec.args.clone()
 }
 
+/// Whether two path spellings name the same directory, ignoring the Windows
+/// verbatim prefix, separator direction and case.
+fn same_path(a: &str, b: &Path) -> bool {
+    let norm = |text: &str| {
+        let stripped = text.strip_prefix("\\\\?\\").unwrap_or(text);
+        let replaced = stripped.replace('\\', "/");
+        if cfg!(windows) {
+            replaced.to_ascii_lowercase()
+        } else {
+            replaced
+        }
+    };
+    norm(a) == norm(&b.display().to_string())
+}
+
+/// Assert `joined` carries the isolated-worktree banner naming `repo` and
+/// `branch`.
+fn assert_worktree_banner(joined: &str, repo: &Path, branch: &str) {
+    let (root, named_branch) = joined
+        .split_once("This is an isolated worktree for the project ")
+        .and_then(|(_, rest)| rest.split_once(" on the branch: "))
+        .unwrap_or_else(|| panic!("no worktree banner: {joined}"));
+    assert!(
+        same_path(root, repo),
+        "the banner names the project root {root} (expected {}): {joined}",
+        repo.display()
+    );
+    assert!(
+        named_branch.starts_with(branch),
+        "the banner names the branch {named_branch}: {joined}"
+    );
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock, unsafe_code)] // no await is held; the env lock pins the roots and the fixed terminal
 async fn test_terminal_banner_names_the_project_root_for_a_worktree_and_its_subdirectory() {
@@ -105,19 +138,12 @@ async fn test_terminal_banner_names_the_project_root_for_a_worktree_and_its_subd
     settle(&mut app, |app| app.session.session_id != before).await;
     let id = app.session.session_id.clone().expect("new session");
     let worktree = app.session.directory.clone();
-    let expected = format!(
-        "# This is an isolated worktree for the project {} on the branch: feature/term",
-        repo.display()
-    );
 
     app.sidebar.launch_log = Some(Vec::new());
     app.open_session_terminal_for_test(&id)
         .expect("terminal opens");
     let joined = last_terminal_args(&app).join(" ");
-    assert!(
-        joined.contains(&expected),
-        "the worktree session names its project root and branch: {joined}"
-    );
+    assert_worktree_banner(&joined, &repo, "feature/term");
 
     // A session working in a subdirectory of its worktree is still in that
     // worktree.
@@ -128,10 +154,7 @@ async fn test_terminal_banner_names_the_project_root_for_a_worktree_and_its_subd
     app.open_session_terminal_for_test(&id)
         .expect("terminal opens");
     let joined = last_terminal_args(&app).join(" ");
-    assert!(
-        joined.contains(&expected),
-        "a subdirectory of the worktree still names the project root and branch: {joined}"
-    );
+    assert_worktree_banner(&joined, &repo, "feature/term");
 
     // A session in the project root names just the branch.
     app.session.directory = repo.clone();
