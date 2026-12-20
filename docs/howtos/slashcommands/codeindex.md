@@ -38,6 +38,10 @@ Notes:
   `lang` work under `graph`.
 - `/codeindex skillgen` also exists in the code but is unadvertised; it is not
   part of the supported surface below.
+- `on` and `off` also start a new lazy-tool-loading epoch (spec `metatoolspec`),
+  project-wide, so the `codeindex` bundle joins the base set while the index is
+  enabled and stays deferred while it is off; the reset runs only when the
+  setting was persisted.
 
 ## Options / Subcommands
 

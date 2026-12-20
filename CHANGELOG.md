@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.195] - 2026-12-20
 
 ### Added
 
@@ -32,6 +32,18 @@
   token estimate still counts only the advertised definitions, and the panel
   snapshot is refreshed when `/tools lazy` changes the mode or refreshes the
   epoch.
+
+### Fixed
+
+- PR #295 review follow-ups (`3e8de0b7`): `/codeindex on|off` is project-wide, so
+  its lazy-load epoch reset clears the whole adopted-set store before rebuilding
+  the focused session's set, rather than leaving another session in the project
+  advertising a base set that contradicts the toggle; the reset runs only when
+  the toggle persisted, because `start_epoch` reads `code_index.enabled` from the
+  config file and an unsaved toggle would rebuild a base set that contradicts
+  the announced in-memory state; and the Context panel's MCP row no longer sums
+  deferred MCP items, whose token estimate had leaked into the MCP row and been
+  subtracted from the Built-in row (FR-018).
 
 ## [1.0.194] - 2026-12-20
 

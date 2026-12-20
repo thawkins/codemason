@@ -121,7 +121,11 @@ tool's bundle (its permission family, `core`, `mcp:<server>` or `plugin:<id>`)
 under a `<group> - <n> tools` heading, sorted by tool name inside each group
 rather than by descending token size, and their groups follow `/tools list`'s
 section order. Toggling the code index (`/codeindex on`/`off`) starts a new epoch
-so the code-index bundle joins or leaves the base set.
+so the code-index bundle joins or leaves the base set. `code_index.enabled` is a
+project-wide setting, so that reset clears the whole adopted-set store and
+rebuilds each session's base set from the new value; it runs only when the
+toggle actually persisted, so a toggle that failed to save leaves the epoch
+alone and the announced state and the base set cannot disagree.
 
 ## Failure behaviour
 
