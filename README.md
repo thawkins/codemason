@@ -93,7 +93,8 @@ per-project state lives in `.codemason/`. Start with
   `cdmn run --dry-run` prints the live total and per-category counts (see
   [docs/howtos/tools/INDEX.md](docs/howtos/tools/INDEX.md)); the groups are:
   - **Lazy tool loading** (spec `metatoolspec`, off by default) — `/tools lazy
-    on` advertises only the core base set plus two meta-tools, `tool_search`
+    on` advertises only the core base set, the code-index tools while the code
+    index is enabled, and two meta-tools, `tool_search`
     (find a deferred tool with its bundle and a one-line summary, without sending
     schemas) and `load_tools` (append a tool or a whole bundle to the session's
     adopted set), and every other tool is loaded on demand. `/tools lazy off`
@@ -107,8 +108,12 @@ per-project state lives in `.codemason/`. Start with
     Summary) with a summary line and bundle sections (`git - 19 tools`), the
     Status column naming each tool's status (`sent`, `pinned`, `loaded`,
     `deferred`, `not sent`), and `/tools list <filter>` narrows it by bundle
-    name, status word or tool-name substring; the Context panel and `tool_info`
-    report the advertised and deferred counts separately. See
+    name, status word or tool-name substring; the Context panel lists every
+    advertisable tool marked `sent` or `deferred`, grouped by its permission
+    family (or `core`/`mcp:<server>`/`plugin:<id>`) under a `<group> - <n> tools`
+    heading and sorted by name within the group, with sent-of-total counts, and
+    it and `tool_info` report the advertised and deferred counts separately.
+    See
     [docs/howtos/lazytools.md](docs/howtos/lazytools.md) and
     [docs/howtos/slashcommands/tools.md](docs/howtos/slashcommands/tools.md)
 

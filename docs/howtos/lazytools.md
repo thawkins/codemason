@@ -59,8 +59,9 @@ plugin, and `core` for the always-sent tools.
   no meta-tools, no manifest and no adopted-set machinery: the pre-lazy
   behaviour, unchanged.
 - **`on`** - the request advertises the base set only: the core tools, the two
-  meta-tools and the pinned bundles, in registry-name order. Every loaded bundle
-  is appended as one contiguous, name-sorted block in load order. The array is
+  meta-tools, the code-index tools while `code_index.enabled` is true (default)
+  and the pinned bundles, in registry-name order. Every loaded bundle is
+  appended as one contiguous, name-sorted block in load order. The array is
   append-only within a session epoch, so the prompt-cache prefix stays valid.
 - **`auto`** - decides once per session, at its first request: defer when the
   deferred definitions' estimated size exceeds `auto_threshold_percent` of the
@@ -107,7 +108,20 @@ warning; if it reconnects within the same epoch it returns to the same slot.
 The same counts are reported by the Context panel (whose tool partition and
 token estimate count the advertised definitions only, with the deferred count
 and their estimated tokens beside it) and by `tool_info` (`advertised`,
-`deferred` and `loaded` beside the whole-registry `total`).
+`deferred` and `loaded` beside the whole-registry `total`). The GUI status bar's
+**Details** popup also carries a **LAZY** chip: click it to turn lazy loading on
+or off, which persists `tools.lazy_load.mode` (`on`/`off`) exactly like `/tools
+lazy on|off`, and the startup config sync restores that value on the next run
+(`auto` counts as on; clicking it turns it off). The Context panel's
+Built-in and MCP tool rows list every tool the session can advertise - the sent,
+pinned and loaded ones marked `sent`, the deferred ones behind `load_tools`
+marked `deferred` - and their labels count the sent tools against the listed
+total, e.g. `Built-in tools (12 sent of 140)`. Those lists are grouped by the
+tool's bundle (its permission family, `core`, `mcp:<server>` or `plugin:<id>`)
+under a `<group> - <n> tools` heading, sorted by tool name inside each group
+rather than by descending token size, and their groups follow `/tools list`'s
+section order. Toggling the code index (`/codeindex on`/`off`) starts a new epoch
+so the code-index bundle joins or leaves the base set.
 
 ## Failure behaviour
 

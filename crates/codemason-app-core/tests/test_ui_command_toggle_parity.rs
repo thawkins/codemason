@@ -132,3 +132,54 @@ async fn test_ui_command_toggle_parity_matches_the_typed_commands() {
         }
     }
 }
+
+#[tokio::test]
+async fn test_ui_command_lazy_tools_parity_matches_the_typed_commands() {
+    let (_guard, _restore) = enter_isolated_project("lazy-parity");
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
+    Box::pin(assert_parity("/tools lazy on", UiCommand::LazyTools(true))).await;
+    Box::pin(assert_parity(
+        "/tools lazy off",
+        UiCommand::LazyTools(false),
+    ))
+    .await;
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
+}
+
+#[tokio::test]
+async fn test_ui_command_lazy_tools_toggle_persists_the_mode_between_runs() {
+    let (_guard, _restore) = enter_isolated_project("lazy-persist");
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
+    let mut app = app_with_session();
+
+    app.run_ui_command(UiCommand::LazyTools(true)).await;
+    assert_eq!(
+        codemason_config::tools_lazy_load::mode(),
+        codemason_config::LazyLoadMode::On,
+        "the chip turns lazy tool loading on at once"
+    );
+    // A new process reads the written config back and the startup fan-out
+    // installs the persisted mode, so the last choice survives a restart.
+    let reloaded = codemason_config::Config::load().expect("reload the persisted config");
+    assert_eq!(
+        reloaded.tools.lazy_load.mode,
+        codemason_config::LazyLoadMode::On,
+        "tools.lazy_load.mode was persisted as on"
+    );
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
+    codemason_config::sync_runtime_flags(&reloaded);
+    assert_eq!(
+        codemason_config::tools_lazy_load::mode(),
+        codemason_config::LazyLoadMode::On,
+        "startup sync installs the persisted mode"
+    );
+
+    app.run_ui_command(UiCommand::LazyTools(false)).await;
+    let reloaded = codemason_config::Config::load().expect("reload the persisted config");
+    assert_eq!(
+        reloaded.tools.lazy_load.mode,
+        codemason_config::LazyLoadMode::Off,
+        "turning it off persists off"
+    );
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
+}

@@ -453,6 +453,46 @@ pub fn dense_item(
     )
 }
 
+/// Draw a compact group heading inside a [`dense_item`] list, e.g.
+/// `git - 19 tools` above the tools of that permission family.
+///
+/// The heading is one [`DENSE_HEIGHT`] row tall, indented like the rows it
+/// groups, drawn in the palette's strong text colour with no trailing values,
+/// and reports [`Role::Label`] with the heading as its accessible name.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in.
+/// * `palette` - the colours.
+/// * `indent` - space before the heading's text, in points.
+/// * `heading` - the group's heading, `<group> - <n> tool(s)`.
+///
+/// # Returns
+///
+/// The heading's response.
+pub fn dense_group_heading(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    indent: f32,
+    heading: &str,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), DENSE_HEIGHT),
+        Sense::hover(),
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, ui.is_enabled(), heading));
+    if ui.is_rect_visible(rect) {
+        ui.painter().text(
+            egui::pos2(rect.left() + indent, rect.center().y),
+            Align2::LEFT_CENTER,
+            heading,
+            egui::FontId::proportional(text_size::SMALL),
+            palette.text,
+        );
+    }
+    response
+}
+
 /// Draw a dense row as one option of a list box: [`dense_item`]'s row, made
 /// clickable and marked when it is the selected option (filled with
 /// `secondary_container`, as a selected [`list_item`] is).

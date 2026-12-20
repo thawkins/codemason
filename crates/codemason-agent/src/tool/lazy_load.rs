@@ -77,6 +77,33 @@ pub const PLUGIN_BUNDLE_PREFIX: &str = "plugin:";
 /// Bundle for a tool whose permission category has no leading segment.
 pub const OTHER_BUNDLE_NAME: &str = "other";
 
+/// Bundle name of the code-index tools (the `codeindex` permission family).
+pub const CODEINDEX_BUNDLE_NAME: &str = "codeindex";
+
+/// The bundles whose tools join the base set while their subsystem is enabled,
+/// independent of `tools.lazy_load.always_load`.
+///
+/// The code-index tools are a session's everyday search surface while the code
+/// index is enabled, so they are advertised from the first request in lazy mode
+/// exactly as the core tools are (FR-003). With `code_index.enabled` false the
+/// bundle stays deferred like any other.
+///
+/// # Arguments
+///
+/// * `config` - the effective configuration for the session.
+///
+/// # Returns
+///
+/// The bundle names to add to the base set, in the order they are applied.
+#[must_use]
+pub fn built_in_base_bundles(config: &codemason_config::Config) -> Vec<String> {
+    if config.code_index.enabled {
+        vec![CODEINDEX_BUNDLE_NAME.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
 /// One bundle of the deferred catalogue (FR-015).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolBundle {
@@ -130,7 +157,7 @@ impl ToolCatalogue {
         let mut by_bundle: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for tool in registry.all_tools() {
             by_bundle
-                .entry(bundle_name_for(&*tool))
+                .entry(tool_bundle_name(&*tool))
                 .or_default()
                 .push(tool.name().to_string());
         }
@@ -142,8 +169,8 @@ impl ToolCatalogue {
             })
             .collect();
         bundles.sort_by(|a, b| {
-            section_rank(&a.name)
-                .cmp(&section_rank(&b.name))
+            bundle_section_rank(&a.name)
+                .cmp(&bundle_section_rank(&b.name))
                 .then_with(|| a.name.cmp(&b.name))
         });
         let mut index = BTreeMap::new();
@@ -206,7 +233,11 @@ impl ToolCatalogue {
 /// - every other tool joins its permission family, the leading segment of
 ///   [`Tool::permission_category`], or [`OTHER_BUNDLE_NAME`] when the category
 ///   has no leading segment.
-fn bundle_name_for(tool: &dyn Tool) -> String {
+///
+/// The Context panel groups its tool lists by this same bundle, so the group
+/// headings there name exactly the groups `tool_search` and `/tools list` use.
+#[must_use]
+pub fn tool_bundle_name(tool: &dyn Tool) -> String {
     let name = tool.name();
     if CORE_TOOLS.contains(&name) {
         return CORE_BUNDLE_NAME.to_string();
@@ -234,7 +265,11 @@ fn family_of(category: &str) -> &str {
 
 /// The section rank of a bundle: `core` first, then the permission families,
 /// then `mcp:*`, then `plugin:*`.
-fn section_rank(bundle: &str) -> u8 {
+///
+/// The Context panel uses the same rank to order its tool groups, so its groups
+/// appear in the order `/tools list` prints their sections.
+#[must_use]
+pub fn bundle_section_rank(bundle: &str) -> u8 {
     if bundle == CORE_BUNDLE_NAME {
         0
     } else if bundle.starts_with(MCP_BUNDLE_PREFIX) {
@@ -390,10 +425,11 @@ impl AdoptedSet {
     /// Build a session's adopted set for a new cache epoch.
     ///
     /// The base set is the core bundle's tools, the two meta-tools
-    /// ([`META_TOOLS`]) and the tools of every pinned bundle, restricted to the
-    /// names `definitions` holds and sorted by name (FR-003, FR-004, FR-011). A
-    /// core or meta tool that a pinned bundle also contains stays `sent`, not
-    /// `pinned`.
+    /// ([`META_TOOLS`]), the tools of every built-in base bundle
+    /// ([`built_in_base_bundles`]) and the tools of every pinned bundle,
+    /// restricted to the names `definitions` holds and sorted by name (FR-003,
+    /// FR-004, FR-011). A core, meta or built-in base tool that a pinned bundle
+    /// also contains stays `sent`, not `pinned`.
     ///
     /// # Arguments
     ///
@@ -404,6 +440,8 @@ impl AdoptedSet {
     /// * `catalogue` - the frozen bundle catalogue for this epoch.
     /// * `pinned_bundles` - bundle names from `tools.lazy_load.always_load`; a
     ///   name the catalogue does not have is skipped.
+    /// * `built_in_bundles` - bundle names whose tools are always sent while the
+    ///   bundle's subsystem is enabled (the code index's `codeindex` bundle).
     ///
     /// # Returns
     ///
@@ -415,6 +453,7 @@ impl AdoptedSet {
         definitions: Arc<Vec<ToolDefinition>>,
         catalogue: Arc<ToolCatalogue>,
         pinned_bundles: &[String],
+        built_in_bundles: &[String],
     ) -> Self {
         let index: BTreeMap<String, usize> = definitions
             .iter()
@@ -435,6 +474,18 @@ impl AdoptedSet {
         for tool in META_TOOLS {
             if index.contains_key(*tool) {
                 sent.insert((*tool).to_string());
+            }
+        }
+        // Built-in base bundles (the enabled code index's tools): always sent
+        // while the subsystem is on, exactly like the core tools.
+        for bundle_name in built_in_bundles {
+            let Some(bundle) = catalogue.get(bundle_name.trim()) else {
+                continue;
+            };
+            for tool in &bundle.tools {
+                if index.contains_key(tool) {
+                    sent.insert(tool.clone());
+                }
             }
         }
 
@@ -1031,8 +1082,8 @@ impl AdoptedSetStore {
     /// This is the one operation permitted to replace the advertised array
     /// outright (FR-021): it starts the next epoch (the previous epoch + 1, or
     /// 1 for a session with no set), builds a fresh [`AdoptedSet`] from
-    /// `definitions`, `catalogue` and `pinned_bundles`, and installs it. The
-    /// caller logs the reset naming `reason`.
+    /// `definitions`, `catalogue`, `pinned_bundles` and `built_in_bundles`, and
+    /// installs it. The caller logs the reset naming `reason`.
     ///
     /// # Returns
     ///
@@ -1044,12 +1095,20 @@ impl AdoptedSetStore {
         definitions: Arc<Vec<ToolDefinition>>,
         catalogue: Arc<ToolCatalogue>,
         pinned_bundles: &[String],
+        built_in_bundles: &[String],
     ) -> AdoptedSet {
         let mut sets = self.sets.write();
         let epoch = sets
             .get(session_id)
             .map_or(1, |set| set.epoch().saturating_add(1));
-        let set = AdoptedSet::new(epoch, reason, definitions, catalogue, pinned_bundles);
+        let set = AdoptedSet::new(
+            epoch,
+            reason,
+            definitions,
+            catalogue,
+            pinned_bundles,
+            built_in_bundles,
+        );
         // A new epoch may warn about a lazy-load failure again (FR-014).
         self.failure_warned.write().remove(session_id);
         sets.insert(session_id.to_string(), set.clone());

@@ -48,6 +48,7 @@ fn adopted_set(withheld: &[&str]) -> AdoptedSet {
         definitions_without(withheld),
         Arc::new(ToolCatalogue::build(&registry)),
         &[],
+        &[],
     )
 }
 

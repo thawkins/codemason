@@ -2054,6 +2054,7 @@ impl SessionProcessor {
         } else {
             let catalogue = Arc::new(crate::tool::lazy_load::ToolCatalogue::build(registry));
             let pinned = config.tools.lazy_load.always_load.clone();
+            let built_in = crate::tool::lazy_load::built_in_base_bundles(&config);
             // The base-plus-deferred split comes from `AdoptedSet::new`, so the
             // measurement uses the same base set the epoch would advertise.
             let base_set = crate::tool::lazy_load::AdoptedSet::new(
@@ -2062,6 +2063,7 @@ impl SessionProcessor {
                 Arc::new(definitions.to_vec()),
                 catalogue,
                 &pinned,
+                &built_in,
             );
             let base: std::collections::HashSet<&str> =
                 base_set.base().iter().map(String::as_str).collect();
@@ -2157,12 +2159,9 @@ impl SessionProcessor {
             return None;
         }
         let catalogue = Arc::new(ToolCatalogue::build(registry));
-        let requested_pins = self
-            .load_config_cached()
-            .tools
-            .lazy_load
-            .always_load
-            .clone();
+        let config = self.load_config_cached();
+        let requested_pins = config.tools.lazy_load.always_load.clone();
+        let built_in = crate::tool::lazy_load::built_in_base_bundles(&config);
         let (pinned, unknown_pins) =
             crate::tool::lazy_load::resolve_pinned_bundles(&catalogue, &requested_pins);
         for name in &unknown_pins {
@@ -2174,7 +2173,14 @@ impl SessionProcessor {
                 "tools.lazy_load.always_load names a bundle the catalogue does not have; ignoring it"
             );
         }
-        let set = store.reset(session_id, reason, definitions, catalogue, &pinned);
+        let set = store.reset(
+            session_id,
+            reason,
+            definitions,
+            catalogue,
+            &pinned,
+            &built_in,
+        );
         debug!(
             session_id,
             epoch = set.epoch(),

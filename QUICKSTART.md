@@ -956,7 +956,8 @@ installed catalog enables translation automatically. A catalog is JSON:
 ### Lazy tool loading
 
 With a large catalogue (built-in tools plus MCP servers), `/tools lazy on`
-advertises only the core base set plus two meta-tools - `tool_search` (find a
+advertises only the core base set, the code-index tools while the code index is
+enabled, plus two meta-tools - `tool_search` (find a
 deferred tool and its bundle without sending schemas) and `load_tools` (append a
 tool or a whole bundle, e.g. `{"bundles": ["git"]}`) - and appends what the model
 loads, in load order, so the prompt prefix stays byte-identical within a session
@@ -971,8 +972,10 @@ sections (`git - 19 tools`), the Status column naming each tool's status
 (`sent`, `pinned`, `loaded`, `deferred`, `not sent`); `/tools list <filter>`
 narrows it by bundle name, status word or tool-name substring. Calling a
 deferred tool that was not loaded is refused with the bundle and the
-`load_tools` call that would make it callable, and the Context panel and
-`tool_info` report the advertised and deferred counts separately. See
+`load_tools` call that would make it callable, and the Context panel lists every
+advertisable tool marked `sent` or `deferred`, grouped by its permission family
+(or `core`/`mcp:<server>`/`plugin:<id>`) and sorted by name inside each group,
+with sent-of-total counts beside `tool_info`'s advertised and deferred counts. See
 `docs/howtos/lazytools.md` and `docs/howtos/slashcommands/tools.md`.
 
 ---

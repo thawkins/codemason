@@ -525,7 +525,56 @@ impl Drop for ConfigWriteTarget {
     fn drop(&mut self) {
         codemason_config::Config::set_config_write_target(None);
         codemason_config::yolo::set_enabled(false);
+        codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
     }
+}
+
+#[test]
+fn test_status_bar_details_lazy_tools_chip_shows_and_toggles_the_mode() {
+    let _target = ConfigWriteTarget::enter("status-bar-lazy-tools");
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Off);
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let mut harness = bar_harness(app);
+    harness.run();
+    harness
+        .get_by_label(codemason_gui::panels::status_bar::DETAILS_LABEL)
+        .click();
+    harness.run();
+
+    // Off: the chip is a dense toggle in the off state and clicking asks for on.
+    let chip = harness.get_by_label("LAZY");
+    assert_eq!(chip.accesskit_node().toggled(), Some(Toggled::False));
+    assert!(
+        (chip.rect().height() - codemason_gui::material::chip::DENSE_HEIGHT).abs() < 0.5,
+        "the LAZY chip is a dense chip: {:?}",
+        chip.rect()
+    );
+    chip.click();
+    harness.run();
+    assert_eq!(harness.state().1, Some(UiCommand::LazyTools(true)));
+
+    // On: the same chip reads on and clicking asks for off.
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::On);
+    harness.run();
+    assert_eq!(
+        harness.get_by_label("LAZY").accesskit_node().toggled(),
+        Some(Toggled::True)
+    );
+    harness.get_by_label("LAZY").click();
+    harness.run();
+    assert_eq!(harness.state().1, Some(UiCommand::LazyTools(false)));
+
+    // Auto counts as enabled, since a session may be deferring.
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::Auto);
+    harness.run();
+    assert_eq!(
+        harness.get_by_label("LAZY").accesskit_node().toggled(),
+        Some(Toggled::True)
+    );
 }
 
 #[test]

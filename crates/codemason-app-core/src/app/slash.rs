@@ -6000,7 +6000,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     /// - no argument or `help` prints the usage table;
     /// - anything else prints the usage line naming the forms derived from
     ///   `command_catalog::TOOLS_SUBS` and changes nothing.
-    fn slash_tools_lazy(&mut self, rest: &[&str]) {
+    pub(crate) fn slash_tools_lazy(&mut self, rest: &[&str]) {
         let subs = codemason_agent::tool::command_catalog::TOOLS_SUBS;
         let accepted = subs
             .iter()
@@ -6039,6 +6039,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     codemason_config::tools_lazy_load::mode().as_str()
                 ));
                 self.status = "tools lazy".to_string();
+                self.schedule_context_snapshot_refresh();
             }
             ["on"] => self.apply_tools_lazy_mode(
                 "on",
@@ -6134,6 +6135,22 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
             },
         ));
         self.status = "tools lazy".to_string();
+        // The advertised set changed, so the Context pane's tool counts and
+        // sent/deferred markers are recomputed.
+        self.schedule_context_snapshot_refresh();
+    }
+
+    /// A codeindex toggle changes whether the `codeindex` bundle belongs to the
+    /// lazy base set, so start a new cache epoch for the focused session and
+    /// refresh the Context pane's snapshot.
+    fn reset_lazy_epoch_for_codeindex_toggle(&mut self) {
+        if let Some(session_id) = self.session.session_id.clone() {
+            self.session_processor.reset_epoch(
+                &session_id,
+                codemason_agent::tool::lazy_load::EpochReason::ModeChanged,
+            );
+        }
+        self.schedule_context_snapshot_refresh();
     }
 
     /// Render the `/tools lazy show` report (spec `metatoolspec` FR-002): the
@@ -9164,6 +9181,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 );
             }
         }
+        self.reset_lazy_epoch_for_codeindex_toggle();
     }
 
     /// Run the `/codeindex off`, `/codeindex disable` sub-command.
@@ -9218,6 +9236,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 );
             }
         }
+        self.reset_lazy_epoch_for_codeindex_toggle();
     }
 
     /// Run the `/codeindex show`, `/codeindex status` sub-command.

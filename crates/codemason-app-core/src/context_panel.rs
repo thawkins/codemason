@@ -176,23 +176,78 @@ pub struct ContextRow {
 impl ContextRow {
     /// The row's label as the panel shows it.
     ///
-    /// The two tool partitions carry how many tools they hold, e.g.
-    /// `Built-in tools (111)` and `MCP tools (3)`, so the catalog size is
-    /// readable without opening the row. Every other partition shows its bare
-    /// [`ContextCategory::label`].
+    /// The two tool partitions carry how many of their tools the next request
+    /// actually sends against how many the list holds, e.g. `Built-in tools (12
+    /// sent of 140)` and `MCP tools (3 sent of 3)`; in lazy mode the unsent ones
+    /// are the deferred tools `load_tools` can add. Every other partition shows
+    /// its bare [`ContextCategory::label`].
     ///
     /// # Returns
     ///
-    /// The title-case label, with the item count in parentheses for the tool
-    /// rows.
+    /// The title-case label, with the sent-of-total count in parentheses for the
+    /// tool rows.
     #[must_use]
     pub fn label(&self) -> String {
         match self.category {
             ContextCategory::BuiltInTools | ContextCategory::McpTools => {
-                format!("{} ({})", self.category.label(), self.items.len())
+                let sent = self
+                    .items
+                    .iter()
+                    .filter(|item| item.sent != Some(false))
+                    .count();
+                format!(
+                    "{} ({} sent of {})",
+                    self.category.label(),
+                    sent,
+                    self.items.len()
+                )
             }
             _ => self.category.label().to_string(),
         }
+    }
+}
+
+/// Render a row's items as indented text lines, with a group heading above
+/// each contiguous run of items that share a group (the tool rows).
+///
+/// # Arguments
+///
+/// * `items` - the row's items, already ordered.
+///
+/// # Returns
+///
+/// One string per heading and item line.
+fn context_item_lines(items: &[ContextItem]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut index = 0;
+    while index < items.len() {
+        let item = &items[index];
+        if let Some(group) = item.group.as_deref() {
+            let count = items[index..]
+                .iter()
+                .take_while(|other| other.group.as_deref() == Some(group))
+                .count();
+            let noun = if count == 1 { "tool" } else { "tools" };
+            lines.push(format!("  {group} - {count} {noun}"));
+            for entry in &items[index..index + count] {
+                lines.push(context_item_line(entry));
+            }
+            index += count;
+        } else {
+            lines.push(context_item_line(item));
+            index += 1;
+        }
+    }
+    lines
+}
+
+/// One item's text line, with its sent/deferred marker when it is a tool item.
+fn context_item_line(item: &ContextItem) -> String {
+    let tokens = format_tokens(item.tokens);
+    match item.sent {
+        Some(true) => format!("  {}  {}  sent", item.name, tokens),
+        Some(false) => format!("  {}  {}  deferred", item.name, tokens),
+        None => format!("  {}  {}", item.name, tokens),
     }
 }
 
@@ -262,11 +317,7 @@ impl ContextView {
                 format_tokens(row.tokens),
                 format_percent(row.percent)
             ));
-            lines.extend(
-                row.items
-                    .iter()
-                    .map(|item| format!("  {}  {}", item.name, format_tokens(item.tokens))),
-            );
+            lines.extend(context_item_lines(&row.items));
             if row.category == ContextCategory::History {
                 lines.push(format!("  {}", self.messages_text()));
             }

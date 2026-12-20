@@ -139,6 +139,7 @@ async fn test_tool_info_reports_advertised_deferred_and_loaded_from_the_adopted_
         registry_handle.definitions(),
         catalogue,
         &[],
+        &[],
     );
     let catalogue_total: usize = set
         .catalogue()
