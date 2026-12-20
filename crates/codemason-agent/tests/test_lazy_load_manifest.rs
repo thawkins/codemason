@@ -22,6 +22,7 @@ fn new_set(pinned: &[String]) -> AdoptedSet {
         registry.definitions(),
         Arc::new(ToolCatalogue::build(&registry)),
         pinned,
+        &[],
     )
 }
 

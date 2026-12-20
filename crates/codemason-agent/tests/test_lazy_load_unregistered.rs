@@ -44,6 +44,7 @@ fn set_with_git(registry: &ToolRegistry) -> AdoptedSet {
         registry.definitions(),
         Arc::new(ToolCatalogue::build(registry)),
         &[],
+        &[],
     );
     let git = set
         .catalogue()
@@ -279,6 +280,7 @@ fn set_with_git_without(registry: &ToolRegistry, withheld: &[&str]) -> AdoptedSe
         EpochReason::SessionStart,
         definitions_without(withheld),
         Arc::new(ToolCatalogue::build(registry)),
+        &[],
         &[],
     );
     let git = set

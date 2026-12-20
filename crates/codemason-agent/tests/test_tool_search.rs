@@ -90,6 +90,7 @@ fn adopted_set() -> AdoptedSet {
         definitions(),
         Arc::new(ToolCatalogue::build(&registry)),
         &[],
+        &[],
     )
 }
 

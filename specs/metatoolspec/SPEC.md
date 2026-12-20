@@ -257,7 +257,8 @@ While the session's lazy mode is `on` (or `auto` and the session chose deferral,
 FR-013), the tool definitions the turn sends **shall** be exactly, in this order:
 
 1. the **base set**: the always-sent core tools, the two meta-tools of FR-005 and
-   FR-006, and every tool of a pinned bundle (FR-011);
+   FR-006, the code-index tools while `code_index.enabled` is true, and every tool
+   of a pinned bundle (FR-011);
 2. then, in load order, every definition the session has loaded, each bundle's
    tools appended contiguously in registry-name order.
 
@@ -396,7 +397,8 @@ to change an entry's position in the array.
 When the user runs `/tools list` (alias `/tools show`), each row's `Model`
 column **shall** read one of:
 
-- `sent` — in the base set (core, meta-tool);
+- `sent` — in the base set (core, meta-tool, or a code-index tool while the code
+  index is enabled);
 - `pinned` — advertised from the first request by `always_load`;
 - `loaded` — appended to the adopted set this epoch by `load_tools`;
 - `deferred` — reachable through `tool_search` and `load_tools`, not advertised;
@@ -414,8 +416,12 @@ While a session is in lazy mode, `tool_info`, the Context panel's tool
 partition, and `/tools lazy show` **shall** report the number of advertised tool
 definitions, the number deferred, and the number loaded this session, and the
 Context panel's tool token estimate **shall** count only the advertised
-definitions. The same figures **shall** be computed from the adopted set the
-request was built from, never re-derived independently.
+definitions. The Context panel's Built-in and MCP tool lists **shall** hold every
+advertisable tool, marking each as sent or deferred, grouped by the tool's
+bundle in catalogue section order and sorted by tool name inside each group, and
+its tool row labels **shall** count the sent tools against the listed total. The same figures
+**shall** be computed from the adopted set the request was built from, never
+re-derived independently.
 
 ### FR-019 — Re-loading an already advertised tool is a no-op (optional)
 

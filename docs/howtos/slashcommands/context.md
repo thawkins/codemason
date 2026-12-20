@@ -99,7 +99,14 @@ The cache is also invalidated automatically after agent file edits; manual
   Instruction files, Built-in tools, MCP tools, Tool metadata) with its tokens
   and share. A row opens on a click to list its items largest first, and the
   history partition is costed as the request actually carries it, so the pane
-  can no longer report more tokens than the window. See `GUI-QUICKSTART.md`
-  section 13a.
+  can no longer report more tokens than the window. In lazy tool loading mode the
+  Built-in and MCP tool lists hold every tool the session can advertise: each
+  tool the next request sends is marked `sent`, each deferred tool behind
+  `load_tools` is marked `deferred`, and the row label counts the sent tools
+  against the listed total (`Built-in tools (12 sent of 140)`). The tool lists
+  are grouped by bundle (the tool's permission family, `core`, `mcp:<server>` or
+  `plugin:<id>`) under a `<group> - <n> tools` heading, with tool names in
+  ascending alphabetical order inside each group and the groups in `/tools list`
+  section order. See `GUI-QUICKSTART.md` section 13a.
 - `/undo` - remove the last turn pair from the conversation
 - `/reload` - reload configuration, agents, MCP, and skills

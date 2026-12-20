@@ -59,45 +59,78 @@ fn sorted(mut items: Vec<ContextItem>) -> Vec<ContextItem> {
 /// Split the tool catalog into built-in and MCP tools.
 ///
 /// Each definition is costed as the catalog total costs it (name,
-/// description, parameter schema and a fixed overhead), so the two lists
-/// sum to the catalog partition.
+/// description, parameter schema and a fixed overhead). Every tool this
+/// session can advertise is listed: one the next request sends carries
+/// `sent: Some(true)`, one deferred behind `load_tools` carries `sent:
+/// Some(false)`. The row's token total still counts the advertised tools only
+/// (spec `metatoolspec` FR-018), so the deferred items' estimates sit beside it
+/// as a breakdown of the deferred partition instead.
+///
+/// Both lists are grouped by the tool's bundle (its permission family, `core`,
+/// `mcp:<server-id>` or `plugin:<plugin-id>`) and sorted by tool name inside
+/// each group, rather than by descending token size: the tool rows are a
+/// directory of what is available, so a group reads alphabetically. Groups are
+/// ordered as `/tools list` orders its sections.
 ///
 /// # Arguments
 ///
-/// * `defs` - the visible tool definitions.
+/// * `defs` - every tool this session can advertise, paired with whether the
+///   next request sends it.
+/// * `group_of` - the bundle name a tool belongs to, or `None` when it has no
+///   group.
 /// * `mcp_name` - the display name of an MCP-bridged tool (e.g.
 ///   `github: create_issue`), or `None` for a built-in tool.
 ///
 /// # Returns
 ///
-/// `(built_in, mcp)`, each sorted largest first.
+/// `(built_in, mcp)`, each grouped by bundle and sorted by name within a group.
 #[must_use]
 pub fn tool_items(
-    defs: &[ToolDefinition],
+    defs: &[(&ToolDefinition, bool)],
+    group_of: impl Fn(&str) -> Option<String>,
     mcp_name: impl Fn(&str) -> Option<String>,
 ) -> (Vec<ContextItem>, Vec<ContextItem>) {
     let (mcp, built_in): (Vec<_>, Vec<_>) = defs
         .iter()
-        .map(|def| {
+        .map(|(def, sent)| {
             let bytes = def.name.len()
                 + def.description.len()
                 + def.parameters.to_string().len()
                 + TOOL_DEFINITION_OVERHEAD_BYTES;
             let tokens = bytes_to_tokens(bytes);
+            let group = group_of(&def.name);
+            let item = |name: String| ContextItem {
+                name,
+                tokens,
+                sent: Some(*sent),
+                group: group.clone(),
+            };
             match mcp_name(&def.name) {
-                Some(name) => (true, ContextItem { name, tokens }),
-                None => (
-                    false,
-                    ContextItem {
-                        name: def.name.clone(),
-                        tokens,
-                    },
-                ),
+                Some(name) => (true, item(name)),
+                None => (false, item(def.name.clone())),
             }
         })
         .partition(|(is_mcp, _)| *is_mcp);
     let strip = |items: Vec<(bool, ContextItem)>| items.into_iter().map(|(_, item)| item).collect();
-    (sorted(strip(built_in)), sorted(strip(mcp)))
+    (grouped(strip(built_in)), grouped(strip(mcp)))
+}
+
+/// Sort tool items by bundle (in `/tools list` section order) and by tool name
+/// inside each bundle.
+fn grouped(mut items: Vec<ContextItem>) -> Vec<ContextItem> {
+    let rank = |item: &ContextItem| {
+        item.group.as_deref().map_or(
+            u8::MAX,
+            codemason_agent::tool::lazy_load::bundle_section_rank,
+        )
+    };
+    items.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.group.as_deref().cmp(&b.group.as_deref()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    items
 }
 
 /// The skills listed in a rendered skills prompt section.
@@ -121,10 +154,10 @@ pub fn skill_items(section: &str) -> Vec<ContextItem> {
             .filter_map(|line| {
                 let rest = line.strip_prefix("- `/")?;
                 let name = rest.split([' ', '`']).next().filter(|n| !n.is_empty())?;
-                Some(ContextItem {
-                    name: name.to_string(),
-                    tokens: bytes_to_tokens(line.len() + 1),
-                })
+                Some(ContextItem::new(
+                    name.to_string(),
+                    bytes_to_tokens(line.len() + 1),
+                ))
             })
             .collect(),
     )
@@ -154,10 +187,7 @@ pub fn memory_items(section: &str) -> Vec<ContextItem> {
                 Some((cut, _)) => format!("{}...", &entry[..cut]),
                 None => entry.to_string(),
             };
-            items.push(ContextItem {
-                name,
-                tokens: bytes_to_tokens(bytes),
-            });
+            items.push(ContextItem::new(name, bytes_to_tokens(bytes)));
         } else if line.starts_with("  ")
             && let Some(last) = items.last_mut()
         {
@@ -284,10 +314,7 @@ pub fn history_items(messages: &[Message], echo_reasoning: bool) -> Vec<ContextI
     sorted(
         bytes
             .into_iter()
-            .map(|(name, bytes)| ContextItem {
-                name,
-                tokens: bytes_to_tokens(bytes),
-            })
+            .map(|(name, bytes)| ContextItem::new(name, bytes_to_tokens(bytes)))
             .collect(),
     )
 }

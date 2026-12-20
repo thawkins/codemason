@@ -34,7 +34,9 @@ use codemason_agent::session::SessionManager;
 use codemason_agent::session::history::estimate_tool_definition_bytes;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
-use codemason_agent::tool::lazy_load::{self, CORE_TOOLS, EpochReason, META_TOOLS, ToolCatalogue};
+use codemason_agent::tool::lazy_load::{
+    self, CODEINDEX_BUNDLE_NAME, CORE_TOOLS, EpochReason, META_TOOLS, ToolCatalogue,
+};
 use codemason_agent::tool::{alias_table::AliasTable, create_default_registry, filter_forge_tools};
 use codemason_config::{Capabilities, Config as CodemasonConfig, Cost, LazyLoadMode};
 use futures::stream;
@@ -254,8 +256,15 @@ fn github_checkout(dir: &std::path::Path) {
 
 /// The base set's names, sorted.
 fn base_names() -> Vec<String> {
+    let registry = create_default_registry();
+    let catalogue = ToolCatalogue::build(&registry);
     let mut names: Vec<String> = CORE_TOOLS.iter().map(|name| (*name).to_string()).collect();
     names.extend(META_TOOLS.iter().map(|name| (*name).to_string()));
+    // `code_index.enabled` defaults to true, so the codeindex bundle is sent
+    // with the base set.
+    if let Some(bundle) = catalogue.get(CODEINDEX_BUNDLE_NAME) {
+        names.extend(bundle.tools.iter().cloned());
+    }
     names.sort();
     names
 }

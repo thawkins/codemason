@@ -59,7 +59,7 @@ the session's adopted set:
 
 | Status | Meaning |
 | --- | --- |
-| `sent` | In the base set (a core tool or a meta-tool) |
+| `sent` | In the base set (a core tool, a meta-tool, or a code-index tool while the code index is enabled) |
 | `pinned` | Advertised from the first request by `tools.lazy_load.always_load` |
 | `loaded` | Appended to the adopted set this epoch by `load_tools` |
 | `deferred` | Reachable through `tool_search` and `load_tools`, not advertised |

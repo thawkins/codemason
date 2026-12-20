@@ -10,8 +10,8 @@ mod support_material;
 
 use codemason_gui::material::list::{
     DENSE_HEIGHT, ListColors, ONE_LINE_HEIGHT, ROOMY_HEIGHT, TABLE_INDENT, TWO_LINE_HEIGHT,
-    TableOption, dense_item_option, dense_table_option, list_item, list_item_inked,
-    table_lead_width,
+    TableOption, dense_group_heading, dense_item_option, dense_table_option, list_item,
+    list_item_inked, table_lead_width,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -293,4 +293,29 @@ fn test_material_dense_table_option_lines_its_columns_up() {
     short.click();
     harness.run();
     assert_eq!(harness.state().0, Some(1));
+}
+
+#[test]
+fn test_material_dense_group_heading_is_one_row_high_with_its_label_and_ink() {
+    let palette = support_material::palette();
+    let heading = "git - 19 tools";
+    let harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 200.0))
+        .build_ui(move |ui| {
+            dense_group_heading(ui, &palette, 16.0, heading);
+        });
+    let node = harness.get_by_role_and_label(Role::Label, heading);
+    assert!(
+        (node.rect().height() - DENSE_HEIGHT).abs() < 0.5,
+        "the heading takes one dense row"
+    );
+    assert_eq!(
+        painted_colour(harness.output(), heading),
+        palette.text,
+        "the heading uses the strong text colour"
+    );
+    assert!(
+        (painted_x(harness.output(), heading) - node.rect().left() - 16.0).abs() < 0.5,
+        "the heading is indented by the requested amount"
+    );
 }

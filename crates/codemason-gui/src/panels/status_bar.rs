@@ -13,8 +13,8 @@
 //!   background sessions waiting on the user;
 //! - a `Details` button whose popup holds the rest: the application name and
 //!   version, `Project:`, `Branch:`, the last-prompt tag, the backend, the
-//!   quota, and a chip for every service ([`Service`]: GCF, code index,
-//!   activity log, autopilot, edit log, YOLO).
+//!   quota, and a chip for every service ([`Service`]: GCF, code index, lazy
+//!   tool loading, activity log, autopilot, edit log, YOLO).
 //!
 //! Every service indicator, in the bar and in Details, is a dense Material
 //! status chip ([`crate::material::chip::chip_dense`]): a green check while
@@ -148,6 +148,8 @@ pub enum Service {
     Gcf,
     /// The code index.
     CodeIndex,
+    /// Lazy tool loading (`tools.lazy_load.mode`).
+    LazyTools,
     /// The activity log.
     ActivityLog,
     /// Autopilot (autonomous operation).
@@ -160,9 +162,10 @@ pub enum Service {
 
 impl Service {
     /// Every service, in the order Details shows them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Gcf,
         Self::CodeIndex,
+        Self::LazyTools,
         Self::ActivityLog,
         Self::EditLog,
         Self::Autopilot,
@@ -174,6 +177,7 @@ impl Service {
         match self {
             Self::Gcf => "GCF",
             Self::CodeIndex => "CDX",
+            Self::LazyTools => "LAZY",
             Self::ActivityLog => "LOG",
             Self::Autopilot => "AUTO",
             Self::EditLog => "EDIT",
@@ -186,6 +190,7 @@ impl Service {
         match self {
             Self::Gcf => "GCF tool-result encoding",
             Self::CodeIndex => "Code index",
+            Self::LazyTools => "Lazy tool loading",
             Self::ActivityLog => "Activity log",
             Self::Autopilot => "Autopilot",
             Self::EditLog => "Edit log",
@@ -198,6 +203,9 @@ impl Service {
         match self {
             Self::Gcf => codemason_config::gcf::is_enabled(),
             Self::CodeIndex => app.code_index_enabled,
+            Self::LazyTools => {
+                codemason_config::tools_lazy_load::mode() != codemason_config::LazyLoadMode::Off
+            }
             Self::ActivityLog => codemason_config::activity_log::is_enabled(),
             Self::Autopilot => app.session.autopilot_enabled,
             Self::EditLog => codemason_tools_core::edit_log::is_edit_log_enabled(),
@@ -210,6 +218,7 @@ impl Service {
         match self {
             Self::Gcf => UiCommand::Gcf(on),
             Self::CodeIndex => UiCommand::CodeIndex(on),
+            Self::LazyTools => UiCommand::LazyTools(on),
             Self::ActivityLog => UiCommand::ActivityLog(on),
             Self::Autopilot => UiCommand::Autopilot(on),
             Self::EditLog => UiCommand::EditLog(on),
@@ -224,6 +233,8 @@ impl Service {
             (Self::Gcf, false) => "/gcf off",
             (Self::CodeIndex, true) => "/codeindex on",
             (Self::CodeIndex, false) => "/codeindex off",
+            (Self::LazyTools, true) => "/tools lazy on",
+            (Self::LazyTools, false) => "/tools lazy off",
             (Self::ActivityLog, true) => "/alog on",
             (Self::ActivityLog, false) => "/alog off",
             (Self::Autopilot, true) => "/autopilot on",
@@ -240,7 +251,9 @@ impl Service {
     const fn kind(self, on: bool) -> ChipKind {
         let caution = match self {
             Self::Autopilot | Self::Yolo => true,
-            Self::Gcf | Self::CodeIndex | Self::ActivityLog | Self::EditLog => false,
+            Self::Gcf | Self::CodeIndex | Self::LazyTools | Self::ActivityLog | Self::EditLog => {
+                false
+            }
         };
         ChipKind::Status { on, caution }
     }

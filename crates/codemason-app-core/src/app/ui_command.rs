@@ -99,6 +99,9 @@ pub enum UiCommand {
     Gcf(bool),
     /// Turn the code index on (`true`) or off.
     CodeIndex(bool),
+    /// Turn lazy tool loading on (`true`) or off (persists
+    /// `tools.lazy_load.mode`, like `/tools lazy on|off`).
+    LazyTools(bool),
     /// Turn activity logging on (`true`) or off.
     ActivityLog(bool),
     /// Turn autopilot on (`true`) or off.
@@ -211,6 +214,7 @@ impl App {
             // (they had: AC-06).
             UiCommand::Gcf(on) => self.handle_gcf_command(on_off(on)),
             UiCommand::CodeIndex(on) => self.set_code_index_enabled(on),
+            UiCommand::LazyTools(on) => self.slash_tools_lazy(&[on_off(on)]),
             UiCommand::ActivityLog(on) => self.handle_alog_command(on_off(on)),
             UiCommand::Autopilot(on) => {
                 // INTENTIONAL: `on`/`off` never break; only a bad argument does.

@@ -218,10 +218,11 @@ line is not here - it sits at the right end of the ribbon's tab strip (see
 [Starting the GUI](#1-starting-the-gui)). Warnings appear in the bar only while
 they apply (quota from 80%, a non-default backend, `AUTO`, code-index
 activity). The `Details` button at its end opens a popup with the version,
-project, branch, backend, and a chip for every service (GCF, CDX, LOG, EDIT,
-TELE, AUTO, YOLO). A chip shows a green check while its service is on and a red cross while it is off;
+project, branch, backend, and a chip for every service (GCF, CDX, LAZY, LOG,
+EDIT, TELE, AUTO, YOLO). A chip shows a green check while its service is on and a red cross while it is off;
 click it to turn the service on or off (it runs the same `/<command> on|off`
-the slash command does). The `AUTO` chip in the bar itself turns autopilot
+the slash command does and persists the choice, so the last selected value comes
+back on the next run; for `LAZY` it runs `/tools lazy on|off`). The `AUTO` chip in the bar itself turns autopilot
 off with one click, and the `YOLO` chip left of the zoom slider is always
 there, so YOLO mode can be turned on or off from the bar (as `Alt+Y` does).
 
@@ -1174,7 +1175,14 @@ The Context pane shows what the next request sends to the model:
 A row with a triangle opens on a click to list what is inside it, largest
 first: each tool (MCP tools as `server: tool`), each skill, each memory entry,
 the instruction file, and the history by role (user, assistant, tool calls and
-results). Which rows are open is remembered.
+results). Which rows are open is remembered. In lazy tool loading mode the
+**Built-in tools** and **MCP tools** rows list every tool the session can
+advertise, each marked `sent` (the next request sends it) or `deferred` (behind
+`load_tools`), and the two rows' labels count the sent tools against the listed
+total, e.g. `Built-in tools (12 sent of 140)`. Tool lists are grouped by the
+tool's bundle (its permission family, `core`, `mcp:<server>` or `plugin:<id>`)
+under a `<group> - <n> tools` heading, with tools sorted by name inside each
+group and the groups in `/tools list` section order.
 
 Percentages read `unknown` when the provider advertises no context window. The
 panel is display-only: nothing in it is sent to the model.

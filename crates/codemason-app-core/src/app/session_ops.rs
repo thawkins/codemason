@@ -350,13 +350,14 @@ fn compute_disk_context_partitions(
     let instruction_files = discovery
         .loaded_file
         .filter(|_| agents_md_tokens > 0)
-        .map(|path| ContextItem {
-            name: path
-                .strip_prefix(working_dir)
-                .unwrap_or(&path)
-                .display()
-                .to_string(),
-            tokens: agents_md_tokens,
+        .map(|path| {
+            ContextItem::new(
+                path.strip_prefix(working_dir)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string(),
+                agents_md_tokens,
+            )
         })
         .into_iter()
         .collect();
@@ -687,11 +688,46 @@ impl App {
         let echo_reasoning = self.reasoning_is_sent();
         let registry = &self.session_processor.tool_registry;
         let (defs, adopted) = self.advertised_tool_definitions();
-        let (built_in_tools, mcp_tools) = context_items::tool_items(&defs, |name| {
-            let tool = registry.get(name)?;
-            let (server, tool_name) = tool.mcp_wrapper_info()?;
-            Some(format!("{server}: {tool_name}"))
-        });
+        // The tool lists show every tool the session can advertise: the ones the
+        // next request sends (sent/pinned/loaded) marked `Some(true)` and the
+        // deferred ones behind `load_tools` marked `Some(false)`.
+        let listings: Vec<(&codemason_types::llm::ToolDefinition, bool)> = match adopted.as_ref() {
+            Some(set) => {
+                let mut listings: Vec<(&codemason_types::llm::ToolDefinition, bool)> = set
+                    .names()
+                    .into_iter()
+                    .filter_map(|name| set.definition(name).map(|def| (def, true)))
+                    .collect();
+                for name in set
+                    .catalogue()
+                    .bundles()
+                    .iter()
+                    .flat_map(|bundle| bundle.tools.iter())
+                {
+                    if set.status_of(name)
+                        == Some(codemason_agent::tool::lazy_load::AdoptedStatus::Deferred)
+                        && let Some(def) = set.definition(name)
+                    {
+                        listings.push((def, false));
+                    }
+                }
+                listings
+            }
+            None => defs.iter().map(|def| (def, true)).collect(),
+        };
+        let (built_in_tools, mcp_tools) = context_items::tool_items(
+            &listings,
+            |name| {
+                registry
+                    .get(name)
+                    .map(|tool| codemason_agent::tool::lazy_load::tool_bundle_name(&*tool))
+            },
+            |name| {
+                let tool = registry.get(name)?;
+                let (server, tool_name) = tool.mcp_wrapper_info()?;
+                Some(format!("{server}: {tool_name}"))
+            },
+        );
         // FR-018: the advertised/deferred/loaded counts come from the adopted
         // set the request is built from; with no set (lazy mode off) every
         // registry tool is advertised and nothing is deferred.

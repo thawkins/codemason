@@ -1,5 +1,38 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Status bar: the **Details** popup gains a **LAZY** chip that turns lazy tool
+  loading on or off, following the GCF toggle pattern. It reads on while
+  `tools.lazy_load.mode` is `on` or `auto` and off when `off`; clicking runs the
+  same `UiCommand::LazyTools(on)` path as `/tools lazy on|off` through
+  `App::run_ui_command`, so the choice is persisted to `tools.lazy_load.mode`,
+  a new cache epoch starts, and the last selected value is restored on the next
+  run by the startup `sync_runtime_flags` pass.
+- Lazy tool loading: while the code index is enabled (`code_index.enabled`,
+  true by default) its `codeindex` bundle joins the base set sent to the model,
+  so `codeindex_search`, `codeindex_symbols`, `codeindex_references`,
+  `codeindex_dependencies`, `codeindex_status`, `codeindex_reindex`,
+  `codeindex_explain`, `codeindex_path`, `codeindex_communities` and
+  `codeindex_godnodes` are advertised from the first request in lazy mode
+  instead of being deferred. With the code index disabled the bundle stays
+  deferred, and `/codeindex on`/`off` starts a new lazy-load epoch for the
+  session so the base set follows the toggle. `/tools list` reports those tools
+  as `sent` while enabled.
+- Context panel: in lazy mode the Built-in and MCP tool lists now hold every
+  tool the session can advertise, each marked `sent` (advertised: base, pinned
+  or loaded) or `deferred` (behind `load_tools`), and the two tool row labels
+  count the sent tools against the listed total (`Built-in tools (12 sent of
+  140)`). The tool lists are grouped by the tool's bundle (its permission
+  family, `core`, `mcp:<server>` or `plugin:<id>`) under a `<group> - <n> tools`
+  heading, with tools sorted by name inside each group instead of by descending
+  token size; the groups follow `/tools list`'s section order. The partition's
+  token estimate still counts only the advertised definitions, and the panel
+  snapshot is refreshed when `/tools lazy` changes the mode or refreshes the
+  epoch.
+
 ## [1.0.194] - 2026-12-20
 
 ### Added

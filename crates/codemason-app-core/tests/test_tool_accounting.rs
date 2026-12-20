@@ -28,6 +28,7 @@ fn app_with_adopted_set() -> (App, ToolAccounting) {
         registry.definitions(),
         catalogue,
         &[],
+        &[],
     );
     let git = set
         .catalogue()
@@ -141,5 +142,115 @@ fn test_without_an_adopted_set_every_tool_is_advertised_and_nothing_is_deferred(
     assert!(
         !view.text_lines().join("\n").contains("Deferred tools"),
         "no deferred line when nothing is deferred"
+    );
+    let items: Vec<&codemason_app_core::app::ContextItem> = snapshot
+        .items
+        .built_in_tools
+        .iter()
+        .chain(&snapshot.items.mcp_tools)
+        .collect();
+    assert!(
+        items.iter().all(|item| item.sent == Some(true)),
+        "with lazy mode off every listed tool is sent"
+    );
+}
+
+#[test]
+fn test_context_panel_lists_deferred_tools_marked_not_sent_and_counts_the_sent_ones() {
+    let mut app = support::make_app();
+    app.session.session_id = Some("lazy-listing".to_string());
+    pin_scratch_cwd(&mut app);
+    let registry = Arc::clone(&app.session_processor.tool_registry);
+    let catalogue = Arc::new(ToolCatalogue::build(&registry));
+    let set = AdoptedSet::new(
+        1,
+        EpochReason::SessionStart,
+        registry.definitions(),
+        catalogue,
+        &[],
+        &[],
+    );
+    registry.adopted_sets().install("lazy-listing", set);
+
+    let snapshot = app.context_partition_snapshot();
+    let items: Vec<&codemason_app_core::app::ContextItem> = snapshot
+        .items
+        .built_in_tools
+        .iter()
+        .chain(&snapshot.items.mcp_tools)
+        .collect();
+    let status = |name: &str| {
+        items
+            .iter()
+            .find(|item| item.name == name)
+            .map(|item| item.sent)
+            .unwrap_or_else(|| panic!("{name} is listed in the Context panel"))
+    };
+    assert_eq!(status("Bash"), Some(true), "a base-set tool is sent");
+    assert_eq!(
+        status("git_status"),
+        Some(false),
+        "a deferred tool is listed and marked not sent"
+    );
+
+    let sent = items.iter().filter(|item| item.sent == Some(true)).count();
+    assert_eq!(
+        sent, snapshot.tool_advertised_count,
+        "the sent items count what the next request advertises"
+    );
+    assert_eq!(
+        sent + snapshot.tool_deferred_count,
+        items.len(),
+        "every advertisable tool is listed: advertised plus deferred"
+    );
+    assert!(
+        items.iter().all(|item| item.group.is_some()),
+        "every tool item carries its bundle group"
+    );
+    let rank = |item: &&codemason_app_core::app::ContextItem| {
+        codemason_agent::tool::lazy_load::bundle_section_rank(item.group.as_deref().unwrap_or(""))
+    };
+    for pair in items.windows(2) {
+        let (left, right) = (&pair[0], &pair[1]);
+        assert!(
+            rank(&left) <= rank(&right),
+            "groups run in /tools list section order: {:?} then {:?}",
+            left.group,
+            right.group
+        );
+        if left.group == right.group {
+            assert!(
+                left.name <= right.name,
+                "tools inside a group are sorted by name: {:?} then {:?}",
+                left.name,
+                right.name
+            );
+        }
+    }
+
+    let view = context_view(&snapshot, 0, 0);
+    let row = view
+        .rows
+        .iter()
+        .find(|row| {
+            row.category == codemason_app_core::context_panel::ContextCategory::BuiltInTools
+        })
+        .expect("built-in tools row");
+    assert_eq!(
+        row.label(),
+        format!("Built-in tools ({sent} sent of {})", items.len()),
+        "the row label counts sent against total"
+    );
+    let text = view.text_lines().join("\n");
+    assert!(text.contains("  Bash  "), "a listed tool is named: {text}");
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("  Bash  ") && line.ends_with("  sent")),
+        "a sent tool is marked sent: {text}"
+    );
+    assert!(
+        text.lines()
+            .any(|line| line.starts_with("  git_status  ") && line.ends_with("  deferred")),
+        "a deferred tool is marked deferred: {text}"
     );
 }

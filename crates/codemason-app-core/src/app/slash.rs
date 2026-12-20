@@ -6000,7 +6000,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
     /// - no argument or `help` prints the usage table;
     /// - anything else prints the usage line naming the forms derived from
     ///   `command_catalog::TOOLS_SUBS` and changes nothing.
-    fn slash_tools_lazy(&mut self, rest: &[&str]) {
+    pub(crate) fn slash_tools_lazy(&mut self, rest: &[&str]) {
         let subs = codemason_agent::tool::command_catalog::TOOLS_SUBS;
         let accepted = subs
             .iter()
@@ -6039,6 +6039,7 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
                     codemason_config::tools_lazy_load::mode().as_str()
                 ));
                 self.status = "tools lazy".to_string();
+                self.schedule_context_snapshot_refresh();
             }
             ["on"] => self.apply_tools_lazy_mode(
                 "on",
@@ -6134,6 +6135,27 @@ Tools: `TaskCreate`, `TaskUpdate`, `TaskGet`, `TaskList`.\n";
             },
         ));
         self.status = "tools lazy".to_string();
+        // The advertised set changed, so the Context pane's tool counts and
+        // sent/deferred markers are recomputed.
+        self.schedule_context_snapshot_refresh();
+    }
+
+    /// A codeindex toggle changes whether the `codeindex` bundle belongs to the
+    /// lazy base set, so start a new cache epoch for the focused session and
+    /// refresh the Context pane's snapshot.
+    fn reset_lazy_epoch_for_codeindex_toggle(&mut self) {
+        // The toggle is project-wide: every session in the project (background,
+        // sub-agent, another window) has a stale adopted set. Drop them all as
+        // the lazy-mode change does - the focused session rebuilds now, the rest
+        // rebuild one at their next request.
+        self.session_processor.adopted_sets().clear();
+        if let Some(session_id) = self.session.session_id.clone() {
+            self.session_processor.reset_epoch(
+                &session_id,
+                codemason_agent::tool::lazy_load::EpochReason::ModeChanged,
+            );
+        }
+        self.schedule_context_snapshot_refresh();
     }
 
     /// Render the `/tools lazy show` report (spec `metatoolspec` FR-002): the
@@ -9152,6 +9174,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 // picks up the newly-saved file.
                 self.session_processor.invalidate_config_cache();
                 self.status = "codeindex: on".to_string();
+                // The epoch reads `code_index.enabled` from the config file, so
+                // only a persisted toggle starts one: on the unsaved path the
+                // in-memory change is not what `start_epoch` would see.
+                self.reset_lazy_epoch_for_codeindex_toggle();
             }
             Err(e) => {
                 self.append_assistant_text(&format!(
@@ -9206,6 +9232,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 // picks up the newly-saved file.
                 self.session_processor.invalidate_config_cache();
                 self.status = "codeindex: off".to_string();
+                // Only a persisted toggle resets the epoch: on the unsaved path
+                // the config still says enabled, so rebuilding from it would
+                // keep the now-dead codeindex tools in the base set.
+                self.reset_lazy_epoch_for_codeindex_toggle();
             }
             Err(e) => {
                 self.append_assistant_text(&format!(

@@ -52,6 +52,7 @@ fn new_set(pins: &[&str]) -> AdoptedSet {
         definitions_with_meta(),
         catalogue(),
         &pins,
+        &[],
     )
 }
 
@@ -249,6 +250,7 @@ fn test_withheld_definitions_are_never_adopted() {
         Arc::new(defs),
         Arc::clone(&catalogue),
         &[],
+        &[],
     );
 
     let gitlab = bundle_tools(&catalogue, "gitlab");
@@ -396,11 +398,12 @@ fn test_store_keeps_sets_per_session_and_appends_through_the_lock() {
             Arc::clone(&defs),
             Arc::clone(&cat),
             &[],
+            &[],
         ),
     );
     store.install(
         "s2",
-        AdoptedSet::new(4, EpochReason::Refresh, defs, cat, &[]),
+        AdoptedSet::new(4, EpochReason::Refresh, defs, cat, &[], &[]),
     );
     assert_eq!(store.len(), 2);
 

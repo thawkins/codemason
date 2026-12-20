@@ -393,13 +393,40 @@ pub struct ContextItem {
     pub name: String,
     /// Token estimate of the item's share of its partition.
     pub tokens: u64,
+    /// For a tool item, whether the next request sends its definition:
+    /// `Some(true)` advertised (base or loaded), `Some(false)` deferred behind
+    /// `load_tools`, `None` for a non-tool item.
+    pub sent: Option<bool>,
+    /// For a tool item, the bundle that groups it (its permission family,
+    /// `core`, `mcp:<server-id>` or `plugin:<plugin-id>`); `None` for a
+    /// non-tool item. The tool lists are grouped by this and sorted by tool name
+    /// inside each group.
+    pub group: Option<String>,
 }
 
-/// The per-item breakdown of the context partitions, each list sorted
-/// largest first. Built-in plus MCP tool tokens equal
-/// [`ContextPartitionSnapshot::tool_catalog_tokens`]; the other lists are
-/// breakdowns of their partition and may sum to less (section headers are
-/// not items).
+impl ContextItem {
+    /// A non-tool item, with no sent/deferred marker and no group.
+    #[must_use]
+    pub fn new(name: String, tokens: u64) -> Self {
+        Self {
+            name,
+            tokens,
+            sent: None,
+            group: None,
+        }
+    }
+}
+
+/// The per-item breakdown of the context partitions. The tool lists hold every
+/// tool the session can advertise: the ones the next request sends
+/// (`sent: Some(true)`) plus the deferred ones behind `load_tools`
+/// (`sent: Some(false)`, lazy mode only). They are grouped by bundle
+/// (`group`, in `/tools list` section order) and sorted by tool name inside
+/// each group. The advertised tools' tokens equal
+/// [`ContextPartitionSnapshot::tool_catalog_tokens`]; the deferred ones are not
+/// part of that partition. The other lists (skills, memories, instruction
+/// files, history) are sorted largest first and are breakdowns of their
+/// partition and may sum to less (section headers are not items).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContextItems {
     /// Tools built into codemason (and plugin tools).

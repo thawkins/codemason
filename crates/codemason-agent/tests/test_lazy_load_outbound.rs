@@ -31,7 +31,7 @@ use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::create_default_registry;
 use codemason_agent::tool::lazy_load::{
-    AdoptedSet, CORE_TOOLS, EpochReason, META_TOOLS, ToolCatalogue,
+    AdoptedSet, CODEINDEX_BUNDLE_NAME, CORE_TOOLS, EpochReason, META_TOOLS, ToolCatalogue,
 };
 use codemason_config::{Capabilities, Config as CodemasonConfig, Cost, LazyLoadMode};
 use futures::stream;
@@ -213,8 +213,15 @@ fn github_checkout(dir: &std::path::Path) {
 
 /// The base set's tool names, sorted: the core tools and the two meta-tools.
 fn base_names() -> Vec<String> {
+    let registry = create_default_registry();
+    let catalogue = ToolCatalogue::build(&registry);
     let mut names: Vec<String> = CORE_TOOLS.iter().map(|name| (*name).to_string()).collect();
     names.extend(META_TOOLS.iter().map(|name| (*name).to_string()));
+    // `code_index.enabled` defaults to true, so the codeindex bundle is sent
+    // with the base set.
+    if let Some(bundle) = catalogue.get(CODEINDEX_BUNDLE_NAME) {
+        names.extend(bundle.tools.iter().cloned());
+    }
     names.sort();
     names
 }
@@ -290,9 +297,7 @@ async fn test_on_mode_without_loads_advertises_only_the_base_set() {
         .map(|definition| definition.name.clone())
         .collect();
 
-    let mut expected: Vec<String> = CORE_TOOLS.iter().map(|name| (*name).to_string()).collect();
-    expected.extend(META_TOOLS.iter().map(|name| (*name).to_string()));
-    expected.sort();
+    let expected = base_names();
     assert_eq!(
         sent, expected,
         "with lazy mode on and nothing loaded the outbound array is the base set only (FR-003)"
@@ -320,6 +325,7 @@ async fn test_on_mode_outbound_array_ends_with_the_loaded_block() {
         EpochReason::SessionStart,
         registry.definitions(),
         Arc::new(ToolCatalogue::build(&registry)),
+        &[],
         &[],
     );
     let git = set
@@ -382,6 +388,7 @@ async fn test_on_mode_outbound_array_drops_a_tool_unregistered_mid_epoch() {
         EpochReason::SessionStart,
         registry.definitions(),
         Arc::new(ToolCatalogue::build(&registry)),
+        &[],
         &[],
     );
     let git = set

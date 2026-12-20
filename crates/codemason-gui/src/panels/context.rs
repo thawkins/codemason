@@ -36,7 +36,7 @@ use egui::{Color32, Id, RichText, Role};
 
 use super::rows::label_panel;
 use crate::material::feedback::stacked_progress;
-use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_item};
+use crate::material::list::{DENSE_HEIGHT, Disclosure, dense_group_heading, dense_item};
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
 
@@ -213,18 +213,54 @@ fn partition(ui: &mut egui::Ui, view: &ContextView, row: &ContextRow, palette: &
     if disclosure != Disclosure::Expanded {
         return;
     }
-    for item in &row.items {
-        let tokens = format_tokens(item.tokens);
-        dense_item(
-            ui,
-            palette,
-            ITEM_INDENT,
-            Disclosure::None,
-            None,
-            &item.name,
-            &[&tokens, ""],
-        );
+    let mut index = 0;
+    while index < row.items.len() {
+        let item = &row.items[index];
+        if let Some(group) = item.group.as_deref() {
+            let count = row.items[index..]
+                .iter()
+                .take_while(|other| other.group.as_deref() == Some(group))
+                .count();
+            let noun = if count == 1 { "tool" } else { "tools" };
+            dense_group_heading(
+                ui,
+                palette,
+                ITEM_INDENT,
+                &format!("{group} - {count} {noun}"),
+            );
+            for entry in &row.items[index..index + count] {
+                context_item_ui(ui, entry, palette);
+            }
+            index += count;
+        } else {
+            context_item_ui(ui, item, palette);
+            index += 1;
+        }
     }
+}
+
+/// Draw one item row of an expanded partition, with its `sent`/`deferred`
+/// marker when it is a tool item.
+fn context_item_ui(
+    ui: &mut egui::Ui,
+    item: &codemason_app_core::app::ContextItem,
+    palette: &Palette,
+) {
+    let tokens = format_tokens(item.tokens);
+    let status = match item.sent {
+        Some(true) => "sent",
+        Some(false) => "deferred",
+        None => "",
+    };
+    dense_item(
+        ui,
+        palette,
+        ITEM_INDENT,
+        Disclosure::None,
+        None,
+        &item.name,
+        &[&tokens, status],
+    );
 }
 
 /// Draw the rows under the header: the sent tokens, every partition, the

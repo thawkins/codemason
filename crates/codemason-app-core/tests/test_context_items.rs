@@ -26,20 +26,90 @@ fn test_context_items_tools_split_into_built_in_and_mcp() {
         def("mcp_github_issue", 800),
         def("read", 40),
     ];
-    let (built_in, mcp) = tool_items(&defs, |name| {
+    let listings: Vec<(&ToolDefinition, bool)> = defs.iter().map(|d| (d, true)).collect();
+    let group = |name: &str| {
+        Some(if name.starts_with("mcp_github_") {
+            "mcp:github".to_string()
+        } else if name == "read" {
+            "file".to_string()
+        } else {
+            "bash".to_string()
+        })
+    };
+    let (built_in, mcp) = tool_items(&listings, group, |name| {
         name.strip_prefix("mcp_github_")
             .map(|tool| format!("github: {tool}"))
     });
     let names: Vec<&str> = built_in.iter().map(|i| i.name.as_str()).collect();
-    assert_eq!(names, ["bash", "read"], "largest first");
+    assert_eq!(names, ["bash", "read"], "grouped by bundle, then by name");
+    assert_eq!(built_in[0].group.as_deref(), Some("bash"));
+    assert_eq!(built_in[1].group.as_deref(), Some("file"));
     assert_eq!(mcp.len(), 1);
     assert_eq!(mcp[0].name, "github: issue");
+    assert_eq!(mcp[0].group.as_deref(), Some("mcp:github"));
+    assert!(built_in.iter().chain(&mcp).all(|i| i.sent == Some(true)));
     let sum: u64 = built_in.iter().chain(&mcp).map(|i| i.tokens).sum();
     let expected: u64 = defs
         .iter()
         .map(|d| bytes_to_tokens(d.name.len() + d.description.len() + 2 + 60))
         .sum();
     assert_eq!(sum, expected, "items cost what the catalog costs");
+}
+
+#[test]
+fn test_context_items_group_tools_by_bundle_and_sort_by_name_not_size() {
+    let zeta = def("zeta", 4_000);
+    let alpha = def("alpha", 4);
+    let beta = def("beta", 40);
+    let listings = [(&zeta, true), (&alpha, true), (&beta, true)];
+    let (built_in, _) = tool_items(
+        &listings,
+        |name| {
+            Some(if name == "alpha" {
+                "git".to_string()
+            } else if name == "beta" {
+                "core".to_string()
+            } else {
+                "file".to_string()
+            })
+        },
+        |_| None,
+    );
+    let names: Vec<&str> = built_in.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["beta", "zeta", "alpha"],
+        "core first, then the families alphabetically (file before git); names ascending inside a group, never by token size"
+    );
+    assert_eq!(built_in[0].group.as_deref(), Some("core"));
+    assert_eq!(built_in[1].group.as_deref(), Some("file"));
+    assert_eq!(built_in[2].group.as_deref(), Some("git"));
+}
+
+#[test]
+fn test_context_items_mark_deferred_tools_as_not_sent() {
+    let sent = def("read", 40);
+    let deferred = def("git_status", 80);
+    let listings = [(&sent, true), (&deferred, false)];
+    let (built_in, mcp) = tool_items(
+        &listings,
+        |name| Some(if name == "read" { "file" } else { "git" }.to_string()),
+        |_| None,
+    );
+    assert_eq!(mcp.len(), 0, "no MCP tool was listed");
+    let status = |name: &str| {
+        built_in
+            .iter()
+            .find(|item| item.name == name)
+            .map(|item| item.sent)
+            .expect("item present")
+    };
+    assert_eq!(status("read"), Some(true), "an advertised tool reads sent");
+    assert_eq!(
+        status("git_status"),
+        Some(false),
+        "a deferred tool reads deferred"
+    );
 }
 
 #[test]

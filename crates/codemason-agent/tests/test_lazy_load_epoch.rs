@@ -44,6 +44,7 @@ fn set_with_epoch(epoch: u64) -> AdoptedSet {
         registry.definitions(),
         Arc::new(ToolCatalogue::build(&registry)),
         &[],
+        &[],
     )
 }
 
@@ -257,6 +258,7 @@ fn test_install_accepts_a_new_epoch_once_a_reset_has_happened() {
         create_default_registry().definitions(),
         Arc::new(ToolCatalogue::build(&create_default_registry())),
         &[],
+        &[],
     );
     assert_eq!(reset.epoch(), 2);
     assert_eq!(reset.reason(), EpochReason::Refresh);
@@ -287,6 +289,7 @@ fn test_reset_bumps_the_epoch_each_time() {
         Arc::clone(&defs),
         Arc::clone(&catalogue),
         &[],
+        &[],
     );
     assert_eq!(
         (first.epoch(), first.reason()),
@@ -299,13 +302,14 @@ fn test_reset_bumps_the_epoch_each_time() {
         Arc::clone(&defs),
         Arc::clone(&catalogue),
         &[],
+        &[],
     );
     assert_eq!(
         (second.epoch(), second.reason()),
         (2, EpochReason::ModeChanged)
     );
 
-    let third = store.reset("s1", EpochReason::Compaction, defs, catalogue, &[]);
+    let third = store.reset("s1", EpochReason::Compaction, defs, catalogue, &[], &[]);
     assert_eq!(
         (third.epoch(), third.reason()),
         (3, EpochReason::Compaction)
@@ -456,4 +460,50 @@ fn test_reset_epoch_ignores_an_unknown_always_load_bundle() {
         "the pinned bundle keeps registry-name order in the base set: {base:?}"
     );
     assert!(set.loaded().is_empty(), "an invalid pin adds no load block");
+}
+
+#[test]
+#[serial_test::serial]
+fn test_reset_epoch_sends_the_codeindex_bundle_when_the_code_index_is_enabled() {
+    let _mode = LazyMode::on();
+    // `code_index.enabled` defaults to true.
+    let processor = processor_with_config(CodemasonConfig::default());
+
+    processor.reset_epoch("s1", EpochReason::SessionStart);
+
+    let set = processor.adopted_sets().get("s1").expect("set");
+    assert_eq!(
+        set.status_of("codeindex_search"),
+        Some(AdoptedStatus::Sent),
+        "with the code index enabled its tools join the base set: {:?}",
+        set.base()
+    );
+    assert!(
+        set.base().contains(&"codeindex_symbols".to_string()),
+        "every codeindex tool is sent, not just the first: {:?}",
+        set.base()
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn test_reset_epoch_defers_the_codeindex_bundle_when_the_code_index_is_disabled() {
+    let _mode = LazyMode::on();
+    let config: CodemasonConfig =
+        serde_json::from_str(r#"{"code_index":{"enabled":false}}"#).expect("valid config JSON");
+    let processor = processor_with_config(config);
+
+    processor.reset_epoch("s1", EpochReason::SessionStart);
+
+    let set = processor.adopted_sets().get("s1").expect("set");
+    assert_eq!(
+        set.status_of("codeindex_search"),
+        Some(AdoptedStatus::Deferred),
+        "with the code index disabled its tools stay deferred: {:?}",
+        set.base()
+    );
+    assert!(
+        !set.base().contains(&"codeindex_search".to_string()),
+        "no codeindex tool is sent while the index is disabled"
+    );
 }
