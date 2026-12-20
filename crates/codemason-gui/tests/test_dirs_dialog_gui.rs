@@ -236,8 +236,13 @@ fn test_testing_a_root_reports_ok_and_a_denylist_block() {
     dir_lists::load_from_config();
     let scratch = support::Scratch::new();
     std::fs::create_dir_all(scratch.dir()).expect("folder exists");
-    // The first root exists so Test can pass; the second is blocked by the
-    // built-in denylist.
+    // The first root exists so Test can pass; the second is a folder the
+    // built-in denylist blocks and that exists on this OS.
+    let (blocked, pattern) = if cfg!(windows) {
+        ("C:/Windows", "C:/Windows/**")
+    } else {
+        ("/etc", "/etc/**")
+    };
     let ok_root = scratch.dir().display().to_string();
     let (_runtime, mut harness) = rig();
     // Seed the dialog directly with a root that exists and one blocked by the
@@ -246,12 +251,12 @@ fn test_testing_a_root_reports_ok_and_a_denylist_block() {
     open(
         &ctx,
         DirsSettings {
-            allowed_roots: vec![ok_root.clone(), "/etc".to_string()],
+            allowed_roots: vec![ok_root.clone(), blocked.to_string()],
         },
     );
     harness.run();
 
-    // Test both rows: the first passes, the second is blocked by /etc/**.
+    // Test both rows: the first passes, the second is blocked.
     assert!(
         harness.query_all_by_label(TEST).count() == 2,
         "every root carries its own Test button"
@@ -275,8 +280,8 @@ fn test_testing_a_root_reports_ok_and_a_denylist_block() {
         .click();
     harness.run();
     assert!(
-        harness.query_by_label_contains("/etc/**").is_some(),
-        "a blocked folder names the denylist pattern"
+        harness.query_by_label_contains(pattern).is_some(),
+        "a blocked folder names the denylist pattern {pattern}"
     );
 }
 

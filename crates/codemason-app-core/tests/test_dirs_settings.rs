@@ -187,12 +187,17 @@ fn test_test_allowed_root_reports_ok_and_a_denylist_block() {
         "an ordinary folder passes: {ok:?}"
     );
 
-    // The built-in denylist blocks the system directory and its contents.
-    let etc = app.test_allowed_root("/etc");
-    assert_eq!(etc.blocked_by.as_deref(), Some("/etc/**"));
+    // The built-in denylist blocks a system directory that exists on this OS.
+    let (blocked_system, pattern) = if cfg!(windows) {
+        ("C:/Windows", "C:/Windows/**")
+    } else {
+        ("/etc", "/etc/**")
+    };
+    let etc = app.test_allowed_root(blocked_system);
+    assert_eq!(etc.blocked_by.as_deref(), Some(pattern));
     assert!(!etc.is_ok(), "a blocked folder is not ok");
     assert!(
-        etc.summary().contains("/etc/**"),
+        etc.summary().contains(pattern),
         "the summary names the blocking pattern: {}",
         etc.summary()
     );
