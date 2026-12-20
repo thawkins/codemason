@@ -90,7 +90,7 @@ impl App {
     pub fn test_allowed_root(&self, path: &str) -> RootTest {
         // The same expansion the permission checks use (a bare `~` and `~/...`,
         // and no expansion when `$HOME` is empty).
-        let expanded = App::expand_home_path(std::path::Path::new(path.trim()))
+        let expanded = Self::expand_home_path(std::path::Path::new(path.trim()))
             .display()
             .to_string();
         let meta = std::fs::metadata(&expanded);
