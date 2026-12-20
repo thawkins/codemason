@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.196] - 2026-12-20
+
+### Fixed
+
+- Lazy tool loading: `/tools list` and the Context panel reported every
+  registered tool as `sent` right after startup even with lazy mode on, because
+  the session holds no cache epoch until its first request (`metatoolspec`
+  FR-016). Both now read the base set lazy mode would advertise (the same
+  derivation, from the same catalogue, pinned bundles and built-in base
+  bundles) when no epoch is stored yet, so the base tools read `sent`/`pinned`
+  and the bundle tools `deferred` from the first frame. The prospective set is
+  reported, never installed, so the first turn still starts its epoch from the
+  array the turn's filters allow.
+
 ## [1.0.195] - 2026-12-20
 
 ### Added

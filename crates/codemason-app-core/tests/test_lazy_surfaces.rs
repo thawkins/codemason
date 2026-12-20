@@ -11,8 +11,10 @@ use std::sync::Arc;
 
 use codemason_agent::agent::AgentRole;
 use codemason_agent::event::EventBus;
+use codemason_agent::session::history::estimate_tool_definition_bytes;
 use codemason_agent::tool::{ToolContext, ToolRegistry};
 use codemason_app_core::app::App;
+use codemason_app_core::context_items::bytes_to_tokens;
 
 #[path = "slash_support/mod.rs"]
 mod slash_support;
@@ -147,5 +149,59 @@ async fn test_show_context_panel_and_tool_info_report_the_same_counts() {
     assert!(
         text.contains(&format!("{} deferred", accounting.deferred)),
         "show reports the deferred count: {text}"
+    );
+}
+
+#[tokio::test]
+async fn test_context_panel_before_the_first_request_counts_the_deferred_tools() {
+    let (_g, _e, _t) = enter_project(r#"{ "defaultAgent": "general" }"#);
+    let mut app = app_with_session();
+    let _reset = LazyModeReset;
+    pin_scratch_cwd(&mut app);
+    let session_id = app.session.session_id.clone().expect("session id");
+    // Lazy loading is on and the session has sent no request yet, so it holds no
+    // epoch (FR-016). The panel must still count the base set against the
+    // deferred catalogue rather than reporting every registered tool advertised.
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::On);
+    assert!(
+        app.session_processor
+            .adopted_sets()
+            .get(&session_id)
+            .is_none(),
+        "the session has no stored epoch before its first request"
+    );
+
+    let snapshot = app.context_partition_snapshot();
+    let registered = app.session_processor.tool_registry.definitions().len();
+    assert!(
+        snapshot.tool_deferred_count > 0,
+        "lazy mode defers the bundle tools: {} advertised of {registered}",
+        snapshot.tool_advertised_count
+    );
+    assert!(
+        snapshot.tool_advertised_count < registered,
+        "the base set is advertised, not the whole registry"
+    );
+    assert_eq!(
+        snapshot.tool_loaded_count, 0,
+        "nothing is loaded before the first request"
+    );
+    assert!(
+        snapshot.tool_deferred_tokens > 0,
+        "the deferred tools are priced"
+    );
+    assert!(
+        app.tool_catalog_token_count()
+            < bytes_to_tokens(estimate_tool_definition_bytes(
+                &app.session_processor.tool_registry.definitions()
+            ) as usize),
+        "the tool partition counts the base set only"
+    );
+    assert!(
+        app.session_processor
+            .adopted_sets()
+            .get(&session_id)
+            .is_none(),
+        "reading the panel installs no adopted set (FR-016)"
     );
 }

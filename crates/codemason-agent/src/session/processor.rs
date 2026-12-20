@@ -2132,7 +2132,6 @@ impl SessionProcessor {
         registry: &ToolRegistry,
         definitions: Arc<Vec<ToolDefinition>>,
     ) -> Option<crate::tool::lazy_load::AdoptedSet> {
-        use crate::tool::lazy_load::ToolCatalogue;
         let store = registry.adopted_sets();
         let mode = codemason_config::tools_lazy_load::mode();
         let lazy_active = match mode {
@@ -2158,12 +2157,7 @@ impl SessionProcessor {
             );
             return None;
         }
-        let catalogue = Arc::new(ToolCatalogue::build(registry));
-        let config = self.load_config_cached();
-        let requested_pins = config.tools.lazy_load.always_load.clone();
-        let built_in = crate::tool::lazy_load::built_in_base_bundles(&config);
-        let (pinned, unknown_pins) =
-            crate::tool::lazy_load::resolve_pinned_bundles(&catalogue, &requested_pins);
+        let (catalogue, pinned, unknown_pins, built_in) = self.epoch_inputs(registry);
         for name in &unknown_pins {
             // FR-011: an unknown bundle name in `always_load` is ignored, never
             // a session failure - one warning per unknown name at epoch reset.
@@ -2189,6 +2183,74 @@ impl SessionProcessor {
             "lazy-load cache epoch reset"
         );
         Some(set)
+    }
+
+    /// The bundle catalogue, pinned bundles, unknown pin names and built-in
+    /// base bundles a new epoch for `registry` is built from (FR-011, FR-015).
+    ///
+    /// Shared by [`Self::start_epoch`] and [`Self::display_adopted_set`] so the
+    /// set the lazy surfaces report and the set the first turn installs are
+    /// built from the same inputs.
+    fn epoch_inputs(
+        &self,
+        registry: &ToolRegistry,
+    ) -> (
+        Arc<crate::tool::lazy_load::ToolCatalogue>,
+        Vec<String>,
+        Vec<String>,
+        Vec<String>,
+    ) {
+        let catalogue = Arc::new(crate::tool::lazy_load::ToolCatalogue::build(registry));
+        let config = self.load_config_cached();
+        let requested_pins = config.tools.lazy_load.always_load.clone();
+        let built_in = crate::tool::lazy_load::built_in_base_bundles(&config);
+        let (pinned, unknown_pins) =
+            crate::tool::lazy_load::resolve_pinned_bundles(&catalogue, &requested_pins);
+        (catalogue, pinned, unknown_pins, built_in)
+    }
+
+    /// The adopted set the session's lazy surfaces report (spec `metatoolspec`
+    /// FR-017, FR-018): the session's stored set, or - when no epoch has started
+    /// yet, as before a session's first request - the `SessionStart` base set
+    /// lazy mode would install, built from `self.tool_registry`'s definitions.
+    ///
+    /// The prospective set is returned, never installed: only an epoch reset
+    /// installs one (FR-016), and the first turn starts its epoch from the
+    /// array the turn's filters allow (FR-010).
+    ///
+    /// # Returns
+    ///
+    /// `None` when lazy loading is not active for `session_id` - mode `off`, or
+    /// `auto` with no defer decision yet - where the eager array is the whole
+    /// registry and every tool is sent.
+    #[must_use]
+    pub fn display_adopted_set(
+        &self,
+        session_id: &str,
+    ) -> Option<crate::tool::lazy_load::AdoptedSet> {
+        let store = self.tool_registry.adopted_sets();
+        if let Some(set) = store.get(session_id) {
+            return Some(set);
+        }
+        let lazy_active = match codemason_config::tools_lazy_load::mode() {
+            codemason_config::LazyLoadMode::Off => false,
+            codemason_config::LazyLoadMode::On => true,
+            codemason_config::LazyLoadMode::Auto => {
+                store.auto_decision(session_id).unwrap_or(false)
+            }
+        };
+        if !lazy_active {
+            return None;
+        }
+        let (catalogue, pinned, _unknown_pins, built_in) = self.epoch_inputs(&self.tool_registry);
+        Some(crate::tool::lazy_load::AdoptedSet::new(
+            0,
+            crate::tool::lazy_load::EpochReason::SessionStart,
+            self.tool_registry.definitions(),
+            catalogue,
+            &pinned,
+            &built_in,
+        ))
     }
 
     /// Invalidate the cached tool definitions so they are rebuilt on the next loop step.

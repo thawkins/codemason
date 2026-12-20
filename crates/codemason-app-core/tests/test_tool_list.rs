@@ -611,6 +611,60 @@ fn test_message_to_lines_renders_the_tool_list_as_fixed_width_columns() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+async fn tools_list_before_the_first_request_reads_the_base_set_lazy_mode_will_send() {
+    let _reset = LazyModeReset;
+    let (_guard, _env, temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
+    git_checkout(temp.path(), None);
+    let mut app = app_with_session();
+    let session_id = app.session.session_id.clone().expect("session id");
+    // Lazy loading is on and the session has sent no request yet, so it holds no
+    // epoch (FR-016). The report must still name the base set lazy mode
+    // advertises, not read the eager array as every tool sent.
+    codemason_config::tools_lazy_load::set_mode(codemason_config::LazyLoadMode::On);
+    assert!(
+        app.session_processor
+            .adopted_sets()
+            .get(&session_id)
+            .is_none(),
+        "the session has no stored epoch before its first request"
+    );
+
+    let rows = tool_rows(&mut app).await;
+    let status = |name: &str| {
+        rows.iter()
+            .find(|row| row.name == name)
+            .unwrap_or_else(|| panic!("no row for {name}"))
+            .status
+    };
+    assert_eq!(status("read"), ToolModelStatus::Sent, "a core tool is sent");
+    assert_eq!(
+        status("git_status"),
+        ToolModelStatus::Deferred,
+        "a deferred bundle's tool is not sent before load_tools asks for it"
+    );
+    let deferred = rows
+        .iter()
+        .filter(|row| row.status == ToolModelStatus::Deferred)
+        .count();
+    assert!(
+        deferred > 0,
+        "lazy mode defers the bundle tools: {deferred} deferred of {}",
+        rows.len()
+    );
+    assert!(
+        rows.len() > deferred,
+        "the base set is sent beside the deferred tools"
+    );
+    assert!(
+        app.session_processor
+            .adopted_sets()
+            .get(&session_id)
+            .is_none(),
+        "reading the list installs no adopted set (FR-016)"
+    );
+}
+
+#[tokio::test]
 async fn tools_list_reports_one_row_per_registered_tool_in_every_lazy_mode() {
     for mode in ["off", "on", "auto:1"] {
         let (_guard, _env, _t) = enter_project(r#"{ "defaultAgent": "general" }"#);

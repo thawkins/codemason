@@ -108,7 +108,12 @@ warning; if it reconnects within the same epoch it returns to the same slot.
 The same counts are reported by the Context panel (whose tool partition and
 token estimate count the advertised definitions only, with the deferred count
 and their estimated tokens beside it) and by `tool_info` (`advertised`,
-`deferred` and `loaded` beside the whole-registry `total`). The GUI status bar's
+`deferred` and `loaded` beside the whole-registry `total`). Those surfaces and
+`/tools list` report the base set as `sent`/`pinned` and the rest as `deferred`
+even before the session's first request, when no epoch is stored yet
+(`metatoolspec` FR-016): they read the set lazy mode would install, without
+installing it, so the first turn's epoch is still built from the array that
+turn's filters allow. The GUI status bar's
 **Details** popup also carries a **LAZY** chip: click it to turn lazy loading on
 or off, which persists `tools.lazy_load.mode` (`on`/`off`) exactly like `/tools
 lazy on|off`, and the startup config sync restores that value on the next run

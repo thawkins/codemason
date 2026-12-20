@@ -574,11 +574,14 @@ impl App {
         Option<codemason_agent::tool::lazy_load::AdoptedSet>,
     ) {
         let registry = &self.session_processor.tool_registry;
+        // `display_adopted_set` also answers for a session that has not sent a
+        // request yet (no stored epoch), so the Context panel's sent/deferred
+        // split matches what the first request will advertise in lazy mode.
         let set = self
             .session
             .session_id
             .as_ref()
-            .and_then(|session_id| self.session_processor.adopted_sets().get(session_id));
+            .and_then(|session_id| self.session_processor.display_adopted_set(session_id));
         match set {
             Some(set) => (set.resolved(), Some(set)),
             None => (registry.definitions(), None),

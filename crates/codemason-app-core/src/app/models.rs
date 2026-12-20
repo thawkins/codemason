@@ -2354,12 +2354,14 @@ impl App {
         // in that set - sent, pinned, loaded, deferred, or `not sent` for one
         // the session's filters withhold (spec `metatoolspec` FR-011, FR-017).
         // Without one (lazy mode off) it is the eager array's sent/not-sent
-        // split, exactly as before.
+        // split, exactly as before. A session whose first request has not gone
+        // out yet has no stored epoch, so the statuses come from the base set
+        // lazy mode would install rather than reading the eager array as sent.
         let adopted = self
             .session
             .session_id
             .as_ref()
-            .and_then(|session_id| self.session_processor.adopted_sets().get(session_id));
+            .and_then(|session_id| self.session_processor.display_adopted_set(session_id));
         let catalogue = codemason_agent::tool::lazy_load::ToolCatalogue::build(registry);
         let rows: Vec<crate::message_blocks::ToolListRow> = defs
             .iter()
