@@ -211,6 +211,77 @@ pub fn scratch_config_target() -> ScratchConfig {
     }
 }
 
+/// A scratch user-global config that receives config writes (such as the
+/// Dirs dialog's roots and the trust-folder confirmation) for as long as the
+/// guard lives, so a test never edits the developer's own config.
+///
+/// Points both `XDG_CONFIG_HOME` (the config `Config::load` reads) and the
+/// config write target at the same scratch `codemason/codemason.json`, so a
+/// write and the next load agree. Holds the binary-wide `global_env_lock` for
+/// its lifetime, because both paths are process-globals; dropping it restores
+/// the previous values and deletes the scratch directory. A test that takes
+/// this guard must not take `crate::global_env_lock()` itself.
+#[allow(dead_code)]
+pub struct ScratchGlobalConfig {
+    path: std::path::PathBuf,
+    prev_xdg: Option<std::ffi::OsString>,
+    previous: Option<std::path::PathBuf>,
+    _dir: tempfile::TempDir,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[allow(dead_code)]
+impl ScratchGlobalConfig {
+    /// The scratch user-global `codemason.json`.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+#[allow(unsafe_code)]
+impl Drop for ScratchGlobalConfig {
+    fn drop(&mut self) {
+        codemason_config::Config::set_config_write_target(self.previous.take());
+        // env-isolation: restores the value under the same lock the guard holds.
+        // SAFETY: single-threaded under the crate-wide env lock.
+        unsafe {
+            match self.prev_xdg.take() {
+                Some(prev) => std::env::set_var("XDG_CONFIG_HOME", prev),
+                None => std::env::remove_var("XDG_CONFIG_HOME"),
+            }
+        }
+        codemason_config::Config::invalidate_load_cache();
+    }
+}
+
+/// Writes `json` as the scratch user-global `codemason.json` under
+/// `target/temp` and makes it both the config `Config::load` reads and the
+/// config write target until the returned guard is dropped.
+#[allow(dead_code, unsafe_code)]
+pub fn scratch_global_config(json: &str) -> ScratchGlobalConfig {
+    let lock = crate::global_env_lock();
+    let dir = crate::scratch_tempdir("global-config-");
+    let config_home = dir.path().join(".config");
+    let global_dir = config_home.join("codemason");
+    std::fs::create_dir_all(&global_dir).expect("global config dir");
+    let path = global_dir.join("codemason.json");
+    std::fs::write(&path, json).expect("global config writable");
+    let prev_xdg = std::env::var_os("XDG_CONFIG_HOME");
+    let previous = codemason_config::Config::config_write_target();
+    // env-isolation: the guard holds the crate-wide env lock until it drops.
+    // SAFETY: single-threaded under the crate-wide env lock.
+    unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_home) };
+    codemason_config::Config::set_config_write_target(Some(path.clone()));
+    codemason_config::Config::invalidate_load_cache();
+    ScratchGlobalConfig {
+        path,
+        prev_xdg,
+        previous,
+        _dir: dir,
+        _lock: lock,
+    }
+}
+
 /// A scratch project directory under `target/temp`, removed when it is dropped.
 ///
 /// Two tests never share one: [`crate::scratch_tempdir`] gives every instance

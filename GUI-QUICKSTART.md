@@ -429,10 +429,16 @@ Add unit tests for the bash permission command-name extraction logic
 - **Clipboard** — paste an image from the clipboard into the prompt, or press
   **`Alt+V`** (Linux/Windows), to stage it as an attachment.
 
-The ribbon's **File** tab has **Open project** (register a project folder, as
-`/project add <path>`) and **New folder** (start a session in a new folder, as
+The ribbon's **File** tab has **Open** (register a project folder, as
+`/project add <path>`) and **New** (start a session in a new folder, as
 `/session new <path>`). A folder you pick is handed to codemason as a path,
-never as command text, so a name with spaces, quotes or a leading `--` works.
+never as command text, so a name with spaces, quotes or a leading `--` works,
+and a folder outside the launch directory and every configured root is asked
+about first: **Trust folder** adds it to your user
+`dirs.allowed_roots` (in `~/.config/codemason/codemason.json`) and opens it at
+once, while **Cancel** opens nothing. **Config > Setup > Dirs** lists those
+roots and adds another folder the same way, as `/dirs add roots <path> --global`
+does, with no reload needed.
 The **Help** tab's **About** opens a dialog with the
 CodeMason logo, the version and a link to the repository; the `X` in its
 headline, `Esc` or a click outside dismisses it, it fits the smallest window,

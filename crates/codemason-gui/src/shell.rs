@@ -473,6 +473,9 @@ impl Shell {
                 Some(MenuAction::Websearch) => {
                     dialogs::websearch::open_for_app(ctx, &self.app);
                 }
+                Some(MenuAction::Dirs) => {
+                    dialogs::dirs::open_for_app(ctx, &self.app);
+                }
                 Some(MenuAction::WebsearchTest) => {
                     dialogs::websearch_test::open(ctx, Some(&sources.runtime));
                 }
@@ -634,7 +637,16 @@ impl Shell {
                 self.run_cron_request(ui.ctx(), request);
             }
             dialogs::websearch::show(ui.ctx(), &mut self.app, &palette);
+            dialogs::dirs::show(ui.ctx(), &mut self.app, &palette);
             dialogs::websearch_test::show(ui.ctx(), &palette);
+            // The trust-folder confirmation is drawn last of the File-tab
+            // dialogs so it sits above the Dirs dialog it may have been
+            // reached through.
+            if let Some((folder, intent)) =
+                dialogs::trust_folder::show(ui.ctx(), &mut self.app, &palette)
+            {
+                files::run_trusted(&mut self.app, intent, &folder);
+            }
             dialogs::reviews::show(ui.ctx(), &mut self.app, &palette);
             if let Some(spec) = dialogs::spec_create::show(ui.ctx(), &palette)
                 && let Some(sources) = self.sources.as_ref()
@@ -951,6 +963,7 @@ impl Shell {
             MenuAction::Cleanup => dialogs::cleanup::open(ctx, &self.app),
             MenuAction::Cron => dialogs::cron::open(ctx, &self.app),
             MenuAction::Websearch => dialogs::websearch::open_for_app(ctx, &self.app),
+            MenuAction::Dirs => dialogs::dirs::open_for_app(ctx, &self.app),
             MenuAction::WebsearchTest => {
                 // The probe is a live network test, so it needs the runtime the
                 // window's sources carry; without one the dialog says so.
@@ -1754,7 +1767,7 @@ impl Shell {
         for (intent, answer) in answers {
             sources
                 .runtime
-                .block_on(files::apply_answer(&mut self.app, intent, answer));
+                .block_on(files::apply_answer(ctx, &mut self.app, intent, answer));
         }
         ctx.request_repaint();
     }

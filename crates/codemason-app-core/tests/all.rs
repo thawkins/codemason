@@ -239,6 +239,8 @@ mod test_cron_scheduler_run;
 mod test_db_command;
 #[path = "test_diff_view.rs"]
 mod test_diff_view;
+#[path = "test_dirs_settings.rs"]
+mod test_dirs_settings;
 #[path = "test_dirs_show.rs"]
 mod test_dirs_show;
 #[path = "test_dispatch_ops_deep.rs"]
@@ -717,6 +719,8 @@ mod test_teams_multi;
 mod test_teams_tui;
 #[path = "test_teams_window_table.rs"]
 mod test_teams_window_table;
+#[path = "test_terminal_banner.rs"]
+mod test_terminal_banner;
 #[path = "test_text_selection.rs"]
 mod test_text_selection;
 #[path = "test_theme_command.rs"]

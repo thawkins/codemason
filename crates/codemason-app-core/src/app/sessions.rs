@@ -1147,6 +1147,18 @@ impl App {
         self.allowed_session_path(Path::new(path))
     }
 
+    /// Whether the launch directory or a configured `dirs.allowed_roots` entry
+    /// already permits `path` (the containment rule a folder picker's choice is
+    /// checked against before it is opened).
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - the folder to check.
+    #[must_use]
+    pub fn session_path_permitted(&self, path: &Path) -> bool {
+        self.allowed_session_path(path).is_ok()
+    }
+
     /// [`App::allowed_session_directory`] for a path that is already a
     /// [`Path`] (a frontend's folder picker), so no quoting or option
     /// parsing touches it.
@@ -1670,7 +1682,63 @@ impl App {
             );
             return Ok(());
         }
-        self.open_directory_in(&dir, crate::open_in::OpenTarget::Terminal)
+        // Push a bash comment naming the branch (and, for an isolated session
+        // worktree, its project root) into the terminal that opens.
+        let checkout = self
+            .storage
+            .session_checkout(id)
+            .ok()
+            .flatten()
+            .or_else(|| self.sidebar.checkouts.get(id).cloned());
+        let branch = checkout
+            .as_ref()
+            .and_then(|c| c.branch.clone())
+            .or_else(|| {
+                codemason_tools_vcs::git::current_branch(&dir)
+                    .ok()
+                    .flatten()
+            });
+        let is_worktree = checkout
+            .as_ref()
+            .and_then(|c| c.worktree.as_deref())
+            .is_some_and(|w| {
+                // Only a session with a worktree on record is an isolated
+                // worktree; a submodule or a linked worktree added as a project
+                // is not. A session may work in a subdirectory of its worktree.
+                let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+                let w = canonical(Path::new(w));
+                canonical(&dir).starts_with(&w)
+            });
+        let project_root = if is_worktree {
+            self.storage
+                .session_project_id(id)
+                .ok()
+                .flatten()
+                // INTENTIONAL: an unreadable project row only drops the banner's root name
+                .and_then(|pid| self.storage.get_project(&pid).ok().flatten())
+                .map(|p| p.worktree)
+        } else {
+            None
+        };
+        let banner = branch.map(|branch| {
+            crate::open_in::terminal_banner_text(is_worktree, project_root.as_deref(), &branch)
+        });
+        self.open_directory_in_with_banner(
+            &dir,
+            crate::open_in::OpenTarget::Terminal,
+            banner.as_deref(),
+        )
+    }
+
+    /// Test hook for the consolidated test target; not part of the crate's
+    /// public API surface.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::open_session_terminal`].
+    #[doc(hidden)]
+    pub fn open_session_terminal_for_test(&mut self, id: &str) -> Result<(), String> {
+        self.open_session_terminal(id)
     }
 
     /// Shows the single-button notice dialog: `message`, an optional `detail`
@@ -1709,8 +1777,20 @@ impl App {
         dir: &std::path::Path,
         target: crate::open_in::OpenTarget,
     ) -> Result<(), String> {
+        self.open_directory_in_with_banner(dir, target, None)
+    }
+
+    /// [`App::open_directory_in`] with an optional terminal startup `banner`
+    /// (a bash comment printed before the interactive shell, when `target` is
+    /// a terminal).
+    fn open_directory_in_with_banner(
+        &mut self,
+        dir: &std::path::Path,
+        target: crate::open_in::OpenTarget,
+        banner: Option<&str>,
+    ) -> Result<(), String> {
         let env = crate::open_in::LaunchEnv::current();
-        let spec = crate::open_in::launch_spec(target, &dir, &env)
+        let spec = crate::open_in::launch_spec_with_banner(target, &dir, banner, &env)
             .ok_or_else(|| format!("no {} found", target.label().to_lowercase()))?;
         match self.sidebar.launch_log.as_mut() {
             Some(log) => log.push(spec),

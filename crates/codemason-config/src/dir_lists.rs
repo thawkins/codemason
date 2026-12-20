@@ -300,6 +300,61 @@ pub fn get_compiled_allowlist() -> Arc<GlobSet> {
     }
 }
 
+/// Representative direct-child file names, probed by [`denied_pattern_for`] so
+/// a denylist pattern aimed at a file type (`**/*.pem`, `**/.env`) is noticed.
+const DENYLIST_PROBES: &[&str] = &[
+    "probe",
+    "probe.txt",
+    "probe.md",
+    "probe.rs",
+    "probe.json",
+    "probe.log",
+    "probe.pem",
+    "probe.tar.gz",
+    ".env",
+    "id_rsa",
+];
+
+/// The first enforced denylist pattern (built-in or user) that would block
+/// `path` itself or a typical direct child file, or `None` when nothing denies
+/// the folder.
+///
+/// Direct children are probed with the representative names in
+/// [`DENYLIST_PROBES`] - a single generic probe would miss a pattern aimed at
+/// one file type (`**/*.pem`). Subdirectories are not probed, so a pattern that
+/// only matches inside a named subdirectory (`**/secrets/**`) does not mark
+/// every folder as blocked. The `Dirs` dialog's **Test** button asks this so a
+/// reader can see whether a permitted root would still be refused by the
+/// denylist before trusting it.
+///
+/// # Arguments
+///
+/// * `path` - the directory path to test.
+#[must_use]
+pub fn denied_pattern_for(path: &str) -> Option<String> {
+    let cleaned = path.trim().trim_end_matches(['/', '\\']);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let probes: Vec<String> = std::iter::once(cleaned.to_string())
+        .chain(
+            DENYLIST_PROBES
+                .iter()
+                .map(|name| format!("{cleaned}/{name}")),
+        )
+        .collect();
+    for pattern in get_denylist() {
+        let Ok(glob) = globset::Glob::new(&pattern) else {
+            continue;
+        };
+        let matcher = glob.compile_matcher();
+        if probes.iter().any(|p| matcher.is_match(p)) {
+            return Some(pattern);
+        }
+    }
+    None
+}
+
 /// Returns the compiled denylist for efficient matching.
 ///
 /// The returned `Arc<GlobSet>` is cheap to clone and avoids recompiling

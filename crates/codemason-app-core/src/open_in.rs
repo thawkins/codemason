@@ -288,6 +288,53 @@ fn terminal_program(env: &LaunchEnv) -> Option<String> {
 /// (no editor variable, no terminal found, an unsupported OS).
 #[must_use]
 pub fn launch_spec(target: OpenTarget, dir: &Path, env: &LaunchEnv) -> Option<LaunchSpec> {
+    launch_spec_with_banner(target, dir, None, env)
+}
+
+/// Shell-quote `word` for a POSIX shell (single quotes, embedded quotes
+/// closed and escaped as `'\''`).
+fn shell_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\\''"))
+}
+
+/// The startup comment a terminal opened on a session shows: a bash comment
+/// naming the project root and branch for an isolated session worktree, or
+/// just the branch when the folder is the project root.
+///
+/// # Arguments
+///
+/// * `is_worktree` - whether the folder is an isolated session worktree.
+/// * `project_root` - the project's root checkout, when known.
+/// * `branch` - the branch the folder is checked out at.
+#[must_use]
+pub fn terminal_banner_text(is_worktree: bool, project_root: Option<&str>, branch: &str) -> String {
+    match (is_worktree, project_root) {
+        (true, Some(root)) => {
+            format!("# This is an isolated worktree for the project {root} on the branch: {branch}")
+        }
+        _ => format!("# On branch: {branch}"),
+    }
+}
+
+/// As [`launch_spec`], and for a terminal `banner` (already a bash comment,
+/// starting with `#`) is printed by the shell at startup before the interactive
+/// login shell takes over. Linux and Windows terminals accept the startup
+/// command; Terminal.app on macOS cannot be given one through `open`, so there
+/// the banner is not shown.
+///
+/// # Arguments
+///
+/// * `target` - editor, file manager or terminal.
+/// * `dir` - the session's directory; also the working directory.
+/// * `banner` - the bash comment line to print on startup, when any.
+/// * `env` - OS, environment and `PATH` to resolve against.
+#[must_use]
+pub fn launch_spec_with_banner(
+    target: OpenTarget,
+    dir: &Path,
+    banner: Option<&str>,
+    env: &LaunchEnv,
+) -> Option<LaunchSpec> {
     let spec = |program: String, args: Vec<String>| LaunchSpec {
         program,
         args,
@@ -302,20 +349,47 @@ pub fn launch_spec(target: OpenTarget, dir: &Path, env: &LaunchEnv) -> Option<La
             "open".into(),
             vec!["-a".into(), "Terminal".into(), dir_text],
         )),
-        (OpenTarget::Terminal, "windows") => Some(spec(
-            "cmd".into(),
-            vec!["/c".into(), "start".into(), "cmd".into()],
-        )),
+        (OpenTarget::Terminal, "windows") => {
+            let mut args = vec!["/c".into(), "start".into(), "cmd".into()];
+            if let Some(banner) = banner {
+                // cmd parses `& | < > ^` (and `%` expands) inside the echo text:
+                // escape them so a branch or path name cannot end the echo and
+                // run a command.
+                let mut safe = String::with_capacity(banner.len());
+                for c in banner.chars() {
+                    if matches!(c, '&' | '|' | '<' | '>' | '^' | '%') {
+                        safe.push('^');
+                    }
+                    safe.push(c);
+                }
+                args.extend(["/k".into(), format!("echo {safe}")]);
+            }
+            Some(spec("cmd".into(), args))
+        }
         // The terminal's own `cwd` is not the session's directory: several
         // emulators (gnome-terminal, wezterm) are clients of a server process
         // that keeps its own working directory, and `spawn` detaches the
         // child. The directory is therefore named explicitly by starting a
         // login shell there, after the terminal's exec separator.
         (OpenTarget::Terminal, _) => terminal(env).map(|(program, mut args)| {
-            args.extend([
-                env.var("SHELL").unwrap_or("/bin/sh").to_string(),
-                "-l".to_string(),
-            ]);
+            let shell = env.var("SHELL").unwrap_or("/bin/sh").to_string();
+            if let Some(banner) = banner {
+                // Print the bash comment from a plain `-c` shell (no `-l`: the
+                // login profile must run once, in the interactive shell the pty
+                // is handed to), then exec the interactive login shell so the
+                // terminal stays usable.
+                args.extend([
+                    shell.clone(),
+                    "-c".to_string(),
+                    format!(
+                        "printf '%s\\n' {}; exec {} -l",
+                        shell_quote(banner),
+                        shell_quote(&shell)
+                    ),
+                ]);
+            } else {
+                args.extend([shell, "-l".to_string()]);
+            }
             spec(program, args)
         }),
         (OpenTarget::Editor, os) => {

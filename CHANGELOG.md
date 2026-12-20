@@ -4,6 +4,41 @@
 
 ### Added
 
+- Desktop GUI: the ribbon's **Config > Setup** group gains **Dirs**
+  (`MenuAction::Dirs`), a Material dialog (`dialogs::dirs`) listing every
+  `dirs.allowed_roots` entry the runtime enforces, with **Add folder...**
+  opening the native folder picker. A chosen folder is saved through
+  `App::add_allowed_root`, the same effect as `/dirs add roots <path> --global`:
+  it is appended to the user-global `codemason.json` (keeping every key the
+  dialog does not own), the config load cache and the runtime directory lists
+  are reloaded, and the session processor's config cache is invalidated, so the
+  root is listed in the dialog and accepted by the next folder check and turn
+  with no reload. Each root row carries **Test**, which reports whether the
+  folder exists, is a directory and is not blocked by an enforced denylist
+  pattern (naming the pattern that would refuse its files; the folder and a set
+  of representative direct-child file names are probed, and `~` expands as the
+  permission checks do) through `App::test_allowed_root` /
+  `dir_lists::denied_pattern_for`, and **Remove**,
+  which takes the folder back out of the user `dirs.allowed_roots`
+  (`App::remove_allowed_root`) and applies that at once too. The **File** tab's **Open** and **New** entries
+  (renamed from **Open project** and **New folder**) ask first in a trust-folder confirmation (`dialogs::trust_folder`) naming
+  a chosen folder outside the launch directory and every configured root (an
+  already-permitted folder opens at once and adds no redundant root);
+  **Trust folder** adds it to the user roots under
+  `dirs.allowed_roots` at once and then runs the action, while **Cancel**, `Esc`
+  or the close button trusts and opens nothing.
+- Session row **Terminal**: the terminal opens with a startup bash comment
+  naming where it is - `# This is an isolated worktree for the project <project
+  root> on the branch: <branch>` for a session in its own git worktree, or
+  `# On branch: <branch>` when the folder is the project root
+  (`open_in::terminal_banner_text`, `open_in::launch_spec_with_banner`). Linux
+  terminals print it from a plain `-c` shell (the login profile runs once, in
+  the interactive shell it hands over to); Windows `cmd` escapes its
+  metacharacters before echoing it; Terminal.app on macOS cannot be given a
+  startup command through `open`, so it is not shown there. A session working
+  in a subdirectory of its worktree is still named as an isolated worktree,
+  while a project root, submodule or linked worktree added as a project is
+  not.
 - `/tools list` is now a readable table (spec `metatoolspec` FR-034-FR-041): the
   reply opens with a summary line naming the registered tool count and how many
   carry each status present (`159 tools - 10 sent, 149 deferred`), the rows are
