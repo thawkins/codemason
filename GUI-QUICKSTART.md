@@ -1361,7 +1361,7 @@ press `Enter`. `Esc` closes it.
 | Open PR / Open MR | `G` | Open the bound pull/merge request in your browser (only when bound) |
 | Auto-fix: on/off | `X` | Turn Auto-fix on or off (only when bound) |
 | PR/MRs (N) | | List every pull/merge request the session has had; click one to open it in your browser |
-| Open in | | Open the session's folder in your editor, file manager or a terminal |
+| Open in | | Open the session's folder in your editor, file manager or a terminal; the terminal opens with a bash comment naming the branch, or the project root and branch for an isolated worktree |
 | Pin / Unpin | `P` | Keep the session at the top |
 | Mark as unread / read | `U` | Show `o` until you open the session |
 | Rename | `R` | Opens the `Rename session` dialog on the current title; `Enter` saves, `Esc` cancels, a blank name is refused |

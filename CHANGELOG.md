@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.194] - 2026-12-20
 
 ### Added
 
@@ -102,6 +102,22 @@
   rest of the registry reads `sent`. The desktop GUI draws the withheld tools'
   names in red and the deferred ones in the warning colour; the message text
   stays a Markdown table for copy and the plain frontends.
+
+### Fixed
+
+- The `/tools list` row description height is measured with the ui's own text
+  colour instead of a placeholder literal, so the check-theme-literals gate
+  stays clean (`410412c7`), and `App::expand_home_path` is called as
+  `Self::expand_home_path` inside the `impl App` block so clippy's `use_self`
+  lint passes (`0dfb0f57`).
+
+### Tests
+
+- The Dirs **Test** button tests use a denylisted folder that also exists on
+  Windows (`C:/Windows`, `/etc` elsewhere) so the pattern is named there too
+  (`4debd36b`), and the terminal-banner test compares the project root as a
+  normalised path - Windows' `\\?\` verbatim prefix, separator direction and
+  case are stripped before comparing (`ae3f7cc1`).
 
 ## [1.0.193] - 2026-12-19
 

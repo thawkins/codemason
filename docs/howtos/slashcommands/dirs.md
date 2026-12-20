@@ -35,6 +35,12 @@ Notes:
   and `[abc]` matches one character from the set.
 - When no `roots` entries exist, only the session working directory is treated
   as a valid root for path-escape checking.
+- In the desktop GUI, **Config > Setup > Dirs** lists the same roots with
+  **Add folder...**, **Test** and **Remove** on each row, and the **Trust
+  folder** confirmation on **File > Open** / **File > New** appends a chosen
+  folder outside every permitted root to the user-global `dirs.allowed_roots`.
+  Both have the same effect as `/dirs add roots <path> --global` and apply at
+  once, with no reload.
 
 ## Options / Subcommands
 

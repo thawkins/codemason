@@ -821,7 +821,12 @@ User-defined directory/file path allowlist and denylist additions.
 
 Both lists are unioned across config layers. **Denylist takes precedence over
 allowlist.** The `/dirs add` and `/dirs remove` slash commands mutate these
-lists.
+lists, and the desktop GUI's **Config > Setup > Dirs** dialog
+(`App::add_allowed_root` / `App::remove_allowed_root`) and its **Trust folder**
+confirmation write the user-global `codemason.json`'s `dirs.allowed_roots`
+with the same effect as `/dirs add roots <path> --global`, reloading the config
+load cache, the runtime directory lists and the session processor's config
+cache so the change applies at once.
 
 Built-in denylist patterns (always active, not configurable) include system
 directories: `/bin/**`, `/sbin/**`, `/boot/**`, `/dev/**`, `/proc/**`,

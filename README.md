@@ -553,6 +553,12 @@ per-project state lives in `.codemason/`. Start with
   reads your XDG configuration), then the emulator named by
   `$XDG_CURRENT_DESKTOP` (`ptyxis` on GNOME 45+, `konsole` on KDE,
   `xfce4-terminal` on XFCE, ...), then `$TERM_PROGRAM`, then a fallback list.
+  The terminal opens with a startup bash comment naming where it is -
+  `# On branch: <branch>` at a project root, or `# This is an isolated worktree
+  for the project <project root> on the branch: <branch>` for a session in its
+  own git worktree - so its scrollback says which checkout it was opened in.
+  Linux terminals print it from a plain `-c` shell, Windows `cmd` escapes its
+  metacharacters, and macOS Terminal.app shows none.
   A session bound
   to a GitHub pull request or GitLab merge request (including GitHub
   Enterprise and self-managed GitLab) can run Auto-fix: it is woken when CI

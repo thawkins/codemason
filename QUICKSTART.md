@@ -1445,7 +1445,10 @@ fifth larger than the session titles under it with a tighter gap above it.
 Right-click a session
 row (or press `m` on it with the sidebar focused) for its menu: Open PR/MR,
 Auto-fix on/off, Auto-merge on/off, Open in (editor, file manager, terminal), Pin, Mark as
-unread, Rename, Fork, Move to section, Archive and Delete. Right-click a
+unread, Rename, Fork, Move to section, Archive and Delete. A session with a
+worktree also gets a `Terminal` entry that opens a terminal there, with a
+startup bash comment naming the branch (or the project root and branch for an
+isolated worktree). Right-click a
 project heading for the project menu (New session, Open in, Rename project,
 Properties, Move up/down, Select all, Collapse/Expand all, Archive all, Delete all
 sessions); with several sessions selected (`v` or `Ctrl`+click), the menu
@@ -1671,7 +1674,15 @@ With `--branch` the session gets its own `git worktree` at that branch, so
 it does not disturb the project's main checkout. Quote a project name that
 contains spaces: `/session new --project "My App"`. A session can only be
 started in a project whose checkout is under the launch directory or a
-`dirs.allowed_roots` entry. Each sidebar row shows a pull-request icon with the
+`dirs.allowed_roots` entry. In the GUI, **File > Open** and **File > New** ask
+first whether to trust a chosen folder outside the launch directory and every
+`dirs.allowed_roots` entry: **Trust folder** appends it to your user-global
+`dirs.allowed_roots` (the same effect as `/dirs add roots <path> --global`) and
+opens it at once, while **Cancel** opens nothing. **Config > Setup > Dirs** lists
+the roots the runtime enforces with **Add folder...**, **Test** (does it exist,
+is it a directory, and which denylist pattern would refuse its files) and
+**Remove** on each row, and every change applies at once with no reload.
+Each sidebar row shows a pull-request icon with the
 session's request count (`0` when it has none), drawn purple once its newest
 request is merged and red while that request cannot land (its CI failed, or it
 conflicts with its target branch), and an icon for the backend it runs on
