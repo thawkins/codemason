@@ -21,7 +21,7 @@ fn write(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
 async fn resolve_file_numbers_lines() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let path = write(dir.path(), "src/a.rs", "line one\nline two\n");
-    let parsed = parse_refs(&format!("@{}", path.display()));
+    let parsed = parse_refs(&format!("@\"{}\"", path.display()));
     assert_eq!(parsed.len(), 1);
 
     let resolved = resolve_ref(&parsed[0], dir.path()).await.expect("resolve");
@@ -36,7 +36,7 @@ async fn resolve_file_numbers_lines() {
 async fn resolve_missing_file_errors() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let missing = dir.path().join("nope.txt");
-    let parsed = parse_refs(&format!("@{}", missing.display()));
+    let parsed = parse_refs(&format!("@\"{}\"", missing.display()));
     let err = resolve_ref(&parsed[0], dir.path())
         .await
         .expect_err("missing file must error");
@@ -50,7 +50,7 @@ async fn resolve_directory_lists_recursively() {
     write(dir.path(), "tree/sub/two.txt", "b");
 
     // A directory reference is classified by the trailing slash.
-    let target = format!("@{}/tree/", dir.path().display());
+    let target = format!("@\"{}/tree/\"", dir.path().display());
     let parsed = parse_refs(&target);
     assert!(matches!(parsed[0].kind, FileRef::Directory(_)));
 
@@ -65,7 +65,7 @@ async fn resolve_directory_without_slash_is_a_file_error() {
     let dir = crate::test_temp_dir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join("somedir")).expect("mkdir");
     // No trailing slash means File(path) classification, whose read fails on a dir.
-    let parsed = parse_refs(&format!("@{}/somedir", dir.path().display()));
+    let parsed = parse_refs(&format!("@\"{}/somedir\"", dir.path().display()));
     let err = resolve_ref(&parsed[0], dir.path())
         .await
         .expect_err("reading a directory as a file must error");
@@ -94,7 +94,7 @@ async fn truncate_content_marks_oversized_files() {
     // > 50 KiB of text.
     let big = "x".repeat(60 * 1024);
     let path = write(dir.path(), "big.txt", &big);
-    let parsed = parse_refs(&format!("@{}", path.display()));
+    let parsed = parse_refs(&format!("@\"{}\"", path.display()));
 
     let resolved = resolve_ref(&parsed[0], dir.path()).await.expect("resolve");
     assert!(
@@ -118,7 +118,7 @@ async fn resolve_all_refs_with_no_references_is_a_passthrough() {
 async fn resolve_all_refs_appends_a_referenced_files_block() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let path = write(dir.path(), "note.md", "hello world\n");
-    let input = format!("see @{} for details", path.display());
+    let input = format!("see @\"{}\" for details", path.display());
 
     let (out, refs) = resolve_all_refs(&input, dir.path())
         .await
@@ -134,7 +134,7 @@ async fn resolve_all_refs_collects_errors_without_failing_when_one_succeeds() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let good = write(dir.path(), "good.txt", "ok\n");
     let missing = dir.path().join("missing.txt");
-    let input = format!("@{}\n@{}", good.display(), missing.display());
+    let input = format!("@\"{}\"\n@\"{}\"", good.display(), missing.display());
 
     let (out, refs) = resolve_all_refs(&input, dir.path())
         .await
@@ -151,7 +151,7 @@ async fn resolve_all_refs_fails_when_all_references_error() {
     let dir = crate::test_temp_dir().expect("tempdir");
     let a = dir.path().join("a.txt");
     let b = dir.path().join("b.txt");
-    let input = format!("@{}\n@{}", a.display(), b.display());
+    let input = format!("@\"{}\"\n@\"{}\"", a.display(), b.display());
 
     let err = resolve_all_refs(&input, dir.path())
         .await

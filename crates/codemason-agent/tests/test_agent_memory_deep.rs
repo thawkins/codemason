@@ -963,7 +963,7 @@ async fn resolve_directory_skips_generated_dirs_and_lists_files() {
     std::fs::write(tree.join("node_modules/pkg.js"), "x").expect("write");
     std::fs::write(tree.join("main.rs"), "fn main() {}").expect("write");
 
-    let parsed = parse_refs(&format!("@{}/proj/", dir.path().display()));
+    let parsed = parse_refs(&format!("@\"{}/proj/\"", dir.path().display()));
     let resolved = resolve_ref(&parsed[0], dir.path()).await.expect("resolve");
     assert!(resolved.content.contains("main.rs"));
     assert!(
