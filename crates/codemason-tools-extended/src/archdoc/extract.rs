@@ -25,7 +25,7 @@
 //! source inventory (source paths/URLs, file stems, first-level headings) so
 //! the authoring stage always proceeds and never panics. This mirrors the
 //! research pipeline's mechanical-fallback precedent
-//! (`codemason-research analysis/parser.rs`). [`ArchitectureStructure::from_llm`]
+//! (`codemason-research analysis/parser.rs`). `ArchitectureStructure::from_llm`
 //! records which path produced the structure so the report can surface it.
 //!
 //! # Testability (NFR-002)
@@ -275,7 +275,7 @@ const MAX_FALLBACK_COMPONENTS: usize = 25;
 /// file stem (local paths) or last URL-segment (web pages); the first
 /// `#`-style heading lines of each source's content become that candidate's
 /// responsibilities. Names are de-duplicated case-insensitively and the
-/// fallback is capped at [`MAX_FALLBACK_COMPONENTS`] components. The result
+/// fallback is capped at `MAX_FALLBACK_COMPONENTS` components. The result
 /// always has `from_fallback: true`.
 ///
 /// The fallback never panics and never fabricates interfaces, data stores, or

@@ -20,7 +20,7 @@ use std::fmt;
 /// data/DSL formats get a cmdline+library stub recipe (notes manifest plus
 /// a sample source), so every scanned codebase language has a scaffold.
 /// Dialect aliases in the scanner id list (`tsx`, `jsx`, `c_header`,
-/// `cpp_header`) map to their parent language via [`match_language_value`].
+/// `cpp_header`) map to their parent language via `match_language_value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     /// Rust (`cargo`-based projects).

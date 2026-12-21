@@ -243,6 +243,9 @@ impl SearchOrchestrator {
     /// [`MfSearchTool::build_orchestrator`] to obtain a fully wired
     /// orchestrator, or [`with_engines`](Self::with_engines) to supply custom
     /// backends.
+    ///
+    /// [`MfSearchTool::build_orchestrator`]:
+    /// crate::masterfetch::tools::search_tool::MfSearchTool::build_orchestrator
     #[must_use]
     pub fn new() -> Self {
         Self::with_engines(Vec::new())

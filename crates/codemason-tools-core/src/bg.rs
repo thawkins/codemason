@@ -236,7 +236,7 @@ impl BackgroundCommand {
     ///
     /// This is a best-effort operation; if the process has already exited it
     /// is a no-op. The status is updated to `cancelled` once the waiter task
-    /// observes the exit. The child handle remains in [`Inner`] so the waiter
+    /// observes the exit. The child handle remains in `Inner` so the waiter
     /// task can reap it; we only signal `start_kill` here.
     pub async fn cancel(&self) -> Result<()> {
         {

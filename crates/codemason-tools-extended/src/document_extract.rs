@@ -2,7 +2,7 @@
 //!
 //! Provides [`extract_file_as_markdown`], a single entry point that detects the
 //! format of a file by its extension and dispatches to the existing
-//! [`pdf_read`] extraction routine. Plain-text and markdown files are read
+//! [`pdf_read`](crate::pdf_read) extraction routine. Plain-text and markdown files are read
 //! verbatim. This lets callers (e.g. the `codemason-research` `--from-file` flag)
 //! turn a supported document into markdown text without duplicating
 //! format-detection logic or the per-format read functions.
