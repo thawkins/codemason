@@ -54,6 +54,9 @@
 //!
 //! Dependencies: `codemason-app-core` (the trackers) and this crate's Material
 //! components, palette, metrics and icons.
+//!
+//! [`TranscriptBlock::ResearchRun`]:
+//! codemason_app_core::message_blocks::TranscriptBlock::ResearchRun
 
 use std::path::Path;
 use std::time::Instant;
@@ -137,7 +140,7 @@ const MARKER: f32 = 16.0;
 const LOG_MAX_HEIGHT: f32 = 160.0;
 
 /// The phases a run reports, in the order they happen
-/// ([`codemason_research::session::SessionPhase::as_str`]).
+/// (`codemason_research::session::SessionPhase::as_str`).
 ///
 /// A rail is built from the phases a run has actually named, in this order, so
 /// a tiered run shows its own seven and a supervisor run its own four without
@@ -249,7 +252,7 @@ pub fn outcome(progress: &ResearchProgress) -> Outcome {
 /// A phase a run reports as started is not always reported finished -
 /// `/research` starts Setup and stores its configuration separately, then
 /// starts Web - so only the newest open phase is drawn current and the ones the
-/// run has moved past are drawn finished (see [`settle_open_states`]).
+/// run has moved past are drawn finished (see `settle_open_states`).
 ///
 /// # Arguments
 ///

@@ -42,7 +42,7 @@ const APP_NAME: &str = "codemason";
 /// id matches no entry is listed under no launcher at all (GNOME's dash, for
 /// one, shows no running dot and no icon for it) and can only be reached with
 /// Alt+Tab, so this must stay equal to the file name and `StartupWMClass` of
-/// `scripts/cdmn.desktop`. It is deliberately not [`APP_NAME`]: the id is an
+/// `scripts/cdmn.desktop`. It is deliberately not `APP_NAME`: the id is an
 /// identity, the title is what a person reads.
 pub const APP_ID: &str = "cdmn";
 

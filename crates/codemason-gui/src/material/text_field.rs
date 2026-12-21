@@ -6,7 +6,7 @@
 //! unfocused, and moves into a gap in the top border otherwise
 //! ([`label_floats`]). Optional supporting text goes under the field.
 //! [`outlined_bound_field`] is the same field over an app-core
-//! [`InputField`](codemason_app_core::input_field::InputField), so a dialog
+//! [`InputField`], so a dialog
 //! bound to app-core state gets egui's own editing: a mouse-placed caret,
 //! drag and double-click selection, and Ctrl+A/C/X/V.
 //! [`outlined_value`] draws the same field read-only, for a value another
@@ -28,8 +28,8 @@
 //! the text it passes in.
 //!
 //! Every editable field also answers a right-click with the Cut, Copy, Paste and
-//! Select all menu ([`editor_context_menu`] for an egui editor, and
-//! [`value_context_menu`] for a value the App owns), and keeps the selection the
+//! Select all menu (`editor_context_menu` for an egui editor, and
+//! `value_context_menu` for a value the App owns), and keeps the selection the
 //! click landed on so Copy and Cut act on it.
 //!
 //! Dependencies: `egui`, `codemason-app-core` (the bound field's buffer), and

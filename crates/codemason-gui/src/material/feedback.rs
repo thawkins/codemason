@@ -263,7 +263,7 @@ pub fn linear_progress(ui: &mut egui::Ui, palette: &Palette, progress: Option<f3
 /// Draw a circular progress indicator: an indeterminate arc in the
 /// `primary` colour, turning once every [`CIRCULAR_PERIOD`] seconds.
 ///
-/// The indicator asks for its next frame after [`CIRCULAR_FRAME`] rather
+/// The indicator asks for its next frame after `CIRCULAR_FRAME` rather
 /// than at once, so a window showing one still sleeps between frames
 /// instead of spinning at full rate.
 ///
@@ -705,7 +705,7 @@ fn card_default_size(ctx: &egui::Context) -> Vec2 {
 /// `on_surface` on the title-medium scale, the state line under it preceded by
 /// a dot in its own tone, then one row per fact with its label in
 /// `on_surface_variant` and its value in `on_surface`. A value longer than
-/// [`TIP_WRAP_CHARS`] characters wraps onto the card's own width rather than
+/// `TIP_WRAP_CHARS` characters wraps onto the card's own width rather than
 /// widening the card past it. A `divider` separates the facts from whatever
 /// `content` puts under them.
 ///

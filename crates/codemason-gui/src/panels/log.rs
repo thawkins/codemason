@@ -50,7 +50,7 @@ const HOVER_WIDTH: f32 = 480.0;
 /// many screens, and a tooltip cannot scroll.
 const HOVER_CHARS: usize = 2000;
 
-/// `message` as a hover shows it: whole, or its first [`HOVER_CHARS`]
+/// `message` as a hover shows it: whole, or its first `HOVER_CHARS`
 /// characters followed by `...`.
 ///
 /// # Arguments

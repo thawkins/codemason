@@ -756,7 +756,7 @@ fn take_caret_presses(ctx: &egui::Context, app: &mut App) {
 /// Move the caret of the value each press that arrived *after* this frame's keys
 /// landed on.
 ///
-/// [`take_caret_presses`] applies the presses that came first, before the router
+/// `take_caret_presses` applies the presses that came first, before the router
 /// so the typing that follows them lands at the caret they placed. A press that
 /// came after the typing has to wait for it: the frame's keys are routed in one
 /// batch, so moving the caret first would edit the text that was typed *before*

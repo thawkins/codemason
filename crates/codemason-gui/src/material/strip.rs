@@ -8,7 +8,7 @@
 //! ragged lines, and a value can never be squeezed to nothing by the caption
 //! beside it ([`VALUE_MIN_WIDTH`]).
 //!
-//! [`line`] is one line of text drawn the same way - cut at the pane's edge,
+//! [`line()`] is one line of text drawn the same way - cut at the pane's edge,
 //! whole text on hover - for something that is not a named fact (a section
 //! heading, a count), and [`paragraph`] is the same text wrapped, for the
 //! sentences a pane's own state is explained in.

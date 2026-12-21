@@ -16,6 +16,8 @@
 //! typing goes to the field, never to the prompt behind it.
 //!
 //! Dependencies: `codemason-app-core` and `egui`.
+//!
+//! [`outlined_bound_field`]: crate::material::text_field::outlined_bound_field
 
 use codemason_app_core::app::App;
 use codemason_app_core::input_event::Key;

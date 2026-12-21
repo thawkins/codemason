@@ -22,7 +22,7 @@
 //!   pane's one action may not scroll away from the reader;
 //! - one section per project ([`codemason_app_core::autofix_panel::AutofixSection`]),
 //!   headed by the project's name and how many requests it holds, in a body
-//!   whose entries are laid out up front ([`PaneLayout`]) and drawn only where
+//!   whose entries are laid out up front (`PaneLayout`) and drawn only where
 //!   they are on screen, so a pane watching two hundred requests lays out the
 //!   handful the reader can see;
 //! - one card per request Auto-fix is engaged with, built from Material card
@@ -569,7 +569,7 @@ impl CardGeometry {
 ///
 /// # Returns
 ///
-/// The tallest card's height, in points: [`CardGeometry::max_height`].
+/// The tallest card's height, in points: `CardGeometry::max_height`.
 #[must_use]
 pub fn card_max_height(ctx: &egui::Context) -> f32 {
     CardGeometry::new(ctx).max_height()
@@ -1371,7 +1371,7 @@ fn wakeups(
 ///
 /// The watcher's header and the pane's one action are pinned above the body;
 /// the sections and their cards scroll under them. The body is placed once
-/// ([`PaneLayout`]) and only the entries the viewport shows are drawn, so the
+/// (`PaneLayout`) and only the entries the viewport shows are drawn, so the
 /// cost of a frame follows the pane's height rather than the number of requests
 /// Auto-fix watches.
 ///

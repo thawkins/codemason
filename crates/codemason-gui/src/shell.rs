@@ -11,7 +11,7 @@
 //! ([`log_ui`]), the task list
 //! ([`tasks_ui`]), the memories ([`memory_ui`]), the context-window
 //! breakdown ([`context_ui`]) and the Agents and Teams window tables
-//! ([`agents_ui`], [`teams_ui`]). The queue pane, whose list
+//! (`agents_ui`, `teams_ui`). The queue pane, whose list
 //! is drawn above the prompt, draws a labelled placeholder.
 //!
 //! # Dock visibility and persistence

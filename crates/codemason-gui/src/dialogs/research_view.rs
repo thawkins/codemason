@@ -30,7 +30,7 @@
 //!
 //! Above the body (R-40) sit the item's metadata (status, sources, when it
 //! last changed; from its frontmatter through
-//! [`research_view_meta`](codemason_app_core::app::research_menu::research_view_meta)),
+//! [`research_view_meta`]),
 //! an actions row (Open folder, Copy path, Open or Build deck, and Update,
 //! which states the command it will run and asks first), and the find bar
 //! Ctrl+F opens. Beside the body an outline lists the report's headings. A
