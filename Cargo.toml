@@ -337,6 +337,7 @@ gcf = "3.0.1"
 codemason-specs = { path = "crates/codemason-specs" }
 codemason-research = { path = "crates/codemason-research" }
 codemason-types = { path = "crates/codemason-types" }
+codemason-workflow = { path = "crates/codemason-workflow" }
 codemason-tools-core = { path = "crates/codemason-tools-core" }
 codemason-tools-extended = { path = "crates/codemason-tools-extended" }
 

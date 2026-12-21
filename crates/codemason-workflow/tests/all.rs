@@ -1,0 +1,10 @@
+//! Consolidated integration-test target: one test binary per crate.
+//!
+//! Each `tests/test_*.rs` file is included as a child module via `#[path]`.
+//! This crate is pure (no env, cwd or filesystem writes), so it needs no
+//! global lock or scratch directory.
+
+#[path = "test_model.rs"]
+mod test_model;
+#[path = "test_validate.rs"]
+mod test_validate;
