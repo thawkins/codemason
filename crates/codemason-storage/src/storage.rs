@@ -150,7 +150,12 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// column existed hold an empty owner, which is judged by the window alone, so
 /// `tests/test_pr_reviews_migration.rs` holds a version-26 database to the
 /// repair.
-pub const SCHEMA_VERSION: u32 = 27;
+///
+/// Version 28 adds the `workflow_runs` and `workflow_steps` tables (workflow
+/// run records). A version-27 database takes the fast path and would never
+/// create them, so no workflow could start. `tests/test_workflow_runs.rs` holds
+/// a version-27 database to the repair.
+pub const SCHEMA_VERSION: u32 = 28;
 
 /// The most notices kept for one session; older ones are dropped first, so a
 /// rule that fires often while its session stays closed cannot grow the table
@@ -172,10 +177,10 @@ const SQL_GET_SESSION_LEGACY: &str = "SELECT id, title, project_id, directory, p
      created_at, updated_at, archived_at, summary FROM sessions WHERE id = ?1";
 const SQL_LIST_SESSIONS_FMT_VERSION: &str = "SELECT id, title, project_id, directory, parent_id, version, format_version, \
      created_at, updated_at, archived_at, summary \
-     FROM sessions WHERE archived_at IS NULL ORDER BY updated_at DESC";
+     FROM sessions WHERE archived_at IS NULL AND kind != 'workflow' ORDER BY updated_at DESC";
 const SQL_LIST_SESSIONS_LEGACY: &str = "SELECT id, title, project_id, directory, parent_id, version, \
      created_at, updated_at, archived_at, summary \
-     FROM sessions WHERE archived_at IS NULL ORDER BY updated_at DESC";
+     FROM sessions WHERE archived_at IS NULL AND kind != 'workflow' ORDER BY updated_at DESC";
 
 /// Canonical `SELECT` column list for a structured memory row.
 ///
@@ -798,6 +803,11 @@ macro_rules! lock_conn_read {
 
 #[path = "project_store.rs"]
 mod project_store;
+mod workflow_runs;
+pub use workflow_runs::{
+    CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus,
+    WorkflowStepRow, WorkflowStepStatus,
+};
 
 /// The full schema: every table and index, all `IF NOT EXISTS`, applied in
 /// one batch by [`Storage::migrate`]'s slow path.
@@ -1161,6 +1171,48 @@ const SCHEMA_DDL: &str = "
 
              CREATE UNIQUE INDEX IF NOT EXISTS idx_pr_reviews_running
              ON pr_reviews(host, repo, number) WHERE state = 'running';
+
+             -- Workflow runs: one row per run. `owner` is the token of the
+             -- runner advancing it, NULL when the run is parked or ended.
+             -- Times are epoch milliseconds.
+             CREATE TABLE IF NOT EXISTS workflow_runs (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             source TEXT NOT NULL,
+             inputs_json TEXT NOT NULL,
+             working_dir TEXT NOT NULL,
+             run_session_id TEXT NOT NULL,
+             starter_session_id TEXT,
+             status TEXT NOT NULL,
+             reason TEXT,
+             cancel_requested INTEGER NOT NULL DEFAULT 0,
+             owner TEXT,
+             heartbeat_ms INTEGER NOT NULL,
+             active_ms INTEGER NOT NULL DEFAULT 0,
+             agent_starts INTEGER NOT NULL DEFAULT 0,
+             started_ms INTEGER NOT NULL,
+             ended_ms INTEGER
+             );
+
+             -- One row per attempt of a step. `finish_order` is the order
+             -- results are replayed in, so no two may share a place.
+             CREATE TABLE IF NOT EXISTS workflow_steps (
+             run_id TEXT NOT NULL,
+             step TEXT NOT NULL,
+             attempt INTEGER NOT NULL,
+             status TEXT NOT NULL,
+             exit TEXT,
+             output TEXT,
+             reason TEXT,
+             session_id TEXT,
+             finish_order INTEGER,
+             started_ms INTEGER NOT NULL,
+             ended_ms INTEGER,
+             PRIMARY KEY (run_id, step, attempt)
+             );
+
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_steps_finish_order
+             ON workflow_steps(run_id, finish_order);
 
 ";
 
@@ -2437,6 +2489,8 @@ impl Storage {
     }
 
     /// Lists all non-archived sessions ordered by most recently updated.
+    ///
+    /// The session of a workflow run ([`SessionKind::Workflow`]) is left out.
     ///
     /// # Errors
     ///
@@ -10116,6 +10170,9 @@ pub enum SessionKind {
     /// is not a session - so it is a session of its own, which the user can
     /// open, and it is listed with the sessions a person works in.
     Cron,
+    /// The session of a workflow run, parent of its step sessions. It holds no
+    /// conversation, so no session list shows it.
+    Workflow,
 }
 
 impl SessionKind {
@@ -10129,6 +10186,7 @@ impl SessionKind {
             Self::Skill => "skill",
             Self::Automation => "automation",
             Self::Cron => "cron",
+            Self::Workflow => "workflow",
         }
     }
 
@@ -10141,6 +10199,7 @@ impl SessionKind {
             "skill" => Self::Skill,
             "automation" => Self::Automation,
             "cron" => Self::Cron,
+            "workflow" => Self::Workflow,
             _ => Self::Interactive,
         }
     }

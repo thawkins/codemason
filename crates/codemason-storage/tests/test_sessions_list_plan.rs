@@ -32,7 +32,7 @@ fn list_sessions_plan_uses_the_partial_index_without_a_temp_sort() {
         &storage,
         "SELECT id, title, project_id, directory, parent_id, version, format_version, \
          created_at, updated_at, archived_at, summary \
-         FROM sessions WHERE archived_at IS NULL ORDER BY updated_at DESC",
+         FROM sessions WHERE archived_at IS NULL AND kind != 'workflow' ORDER BY updated_at DESC",
     );
     let joined = plan.join("\n");
     assert!(
