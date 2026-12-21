@@ -829,12 +829,18 @@ impl AgentManager {
             working_dir,
             time_bound_secs,
             None,
+            |_| {},
         )
         .await
     }
 
     /// Synchronous sub-agent spawn with an optional restriction on the tools
     /// the sub-agent is offered.
+    ///
+    /// `on_start` receives the child session id before the sub-agent runs.
+    /// A caller that needs the id early, or when the run fails, cannot rely on
+    /// [`Event::SubagentStart`]: two spawns of one parent can publish events
+    /// that differ only in their ids, and an error carries no entry.
     ///
     /// Used by the pull-request review to keep its request small enough for
     /// models with a limited context window: the reviewing agent still runs as
@@ -849,6 +855,7 @@ impl AgentManager {
         working_dir: &std::path::Path,
         time_bound_secs: Option<u64>,
         allowed_tools: Option<&[&str]>,
+        on_start: impl FnOnce(&str) + Send,
     ) -> anyhow::Result<TaskResult> {
         // D4 fix: Generate human-readable task ID based on agent name
         // e.g., "explore-a1b2c3d4" instead of full UUID
@@ -888,6 +895,8 @@ impl AgentManager {
             .insert(task_id.clone(), cancel_flag.clone());
         self.suspend_flags
             .insert(child_sid.clone(), Arc::new(AtomicBool::new(false)));
+
+        on_start(&child_sid);
 
         // Publish start event
         self.event_bus.publish(Event::SubagentStart {
@@ -2366,7 +2375,7 @@ impl AgentManager {
     /// `selected_model` fallback) exactly as the run itself does, so the
     /// model recorded on the task entry is the one the sub-agent actually
     /// runs with. `None` when the agent cannot be resolved or has no model.
-    fn resolve_subagent_model(
+    pub(crate) fn resolve_subagent_model(
         &self,
         agent_name: &str,
         model_override: Option<&str>,

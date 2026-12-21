@@ -5715,7 +5715,7 @@ impl SessionProcessor {
     /// degrades to `None`; the caller then falls back to the normal permission
     /// flow (the analyzer is tightening-only and never blocks on its own
     /// availability).
-    async fn security_analyzer_client(
+    pub(crate) async fn security_analyzer_client(
         &self,
         session_model_ref: &crate::agent::ModelRef,
     ) -> Option<(Arc<dyn crate::llm::LlmClient>, String, u64)> {

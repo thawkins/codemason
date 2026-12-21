@@ -468,6 +468,7 @@ impl PrReviewer {
                 &worktree_path,
                 Some(self.time_limit_secs),
                 Some(REVIEW_ALLOWED_TOOLS),
+                |_| {},
             )
             .await;
 
