@@ -183,13 +183,80 @@ async fn test_swarm_unblock_ignores_cancelled_predecessor() {
     }
 }
 
+/// Move the 2 s unblock throttle back so the next poll checks.
+fn make_unblock_due(app: &mut App) {
+    app.session.swarm_unblock_last_poll = Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .expect("clock");
+}
+
+/// The swarm of [`swarm_with_blocked_dependent`] whose first teammate went
+/// idle without calling `team_task_complete`: `s1` is still in progress.
+async fn swarm_with_idle_finish(dir: &Path) -> (App, TaskStore) {
+    let (app, team_dir) = swarm_with_blocked_dependent(dir).await;
+    let tasks = TaskStore::open(&team_dir).expect("task store");
+    tasks
+        .update_task("s1", |task| {
+            task.status = TaskStatus::InProgress;
+            task.result = None;
+        })
+        .expect("reopen s1");
+    (app, tasks)
+}
+
 /// A teammate that ends its turn without calling `team_task_complete` parks
-/// as `Idle`; that counts as finished, so its dependents start.
+/// as `Idle`; that counts as finished. Its task is completed in the store, so
+/// the dependent's teammate can claim and complete its own.
 #[tokio::test]
-async fn test_swarm_unblock_accepts_idle_member_with_open_task() {
-    let status =
-        dependent_status_after_poll("idle", TaskStatus::InProgress, MemberStatus::Idle).await;
-    assert_eq!(status, MemberStatus::Spawning);
+async fn test_swarm_unblock_completes_idle_members_task_for_its_dependent() {
+    let dir = scratch("idle");
+    let (mut app, tasks) = swarm_with_idle_finish(&dir).await;
+
+    app.poll_swarm_unblock();
+    app.wait_swarm_autocomplete_for_tests().await;
+    make_unblock_due(&mut app);
+    app.poll_swarm_unblock();
+
+    assert_eq!(app.session.team_members[1].status, MemberStatus::Spawning);
+    let list = tasks.read().expect("read tasks");
+    let s1 = list.get("s1").expect("s1");
+    assert_eq!(s1.status, TaskStatus::Completed);
+    assert_eq!(s1.completed_by.as_deref(), Some("tm-001"));
+    let s2 = list.get("s2").expect("s2");
+    assert_eq!(
+        s2.status,
+        TaskStatus::InProgress,
+        "s2 is claimed for tm-002"
+    );
+    tasks
+        .complete("s2", "tm-002")
+        .await
+        .expect("the dependent's teammate can complete its task");
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
+}
+
+/// The end of the job that completes an idle teammate's task is not the
+/// swarm's tally: a pass that then finds every teammate finished still
+/// auto-completes the open tasks before it finalises.
+#[tokio::test]
+async fn test_swarm_idle_task_completion_does_not_finalise_the_swarm() {
+    let dir = scratch("idle-not-final");
+    let (mut app, _tasks) = swarm_with_idle_finish(&dir).await;
+    app.poll_swarm_unblock();
+    app.wait_swarm_autocomplete_for_tests().await;
+    app.session.team_members[1].status = MemberStatus::Stopped;
+    app.session.swarm_completion_last_poll = Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .expect("clock");
+
+    app.poll_swarm_completion().await;
+
+    let completed = |app: &App| app.session.swarm_state.as_ref().expect("swarm").completed;
+    assert!(!completed(&app), "the tally waits for the finalising job");
+    app.wait_swarm_autocomplete_for_tests().await;
+    app.poll_swarm_completion().await;
+    assert!(completed(&app));
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
 }
 
 /// A task completed before its teammate was stopped still counts.

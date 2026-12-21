@@ -32,10 +32,12 @@
 - Swarm: a dependent subtask no longer starts when the teammate of a subtask it
   depends on was stopped before completing it, or when that subtask was
   cancelled. The unblock check counted every `Stopped` or `Idle` teammate as
-  having finished. A teammate that goes idle without calling
-  `team_task_complete` still counts as finished, and the swarm's team leader is
-  told to treat a stopped teammate's open subtask as failed instead of waiting
-  for it.
+  having finished. The swarm's team leader is told to treat a stopped
+  teammate's open subtask as failed instead of waiting for it.
+- Swarm: when a teammate goes idle without calling `team_task_complete`, its
+  subtask is now completed in the task list (firing the `TaskCompleted` hook)
+  before its dependents start. Dependents used to start while it was still in
+  progress, so they could neither claim nor complete their own subtask.
 
 ## [1.0.196] - 2026-12-20
 
