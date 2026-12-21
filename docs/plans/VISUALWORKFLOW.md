@@ -1,6 +1,9 @@
 # VISUALWORKFLOW: visual agent workflows, using DeskDive's design
 
-Status: direction agreed 2026-12-21 (section 7), nothing implemented.
+Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
+`/workflow` and `cdmn workflow`) is built on branch `claude/visual-workflow-management-17747f`
+and documented in SPEC.md section 19H; the run with a real model is still open.
+Phases 2 to 5 are not started.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.

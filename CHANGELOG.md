@@ -1,5 +1,36 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Workflows: a saved multi-agent process in one JSON file
+  (`.codemason/workflows/<name>.json`, or `workflows/` in the user config
+  folder). Steps are agents, shell commands, checks and approvals; links decide
+  what runs next on each result, a failed check can repeat part of the workflow
+  a limited number of times, and an unclear check result is never retried.
+  Runs are stored in the session database, so they survive a restart. Run them
+  with `/workflow [list]|show|validate|run|runs|status|approve|reject|cancel|resume`
+  in the app or `cdmn workflow ...` in a shell. Only a person can approve, from
+  the app or a real terminal, and there is no timeout. `cdmn workflow` exits
+  with 0 (completed), 1 (failed or cancelled), 2 (usage or validation error),
+  3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
+  commands without asking, as every sub-agent does; command steps ask in the
+  app and fail at once in a shell unless a rule or `--yes` allows them. After
+  Ctrl+C a run can be resumed at once; after a crash, about a minute later. See SPEC.md
+  section 19H and the Workflows section of QUICKSTART.md.
+
+### Fixed
+
+- Pasting an image that is inside the project warned that it was outside the
+  project and home on Windows, because a canonical path starts with `\\?\` and
+  was compared as text. The path is now judged by where it is, and an unknown
+  home folder no longer silences the warning.
+- `/spec reverse --create` lost the model's answer when it continued the
+  message of the command's own status line, and then stopped with nothing to
+  create from. The answer is now taken from the model's own text, and the app
+  says so when there is none.
+
 ## [1.0.196] - 2026-12-20
 
 ### Fixed

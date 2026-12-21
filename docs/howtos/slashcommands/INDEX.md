@@ -13,6 +13,7 @@ Per-command reference documents for the codemason GUI slash commands. Each docum
 | `/bench` | [bench](bench.md) | Benchmark runner: /bench list\|init <suite-or-all-or-full>\|show\|run <target>\|status\|open last\|cancel |
 | `/backend` | [backend](backend.md) | Execution backend: /backend [<kind>] - open the switcher, or switch to a kind |
 | `/automation` | [automation](automation.md) | Automation service: /automation [list] - runs <id>, run <id>, help |
+| `/workflow` | [SPEC 19H](../../../SPEC.md#19h-workflows-codemason-workflow-codemason-agentsrcworkflow) | Saved workflows: /workflow [list] \| show\|validate\|run <name> \| runs \| status\|approve\|reject\|cancel\|resume <run> \| help |
 | `/clear` | [clear](clear.md) | Clear message history for the current session |
 | `/clip` | [clip](clip.md) | Copy the rendered message-window contents to the system clipboard |
 | `/cancel` | [cancel](cancel.md) | Cancel a background task (/cancel <task_id_prefix> \| /cancel help) |
