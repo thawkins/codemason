@@ -97,6 +97,12 @@ finished: the subtask is completed for it before its dependents start. An idle
 teammate therefore never takes another subtask with only a task id - it always
 has that task's description and dependency results.
 
+A teammate that cannot do its subtask calls `team_idle` with `gave_up_reason`.
+The subtask is then cancelled, with the reason stored as its result
+(`Gave up: <reason>`), and the subtasks that depend on it never start. The open
+subtask of a teammate that failed is not completed for it either; the final
+report counts it as failed.
+
 Each swarm teammate gets a readable name prefixed by its agent type,
 `<agent_type>-<adjective>-<surname>` (for example `explore-focused-turing`).
 In the Sessions pane a teammate that is still waiting on its dependencies is
@@ -108,7 +114,8 @@ blocked and lists the teammates it is waiting for.
 A swarm team is led by a `team-leader` sub-agent of your session. The leader
 waits until no subtask can make further progress (it never re-assigns tasks or
 shuts teammates down; blocked teammates start as their dependencies finish, and
-a subtask blocked only on failed or cancelled ones counts as finished, and a
+a subtask that depends, directly or through others, on a failed or cancelled
+one counts as finished, and a
 subtask whose teammate was stopped before completing it counts as failed), then
 combines the completed results, naming what failed or never ran, into a single answer following `SYNTHESIS_SYSTEM_PROMPT`,
 calls `team_cleanup`, and returns the answer to your session like any

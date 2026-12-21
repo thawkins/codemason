@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use super::{Tool, ToolContext, ToolOutput};
-use crate::team::{TaskStatus, TaskStore, find_team_dir};
+use crate::team::{Task, TaskStatus, TaskStore, find_team_dir};
 
 /// Returns the full task list for a team.
 pub struct TeamTaskListTool;
@@ -81,6 +81,9 @@ impl Tool for TeamTaskListTool {
             if !task.description.is_empty() {
                 lines.push(format!("   {}", task.description));
             }
+            if let Some(reason) = cancellation_reason(task) {
+                lines.push(format!("   {reason}"));
+            }
         }
 
         let tasks_json: Vec<Value> = list
@@ -92,7 +95,8 @@ impl Tool for TeamTaskListTool {
                     "title": t.title,
                     "status": t.status.as_str(),
                     "assigned_to": t.assigned_to,
-                    "depends_on": t.depends_on
+                    "depends_on": t.depends_on,
+                    "result": cancellation_reason(t)
                 })
             })
             .collect();
@@ -105,5 +109,14 @@ impl Tool for TeamTaskListTool {
                 "tasks": tasks_json
             })),
         })
+    }
+}
+
+/// Why a cancelled task was dropped, when its owner gave it up. Results of
+/// completed tasks can be long and are not part of the listing.
+fn cancellation_reason(task: &Task) -> Option<&str> {
+    match task.status {
+        TaskStatus::Cancelled => task.result.as_deref(),
+        TaskStatus::Pending | TaskStatus::InProgress | TaskStatus::Completed => None,
     }
 }

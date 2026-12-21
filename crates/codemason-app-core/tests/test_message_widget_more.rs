@@ -93,6 +93,10 @@ fn result_summary_team_arms() {
         "blocked by task 't-9'"
     );
     assert_eq!(
+        result_summary("team_idle", json!({"gave_up_task": "t-9"}), json!({})),
+        "gave up task 't-9'"
+    );
+    assert_eq!(
         result_summary("team_idle", json!({}), json!({})),
         "marked idle"
     );

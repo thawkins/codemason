@@ -5454,7 +5454,7 @@ session (team-leader-agent design):
 |------|---------|
 | `team_create` | Create team |
 | `team_spawn` | Spawn teammate |
-| `team_status` | Team status (status history, undelivered messages, pending plans, hook failures) |
+| `team_status` | Team status (task counts, status history, undelivered messages, pending plans, hook failures) |
 | `team_message` | Direct message |
 | `team_broadcast` | Broadcast to active teammates |
 | `team_read_messages` | Read mailbox |
@@ -5466,10 +5466,10 @@ session (team-leader-agent design):
 | `team_task_complete` | Complete task (owner or lead only); optional `result` is stored and handed to dependent tasks |
 | `team_task_cancel` | Cancel a pending/in-progress task (lead only) |
 | `team_assign_task` | Lead assigns task |
-| `team_idle` | Signal idle |
+| `team_idle` | Signal idle; refused while the caller has a task in progress, unless `gave_up_reason` says it could not be done, which cancels that task and keeps the reason as its result. The `TeammateIdle` hook runs first and receives `gave_up_reason` on stdin with `team_name`, `agent_id` and `summary`; a rejected teammate keeps its task |
 | `team_shutdown_teammate` | Shutdown teammate (graceful/immediate) |
 | `team_shutdown_ack` | Acknowledge shutdown |
-| `team_wait` | Block until teammates settle |
+| `team_wait` | Block until teammates settle; lists the tasks they gave up, with the reasons |
 | `team_cleanup` | Remove team state |
 
 **Caller checks.** Every team tool except `team_create` first resolves who is
@@ -5728,7 +5728,11 @@ unblocked once every subtask it depends on is completed in the task list. A
 teammate that goes idle without calling `team_task_complete` counts as finished:
 its subtask is completed for it, firing the `TaskCompleted` hook, before its
 dependents start. A cancelled subtask, or one whose teammate failed or was
-stopped before completing it, never satisfies a dependency. When a blocked subtask is
+stopped before completing it, never satisfies a dependency. A teammate that
+cannot do its subtask calls `team_idle` with `gave_up_reason`: the subtask is
+cancelled with the result `Gave up: <reason>`, so its dependents never start.
+When every teammate has ended, the subtasks still open are completed, except
+those of a `Failed` teammate, which the tally counts as failed. When a blocked subtask is
 unblocked, its prompt is rebuilt with a "Results from dependencies" section
 holding each predecessor's result (up to 4 KiB each); a predecessor with no
 result is marked so the teammate inspects its changes directly. The

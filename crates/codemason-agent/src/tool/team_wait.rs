@@ -23,8 +23,8 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::event::Event;
-use crate::team::TeamStore;
 use crate::team::config::{MemberStatus, TeamMember};
+use crate::team::{GAVE_UP_PREFIX, Task, TaskStatus, TaskStore, TeamStore};
 
 use super::{Tool, ToolContext, ToolOutput};
 
@@ -121,7 +121,7 @@ impl Tool for TeamWaitTool {
              this after team_spawn so the lead does not race ahead and duplicate the \
              teammates' work. Returns a per-teammate outcome - idle, parked, failed, or \
              still running at timeout - so a paused teammate is never confused with a wedged \
-             one. \
+             one - and lists the tasks they gave up, with the reasons. \
              Common gotcha: this is for team members only; do NOT use wait_agents for \
              teammates (it is for new_agent sub-agents)."
     }
@@ -297,15 +297,18 @@ impl Tool for TeamWaitTool {
             let summary = summarise_store(&store.config.members);
             let report = outcome_report(&store.config.members, &awaited_ids);
             let outcomes = outcome_metadata(&store.config.members, &awaited_ids);
+            let gave_up = gave_up_tasks(&store.dir, &awaited_ids).await;
+            let gave_up_block = gave_up_report(&gave_up);
             return Ok(ToolOutput {
                 content: format!(
-                    "All awaited teammates in team '{resolved_team_name}' are already settled.\n\n{report}{summary}"
+                    "All awaited teammates in team '{resolved_team_name}' are already settled.\n\n{report}{gave_up_block}{summary}"
                 ),
                 metadata: Some(json!({
                     "team_name": resolved_team_name,
                     "timed_out": false,
                     "success": true,
                     "outcomes": outcomes,
+                    "gave_up_tasks": gave_up_metadata(&gave_up),
                 })),
             });
         }
@@ -445,6 +448,7 @@ impl Tool for TeamWaitTool {
         let summary = summarise_store(&final_members);
         let report = outcome_report(&final_members, &awaited_ids);
         let outcomes = outcome_metadata(&final_members, &awaited_ids);
+        let gave_up = gave_up_tasks(&store.dir, &awaited_ids).await;
 
         let mut output = String::new();
         if timed_out {
@@ -459,6 +463,7 @@ impl Tool for TeamWaitTool {
             ));
         }
         output.push_str(&report);
+        output.push_str(&gave_up_report(&gave_up));
         output.push_str(&summary);
 
         Ok(ToolOutput {
@@ -471,6 +476,7 @@ impl Tool for TeamWaitTool {
                 "still_working_count": waiting_for.len(),
                 "still_working": sorted_ids(&waiting_for),
                 "outcomes": outcomes,
+                "gave_up_tasks": gave_up_metadata(&gave_up),
             })),
         })
     }
@@ -547,6 +553,76 @@ fn outcome_metadata(members: &[TeamMember], awaited: &[String]) -> Value {
         );
     }
     Value::Object(per_member.into_iter().collect())
+}
+
+/// The tasks the `awaited` teammates gave up (`team_idle` with a
+/// `gave_up_reason`). Such a teammate is idle like one that finished, so the
+/// outcome alone would let the lead take its task as done.
+async fn gave_up_tasks(team_dir: &std::path::Path, awaited: &[String]) -> Vec<Task> {
+    let list = match TaskStore::open(team_dir) {
+        Ok(store) => store.read_blocking().await,
+        Err(e) => Err(e),
+    };
+    let list = match list {
+        Ok(list) => list,
+        Err(e) => {
+            tracing::warn!(error = %e, "team_wait: cannot read the task list");
+            return Vec::new();
+        }
+    };
+    list.tasks
+        .into_iter()
+        .filter(|task| {
+            task.status == TaskStatus::Cancelled
+                && task
+                    .result
+                    .as_deref()
+                    .is_some_and(|r| r.starts_with(GAVE_UP_PREFIX))
+                && task
+                    .assigned_to
+                    .as_ref()
+                    .is_some_and(|owner| awaited.contains(owner))
+        })
+        .collect()
+}
+
+/// Render [`gave_up_tasks`], one line per task; empty when there are none.
+fn gave_up_report(tasks: &[Task]) -> String {
+    if tasks.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("## Tasks given up (not done)\n\n");
+    for task in tasks {
+        let reason: Vec<&str> = task
+            .result
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect();
+        out.push_str(&format!(
+            "- {} ({}) by {} - {}\n",
+            task.id,
+            task.title,
+            task.assigned_to.as_deref().unwrap_or("unassigned"),
+            reason.join(" ")
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+/// [`gave_up_tasks`] for the tool metadata.
+fn gave_up_metadata(tasks: &[Task]) -> Vec<Value> {
+    tasks
+        .iter()
+        .map(|task| {
+            json!({
+                "task_id": task.id,
+                "agent_id": task.assigned_to,
+                "result": task.result,
+            })
+        })
+        .collect()
 }
 
 fn summarise_store(members: &[TeamMember]) -> String {

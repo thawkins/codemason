@@ -211,7 +211,8 @@ impl Tool for TeamTaskClaimTool {
                         content: format!(
                             "[!] You already have task '{}' in progress.\n\
                                            Title: {}\nDescription: {}\n\
-                                           You must call `team_task_complete` for this task before claiming another.",
+                                           You must call `team_task_complete` for this task before claiming another, \
+                                           or, if it cannot be done, give it up with `team_idle` and `gave_up_reason`.",
                             task.id, task.title, task.description
                         ),
                         metadata: Some(json!({

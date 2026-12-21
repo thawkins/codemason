@@ -33,7 +33,7 @@ pub enum TaskStatus {
     InProgress,
     /// Successfully completed.
     Completed,
-    /// Cancelled by the lead.
+    /// Cancelled by the lead, or given up by its owner ([`TaskStore::give_up`]).
     Cancelled,
 }
 
@@ -80,7 +80,8 @@ impl TaskStatus {
     /// The *ownership* restrictions that narrow these pairs - completion
     /// requires the owner or the lead (FR-001), releasing an `InProgress` task
     /// requires the owner or the lead, and cancelling an `InProgress` task is the
-    /// lead's alone (FR-005) - are actor checks that the caller applies on top of
+    /// lead's alone (FR-005), except that its owner may give it up
+    /// ([`TaskStore::give_up`]) - are actor checks that the caller applies on top of
     /// this table. This function answers only "is this state pair legal", so it
     /// takes no actor.
     ///
@@ -111,6 +112,10 @@ impl TaskStatus {
 }
 
 // -- Task ---------------------------------------------------------------------
+
+/// Start of the [`Task::result`] of a task its owner gave up
+/// ([`TaskStore::give_up`]); the reason follows.
+pub const GAVE_UP_PREFIX: &str = "Gave up: ";
 
 /// A single unit of work in the shared task list.
 ///
@@ -151,7 +156,8 @@ pub struct Task {
     pub completed_by: Option<String>,
     /// Short account of what the completing agent found or changed, given
     /// with the completion. Dependent swarm subtasks receive it in their
-    /// prompts. Omitted from `tasks.json` when absent.
+    /// prompts. A task its owner gave up holds [`GAVE_UP_PREFIX`] and the
+    /// reason instead. Omitted from `tasks.json` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
 }
@@ -1283,7 +1289,8 @@ fn cancel_status_refusal(task_id: &str, status: TaskStatus) -> String {
 /// * **Assignment.** Cancellation leaves `assigned_to` and `claimed_at` as they
 ///   are: the record of who was doing the abandoned work is worth keeping, and
 ///   clearing the owner would let the task be mistaken for unworked.
-/// * **Actor.** The lead alone may cancel (FR-005). That is an actor check the
+/// * **Actor.** The lead alone may cancel (FR-005), apart from an owner giving
+///   up its own task ([`TaskStore::give_up`]). That is an actor check the
 ///   caller applies before calling this helper, which is actor-independent for
 ///   the same reason [`transition_task`] is.
 ///
@@ -2026,6 +2033,50 @@ impl TaskStore {
         drop(lock);
         result?;
         Ok(cancelled)
+    }
+
+    /// Give up `agent_id`'s own in-progress task `task_id` because it could not
+    /// be done: the `team_idle` tool's `gave_up_reason`.
+    ///
+    /// The task is cancelled by [`cancel_task_in_list`] and its result becomes
+    /// [`GAVE_UP_PREFIX`] followed by `reason`, both in one locked write, so no
+    /// reader sees a cancelled task without its reason. The owner made the
+    /// decision, so unlike a lead's cancellation nobody is notified.
+    ///
+    /// # Arguments
+    ///
+    /// * `task_id` - the task to give up.
+    /// * `agent_id` - the caller; only a task it owns can be given up.
+    /// * `reason` - why the task could not be done.
+    ///
+    /// # Returns
+    ///
+    /// The cancelled task, or `None` when `agent_id` does not hold `task_id` in
+    /// progress, in which case nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read or write the task list.
+    pub fn give_up(&self, task_id: &str, agent_id: &str, reason: &str) -> Result<Option<Task>> {
+        let lock = self.acquire_lock(true)?;
+        let raw = if self.path.exists() {
+            fs::read_to_string(&self.path)?
+        } else {
+            String::new()
+        };
+        let mut list: TaskList = parse_task_list(&self.path, &raw, "parse tasks.json")?;
+        if list
+            .in_progress_for(agent_id)
+            .is_none_or(|task| task.id != task_id)
+        {
+            return Ok(None);
+        }
+        let cancelled = cancel_task_in_list(&mut list, task_id, agent_id)?;
+        let result = format!("{GAVE_UP_PREFIX}{reason}");
+        let given_up = record_task_result(&mut list, cancelled.task, Some(&result));
+        Self::write_locked(&self.path, &list)?;
+        drop(lock);
+        Ok(Some(given_up))
     }
 
     /// Assign a `Pending` task straight to `agent_id` in `InProgress` (the

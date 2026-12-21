@@ -2577,6 +2577,8 @@ fn team_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("unknown");
                 Some(format!("blocked by task '{}'", task_id))
+            } else if let Some(task_id) = out.get("gave_up_task").and_then(|v| v.as_str()) {
+                Some(format!("gave up task '{}'", task_id))
             } else {
                 Some("marked idle".to_string())
             }

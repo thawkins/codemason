@@ -235,6 +235,103 @@ async fn test_swarm_unblock_completes_idle_members_task_for_its_dependent() {
     std::fs::remove_dir_all(&dir).expect("clean scratch dir");
 }
 
+/// Teammate `tm-001` calls the real `team_idle` tool with `input`, through a
+/// manager of the team, and the app handles the events that publishes.
+async fn call_team_idle(app: &mut App, dir: &Path, team_dir: &Path, input: serde_json::Value) {
+    use codemason_agent::tool::{TeamContext, Tool, ToolContext};
+    use std::sync::Arc;
+
+    let manager = codemason_agent::team::TeamManager::new(
+        TEAM,
+        "lead-session",
+        team_dir.to_path_buf(),
+        Arc::clone(&app.session_processor),
+        app.event_bus.clone(),
+    )
+    .into_arc();
+    let ctx = ToolContext {
+        session_id: "teammate-session".to_string(),
+        working_dir: dir.to_path_buf(),
+        event_bus: app.event_bus.clone(),
+        storage: None,
+        agent_manager: None,
+        active_model: None,
+        provider_registry: None,
+        team_context: Some(Arc::new(TeamContext {
+            team_name: TEAM.to_string(),
+            agent_id: "tm-001".to_string(),
+            is_lead: false,
+        })),
+        team_manager: Some(manager),
+        code_index: None,
+        bg_service: None,
+        spec_manager: None,
+        active_spec_id: None,
+        config: None,
+        read_timestamps: Arc::default(),
+        cached_team_dir: Arc::default(),
+        agent_role: codemason_agent::agent::AgentRole::Standard,
+        user_input_pending: None,
+        permission_checker: None,
+        allowed_roots: Vec::new(),
+        canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
+        tool_registry: ToolContext::default_tool_registry(),
+    };
+    let mut events = app.event_bus.subscribe();
+    codemason_agent::tool::team_idle::TeamIdleTool
+        .execute(input, &ctx)
+        .await
+        .expect("team_idle");
+    while let Ok(event) = events.try_recv() {
+        app.handle_event(event).await;
+    }
+}
+
+/// A teammate that gives up through `team_idle` is idle like one that
+/// finished, but its task is cancelled: the dependent stays blocked.
+#[tokio::test]
+async fn test_swarm_unblock_keeps_dependent_of_a_given_up_task_blocked() {
+    let dir = scratch("gave-up");
+    let (mut app, tasks) = swarm_with_idle_finish(&dir).await;
+    let team_dir = tasks.path().parent().expect("team dir").to_path_buf();
+    TeamStore::update(&team_dir, |config| {
+        config.settings.auto_claim_tasks = false;
+        config.members[0].status = MemberStatus::Working;
+        Ok(())
+    })
+    .expect("s1's teammate is working");
+    app.session.team_members[0].status = MemberStatus::Working;
+
+    call_team_idle(
+        &mut app,
+        &dir,
+        &team_dir,
+        serde_json::json!({ "team_name": TEAM, "gave_up_reason": "the parser is generated" }),
+    )
+    .await;
+    assert_eq!(app.session.team_members[0].status, MemberStatus::Idle);
+
+    // As for a plain idle: a first poll that would complete the task, and a
+    // second that would release its dependent.
+    app.poll_swarm_unblock();
+    app.wait_swarm_autocomplete_for_tests().await;
+    make_unblock_due(&mut app);
+    app.poll_swarm_unblock();
+
+    let config = TeamStore::load(&team_dir).expect("load team").config;
+    assert_eq!(config.members[1].status, MemberStatus::Blocked);
+    assert_eq!(app.session.team_members[1].status, MemberStatus::Blocked);
+    let list = tasks.read().expect("read tasks");
+    let s1 = list.get("s1").expect("s1");
+    assert_eq!(s1.status, TaskStatus::Cancelled);
+    assert_eq!(
+        s1.result.as_deref(),
+        Some("Gave up: the parser is generated")
+    );
+    assert_eq!(list.get("s2").expect("s2").status, TaskStatus::Pending);
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
+}
+
 /// The end of the job that completes an idle teammate's task is not the
 /// swarm's tally: a pass that then finds every teammate finished still
 /// auto-completes the open tasks before it finalises.
