@@ -6492,9 +6492,13 @@ impl App {
     /// from elsewhere), but the warning provides a visible security nudge.
     fn warn_if_path_outside_safe_scope(&mut self, path: &std::path::Path) {
         let cwd = self.cwd_path.clone();
-        let home = dirs::home_dir().unwrap_or_default();
-        let inside_cwd = path.strip_prefix(&cwd).is_ok();
-        let inside_home = path.strip_prefix(&home).is_ok();
+        // One folder has several spellings (`..`, links, letter case and the
+        // `\\?\` prefix on Windows), so compare what the disk says.
+        let real = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let target = real(path);
+        let inside_cwd = target.starts_with(real(&cwd));
+        let inside_home = codemason_config::user_dirs::home_dir()
+            .is_some_and(|home| target.starts_with(real(&home)));
         if !inside_cwd && !inside_home {
             tracing::warn!(
                 path = %path.display(),

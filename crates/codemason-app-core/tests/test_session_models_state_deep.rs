@@ -856,9 +856,6 @@ async fn paste_outside_scope_image_attaches_with_a_warning() {
     let outside = crate::test_temp_dir().expect("outside dir");
     let png = outside.path().join("shot.png");
     std::fs::write(&png, b"png").expect("write image");
-    // Windows finds the real home whatever `HOME` says, and the checkout can
-    // be below it. The canonical `\\?\` spelling is not below either folder.
-    let png = png.canonicalize().expect("canonical path");
     let _guard = codemason_app_core::clipboard::ClipboardTestOverrideGuard::new(
         png.to_string_lossy().to_string(),
     );
@@ -877,6 +874,29 @@ async fn paste_outside_scope_image_attaches_with_a_warning() {
             .map(|e| e.message.clone())
             .collect::<Vec<_>>()
     );
+}
+
+#[tokio::test]
+async fn paste_image_inside_the_project_in_another_spelling_has_no_warning() {
+    let (_g, _e, temp, mut app) = isolated_app();
+    app.cwd_path = temp.path().to_path_buf();
+    std::fs::write(temp.path().join("shot.png"), b"png").expect("write image");
+    let png = temp
+        .path()
+        .canonicalize()
+        .expect("canonical")
+        .join("shot.png");
+    assert!(!png.starts_with(&app.cwd_path), "the spelling differs");
+    let _guard = codemason_app_core::clipboard::ClipboardTestOverrideGuard::new(
+        png.to_string_lossy().to_string(),
+    );
+
+    app.handle_key_event(key_mod(KeyCode::Char('v'), KeyModifiers::ALT))
+        .await;
+
+    assert_eq!(app.session.pending_attachments, vec![png]);
+    let logged = |text: &str| app.log_entries.iter().any(|e| e.message.contains(text));
+    assert!(!logged("outside the working directory and home"));
 }
 
 #[tokio::test]
