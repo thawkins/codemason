@@ -5,7 +5,7 @@
 //! explicit tool-call `index` and de-duplicated `ToolCallStart`, while the
 //! OpenRouter copy still used `unwrap_or(0)` and emitted duplicate starts but
 //! additionally routed `reasoning` / `reasoning_content` deltas. This module
-//! owns one parser parameterised by [`OpenAiSseSpec`]; both providers delegate
+//! owns one parser parameterised by `OpenAiSseSpec`; both providers delegate
 //! so the fixed behaviours (explicit index, start de-duplication) apply to
 //! both and the remaining OpenRouter-specific reasoning routing is explicit.
 //!
@@ -16,6 +16,8 @@
 //! the same reason it holds for every other provider. The old per-provider
 //! `dedup_tool_call_start` opt-out is gone: a switch that could turn the
 //! guarantee off was a contract with a way out of it.
+//!
+//! [`ToolCallAccumulator`]: crate::providers::wire::decode::ToolCallAccumulator
 
 use serde_json::Value;
 use std::pin::Pin;

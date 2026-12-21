@@ -11,6 +11,10 @@
 //! loop, so the OpenAI request shape is unchanged; every other provider keeps
 //! its documented divergence as an explicit [`OpenAiCompatSpec`] field rather
 //! than a copied block.
+//!
+//! [`OpenAiCompatSpec`]: crate::providers::openai_compat::OpenAiCompatSpec
+//! [`OpenAiCompat::finish`]: crate::providers::openai_compat::OpenAiCompat::finish
+//! [`super::openai::OpenAiClient`]: crate::providers::openai::OpenAiClient
 
 use serde_json::{Value, json};
 

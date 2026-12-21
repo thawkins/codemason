@@ -353,7 +353,7 @@ pub struct MessageContext<'a> {
     /// The format whose rule marks the results this encoder writes for a caller
     /// that assembles its own `messages` array (FR-014, T-017).
     ///
-    /// The four carriers this module writes already apply [`mark_error`]
+    /// The four carriers this module writes already apply `mark_error`
     /// themselves, so the default (`None`) is correct for them. A dialect that
     /// cannot call the carrier - local Ollama adds a `tool_name` key the OpenAI
     /// `role:"tool"` shape has no place for - names its format here instead, and

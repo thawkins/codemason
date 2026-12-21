@@ -27,6 +27,8 @@ use codemason_types::provider_auth::ProviderAuthSource;
 /// `id() == "router"` and `name() == "Model Router"`. It does not directly
 /// handle LLM requests; instead, it creates a [`RouterClient`] that
 /// classifies prompts and delegates to the appropriate provider/model pair.
+///
+/// [`RouterClient`]: crate::providers::router_client::RouterClient
 pub struct RouterProvider {
     /// Current router configuration.
     config: std::sync::RwLock<RouterConfig>,
@@ -213,6 +215,8 @@ impl Provider for RouterProvider {
     ///
     /// Returns an error if the router client cannot be constructed (currently
     /// never fails).
+    ///
+    /// [`RouterClient`]: crate::providers::router_client::RouterClient
     async fn create_client(
         &self,
         _api_key: &str,

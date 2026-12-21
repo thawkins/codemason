@@ -250,7 +250,7 @@ impl Provider for CopilotProvider {
         Ok(models)
     }
 
-    /// Creates a [`CopilotClient`] configured with the given API token.
+    /// Creates a `CopilotClient` configured with the given API token.
     ///
     /// The `api_key` should be a GitHub token (OAuth or fine-grained PAT).
     /// Authentication is resolved via [`resolve_copilot_auth`], which tries
@@ -1332,7 +1332,7 @@ fn plan_label_from_api_base(api_base: &str) -> String {
 /// Returns the detected Copilot plan label from the cached session token.
 ///
 /// After the first successful token exchange the plan-specific API base URL
-/// is cached in [`SESSION_TOKEN_CACHE`].  This function reads that cache
+/// is cached in `SESSION_TOKEN_CACHE`.  This function reads that cache
 /// synchronously and infers the plan from the hostname
 /// (e.g. `api.individual.githubcopilot.com` -> `"Pro"`).  Returns `None`
 /// before any session token has been exchanged.
