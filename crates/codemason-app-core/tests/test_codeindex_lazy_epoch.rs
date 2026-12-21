@@ -19,7 +19,9 @@ mod slash_support;
 #[path = "support/mod.rs"]
 mod support;
 
-use slash_support::{app_with_session, enter_project, last_message};
+#[cfg(unix)]
+use slash_support::last_message;
+use slash_support::{app_with_session, enter_project};
 
 /// Restores the process-wide lazy mode to `off` when dropped.
 struct LazyModeReset;

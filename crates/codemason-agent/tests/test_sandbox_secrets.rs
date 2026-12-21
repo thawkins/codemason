@@ -17,16 +17,19 @@
 //!   workspace survives replacing the container (FR-010, FR-023).
 #![allow(unsafe_code)]
 
+#[cfg(unix)]
 use std::ffi::OsString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Restores an environment variable on drop.
+#[cfg(unix)]
 struct EnvGuard {
     key: &'static str,
     prev: Option<OsString>,
 }
 
+#[cfg(unix)]
 impl EnvGuard {
     fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
         let prev = std::env::var_os(key);
@@ -36,6 +39,7 @@ impl EnvGuard {
     }
 }
 
+#[cfg(unix)]
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         // SAFETY: restoring the value saved in `set`.
