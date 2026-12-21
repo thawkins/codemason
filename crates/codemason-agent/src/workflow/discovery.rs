@@ -134,6 +134,9 @@ fn search_dirs(working_dir: &Path) -> Vec<(Scope, PathBuf)> {
 pub fn list_workflows(working_dir: &Path) -> (Vec<WorkflowInfo>, Vec<String>) {
     let mut found: Vec<WorkflowInfo> = Vec::new();
     let mut unreadable = Vec::new();
+    // Names seen in a higher-priority folder, including ones that failed: a
+    // broken project file still shadows the user's copy.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (scope, dir) in search_dirs(working_dir) {
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
@@ -142,11 +145,31 @@ pub fn list_workflows(working_dir: &Path) -> (Vec<WorkflowInfo>, Vec<String>) {
                 continue;
             }
         };
-        for path in entries.flatten().map(|e| e.path()) {
+        let mut seen_here = Vec::new();
+        for entry in entries {
+            let path = match entry {
+                Ok(e) => e.path(),
+                Err(e) => {
+                    unreadable.push(format!("{}: {e}", dir.display()));
+                    continue;
+                }
+            };
             let Some(name) = json_stem(&path) else {
                 continue;
             };
-            if found.iter().any(|w| w.name == name) {
+            if !is_valid_id(&name) {
+                unreadable.push(format!(
+                    "{}: `{name}` is not a valid workflow name (use lowercase letters, digits, `-` and `_`)",
+                    path.display()
+                ));
+                continue;
+            }
+            if seen.contains(&name) {
+                continue;
+            }
+            seen_here.push(name.clone());
+            if !path.is_file() {
+                unreadable.push(format!("{}: not a regular file", path.display()));
                 continue;
             }
             match read_description(&path) {
@@ -159,6 +182,7 @@ pub fn list_workflows(working_dir: &Path) -> (Vec<WorkflowInfo>, Vec<String>) {
                 Err(why) => unreadable.push(format!("{}: {why}", path.display())),
             }
         }
+        seen.extend(seen_here);
     }
     found.sort_by(|a, b| a.name.cmp(&b.name));
     (found, unreadable)
@@ -204,11 +228,24 @@ pub fn load_workflow(
         return Err(WorkflowError::InvalidName(name.to_owned()));
     }
     let file = format!("{name}.json");
-    let path = search_dirs(working_dir)
-        .into_iter()
-        .map(|(_, dir)| dir.join(&file))
-        .find(|p| p.is_file())
-        .ok_or_else(|| WorkflowError::NotFound(name.to_owned()))?;
+    let mut found = None;
+    for (_, dir) in search_dirs(working_dir) {
+        let candidate = dir.join(&file);
+        if !candidate.exists() {
+            continue;
+        }
+        // Something of this name in the higher-priority folder wins, even if
+        // it is not a usable file.
+        if !candidate.is_file() {
+            return Err(WorkflowError::Io {
+                path: candidate,
+                source: std::io::Error::other("not a regular file"),
+            });
+        }
+        found = Some(candidate);
+        break;
+    }
+    let path = found.ok_or_else(|| WorkflowError::NotFound(name.to_owned()))?;
     let source = std::fs::read_to_string(&path).map_err(|source| WorkflowError::Io {
         path: path.clone(),
         source,

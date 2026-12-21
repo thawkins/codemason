@@ -207,3 +207,61 @@ fn one_broken_file_does_not_hide_others() {
     assert_eq!(unreadable.len(), 1);
     assert!(unreadable[0].contains("bad.json"), "got {:?}", unreadable);
 }
+
+#[test]
+fn broken_project_file_is_not_replaced_by_user_file_in_listing() {
+    let _lock = crate::global_env_lock();
+    let (project, xdg, _g) = setup();
+    let proj_dir = project.path().join(".codemason").join("workflows");
+    write(&proj_dir, "demo.json", "{ not json");
+    write(
+        &user_dir(xdg.path()),
+        "demo.json",
+        &workflow_json("demo", "u", "general"),
+    );
+
+    let (found, unreadable) = list_workflows(project.path());
+    assert!(found.is_empty(), "got {found:?}");
+    assert_eq!(unreadable.len(), 1);
+    assert!(unreadable[0].contains(".codemason"), "got {:?}", unreadable);
+}
+
+#[test]
+fn file_with_invalid_name_is_reported_not_listed() {
+    let _lock = crate::global_env_lock();
+    let (project, _xdg, _g) = setup();
+    let proj_dir = project.path().join(".codemason").join("workflows");
+    write(
+        &proj_dir,
+        "My Flow.json",
+        &workflow_json("my-flow", "d", "general"),
+    );
+
+    let (found, unreadable) = list_workflows(project.path());
+    assert!(found.is_empty(), "got {found:?}");
+    assert_eq!(unreadable.len(), 1);
+    assert!(
+        unreadable[0].contains("My Flow.json"),
+        "got {:?}",
+        unreadable
+    );
+}
+
+#[test]
+fn folder_named_like_a_workflow_is_an_error_not_a_fallback() {
+    let _lock = crate::global_env_lock();
+    let (project, xdg, _g) = setup();
+    let proj_dir = project.path().join(".codemason").join("workflows");
+    std::fs::create_dir_all(proj_dir.join("demo.json")).expect("folder");
+    write(
+        &user_dir(xdg.path()),
+        "demo.json",
+        &workflow_json("demo", "u", "general"),
+    );
+
+    let err = load_workflow("demo", project.path(), &Config::default()).unwrap_err();
+    assert!(matches!(err, WorkflowError::Io { .. }), "got {err}");
+    let (found, unreadable) = list_workflows(project.path());
+    assert!(found.is_empty(), "got {found:?}");
+    assert_eq!(unreadable.len(), 1);
+}
