@@ -666,6 +666,8 @@ fn persist_exempt_batch(content: &str) -> Option<std::path::PathBuf> {
 /// `ToolDefinition::parameters.to_string()` call is the dominant cost here
 /// because each schema is a nested JSON object; caching the per-definition
 /// byte size on the registry avoids paying that cost on every estimate.
+///
+/// [`ToolRegistry::definitions`]: crate::tool::ToolRegistry::definitions
 pub fn estimate_request_bytes(request: &ChatRequest) -> u64 {
     estimate_request_bytes_with_tool_bytes(request, None)
 }

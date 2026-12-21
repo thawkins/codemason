@@ -8,7 +8,7 @@
 //! plugin store.
 //!
 //! The slash-command data comes from the static catalog in
-//! [`super::command_catalog`], which mirrors `SLASH_COMMANDS` in
+//! [`super::command_catalog`](crate::tool::command_catalog), which mirrors `SLASH_COMMANDS` in
 //! `crates/codemason-app-core/src/app/state.rs` (`codemason-agent` cannot depend on
 //! `codemason-app-core`); a drift test in `crates/codemason-app-core/tests/` keeps the
 //! two in sync.

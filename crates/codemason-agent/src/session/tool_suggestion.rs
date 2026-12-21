@@ -14,7 +14,7 @@
 //! in none of them. A pool that drew its candidates from the rename table - the
 //! natural place to look, since the table holds every name a model may still be
 //! using - would answer a retired spelling with that same retired spelling, and
-//! the hint would teach the dead name back. [`suggest_tool_name`] therefore
+//! the hint would teach the dead name back. `suggest_tool_name` therefore
 //! iterates [`ToolRegistry::list`](crate::tool::ToolRegistry::list) and never
 //! consults [`crate::tool::rename::TOOL_RENAMES`].
 //!

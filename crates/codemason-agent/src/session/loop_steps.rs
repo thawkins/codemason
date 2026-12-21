@@ -7,14 +7,14 @@
 //!
 //! ## Step order
 //!
-//! 1. [`Self::prepare_client`] - resolve model / provider / API key / client.
-//! 2. [`Self::collect_turn_prompt`] - collect the inputs the system prompt
-//!    ([`TurnPrompt`]) is rendered from.
-//! 3. [`Self::build_turn_chat_messages`] - load history, optionally compress,
+//! 1. `Self::prepare_client` - resolve model / provider / API key / client.
+//! 2. `Self::collect_turn_prompt` - collect the inputs the system prompt
+//!    (`TurnPrompt`) is rendered from.
+//! 3. `Self::build_turn_chat_messages` - load history, optionally compress,
 //!    convert to `ChatMessage`s.
-//! 4. (loop) [`Self::call_llm_step`] - call the LLM with retry + stream
+//! 4. (loop) `Self::call_llm_step` - call the LLM with retry + stream
 //!    event handling.
-//! 5. (loop) [`Self::dispatch_tool_calls`] - execute tool calls and collect
+//! 5. (loop) `Self::dispatch_tool_calls` - execute tool calls and collect
 //!    results.
 
 use std::path::PathBuf;

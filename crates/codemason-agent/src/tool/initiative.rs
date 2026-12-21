@@ -22,6 +22,8 @@
 //! [`build_initiatives_prompt_section`] renders active initiatives as a
 //! system-prompt block injected on every turn so the agent remains aware of
 //! long-term goals (see `session/loop_steps.rs`).
+//!
+//! [`build_initiatives_prompt_section`]: crate::tool::initiative::build_initiatives_prompt_section
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};

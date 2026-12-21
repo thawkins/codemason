@@ -10,7 +10,7 @@
 //!
 //! Nothing is hard-wired to one vendor. A connected server qualifies when it
 //! advertises a tool that creates a presentation *and* has a way to write it to
-//! a file. The check is a name/description match ([`looks_like_deck_server`]) so
+//! a file. The check is a name/description match (`looks_like_deck_server`) so
 //! a new PowerPoint-capable server works without a code change, and a workspace
 //! with a spreadsheet server or a document server does not get mistaken for one.
 //!
@@ -168,7 +168,7 @@ fn looks_like_deck_server(server: &McpServer) -> Option<DeckTool> {
 /// A server that also publishes the wrapper tools the drive protocol prefers
 /// (`add_slide`, `save_presentation`) has them recorded in `DeckTool` alongside
 /// (`add_slide_tool`/`save_tool`), so the command path uses them instead of the
-/// raw command ids; see [`McpDeckSink::write_via_command`].
+/// raw command ids; see `McpDeckSink::write_via_command`.
 #[must_use]
 pub fn select_deck_tool(servers: &[McpServer]) -> Option<DeckTool> {
     let mut ordered: Vec<&McpServer> = servers.iter().collect();

@@ -1,6 +1,6 @@
 //! Stream-buffer and stall-detection helpers for the agent loop.
 //!
-//! [`StreamBuffer`] coalesces small text/reasoning deltas from the LLM stream
+//! `StreamBuffer` coalesces small text/reasoning deltas from the LLM stream
 //! and flushes them to the event bus in batches, reducing per-token allocation
 //! and channel-send overhead. The stall-detection [`RegexSet`] catches Ollama
 //! "planning" phrases so the agent loop can nudge the model into acting.

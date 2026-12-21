@@ -4,7 +4,7 @@
 //! `mailbox/{agent-id}.json` inside the team directory.  Messages are
 //! appended by senders and drained by the recipient.
 //!
-//! A global [`MailboxNotifierRegistry`] allows poll loops to be woken
+//! A global `MailboxNotifierRegistry` allows poll loops to be woken
 //! instantly when a message is pushed, instead of relying solely on
 //! periodic polling (see Milestone T6).
 //!
@@ -567,7 +567,7 @@ impl Mailbox {
     /// NOT use it: announcing a message on the event bus does not deliver it
     /// to the teammate, so marking it read there hides it from the teammate's
     /// own `team_read_messages`. Readers that want at-least-once delivery
-    /// should use [`peek_unread`] + [`acknowledge`] instead.
+    /// should use `peek_unread` + `acknowledge` instead.
     ///
     /// M6-T5: if the mailbox file is corrupt it is moved aside and an empty
     /// list is returned, so the poll loop can continue with a fresh inbox
@@ -620,7 +620,7 @@ impl Mailbox {
     /// This is the "ack" half of the read-vs-processed split (M4-T1). Returns
     /// `true` if the message existed and was transitioned from unread to read,
     /// `false` if it was already read or not found. This is semantically
-    /// equivalent to [`mark_read`] but is named to make the
+    /// equivalent to `mark_read` but is named to make the
     /// peek -> process -> acknowledge flow explicit.
     pub fn acknowledge(&self, message_id: &str) -> Result<bool> {
         self.mark_read(message_id)
@@ -636,7 +636,7 @@ impl Mailbox {
     /// PERF-020: Mark multiple messages as read in a **single**
     /// lock -> read -> mark all -> write -> unlock cycle.
     ///
-    /// Previously [`team_read_messages`](crate::tools::team_read_messages)
+    /// Previously `team_read_messages`
     /// called [`acknowledge`](Self::acknowledge) (which delegates to
     /// [`mark_read`](Self::mark_read)) once per unread message, producing
     /// N full read-modify-write cycles for N messages. This method collapses

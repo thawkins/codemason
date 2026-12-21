@@ -14,6 +14,14 @@
 //! resume the session the moment a long-running task completes. Completed tasks
 //! are drained via [`BackgroundTaskService::drain_completed`] and injected into
 //! the agent conversation, mirroring the sub-agent `agent_manager` pattern.
+//!
+//! [`BackgroundTaskService::drain_completed`]:
+//! crate::background::BackgroundTaskService::drain_completed
+//! [`BackgroundTaskService::completion_notify`]:
+//! crate::background::BackgroundTaskService::completion_notify
+//! [`Notify`]: tokio::sync::Notify
+//! [`BackgroundTaskService`]: crate::background::BackgroundTaskService
+//! [`BackgroundCommand`]: codemason_tools_core::bg::BackgroundCommand
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;

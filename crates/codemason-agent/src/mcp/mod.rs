@@ -1874,7 +1874,7 @@ fn process_cmdline(pid: u32) -> Option<Vec<u8>> {
 
 /// The HTTP endpoint URLs to probe for an already-running instance of a server.
 ///
-/// See [`McpClient::adopt_running`] for the transport-aware rationale. Returns
+/// See `McpClient::adopt_running` for the transport-aware rationale. Returns
 /// an empty vector for a stdio entry whose command line names no port, which is
 /// the common case and the correct one: nothing about that entry advertises an
 /// address a separately-running copy would be reachable at.

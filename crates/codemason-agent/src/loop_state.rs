@@ -10,7 +10,7 @@
 //! The sub-agent's text output may contain these tags:
 //!
 //! - `<loop-state>...</loop-state>` - notes carried forward to the next run.
-//!   Capped at [`LoopState::MAX_CHARS`] (2000) characters.
+//!   Capped at `LoopState::MAX_CHARS` (2000) characters.
 //! - `<inbox>...</inbox>` - findings reported to the global triage inbox.
 //!   Each entry capped at [`InboxEntry::MAX_CHARS`] (500) characters, with at
 //!   most [`InboxEntry::MAX_PER_RUN`] (16) findings honored per run.
@@ -29,6 +29,9 @@
 //! <data_dir>/log/inbox/inbox.jsonl
 //! ```
 //! This file is shared across all sessions and all stateful cron events.
+//!
+//! [`InboxEntry::MAX_PER_RUN`]: crate::loop_state::InboxEntry::MAX_PER_RUN
+//! [`InboxEntry::MAX_CHARS`]: crate::loop_state::InboxEntry::MAX_CHARS
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -89,7 +92,7 @@ impl LoopState {
 
     /// Save the loop state to the data directory.
     ///
-    /// The content is truncated to [`MAX_CHARS`] before writing. The parent
+    /// The content is truncated to `MAX_CHARS` before writing. The parent
     /// directory is created if it does not exist.
     ///
     /// # Errors

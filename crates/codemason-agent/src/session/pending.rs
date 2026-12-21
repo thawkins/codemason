@@ -44,6 +44,10 @@
 //!
 //! A tracker that is never consulted is inert: the common path marks, settles
 //! and continues, and the guard reads one map and finds nothing.
+//!
+//! [`PendingVerdicts::settle`]: crate::session::pending::PendingVerdicts::settle
+//! [`PendingVerdicts::begin`]: crate::session::pending::PendingVerdicts::begin
+//! [`PendingVerdicts`]: crate::session::pending::PendingVerdicts
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

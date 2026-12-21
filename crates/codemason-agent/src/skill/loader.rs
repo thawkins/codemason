@@ -405,7 +405,7 @@ pub(crate) fn discovery_roots(working_dir: &Path, extra_dirs: &[String]) -> Vec<
 /// Discover AgentSkills and codemason YAML skill packs from standard locations and
 /// optional extra directories.
 ///
-/// Scans the roots from [`discovery_roots`] in order (lowest -> highest
+/// Scans the roots from `discovery_roots` in order (lowest -> highest
 /// priority), covering the AgentSkills convention (project `.agents/skills/`
 /// and user `~/.agents/skills/`) alongside codemason's own packs. Each pack is a
 /// directory containing a `SKILL.md` whose YAML frontmatter declares at least

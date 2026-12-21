@@ -10,6 +10,9 @@
 //! resolves those (prompt-command bodies included) into a list the session
 //! registers into its command surface. The skills bridge lives in
 //! [`crate::skill::effective_skill_dirs`], next to the skill discovery it feeds.
+//!
+//! [`plugin_commands`]: crate::plugin::plugin_commands
+//! [`plugin_mcp_servers`]: crate::plugin::plugin_mcp_servers
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -110,7 +113,7 @@ pub fn plugin_commands(working_dir: &Path, existing: &BTreeSet<String>) -> Vec<P
 /// because a surface that reports a plugin's MCP servers beside its other
 /// contributions (`/plugins list`) cannot recover the plugin id from the
 /// bridged id alone. The store is resolved through the same
-/// [`crate::skill::plugin_store_dirs`] funnel as the skills and commands bridges,
+/// `crate::skill::plugin_store_dirs` funnel as the skills and commands bridges,
 /// so every plugin surface of a session reads one store: the project root of the
 /// session's directory (a linked `git worktree` reads its main checkout's store)
 /// plus the user-global store.

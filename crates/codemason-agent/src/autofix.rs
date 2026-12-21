@@ -521,7 +521,7 @@ impl ForgeStatus {
 /// Reads request `number` of the repository at `remote`: state, head
 /// commit, failed CI jobs, conflict and review comments by anyone but the
 /// token's own user. Every list endpoint is read page by page, up to
-/// [`MAX_PAGES`] pages. When the token's user cannot be determined (for
+/// `MAX_PAGES` pages. When the token's user cannot be determined (for
 /// example a GitHub App installation token, which `/user` refuses), review
 /// comments are left out rather than the whole poll failing. Job logs are
 /// not read here; see [`fetch_job_log`].
@@ -637,7 +637,7 @@ async fn token_user(
     }
 }
 
-/// The last [`LOG_TAIL_LINES`] lines of a failed job's log, with
+/// The last `LOG_TAIL_LINES` lines of a failed job's log, with
 /// credentials redacted; `None` when the log cannot be read or is empty.
 pub async fn fetch_job_log(
     source: &RequestSource,
@@ -2680,7 +2680,7 @@ pub struct WatcherHeartbeat {
     /// Wake-ups published in the last tick.
     pub triggered: usize,
     /// Why a binding could not be polled in the last tick (no credentials,
-    /// an API error), at most [`MAX_PROBLEMS`].
+    /// an API error), at most `MAX_PROBLEMS`.
     pub problems: Vec<String>,
 }
 
@@ -3100,7 +3100,7 @@ impl AutofixWatcher {
     }
 
     /// Sets how long one tick may run before the bindings it has not reached
-    /// are deferred to the next one (see [`AutofixWatcher::tick_budget`]).
+    /// are deferred to the next one (see `AutofixWatcher::tick_budget`).
     ///
     /// The default is three poll periods (at least 30 s). Callers that need a
     /// tighter bound - a test, or an embedder with its own responsiveness

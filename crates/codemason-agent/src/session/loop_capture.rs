@@ -13,7 +13,7 @@
 //! On termination [`compute_change_summary`] compares the live workspace
 //! against the capture and produces the modified/created/deleted counts plus
 //! an aggregate diffstat that the processor publishes as
-//! [`Event::LoopChangeSummary`].
+//! [`Event::LoopChangeSummary`](codemason_types::event::Event::LoopChangeSummary).
 //!
 //! Dependencies: `codemason-storage` (snapshot capture/restore), `walkdir`
 //! (workspace walk), `similar` (diffstat), `tokio` (async git probe).
@@ -74,6 +74,9 @@ impl GitState {
 /// [`SessionProcessor::ensure_pre_loop_capture`] right before the loop's
 /// first write action, consulted on termination for the change summary, and
 /// consumed by the rollback flow (T-013).
+///
+/// [`SessionProcessor::ensure_pre_loop_capture`]:
+/// crate::session::processor::SessionProcessor::ensure_pre_loop_capture
 #[derive(Debug, Clone)]
 pub struct LoopCapture {
     /// The captured pre-loop file snapshot (`None` when the workspace walk
@@ -86,7 +89,7 @@ pub struct LoopCapture {
 /// Collect the workspace files under `dir` for capture or diffing.
 ///
 /// The walk is bounded (`MAX_WORKSPACE_FILES` files, 5 levels deep) and
-/// skips [`SKIP_DIRS`] so build outputs, dependency caches, and session
+/// skips `SKIP_DIRS` so build outputs, dependency caches, and session
 /// logs never enter a snapshot.
 #[must_use]
 pub fn workspace_files(dir: &Path) -> Vec<PathBuf> {
@@ -126,7 +129,7 @@ fn read_for_capture(path: &Path) -> Option<Vec<u8>> {
 /// Probe the workspace's git state (FR-018): the current branch and HEAD.
 ///
 /// Returns `None` when the workspace is not inside a git repository, git is
-/// not installed, or the probe exceeds [`GIT_PROBE_TIMEOUT_SECS`]. The
+/// not installed, or the probe exceeds `GIT_PROBE_TIMEOUT_SECS`. The
 /// caller warns the user in that case that rollback will be snapshot-only.
 #[must_use]
 pub async fn git_state(dir: &Path) -> Option<GitState> {
@@ -237,7 +240,7 @@ pub struct ChangeSummary {
 
 impl ChangeSummary {
     /// Render the aggregate diffstat line for
-    /// [`Event::LoopChangeSummary`].
+    /// [`Event::LoopChangeSummary`](codemason_types::event::Event::LoopChangeSummary).
     #[must_use]
     pub fn diffstat(&self) -> String {
         format!(

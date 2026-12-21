@@ -85,7 +85,7 @@ const OUTPUT_OPEN: &str = "\n\nOutput:\n```\n";
 /// Build the review prompt sent to the model after a bang command runs.
 ///
 /// The prompt presents the command and its combined output and asks the model
-/// to review for errors and resolve them.  Output longer than [`MAX_OUTPUT`]
+/// to review for errors and resolve them.  Output longer than `MAX_OUTPUT`
 /// is truncated (head + tail) to protect the context window.
 pub fn build_bang_command_prompt(command: &str, combined_output: &str) -> String {
     let truncated = truncate_command_output(combined_output);

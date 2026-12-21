@@ -5,7 +5,7 @@
 //! only the tool-execution *leaf* is dispatched through the [`ExecutionBackend`]
 //! trait. T-001 introduces the trait, the [`LocalBackend`] adapter over today's
 //! host behaviour, and resolution from a configured
-//! [`ExecutionBackendKind`](codemason_config::ExecutionBackendKind).
+//! [`ExecutionBackendKind`].
 //!
 //! T-002 adds the real container adapters: [`ContainerBackend`] runs tools inside
 //! a `podman`/`docker` sandbox whose workspace is a container-named volume, so the
