@@ -49,6 +49,9 @@ const AGENT_TIMEOUT_SECS: u64 = 3600;
 /// Seconds a command may run when its step sets no `timeout_secs`.
 const COMMAND_TIMEOUT_SECS: u64 = 120;
 
+/// Why an agent step fails in a process that runs no agents.
+pub(super) const NO_AGENTS: &str = "sub-agents are not available";
+
 /// Added to the prompt of a role check; [`parse_verdict`] reads the answer.
 const VERDICT_INSTRUCTIONS: &str = r#"Reply with only this JSON object and nothing else:
 {"verdict": "confirmed" | "contradicted" | "uncertain", "reason": "<one or two sentences>"}
@@ -136,7 +139,7 @@ pub async fn run_agent(
         reason: Some(reason),
     };
     let Some(manager) = env.processor.agent_manager.get() else {
-        return failed(String::new(), "sub-agents are not available".to_string());
+        return failed(String::new(), NO_AGENTS.to_string());
     };
     let max_steps = max_steps(env, role);
     let ended = manager

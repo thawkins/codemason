@@ -17,28 +17,29 @@
 //! When storage keeps failing, the runner stops its steps and leaves the run
 //! as it is. Its heartbeat then grows old and the run can be resumed.
 //!
-//! Dependencies: [`super::steps`] (running a step), `codemason-workflow`
+//! Dependencies: [`super::steps`] (running a step), [`super::progress`]
 //! (rules and templates), `codemason-storage` (run records).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, bail};
 use codemason_storage::{
-    SessionKind, Storage, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    SessionKind, Storage, WorkflowRunRow, WorkflowRunStatus, WorkflowStepStatus,
 };
-use codemason_workflow::{
-    Exit, Outcome, OutputView, Reference, Role, RunState, Step, Workflow, references, render,
-    skipped_output,
-};
+use codemason_workflow::{Exit, Outcome, Role, Step};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::MissedTickBehavior;
 
-use super::steps::{CommandEnd, StepEnv, StepResult, run_agent, run_command, run_role_check};
+use super::progress::Progress;
+use super::steps::{
+    CommandEnd, NO_AGENTS, StepEnv, StepResult, run_agent, run_command, run_role_check,
+};
 use crate::event::Event;
 use crate::session::processor::SessionProcessor;
+use crate::task::AgentManager;
 
 /// How long steps that were told to stop may take before they are aborted.
 const STOP_WAIT: Duration = Duration::from_secs(10);
@@ -225,8 +226,6 @@ struct RunningStep {
     step: String,
     attempt: u32,
     is_check: bool,
-    /// Its session, once it has one.
-    session: Arc<OnceLock<String>>,
 }
 
 /// What a step does, with its templates filled in.
@@ -255,33 +254,31 @@ type StepEnd = anyhow::Result<Option<StepResult>>;
 pub(super) struct Runner {
     env: StepEnv,
     run: Arc<OwnedRun>,
-    workflow: Arc<Workflow>,
-    inputs: BTreeMap<String, String>,
+    /// The workflow and every result read so far.
+    progress: Progress,
     timing: Timing,
-    state: RunState,
-    /// Finish order of the last step fed to `state`.
-    last_order: i64,
-    /// The last finished attempt of each step.
-    latest: BTreeMap<String, WorkflowStepRow>,
     /// Approvals that are recorded and not decided yet.
     waiting: BTreeSet<String>,
     tasks: JoinSet<StepEnd>,
     running: HashMap<Id, RunningStep>,
+    /// The session of every step this runner started, once it has one. Kept
+    /// after the step ended, which can have left agents in the background.
+    sessions: Vec<Arc<OnceLock<String>>>,
     agent_starts: u32,
     agent_limit_reached: bool,
+    time_limit_reached: bool,
     stop: watch::Sender<bool>,
     last_beat: Instant,
 }
 
 impl Runner {
     /// A runner for `row`, a run that the owner token `token` was just stored
-    /// for.
+    /// for. `progress` has the run's workflow and nothing finished.
     pub(super) fn new(
         env: StepEnv,
         row: WorkflowRunRow,
         token: String,
-        workflow: Arc<Workflow>,
-        inputs: BTreeMap<String, String>,
+        progress: Progress,
         timing: Timing,
     ) -> Self {
         Self {
@@ -293,16 +290,14 @@ impl Runner {
                 tick: timing.tick,
             }),
             env,
-            state: RunState::new(Arc::clone(&workflow)),
-            workflow,
-            inputs,
+            progress,
             timing,
-            last_order: 0,
-            latest: BTreeMap::new(),
             waiting: BTreeSet::new(),
             tasks: JoinSet::new(),
             running: HashMap::new(),
+            sessions: Vec::new(),
             agent_limit_reached: false,
+            time_limit_reached: false,
             stop: watch::Sender::new(false),
             last_beat: Instant::now(),
         }
@@ -352,22 +347,24 @@ impl Runner {
             .collect();
         let mut tick = tokio::time::interval(self.timing.tick);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut replaying = true;
         loop {
             if let Some(halt) = self.beat().await? {
                 return Ok(halt);
             }
-            if let Some(halt) = self.read_finished(replaying).await? {
+            if let Some(halt) = self.read_finished().await? {
                 return Ok(halt);
             }
-            replaying = false;
-            match self.state.outcome() {
+            match self.progress.state.outcome() {
                 Some(outcome) => {
                     if self.running.is_empty() {
                         return Ok(Halt::End(self.final_result(outcome)));
                     }
                 }
                 None => {
+                    // Not sooner: a run that has its outcome keeps it.
+                    if self.time_limit_reached {
+                        return Ok(time_limit());
+                    }
                     if let Some(halt) = self.start_steps().await? {
                         return Ok(halt);
                     }
@@ -397,7 +394,7 @@ impl Runner {
     }
 
     /// Report being alive, add the active time since the last report, and
-    /// learn whether the run must stop.
+    /// learn whether the run was lost or cancelled, or used up its time.
     async fn beat(&mut self) -> anyhow::Result<Option<Halt>> {
         let now = Instant::now();
         // A longer gap means that this process did not run, for example while
@@ -419,35 +416,29 @@ impl Runner {
         if beat.cancel_requested {
             return Ok(Some(Halt::Stop(Final::Cancelled)));
         }
-        if beat.active_ms >= i64::from(self.workflow.limits.minutes) * 60_000 {
-            let reason = "time limit reached".to_string();
-            return Ok(Some(Halt::Stop(Final::Failed(reason))));
-        }
+        let limit_ms = i64::from(self.progress.workflow.limits.minutes) * 60_000;
+        self.time_limit_reached = beat.active_ms >= limit_ms;
         Ok(None)
     }
 
     /// Feed the steps that finished since the last call to the rules engine.
-    /// While `replaying`, they finished before this runner and are not news.
-    async fn read_finished(&mut self, replaying: bool) -> anyhow::Result<Option<Halt>> {
-        let after = self.last_order;
+    async fn read_finished(&mut self) -> anyhow::Result<Option<Halt>> {
+        let after = self.progress.last_order;
         let rows = self
             .run
             .store(move |s, run| s.finished_workflow_steps(&run.row.id, after))
             .await?;
+        // The heartbeat stored by the claim. What finished by then is not news:
+        // whoever recorded it has told the frontends. A decision is often
+        // stored in the same millisecond as the claim that follows it.
+        let claimed_ms = self.run.row.heartbeat_ms;
         for row in rows {
-            let exit = row.exit.as_deref().and_then(Exit::parse);
-            let applied = match exit {
-                Some(exit) => self.state.apply(&row.step, exit).map_err(|e| e.to_string()),
-                None => Err(format!("step `{}` has no known exit", row.step)),
-            };
-            if let Err(e) = applied {
+            if let Err(e) = self.progress.apply(row.clone()) {
                 // Resuming would read the same records, so the run is over.
-                let reason = format!("the stored results do not fit the workflow: {e}");
-                return Ok(Some(Halt::Stop(Final::Failed(reason))));
+                return Ok(Some(Halt::Stop(Final::Failed(format!("{e:#}")))));
             }
-            self.last_order = row.finish_order.unwrap_or(self.last_order);
             self.waiting.remove(&row.step);
-            if !replaying {
+            if row.ended_ms.is_some_and(|ended| ended > claimed_ms) {
                 self.run.publish(
                     Some(&row.step),
                     row.session_id.as_deref(),
@@ -455,15 +446,15 @@ impl Runner {
                     row.reason.as_deref(),
                 );
             }
-            self.latest.insert(row.step.clone(), row);
         }
         Ok(None)
     }
 
     /// Start every step that should run now and may.
     async fn start_steps(&mut self) -> anyhow::Result<Option<Halt>> {
-        let parallel = usize::try_from(self.workflow.limits.parallel).unwrap_or(usize::MAX);
-        for step in self.state.active() {
+        let parallel =
+            usize::try_from(self.progress.workflow.limits.parallel).unwrap_or(usize::MAX);
+        for step in self.progress.state.active() {
             if self.agent_limit_reached {
                 break;
             }
@@ -491,7 +482,7 @@ impl Runner {
                 Work::Agent { is_check, .. } => (true, *is_check),
                 Work::Command { is_check, .. } => (false, *is_check),
             };
-            if is_agent && self.agent_starts >= self.workflow.limits.agent_starts {
+            if is_agent && self.agent_starts >= self.progress.workflow.limits.agent_starts {
                 self.agent_limit_reached = true;
                 break;
             }
@@ -508,14 +499,18 @@ impl Runner {
             if let Some(halt) = self.beat().await? {
                 return Ok(Some(halt));
             }
+            if self.time_limit_reached {
+                return Ok(Some(time_limit()));
+            }
             self.run.publish(Some(&step), None, running.as_str(), None);
             let session = Arc::new(OnceLock::new());
+            self.sessions.push(Arc::clone(&session));
             let context = StepContext {
                 env: self.env.clone(),
                 run: Arc::clone(&self.run),
                 step: step.clone(),
                 attempt,
-                session: Arc::clone(&session),
+                session,
                 stop: self.stop.subscribe(),
             };
             let task = self.tasks.spawn(context.execute(work));
@@ -525,7 +520,6 @@ impl Runner {
                     step,
                     attempt,
                     is_check,
-                    session,
                 },
             );
         }
@@ -555,19 +549,25 @@ impl Runner {
     /// For a workflow that validation does not accept.
     fn work(&self, step: &str) -> anyhow::Result<Work> {
         let role = |name: &str| {
-            let role = self.workflow.roles.get(name);
+            let role = self.progress.workflow.roles.get(name);
             role.cloned()
                 .with_context(|| format!("unknown role `{name}`"))
         };
         Ok(
-            match self.workflow.steps.get(step).context("unknown step")? {
+            match self
+                .progress
+                .workflow
+                .steps
+                .get(step)
+                .context("unknown step")?
+            {
                 Step::Agent {
                     role: name,
                     prompt,
                     timeout_secs,
                 } => Work::Agent {
                     role: role(name)?,
-                    prompt: self.fill(prompt)?,
+                    prompt: self.progress.fill(prompt)?,
                     timeout_secs: *timeout_secs,
                     is_check: false,
                 },
@@ -590,38 +590,17 @@ impl Runner {
                     },
                     (None, Some(name), Some(prompt)) => Work::Agent {
                         role: role(name)?,
-                        prompt: self.fill(prompt)?,
+                        prompt: self.progress.fill(prompt)?,
                         timeout_secs: *timeout_secs,
                         is_check: true,
                     },
-                    (None, _, _) => anyhow::bail!("the check has neither a command nor a role"),
+                    (None, _, _) => bail!("the check has neither a command nor a role"),
                 },
                 Step::Approval { message } => Work::Approval {
-                    message: self.fill(message)?,
+                    message: self.progress.fill(message)?,
                 },
             },
         )
-    }
-
-    /// Fill `template` with the inputs and what each step it reads shows now.
-    fn fill(&self, template: &str) -> anyhow::Result<String> {
-        let mut outputs = BTreeMap::new();
-        for reference in references(template)? {
-            let Reference::StepOutput(step) = reference else {
-                continue;
-            };
-            let output = match self.state.output_view(&step) {
-                OutputView::Latest => self
-                    .latest
-                    .get(&step)
-                    .and_then(|row| row.output.clone())
-                    .unwrap_or_default(),
-                OutputView::Skipped => skipped_output(&step),
-                OutputView::Empty => String::new(),
-            };
-            outputs.insert(step, output);
-        }
-        Ok(render(template, &self.inputs, &outputs)?)
     }
 
     /// Store how a step ended. Returns `false` when the run was lost.
@@ -666,7 +645,7 @@ impl Runner {
     /// Leave the run to whoever decides its approvals. Returns `false` when
     /// something happened that this runner has not seen yet.
     async fn park(&self) -> anyhow::Result<bool> {
-        let seen = self.last_order;
+        let seen = self.progress.last_order;
         self.run
             .store(move |s, run| s.park_workflow_run(&run.row.id, &run.token, seen))
             .await
@@ -677,7 +656,11 @@ impl Runner {
         match outcome {
             Outcome::Completed => Final::Completed,
             Outcome::Failed { step, exit } => {
-                let reason = self.latest.get(&step).and_then(|row| row.reason.as_deref());
+                let reason = self
+                    .progress
+                    .latest
+                    .get(&step)
+                    .and_then(|row| row.reason.as_deref());
                 let ended = format!("step `{step}` ended as {}", exit.as_str());
                 Final::Failed(match reason {
                     Some(reason) => format!("{ended}: {reason}"),
@@ -738,16 +721,15 @@ impl Runner {
     async fn stop_steps(&mut self, scope: Scope) {
         self.stop.send_replace(true);
         let deadline = Instant::now() + STOP_WAIT;
-        let mut sessions = BTreeSet::new();
         loop {
-            self.cancel_agents(scope, &mut sessions).await;
+            self.cancel_agents(scope).await;
             if self.tasks.is_empty() {
                 return;
             }
             if Instant::now() >= deadline {
                 tracing::warn!(run = %self.run.row.id, "aborting workflow steps that did not stop");
                 self.tasks.shutdown().await;
-                self.cancel_agents(scope, &mut sessions).await;
+                self.cancel_agents(scope).await;
                 return;
             }
             self.beat_while_stopping(scope).await;
@@ -779,10 +761,8 @@ impl Runner {
         }
     }
 
-    /// Tell the agents in `scope` to stop. `sessions` collects the sessions of
-    /// this runner's steps, because a step that ended can have left agents
-    /// running below it.
-    async fn cancel_agents(&self, scope: Scope, sessions: &mut BTreeSet<String>) {
+    /// Tell the agents in `scope` to stop.
+    async fn cancel_agents(&self, scope: Scope) {
         let Some(manager) = self.env.processor.agent_manager.get() else {
             return;
         };
@@ -790,19 +770,19 @@ impl Runner {
             manager.cancel_tree(&self.env.run_session_id).await;
             return;
         }
-        sessions.extend(
-            self.running
-                .values()
-                .filter_map(|r| r.session.get().cloned()),
-        );
+        let sessions: BTreeSet<&str> = self
+            .sessions
+            .iter()
+            .filter_map(|session| session.get().map(String::as_str))
+            .collect();
         for task in manager.tasks_snapshot().await {
-            if sessions.contains(&task.child_session_id)
+            if sessions.contains(task.child_session_id.as_str())
                 && let Err(e) = manager.cancel_agent(&task.id).await
             {
                 tracing::debug!(task = %task.id, error = %e, "the agent has already ended");
             }
         }
-        for session in sessions.iter() {
+        for session in sessions {
             manager.cancel_tree(session).await;
         }
     }
@@ -855,10 +835,13 @@ impl StepContext {
         timeout_secs: Option<u64>,
         is_check: bool,
     ) -> StepEnd {
+        let Some(manager) = self.env.processor.agent_manager.get() else {
+            return Ok(Some(not_run(is_check, NO_AGENTS.to_string())));
+        };
         let _permit = tokio::select! {
             biased;
             () = stopped(&mut self.stop) => return Ok(None),
-            permit = agent_permit(&self.env.processor) => permit?,
+            permit = agent_permit(manager) => permit?,
         };
         let config = self.env.processor.load_config_cached();
         // An unknown name would run as a blank agent without its restrictions.
@@ -883,25 +866,32 @@ impl StepContext {
             }
         };
         let record = async {
-            match session.await {
-                Ok(id) => self
-                    .run
-                    .record_session(&self.step, self.attempt, &id)
-                    .await
-                    .map(Some),
-                // The agent never got a session, so storage failed.
-                Err(_) => Ok(None),
+            let Ok(id) = session.await else {
+                return false;
+            };
+            let recorded = self.run.record_session(&self.step, self.attempt, &id);
+            // Only the link to the session is missing then. Storing the result
+            // finds out whether storage or the run is really gone.
+            if let Err(e) = recorded.await {
+                tracing::warn!(
+                    run = %self.run.row.id,
+                    step = %self.step,
+                    error = %e,
+                    "the session of a workflow step was not recorded"
+                );
             }
+            true
         };
-        let (result, recorded) = tokio::join!(run, record);
-        match recorded? {
-            Some(_) => Ok(Some(result)),
-            None => Err(anyhow!(
+        let (result, has_session) = tokio::join!(run, record);
+        if !has_session {
+            // Creating the session is the agent's first use of storage.
+            bail!(
                 "could not start the agent of step `{}`: {}",
                 self.step,
                 result.reason.unwrap_or_default()
-            )),
+            );
         }
+        Ok(Some(result))
     }
 
     /// Run a command in a session of its own.
@@ -961,6 +951,11 @@ fn not_run(is_check: bool, reason: String) -> StepResult {
     }
 }
 
+/// The end of a run that used up its time.
+fn time_limit() -> Halt {
+    Halt::Stop(Final::Failed("time limit reached".to_string()))
+}
+
 /// Return once the runner tells its steps to stop, or is gone.
 async fn stopped(stop: &mut watch::Receiver<bool>) {
     // INTENTIONAL: an error means that the runner is gone, a reason to stop.
@@ -971,12 +966,8 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 /// share. There are as many as background agents are allowed, fixed when the
 /// first is asked for. An agent cannot start a workflow in this process, so
 /// no holder ever waits for another place.
-async fn agent_permit(processor: &SessionProcessor) -> anyhow::Result<OwnedSemaphorePermit> {
+async fn agent_permit(manager: &AgentManager) -> anyhow::Result<OwnedSemaphorePermit> {
     static PLACES: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    let manager = processor
-        .agent_manager
-        .get()
-        .context("sub-agents are not available")?;
     let places = PLACES.get_or_init(|| Arc::new(Semaphore::new(manager.max_background().max(1))));
     Ok(Arc::clone(places).acquire_owned().await?)
 }

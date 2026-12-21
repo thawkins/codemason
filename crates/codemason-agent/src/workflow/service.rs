@@ -6,7 +6,8 @@
 //! several services can work side by side.
 //!
 //! Dependencies: [`super::discovery`] (files), `super::runner` (advancing a
-//! run), `codemason-storage` (run records), `codemason-workflow` (inputs).
+//! run), `super::progress` (rebuilding a run from its records),
+//! `codemason-storage` (run records), `codemason-workflow` (inputs).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -17,12 +18,13 @@ use codemason_storage::{
     CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, Storage, WorkflowRunRow,
     WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
-use codemason_workflow::{Exit, Workflow, resolve_inputs};
+use codemason_workflow::{Exit, Outcome, resolve_inputs};
 use tokio::task::JoinHandle;
 
 use super::discovery::{
     LoadedWorkflow, WorkflowError, WorkflowInfo, list_workflows, load_workflow,
 };
+use super::progress::{Progress, approval_text};
 use super::runner::{RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
 use crate::session::processor::SessionProcessor;
@@ -101,14 +103,24 @@ pub struct RunReport {
     pub status: DisplayStatus,
     /// Every attempt of every step, by start time.
     pub steps: Vec<WorkflowStepRow>,
-    /// Ids of the approvals that wait for a decision.
-    pub waiting: Vec<String>,
+    /// The approvals that wait for a decision.
+    pub waiting: Vec<WaitingApproval>,
 }
 
-/// What a stored run needs to continue, read from its own records.
-struct Plan {
-    workflow: Arc<Workflow>,
-    inputs: BTreeMap<String, String>,
+/// An approval that waits for a decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingApproval {
+    /// Id of the step.
+    pub step: String,
+    /// What the person is asked, with the templates filled in. When that text
+    /// cannot be rebuilt from the stored run, this says why.
+    pub message: String,
+}
+
+/// The step ids of `waiting`, for a message.
+fn step_list(waiting: &[WaitingApproval]) -> String {
+    let steps: Vec<&str> = waiting.iter().map(|w| w.step.as_str()).collect();
+    steps.join(", ")
 }
 
 /// Starts, continues and reports workflow runs.
@@ -210,11 +222,8 @@ impl WorkflowService {
                     .context("the new run was not stored")
             })
             .await?;
-        let plan = Plan {
-            workflow: Arc::clone(&loaded.workflow),
-            inputs,
-        };
-        Ok(self.launch(row, token, plan, prompts))
+        let progress = Progress::new(Arc::clone(&loaded.workflow), inputs);
+        Ok(self.launch(row, token, progress, prompts))
     }
 
     /// Approve or reject a waiting approval and, when nobody advances the run,
@@ -243,21 +252,27 @@ impl WorkflowService {
         prompts: PromptMode,
     ) -> Result<Decided, WorkflowError> {
         let report = self.report(self.find(run).await?).await?;
-        let row = report.run;
-        if row.status.is_final() {
-            return Err(already_ended(&row));
+        let before = report.run;
+        let id = before.id.clone();
+        if before.status.is_final() {
+            return Err(already_ended(&before));
+        }
+        if report.waiting.is_empty() && report.status == DisplayStatus::Interrupted {
+            return Err(WorkflowError::Refused(format!(
+                "run `{id}` has nothing left to decide but was interrupted; continue it with `resume`"
+            )));
         }
         // Before anything is stored, so that a stored decision can be used.
-        let plan = plan(&row)?;
+        let progress = stored_progress(&before)?;
         let step = match (step, report.waiting.as_slice()) {
             (Some(step), _) => step.to_string(),
-            (None, [only]) => only.clone(),
+            (None, [only]) => only.step.clone(),
             (None, []) => {
-                let why = format!("run `{}` is not waiting for a decision", row.id);
+                let why = format!("run `{id}` is not waiting for a decision");
                 return Err(WorkflowError::Refused(why));
             }
             (None, several) => {
-                let why = format!("several steps wait; name one of: {}", several.join(", "));
+                let why = format!("several steps wait; name one of: {}", step_list(several));
                 return Err(WorkflowError::Refused(why));
             }
         };
@@ -266,58 +281,87 @@ impl WorkflowService {
         } else {
             Exit::Rejected
         };
-        let (id, decided, note) = (row.id.clone(), step.clone(), note.to_string());
-        let outcome = self
-            .processor
-            .storage_op(move |s| {
-                s.decide_workflow_step(&id, &decided, exit.as_str(), &note, now_ms())
-            })
-            .await?;
+        let outcome = {
+            let (id, step, note) = (id.clone(), step.clone(), note.to_string());
+            self.processor
+                .storage_op(move |s| {
+                    s.decide_workflow_step(&id, &step, exit.as_str(), &note, now_ms())
+                })
+                .await?
+        };
         match outcome {
             DecideOutcome::Recorded => {}
             DecideOutcome::NotWaiting => {
                 let why = format!("step `{step}` is not waiting for a decision");
                 return Err(WorkflowError::Refused(why));
             }
-            DecideOutcome::RunEnded => return Err(already_ended(&self.reread(&row.id).await?)),
+            DecideOutcome::RunEnded => return Err(already_ended(&self.reread(&id).await?)),
         }
 
         // The decision is stored. A runner that parks at this moment either
         // saw it, or has parked by now and leaves the run to this process.
-        let mut row = self.reread(&row.id).await?;
-        if row.status == WorkflowRunStatus::Waiting {
-            if let Some((row, token)) = self.claim(&row.id).await? {
-                publish_update(
-                    &self.processor,
-                    &row,
-                    Some(&step),
-                    None,
-                    exit.as_str(),
-                    None,
-                );
-                return Ok(Decided::Continued(self.launch(row, token, plan, prompts)));
-            }
-            // Someone else decided too and claimed the run with both decisions.
-            row = self.reread(&row.id).await?;
+        let row = self.reread(&id).await?;
+        if row.status.is_final() && !self.was_used(&row, &step).await? {
+            return Err(already_ended(&row));
         }
-        match row.status {
-            WorkflowRunStatus::Running if !self.is_live(&row) => {
-                publish_update(
-                    &self.processor,
-                    &row,
-                    Some(&step),
-                    None,
-                    exit.as_str(),
-                    None,
-                );
-                Ok(Decided::NeedsResume)
+        // A runner tells what was decided since it claimed the run. It is the
+        // same runner as before the decision, or this process has to tell.
+        let told = report.status == DisplayStatus::Running
+            && (row.owner == before.owner || row.status.is_final());
+        if !told {
+            let exit = exit.as_str();
+            publish_update(&self.processor, &row, Some(&step), None, exit, None);
+        }
+        let row = if row.status == WorkflowRunStatus::Waiting {
+            if let Some((row, token)) = self.claim(&id).await? {
+                let handle = self.launch(row, token, progress, prompts);
+                return Ok(Decided::Continued(handle));
             }
+            // Someone else claimed the run with this decision, or ended it.
+            let row = self.reread(&id).await?;
+            if row.status.is_final() && !self.was_used(&row, &step).await? {
+                return Err(already_ended(&row));
+            }
+            row
+        } else {
+            row
+        };
+        Ok(match row.status {
+            WorkflowRunStatus::Running if !self.is_live(&row) => Decided::NeedsResume,
             WorkflowRunStatus::Running
             | WorkflowRunStatus::Waiting
             | WorkflowRunStatus::Completed
-            | WorkflowRunStatus::Failed => Ok(Decided::Stored),
-            WorkflowRunStatus::Cancelled => Err(already_ended(&row)),
+            | WorkflowRunStatus::Failed
+            | WorkflowRunStatus::Cancelled => Decided::Stored,
+        })
+    }
+
+    /// Whether the decision on `step` counted in the ended run `row`. It did
+    /// not when the run was cancelled, reached a limit or had failed before.
+    async fn was_used(&self, row: &WorkflowRunRow, step: &str) -> Result<bool, WorkflowError> {
+        match row.status {
+            // Completed only after every approval that was asked.
+            WorkflowRunStatus::Completed => return Ok(true),
+            WorkflowRunStatus::Failed => {}
+            WorkflowRunStatus::Running
+            | WorkflowRunStatus::Waiting
+            | WorkflowRunStatus::Cancelled => return Ok(false),
         }
+        let id = row.id.clone();
+        let finished = self
+            .processor
+            .storage_op(move |s| s.finished_workflow_steps(&id, 0))
+            .await?;
+        let mut progress = Progress::from_run(row)?;
+        let mut used = false;
+        for finished in finished {
+            if finished.step == step {
+                used = progress.state.outcome().is_none();
+            }
+            progress.apply(finished)?;
+        }
+        let failed = matches!(progress.state.outcome(), Some(Outcome::Failed { .. }));
+        Ok(used && failed)
     }
 
     /// Cancel a run. Its runner, in whichever process it is, stops the steps.
@@ -362,12 +406,11 @@ impl WorkflowService {
     pub async fn resume(&self, run: &str, prompts: PromptMode) -> Result<RunHandle, WorkflowError> {
         let report = self.report(self.find(run).await?).await?;
         let id = report.run.id.clone();
-        let live = || WorkflowError::Refused(format!("run `{id}` is still running"));
         match report.status {
             DisplayStatus::Interrupted => {}
-            DisplayStatus::Running => return Err(live()),
+            DisplayStatus::Running => return Err(self.still_running(&report.run)),
             DisplayStatus::Waiting => {
-                let waiting = report.waiting.join(", ");
+                let waiting = step_list(&report.waiting);
                 let why = format!("run `{id}` waits for a decision on: {waiting}");
                 return Err(WorkflowError::Refused(why));
             }
@@ -375,16 +418,16 @@ impl WorkflowService {
                 return Err(already_ended(&report.run));
             }
         }
-        let plan = plan(&report.run)?;
+        let progress = stored_progress(&report.run)?;
         // Someone else can have resumed or cancelled it since.
         match self.claim(&id).await? {
-            Some((row, token)) => Ok(self.launch(row, token, plan, prompts)),
+            Some((row, token)) => Ok(self.launch(row, token, progress, prompts)),
             None => {
                 let row = self.reread(&id).await?;
                 Err(if row.status.is_final() {
                     already_ended(&row)
                 } else {
-                    live()
+                    self.still_running(&row)
                 })
             }
         }
@@ -495,7 +538,7 @@ impl WorkflowService {
         &self,
         row: WorkflowRunRow,
         token: String,
-        plan: Plan,
+        progress: Progress,
         prompts: PromptMode,
     ) -> RunHandle {
         let env = StepEnv {
@@ -505,7 +548,7 @@ impl WorkflowService {
             prompts,
         };
         let run_id = row.id.clone();
-        let runner = Runner::new(env, row, token, plan.workflow, plan.inputs, self.timing);
+        let runner = Runner::new(env, row, token, progress, self.timing);
         RunHandle {
             run_id,
             task: tokio::spawn(runner.run()),
@@ -514,6 +557,20 @@ impl WorkflowService {
 
     fn is_live(&self, row: &WorkflowRunRow) -> bool {
         is_live(row, self.stale_before())
+    }
+
+    /// The refusal to resume `row`. Its process can have died a moment ago:
+    /// only an old heartbeat shows that.
+    fn still_running(&self, row: &WorkflowRunRow) -> WorkflowError {
+        let silent_ms = now_ms().saturating_sub(row.heartbeat_ms).max(0);
+        let left_ms = row.heartbeat_ms.saturating_sub(self.stale_before()).max(0);
+        WorkflowError::Refused(format!(
+            "run `{}` counts as still running: it was last heard of {} seconds ago. If its \
+             process may have stopped, `resume` works in {} seconds",
+            row.id,
+            silent_ms / 1000,
+            left_ms / 1000 + 1
+        ))
     }
 
     /// The oldest heartbeat that a live runner can have now.
@@ -547,19 +604,14 @@ fn is_live(row: &WorkflowRunRow, stale_before: i64) -> bool {
 ///
 /// [`WorkflowError::Refused`] when its folder is gone: its steps would fail
 /// and end the run. [`WorkflowError::Internal`] when the records are broken.
-fn plan(row: &WorkflowRunRow) -> Result<Plan, WorkflowError> {
+fn stored_progress(row: &WorkflowRunRow) -> Result<Progress, WorkflowError> {
     if !std::path::Path::new(&row.working_dir).is_dir() {
         return Err(WorkflowError::Refused(format!(
             "run `{}` works in {}, which does not exist",
             row.id, row.working_dir
         )));
     }
-    let workflow = Workflow::parse(&row.source).context("cannot read the stored workflow")?;
-    let inputs = serde_json::from_str(&row.inputs_json).context("cannot read the stored inputs")?;
-    Ok(Plan {
-        workflow: Arc::new(workflow),
-        inputs,
-    })
+    Ok(Progress::from_run(row)?)
 }
 
 /// Read the steps of the run `row` and decide what to show for it.
@@ -569,10 +621,14 @@ fn read_report(
     stale_before: i64,
 ) -> anyhow::Result<RunReport> {
     let steps = storage.workflow_steps(&row.id)?;
-    let waiting: Vec<String> = steps
+    let waiting: Vec<WaitingApproval> = steps
         .iter()
         .filter(|step| step.status == WorkflowStepStatus::Waiting)
-        .map(|step| step.step.clone())
+        .map(|step| WaitingApproval {
+            step: step.step.clone(),
+            message: approval_text(&row, &steps, &step.step)
+                .unwrap_or_else(|e| format!("(the text of this approval cannot be shown: {e:#})")),
+        })
         .collect();
     let status = match row.status {
         WorkflowRunStatus::Running if is_live(&row, stale_before) => DisplayStatus::Running,

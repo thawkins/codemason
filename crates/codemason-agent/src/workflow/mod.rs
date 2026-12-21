@@ -6,6 +6,7 @@
 //! `codemason-storage` (run records).
 
 pub mod discovery;
+mod progress;
 mod runner;
 pub mod service;
 #[doc(hidden)]
@@ -15,5 +16,7 @@ pub use discovery::{
     LoadedWorkflow, Scope, WorkflowError, WorkflowInfo, list_workflows, load_workflow,
 };
 pub use runner::{RunEnd, Timing};
-pub use service::{Decided, DisplayStatus, RunHandle, RunReport, WorkflowService, split_note};
+pub use service::{
+    Decided, DisplayStatus, RunHandle, RunReport, WaitingApproval, WorkflowService, split_note,
+};
 pub use steps::{PromptMode, StepResult, parse_verdict};
