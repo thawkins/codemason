@@ -372,16 +372,13 @@ impl AutofixRow {
     ///
     /// # Returns
     ///
-    /// The state it is in once it is no longer open, what woke it last, its
-    /// wake-up counts and whether its session is archived, e.g.
-    /// `["merged", "CI failed", "ci 2"]`; empty when the request has nothing to
-    /// say past where it is.
+    /// What woke it last, its wake-up counts and whether its session is
+    /// archived, e.g. `["CI failed", "ci 2"]`; empty when the request has
+    /// nothing to say past where it is. A merged or closed state is not among
+    /// them: the card's badge says it.
     #[must_use]
     pub fn trail_facts(&self) -> Vec<String> {
         let mut parts = Vec::new();
-        if self.state != "open" && !self.state.is_empty() {
-            parts.push(self.state.clone());
-        }
         if let Some(trigger) = &self.last_trigger {
             parts.push(trigger.clone());
         }
@@ -450,6 +447,21 @@ impl AutofixRow {
             lines.push(MORE_WAKEUPS.to_string());
         }
         lines
+    }
+
+    /// Whether the request has a wake-up section to show: it has been woken, or
+    /// its history could not be read.
+    ///
+    /// A request that was never woken has nothing to report, so neither the
+    /// caption nor a "none yet" line is drawn for it. An unreadable history is
+    /// not the same fact, so it still says so.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the pane draws the section under the card.
+    #[must_use]
+    pub fn has_wakeup_section(&self) -> bool {
+        self.history_unreadable || self.more_wakeups || !self.wakeups.is_empty()
     }
 
     /// The line drawn when [`Self::wakeup_lines`] is empty: [`NO_WAKEUPS`], or
@@ -679,8 +691,8 @@ impl AutofixPanelView {
     ///
     /// The header lines, then one line per section heading and per row: the
     /// row's status line, its supporting line, its attempt counts when it has
-    /// any, and its wake-ups under [`WAKEUPS_LABEL`] - or [`NO_WAKEUPS`] when it
-    /// has had none. Those are the rows the pane draws, so this length is what
+    /// any, and its wake-ups under [`WAKEUPS_LABEL`] when it has a section
+    /// ([`AutofixRow::has_wakeup_section`]). Those are the rows the pane draws, so this length is what
     /// bounds its scroll offset.
     #[must_use]
     pub fn text_lines(&self, now: DateTime<Utc>) -> Vec<String> {
@@ -709,6 +721,9 @@ impl AutofixPanelView {
                 let attempts = row.attempts_text();
                 if !attempts.is_empty() {
                     lines.push(attempts);
+                }
+                if !row.has_wakeup_section() {
+                    continue;
                 }
                 lines.push(WAKEUPS_LABEL.to_string());
                 let wakeups = row.wakeup_lines(now);

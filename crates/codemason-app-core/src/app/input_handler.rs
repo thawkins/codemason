@@ -1052,8 +1052,8 @@ impl App {
     /// Scroll the visible side panel up by one step (`LogScrollUp`).
     ///
     /// A flagged Context or Auto-fix tab is in front of the side panels, so it
-    /// is the one scrolled. Their offsets count rows from the top, so "up"
-    /// lowers them (the Log's counts lines from the bottom).
+    /// is the one scrolled. Their offsets, and the Tasks panel's, count rows
+    /// from the top, so "up" lowers them (the Log's counts lines from the bottom).
     fn scroll_side_panel_up(&mut self) {
         if self.show_context_panel {
             self.context_scroll_offset =
@@ -1064,7 +1064,7 @@ impl App {
         } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_tasks_panel {
-            self.tasks_scroll_offset = self.tasks_scroll_offset.saturating_add(SCROLL_STEP_LINES);
+            self.tasks_scroll_offset = self.tasks_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         } else if self.show_memory {
             // Memory panel shares the LogScrollUp / LogScrollDown
             // key bindings with the other side panels (FR-009).
@@ -1104,7 +1104,7 @@ impl App {
         } else if self.show_log {
             self.log_scroll_offset = self.log_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         } else if self.show_tasks_panel {
-            self.tasks_scroll_offset = self.tasks_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
+            self.tasks_scroll_offset = self.tasks_scroll_offset.saturating_add(SCROLL_STEP_LINES);
         } else if self.show_memory {
             self.memory_scroll_offset = self.memory_scroll_offset.saturating_sub(SCROLL_STEP_LINES);
         }

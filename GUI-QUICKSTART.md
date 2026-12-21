@@ -447,7 +447,8 @@ and the app's shortcuts do not act behind it. On macOS the menu bar also
 carries About and Quit (`Cmd+Q`).
 
 The ribbon's **View** tab holds **Theme**. The side panels are their own tabs in
-the left column (Sessions, Context, Auto-fix, Log, Tasks, Memory), so
+the left column (Sessions, Context, Auto-fix, Log, Tasks, Memory), each with its
+count in parentheses, beside the name or under it when the column is narrow, so
 the ribbon and the macOS menu bar carry no panel toggles: a panel is opened by
 clicking its tab or by its shortcut.
 
@@ -995,7 +996,8 @@ You can also press **`Ctrl+C`** to arm quit mode, then **`Ctrl+D`** to ask.
 
 Press **`Alt+L` | `Cmd+Shift+L`** to toggle the **Log pane**, docked on the right by default.
 
-The Log panel shows a time-stamped, color-coded stream of runtime events:
+The Log panel shows a time-stamped (local time), color-coded stream of runtime
+events:
 
 | Level     | Meaning                  |
 | --------- | ------------------------ |
@@ -1013,6 +1015,7 @@ the main chat pane.
 
 ### Interacting with the Log panel
 
+- Rest the pointer on a line that runs past the pane's edge to read all of it.
 - **`Scroll`** with the mouse wheel or drag the scrollbar.
 - Press **`Alt+L` | `Cmd+Shift+L`** again to hide the pane.
 - `Ctrl+PageUp` / `Ctrl+PageDown` scroll the log.
@@ -1024,21 +1027,25 @@ the main chat pane.
 Press **`Alt+I` | `Cmd+Shift+I`** to toggle the **TASKS pane**.
 
 The TASKS panel lists tasks for the current session, fetched from the
-SQLite-backed storage on every render. Each row shows:
+SQLite-backed storage on every render. A `2 of 5 done` line sits above the
+cards, which are ordered active, blocked, to do, done. Each card shows:
 
 ```text
-<status> #<id> <subject> (owner)  blocked by #id, …
+[status]                 #<number> - owner
+<subject>
+-> <active form>
+Blocked by #<number> <subject>, ...
 ```
 
-The status is a short word in a fixed-width column, so every subject starts in
-the same column. Completed subjects are dimmed.
+The number is the task's place in the order the tasks were created. Completed
+subjects are dimmed.
 
 | Stored status     | Shown as  | Color  |
 | ----------------- | --------- | ------ |
-| `pending`         | `todo`    | Yellow |
-| `in_progress`     | `active`  | Cyan   |
-| `completed`       | `done`    | Green  |
-| blocked (derived) | `blocked` | Red    |
+| `pending`         | `To do`   | Yellow |
+| `in_progress`     | `Active`  | Cyan   |
+| `completed`       | `Done`    | Green  |
+| blocked (derived) | `Blocked` | Red    |
 
 A task is **blocked** when its `blocked_by` list is non-empty and at least one
 blocker is not yet `completed`. Blocked-ness is derived at read time — there is
@@ -1243,19 +1250,19 @@ v codemason
 
 - A leader row reads `team-leader: <team>`. Click its triangle (or press
   `Left`/`Right` on it) to hide or show its teammates. A leader whose run
-  has stopped while its team is still active is drawn greyed with
+  has stopped while its team is still active is drawn muted with
   `(stopped)`; once its team is cleaned up its teammates go and the leader
-  stays, greyed with `(done)`, until its parent session is archived or
+  stays, muted with `(done)`, until its parent session is archived or
   deleted, also after codemason restarts.
 - A teammate row is drawn like a sub-agent row: the agent icon, the
   teammate's name (with `(plan)`, `(paused)` or `(blocked)` when that
   applies) and the first line of its work, dimmed. A teammate that has not
   started yet (a swarm subtask waiting on its dependencies) is a dimmed
   placeholder that cannot be opened.
-- A finished sub-agent stays listed under its session, greyed with
+- A finished sub-agent stays listed under its session, muted with
   `(done)`, `(failed)` or `(cancelled)`; click it to read its output.
 - A background shell task is listed under the session that started it with
-  a terminal icon and `shell: <command>`, greyed once it has finished.
+  a terminal icon and `shell: <command>`, muted once it has finished.
 - Click a leader or teammate row (or press `Enter` on it) to open that
   agent's session and watch its output live. A prompt typed there goes to
   that agent as a direct user turn, not to your primary session: a busy

@@ -1,5 +1,35 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- GUI Tasks panel: cards are ordered active, blocked, to do, done, under a
+  `2 of 5 done` line. Each card carries its number (`#3`), and a blocked card
+  names the open tasks it waits on (`Blocked by #3 Write the docs`) instead of
+  their UUIDs. The panel opens at its top, and `Ctrl+PageUp`/`Ctrl+PageDown`
+  count from there.
+- GUI Log panel: times are local rather than unmarked UTC, the list has the
+  other panes' padding, and a line cut at the pane's edge shows its whole
+  message on hover.
+- GUI Auto-fix panel: a request that was never woken no longer lists
+  `No wake-ups yet` under its card, and a merged or closed request is badged
+  `Merged` or `Closed` instead of `on`.
+- GUI Context panel: every category has a colour of its own, from the theme's
+  categorical set. System prompt and Skills were the same blue in both default
+  themes.
+
+### Fixed
+
+- GUI left column: tab names were cut (`Sess...`, `Cont...`) while the strip had
+  room. The tabs use the whole strip, and when it is too narrow for every title
+  on one line each count is centred under its name instead. Below about 380 points
+  of width a name is still cut, with the full title on hover.
+- GUI Sessions panel: the pull-request count and state colours on a selected or
+  hovered row reach 4.5:1 in every built-in theme (3.3:1 before in the light
+  theme), and finished or stopped agents are drawn in the muted text colour
+  instead of at 38% opacity.
+
 ## [1.0.196] - 2026-12-20
 
 ### Fixed

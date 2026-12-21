@@ -31,7 +31,7 @@ use craft_keymap::Platform;
 use craft_ui::docking::{Location, PanelState, Placement};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// The window the panel tests draw in.
@@ -966,4 +966,45 @@ fn test_autofix_panel_alt_x_shows_and_hides_the_pane() {
         PanelState::Front
     );
     assert_eq!(rig.harness.state().app().session.input, "");
+}
+
+#[test]
+fn test_log_panel_shows_local_time_and_the_whole_line_on_hover() {
+    let tail = "the end of the line";
+    let message = format!("{} {tail}", "a long line ".repeat(60));
+    let mut rig = rig(|_, app| app.show_log = true);
+    rig.logs
+        .send(TuiLogRecord {
+            level: tracing::Level::WARN,
+            message: message.clone(),
+        })
+        .expect("send log record");
+    rig.harness.run();
+
+    let stamp = rig.harness.state().app().log_entries[0]
+        .timestamp
+        .with_timezone(&chrono::Local)
+        .format("%H:%M:%S")
+        .to_string();
+    let row = rig.harness.get_by_label_contains(tail);
+    let label = row.accesskit_node().value().unwrap_or_default();
+    assert!(label.starts_with(&stamp), "{stamp} is not first in {label}");
+    let row = row.rect();
+    assert_eq!(rig.harness.query_all_by_label(&message).count(), 0);
+
+    rig.harness
+        .hover_at(egui::pos2(row.left() + 20.0, row.center().y));
+    rig.harness.run_steps(60);
+    rig.harness.get_by_label(&message);
+}
+
+#[test]
+fn test_log_hover_text_stops_at_a_length_a_tooltip_can_show() {
+    use codemason_gui::panels::log::hover_text;
+    assert_eq!(hover_text("short"), "short");
+    // Multi-byte characters: the cut falls between two of them.
+    let long = "\u{e9}".repeat(3000);
+    let shown = hover_text(&long);
+    assert_eq!(shown.chars().count(), 2003);
+    assert!(shown.ends_with("..."));
 }

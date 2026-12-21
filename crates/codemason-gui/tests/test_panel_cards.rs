@@ -270,11 +270,12 @@ fn test_task_cards_are_laid_out_as_cards_with_room_between_them() {
             first.height() >= least,
             "the card is not card-sized: {first:?}"
         );
-        // The cards are stacked in order, each starting below the one before
+        // The cards are stacked in order, the active task first, each starting
+        // below the one before
         // and never overlapping it: the height each reserves is the room it
         // draws in.
         assert!(
-            first.bottom() <= second.top() && second.bottom() <= third.top(),
+            second.bottom() <= first.top() && first.bottom() <= third.top(),
             "cards overlap or are out of order: {first:?} {second:?} {third:?}"
         );
         // A task in progress has its active form under its title.
@@ -295,7 +296,7 @@ fn test_task_card_paints_its_title_when_its_facts_are_cut() {
     draw(&mut app, tasks_ui, |harness| {
         let output = harness.output();
         assert!(
-            was_cut(output, owner).contains(&true),
+            was_cut(output, &format!("#1 - {owner}")).contains(&true),
             "the owner name was not cut, so the test proves nothing"
         );
         assert!(
@@ -642,4 +643,87 @@ fn test_memory_panel_keeps_the_cursor_in_view() {
             "the cursor's card was not scrolled into view: {after:?} in {pane:?}"
         );
     });
+}
+
+/// An App with a finished, a blocked, a pending and an active task, stored in
+/// that order. The blocked one waits on the finished and the pending one.
+fn app_with_a_blocked_task() -> App {
+    let app = app_with_tasks(&[("Read the spec", "completed", "")]);
+    for (id, title, status, blocked_by) in [
+        ("t-1", "Ship it", "pending", vec!["t-0", "t-2"]),
+        ("t-2", "Write the docs", "pending", vec![]),
+        ("t-3", "Fix the parser", "in_progress", vec![]),
+    ] {
+        let blocked_by: Vec<String> = blocked_by.into_iter().map(str::to_string).collect();
+        app.storage
+            .create_task(
+                id,
+                SESSION,
+                title,
+                "",
+                status,
+                None,
+                None,
+                "{}",
+                &blocked_by,
+            )
+            .expect("store task");
+    }
+    app
+}
+
+#[test]
+fn test_tasks_panel_lists_the_active_task_first_and_the_finished_last() {
+    let mut app = app_with_a_blocked_task();
+    draw(&mut app, tasks_ui, |harness| {
+        let tops = [
+            "Fix the parser",
+            "Ship it",
+            "Write the docs",
+            "Read the spec",
+        ]
+        .map(|title| harness.get_by_label_contains(title).rect().top());
+        assert!(tops.is_sorted(), "active, blocked, to do, done: {tops:?}");
+        harness.get_by_label("1 of 4 done");
+    });
+}
+
+#[test]
+fn test_tasks_panel_numbers_its_cards_and_names_the_open_blocker() {
+    let mut app = app_with_a_blocked_task();
+    draw(&mut app, tasks_ui, |harness| {
+        for number in ["#1", "#2", "#3", "#4"] {
+            assert!(was_painted(harness.output(), number), "{number}");
+        }
+        // The finished dependency no longer holds it up, so it is not named.
+        assert!(was_painted(
+            harness.output(),
+            "Blocked by #3 Write the docs"
+        ));
+    });
+}
+
+#[test]
+fn test_tasks_panel_opens_at_its_first_card_and_follows_the_scroll_keys() {
+    // More tasks than the pane shows. It used to open at the newest card,
+    // which is the end of the list the active task is now at the top of.
+    let mut tasks = vec![("Older task", "completed", ""); 20];
+    tasks.push(("The active task", "in_progress", ""));
+    let app = app_with_tasks(&tasks);
+    let palette = support_material::palette();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(360.0, 640.0))
+        .build_ui_state(move |ui, app: &mut App| tasks_ui(ui, app, &palette), app);
+    harness.run();
+    let top = |harness: &Harness<'static, App>| {
+        harness
+            .get_by_label_contains("The active task")
+            .rect()
+            .top()
+    };
+    let before = top(&harness);
+    assert!((0.0..200.0).contains(&before), "not at the top: {before}");
+    harness.state_mut().tasks_scroll_offset = 5;
+    harness.run();
+    assert!(top(&harness) < before, "the offset did not scroll the list");
 }

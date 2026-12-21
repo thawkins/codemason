@@ -724,3 +724,33 @@ fn painted_text(rig: &Rig, needle: &str) -> egui::Rect {
         })
         .unwrap_or_else(|| panic!("{needle:?} is painted"))
 }
+
+#[test]
+fn test_sessions_row_actions_gui_finished_agent_name_is_readable() {
+    // A finished agent's row is still opened and read. It used to be painted at
+    // the Material disabled opacity, about 2.3:1 on the light theme.
+    let rig = rig_with("finished_ink", add_finished);
+    let faint: Vec<(String, egui::Color32)> = rig
+        .harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.job.text.contains("finder") => Some(text),
+            _ => None,
+        })
+        .flat_map(|text| {
+            let name = text.galley.job.text.clone();
+            text.galley
+                .job
+                .sections
+                .iter()
+                .map(move |section| (name.clone(), section.format.color))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(!faint.is_empty(), "the finished row was not painted");
+    for (name, colour) in faint {
+        assert_eq!(colour.a(), 255, "{name} is painted see-through: {colour:?}");
+    }
+}

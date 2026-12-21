@@ -7,12 +7,13 @@
 mod support;
 
 use codemason_app_core::app::App;
+use codemason_app_core::autofix_panel::NO_WAKEUPS;
 use codemason_app_core::autofix_panel::{AutofixPanelView, AutofixWatcherView, READ_ERROR_TEXT};
 use codemason_gui::Shell;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::{
     AUTOFIX_LABEL, AUTOMERGE_FACT, CHECK_NOW, CHECKING_NOW, EMPTY_ACTION, EMPTY_RESUME_ACTION,
-    EMPTY_TEXT, NO_WAKEUPS, OPEN_SESSION, REMOVE, RESUME, WAKEUPS_LABEL, card_max_height,
+    EMPTY_TEXT, OPEN_SESSION, REMOVE, RESUME, WAKEUPS_LABEL, card_max_height,
 };
 use codemason_storage::{DedupScope, SessionRequest, Storage};
 use craft_keymap::Platform;
@@ -1785,13 +1786,42 @@ fn test_autofix_panel_lists_the_wakeups_under_their_card() {
 }
 
 #[test]
-fn test_autofix_panel_says_when_a_request_has_no_wakeup_yet() {
-    // The standard window's three requests have never been woken, and each card
-    // says so rather than leaving its wake-up list looking truncated.
+fn test_autofix_panel_draws_no_wakeup_section_for_a_request_never_woken() {
+    // The standard window's three requests have never been woken. The same
+    // caption and "none yet" line under every card said nothing three times.
     let rig = rig();
-    assert_eq!(
-        rig.harness.get_all_by_label(NO_WAKEUPS).count(),
-        3,
-        "one per request"
+    assert_eq!(rig.harness.query_all_by_label(NO_WAKEUPS).count(), 0);
+    assert_eq!(rig.harness.query_all_by_label(WAKEUPS_LABEL).count(), 0);
+}
+
+#[test]
+fn test_autofix_panel_badges_a_merged_request_with_its_state() {
+    // The Auto-fix mode outlives the merge, so a merged request used to read
+    // `on` beside a watcher that no longer polls it.
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let mut app = {
+        let _enter = runtime.enter();
+        support::make_app()
+    };
+    let dir = checkout("merged-badge");
+    let mut merged = request("s-merged", "acme/app", 1);
+    merged.state = "merged".to_string();
+    bind_all(
+        &app.storage,
+        &[
+            ("s-merged".to_string(), dir.clone(), merged),
+            ("s-open".to_string(), dir, request("s-open", "acme/app", 2)),
+        ],
     );
+    app.sidebar.visible = true;
+    app.set_autofix_panel_shown(true);
+    let mut rig = rig_of(runtime, app);
+    rig.harness.run_steps(3);
+    let merged = rig.harness.get_by_label("PR #1 - Fix 1  Merged");
+    let description = merged.accesskit_node().description().unwrap_or_default();
+    assert!(
+        !description.contains("merged"),
+        "the badge says it, so the facts do not repeat it: {description}"
+    );
+    rig.harness.get_by_label("PR #2 - Fix 2  on");
 }

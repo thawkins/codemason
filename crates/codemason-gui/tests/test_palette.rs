@@ -1,9 +1,12 @@
 //! Tests for `codemason_gui::palette`: the GUI colours of each `ThemeColor`
 //! come from the theme's tokens.
 
+use codemason_app_core::context_panel::ContextCategory;
 use codemason_app_core::styled::ThemeColor;
 use codemason_app_core::theme_tokens::{Rgb, ThemeCatalog, ThemeSelection, contrast_ratio};
 use codemason_gui::palette::{Palette, TEXT_CONTRAST, mix, readable_text, rgb, to_rgb};
+use codemason_gui::panels::context::category_colour;
+use codemason_gui::panels::sessions::row_ink;
 use egui::Color32;
 
 /// The palette of the built-in theme `name`.
@@ -236,4 +239,56 @@ fn test_palette_readable_text_lifts_only_what_it_must() {
     let lifted = readable_text(surface, p.error);
     assert_ne!(lifted, p.error);
     assert!(contrast_ratio(to_rgb(lifted), to_rgb(surface)) >= TEXT_CONTRAST);
+}
+
+#[test]
+fn test_palette_row_ink_reads_on_a_highlighted_session_row() {
+    // The PR count is 11-point text on the `secondary_container` pill, where
+    // the light theme's own success green reaches only 3.3:1.
+    for name in ThemeCatalog::builtin().names() {
+        let p = palette(name);
+        let pill = rgb(p.m3.secondary_container);
+        let ink = row_ink(&p);
+        for (role, colour) in [
+            ("muted", ink.muted),
+            ("accent", ink.accent),
+            ("success", ink.success),
+            ("warning", ink.warning),
+            ("error", ink.error),
+            ("info", ink.info),
+            ("tertiary", rgb(ink.m3.tertiary)),
+        ] {
+            let ratio = contrast_ratio(to_rgb(colour), to_rgb(pill));
+            assert!(ratio >= TEXT_CONTRAST, "{name} {role}: {ratio:.2}");
+        }
+    }
+}
+
+#[test]
+fn test_palette_context_categories_have_a_colour_each() {
+    // System prompt and Skills were one blue in both default themes, so the
+    // usage bar's segments could not be told apart.
+    let categories = [
+        ContextCategory::SystemPrompt,
+        ContextCategory::Memory,
+        ContextCategory::BuiltInTools,
+        ContextCategory::McpTools,
+        ContextCategory::Skills,
+        ContextCategory::History,
+        ContextCategory::Instructions,
+        ContextCategory::ToolMetadata,
+        ContextCategory::Unattributed,
+    ];
+    for name in ThemeCatalog::builtin().names() {
+        let p = palette(name);
+        for (index, one) in categories.iter().enumerate() {
+            for other in &categories[index + 1..] {
+                assert_ne!(
+                    category_colour(*one, &p),
+                    category_colour(*other, &p),
+                    "{name}: {one:?} and {other:?}"
+                );
+            }
+        }
+    }
 }
