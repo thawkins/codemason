@@ -18,7 +18,7 @@ struct XdgGuard(Option<std::ffi::OsString>);
 impl XdgGuard {
     fn set(path: &Path) -> Self {
         let previous = std::env::var_os("XDG_CONFIG_HOME");
-        // SAFETY: process-global mutation; the caller holds crate::global_env_lock().
+        // SAFETY: process-global mutation; the caller holds the binary-wide env lock.
         unsafe { std::env::set_var("XDG_CONFIG_HOME", path) };
         Self(previous)
     }
