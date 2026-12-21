@@ -87,7 +87,7 @@ fn unknown_repeat_from() {
 #[test]
 fn bad_ids() {
     let i = check("../x", "{}", &cmd("Build!"), "");
-    assert!(has(&i, Some("Build!"), Severity::Error, "id"));
+    assert!(has(&i, Some("Build!"), Severity::Error, "step id `Build!`"));
     assert!(has(&i, None, Severity::Error, "../x"));
 }
 
@@ -262,4 +262,114 @@ fn reports_all_faults() {
     let steps = r#""build":{"type":"agent","role":"ghost","prompt":"p"}"#;
     let i = run(steps, &link("build", "done", "nowhere"));
     assert_eq!(errs(&i), 2, "{i:?}");
+}
+
+#[test]
+fn bad_role_and_input_names() {
+    let text = r#"{"version":1,"name":"w","roles":{"My Role":{"agent":"general"}},
+        "inputs":{"Goal":{}},"steps":{"a":{"type":"command","run":"x"}}}"#;
+    let i = validate(&Workflow::parse(text).unwrap());
+    assert!(
+        has(&i, None, Severity::Error, "role name `My Role`"),
+        "{i:?}"
+    );
+    assert!(has(&i, None, Severity::Error, "input name `Goal`"), "{i:?}");
+    assert_eq!(errs(&i), 2, "{i:?}");
+}
+
+#[test]
+fn command_check_with_a_prompt() {
+    let i = run(r#""c":{"type":"check","run":"x","prompt":"p"}"#, "");
+    assert!(has(&i, Some("c"), Severity::Error, "prompt"), "{i:?}");
+    assert_eq!(errs(&i), 1, "{i:?}");
+}
+
+/// An approval step showing `message`.
+fn approval(id: &str, message: &str) -> String {
+    format!(r#""{id}":{{"type":"approval","message":"{message}"}}"#)
+}
+
+#[test]
+fn template_in_run() {
+    let steps = r#""a":{"type":"command","run":"echo {{inputs.goal}}"},
+        "b":{"type":"check","run":"echo {{"}"#;
+    let i = run(steps, "");
+    for id in ["a", "b"] {
+        assert!(
+            has(&i, Some(id), Severity::Error, "not allowed in run"),
+            "{i:?}"
+        );
+    }
+    assert_eq!(errs(&i), 2, "{i:?}");
+}
+
+#[test]
+fn unknown_template_names() {
+    // Every kind of templated text is checked, and every fault is reported.
+    let bad = "{{inputs.ghost}} {{env.HOME}} {{steps.nope.output}}";
+    let steps = format!(
+        r#""a":{{"type":"agent","role":"r","prompt":"{bad}"}},
+        "b":{{"type":"check","role":"r","prompt":"{bad}"}},{}"#,
+        approval("c", bad)
+    );
+    let i = run(&steps, "");
+    for id in ["a", "b", "c"] {
+        for frag in ["unknown input `ghost`", "env.HOME", "unknown step `nope`"] {
+            assert!(
+                has(&i, Some(id), Severity::Error, frag),
+                "{id} {frag}: {i:?}"
+            );
+        }
+    }
+    assert_eq!(errs(&i), 9, "{i:?}");
+}
+
+#[test]
+fn template_reads_only_earlier_steps() {
+    let steps = format!(
+        "{},{},{}",
+        cmd("a"),
+        cmd("b"),
+        approval("z", "{{steps.a.output}}")
+    );
+    // Indirect ancestor: fine.
+    let links = format!("{},{}", link("a", "done", "b"), link("b", "done", "z"));
+    assert_eq!(errs(&run(&steps, &links)), 0, "{:?}", run(&steps, &links));
+    // Unrelated step, later step, and the step itself: errors.
+    for links in [link("b", "done", "z"), link("z", "approved", "a")] {
+        let i = run(&steps, &links);
+        assert!(has(&i, Some("z"), Severity::Error, "step `a`"), "{i:?}");
+        assert_eq!(errs(&i), 1, "{i:?}");
+    }
+    let i = run(&approval("z", "{{steps.z.output}}"), "");
+    assert!(has(&i, Some("z"), Severity::Error, "step `z`"), "{i:?}");
+}
+
+#[test]
+fn template_reads_the_check_that_repeats_it() {
+    let reader = r#""build":{"type":"agent","role":"r","prompt":"{{steps.rv.output}}"}"#;
+    let links = link("build", "done", "rv");
+    let i = run(&format!("{reader},{}", rcheck("rv", "build", 3)), &links);
+    assert_eq!(errs(&i), 0, "{i:?}");
+    // A later check that does not repeat the reader cannot be read.
+    let i = run(
+        &format!(r#"{reader},"rv":{{"type":"check","run":"x"}}"#),
+        &links,
+    );
+    assert!(
+        has(&i, Some("build"), Severity::Error, "step `rv`"),
+        "{i:?}"
+    );
+    // Nor can one whose loop starts after the reader.
+    let steps = format!("{reader},{},{}", cmd("mid"), rcheck("rv", "mid", 3));
+    let links = format!(
+        "{},{}",
+        link("build", "done", "mid"),
+        link("mid", "done", "rv")
+    );
+    let i = run(&steps, &links);
+    assert!(
+        has(&i, Some("build"), Severity::Error, "step `rv`"),
+        "{i:?}"
+    );
 }

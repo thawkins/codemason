@@ -6,5 +6,9 @@
 
 #[path = "test_model.rs"]
 mod test_model;
+#[path = "test_state.rs"]
+mod test_state;
+#[path = "test_template.rs"]
+mod test_template;
 #[path = "test_validate.rs"]
 mod test_validate;

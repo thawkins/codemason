@@ -73,10 +73,10 @@ fn duplicate_role_and_input_are_errors() {
     let roles =
         r#"{"version":1,"name":"w","roles":{"r":{"agent":"a"},"r":{"agent":"b"}},"steps":{}}"#;
     let err = Workflow::parse(roles).unwrap_err();
-    assert!(err.to_string().contains('r'), "{err}");
+    assert!(err.to_string().contains("duplicate id `r`"), "{err}");
     let inputs = r#"{"version":1,"name":"w","inputs":{"goal":{},"goal":{}},"steps":{}}"#;
     let err = Workflow::parse(inputs).unwrap_err();
-    assert!(err.to_string().contains("goal"), "{err}");
+    assert!(err.to_string().contains("duplicate id `goal`"), "{err}");
 }
 
 #[test]

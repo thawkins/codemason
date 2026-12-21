@@ -1,11 +1,12 @@
-//! Structural validation of a parsed [`Workflow`].
+//! Validation of a parsed [`Workflow`]: its structure and its templates.
 //!
 //! [`validate`] reports every fault it finds, each tied to the step it
-//! concerns. Template checks are not done here.
+//! concerns.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Step, Workflow, is_valid_id};
+use crate::template::{Reference, scan};
 
 /// How serious an [`Issue`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,14 +38,15 @@ fn error(step: Option<&str>, message: String) -> Issue {
 
 /// Check `workflow` and return every issue found (empty when it is clean).
 ///
-/// Path-based rules (loops, parallel warnings) are skipped when the links
-/// contain a cycle, since paths are not meaningful then.
+/// Path-based rules (loops, reading only earlier steps, parallel warnings) are
+/// skipped when the links contain a cycle, since paths are not meaningful then.
 pub fn validate(workflow: &Workflow) -> Vec<Issue> {
     let mut issues = Vec::new();
     check_names(workflow, &mut issues);
     check_limits_and_timeouts(workflow, &mut issues);
     check_steps(workflow, &mut issues);
     check_links(workflow, &mut issues);
+    check_templates(workflow, &mut issues);
     match find_cycle(workflow) {
         Some(members) => issues.push(error(
             members.first().map(String::as_str),
@@ -52,6 +54,7 @@ pub fn validate(workflow: &Workflow) -> Vec<Issue> {
         )),
         None => {
             check_loops(workflow, &mut issues);
+            check_template_order(workflow, &mut issues);
             check_parallel_writers(workflow, &mut issues);
         }
     }
@@ -75,6 +78,14 @@ fn check_names(wf: &Workflow, issues: &mut Vec<Issue>) {
         issues.push(error(
             Some(id),
             format!("step id `{id}` must be lowercase letters, digits, - or _"),
+        ));
+    }
+    let roles = wf.roles.keys().map(|name| ("role", name));
+    let inputs = wf.inputs.keys().map(|name| ("input", name));
+    for (kind, name) in roles.chain(inputs).filter(|(_, name)| !is_valid_id(name)) {
+        issues.push(error(
+            None,
+            format!("{kind} name `{name}` must be lowercase letters, digits, - or _"),
         ));
     }
 }
@@ -130,7 +141,14 @@ fn check_steps(wf: &Workflow, issues: &mut Vec<Issue>) {
                             issues.push(error(Some(id), "check with a role needs a prompt".into()));
                         }
                     }
-                    (None, Some(_)) => {}
+                    (None, Some(_)) => {
+                        if prompt.is_some() {
+                            issues.push(error(
+                                Some(id),
+                                "check with a run cannot have a prompt".into(),
+                            ));
+                        }
+                    }
                 }
                 if let Some(rep) = repeat {
                     if !(2..=10).contains(&rep.max_attempts) {
@@ -188,6 +206,70 @@ fn check_links(wf: &Workflow, issues: &mut Vec<Issue>) {
                 Some(&link.from),
                 format!("duplicate link on `{}` to `{}`", link.on.as_str(), link.to),
             ));
+        }
+    }
+}
+
+/// The text of a step that may contain templates.
+fn templated_text(step: &Step) -> Option<&str> {
+    match step {
+        Step::Agent { prompt, .. } => Some(prompt),
+        Step::Command { .. } => None,
+        Step::Check { prompt, .. } => prompt.as_deref(),
+        Step::Approval { message } => Some(message),
+    }
+}
+
+/// Placeholders must be known and name things that exist; `run` has none.
+fn check_templates(wf: &Workflow, issues: &mut Vec<Issue>) {
+    for (id, step) in &wf.steps {
+        let run = match step {
+            Step::Command { run, .. } => Some(run),
+            Step::Check { run, .. } => run.as_ref(),
+            Step::Agent { .. } | Step::Approval { .. } => None,
+        };
+        if run.is_some_and(|run| run.contains("{{")) {
+            // Text inserted into a shell command could inject commands.
+            issues.push(error(
+                Some(id),
+                "templates (`{{`) are not allowed in run".into(),
+            ));
+        }
+        for found in templated_text(step).into_iter().flat_map(scan) {
+            let message = match found {
+                Err(e) => e.to_string(),
+                Ok(Reference::Input(name)) if !wf.inputs.contains_key(&name) => {
+                    format!("template reads unknown input `{name}`")
+                }
+                Ok(Reference::StepOutput(name)) if !wf.steps.contains_key(&name) => {
+                    format!("template reads unknown step `{name}`")
+                }
+                Ok(Reference::Input(_) | Reference::StepOutput(_)) => continue,
+            };
+            issues.push(error(Some(id), message));
+        }
+    }
+}
+
+/// A template may read a step on a path leading to it, or a check whose loop
+/// repeats it.
+fn check_template_order(wf: &Workflow, issues: &mut Vec<Issue>) {
+    for (id, step) in &wf.steps {
+        let before = wf.reach(id, true);
+        for found in templated_text(step).into_iter().flat_map(scan) {
+            // Bad placeholders and unknown steps are already reported.
+            if let Ok(Reference::StepOutput(read)) = found
+                && wf.steps.contains_key(&read)
+                && !before.contains(read.as_str())
+                && !wf.loop_body(&read).contains(id.as_str())
+            {
+                issues.push(error(
+                    Some(id),
+                    format!(
+                        "template reads step `{read}`, which neither comes before this step nor repeats it"
+                    ),
+                ));
+            }
         }
     }
 }

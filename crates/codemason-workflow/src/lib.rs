@@ -1,13 +1,22 @@
-//! Workflow file format, parsing and validation for codemason.
+//! Workflow file format, validation, templates and run rules for codemason.
 //!
 //! This crate is pure: no I/O, no async. It owns the types a workflow file
-//! deserializes into ([`model`]) and the checks that decide whether a file is
-//! runnable ([`validate`]). Dependencies: `serde`, `serde_json`, `thiserror`.
+//! deserializes into ([`model`]), the checks that decide whether a file is
+//! runnable ([`mod@validate`]), the text inserted into prompts ([`template`]) and
+//! the rules for what runs next ([`state`]). Dependencies: `serde`,
+//! `serde_json`, `thiserror`.
 
 #![deny(unsafe_code)]
 
 pub mod model;
+pub mod state;
+pub mod template;
 pub mod validate;
 
 pub use model::{Exit, Input, Limits, Link, ParseError, Repeat, Role, Step, Workflow, is_valid_id};
+pub use state::{Outcome, OutputView, RunState, StateError};
+pub use template::{
+    InputError, Reference, TemplateError, references, render, resolve_inputs, skipped_output,
+    split_inputs,
+};
 pub use validate::{Issue, Severity, validate};
