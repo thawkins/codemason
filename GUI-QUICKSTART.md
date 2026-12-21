@@ -447,7 +447,8 @@ and the app's shortcuts do not act behind it. On macOS the menu bar also
 carries About and Quit (`Cmd+Q`).
 
 The ribbon's **View** tab holds **Theme**. The side panels are their own tabs in
-the left column (Sessions, Context, Auto-fix, Log, Tasks, Memory), so
+the left column (Sessions, Context, Auto-fix, Log, Tasks, Memory), each with its
+count in parentheses, beside the name or under it when the column is narrow, so
 the ribbon and the macOS menu bar carry no panel toggles: a panel is opened by
 clicking its tab or by its shortcut.
 
