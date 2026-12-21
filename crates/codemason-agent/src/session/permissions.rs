@@ -752,6 +752,12 @@ tokio::task_local! {
 }
 
 tokio::task_local! {
+    /// Set while nobody is there to answer a prompt (see
+    /// [`without_permission_prompts`]).
+    static NO_PERMISSION_PROMPTS: ();
+}
+
+tokio::task_local! {
     /// Where the permission checks of the current dispatch report the
     /// decisions the activity log records (see [`with_permission_log`]).
     static PERMISSION_LOG: Option<PermissionDecisionSink>;
@@ -840,10 +846,21 @@ where
     PERMISSION_CALL.scope(call, check).await
 }
 
+/// Run `fut` with nobody to answer permission prompts: a
+/// [`check_permission_with_prompt`] call that would ask is refused at once,
+/// and no request is published. Rules, `--yes` and YOLO mode decide as they
+/// do elsewhere.
+///
+/// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+pub async fn without_permission_prompts<F: std::future::Future>(fut: F) -> F::Output {
+    NO_PERMISSION_PROMPTS.scope((), fut).await
+}
+
 /// Drive one interactive permission prompt: publish a
 /// `PermissionRequested` event and wait for the matching
 /// `PermissionReplied` event up to `timeout_secs`; a timeout counts as
-/// denial (FR-015: the intervention defaults to the safe choice).
+/// denial (FR-015: the intervention defaults to the safe choice). Inside
+/// [`without_permission_prompts`] it denies without asking.
 ///
 /// "Always" grants recorded via the reply are stored permanently on the
 /// checker.
@@ -856,6 +873,16 @@ async fn prompt_for_permission(
     tool_name: &str,
     timeout_secs: u64,
 ) -> Result<PermissionAction> {
+    if NO_PERMISSION_PROMPTS.try_with(|()| ()).is_ok() {
+        log_decision(
+            tool_name,
+            permission,
+            codemason_types::activity::Principal::Policy,
+            false,
+        );
+        return Ok(PermissionAction::Deny);
+    }
+
     let request_id = Uuid::new_v4().to_string();
     let mut rx = event_bus.subscribe();
 

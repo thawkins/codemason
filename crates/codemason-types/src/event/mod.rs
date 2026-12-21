@@ -1279,6 +1279,26 @@ pub enum Event {
         /// Why this was extracted.
         reason: String,
     },
+    /// A workflow run, or one of its steps, changed state.
+    WorkflowRunUpdated {
+        /// Session that started the run, or the run's own session when it was
+        /// started from the command line.
+        session_id: String,
+        /// The run.
+        run_id: String,
+        /// The run's own session, parent of its step sessions.
+        run_session_id: String,
+        /// Workflow name.
+        workflow: String,
+        /// The step that changed; `None` when the run itself did.
+        step_id: Option<String>,
+        /// Session the step runs in, once it has one.
+        step_session_id: Option<String>,
+        /// A run status, or a step status or exit when `step_id` is set.
+        status: String,
+        /// The text of an approval, or the reason a run ended.
+        message: Option<String>,
+    },
 }
 
 /// Which pull/merge request an [`Event::AutofixTrigger`] was published for.
@@ -1553,6 +1573,7 @@ impl Event {
             Self::ModelDownloadStarted { .. } => "ModelDownloadStarted",
             Self::ModelDownloadProgress { .. } => "ModelDownloadProgress",
             Self::ModelDownloadFinished { .. } => "ModelDownloadFinished",
+            Self::WorkflowRunUpdated { .. } => "WorkflowRunUpdated",
         }
     }
 
@@ -1645,7 +1666,8 @@ impl Event {
             | Self::SecurityVerdict { session_id, .. }
             | Self::ModelDownloadStarted { session_id, .. }
             | Self::ModelDownloadProgress { session_id, .. }
-            | Self::ModelDownloadFinished { session_id, .. } => Some(session_id.as_str()),
+            | Self::ModelDownloadFinished { session_id, .. }
+            | Self::WorkflowRunUpdated { session_id, .. } => Some(session_id.as_str()),
             Self::CompressionStarted { session_id, .. }
             | Self::CompressionFinished { session_id, .. } => Some(session_id.as_str()),
             Self::ProviderLoadingStarted { .. } | Self::ProviderLoadingFinished { .. } => None,

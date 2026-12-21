@@ -877,6 +877,8 @@ mod test_wait_agents_suspended;
 
 #[path = "test_watchdog_status_branches.rs"]
 mod test_watchdog_status_branches;
+#[path = "test_workflow_hooks.rs"]
+mod test_workflow_hooks;
 
 #[path = "test_team_watchdog_timeout.rs"]
 mod test_team_watchdog_timeout;

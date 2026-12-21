@@ -18,6 +18,7 @@
 //!       \- SubagentComplete event published
 //! ```
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2078,6 +2079,30 @@ impl AgentManager {
                     "Cancelling sub-agent task (session cleanup)"
                 );
             }
+        }
+    }
+
+    /// Cancels the running tasks of `root_session_id` and of every session
+    /// below it. [`Self::cancel_all`] reaches direct children only.
+    ///
+    /// The tree is followed through the registered tasks, finished ones
+    /// included. Below a finished task that [`Self::drain_completed`] already
+    /// removed, nothing is found.
+    pub async fn cancel_tree(&self, root_session_id: &str) {
+        let tasks = self.tasks_snapshot().await;
+        let mut visited = HashSet::new();
+        let mut pending = vec![root_session_id];
+        while let Some(session_id) = pending.pop() {
+            if !visited.insert(session_id) {
+                continue;
+            }
+            self.cancel_all(session_id).await;
+            pending.extend(
+                tasks
+                    .iter()
+                    .filter(|task| task.parent_session_id == session_id)
+                    .map(|task| task.child_session_id.as_str()),
+            );
         }
     }
 

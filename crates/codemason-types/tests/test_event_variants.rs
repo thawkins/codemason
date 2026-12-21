@@ -832,13 +832,27 @@ fn all_variants() -> Vec<(Event, &'static str, Option<&'static str>)> {
             "ModelDownloadFinished",
             Some("s"),
         ),
+        variant(
+            Event::WorkflowRunUpdated {
+                session_id: s("s"),
+                run_id: s("r"),
+                run_session_id: s("run-session"),
+                workflow: s("release"),
+                step_id: None,
+                step_session_id: None,
+                status: s("completed"),
+                message: None,
+            },
+            "WorkflowRunUpdated",
+            Some("s"),
+        ),
     ]
 }
 
 #[test]
 fn type_name_matches_every_variant() {
     let all = all_variants();
-    assert_eq!(all.len(), 82, "variant table drifted from the enum");
+    assert_eq!(all.len(), 83, "variant table drifted from the enum");
     // The enum declares the same number of labels in `type_name`.
     for (event, expected, _) in &all {
         assert_eq!(
