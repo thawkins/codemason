@@ -177,6 +177,7 @@ impl RunState {
     ///
     /// A repeating check that sent its loop back stays [`OutputView::Latest`]
     /// while its next attempt is undecided, so the steps it repeats can read why.
+    /// An id that is not in the workflow returns [`OutputView::Empty`].
     pub fn output_view(&self, step: &str) -> OutputView {
         if self.finished.contains_key(step) {
             return OutputView::Latest;

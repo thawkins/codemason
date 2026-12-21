@@ -6,7 +6,7 @@ use codemason_workflow::{
     Exit, Outcome, OutputView, RunState, Severity, StateError, Workflow, validate,
 };
 
-use Exit::{Approved, Confirmed, Contradicted, Done, Failed, Uncertain};
+use Exit::{Approved, Confirmed, Contradicted, Done, Failed, Rejected, Uncertain};
 
 const FIXTURE: &str = include_str!("fixtures/implement-and-review.json");
 
@@ -159,6 +159,23 @@ fn unlinked_failure_fails_the_run() {
         s.apply("ghost", Done),
         Err(StateError::UnknownStep("ghost".into()))
     );
+}
+
+#[test]
+fn unlinked_check_and_approval_exits_end_the_run() {
+    let check = r#"{"type":"check","run":"x"}"#;
+    let approval = r#"{"type":"approval","message":"ok?"}"#;
+    for (step, exit, expected) in [
+        (check, Confirmed, Some(Outcome::Completed)),
+        (approval, Approved, Some(Outcome::Completed)),
+        (check, Uncertain, failed("s", Uncertain)),
+        (approval, Rejected, failed("s", Rejected)),
+    ] {
+        let text = format!(r#"{{"version":1,"name":"w","steps":{{"s":{step}}},"links":[]}}"#);
+        let mut s = RunState::new(Arc::new(Workflow::parse(&text).unwrap()));
+        apply_all(&mut s, &[("s", exit)]);
+        assert_eq!(s.outcome(), expected, "{exit:?}");
+    }
 }
 
 #[test]
@@ -320,9 +337,10 @@ type Fresh = fn() -> RunState;
 
 #[test]
 fn replay_matches_live_state() {
-    let runs: [(Fresh, &[(&str, Exit)]); 3] = [
+    let runs: [(Fresh, &[&str], &[(&str, Exit)]); 3] = [
         (
             example,
+            &["build", "test", "review", "accept"],
             &[
                 ("build", Done),
                 ("test", Done),
@@ -335,6 +353,7 @@ fn replay_matches_live_state() {
         ),
         (
             nested,
+            &["a", "b", "c", "d"],
             &[
                 ("a", Done),
                 ("b", Done),
@@ -346,9 +365,13 @@ fn replay_matches_live_state() {
                 ("b", Failed),
             ],
         ),
-        (diamond, &[("a", Done), ("b", Failed), ("c", Done)]),
+        (
+            diamond,
+            &["a", "b", "c", "d"],
+            &[("a", Done), ("b", Failed), ("c", Done)],
+        ),
     ];
-    for (fresh, results) in runs {
+    for (fresh, steps, results) in runs {
         let mut live = fresh();
         for n in 1..=results.len() {
             apply_all(&mut live, &results[n - 1..n]);
@@ -356,6 +379,13 @@ fn replay_matches_live_state() {
             apply_all(&mut replayed, &results[..n]);
             assert_eq!(replayed.active(), live.active(), "after {n}");
             assert_eq!(replayed.outcome(), live.outcome(), "after {n}");
+            for step in steps {
+                assert_eq!(
+                    replayed.output_view(step),
+                    live.output_view(step),
+                    "{step} after {n}"
+                );
+            }
         }
         assert!(live.outcome().is_some());
     }
