@@ -1,10 +1,23 @@
 //! Running one workflow step: an agent, a role check or a shell command.
 //!
-//! Agents run as synchronous sub-agents of the run session. Commands run
-//! through the agent's own `Bash` tool and permission checks, so a workflow
-//! file cannot do what an agent of the same user could not. Dependencies:
-//! [`crate::task`] (sub-agents), [`crate::session`] (tool dispatch and
-//! permissions), `codemason-workflow` (exits and roles).
+//! Agents run as synchronous sub-agents of the run session, under the rules
+//! of any sub-agent.
+//!
+//! A command has no agent of its own, so it is judged as a `Bash` call of the
+//! default agent. In the order of [`crate::session::dispatch`], it passes the
+//! `pre_tool_use` hooks, that agent's deny rules, the security analyzer, the
+//! permission rules and the tool's own checks; then `post_tool_use` and
+//! `on_permission_denied` hooks run. Two things are stricter than for an
+//! agent: an approval by a hook or the analyzer is ignored, and a panic while
+//! running the `pre_tool_use` hooks refuses the command.
+//!
+//! What an agent's call has and a command does not: the repeat guard, the
+//! tool-call events with their activity-log entry (a permission decision is
+//! logged), the guidance hooks return for the model, and memory extraction.
+//!
+//! Dependencies: [`crate::task`] (sub-agents), [`crate::session`] (tool
+//! dispatch and permissions), [`crate::hooks`], [`crate::security`],
+//! `codemason-workflow` (exits and roles).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,12 +29,17 @@ use serde_json::{Value, json};
 
 use crate::agent::ModelRef;
 use crate::event::Event;
-use crate::hooks::PreToolUseResult;
+use crate::hooks::{HookConfig, HookTrigger, PostToolUseResult, PreToolUseResult};
 use crate::permission::PermissionAction;
+use crate::session::dispatch::is_permission_denial;
 use crate::session::finish_reason_label;
 use crate::session::history::PendingToolCall;
-use crate::session::permissions::without_permission_prompts;
-use crate::session::processor::{SessionProcessor, dispatch_tool_with_permissions};
+use crate::session::permissions::{
+    agent_deny_checker, agent_rules_deny, with_permission_log, without_permission_prompts,
+};
+use crate::session::processor::{
+    DEFAULT_MAX_STEPS, SessionProcessor, dispatch_tool_with_permissions,
+};
 use crate::task::{ReportStatus, TaskEntry, TaskStatus};
 use crate::tool::{ToolContext, ToolOutput};
 
@@ -74,14 +92,14 @@ pub struct StepEnv {
 pub enum CommandEnd {
     /// It ran to its end.
     Exited {
-        /// The exit code; -1 when a signal ended it.
+        /// The exit code.
         code: i64,
         /// The output, as the `Bash` tool returns it.
         output: String,
     },
-    /// It was refused, could not start or ran out of time.
+    /// It was refused, could not start, ran out of time or was killed.
     NotRun {
-        /// Names the command and what stopped it.
+        /// Names the command, as a hook left it, and what stopped it.
         reason: String,
     },
 }
@@ -103,7 +121,8 @@ pub enum CommandEnd {
 /// # Returns
 ///
 /// `done` with the full reply, or `failed` with the reason: an error, the
-/// timeout, a cancelled agent or a reply the provider cut off.
+/// timeout, the agent's step limit, a cancelled agent or a reply the provider
+/// cut off.
 pub async fn run_agent(
     env: &StepEnv,
     role: &Role,
@@ -119,6 +138,7 @@ pub async fn run_agent(
     let Some(manager) = env.processor.agent_manager.get() else {
         return failed(String::new(), "sub-agents are not available".to_string());
     };
+    let max_steps = max_steps(env, role);
     let ended = manager
         .spawn_sync_with_allowed_tools(
             &env.run_session_id,
@@ -136,7 +156,7 @@ pub async fn run_agent(
     // because every step uses only the copy its own spawn returned.
     manager.drain_completed(&env.run_session_id).await;
     match ended {
-        Ok(result) => match incomplete(&env.processor, &result.entry) {
+        Ok(result) => match incomplete(&env.processor, &result.entry, max_steps) {
             Some(reason) => failed(result.response, reason),
             None => StepResult {
                 exit: Exit::Done,
@@ -148,11 +168,32 @@ pub async fn run_agent(
     }
 }
 
+/// The steps an agent run for `role` may take, resolved as the run does it.
+fn max_steps(env: &StepEnv, role: &Role) -> u32 {
+    crate::agent::resolve_agent_with_customs_and_model(
+        &role.agent,
+        &env.processor.load_config_cached(),
+        &env.working_dir,
+        &env.processor.provider_registry,
+    )
+    // INTENTIONAL: the run itself resolves the agent next and reports the error.
+    .ok()
+    .and_then(|agent| agent.max_steps)
+    .unwrap_or(DEFAULT_MAX_STEPS)
+}
+
 /// Why the reply of a finished agent cannot be used, or `None` when it can:
-/// a sub-agent also returns `Ok` when it was cancelled or cut off.
-fn incomplete(processor: &SessionProcessor, entry: &TaskEntry) -> Option<String> {
+/// a sub-agent also returns `Ok` when it was cancelled, cut off or stopped by
+/// its limit of `max_steps`.
+fn incomplete(processor: &SessionProcessor, entry: &TaskEntry, max_steps: u32) -> Option<String> {
     if entry.status != TaskStatus::Completed {
         return Some(format!("the agent was {}", entry.status));
+    }
+    // The finish reason does not show the limit: it stays that of the last
+    // step taken. The loop counts a step before it checks the limit, so only
+    // a run stopped there has counted more steps than it may take.
+    if processor.event_bus.current_step(&entry.child_session_id) > u64::from(max_steps) {
+        return Some(format!("the agent reached its limit of {max_steps} steps"));
     }
     let Some(reason) = processor.last_message_end_reason(&entry.child_session_id) else {
         return Some("the agent stopped without finishing its reply".to_string());
@@ -258,29 +299,34 @@ pub async fn run_command(
     command: &str,
     timeout_secs: Option<u64>,
 ) -> CommandEnd {
-    let dispatch = dispatch_command(env, session_id, command, timeout_secs);
+    let mut attempted = command.to_string();
+    let dispatch = dispatch_command(env, session_id, &mut attempted, timeout_secs);
     let result = match env.prompts {
         PromptMode::Ask => dispatch.await,
         PromptMode::Never => without_permission_prompts(dispatch).await,
     };
     let reason = match result {
         Ok(ToolOutput { content, metadata }) => {
-            if let Some(code) = metadata.and_then(|m| m["exit_code"].as_i64()) {
-                return CommandEnd::Exited {
-                    code,
-                    output: content,
-                };
+            match metadata.and_then(|m| m["exit_code"].as_i64()) {
+                // `Bash` reports -1 for a process that has no exit code.
+                None | Some(-1) => "it was stopped before it could exit".to_string(),
+                Some(code) => {
+                    return CommandEnd::Exited {
+                        code,
+                        output: content,
+                    };
+                }
             }
-            "it ended without an exit code".to_string()
         }
         Err(e) => format!("{e:#}"),
     };
     CommandEnd::NotRun {
-        reason: format!("`{}`: {reason}", redact_secrets(command)),
+        reason: format!("`{}`: {reason}", redact_secrets(&attempted)),
     }
 }
 
-/// Dispatch `command` as a `Bash` call of session `session_id`.
+/// Dispatch `command` as a `Bash` call of session `session_id`, with the
+/// hooks and checks in the module docs. A hook can replace `command`.
 ///
 /// # Errors
 ///
@@ -288,7 +334,7 @@ pub async fn run_command(
 async fn dispatch_command(
     env: &StepEnv,
     session_id: &str,
-    command: &str,
+    command: &mut String,
     timeout_secs: Option<u64>,
 ) -> anyhow::Result<ToolOutput> {
     let processor = &env.processor;
@@ -301,7 +347,7 @@ async fn dispatch_command(
         .session_config_for(&processor.load_config_cached(), session_id)
         .await;
     let input = json!({
-        "command": command,
+        "command": command.as_str(),
         "timeout": timeout_secs.unwrap_or(COMMAND_TIMEOUT_SECS),
     });
     let mut call = PendingToolCall {
@@ -309,8 +355,28 @@ async fn dispatch_command(
         name: "Bash".to_string(),
         args_json: input.to_string(),
     };
-    let input = guard_command(env, &config, session_id, &call, input).await?;
+    // Reads plugin folders, so it runs off the async worker threads.
+    let hooks = {
+        let (config, working_dir) = (Arc::clone(&config), env.working_dir.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::hooks::session_hook_configs(&config, &working_dir)
+        })
+        .await?
+    };
+    let input = pre_tool_use(env, &hooks, session_id, &call, input).await?;
+    if let Some(replaced) = input["command"].as_str() {
+        *command = replaced.to_string();
+    }
     call.args_json = input.to_string();
+    if let Some(rules) = agent_deny_checker(&config, &config.default_agent)
+        && agent_rules_deny(&rules, bash.permission_category(), &call.name, &input)
+    {
+        anyhow::bail!(
+            "Permission denied by the default agent's permission rules (agent.{}.permission)",
+            config.default_agent
+        );
+    }
+    analyze(env, &config, session_id, &call).await?;
     let tool_ctx = ToolContext {
         session_id: session_id.to_string(),
         working_dir: env.working_dir.clone(),
@@ -340,9 +406,13 @@ async fn dispatch_command(
         canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
         tool_registry,
     };
-    dispatch_tool_with_permissions(
+    // A command is one unit of work, as a turn is, so it logs as its own run.
+    let log = processor
+        .permission_log_sink(&codemason_types::id::RunId::new())
+        .await;
+    let dispatch = dispatch_tool_with_permissions(
         &bash,
-        input,
+        input.clone(),
         &call,
         &tool_ctx,
         &processor.permission_checker,
@@ -357,39 +427,56 @@ async fn dispatch_command(
         false,
         false,
         false,
-    )
-    .await
+    );
+    let result = with_permission_log(log, dispatch).await;
+    if let Err(e) = &result {
+        let error = format!("{e:#}");
+        if is_permission_denial(&error) {
+            crate::hooks::fire_hooks(
+                &hooks,
+                HookTrigger::OnPermissionDenied,
+                &env.working_dir,
+                &[("CODEMASON_ERROR", error.as_str())],
+            );
+        }
+    }
+    let replacement = post_tool_use(env, &hooks, session_id, &call, &input, &result).await;
+    match (result, replacement) {
+        (result, None) => result,
+        // Only the text is replaced: the exit code decides what runs next.
+        (Ok(output), Some(content)) => Ok(ToolOutput { content, ..output }),
+        // The error can quote output too, for example after a timeout.
+        (Err(_), Some(content)) => Err(anyhow::anyhow!(content)),
+    }
 }
 
-/// Apply the two checks an agent's call passes before the permission rules:
-/// `pre_tool_use` hooks and the security analyzer. Both may refuse the
-/// command; an approval by either is ignored.
+/// Run the `pre_tool_use` hooks. They may refuse the command or replace its
+/// input; an approval is ignored.
 ///
 /// # Returns
 ///
-/// The input to run, which a hook may have replaced.
+/// The input to run.
 ///
 /// # Errors
 ///
-/// Returns the reason when the command is refused.
-async fn guard_command(
+/// Returns the reason when a hook refuses the command.
+async fn pre_tool_use(
     env: &StepEnv,
-    config: &Arc<codemason_config::Config>,
+    hooks: &[HookConfig],
     session_id: &str,
     call: &PendingToolCall,
     input: Value,
 ) -> anyhow::Result<Value> {
-    let processor = &env.processor;
     // Hooks are child processes, so they run off the async worker threads.
     let decision = {
-        let config = Arc::clone(config);
+        let hooks = hooks.to_vec();
         let working_dir = env.working_dir.clone();
         let session_id = session_id.to_string();
-        let event_bus = Arc::clone(&processor.event_bus);
+        let event_bus = Arc::clone(&env.processor.event_bus);
         let (name, args) = (call.name.clone(), call.args_json.clone());
         tokio::task::spawn_blocking(move || {
             crate::hooks::run_pre_tool_use_hooks(
-                &crate::hooks::session_hook_configs(&config, &working_dir),
+                &hooks,
                 &working_dir,
                 &name,
                 &args,
@@ -399,42 +486,118 @@ async fn guard_command(
         })
         .await?
     };
-    let input = match decision {
+    match decision {
         PreToolUseResult::Deny { reason } => anyhow::bail!("Permission denied by hook: {reason}"),
         PreToolUseResult::Blocked { reason } => anyhow::bail!("Blocked by hook: {reason}"),
-        PreToolUseResult::ModifiedInput { input } => input,
-        PreToolUseResult::Allow { .. } | PreToolUseResult::NoDecision => input,
-    };
-
-    if !config.security_analyzer.as_ref().is_some_and(|s| s.enabled) {
-        return Ok(input);
+        PreToolUseResult::ModifiedInput { input } => Ok(input),
+        PreToolUseResult::Allow { .. } | PreToolUseResult::NoDecision => Ok(input),
     }
-    // A command has no model of its own: without one set for the analyzer,
-    // use the one a `general` agent would get.
-    let model = processor
-        .agent_manager
-        .get()
-        .and_then(|m| m.resolve_subagent_model("general", None, &env.working_dir, "workflow"))
-        .and_then(|model| ModelRef::split_slash_or_colon(&model))
-        .unwrap_or_else(|| ModelRef {
-            provider_id: String::new(),
-            model_id: String::new(),
-        });
+}
+
+/// Run the `post_tool_use` hooks on the end of a command.
+///
+/// # Returns
+///
+/// The text a hook wants in place of the output, or `None` to keep it.
+async fn post_tool_use(
+    env: &StepEnv,
+    hooks: &[HookConfig],
+    session_id: &str,
+    call: &PendingToolCall,
+    input: &Value,
+    result: &anyhow::Result<ToolOutput>,
+) -> Option<String> {
+    let output = result.as_ref().ok();
+    // What an agent's call hands to the hooks: the metadata when there is any.
+    let shown = output.and_then(|o| o.metadata.clone()).unwrap_or_else(
+        || json!({ "content": output.map(|o| o.content.as_str()).unwrap_or_default() }),
+    );
+    let ended = crate::hooks::run_post_tool_use_hooks_decoded(
+        hooks,
+        &env.working_dir,
+        &call.name,
+        &call.args_json,
+        Some(input),
+        &shown.to_string(),
+        output.is_some(),
+        session_id,
+        Some(&env.processor.event_bus),
+    )
+    .await;
+    let (PostToolUseResult::Ok {
+        modified_output, ..
+    }
+    | PostToolUseResult::Flagged {
+        modified_output, ..
+    }
+    | PostToolUseResult::Warn {
+        modified_output, ..
+    }) = ended;
+    modified_output?["content"].as_str().map(str::to_string)
+}
+
+/// Ask the security analyzer about a command, when it is turned on. It may
+/// refuse the command; its approval is ignored.
+///
+/// # Errors
+///
+/// Returns the reason when the command is refused.
+async fn analyze(
+    env: &StepEnv,
+    config: &codemason_config::Config,
+    session_id: &str,
+    call: &PendingToolCall,
+) -> anyhow::Result<()> {
+    let processor = &env.processor;
+    let Some(section) = config.security_analyzer.as_ref().filter(|s| s.enabled) else {
+        return Ok(());
+    };
+    // Without a model of its own the analyzer uses the session's. A command
+    // has none, so it is the one the default agent would run with.
+    let model = match &section.model {
+        Some(model) => Some(ModelRef {
+            provider_id: model.provider_id.clone(),
+            model_id: model.model_id.clone(),
+        }),
+        None => processor
+            .agent_manager
+            .get()
+            .and_then(|m| {
+                m.resolve_subagent_model(&config.default_agent, None, &env.working_dir, "command")
+            })
+            .and_then(|model| ModelRef::split_slash_or_colon(&model)),
+    };
+    let Some(model) = model else {
+        anyhow::bail!("the security analyzer is on but has no model to use");
+    };
     // `None` when its provider is missing; an agent's call goes on without
     // the analyzer then too.
-    if let Some((client, model, timeout)) = processor.security_analyzer_client(&model).await {
-        let args = input.to_string();
-        let verdict =
-            crate::security::analyze_tool_action(&client, &model, &call.name, &args, timeout).await;
-        processor.event_bus.publish(Event::SecurityVerdict {
-            session_id: session_id.to_string(),
-            tool: call.name.clone(),
-            verdict: verdict.label().to_string(),
-            rationale: verdict.rationale.clone(),
-        });
-        if verdict.decision == PermissionAction::Deny {
-            anyhow::bail!("Action denied by security analyzer: {}", verdict.rationale);
+    let Some((client, model, timeout)) = processor.security_analyzer_client(&model).await else {
+        return Ok(());
+    };
+    let verdict =
+        crate::security::analyze_tool_action(&client, &model, &call.name, &call.args_json, timeout)
+            .await;
+    processor.event_bus.publish(Event::SecurityVerdict {
+        session_id: session_id.to_string(),
+        tool: call.name.clone(),
+        verdict: verdict.label().to_string(),
+        rationale: verdict.rationale.clone(),
+    });
+    match verdict.decision {
+        PermissionAction::Deny => {
+            anyhow::bail!("Action denied by security analyzer: {}", verdict.rationale)
         }
+        // Tells the person why the prompt that may follow is there.
+        PermissionAction::Ask => processor.event_bus.publish(Event::AgentNotice {
+            session_id: session_id.to_string(),
+            message: format!(
+                "security analyzer: {} - {}",
+                verdict.label(),
+                verdict.rationale
+            ),
+        }),
+        PermissionAction::Allow => {}
     }
-    Ok(input)
+    Ok(())
 }

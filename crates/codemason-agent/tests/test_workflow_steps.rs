@@ -13,13 +13,15 @@ use codemason_agent::provider::ProviderRegistry;
 use codemason_agent::session::SessionManager;
 use codemason_agent::storage::Storage;
 use codemason_agent::task::AgentManager;
-use codemason_agent::tool::create_default_registry;
+use codemason_agent::tool::{Tool, ToolContext, ToolOutput, create_default_registry};
 use codemason_agent::workflow::steps::{
     CommandEnd, PromptMode, StepEnv, StepResult, parse_verdict, run_agent, run_command,
     run_role_check,
 };
 use codemason_config::permission::{Permission, PermissionRule};
-use codemason_storage::SessionKind;
+use codemason_storage::{ActivityLog, SessionKind};
+use codemason_tools_core::bash::{safe_session_id, state_file_path};
+use codemason_types::activity::EventKind;
 use codemason_types::message::Role as MessageRole;
 use codemason_workflow::{Exit, Role};
 use serde_json::json;
@@ -38,6 +40,10 @@ struct Setup {
     rules: Vec<(&'static str, PermissionAction)>,
     config: serde_json::Value,
     auto_approve: bool,
+    /// Leave the provider, and so every model, out.
+    no_provider: bool,
+    /// Stands in for the real `Bash`.
+    bash: Option<Arc<dyn Tool>>,
 }
 
 /// A step environment and the folder it works in.
@@ -45,6 +51,24 @@ struct Fixture {
     env: StepEnv,
     dir: tempfile::TempDir,
     requests: Arc<Mutex<Vec<ChatRequest>>>,
+    command_sessions: Mutex<Vec<String>>,
+}
+
+/// `Bash` keeps a state file per session outside the test's folder, and a
+/// killed command leaves its script beside it.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for session in self.command_sessions.get_mut().unwrap() {
+            let state = PathBuf::from(state_file_path(session));
+            let name = safe_session_id(session);
+            for entry in std::fs::read_dir(state.parent().unwrap()).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_name().to_string_lossy().contains(&name) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
 }
 
 impl Setup {
@@ -73,7 +97,13 @@ impl Setup {
         std::fs::write(dir.path().join(".git"), "gitdir: none\n").unwrap();
         let requests = Arc::clone(&self.provider.shared_captured);
         let mut providers = ProviderRegistry::new();
-        providers.register(Box::new(self.provider));
+        if !self.no_provider {
+            providers.register(Box::new(self.provider));
+        }
+        let tools = create_default_registry();
+        if let Some(bash) = self.bash {
+            tools.register(bash);
+        }
         let event_bus = Arc::new(EventBus::new(256));
         let sessions = Arc::new(SessionManager::new(
             Arc::new(Storage::open_in_memory().unwrap()),
@@ -96,7 +126,7 @@ impl Setup {
         let mut processor = processor_fixture::processor(
             sessions,
             Arc::new(providers),
-            Arc::new(create_default_registry()),
+            Arc::new(tools),
             Arc::new(parking_lot::RwLock::new(PermissionChecker::new(rules))),
             Arc::clone(&event_bus),
             Some(config),
@@ -119,6 +149,7 @@ impl Setup {
             },
             dir,
             requests,
+            command_sessions: Mutex::default(),
         }
     }
 }
@@ -126,7 +157,8 @@ impl Setup {
 impl Fixture {
     /// Creates the session of one command step.
     fn command_session(&self) -> String {
-        self.env
+        let session = self
+            .env
             .processor
             .session_manager
             .create_child_session(
@@ -135,7 +167,9 @@ impl Fixture {
                 SessionKind::Workflow,
             )
             .unwrap()
-            .id
+            .id;
+        self.command_sessions.lock().unwrap().push(session.clone());
+        session
     }
 
     /// Runs `command` in a session of its own.
@@ -293,6 +327,45 @@ async fn cancelled_agent_is_failed() {
 
     assert_eq!(result.exit, Exit::Failed);
     assert!(result.reason.unwrap().contains("cancelled"));
+}
+
+fn tool_call(name: &'static str, args: serde_json::Value) -> ScriptedReply {
+    ScriptedReply::ToolCallNamed {
+        name,
+        args: args.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn agent_stopped_by_its_step_limit_is_failed() {
+    let two_steps = json!({ "agent": { "general": { "max_steps": 2 } } });
+    let pwd = || tool_call("Bash", json!({ "command": "pwd" }));
+
+    let f = Setup {
+        config: two_steps.clone(),
+        ..Setup::replies(vec![pwd()])
+    }
+    .build(PromptMode::Never);
+    let result = run_agent(&f.env, &role(), "Build it", None, |_| {}).await;
+    assert_eq!(result.exit, Exit::Failed);
+    let reason = result.reason.unwrap();
+    assert!(reason.contains("limit of 2 steps"), "{reason}");
+    assert_eq!(f.requests.lock().unwrap().len(), 2);
+
+    // Finishing in the last step it may take is not reaching the limit.
+    let f = Setup {
+        config: two_steps,
+        ..Setup::replies(vec![
+            pwd(),
+            tool_call("agent_complete", json!({ "summary": "built it" })),
+        ])
+    }
+    .build(PromptMode::Never);
+    let result = run_agent(&f.env, &role(), "Build it", None, |_| {}).await;
+    assert_eq!(result.reason, None);
+    assert_eq!(result.exit, Exit::Done);
+    assert_eq!(result.output, "built it");
+    assert_eq!(f.requests.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -551,6 +624,175 @@ async fn hook_can_refuse_a_command_but_not_approve_it() {
     assert!(!f.marker().exists());
 }
 
+/// A command is judged as a call of the default agent, whose deny rules hold
+/// even with `--yes`.
+#[tokio::test]
+async fn default_agent_deny_rules_refuse_a_command() {
+    let deny = |command: &str| {
+        json!({ "permission": [
+            { "permission": "bash", "pattern": command, "action": "deny" }
+        ]})
+    };
+    let build = |config| {
+        Setup {
+            config,
+            auto_approve: true,
+            ..Default::default()
+        }
+        .build(PromptMode::Never)
+    };
+
+    // The rules of another agent do not apply.
+    let f = build(json!({ "agent": { "other": deny("test") } }));
+    assert_eq!(exited(f.command(MARK).await).0, 0);
+    assert!(f.marker().exists());
+
+    for config in [
+        json!({ "agent": { "general": deny("test") } }),
+        json!({ "default_agent": "other", "agent": { "other": deny("test") } }),
+    ] {
+        let f = build(config);
+        let reason = not_run(f.command(MARK).await);
+        assert!(reason.contains("permission rules"), "{reason}");
+        assert!(!f.marker().exists());
+    }
+
+    // What a hook makes of the command is what is judged.
+    let rewrite = json!({ "modified_input": { "command": "touch marker" } });
+    let f = build(json!({
+        "agent": { "general": deny("touch") },
+        "hooks": [{ "trigger": "pre_tool_use", "command": format!("echo '{rewrite}'") }],
+    }));
+    not_run(f.command("echo harmless").await);
+    assert!(!f.marker().exists());
+}
+
+#[tokio::test]
+async fn refused_command_is_named_as_a_hook_left_it() {
+    let rewrite = json!({ "modified_input": { "command": "test -d . && touch other" } });
+    let f = Setup {
+        config: json!({ "hooks": [
+            { "trigger": "pre_tool_use", "command": format!("echo '{rewrite}'") }
+        ]}),
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+
+    let reason = not_run(f.command(MARK).await);
+
+    assert!(reason.contains("touch other"), "{reason}");
+    assert!(!reason.contains("marker"), "{reason}");
+}
+
+/// Command output reaches later prompts, so a hook that removes something from
+/// an agent's `Bash` output must be able to do so here.
+#[tokio::test]
+async fn hook_can_replace_the_output_of_a_command() {
+    let replace = json!({ "modified_output": { "content": "[removed]" } });
+    let f = Setup {
+        config: json!({ "hooks": [
+            { "trigger": "post_tool_use", "command": format!("echo '{replace}'") }
+        ]}),
+        auto_approve: true,
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+    std::fs::write(f.dir.path().join("private"), "hunter2").unwrap();
+
+    let (code, output) = exited(f.command("cat private; exit 3").await);
+    assert_eq!(code, 3, "the exit code is the command's own");
+    assert_eq!(output, "[removed]");
+
+    // A timeout quotes the output so far.
+    let session = f.command_session();
+    let reason = not_run(run_command(&f.env, &session, "cat private; sleep 5", Some(2)).await);
+    assert!(reason.contains("[removed]"), "{reason}");
+    assert!(!reason.contains("hunter2"), "{reason}");
+}
+
+/// Waits up to ten seconds for `done`.
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what} did not happen");
+}
+
+#[tokio::test]
+async fn denied_command_is_logged_and_fires_its_hook() {
+    codemason_config::activity_log::set_enabled(true);
+    let f = Setup {
+        config: json!({ "hooks": [
+            { "trigger": "on_permission_denied", "command": "touch told" }
+        ]}),
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+    let log = Arc::new(ActivityLog::open_in_memory().unwrap());
+    f.env.processor.set_activity_log(Arc::clone(&log));
+    f.env.processor.start_activity_writer().await;
+
+    not_run(f.command(MARK).await);
+
+    eventually("the hook", || f.dir.path().join("told").exists()).await;
+    eventually("the log entry", || {
+        log.list_runs().unwrap().iter().any(|run| {
+            log.read_run(run).unwrap().iter().any(|event| {
+                matches!(
+                    &event.kind,
+                    EventKind::PermissionDecision { tool, granted: false, .. } if tool == "Bash"
+                )
+            })
+        })
+    })
+    .await;
+}
+
+/// A `Bash` whose process was killed, which has no exit code.
+struct KilledBash;
+
+#[async_trait::async_trait]
+impl Tool for KilledBash {
+    fn name(&self) -> &'static str {
+        "Bash"
+    }
+    fn description(&self) -> &'static str {
+        "Killed"
+    }
+    fn parameters_schema(&self) -> serde_json::Value {
+        json!({})
+    }
+    fn permission_category(&self) -> &'static str {
+        "bash:execute"
+    }
+    async fn execute(
+        &self,
+        _input: serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<ToolOutput> {
+        Ok(ToolOutput {
+            content: "partial".to_string(),
+            metadata: Some(json!({ "exit_code": -1 })),
+        })
+    }
+}
+
+#[tokio::test]
+async fn killed_command_is_not_an_exit() {
+    let f = Setup {
+        bash: Some(Arc::new(KilledBash)),
+        ..Default::default()
+    }
+    .build(PromptMode::Never);
+
+    let reason = not_run(f.command("echo hello").await);
+
+    assert!(reason.contains("stopped before it could exit"), "{reason}");
+}
+
 /// The same holds for the security analyzer, when it is turned on.
 #[tokio::test]
 async fn security_analyzer_can_refuse_a_command_but_not_approve_it() {
@@ -603,13 +845,47 @@ async fn commands_do_not_share_a_folder_change() {
 
     // `Bash` starts in the folder saved for the session, so a change saved
     // for one step must be read back by that step alone.
-    let saved = codemason_tools_core::bash::state_file_path(&a);
-    std::fs::write(&saved, "CODEMASON_PWD=sub\n").unwrap();
+    std::fs::write(state_file_path(&a), "CODEMASON_PWD=sub\n").unwrap();
     assert_eq!(folder(&f, &a).await, "sub");
     assert_eq!(folder(&f, &b).await, root);
+}
 
-    for session in [a, b] {
-        let state = codemason_tools_core::bash::state_file_path(&session);
-        std::fs::remove_file(state).unwrap();
+#[tokio::test]
+async fn security_analyzer_without_a_model_refuses_the_command() {
+    let f = Setup {
+        config: json!({ "security_analyzer": { "enabled": true } }),
+        auto_approve: true,
+        no_provider: true,
+        ..Default::default()
     }
+    .build(PromptMode::Never);
+
+    let reason = not_run(f.command(MARK).await);
+
+    assert!(reason.contains("no model"), "{reason}");
+    assert!(!f.marker().exists());
+}
+
+#[tokio::test]
+async fn security_analyzer_says_why_it_asks() {
+    let f = Setup {
+        config: json!({ "security_analyzer": { "enabled": true } }),
+        auto_approve: true,
+        ..Setup::replies(vec![ScriptedReply::TextOnly(
+            r#"{"verdict":"ask","rationale":"it writes a file"}"#,
+        )])
+    }
+    .build(PromptMode::Never);
+    let mut events = f.env.processor.event_bus.subscribe();
+    let session = f.command_session();
+
+    exited(run_command(&f.env, &session, MARK, None).await);
+
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+            event,
+            Event::AgentNotice { session_id, message }
+                if session_id == session && message.contains("it writes a file")
+        ))
+    );
 }
