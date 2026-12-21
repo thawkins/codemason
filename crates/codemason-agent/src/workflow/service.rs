@@ -34,13 +34,22 @@ use crate::session::processor::SessionProcessor;
 pub struct RunHandle {
     /// The run's id.
     pub run_id: String,
+    /// Proves to storage that this process owns the run.
+    token: String,
     task: JoinHandle<RunEnd>,
 }
 
 impl RunHandle {
     /// Wait until this process stops advancing the run.
-    pub async fn wait(self) -> RunEnd {
-        match self.task.await {
+    pub async fn wait(mut self) -> RunEnd {
+        self.ended().await
+    }
+
+    /// Like [`Self::wait`], for a caller that may stop waiting and needs the
+    /// handle again, for [`WorkflowService::interrupt`]. Do not call it again
+    /// once it has returned.
+    pub async fn ended(&mut self) -> RunEnd {
+        match (&mut self.task).await {
             Ok(end) => end,
             // Nothing was recorded, so the run becomes an interrupted one.
             Err(e) => {
@@ -397,6 +406,30 @@ impl WorkflowService {
         Ok(outcome)
     }
 
+    /// Take a run away from the runner of this process, for a process that is
+    /// about to exit. The run is then interrupted and can be resumed at once.
+    ///
+    /// The runner can record nothing more. It stops its steps when it notices,
+    /// at its next heartbeat, and ends with [`RunEnd::LostOwnership`].
+    ///
+    /// # Returns
+    ///
+    /// `false`, changing nothing, when the runner does not own the run any
+    /// more: the run has ended or waits for a decision, or someone else
+    /// continued it.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Internal`] when storage fails.
+    pub async fn interrupt(&self, handle: &RunHandle) -> Result<bool, WorkflowError> {
+        let (id, token) = (handle.run_id.clone(), handle.token.clone());
+        let released = self
+            .processor
+            .storage_op(move |s| s.release_workflow_run(&id, &token))
+            .await?;
+        Ok(released)
+    }
+
     /// Continue an interrupted run. Its unfinished steps run again.
     ///
     /// Also continues a parked run with no approval left to decide: the
@@ -551,10 +584,11 @@ impl WorkflowService {
             run_session_id: row.run_session_id.clone(),
             prompts,
         };
-        let run_id = row.id.clone();
+        let (run_id, token) = (row.id.clone(), claim.token.clone());
         let runner = Runner::new(env, claim, progress, self.timing);
         RunHandle {
             run_id,
+            token,
             task: tokio::spawn(runner.run()),
         }
     }

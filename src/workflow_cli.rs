@@ -16,6 +16,7 @@
 use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use clap::Subcommand;
@@ -24,7 +25,9 @@ use codemason_agent::workflow::{
     CancelOutcome, Decided, DisplayStatus, PromptMode, RunEnd, RunHandle, WorkflowError,
     WorkflowService, render, split_inputs, split_note,
 };
+use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
 use codemason_types::sanitize_terminal::sanitize_terminal;
+use tokio::sync::Notify;
 
 use crate::cli::CliExit;
 use crate::cli_out::{cliprint, cliprint_err, cliprintln, cliprintln_err};
@@ -34,6 +37,11 @@ const COMMAND: &str = "cdmn workflow";
 
 /// How many runs `runs` lists.
 const SHOWN_RUNS: usize = 20;
+
+/// How long the steps of an interrupted run may take to stop. Its runner
+/// notices at its next heartbeat, after at most two seconds. The end of the
+/// process stops what is left.
+const STEPS_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Sub-commands for the `workflow` namespace.
 #[derive(Subcommand)]
@@ -130,9 +138,11 @@ pub async fn run(
         cliprint_err!("{}", render::error(&e));
         Some(exit_for(&e))
     });
-    // After Ctrl+C every moment counts, see `follow`.
-    if exit != Some(CliExit::interrupted()) {
-        processor.shutdown_mcp().await;
+    if tokio::time::timeout(MCP_SHUTDOWN_TIMEOUT, processor.shutdown_mcp())
+        .await
+        .is_err()
+    {
+        tracing::warn!("MCP servers did not stop in time; exiting anyway");
     }
     exit.map_or(Ok(()), |exit| Err(exit.into()))
 }
@@ -186,10 +196,11 @@ async fn execute(
         WorkflowCommand::Reject(decision) => return decide(service, &decision, false).await,
         WorkflowCommand::Cancel { run } => return cancel(service, &run).await,
         WorkflowCommand::Resume { run } => {
+            let ctrl_c = listen_for_ctrl_c();
             let handle = service.resume(&run, PromptMode::Never).await?;
             let id = render::short_run_id(&handle.run_id);
             cliprintln!("Run `{id}` continues here. Its unfinished steps run again.\n");
-            return Ok(follow(service, handle).await);
+            return Ok(follow(service, handle, &ctrl_c).await);
         }
     }
     Ok(None)
@@ -210,12 +221,15 @@ async fn start(
         render::steps(&loaded.workflow),
         render::warnings(&loaded)
     );
+    let ctrl_c = listen_for_ctrl_c();
     let handle = service
         .start(&loaded, inputs, None, PromptMode::Never)
         .await?;
     let id = render::short_run_id(&handle.run_id);
-    cliprintln!("Started run `{id}`. Stop it with Ctrl+C or `{COMMAND} cancel {id}`.\n");
-    Ok(follow(service, handle).await)
+    cliprintln!(
+        "Started run `{id}`. Interrupt it with Ctrl+C, or end it with `{COMMAND} cancel {id}`.\n"
+    );
+    Ok(follow(service, handle, &ctrl_c).await)
 }
 
 async fn decide(
@@ -237,6 +251,7 @@ async fn decide(
     let waiting: Vec<String> = before.waiting.into_iter().map(|w| w.step).collect();
     let words = decision.words.join(" ");
     let (step, note) = split_note(&waiting, &words);
+    let ctrl_c = listen_for_ctrl_c();
     let decided = service
         .decide(&id, step, approve, note, PromptMode::Never)
         .await?;
@@ -249,7 +264,7 @@ async fn decide(
     match decided {
         Decided::Continued(handle) => {
             cliprintln!("{done} {step}. Run `{short}` continues here.\n");
-            return Ok(follow(service, handle).await);
+            return Ok(follow(service, handle, &ctrl_c).await);
         }
         Decided::Stored => cliprintln!(
             "{done} {step}. The process that runs `{short}` continues it. See `{COMMAND} status \
@@ -281,9 +296,46 @@ async fn cancel(service: &WorkflowService, run: &str) -> Result<Option<CliExit>,
     Ok(None)
 }
 
+/// Listen for Ctrl+C from now on, in place of its default of ending the
+/// process. The first press notifies, and is kept until someone waits for it.
+/// The second ends the process at once.
+fn listen_for_ctrl_c() -> Arc<Notify> {
+    let pressed = Arc::new(Notify::new());
+    // Unlike `tokio::signal::ctrl_c`, these listen before they are first
+    // polled, so no press is missed.
+    #[cfg(unix)]
+    let presses = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
+    #[cfg(windows)]
+    let presses = tokio::signal::windows::ctrl_c();
+    match presses {
+        Ok(mut presses) => {
+            let first = Arc::clone(&pressed);
+            tokio::spawn(async move {
+                if presses.recv().await.is_some() {
+                    first.notify_one();
+                }
+                if presses.recv().await.is_some() {
+                    crate::stamp_forced_exit();
+                    std::process::exit(CliExit::interrupted().code);
+                }
+            });
+        }
+        Err(e) => tracing::warn!(error = %e, "Ctrl+C ends this process without a message"),
+    }
+    pressed
+}
+
 /// Wait for the run of `handle` and print how it ended. Returns the exit code,
 /// or `None` when the run completed.
-async fn follow(service: &WorkflowService, handle: RunHandle) -> Option<CliExit> {
+///
+/// # Arguments
+///
+/// * `ctrl_c` - from [`listen_for_ctrl_c`]; interrupts the run.
+async fn follow(
+    service: &WorkflowService,
+    mut handle: RunHandle,
+    ctrl_c: &Notify,
+) -> Option<CliExit> {
     let id = handle.run_id.clone();
     let owner = match service.status(Some(&id)).await {
         Ok(report) => report.run.owner,
@@ -294,18 +346,16 @@ async fn follow(service: &WorkflowService, handle: RunHandle) -> Option<CliExit>
         }
     };
     let end = tokio::select! {
-        end = handle.wait() => end,
-        // The end of the process interrupts the run. It must come before the
-        // runner sees how its steps end: Ctrl+C also reaches their programs,
-        // and the run would be recorded as failed.
-        Ok(()) = tokio::signal::ctrl_c() => {
-            let short = render::short_run_id(&id);
-            cliprintln_err!(
-                "Run `{short}` is interrupted. Continue it in about a minute with `{COMMAND} \
-                 resume {short}`, which runs its unfinished steps again."
-            );
-            return Some(CliExit::interrupted());
-        }
+        biased;
+        end = handle.ended() => Some(end),
+        () = ctrl_c.notified() => None,
+    };
+    let end = match end {
+        Some(end) => end,
+        None => match interrupt(service, &mut handle).await {
+            Some(end) => end,
+            None => return Some(CliExit::interrupted()),
+        },
     };
     let exit = match end {
         RunEnd::Completed => None,
@@ -321,6 +371,33 @@ async fn follow(service: &WorkflowService, handle: RunHandle) -> Option<CliExit>
         Err(e) => cliprint_err!("{}", render::error(&e)),
     }
     exit
+}
+
+/// Interrupt the run of `handle` after Ctrl+C, say so, and stop its steps.
+/// Returns how the run ended when that came first.
+async fn interrupt(service: &WorkflowService, handle: &mut RunHandle) -> Option<RunEnd> {
+    let id = render::short_run_id(&handle.run_id);
+    // Before anything is said: Ctrl+C also reaches the programs of the steps,
+    // and the runner would record how they end.
+    match service.interrupt(handle).await {
+        Ok(true) => cliprintln_err!(
+            "Run `{id}` is interrupted. Continue it with `{COMMAND} resume {id}`, which runs its \
+             unfinished steps again."
+        ),
+        Ok(false) => return Some(handle.ended().await),
+        Err(e) => cliprintln_err!(
+            "Run `{id}` stops here, but that could not be stored. See `{COMMAND} status {id}` in \
+             about a minute.\n\n{}",
+            render::error(&e)
+        ),
+    }
+    if tokio::time::timeout(STEPS_STOP_TIMEOUT, handle.ended())
+        .await
+        .is_err()
+    {
+        tracing::warn!(run = %handle.run_id, "the steps did not stop in time; exiting anyway");
+    }
+    None
 }
 
 /// Why this process no longer advances the run `id`, and what to do now.

@@ -265,6 +265,48 @@ fn claim_returns_the_last_finish_order_of_its_run() {
 }
 
 #[test]
+fn released_run_can_be_claimed_at_once_and_its_owner_cannot_write() {
+    let storage = live_run();
+    let build = start(&storage, "build", WorkflowStepStatus::Running);
+    start(&storage, "accept", WorkflowStepStatus::Waiting);
+
+    assert!(storage.release_workflow_run("r", "a").unwrap());
+
+    assert_eq!(run(&storage).owner, None);
+    assert_eq!(run(&storage).status, WorkflowRunStatus::Running);
+    assert_eq!(
+        steps(&storage),
+        [
+            ("build".into(), 1, WorkflowStepStatus::Interrupted),
+            ("accept".into(), 1, WorkflowStepStatus::Waiting),
+        ]
+    );
+    let released = stored(&storage);
+    assert!(!finish(&storage, "build", build));
+    let ended = storage.end_workflow_run("r", "a", WorkflowRunStatus::Completed, None, START);
+    assert!(!ended.unwrap());
+    assert_eq!(stored(&storage), released);
+    // No heartbeat is old enough here: only the missing owner allows it.
+    let claimed = storage.claim_workflow_run("r", "b", START, i64::MIN);
+    assert_eq!(claimed.unwrap(), Some(0));
+}
+
+#[test]
+fn only_the_owner_releases_a_run() {
+    let storage = live_run();
+    start(&storage, "build", WorkflowStepStatus::Running);
+    let live = stored(&storage);
+    assert!(!storage.release_workflow_run("r", "b").unwrap());
+    assert_eq!(stored(&storage), live);
+
+    let ended = storage.end_workflow_run("r", "a", WorkflowRunStatus::Failed, None, START);
+    assert!(ended.unwrap());
+    let ended = stored(&storage);
+    assert!(!storage.release_workflow_run("r", "a").unwrap());
+    assert_eq!(stored(&storage), ended);
+}
+
+#[test]
 fn attempts_only_increase() {
     let storage = live_run();
     assert_eq!(start(&storage, "build", WorkflowStepStatus::Running), 1);

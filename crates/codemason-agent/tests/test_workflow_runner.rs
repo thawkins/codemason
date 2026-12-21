@@ -693,6 +693,63 @@ async fn runner_that_lost_ownership_stops() {
     assert_eq!(row.owner.as_deref(), Some("other"));
 }
 
+/// The process is about to exit: whatever its runner still learns must not
+/// reach the records, and nobody has to wait for an old heartbeat.
+#[tokio::test]
+async fn interrupted_run_is_not_recorded_as_ended_and_resumes_at_once() {
+    for ends_as in ["true", "false"] {
+        let w = world(vec![]);
+        let work = format!("{HOLD}; {ends_as}");
+        let mut handle = w
+            .start(&flow(json!({ "work": command(&work) }), json!([])))
+            .await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+
+        assert!(w.service.interrupt(&handle).await.unwrap());
+        w.create("go");
+        assert_eq!(handle.ended().await, RunEnd::LostOwnership);
+
+        assert_eq!(w.status(&run).await, DisplayStatus::Interrupted);
+        let steps = w.steps(&run);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].status, WorkflowStepStatus::Interrupted);
+        assert_eq!(steps[0].exit, None);
+
+        let end = w.resume(&run).await.unwrap().wait().await;
+        assert_eq!(end == RunEnd::Completed, ends_as == "true", "{end:?}");
+        assert_eq!(w.attempts(&run, "work").len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn interrupt_leaves_a_run_alone_that_this_process_does_not_advance() {
+    let w = world(vec![]);
+    let mut handle = w
+        .start(&flow(json!({ "work": command("true") }), json!([])))
+        .await;
+    assert_eq!(handle.ended().await, RunEnd::Completed);
+    assert!(!w.service.interrupt(&handle).await.unwrap());
+    assert_eq!(w.status(&handle.run_id).await, DisplayStatus::Completed);
+
+    let mut handle = w
+        .start(&flow(json!({ "accept": approval() }), json!([])))
+        .await;
+    assert_eq!(handle.ended().await, RunEnd::Waiting);
+    assert!(!w.service.interrupt(&handle).await.unwrap());
+    assert_eq!(w.status(&handle.run_id).await, DisplayStatus::Waiting);
+
+    let mut handle = w
+        .start(&flow(json!({ "work": command(HOLD) }), json!([])))
+        .await;
+    let run = handle.run_id.clone();
+    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+    w.take_over(&run, "other", now());
+    assert!(!w.service.interrupt(&handle).await.unwrap());
+    assert_eq!(w.run(&run).owner.as_deref(), Some("other"));
+    assert_eq!(handle.ended().await, RunEnd::LostOwnership);
+}
+
 /// An agent that needs a second request to finish, so a cancel during its
 /// first one makes it fail.
 fn two_requests() -> Vec<ScriptedReply> {

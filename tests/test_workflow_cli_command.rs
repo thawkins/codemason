@@ -465,6 +465,38 @@ fn resume_continues_a_run_whose_process_was_killed() {
     assert!(f.marker().exists());
 }
 
+/// Unix only: Windows sends Ctrl+C to every program of a console, the test
+/// runner included.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_interrupts_the_run_and_it_resumes_at_once() {
+    let f = Fixture::new();
+    let once = "test -e began && touch marker || \
+                { touch began; bash -c 'for i in $(seq 300); do echo x >> beat; sleep 0.2; done'; }";
+    f.save("ship", &[("build", command(once))]);
+    let running = f.start(&["run", "ship", "--yes"]);
+    f.wait_for("beat");
+    let pressed = Command::new("kill")
+        .args(["-INT", &running.child.id().to_string()])
+        .status();
+    assert!(pressed.expect("kill").success());
+
+    let told = running.wait().expect_error(130);
+
+    let run = f.storage().workflow_runs(1).expect("runs").remove(0).id;
+    let resume = format!("cdmn workflow resume {}", &run[..8]);
+    assert!(told.contains(&resume), "{told}");
+    let beats = || std::fs::read(f.project().join("beat")).expect("beat").len();
+    let before = beats();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(beats(), before, "the program of the step goes on");
+    let status = f.cdmn(&["status"]).expect(0);
+    assert!(status.contains("**interrupted**"), "{status}");
+    let text = f.cdmn(&["resume", &run, "--yes"]).expect(0);
+    assert!(text.contains("**completed**"), "{text}");
+    assert!(f.marker().exists());
+}
+
 #[test]
 fn run_taken_over_by_another_process_exits_1() {
     let f = Fixture::new();

@@ -300,11 +300,7 @@ impl Storage {
         if !claimed {
             return Ok(None);
         }
-        tx.execute(
-            "UPDATE workflow_steps SET status = 'interrupted' \
-             WHERE run_id = ?1 AND status = 'running'",
-            params![id],
-        )?;
+        interrupt_steps(&tx, id)?;
         let last_order = tx.query_row(
             "SELECT COALESCE(MAX(finish_order), 0) FROM workflow_steps WHERE run_id = ?1",
             params![id],
@@ -312,6 +308,30 @@ impl Storage {
         )?;
         tx.commit()?;
         Ok(Some(last_order))
+    }
+
+    /// Takes a run away from `owner` without ending it, so that anyone can claim
+    /// it at once. Steps that were running become `interrupted`; approvals keep
+    /// waiting.
+    ///
+    /// Returns `false`, changing nothing, when `owner` does not own the run: it
+    /// has ended, is parked or belongs to someone else.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the transaction fails.
+    pub fn release_workflow_run(&self, id: &str, owner: &str) -> Result<bool> {
+        let mut conn = lock_conn!(self)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let released = tx.execute(
+            "UPDATE workflow_runs SET owner = NULL WHERE id = ?1 AND owner = ?2",
+            params![id, owner],
+        )? > 0;
+        if released {
+            interrupt_steps(&tx, id)?;
+        }
+        tx.commit()?;
+        Ok(released)
     }
 
     /// Records that `owner` is alive and adds `add_active_ms` to the run's
@@ -704,6 +724,16 @@ impl Storage {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
+}
+
+/// Marks the steps that were running as `interrupted`: their runner is gone.
+fn interrupt_steps(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE workflow_steps SET status = 'interrupted' \
+         WHERE run_id = ?1 AND status = 'running'",
+        params![id],
+    )?;
+    Ok(())
 }
 
 /// Ends a run inside the caller's transaction, which has checked that it may.
