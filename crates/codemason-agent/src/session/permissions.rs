@@ -770,7 +770,8 @@ pub struct PermissionDecisionRecord {
     /// The tool the decision applies to.
     pub tool: String,
     /// Who decided: the operator at a prompt, or policy (a rule, the
-    /// denylist, or a prompt's timeout).
+    /// denylist, a prompt's timeout, or a prompt refused inside
+    /// [`without_permission_prompts`]).
     pub principal: codemason_types::activity::Principal,
     /// The boundary the tool would cross.
     pub boundary: codemason_types::activity::BoundaryTarget,
@@ -852,6 +853,9 @@ where
 /// do elsewhere.
 ///
 /// The scope covers `fut` itself, not tasks it spawns with `tokio::spawn`.
+/// Two prompts do not go through that check and are still raised: the one of
+/// [`check_tool_repeat_guard`], and the `team_spawn` override for a teammate
+/// prompt that lists several work items.
 pub async fn without_permission_prompts<F: std::future::Future>(fut: F) -> F::Output {
     NO_PERMISSION_PROMPTS.scope((), fut).await
 }
@@ -994,7 +998,8 @@ pub const SKILL_ALWAYS_ALLOWED_TOOLS: &[&str] = &[
 ///
 /// Returns `Allow` or `Deny`. If the policy says `Ask`, this publishes a
 /// `PermissionRequested` event and waits for a user reply up to the
-/// checkpoint timeout; a timeout is treated as denial.
+/// checkpoint timeout; a timeout is treated as denial. Inside
+/// [`without_permission_prompts`] it returns `Deny` instead of asking.
 ///
 /// `auto_approve` distinguishes the plain auto-approve flag from a loop
 /// destructive-action checkpoint (FR-015, FR-024, T-010):

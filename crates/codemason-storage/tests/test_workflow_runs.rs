@@ -654,9 +654,16 @@ fn workflow_sessions_are_not_listed() {
 #[test]
 fn a_workflow_session_does_not_block_archiving_its_project() {
     let storage = Storage::open_in_memory().unwrap();
-    storage
-        .create_session_with("run", "/work", None, SessionKind::Workflow)
-        .unwrap();
+    // A run from the command line, a step of it, and an agent the step started.
+    for (id, parent, kind) in [
+        ("run", None, SessionKind::Workflow),
+        ("step", Some("run"), SessionKind::Subagent),
+        ("helper", Some("step"), SessionKind::Subagent),
+    ] {
+        storage
+            .create_session_with(id, "/work", parent, kind)
+            .unwrap();
+    }
     storage.create_session("mine", "/work").unwrap();
     let project = storage.get_project_by_worktree("/work").unwrap().unwrap();
     let refused = storage.archive_project(&project.id).unwrap_err();

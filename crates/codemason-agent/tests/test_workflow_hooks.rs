@@ -15,6 +15,7 @@ use codemason_agent::session::permissions::{
 };
 use codemason_agent::task::{AgentManager, TaskStatus};
 use codemason_config::permission::{Permission, PermissionRule};
+use codemason_storage::{SessionKind, Storage};
 use codemason_types::activity::{BoundaryTarget, Principal};
 
 #[path = "task_support/mod.rs"]
@@ -139,7 +140,7 @@ fn agent_exists_knows_builtin_custom_and_config_agents() {
     let agents = dir.path().join(".codemason").join("agents");
     std::fs::create_dir_all(&agents).unwrap();
     // `general` collides with a built-in, so it is also `custom:general`.
-    for name in ["wf-reviewer", "general"] {
+    for name in ["hook-test-reviewer", "general"] {
         std::fs::write(
             agents.join(format!("{name}.md")),
             format!("---\nname: {name}\ndescription: Test agent\n---\nYou review.\n"),
@@ -147,30 +148,36 @@ fn agent_exists_knows_builtin_custom_and_config_agents() {
         .unwrap();
     }
     let config: Config =
-        serde_json::from_value(serde_json::json!({ "agent": { "wf-writer": {} } })).unwrap();
+        serde_json::from_value(serde_json::json!({ "agent": { "hook-test-writer": {} } })).unwrap();
     let exists = |name| agent_exists(name, &config, dir.path());
 
     for name in [
         "general",
-        "wf-reviewer",
-        "custom:wf-reviewer",
+        "hook-test-reviewer",
+        "custom:hook-test-reviewer",
         "custom:general",
-        "wf-writer",
+        "hook-test-writer",
     ] {
         assert!(exists(name), "{name}");
     }
+    // Names only this test could define: the lookup also reads the agents of
+    // the person running it.
     for name in [
-        "coder",
-        "",
-        "General",
+        "hook-test-unknown",
+        "Hook-Test-Reviewer",
+        "custom:hook-test-unknown",
+        "custom:hook-test-writer",
         "custom:",
-        "custom:explore",
-        "custom:wf-writer",
+        "",
     ] {
         assert!(!exists(name), "{name:?}");
     }
     let elsewhere = crate::test_temp_dir().unwrap();
-    assert!(!agent_exists("wf-reviewer", &config, elsewhere.path()));
+    assert!(!agent_exists(
+        "hook-test-reviewer",
+        &config,
+        elsewhere.path()
+    ));
 }
 
 /// Registers a task of session `parent` whose own session is `child-<id>`.
@@ -198,4 +205,80 @@ async fn cancel_tree_reaches_grandchildren() {
         assert!(flag.load(Ordering::Relaxed), "{name} is cancelled");
     }
     assert!(!unrelated.load(Ordering::Relaxed));
+}
+
+fn storage(mgr: &AgentManager) -> &Storage {
+    mgr.processor().session_manager.storage()
+}
+
+/// Stores the session chain `root` -> `child-a` -> `child-b` -> `child-c`.
+fn store_chain(mgr: &AgentManager) {
+    let mut parent = None;
+    for (id, kind) in [
+        ("root", SessionKind::Workflow),
+        ("child-a", SessionKind::Subagent),
+        ("child-b", SessionKind::Subagent),
+        ("child-c", SessionKind::Subagent),
+    ] {
+        storage(mgr)
+            .create_session_with(id, "/work", parent, kind)
+            .unwrap();
+        parent = Some(id);
+    }
+}
+
+/// Registers a finished task and drains it, which removes it from the registry.
+async fn drained_task(mgr: &AgentManager, id: &str, parent: &str) {
+    task(mgr, id, parent, TaskStatus::Completed);
+    mgr.set_pending_background_for_test();
+    mgr.drain_completed(parent).await;
+    assert!(mgr.get_task(id).await.is_none(), "{id} is gone");
+}
+
+#[tokio::test]
+async fn cancel_tree_reaches_below_a_drained_task() {
+    let mgr = manager(8);
+    store_chain(&mgr);
+    storage(&mgr).create_session("other", "/work").unwrap();
+    let unrelated = task(&mgr, "x", "other", TaskStatus::Running);
+    drained_task(&mgr, "a", "root").await;
+    let b = task(&mgr, "b", "child-a", TaskStatus::Running);
+
+    mgr.cancel_tree("root").await;
+
+    assert!(b.load(Ordering::Relaxed));
+    assert!(!unrelated.load(Ordering::Relaxed));
+}
+
+#[tokio::test]
+async fn cancel_tree_reaches_below_two_drained_tasks() {
+    let mgr = manager(8);
+    store_chain(&mgr);
+    drained_task(&mgr, "a", "root").await;
+    drained_task(&mgr, "b", "child-a").await;
+    let c = task(&mgr, "c", "child-b", TaskStatus::Suspended);
+    let running = task(&mgr, "d", "child-b", TaskStatus::Running);
+
+    mgr.cancel_tree("root").await;
+
+    assert!(running.load(Ordering::Relaxed));
+    assert!(c.load(Ordering::Relaxed), "a suspended task is live too");
+}
+
+#[tokio::test]
+async fn cancel_tree_without_storage_follows_the_live_tasks() {
+    let mgr = manager(8);
+    storage(&mgr)
+        .conn_lock_for_test()
+        .unwrap()
+        .execute_batch("PRAGMA foreign_keys = OFF; DROP TABLE sessions;")
+        .unwrap();
+    assert!(storage(&mgr).session_tree_ids("root").is_err());
+    let a = task(&mgr, "a", "root", TaskStatus::Running);
+    let b = task(&mgr, "b", "child-a", TaskStatus::Running);
+
+    mgr.cancel_tree("root").await;
+
+    assert!(a.load(Ordering::Relaxed));
+    assert!(b.load(Ordering::Relaxed));
 }

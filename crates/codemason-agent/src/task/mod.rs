@@ -2082,16 +2082,32 @@ impl AgentManager {
         }
     }
 
-    /// Cancels the running tasks of `root_session_id` and of every session
-    /// below it. [`Self::cancel_all`] reaches direct children only.
+    /// Cancels the running and suspended tasks of `root_session_id` and of
+    /// every session below it. [`Self::cancel_all`] reaches direct children
+    /// only.
     ///
-    /// The tree is followed through the registered tasks, finished ones
-    /// included. Below a finished task that [`Self::drain_completed`] already
-    /// removed, nothing is found.
+    /// The tree comes from the stored sessions, because a finished task that
+    /// [`Self::drain_completed`] removed can have left agents running below
+    /// it. The registered tasks are followed as well: they cover a session
+    /// created since that read, and are all there is when the read fails.
     pub async fn cancel_tree(&self, root_session_id: &str) {
+        let root = root_session_id.to_string();
+        let stored = self
+            .processor
+            .storage_op(move |storage| storage.session_tree_ids(&root))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(
+                    session_id = %root_session_id,
+                    error = %error,
+                    "could not read the session tree; cancelling the tasks still registered"
+                );
+                Vec::new()
+            });
         let tasks = self.tasks_snapshot().await;
         let mut visited = HashSet::new();
-        let mut pending = vec![root_session_id];
+        let mut pending: Vec<&str> = stored.iter().map(String::as_str).collect();
+        pending.push(root_session_id);
         while let Some(session_id) = pending.pop() {
             if !visited.insert(session_id) {
                 continue;

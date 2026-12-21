@@ -406,8 +406,8 @@ impl Storage {
     /// Removes a project from the list. Its sessions and files are kept; the
     /// project returns when a session is next created in its worktree.
     ///
-    /// The session of a workflow run does not count as live here: it is hidden,
-    /// so a user could not archive it first.
+    /// The session of a workflow run and every session below it do not count as
+    /// live here: they are hidden, so a user could not archive them first.
     ///
     /// # Errors
     ///
@@ -416,8 +416,12 @@ impl Storage {
     pub fn archive_project(&self, id: &str) -> Result<()> {
         let conn = lock_conn!(self)?;
         let live: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM sessions \
-             WHERE project_id = ?1 AND archived_at IS NULL AND kind != 'workflow'",
+            "WITH RECURSIVE hidden(id) AS ( \
+                 SELECT id FROM sessions WHERE kind = 'workflow' \
+                 UNION SELECT s.id FROM sessions s JOIN hidden h ON s.parent_id = h.id) \
+             SELECT COUNT(*) FROM sessions \
+             WHERE project_id = ?1 AND archived_at IS NULL \
+             AND id NOT IN (SELECT id FROM hidden)",
             params![id],
             |r| r.get(0),
         )?;
