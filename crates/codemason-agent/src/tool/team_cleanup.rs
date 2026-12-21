@@ -90,29 +90,39 @@ impl Tool for TeamCleanupTool {
         }
         let member_count = store.config.members.len();
 
-        // Mark team as disbanded in config before deleting (best-effort).
-        let lead_sid = {
-            let sid = store.config.lead_session_id.clone();
-            // Best-effort: the directory is deleted next, so a failed write
-            // only loses a status nobody will read.
-            if let Err(e) = TeamStore::update(&team_dir, |config| {
-                config.status = TeamStatus::Disbanded;
+        // Issue #70: disbanding, deleting the directory and publishing the
+        // teardown run as one blocking job spawned before any await, so a
+        // cancel cannot remove the team without the TUI/SSE hearing of it.
+        {
+            let team_dir = team_dir.clone();
+            let team_name = team_name.to_string();
+            let event_bus = ctx.event_bus.clone();
+            let lead_sid = store.config.lead_session_id.clone();
+            super::team_write_job::run_blocking(move || {
+                // Mark team as disbanded in config before deleting. Best-effort:
+                // the directory is deleted next, so a failed write only loses a
+                // status nobody will read.
+                if let Err(e) = TeamStore::update(&team_dir, |config| {
+                    config.status = TeamStatus::Disbanded;
+                    Ok(())
+                }) {
+                    tracing::debug!(error = %e, "team_cleanup: could not mark team disbanded");
+                }
+
+                std::fs::remove_dir_all(&team_dir)
+                    .map_err(|e| anyhow::anyhow!("Failed to remove team directory: {e}"))?;
+
+                // M5-T7: publish TeamCleanedUp so the TUI/SSE observe the
+                // teardown (the event variant already existed but was never
+                // published).
+                event_bus.publish(Event::TeamCleanedUp {
+                    session_id: lead_sid,
+                    team_name,
+                });
                 Ok(())
-            }) {
-                tracing::debug!(error = %e, "team_cleanup: could not mark team disbanded");
-            }
-            sid
-        };
-
-        std::fs::remove_dir_all(&team_dir)
-            .map_err(|e| anyhow::anyhow!("Failed to remove team directory: {e}"))?;
-
-        // M5-T7: publish TeamCleanedUp so the TUI/SSE observe the teardown
-        // (the event variant already existed but was never published).
-        ctx.event_bus.publish(Event::TeamCleanedUp {
-            session_id: lead_sid,
-            team_name: team_name.to_string(),
-        });
+            })
+            .await?;
+        }
         Ok(ToolOutput {
             content: format!("Team '{team_name}' cleaned up successfully. All resources removed."),
             metadata: Some(json!({

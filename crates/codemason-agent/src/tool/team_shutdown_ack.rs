@@ -1,5 +1,7 @@
 //! `team_shutdown_ack` - Teammate acknowledges a shutdown request.
 
+use std::path::Path;
+
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -52,44 +54,17 @@ impl Tool for TeamShutdownAckTool {
             .agent_id()
             .to_string();
 
-        // Mark member as Stopped.
-        TeamStore::update(&team_dir, |config| {
-            if let Some(member) = config.member_by_id_mut(&agent_id) {
-                member.status = MemberStatus::Stopped;
-                member.current_task_id = None;
-            }
-            Ok(())
-        })?;
-
-        // Send ack to lead mailbox.
-        // M5-T4: copy the correlation id from the member's shutdown_request_id
-        // so the lead can pair request/ack.
-        let correlation_id = {
-            let store = TeamStore::load(&team_dir)?;
-            store
-                .config
-                .member_by_id(&agent_id)
-                .and_then(|m| m.shutdown_request_id.clone())
-        };
-        let lead_mailbox = Mailbox::open(&team_dir, "lead")?;
-        let mut msg = MailboxMessage::new(
-            agent_id.clone(),
-            "lead".to_string(),
-            MessageType::ShutdownAck,
-            format!("Teammate '{agent_id}' acknowledges shutdown and is terminating."),
-        )
-        // SEC-codemason-team-003 (SECTASKS T-018): authenticated sender session id.
-        .with_sender_session(&ctx.session_id);
-        msg.correlation_id = correlation_id;
-        lead_mailbox.push(msg)?;
-
-        // M5-T4: clear the member's shutdown_request_id now that the ack is sent.
-        TeamStore::update(&team_dir, |config| {
-            if let Some(m) = config.member_by_id_mut(&agent_id) {
-                m.shutdown_request_id = None;
-            }
-            Ok(())
-        })?;
+        // Issue #70: the status update, the ack and the id cleanup run as one
+        // blocking job spawned before any await, so a cancel cannot split them.
+        {
+            let team_dir = team_dir.clone();
+            let agent_id = agent_id.clone();
+            let session_id = ctx.session_id.clone();
+            super::team_write_job::run_blocking(move || {
+                acknowledge_shutdown(&team_dir, &agent_id, &session_id)
+            })
+            .await?;
+        }
 
         Ok(ToolOutput {
             content: format!(
@@ -103,4 +78,49 @@ impl Tool for TeamShutdownAckTool {
             })),
         })
     }
+}
+
+/// Mark the teammate `Stopped`, send the lead a `ShutdownAck` correlated with
+/// the member's `shutdown_request_id`, and clear that id, as one unit.
+///
+/// # Arguments
+/// * `team_dir` - the team directory.
+/// * `agent_id` - the acknowledging teammate.
+/// * `session_id` - the teammate's authenticated session id.
+///
+/// # Errors
+/// Returns an error if the roster or the lead mailbox cannot be written.
+fn acknowledge_shutdown(team_dir: &Path, agent_id: &str, session_id: &str) -> Result<()> {
+    // Mark member as Stopped, and read the correlation id under the same
+    // lock: M5-T4 copies the member's shutdown_request_id so the lead can
+    // pair request/ack.
+    let correlation_id = TeamStore::update(team_dir, |config| {
+        let Some(member) = config.member_by_id_mut(agent_id) else {
+            return Ok(None);
+        };
+        member.status = MemberStatus::Stopped;
+        member.current_task_id = None;
+        Ok(member.shutdown_request_id.clone())
+    })?;
+
+    // Send ack to lead mailbox.
+    let lead_mailbox = Mailbox::open(team_dir, "lead")?;
+    let mut msg = MailboxMessage::new(
+        agent_id.to_string(),
+        "lead".to_string(),
+        MessageType::ShutdownAck,
+        format!("Teammate '{agent_id}' acknowledges shutdown and is terminating."),
+    )
+    // SEC-codemason-team-003 (SECTASKS T-018): authenticated sender session id.
+    .with_sender_session(session_id);
+    msg.correlation_id = correlation_id;
+    lead_mailbox.push(msg)?;
+
+    // M5-T4: clear the member's shutdown_request_id now that the ack is sent.
+    TeamStore::update(team_dir, |config| {
+        if let Some(m) = config.member_by_id_mut(agent_id) {
+            m.shutdown_request_id = None;
+        }
+        Ok(())
+    })
 }

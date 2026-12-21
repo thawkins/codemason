@@ -978,3 +978,5 @@ mod test_request_problems;
 mod test_team_create_leader_gate;
 #[path = "test_team_idle_give_up.rs"]
 mod test_team_idle_give_up;
+#[path = "test_team_write_cancellation.rs"]
+mod test_team_write_cancellation;
