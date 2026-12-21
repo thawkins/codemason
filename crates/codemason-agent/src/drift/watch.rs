@@ -216,8 +216,10 @@ struct ToolStep {
 /// * `working_dir` - the turn's working directory, left out of paths.
 /// * `storage` - where the check is stored.
 /// * `event_bus` - where a notice is published when checks stop.
-#[allow(clippy::too_many_arguments)]
-pub fn after_tool_step(
+// `pub(crate)` and not `pub`: the module is private, so `pub` trips the
+// `unreachable_pub` lint CI denies.
+#[allow(clippy::too_many_arguments, clippy::redundant_pub_crate)]
+pub(crate) fn after_tool_step(
     config: Option<&DriftWatchConfig>,
     steps_since_check: &mut u32,
     parts: &[MessagePart],
