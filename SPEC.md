@@ -5723,7 +5723,12 @@ A teammate completes its task with `team_task_complete`, passing an optional
 result is stored on the task in `tasks.json`. A swarm team runs with
 `auto_claim_tasks` off: each task is pre-assigned to its own teammate (a ready
 task at spawn, a dependent one at unblock), so an idle teammate never takes
-another subtask without its description and dependency results. When a blocked subtask is
+another subtask without its description and dependency results. A subtask is
+unblocked once every subtask it depends on is completed in the task list. A
+teammate that goes idle without calling `team_task_complete` counts as finished:
+its subtask is completed for it, firing the `TaskCompleted` hook, before its
+dependents start. A cancelled subtask, or one whose teammate failed or was
+stopped before completing it, never satisfies a dependency. When a blocked subtask is
 unblocked, its prompt is rebuilt with a "Results from dependencies" section
 holding each predecessor's result (up to 4 KiB each); a predecessor with no
 result is marked so the teammate inspects its changes directly. The

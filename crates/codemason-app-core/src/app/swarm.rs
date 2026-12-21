@@ -363,28 +363,34 @@ impl App {
         let task_list = self.load_swarm_tasks(&team_name);
         let task_of = |agent_id: &str| swarm_task_of(task_list.as_ref(), agent_id);
 
-        // Build set of completed task IDs from member status.
-        let completed_task_ids: std::collections::HashSet<String> = self
-            .session
-            .team_members
-            .iter()
-            .filter(|m| matches!(m.status, MemberStatus::Idle | MemberStatus::Stopped))
-            .filter_map(|m| task_of(&m.agent_id))
-            .collect();
-
-        // Also check TaskStore for explicitly completed tasks.
-        let task_completed_ids: std::collections::HashSet<String> = task_list
+        // The task store alone decides what is completed: a claim of the
+        // dependent task checks the same ids, so releasing a teammate on
+        // anything else starts it on a task it can neither claim nor complete.
+        let completed_ids: std::collections::HashSet<String> = task_list
             .as_ref()
             .map(|tl| tl.completed_ids())
             .unwrap_or_default();
 
-        let all_completed: std::collections::HashSet<String> = completed_task_ids
-            .union(&task_completed_ids)
-            .cloned()
+        // Tasks still in progress whose teammate parked as `Idle`: it ended
+        // its turn without calling `team_task_complete`, which counts as
+        // finished. `Stopped` does not count: a shutdown can cut a teammate
+        // off mid-task.
+        let idle_finished: std::collections::HashSet<String> = task_list
+            .iter()
+            .flat_map(|tl| &tl.tasks)
+            .filter(|task| task.status == team::TaskStatus::InProgress)
+            .filter(|task| {
+                self.session.team_members.iter().any(|m| {
+                    m.status == MemberStatus::Idle
+                        && task.assigned_to.as_deref() == Some(m.agent_id.as_str())
+                })
+            })
+            .map(|task| task.id.clone())
             .collect();
 
         // Check each blocked member's dependencies
         let mut unblocked = Vec::new();
+        let mut to_complete = std::collections::HashSet::new();
         for (member_name, agent_id) in &blocked_members {
             let Some(task_id) = task_of(agent_id) else {
                 tracing::debug!(teammate = %member_name, "swarm member has no assigned task");
@@ -400,14 +406,14 @@ impl App {
             if let Some(deps) = deps {
                 let missing: Vec<_> = deps
                     .iter()
-                    .filter(|d| !all_completed.contains(*d))
+                    .filter(|d| !completed_ids.contains(*d))
                     .cloned()
                     .collect();
                 tracing::debug!(
                     task = %task_id,
                     deps = ?deps,
                     missing = ?missing,
-                    completed_ids = ?all_completed,
+                    completed_ids = ?completed_ids,
                     "Checking swarm dependency resolution"
                 );
                 // `deps.is_empty()` implies `missing.is_empty()`, so a
@@ -417,9 +423,13 @@ impl App {
                 if missing.is_empty() {
                     unblocked.push((member_name.clone(), agent_id.clone(), task_id.to_string()));
                 }
+                to_complete.extend(missing.into_iter().filter(|d| idle_finished.contains(d)));
             }
         }
 
+        if !to_complete.is_empty() {
+            self.start_idle_task_completion(&team_name, to_complete);
+        }
         if unblocked.is_empty() {
             return;
         }
@@ -471,7 +481,7 @@ impl App {
                 LogLevel::Info,
                 format!(
                     "[unlocked] Unblocking {} ({}) - deps [{}] all in {:?}",
-                    member_name, task_id, dep_info, all_completed
+                    member_name, task_id, dep_info, completed_ids
                 ),
             );
         } // Trigger reconcile to spawn newly-unblocked members
@@ -488,6 +498,40 @@ impl App {
             );
         } else {
             self.status = format!("[bee] swarm: all teammates spawned");
+        }
+    }
+
+    /// Complete `task_ids`, the tasks of teammates that went idle without
+    /// calling `team_task_complete`, in the store. It runs on the runtime
+    /// because each completion fires the team's `TaskCompleted` hook; a later
+    /// [`App::poll_swarm_unblock`] sees them completed and releases their
+    /// dependents. While a job is running nothing starts: the next poll asks
+    /// again for whatever is still open.
+    fn start_idle_task_completion(
+        &mut self,
+        team_name: &str,
+        task_ids: std::collections::HashSet<String>,
+    ) {
+        if self.swarm_autocomplete_in_flight() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            tracing::warn!(team = %team_name, "no runtime to complete idle swarm tasks on");
+            return;
+        };
+        let opened = team::TeamStore::load_by_name(team_name, &self.swarm_working_dir())
+            .and_then(|store| team::TaskStore::open(&store.dir));
+        match opened {
+            Ok(ts) => {
+                self.session.swarm_autocomplete = Some(SwarmAutoComplete {
+                    team_name: team_name.to_string(),
+                    finalises: false,
+                    handle: runtime.spawn(complete_open_swarm_tasks(ts, Some(task_ids))),
+                });
+            }
+            Err(e) => {
+                tracing::warn!(team = %team_name, error = %e, "failed to open swarm task store");
+            }
         }
     }
 
@@ -510,11 +554,14 @@ impl App {
             Some(job) if !job.handle.is_finished() => return,
             Some(job) => {
                 let team_name = job.team_name.clone();
+                let finalises = job.finalises;
                 self.session.swarm_autocomplete = None;
-                self.session
-                    .swarm_state
-                    .as_ref()
-                    .is_some_and(|swarm| swarm.team_name == team_name)
+                finalises
+                    && self
+                        .session
+                        .swarm_state
+                        .as_ref()
+                        .is_some_and(|swarm| swarm.team_name == team_name)
             }
             None => false,
         };
@@ -561,12 +608,13 @@ impl App {
                         Ok(runtime) => {
                             self.session.swarm_autocomplete = Some(SwarmAutoComplete {
                                 team_name,
-                                handle: runtime.spawn(complete_open_swarm_tasks(ts)),
+                                finalises: true,
+                                handle: runtime.spawn(complete_open_swarm_tasks(ts, None)),
                             });
                             return;
                         }
                         // No runtime to hand the job to: complete inline.
-                        Err(_) => complete_open_swarm_tasks(ts).await,
+                        Err(_) => complete_open_swarm_tasks(ts, None).await,
                     }
                 }
             }
@@ -1067,8 +1115,9 @@ fn assign_swarm_task(team_dir: &std::path::Path, task_id: &str, agent_id: &str) 
     }
 }
 
-/// A finalising swarm's background job, running on the runtime: the task
-/// auto-completion (see [`App::poll_swarm_completion`]). The handle doubles
+/// A swarm's background job, running on the runtime: the task auto-completion
+/// of a finalising swarm (see [`App::poll_swarm_completion`]) or of teammates
+/// that went idle (see [`App::poll_swarm_unblock`]). The handle doubles
 /// as the in-flight flag and the result slot: the job's only
 /// results are the store writes and their warnings, so its end is what the
 /// next pass waits for.
@@ -1082,6 +1131,9 @@ fn assign_swarm_task(team_dir: &std::path::Path, task_id: &str, agent_id: &str) 
 pub(super) struct SwarmAutoComplete {
     /// The swarm the job completes tasks for.
     team_name: String,
+    /// Whether the job completes every open task of a finalising swarm, so
+    /// its end means the tally is ready.
+    finalises: bool,
     /// The spawned job.
     handle: tokio::task::JoinHandle<()>,
 }
@@ -1107,11 +1159,16 @@ impl Drop for SwarmAutoComplete {
 /// every teammate has stopped. Each completion takes the store's exclusive
 /// file lock for its read-modify-write only, then runs the team's
 /// `TaskCompleted` hook; failures are logged and the next task still runs.
-async fn complete_open_swarm_tasks(ts: team::TaskStore) {
+/// With `only`, just the tasks it names are completed.
+async fn complete_open_swarm_tasks(
+    ts: team::TaskStore,
+    only: Option<std::collections::HashSet<String>>,
+) {
     let Ok(tl) = ts.read() else {
         return;
     };
-    for task in &tl.tasks {
+    let wanted = |task: &&team::Task| only.as_ref().is_none_or(|ids| ids.contains(&task.id));
+    for task in tl.tasks.iter().filter(wanted) {
         if task.status != team::TaskStatus::Completed && task.status != team::TaskStatus::Cancelled
         {
             let agent_id = task.assigned_to.as_deref().unwrap_or("swarm");

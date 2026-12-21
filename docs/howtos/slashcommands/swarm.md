@@ -91,7 +91,9 @@ dependents receive it in turn.
 
 A swarm team runs with `auto_claim_tasks` off and gives each task to its own
 teammate: a ready task is assigned at spawn, and a dependent one is reserved for
-its teammate (assigned but still pending) and claimed when it unblocks. An idle
+its teammate (assigned but still pending) and claimed when it unblocks. A
+teammate that goes idle without reporting its subtask complete counts as
+finished: the subtask is completed for it before its dependents start. An idle
 teammate therefore never takes another subtask with only a task id - it always
 has that task's description and dependency results.
 
@@ -106,7 +108,8 @@ blocked and lists the teammates it is waiting for.
 A swarm team is led by a `team-leader` sub-agent of your session. The leader
 waits until no subtask can make further progress (it never re-assigns tasks or
 shuts teammates down; blocked teammates start as their dependencies finish, and
-a subtask blocked only on failed or cancelled ones counts as finished), then
+a subtask blocked only on failed or cancelled ones counts as finished, and a
+subtask whose teammate was stopped before completing it counts as failed), then
 combines the completed results, naming what failed or never ran, into a single answer following `SYNTHESIS_SYSTEM_PROMPT`,
 calls `team_cleanup`, and returns the answer to your session like any
 background `new_agent` result. The swarm view shows the per-task status table
