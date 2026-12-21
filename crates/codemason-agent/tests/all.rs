@@ -980,5 +980,7 @@ mod test_request_problems;
 mod test_team_create_leader_gate;
 #[path = "test_workflow_discovery.rs"]
 mod test_workflow_discovery;
+#[path = "test_workflow_runner.rs"]
+mod test_workflow_runner;
 #[path = "test_workflow_steps.rs"]
 mod test_workflow_steps;

@@ -191,7 +191,9 @@ fn incomplete(processor: &SessionProcessor, entry: &TaskEntry, max_steps: u32) -
     }
     // The finish reason does not show the limit: it stays that of the last
     // step taken. The loop counts a step before it checks the limit, so only
-    // a run stopped there has counted more steps than it may take.
+    // a run stopped there has counted more steps than it may take. The shared
+    // loop can drop a plain-text reply given on the last allowed step, which
+    // then reads as failed here: the safe direction.
     if processor.event_bus.current_step(&entry.child_session_id) > u64::from(max_steps) {
         return Some(format!("the agent reached its limit of {max_steps} steps"));
     }
