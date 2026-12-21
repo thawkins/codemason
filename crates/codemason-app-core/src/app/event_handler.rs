@@ -1640,13 +1640,17 @@ impl App {
         if let Some(spec_name) = self.session.pending_reverse_create.take() {
             let scaffold_folder = self.session.pending_reverse_create_folder.take();
             if *reason != FinishReason::Cancelled {
+                // The output of a command, which starts with `From: /`, is not
+                // the model's answer. A workflow report can arrive after that
+                // answer, and approval text must not reach a model.
                 let prompt = self
                     .session
                     .messages
                     .iter()
                     .rev()
-                    .find(|m| m.role == Role::Assistant)
+                    .filter(|m| m.role == Role::Assistant)
                     .map(|m| m.text_content())
+                    .find(|text| !text.starts_with("From: /"))
                     .unwrap_or_default();
                 if !prompt.is_empty() {
                     // FR-027: a `--folder` run already scaffolded the

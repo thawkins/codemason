@@ -11,10 +11,10 @@
 
 use std::time::Duration;
 
-use codemason_agent::event::Event;
+use codemason_agent::event::{Event, FinishReason};
 use codemason_app_core::app::App;
 use codemason_storage::{NewWorkflowRun, SessionKind, WorkflowRunStatus, WorkflowStepStatus};
-use codemason_types::message::Message;
+use codemason_types::message::{Message, Role};
 use pulldown_cmark::{Event as Markdown, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::Receiver;
@@ -512,6 +512,37 @@ async fn approval_text_is_not_stored_for_the_model() {
     .await;
     assert!(all_messages(&f.app).contains("Is accept fine?"));
     assert_eq!(stored(&f.app), before);
+}
+
+/// `/spec reverse --create` sends the model's last answer on as a prompt. A
+/// report can arrive between that answer and the end of the turn.
+#[tokio::test]
+async fn approval_text_is_not_taken_for_the_models_answer() {
+    let mut f = Fixture::new();
+    f.app.append_assistant_text("Build a widget service.");
+    f.app.session.pending_reverse_create = Some("newspec".to_string());
+    f.app
+        .handle_event(update_with(
+            SESSION,
+            Some(("accept", None)),
+            "waiting",
+            Some("Is accept fine?"),
+        ))
+        .await;
+    assert!(last_message(&f.app).contains("Is accept fine?"));
+
+    f.app
+        .handle_event(Event::MessageEnd {
+            session_id: SESSION.to_string(),
+            message_id: "answer".to_string(),
+            reason: FinishReason::Stop,
+        })
+        .await;
+    let messages = &f.app.session.messages;
+    let prompt = messages.iter().rfind(|m| m.role == Role::User);
+    let prompt = prompt.expect("the prompt of /spec create").text_content();
+    assert!(prompt.contains("Build a widget service."), "{prompt}");
+    assert!(!prompt.contains("Is accept fine?"), "{prompt}");
 }
 
 /// A runner in another process owns the run, so nothing but the reply tells
