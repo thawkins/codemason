@@ -94,6 +94,11 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         .get("subagent")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    let workflow_step = request
+        .metadata
+        .get("workflow_step")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
     let preview = permission_preview(request, &app.cwd_path);
     let palette = crate::palette::palette_for(app, ctx);
     material_modal(
@@ -106,6 +111,9 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
             dialog_body(ui, &palette, &format!("Permission: {permission}"));
             if let Some(agent) = &subagent {
                 material_hint(ui, &palette, &format!("Asked by sub-agent {agent}"));
+            }
+            if let Some(step) = &workflow_step {
+                material_hint(ui, &palette, &format!("Asked by workflow {step}"));
             }
             match &preview {
                 Some(PermissionPreview::Diffs(diffs)) => {

@@ -1110,6 +1110,36 @@ fn test_permission_dialog_names_the_subagent_beside_a_preview() {
     harness.get_by_label_contains("Asked by sub-agent explore");
 }
 
+/// A workflow step's prompt names the workflow and the step above the preview.
+#[test]
+fn test_permission_dialog_names_the_workflow_step() {
+    let (_rt, events, mut harness) = rig(|app| {
+        app.workflow_runs
+            .insert("run".to_string(), SESSION.to_string());
+        let step = ("run".to_string(), "flow / test".to_string());
+        app.workflow_steps.insert("step".to_string(), step);
+    });
+    events
+        .send(Event::PermissionRequested {
+            session_id: "step".to_string(),
+            request_id: "req-step".to_string(),
+            permission: "bash".to_string(),
+            description: "Bash: rm".to_string(),
+            options: Vec::new(),
+            tool_call: Some(codemason_types::event::PermissionToolCall {
+                id: "call-step".to_string(),
+                name: "Bash".to_string(),
+                input: serde_json::json!({"command": "rm -rf target"}),
+            }),
+            timeout_secs: None,
+        })
+        .expect("send permission request");
+    harness.run();
+    wait_shown(&mut harness);
+    harness.get_by_label(COMMAND_LABEL);
+    harness.get_by_label_contains("Asked by workflow flow / test");
+}
+
 #[test]
 fn test_permission_dialog_shows_the_whole_diff_of_an_edit() {
     let old: String = (1..=20).map(|i| format!("line {i}\n")).collect();

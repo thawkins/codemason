@@ -1,0 +1,414 @@
+//! The `/workflow` slash command, and what the app does when a workflow run
+//! reports a change.
+//!
+//! A child of the slash-command dispatcher (`app/slash.rs`), which calls
+//! [`App::handle_workflow_command`]. A command never waits for a run: runs
+//! report through [`Event::WorkflowRunUpdated`], which also tells the app
+//! which session shows a run and answers its permission prompts.
+//!
+//! Everything here is drawn with [`App::on_report_block`], which stores
+//! nothing, so no step result or approval text reaches a model. Only a typed
+//! command approves a step; no tool leads here.
+
+use std::sync::Arc;
+
+use codemason_agent::event::Event;
+use codemason_agent::workflow::{
+    Decided, DisplayStatus, PromptMode, RunEnd, RunHandle, WorkflowError, WorkflowService, render,
+    split_inputs, split_note,
+};
+use codemason_storage::CancelOutcome;
+
+use crate::app::state::{App, LogLevel};
+
+/// What a person types before a subcommand.
+const COMMAND: &str = "/workflow";
+
+/// How many runs `/workflow runs` lists.
+const SHOWN_RUNS: usize = 20;
+
+/// The status of a run that a live runner advances.
+const RUNNING: &str = DisplayStatus::Running.as_str();
+
+/// A reply's text, and the status line that goes with it.
+type Reply = (String, &'static str);
+
+const HELP: &str = "## /workflow - multi-agent workflows\n\n\
+     A workflow is a file, `.codemason/workflows/<name>.json`, with agents, commands, checks \
+     and approvals.\n\n\
+     | Command | Description |\n\
+     |---|---|\n\
+     | `/workflow list` | List the workflows found |\n\
+     | `/workflow show <name>` | Show the steps, agents, commands and approvals |\n\
+     | `/workflow validate <name>` | Show errors and warnings |\n\
+     | `/workflow run <name> [key=value ...]` | Start a run |\n\
+     | `/workflow runs` | List recent runs |\n\
+     | `/workflow status [run]` | Show a run, by default the latest one of this folder |\n\
+     | `/workflow approve <run> [step] [note]` | Approve a waiting step |\n\
+     | `/workflow reject <run> [step] [note]` | Reject a waiting step |\n\
+     | `/workflow cancel <run>` | Stop a run |\n\
+     | `/workflow resume <run>` | Continue an interrupted run |\n\
+     | `/workflow help` | Show this help |\n\n\
+     The start of a run's id is enough. The step is needed only when several wait.";
+
+fn usage(form: &str) -> Reply {
+    (format!("Usage: `{COMMAND} {form}`"), "workflow: usage")
+}
+
+/// `text` split at its first whitespace.
+fn first_word(text: &str) -> (&str, &str) {
+    text.split_once(char::is_whitespace)
+        .map_or((text, ""), |(word, rest)| (word, rest.trim()))
+}
+
+impl App {
+    /// Handle the `/workflow` command.
+    ///
+    /// # Arguments
+    ///
+    /// * `args` - a subcommand and its arguments; empty means `list`.
+    pub(super) async fn handle_workflow_command(&mut self, args: &str) {
+        let (sub, rest) = first_word(args);
+        let reply = match sub.to_lowercase().as_str() {
+            "" | "list" => Ok(self.workflow_list()),
+            "show" => self.workflow_show(rest),
+            "validate" => self.workflow_validate(rest),
+            "run" => self.workflow_run(rest).await,
+            "runs" => self.workflow_runs_list().await,
+            "status" => self.workflow_status(rest).await,
+            "approve" => self.workflow_decide(rest, true).await,
+            "reject" => self.workflow_decide(rest, false).await,
+            "cancel" => self.workflow_cancel(rest).await,
+            "resume" => self.workflow_resume(rest).await,
+            "help" | "--help" | "-h" => Ok((HELP.to_string(), "workflow: help")),
+            other => Ok((
+                format!(
+                    "Unknown subcommand {}. Use `{COMMAND} help`.",
+                    render::code(other)
+                ),
+                "workflow: unknown",
+            )),
+        };
+        let (text, status) = reply.unwrap_or_else(|e| (render::error(&e), "workflow: error"));
+        self.show_workflow_text(&text);
+        self.status = status.to_string();
+    }
+
+    /// Draw `text` as a message of its own.
+    fn show_workflow_text(&mut self, text: &str) {
+        self.on_report_block(&format!("From: {COMMAND}\n\n{text}"));
+    }
+
+    /// A service for the focused session's folder.
+    fn workflow_service(&self) -> WorkflowService {
+        WorkflowService::new(Arc::clone(&self.session_processor), self.branch_directory())
+    }
+
+    fn workflow_list(&self) -> Reply {
+        let (found, unreadable) = self.workflow_service().list();
+        (render::list(&found, &unreadable, COMMAND), "workflow: list")
+    }
+
+    fn workflow_show(&self, name: &str) -> Result<Reply, WorkflowError> {
+        if name.is_empty() {
+            return Ok(usage("show <name>"));
+        }
+        let loaded = self.workflow_service().load(name)?;
+        Ok((render::show(&loaded), "workflow: show"))
+    }
+
+    fn workflow_validate(&self, name: &str) -> Result<Reply, WorkflowError> {
+        if name.is_empty() {
+            return Ok(usage("validate <name>"));
+        }
+        let loaded = self.workflow_service().load(name)?;
+        let text = format!(
+            "Workflow {} has no errors.\n\n{}",
+            render::code(&loaded.workflow.name),
+            render::warnings(&loaded)
+        );
+        Ok((text, "workflow: valid"))
+    }
+
+    async fn workflow_run(&mut self, args: &str) -> Result<Reply, WorkflowError> {
+        let (name, inputs) = first_word(args);
+        if name.is_empty() {
+            return Ok(usage("run <name> [key=value ...]"));
+        }
+        let service = self.workflow_service();
+        let loaded = service.load(name)?;
+        let declared: Vec<&str> = loaded.workflow.inputs.keys().map(String::as_str).collect();
+        let inputs = split_inputs(inputs, &declared)?;
+        let starter = self.session.session_id.clone();
+        let handle = service
+            .start(&loaded, inputs, starter.as_deref(), PromptMode::Ask)
+            .await?;
+        // Starting is the consent, so what was agreed to comes first.
+        let mut text = format!(
+            "Workflow {} uses:\n\n{}{}",
+            render::code(&loaded.workflow.name),
+            render::steps(&loaded.workflow),
+            render::warnings(&loaded)
+        );
+        let run = render::short_run_id(&handle.run_id);
+        text.push_str(&format!(
+            "Started run `{run}`. Its progress is shown here. See `{COMMAND} status {run}`, or \
+             stop it with `{COMMAND} cancel {run}`."
+        ));
+        self.follow_workflow_run(service, handle).await;
+        Ok((text, "workflow: started"))
+    }
+
+    async fn workflow_runs_list(&self) -> Result<Reply, WorkflowError> {
+        let runs = self.workflow_service().runs(SHOWN_RUNS).await?;
+        Ok((render::runs(&runs, COMMAND), "workflow: runs"))
+    }
+
+    async fn workflow_status(&self, run: &str) -> Result<Reply, WorkflowError> {
+        let run = (!run.is_empty()).then_some(run);
+        let report = self.workflow_service().status(run).await?;
+        Ok((render::status(&report, COMMAND), "workflow: status"))
+    }
+
+    async fn workflow_decide(&mut self, args: &str, approve: bool) -> Result<Reply, WorkflowError> {
+        let (verb, done) = if approve {
+            ("approve", "Approved")
+        } else {
+            ("reject", "Rejected")
+        };
+        let (run, words) = first_word(args);
+        if run.is_empty() {
+            return Ok(usage(&format!("{verb} <run> [step] [note]")));
+        }
+        let service = self.workflow_service();
+        let before = service.status(Some(run)).await?;
+        let id = before.run.id;
+        let short = render::short_run_id(&id);
+        let waiting: Vec<String> = before.waiting.into_iter().map(|w| w.step).collect();
+        let (step, note) = split_note(&waiting, words);
+        let decided = service
+            .decide(&id, step, approve, note, PromptMode::Ask)
+            .await?;
+        // Without a step, the only one that waited was decided.
+        let step = render::code(
+            step.or(waiting.first().map(String::as_str))
+                .unwrap_or("step"),
+        );
+        Ok(match decided {
+            Decided::Continued(handle) => {
+                self.follow_workflow_run(service, handle).await;
+                (
+                    format!("{done} {step}. Run `{short}` continues here."),
+                    "workflow: continued",
+                )
+            }
+            Decided::NeedsResume => (
+                format!(
+                    "{done} {step}. Run `{short}` was interrupted and uses this once you \
+                     continue it with `{COMMAND} resume {short}`, which runs its unfinished \
+                     steps again."
+                ),
+                "workflow: interrupted",
+            ),
+            Decided::Stored => {
+                // The runner can be in another process, whose events do not
+                // reach this app, so the reply shows what is stored now.
+                let report = service.status(Some(&id)).await?;
+                if report.status != DisplayStatus::Running {
+                    self.forget_workflow_run(&report.run.run_session_id);
+                }
+                (
+                    format!(
+                        "{done} {step}. The decision is stored for the process that runs \
+                         `{short}`. If that is not this app, its progress is not shown here.\n\n{}",
+                        render::status(&report, COMMAND)
+                    ),
+                    "workflow: decision stored",
+                )
+            }
+        })
+    }
+
+    async fn workflow_cancel(&mut self, run: &str) -> Result<Reply, WorkflowError> {
+        if run.is_empty() {
+            return Ok(usage("cancel <run>"));
+        }
+        let service = self.workflow_service();
+        let outcome = service.cancel(run).await?;
+        let report = service.status(Some(run)).await?;
+        let id = render::short_run_id(&report.run.id);
+        Ok(match outcome {
+            CancelOutcome::Requested => (
+                format!(
+                    "Run `{id}` was asked to stop. See `{COMMAND} status {id}` for whether it has."
+                ),
+                "workflow: cancel requested",
+            ),
+            CancelOutcome::Cancelled => {
+                self.forget_workflow_run(&report.run.run_session_id);
+                (format!("Run `{id}` is cancelled."), "workflow: cancelled")
+            }
+            CancelOutcome::AlreadyEnded => (
+                format!("Run `{id}` has already ended: {}.", report.status.as_str()),
+                "workflow: already ended",
+            ),
+        })
+    }
+
+    async fn workflow_resume(&mut self, run: &str) -> Result<Reply, WorkflowError> {
+        if run.is_empty() {
+            return Ok(usage("resume <run>"));
+        }
+        let service = self.workflow_service();
+        let handle = service.resume(run, PromptMode::Ask).await?;
+        let id = render::short_run_id(&handle.run_id);
+        self.follow_workflow_run(service, handle).await;
+        Ok((
+            format!("Run `{id}` continues here. Its unfinished steps run again."),
+            "workflow: resumed",
+        ))
+    }
+
+    /// Show the run of `handle` in the focused session, and send its real
+    /// state there when this process loses it, which no event tells.
+    ///
+    /// The session need not be the one that started the run: that one can be
+    /// closed by now, and then nobody would see the run's permission prompts.
+    async fn follow_workflow_run(&mut self, service: WorkflowService, handle: RunHandle) {
+        let run = match service.status(Some(&handle.run_id)).await {
+            Ok(report) => report.run,
+            Err(e) => {
+                // The run goes on, and its events lead to the session that
+                // started it.
+                tracing::warn!(run = %handle.run_id, error = %e, "cannot follow a workflow run");
+                return;
+            }
+        };
+        let viewer = self.session.session_id.clone().unwrap_or_default();
+        self.workflow_runs
+            .insert(run.run_session_id.clone(), viewer.clone());
+        let event_bus = Arc::clone(&self.event_bus);
+        tokio::spawn(async move {
+            match handle.wait().await {
+                RunEnd::LostOwnership => {}
+                RunEnd::Completed | RunEnd::Failed { .. } | RunEnd::Cancelled | RunEnd::Waiting => {
+                    return;
+                }
+            }
+            let (status, message) = match service.status(Some(&run.id)).await {
+                Ok(report) => (
+                    report.status,
+                    "This app no longer advances the run. If no other process does, it can be \
+                     resumed within a minute."
+                        .to_string(),
+                ),
+                Err(e) => (
+                    DisplayStatus::Interrupted,
+                    format!("This app no longer advances the run, and cannot read its state: {e}"),
+                ),
+            };
+            let message = match status {
+                DisplayStatus::Running | DisplayStatus::Interrupted => Some(message),
+                DisplayStatus::Waiting
+                | DisplayStatus::Completed
+                | DisplayStatus::Failed
+                | DisplayStatus::Cancelled => None,
+            };
+            event_bus.publish(Event::WorkflowRunUpdated {
+                session_id: viewer,
+                run_id: run.id,
+                run_session_id: run.run_session_id,
+                workflow: run.name,
+                step_id: None,
+                step_session_id: None,
+                status: status.as_str().to_string(),
+                message,
+            });
+        });
+    }
+
+    /// Drop what routes the prompts of the run in `run_session` to a session.
+    fn forget_workflow_run(&mut self, run_session: &str) {
+        self.workflow_runs.remove(run_session);
+        self.workflow_steps.retain(|_, (run, _)| run != run_session);
+    }
+
+    /// The session that shows the run in `run_session`: where someone last
+    /// started or continued it here, else its `starter`.
+    pub(crate) fn workflow_viewer<'a>(&'a self, run_session: &str, starter: &'a str) -> &'a str {
+        self.workflow_runs
+            .get(run_session)
+            .map_or(starter, String::as_str)
+    }
+
+    /// Handle [`Event::WorkflowRunUpdated`]: keep track of the sessions of the
+    /// run, and show the change if the focused session shows the run.
+    ///
+    /// # Arguments
+    ///
+    /// The fields of the event.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::app) fn on_workflow_run_updated(
+        &mut self,
+        session_id: &str,
+        run_id: &str,
+        run_session: &str,
+        workflow: &str,
+        step: Option<&str>,
+        step_session: Option<&str>,
+        status: &str,
+        message: Option<&str>,
+    ) {
+        let viewer = self.workflow_viewer(run_session, session_id).to_string();
+        match (step, step_session) {
+            // A run from the command line has no session that started it.
+            (None, _) if status == RUNNING => {
+                if viewer != run_session {
+                    self.workflow_runs
+                        .insert(run_session.to_string(), viewer.clone());
+                }
+            }
+            (None, _) => self.forget_workflow_run(run_session),
+            (Some(step), Some(session)) if status == RUNNING => {
+                let label = format!("{workflow} / {step}");
+                self.workflow_steps
+                    .insert(session.to_string(), (run_session.to_string(), label));
+            }
+            (Some(_), Some(session)) => {
+                self.workflow_steps.remove(session);
+            }
+            (Some(_), None) => {}
+        }
+
+        let run = render::short_run_id(run_id);
+        let part = step.map_or_else(String::new, |step| format!(" / {step}"));
+        self.push_log_no_agent(
+            LogLevel::Info,
+            format!("workflow {workflow}{part} ({run}): {status}"),
+        );
+        if !self.is_current_session(&viewer) || (status == RUNNING && message.is_none()) {
+            return;
+        }
+        let text = match (step, message) {
+            (Some(step), Some(message)) if status == DisplayStatus::Waiting.as_str() => {
+                render::approval(workflow, run_id, step, message, COMMAND)
+            }
+            (step, message) => {
+                let part = step.map_or_else(String::new, |s| format!(", step {}", render::code(s)));
+                let mut text = format!(
+                    "Workflow {} (run `{run}`){part}: **{status}**",
+                    render::code(workflow)
+                );
+                match message {
+                    Some(message) => text.push_str(&format!("\n\n{}", render::block(message))),
+                    None => text.push('.'),
+                }
+                if step.is_none() && status == DisplayStatus::Interrupted.as_str() {
+                    text.push_str(&format!("\nContinue it with `{COMMAND} resume {run}`."));
+                }
+                text
+            }
+        };
+        self.show_workflow_text(&text);
+    }
+}

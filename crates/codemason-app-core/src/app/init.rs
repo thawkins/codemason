@@ -289,6 +289,8 @@ impl App {
             substep_counter_per_session: HashMap::new(),
             active_tasks: Vec::new(),
             subagent_parents: HashMap::new(),
+            workflow_runs: HashMap::new(),
+            workflow_steps: HashMap::new(),
             finished_subagent_views: Vec::new(),
             leader_resumes: HashSet::new(),
             leader_resume_outcomes: Default::default(),

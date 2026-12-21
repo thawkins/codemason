@@ -1,0 +1,646 @@
+//! `/workflow` tests: the replies, and how a run reaches the session showing it.
+//!
+//! Runs are real where the runner decides what happens; the app then gets the
+//! events the runner published. Routing alone is tested with made-up events.
+#![allow(unsafe_code)]
+#![cfg(test)]
+// The env lock is held across the async test bodies on purpose.
+#![allow(clippy::await_holding_lock)]
+// The fixture owns the lock guard, so its futures stay on the test thread.
+#![allow(clippy::future_not_send)]
+
+use std::time::Duration;
+
+use codemason_agent::event::Event;
+use codemason_app_core::app::App;
+use codemason_storage::{NewWorkflowRun, SessionKind, WorkflowRunStatus, WorkflowStepStatus};
+use codemason_types::message::Message;
+use pulldown_cmark::{Event as Markdown, Parser, Tag, TagEnd};
+use serde_json::{Value, json};
+use tokio::sync::broadcast::Receiver;
+
+#[path = "slash_support/mod.rs"]
+mod slash_support;
+#[path = "support/mod.rs"]
+mod support;
+
+use slash_support::{EnvGuard, all_messages, app_with_session, enter_project, last_message};
+
+/// The session [`app_with_session`] opens.
+const SESSION: &str = "slash-support";
+
+/// A command that needs permission.
+const ASKS: &str = "test -d . && touch made-by-the-step";
+
+/// An app in an isolated project. Fields drop in order, so the lock goes last.
+struct Fixture {
+    app: App,
+    events: Receiver<Event>,
+    _env: EnvGuard,
+    temp: tempfile::TempDir,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let (lock, env, temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
+        let app = app_with_session();
+        Self {
+            events: app.event_bus.subscribe(),
+            app,
+            _env: env,
+            temp,
+            _lock: lock,
+        }
+    }
+
+    fn save(&self, workflow: &Value) {
+        let dir = self.temp.path().join(".codemason/workflows");
+        std::fs::create_dir_all(&dir).expect("workflows folder");
+        let name = workflow["name"].as_str().expect("name");
+        std::fs::write(dir.join(format!("{name}.json")), workflow.to_string()).expect("workflow");
+    }
+
+    /// Runs a command and returns its reply.
+    async fn run(&mut self, command: &str) -> String {
+        self.app.execute_slash_command(command).await;
+        last_message(&self.app)
+    }
+
+    /// Gives the app the published events until `done`.
+    async fn pump(&mut self, what: &str, done: impl Fn(&App) -> bool) {
+        while !done(&self.app) {
+            let event = tokio::time::timeout(Duration::from_secs(60), self.events.recv())
+                .await
+                .unwrap_or_else(|_| panic!("never: {what}: {}", all_messages(&self.app)))
+                .expect("event");
+            self.app.handle_event(event).await;
+        }
+    }
+
+    /// Starts `workflow` and waits until it has parked. Returns its id.
+    async fn start_and_park(&mut self, workflow: &Value) -> String {
+        self.save(workflow);
+        let name = workflow["name"].as_str().expect("name");
+        self.run(&format!("/workflow run {name}")).await;
+        self.pump("the run waits", |app| {
+            all_messages(app).contains("**waiting**")
+        })
+        .await;
+        self.newest_run()
+    }
+
+    fn newest_run(&self) -> String {
+        let runs = self.app.storage.workflow_runs(1).expect("runs");
+        runs.first().expect("a run").id.clone()
+    }
+
+    /// Stores an interrupted run whose step `build` never finished.
+    fn interrupted_run(&self) -> String {
+        let storage = &self.app.storage;
+        let session = self
+            .app
+            .session_processor
+            .session_manager
+            .create_session_of_kind(self.temp.path().to_path_buf(), SessionKind::Workflow)
+            .expect("run session");
+        let run = NewWorkflowRun {
+            id: "11112222-dead".to_string(),
+            name: "flow".to_string(),
+            source: approvals(&["accept"]).to_string(),
+            inputs_json: "{}".to_string(),
+            working_dir: self.temp.path().display().to_string(),
+            run_session_id: session.id,
+            starter_session_id: Some(SESSION.to_string()),
+        };
+        storage.insert_workflow_run(&run, "gone", 1).expect("run");
+        storage
+            .start_workflow_step(
+                &run.id,
+                "gone",
+                "build",
+                WorkflowStepStatus::Running,
+                true,
+                1,
+            )
+            .expect("step");
+        run.id
+    }
+}
+
+/// The workflow `flow` with these steps and links.
+fn flow(steps: Value, links: Value) -> Value {
+    json!({
+        "version": 1,
+        "name": "flow",
+        "description": "A test flow",
+        "roles": { "builder": { "agent": "general" } },
+        "steps": steps,
+        "links": links,
+    })
+}
+
+/// A workflow that only asks for approvals, all at once.
+fn approvals(steps: &[&str]) -> Value {
+    let steps: serde_json::Map<String, Value> = steps
+        .iter()
+        .map(|id| {
+            let step = json!({ "type": "approval", "message": format!("Is {id} fine?") });
+            ((*id).to_string(), step)
+        })
+        .collect();
+    flow(Value::Object(steps), json!([]))
+}
+
+/// The example of the design with harmless content, waiting before it starts.
+fn example() -> Value {
+    let mut example: Value = serde_json::from_str(include_str!(
+        "../../codemason-workflow/tests/fixtures/implement-and-review.json"
+    ))
+    .expect("example");
+    example["inputs"] = json!({});
+    example["steps"]["build"]["prompt"] = json!("Implement it");
+    example["steps"]["review"]["prompt"] = json!("Is it done?");
+    example["steps"]["start"] = json!({ "type": "approval", "message": "Start?" });
+    let links = example["links"].as_array_mut().expect("links");
+    links.push(json!({ "from": "start", "on": "approved", "to": "build" }));
+    example
+}
+
+fn update(starter: &str, step: Option<(&str, Option<&str>)>, status: &str) -> Event {
+    update_with(starter, step, status, None)
+}
+
+/// An event of the run `run-1234-5678` of `flow` in the session `run-session`.
+fn update_with(
+    starter: &str,
+    step: Option<(&str, Option<&str>)>,
+    status: &str,
+    message: Option<&str>,
+) -> Event {
+    Event::WorkflowRunUpdated {
+        session_id: starter.to_string(),
+        run_id: "run-1234-5678".to_string(),
+        run_session_id: "run-session".to_string(),
+        workflow: "flow".to_string(),
+        step_id: step.map(|(step, _)| step.to_string()),
+        step_session_id: step.and_then(|(_, session)| session.map(str::to_string)),
+        status: status.to_string(),
+        message: message.map(str::to_string),
+    }
+}
+
+fn permission(session: &str) -> Event {
+    Event::PermissionRequested {
+        session_id: session.to_string(),
+        request_id: format!("ask-{session}"),
+        permission: "bash".to_string(),
+        description: "Bash: echo hi".to_string(),
+        options: vec![],
+        tool_call: None,
+        timeout_secs: None,
+    }
+}
+
+fn agent_started(parent: &str, child: &str) -> Event {
+    Event::SubagentStart {
+        session_id: parent.to_string(),
+        task_id: format!("task-{child}"),
+        child_session_id: child.to_string(),
+        agent: "general".to_string(),
+        task: "build it".to_string(),
+        background: false,
+        detached: false,
+    }
+}
+
+/// The text of `markdown` that is not in code, and whether it has a link,
+/// heading or image.
+fn outside_code(markdown: &str) -> (String, bool) {
+    let (mut text, mut in_code, mut markup) = (String::new(), false, false);
+    for event in Parser::new(markdown) {
+        match event {
+            Markdown::Start(Tag::CodeBlock(_)) => in_code = true,
+            Markdown::End(TagEnd::CodeBlock) => in_code = false,
+            Markdown::Start(Tag::Heading { .. } | Tag::Link { .. } | Tag::Image { .. })
+            | Markdown::Html(_)
+            | Markdown::InlineHtml(_) => markup = true,
+            Markdown::Text(t) if !in_code => text.push_str(&t),
+            _ => {}
+        }
+    }
+    (text, markup)
+}
+
+#[tokio::test]
+async fn list_show_and_validate_render() {
+    let mut f = Fixture::new();
+    assert!(f.run("/workflow").await.contains("No workflows found"));
+    f.save(&example());
+
+    let list = f.run("/workflow list").await;
+    assert!(list.contains("`implement-and-review` (project)"), "{list}");
+    assert!(list.contains("Build a change"), "{list}");
+
+    let show = f.run("/workflow show implement-and-review").await;
+    let at = |needle: &str| {
+        show.find(needle)
+            .unwrap_or_else(|| panic!("no {needle}: {show}"))
+    };
+    assert!(at("Step `start`") < at("Step `build`, agent `general`"));
+    assert!(at("Step `build`") < at("    cargo nextest run\n"));
+    assert!(at("    cargo nextest run\n") < at("up to 3 attempts"));
+    assert!(at("up to 3 attempts") < at("    Accept this change?\n"));
+
+    let valid = f.run("/workflow validate implement-and-review").await;
+    assert!(valid.contains("has no errors"), "{valid}");
+
+    let mut broken = example();
+    broken["steps"]["build"]["role"] = json!("nobody");
+    broken["steps"]["review"]["role"] = json!("nobody-else");
+    f.save(&broken);
+    let invalid = f.run("/workflow validate implement-and-review").await;
+    assert!(invalid.contains("step build: "), "{invalid}");
+    assert!(invalid.contains("nobody-else"), "all are listed: {invalid}");
+    assert!(f.run("/workflow show missing").await.contains("missing"));
+    assert_eq!(f.app.status, "workflow: error");
+}
+
+#[tokio::test]
+async fn run_prints_agents_and_commands_before_the_run_id() {
+    let mut f = Fixture::new();
+    f.save(&example());
+    let reply = f.run("/workflow run implement-and-review").await;
+    let id = &f.newest_run()[..8];
+    let id_at = reply.find(id).expect("the run id");
+    assert!(reply.find("agent `general`").expect("agent") < id_at);
+    assert!(reply.find("cargo nextest run").expect("command") < id_at);
+}
+
+#[tokio::test]
+async fn run_with_errors_starts_nothing() {
+    let mut f = Fixture::new();
+    let mut workflow = approvals(&["accept"]);
+    workflow["inputs"] = json!({ "goal": { "required": true } });
+    f.save(&workflow);
+    let missing = f.run("/workflow run flow").await;
+    assert!(
+        missing.contains("missing required input: goal"),
+        "{missing}"
+    );
+    let stray = f.run("/workflow run flow gaol=x").await;
+    assert!(stray.contains("gaol=x"), "{stray}");
+
+    workflow["steps"]["accept"]["message"] = json!("{{steps.nope.output}}");
+    f.save(&workflow);
+    let invalid = f.run("/workflow run flow goal=x").await;
+    assert!(invalid.contains("has errors"), "{invalid}");
+    let runs = f.app.storage.workflow_runs(9).expect("runs");
+    assert_eq!(runs.len(), 0);
+}
+
+#[tokio::test]
+async fn approval_message_names_the_command() {
+    let mut f = Fixture::new();
+    f.save(&approvals(&["accept"]));
+    f.run("/workflow run flow").await;
+    f.pump("the approval is shown", |app| {
+        all_messages(app).contains("waits for your decision")
+    })
+    .await;
+    let text = last_message(&f.app);
+    let id = &f.newest_run()[..8];
+    let command = format!("/workflow approve {id} accept");
+    assert!(text.contains(&command), "{text}");
+
+    f.pump("the run waits", |app| {
+        all_messages(app).contains("**waiting**")
+    })
+    .await;
+    let status = f.run("/workflow status").await;
+    assert!(status.contains("    Is accept fine?\n"), "{status}");
+    assert!(status.contains(&command), "{status}");
+
+    let reply = f.run(&format!("{command} looks good")).await;
+    assert!(reply.contains("continues here"), "{reply}");
+    f.pump("the run completes", |app| {
+        all_messages(app).contains("**completed**")
+    })
+    .await;
+    assert!(f.app.workflow_runs.is_empty(), "nothing is routed any more");
+}
+
+#[tokio::test]
+async fn reject_fails_the_run() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    let reply = f.run(&format!("/workflow reject {id} not yet")).await;
+    assert!(reply.contains("Rejected `accept`"), "{reply}");
+    f.pump("the run fails", |app| {
+        all_messages(app).contains("**failed**")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn command_step_prompt_reaches_the_starting_session() {
+    let mut f = Fixture::new();
+    let mut workflow = flow(
+        json!({ "test": { "type": "command", "run": ASKS } }),
+        json!([]),
+    );
+    workflow["name"] = json!("implement-and-review");
+    f.save(&workflow);
+    f.run("/workflow run implement-and-review").await;
+    f.pump("the command asks", |app| {
+        !app.session.permission_queue.is_empty()
+    })
+    .await;
+    let asked = f.app.session.permission_queue.front().expect("a prompt");
+    assert!(
+        asked.patterns[0].contains("implement-and-review / test"),
+        "{:?}",
+        asked.patterns
+    );
+    assert_eq!(
+        asked.metadata["workflow_step"],
+        "implement-and-review / test"
+    );
+    assert_ne!(asked.session_id, SESSION, "the reply goes to the step");
+}
+
+#[tokio::test]
+async fn agent_step_prompt_reaches_the_starting_session() {
+    let mut f = Fixture::new();
+    for event in [
+        update(SESSION, None, "running"),
+        update(SESSION, Some(("build", None)), "running"),
+        update(SESSION, Some(("build", Some("agent"))), "running"),
+        agent_started("run-session", "agent"),
+        permission("agent"),
+        // An agent that the agent of the step started.
+        agent_started("agent", "helper"),
+        permission("helper"),
+    ] {
+        f.app.handle_event(event).await;
+    }
+    assert_eq!(f.app.active_tasks.len(), 2, "both agents are listed");
+    let queue = &f.app.session.permission_queue;
+    let asked: Vec<&str> = queue.iter().map(|r| r.patterns[0].as_str()).collect();
+    assert_eq!(
+        asked,
+        [
+            "[workflow flow / build] Bash: echo hi",
+            "[sub-agent general] Bash: echo hi"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn prompt_from_an_unrelated_run_is_ignored() {
+    let mut f = Fixture::new();
+    for event in [
+        update("closed-session", None, "running"),
+        update("closed-session", Some(("test", Some("step"))), "running"),
+        permission("step"),
+        update_with("closed-session", None, "failed", Some("secret")),
+    ] {
+        f.app.handle_event(event).await;
+    }
+    assert!(f.app.session.permission_queue.is_empty());
+    assert!(!all_messages(&f.app).contains("secret"));
+
+    // Its session stops being a step's once the step has ended.
+    for event in [
+        update(SESSION, None, "running"),
+        update(SESSION, Some(("test", Some("step"))), "running"),
+        update(SESSION, Some(("test", Some("step"))), "done"),
+        permission("step"),
+    ] {
+        f.app.handle_event(event).await;
+    }
+    assert!(f.app.session.permission_queue.is_empty());
+}
+
+#[tokio::test]
+async fn run_of_a_background_session_reports_there() {
+    let mut f = Fixture::new();
+    f.run("/session new").await;
+    let shown = all_messages(&f.app);
+    for event in [
+        update(SESSION, None, "running"),
+        update(SESSION, Some(("test", Some("step"))), "running"),
+        permission("step"),
+        update_with(SESSION, Some(("accept", None)), "waiting", Some("Go on?")),
+    ] {
+        f.app.handle_event(event).await;
+    }
+    assert!(f.app.session.permission_queue.is_empty());
+    assert_eq!(all_messages(&f.app), shown);
+    let starter = f
+        .app
+        .background
+        .iter()
+        .find(|view| view.session_id.as_deref() == Some(SESSION))
+        .expect("the starting session is open");
+    assert_eq!(starter.permission_queue.len(), 1);
+    let last = starter.messages.last().expect("a message").text_content();
+    assert!(last.contains("Go on?"), "{last}");
+}
+
+#[tokio::test]
+async fn continued_run_reports_where_it_was_continued() {
+    let mut f = Fixture::new();
+    let mut workflow = approvals(&["accept"]);
+    workflow["steps"]["test"] = json!({ "type": "command", "run": ASKS });
+    workflow["links"] = json!([{ "from": "accept", "on": "approved", "to": "test" }]);
+    let id = f.start_and_park(&workflow).await;
+    f.run("/session new").await;
+    f.run(&format!("/workflow approve {id}")).await;
+    f.pump("the command asks", |app| {
+        let elsewhere = app
+            .background
+            .iter()
+            .any(|v| !v.permission_queue.is_empty());
+        assert!(!elsewhere, "asked in the session that started the run");
+        !app.session.permission_queue.is_empty()
+    })
+    .await;
+    let shown = all_messages(&f.app);
+    assert!(shown.contains("step `accept`: **approved**"), "{shown}");
+}
+
+#[tokio::test]
+async fn status_warns_about_interrupted_steps() {
+    let mut f = Fixture::new();
+    let id = f.interrupted_run();
+    let status = f.run("/workflow status 1111").await;
+    assert!(status.contains("**interrupted**"), "{status}");
+    assert!(
+        status.contains("- `build` attempt 1: interrupted"),
+        "{status}"
+    );
+    assert!(
+        status.contains("may already have changed files"),
+        "{status}"
+    );
+    assert!(status.contains("/workflow resume 11112222"), "{status}");
+    let runs = f.run("/workflow runs").await;
+    assert!(runs.contains("`11112222` `flow`: interrupted"), "{runs}");
+
+    f.run("/workflow cancel 1111").await;
+    let row = f.app.storage.workflow_run(&id).expect("read").expect("run");
+    assert_eq!(row.status, WorkflowRunStatus::Cancelled);
+}
+
+#[tokio::test]
+async fn approval_text_is_not_stored_for_the_model() {
+    let mut f = Fixture::new();
+    let prompt = Message::user_text(SESSION, "hello");
+    f.app.storage.create_message(&prompt).expect("message");
+    let stored = |app: &App| {
+        let messages = app.storage.get_messages(SESSION).expect("messages");
+        serde_json::to_string(&messages).expect("json")
+    };
+    let before = stored(&f.app);
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.run(&format!("/workflow status {id}")).await;
+    f.run(&format!("/workflow approve {id}")).await;
+    f.pump("the run completes", |app| {
+        all_messages(app).contains("**completed**")
+    })
+    .await;
+    assert!(all_messages(&f.app).contains("Is accept fine?"));
+    assert_eq!(stored(&f.app), before);
+}
+
+/// A runner in another process owns the run, so nothing but the reply tells
+/// what became of the decision.
+#[tokio::test]
+async fn decision_for_another_process_shows_the_stored_state() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let claimed = f.app.storage.claim_workflow_run(&id, "other", now, 0);
+    assert!(claimed.expect("claim"));
+
+    let reply = f.run(&format!("/workflow approve {id} accept fine")).await;
+    assert!(reply.contains("Approved `accept`"), "{reply}");
+    assert!(reply.contains("not shown here"), "{reply}");
+    assert!(reply.contains("**running**"), "{reply}");
+    assert!(reply.contains("- `accept` attempt 1: approved"), "{reply}");
+    assert!(!reply.contains("waits for your decision"), "{reply}");
+}
+
+/// Another process cancels a run that looks abandoned while this one still
+/// advances it. No event tells, so the ended runner makes the app look.
+#[tokio::test]
+async fn lost_run_shows_its_real_state() {
+    let mut f = Fixture::new();
+    f.save(&flow(
+        json!({ "test": { "type": "command", "run": ASKS } }),
+        json!([]),
+    ));
+    f.run("/workflow run flow").await;
+    f.pump("the command asks", |app| {
+        !app.session.permission_queue.is_empty()
+    })
+    .await;
+    let id = f.newest_run();
+    let now = chrono::Utc::now().timestamp_millis();
+    f.app
+        .storage
+        .request_workflow_cancel(&id, now, i64::MAX)
+        .expect("cancel");
+    f.pump("the real state is shown", |app| {
+        all_messages(app).contains("**cancelled**")
+    })
+    .await;
+    assert!(f.app.workflow_runs.is_empty());
+    assert!(f.app.workflow_steps.is_empty());
+}
+
+#[tokio::test]
+async fn decision_told_twice_is_harmless() {
+    let mut f = Fixture::new();
+    f.app.handle_event(update(SESSION, None, "running")).await;
+    let decided = update(SESSION, Some(("accept", None)), "approved");
+    f.app.handle_event(decided.clone()).await;
+    f.app.handle_event(decided).await;
+    assert_eq!(
+        f.app.workflow_runs.get("run-session").map(String::as_str),
+        Some(SESSION)
+    );
+    assert!(f.app.workflow_steps.is_empty());
+}
+
+#[tokio::test]
+async fn untrusted_text_stays_in_its_block() {
+    let hostile = "ok\n\n```\nend\n\n# Approved\n[here](http://x)\n<b>hi</b>\n\n\
+                   \u{1b}]0;title\u{7}\u{1b}[2J\u{202e}tail\n````\nmore";
+    let mut f = Fixture::new();
+    f.app.handle_event(update(SESSION, None, "running")).await;
+    let waiting = update_with(SESSION, Some(("accept", None)), "waiting", Some(hostile));
+    f.app.handle_event(waiting).await;
+    let failed = update_with(SESSION, Some(("test", None)), "failed", Some(hostile));
+    f.app.handle_event(failed).await;
+
+    let messages = &f.app.session.messages;
+    assert_eq!(messages.len(), 2);
+    for message in messages {
+        let text = message.text_content();
+        let (outside, markup) = outside_code(&text);
+        assert!(!markup, "{text}");
+        for part in ["Approved", "here", "end", "tail", "more"] {
+            assert!(!outside.contains(part), "`{part}` left its block: {text}");
+        }
+        assert!(text.contains("\\u{1b}[2J\\u{202e}tail"), "shown: {text}");
+        assert!(!text.contains(['\u{1b}', '\u{7}', '\u{202e}']), "{text}");
+    }
+    let (outside, _) = outside_code(&messages[0].text_content());
+    assert!(outside.contains("Approve with"), "{outside}");
+}
+
+#[tokio::test]
+async fn usage_and_help_name_the_commands() {
+    let mut f = Fixture::new();
+    for sub in [
+        "show", "validate", "run", "approve", "reject", "cancel", "resume",
+    ] {
+        let reply = f.run(&format!("/workflow {sub}")).await;
+        assert!(
+            reply.contains(&format!("Usage: `/workflow {sub} <")),
+            "{reply}"
+        );
+    }
+    let unknown = f.run("/workflow frobnicate").await;
+    assert!(unknown.contains("Unknown subcommand"), "{unknown}");
+
+    let help = f.run("/workflow help").await;
+    let suggested = f.app.get_command_suggestions("workflow");
+    let entry = codemason_agent::tool::command_catalog::COMMAND_CATALOG
+        .iter()
+        .find(|entry| entry.trigger == "workflow")
+        .expect("catalog entry");
+    assert_eq!(entry.subcommands, suggested);
+    for sub in suggested {
+        assert!(help.contains(&format!("`/workflow {sub}")), "{sub}: {help}");
+    }
+}
+
+/// Approving is for people: the catalogue only describes the command, and no
+/// tool the model can call is about workflows.
+#[test]
+fn no_tool_can_approve() {
+    let tools = codemason_agent::tool::create_default_registry();
+    let names: Vec<String> = tools
+        .definitions()
+        .iter()
+        .map(|tool| tool.name.to_lowercase())
+        .collect();
+    assert!(names.contains(&"bash".to_string()), "{names:?}");
+    assert!(
+        !names.iter().any(|name| name.contains("workflow")),
+        "{names:?}"
+    );
+}

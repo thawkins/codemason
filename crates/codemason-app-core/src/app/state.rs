@@ -1401,6 +1401,10 @@ pub const SLASH_COMMANDS: &[SlashCommandDef] = &[
         trigger: "drift",
         description: "Drift watcher: /drift | on | off | label <value> | export <path> | help",
     },
+    SlashCommandDef {
+        trigger: "workflow",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run <name> | runs | status|approve|reject|cancel|resume <run> | help",
+    },
 ];
 /// A single entry in the slash-command autocomplete menu.
 #[derive(Debug, Clone)]
@@ -4366,6 +4370,12 @@ pub struct App {
     /// grandchild under its nearest listed ancestor after its own parent
     /// task has finished. Cleared once no sub-agent runs.
     pub subagent_parents: HashMap<String, String>,
+    /// The session that shows each workflow run this process advances, by the
+    /// run's own session. Usually the session that started the run.
+    pub workflow_runs: HashMap<String, String>,
+    /// The sessions of running workflow steps: the run's session, and the
+    /// label `workflow / step` that names the step in a permission prompt.
+    pub workflow_steps: HashMap<String, (String, String)>,
     /// Child sessions of sub-agents that finished since the last cleanup;
     /// their parked views are closed by `close_finished_subagent_views`,
     /// outside any background view swap.

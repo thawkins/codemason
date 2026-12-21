@@ -537,7 +537,7 @@ fn is_mention_char(ch: char) -> bool {
 
 /// Render `text` as a Markdown inline code span, with a delimiter longer than
 /// any backtick run inside it.
-fn code_span(text: &str) -> String {
+pub(crate) fn code_span(text: &str) -> String {
     let fence = "`".repeat(longest_backtick_run(text) + 1);
     let needs_space = text.starts_with('`')
         || text.ends_with('`')

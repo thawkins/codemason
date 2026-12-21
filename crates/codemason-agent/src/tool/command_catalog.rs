@@ -103,6 +103,10 @@ const AUTOMATION_SUBS: &[&str] = &["list", "runs", "run", "help"];
 const I18N_SUBS: &[&str] = &["on", "off", "status", "list", "help"];
 const SECURITY_SUBS: &[&str] = &["on", "off", "status", "revert", "help"];
 const DRIFT_SUBS: &[&str] = &["on", "off", "label", "export", "help"];
+const WORKFLOW_SUBS: &[&str] = &[
+    "list", "show", "validate", "run", "runs", "status", "approve", "reject", "cancel", "resume",
+    "help",
+];
 const TOOLCHAIN_SUBS: &[&str] = &["list", "help"];
 const PROMPT_SUBS: &[&str] = &["help", "primary", "subagent", "list"];
 const STATUS_SUBS: &[&str] = &["clear"];
@@ -716,6 +720,12 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
         trigger: "drift",
         description: "Drift watcher: /drift | on | off | label <value> | export <path> | help",
         subcommands: DRIFT_SUBS,
+        flags: EMPTY,
+    },
+    CommandCatalogEntry {
+        trigger: "workflow",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run <name> | runs | status|approve|reject|cancel|resume <run> | help",
+        subcommands: WORKFLOW_SUBS,
         flags: EMPTY,
     },
     CommandCatalogEntry {

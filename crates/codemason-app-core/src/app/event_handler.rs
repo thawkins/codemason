@@ -211,6 +211,29 @@ impl App {
             } if self.is_current_session(session_id) => {
                 self.on_report_block(text);
             }
+            // Not guarded: which session a run belongs to is kept also while
+            // that session is closed.
+            Event::WorkflowRunUpdated {
+                ref session_id,
+                ref run_id,
+                ref run_session_id,
+                ref workflow,
+                ref step_id,
+                ref step_session_id,
+                ref status,
+                ref message,
+            } => {
+                self.on_workflow_run_updated(
+                    session_id,
+                    run_id,
+                    run_session_id,
+                    workflow,
+                    step_id.as_deref(),
+                    step_session_id.as_deref(),
+                    status,
+                    message.as_deref(),
+                );
+            }
             Event::OpenResearchView {
                 ref name,
                 ref path,
@@ -1723,18 +1746,26 @@ impl App {
         // the open session that spawned it (owner decision D-01), labelled with
         // the sub-agent's name. The request keeps the child's id, so the reply
         // is bound to the sub-agent that is waiting for it.
-        let subagent = if self.is_current_session(session_id) {
-            None
-        } else {
-            self.subagent_open_ancestor(session_id)
-                .filter(|ancestor| self.is_current_session(ancestor))
-                .and_then(|_| self.active_subagent_task(session_id))
-                .map(|task| task.agent_name.clone())
-        };
-        if self.is_current_session(session_id) || subagent.is_some() {
-            let description = match &subagent {
-                Some(agent) => format!("[sub-agent {agent}] {description}"),
-                None => description.to_string(),
+        // A step of a workflow run asks in the session that shows the run,
+        // labelled with the workflow and the step.
+        let is_descendant = !self.is_current_session(session_id)
+            && self
+                .subagent_open_ancestor(session_id)
+                .is_some_and(|ancestor| self.is_current_session(&ancestor));
+        let workflow_step = self
+            .workflow_steps
+            .get(session_id)
+            .filter(|_| is_descendant)
+            .map(|(_, label)| label.clone());
+        let subagent = self
+            .active_subagent_task(session_id)
+            .filter(|_| is_descendant && workflow_step.is_none())
+            .map(|task| task.agent_name.clone());
+        if self.is_current_session(session_id) || subagent.is_some() || workflow_step.is_some() {
+            let description = match (&workflow_step, &subagent) {
+                (Some(step), _) => format!("[workflow {step}] {description}"),
+                (None, Some(agent)) => format!("[sub-agent {agent}] {description}"),
+                (None, None) => description.to_string(),
             };
             let description = description.as_str();
             // Deduplicate: skip if this request_id is already queued.
@@ -1769,6 +1800,8 @@ impl App {
                         // The sub-agent asking, when it is not this session
                         // itself; a frontend names it next to any preview.
                         "subagent": subagent,
+                        // The same for a workflow step: `workflow / step`.
+                        "workflow_step": workflow_step,
                         // The requester's real wait (D-06); a request
                         // that does not say gets the ordinary prompt's.
                         "timeout_secs": timeout_secs.unwrap_or(
@@ -4092,9 +4125,14 @@ impl App {
     /// known descendant (sub-agent spawned by this TUI's agent tree).
     /// This lets nested sub-agents show up in the Agents panel even when
     /// the intermediate parent has already completed and been removed from
-    /// `active_tasks`.
+    /// `active_tasks`. A workflow run belongs to the session that shows it, so
+    /// the agents of its steps are listed there.
     pub fn is_current_or_descendant_session(&self, session_id: &str) -> bool {
         if self.session.session_id.as_deref() == Some(session_id) {
+            return true;
+        }
+        let viewer = self.workflow_runs.get(session_id);
+        if viewer.is_some_and(|viewer| self.is_current_session(viewer)) {
             return true;
         }
         self.active_tasks
