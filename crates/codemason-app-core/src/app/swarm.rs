@@ -363,13 +363,24 @@ impl App {
         let task_list = self.load_swarm_tasks(&team_name);
         let task_of = |agent_id: &str| swarm_task_of(task_list.as_ref(), agent_id);
 
-        // Build set of completed task IDs from member status.
+        // Tasks whose teammate parked as `Idle`: it ended its turn, which
+        // counts as finished even when it never called `team_task_complete`.
+        // `Stopped` does not count: a shutdown can cut a teammate off mid-task,
+        // and a task it did complete is in the store's completed ids below. A
+        // cancelled task never satisfies a dependency, though its teammate
+        // goes idle too.
         let completed_task_ids: std::collections::HashSet<String> = self
             .session
             .team_members
             .iter()
-            .filter(|m| matches!(m.status, MemberStatus::Idle | MemberStatus::Stopped))
+            .filter(|m| m.status == MemberStatus::Idle)
             .filter_map(|m| task_of(&m.agent_id))
+            .filter(|id| {
+                task_list
+                    .as_ref()
+                    .and_then(|tl| tl.get(id))
+                    .is_some_and(|task| task.status != team::TaskStatus::Cancelled)
+            })
             .collect();
 
         // Also check TaskStore for explicitly completed tasks.

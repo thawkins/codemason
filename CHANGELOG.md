@@ -29,6 +29,13 @@
   hovered row reach 4.5:1 in every built-in theme (3.3:1 before in the light
   theme), and finished or stopped agents are drawn in the muted text colour
   instead of at 38% opacity.
+- Swarm: a dependent subtask no longer starts when the teammate of a subtask it
+  depends on was stopped before completing it, or when that subtask was
+  cancelled. The unblock check counted every `Stopped` or `Idle` teammate as
+  having finished. A teammate that goes idle without calling
+  `team_task_complete` still counts as finished, and the swarm's team leader is
+  told to treat a stopped teammate's open subtask as failed instead of waiting
+  for it.
 
 ## [1.0.196] - 2026-12-20
 

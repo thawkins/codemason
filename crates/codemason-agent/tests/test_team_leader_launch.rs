@@ -210,6 +210,10 @@ fn test_team_leader_launch_swarm_task_text() {
         "a dependent of a failed task counts as finished: {text}"
     );
     assert!(
+        text.contains("`Stopped` before completing it counts as failed"),
+        "a stopped teammate's open task does not keep the leader waiting: {text}"
+    );
+    assert!(
         text.contains("When no task can make further progress, stop waiting"),
         "{text}"
     );
