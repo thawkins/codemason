@@ -271,7 +271,7 @@ fn a_step_starts_only_as_running_or_waiting() {
             "{status:?}"
         );
     }
-    assert!(storage.workflow_steps("r").unwrap().is_empty());
+    assert_eq!(storage.workflow_steps("r").unwrap(), []);
 }
 
 #[test]
