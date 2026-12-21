@@ -2110,6 +2110,8 @@ fn handle_new_tokens(tokens: &[&str]) -> Result<()> {
 /// [`plan_and_emit`](codemason_tools_extended::project_scaffold::plan_and_emit)
 /// engine pipeline (FR-004/FR-005/FR-006/FR-007/FR-016/FR-019), the FR-008
 /// local git + remote half, and the FR-011 summary on stdout.
+///
+/// [`ScaffoldRequest`]: codemason_tools_extended::project_scaffold::flags::ScaffoldRequest
 fn run_new_scaffold(
     request: &codemason_tools_extended::project_scaffold::ScaffoldRequest,
 ) -> Result<()> {
@@ -2411,6 +2413,8 @@ pub async fn handle_spec_status_command(
 /// [`codemason_specs::SpecCommand::write_govcreate_spec`]. Auth resolution comes
 /// from `send_one_shot` (environment variables fall back to stored
 /// credentials), unlike the TUI's db-only reader.
+///
+/// [`GovCreateStages`]: codemason_tools_extended::archdoc::govcreate_run::GovCreateStages
 struct CliGovCreateStages {
     registry: std::sync::Arc<codemason_agent::provider::ProviderRegistry>,
     storage: std::sync::Arc<codemason_agent::storage::Storage>,

@@ -131,7 +131,7 @@ pub struct ChatRequest {
     /// and cheaply `Arc::clone`d on every step and every retry attempt
     /// instead of being deep-cloned as a `String`.  The on-wire JSON
     /// format is unchanged (still a plain string) thanks to
-    /// [`arc_str_serde`].
+    /// `arc_str_serde`.
     #[serde(default, with = "optional_arc_str_serde")]
     pub system: Option<Arc<str>>,
     /// Arbitrary key-value options forwarded to the provider (e.g. thinking control).

@@ -545,7 +545,7 @@ pub struct CatalogueBrowser {
     /// sentinel, row `1` the [`INSTALLED_CATEGORY`] pseudo-category, and rows
     /// `2..` the derived categories in sorted order. Kept in sync with the active
     /// category by [`Self::category_select_row`] and
-    /// [`Self::apply_category_cursor`].
+    /// `Self::apply_category_cursor`.
     pub category_cursor: usize,
     /// Index of the first navigator row shown in the navigator viewport.
     ///
@@ -888,7 +888,7 @@ impl CatalogueBrowser {
     /// The `ALL` sentinel counts every entry; the `Installed` pseudo-category
     /// counts the loaded entries whose id is in the store scan, independent of the
     /// category they declare; a category with no entry (or an unknown label) counts
-    /// `0`. The count composes the same predicates [`Self::apply_filter`] applies
+    /// `0`. The count composes the same predicates `Self::apply_filter` applies
     /// (the query and the active marketplace filter), so it always agrees with the
     /// result set selecting that row would show.
     #[must_use]
@@ -1009,7 +1009,7 @@ impl CatalogueBrowser {
     /// The `ALL` sentinel counts every entry; a blank label degrades to `ALL`
     /// through [`CategoryFilter::of`], so passing a row label always counts the
     /// entries that row would show. The count composes the same predicates
-    /// [`Self::apply_filter`] applies (the query and the active category or
+    /// `Self::apply_filter` applies (the query and the active category or
     /// `Installed` filter), so it always agrees with the result set selecting that
     /// row would show.
     #[must_use]

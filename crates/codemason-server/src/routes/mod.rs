@@ -384,7 +384,7 @@ fn redact_secret_values(value: &mut serde_json::Value, depth: usize) {
 /// SEC-codemason-server-001 (SECTASKS T-015). The config schema marks no field as
 /// secret, so serialising it directly would hand every stored API key / PAT /
 /// bot token / OAuth client secret to any authenticated caller. Every string
-/// value whose key names a credential (see [`looks_like_secret_key`]) is
+/// value whose key names a credential (see `looks_like_secret_key`) is
 /// masked, regardless of where it sits in the tree.
 pub fn redact_config_secrets(value: &mut serde_json::Value) {
     redact_secret_values(value, 0);

@@ -19,7 +19,7 @@
 //!
 //! ## The model is optional, the result is not
 //!
-//! When a model is wired in ([`DeckEnricher`] backed by
+//! When a model is wired in (`DeckEnricher` backed by
 //! [`crate::analysis::LlmAnalysisEngine`]) each stage asks it once and parses a
 //! strict line-oriented reply. When no model is wired in - or the call fails,
 //! times out, or returns something unusable - every stage falls back to a
@@ -36,9 +36,9 @@
 //!
 //! ## Purity
 //!
-//! Everything except [`DeckEnricher`] is a pure function of its arguments:
+//! Everything except `DeckEnricher` is a pure function of its arguments:
 //! [`deterministic_enrichment`], [`parse_summary_reply`],
-//! [`parse_relevance_reply`] and [`relevance_ranking`] take values and return
+//! [`parse_relevance_reply`] and `relevance_ranking` take values and return
 //! values. [`enrich_deck`] is the one asynchronous entry point; it consults the
 //! enricher and delegates to the pure functions for every fallback, so the
 //! renderer downstream stays a pure function of its inputs (NFR-002).

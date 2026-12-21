@@ -37,7 +37,7 @@ pub const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(1
 ///
 /// Matching is case-insensitive and finds the word anywhere in the option's
 /// text, so `jest (recommended)` and `Recommended: clippy` both count. It must
-/// be a whole word, and one of [`NEGATING_WORDS`] just before it cancels it, so
+/// be a whole word, and one of `NEGATING_WORDS` just before it cancels it, so
 /// `rm -rf (not recommended)` does not become the default (audit AG3-11).
 pub const RECOMMENDED_OPTION_WORD: &str = "recommended";
 
@@ -74,7 +74,7 @@ pub fn clamp_option_index(option_count: usize, default_index: Option<usize>) -> 
 /// # Returns
 ///
 /// The index of the first option that says [`RECOMMENDED_OPTION_WORD`] as a
-/// whole word, ignoring case, with none of [`NEGATING_WORDS`] directly before
+/// whole word, ignoring case, with none of `NEGATING_WORDS` directly before
 /// it; `None` when no option does.
 ///
 /// # Examples

@@ -1370,7 +1370,7 @@ impl ResearchManager {
     /// on-disk state: one directory scan plus a read of every report.
     ///
     /// Mutations keep the index current one entry at a time (see
-    /// [`Self::refresh_index_entry`]); this full rebuild is for
+    /// `Self::refresh_index_entry`); this full rebuild is for
     /// `research reindex`, after items were moved or removed outside the
     /// manager, and for a missing or unreadable cache.
     pub async fn refresh_index(&self) -> Result<()> {

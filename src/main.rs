@@ -2942,6 +2942,8 @@ fn write_openapi(client: bool) -> Result<()> {
 /// ledger consulted through [`McpConnect`], so a server switched off in `/mcp`
 /// is not started here (FR-018). The session must be kept alive for the process
 /// lifetime: dropping it would drop every connection it owns.
+///
+/// [`McpConnect`]: codemason_connectors::lifecycle::McpConnect
 fn merge_connector_bridge(
     working_dir: &std::path::Path,
     config: &codemason_agent::Config,
@@ -2987,7 +2989,7 @@ const MAIN_THREAD_STACK_BYTES: usize = 32 * 1024 * 1024;
 ///
 /// The Windows MSVC linker gives the main thread a 1 MiB stack reserve while
 /// Linux grows the main thread stack to the ~8 MiB rlimit, so codemason aborted
-/// at startup on Windows with "thread '<main>' has overflowed its stack".
+/// at startup on Windows with `thread '<main>' has overflowed its stack`.
 /// Spawning the program body on its own thread with an explicit large stack
 /// gives every platform the same headroom; a panic payload raised on that
 /// thread is re-raised here with `resume_unwind` so the panic-hook output and

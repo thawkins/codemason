@@ -16,6 +16,8 @@
 //!
 //! Dependencies: `notify` (filesystem events), `anyhow` (error context),
 //! `tracing` (diagnostics).
+//!
+//! [`watch_dirs`]: crate::watcher::watch_dirs
 
 use anyhow::{Context, Result, anyhow};
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -86,7 +88,7 @@ impl CodeWatcher {
     /// sent to `tx`.
     ///
     /// Registers one watch per directory that is not ignored, so events from
-    /// `.git/`, `target/` and the other [`IGNORED_DIRS`] never reach the kernel
+    /// `.git/`, `target/` and the other `IGNORED_DIRS` never reach the kernel
     /// watcher at all. Events from ignored paths are additionally dropped by
     /// [`should_ignore`] when they arrive, as are non-source files.
     ///
@@ -250,7 +252,7 @@ fn report_start(started: &Sender<Result<(), String>>, outcome: Result<(), String
 /// The directories to register a watch on, under a canonicalized `root`.
 ///
 /// This is `root` followed by every descendant directory that is not ignored
-/// by name ([`ignored_by_name`]). Symlinked directories are not entered: the
+/// by name (`ignored_by_name`). Symlinked directories are not entered: the
 /// event filter refuses paths that are links (SEC-001), and a link out of the
 /// tree must not be watched or read through.
 #[must_use]

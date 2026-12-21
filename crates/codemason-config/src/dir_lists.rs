@@ -320,7 +320,7 @@ const DENYLIST_PROBES: &[&str] = &[
 /// the folder.
 ///
 /// Direct children are probed with the representative names in
-/// [`DENYLIST_PROBES`] - a single generic probe would miss a pattern aimed at
+/// `DENYLIST_PROBES` - a single generic probe would miss a pattern aimed at
 /// one file type (`**/*.pem`). Subdirectories are not probed, so a pattern that
 /// only matches inside a named subdirectory (`**/secrets/**`) does not mark
 /// every folder as blocked. The `Dirs` dialog's **Test** button asks this so a

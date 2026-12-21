@@ -39,7 +39,7 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 
 /// Monotonically increasing schema version.
 ///
-/// Bumped whenever the migration batch in [`Storage::migrate`] changes (new
+/// Bumped whenever the migration batch in `Storage::migrate` changes (new
 /// tables, columns, indexes, or FTS virtual tables).  On a warm start the
 /// stored version is compared against this constant; when they match the
 /// entire 34-statement `CREATE ... IF NOT EXISTS` batch and the 7
@@ -135,7 +135,7 @@ use crate::pr_review_owner::{current_process_owner, owner_is_alive, review_is_ab
 /// the repair.
 ///
 /// Version 26 normalises the `host`/`repo` of existing `pr_reviews` rows to
-/// lowercase. The table is keyed on the lowercased pair ([`pr_review_key`]),
+/// lowercase. The table is keyed on the lowercased pair (`pr_review_key`),
 /// and SQLite's TEXT equality is case-sensitive, so a row written before that
 /// change under the remote's spelling (e.g. `Acme/Widget`) would never match a
 /// lowercased lookup and the pull request would read as unreviewed. A
@@ -2071,7 +2071,7 @@ impl Storage {
     ///
     /// This is the explicit shutdown/operator checkpoint. It is *not* what
     /// bounds the WAL during a run: `journal_size_limit` (see
-    /// [`WAL_JOURNAL_SIZE_LIMIT_BYTES`]) is what stops the file retaining the
+    /// `WAL_JOURNAL_SIZE_LIMIT_BYTES`) is what stops the file retaining the
     /// high-water mark of a large write burst, because `wal_autocheckpoint`
     /// alone can never truncate it back down.
     ///
@@ -5457,7 +5457,7 @@ impl Storage {
     /// Sub-agent and teammate sessions (`parent_id` set) and automation runs
     /// are left out; a run a cron schedule started is listed, because a
     /// schedule has no session of its own to file it under
-    /// ([`LISTED_SESSION_KINDS`]). Groups are ordered by their most recently
+    /// (`LISTED_SESSION_KINDS`). Groups are ordered by their most recently
     /// updated session, and sessions within a group by `updated_at`, newest
     /// first. Projects with no live session follow, most recently updated first
     /// (spec `projects`).
@@ -10299,7 +10299,7 @@ pub type RequestKey = (String, String, u64);
 /// A review whose process died leaves its row in state `running` for ever;
 /// without this window the pull request could never be reviewed again. A row
 /// whose owner is known to be gone is abandoned at once
-/// ([`review_is_abandoned`](crate::pr_review_owner::review_is_abandoned)); the
+/// ([`review_is_abandoned`]); the
 /// window is the backstop for one whose owner cannot be checked.
 pub const PR_REVIEW_ABANDONED_AFTER_MINS: i64 = 60;
 
@@ -10417,7 +10417,7 @@ pub struct PrReview {
     /// RFC 3339 time the review ended; `None` while running.
     pub finished_at: Option<String>,
     /// The process that claimed the review, as
-    /// [`current_process_owner`](crate::pr_review_owner::current_process_owner)
+    /// [`current_process_owner`]
     /// built it; empty on a row written before owners were recorded.
     pub owner: String,
 }

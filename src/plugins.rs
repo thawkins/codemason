@@ -12,7 +12,7 @@
 //! - the argument vector is joined and split into a subcommand token and the
 //!   remaining text exactly as the TUI dispatch arm does;
 //! - `list`/`enable`/`disable` drive an ephemeral [`PluginSession`] against a
-//!   [`CliPluginSurface`] seeded from the built-in tool registry and the
+//!   `CliPluginSurface` seeded from the built-in tool registry and the
 //!   `SLASH_COMMANDS` triggers so collision rejection (FR-024) matches the live
 //!   TUI surface;
 //! - reports print to stdout, with the `From: /plugins ...` TUI attribution
@@ -27,6 +27,8 @@
 //! entirely inside one synchronous call in [`run_cli`]; it never crosses an
 //! `.await` (the handler is invoked before the async dispatch reaches any
 //! await, and is itself fully synchronous).
+//!
+//! [`PluginSession`]: codemason_plugins::session::PluginSession
 
 use anyhow::Result;
 
