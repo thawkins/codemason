@@ -43,7 +43,7 @@ pub const CLIPBOARD_TEMP_MAX_AGE: Duration = Duration::from_hours(24);
 ///
 /// Returns `None` if the clipboard is unavailable or does not contain an image.
 /// During tests the result may be overridden via
-/// [`set_clipboard_image_test_override`], so a test never observes whatever
+/// `set_clipboard_image_test_override`, so a test never observes whatever
 /// image the developer happens to have on their desktop clipboard.
 pub fn get_clipboard_image() -> Option<arboard::ImageData<'static>> {
     // `Some(None)` means the override is installed and the clipboard has no

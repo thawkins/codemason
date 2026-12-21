@@ -370,7 +370,7 @@ impl App {
     /// The file is re-read (rather than taken from a cache or from the layered
     /// config) so the dialog shows what a save would replace, and so a key another
     /// window added is visible. The loaded file is the one
-    /// [`config_file`] names - see [`Config::load_file`] for why the layered load
+    /// `config_file` names - see [`Config::load_file`] for why the layered load
     /// would be the wrong source here.
     ///
     /// # Returns

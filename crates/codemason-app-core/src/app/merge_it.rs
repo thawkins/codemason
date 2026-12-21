@@ -7,7 +7,7 @@
 //! the tools a session could be told to call instead have neither:
 //!
 //! - It names the repository and the host from the **binding**
-//!   ([`App::merge_source_for`]), never from the checkout's `origin`. A session
+//!   (`App::merge_source_for`), never from the checkout's `origin`. A session
 //!   bound to a request in another repository therefore cannot merge that
 //!   repository's same-numbered request, and a GitHub Enterprise binding is
 //!   reached through its configured API URL and token rather than failing on a
@@ -29,7 +29,7 @@
 //! merges the request the dialog named, so what was confirmed is what lands.
 //!
 //! The press still only offers the merge when there is something to merge. The
-//! session's binding is read first ([`App::session_request_of`]), and a session
+//! session's binding is read first (`App::session_request_of`), and a session
 //! bound to nothing is refused before any request is made. A bound request is
 //! then read from its forge ([`fetch_snapshot_with_reviews`]) and asked whether it is green
 //! and mergeable - the same `ready` verdict Auto-fix's "ready to merge" notice
@@ -41,7 +41,7 @@
 //!
 //! A refusal is an alert box, not a status line: the press is a request for an
 //! answer, and "nothing happened" is the one answer a click must never give.
-//! The box is the single-button Material notice dialog ([`App::open_notice`]),
+//! The box is the single-button Material notice dialog (`App::open_notice`),
 //! so it is dismissed with Enter, Esc or OK and takes no other key.
 //!
 //! Reading the request and merging it are network round trips, so they run on
@@ -56,7 +56,7 @@
 //!
 //! Dependencies: `codemason-agent` (the request source, the snapshot, its
 //! `ready` verdict and the merge itself), `codemason-types` (the credential
-//! redactor), the session dispatch path ([`App::dispatch_message`]) and the
+//! redactor), the session dispatch path (`App::dispatch_message`) and the
 //! housekeeping poll ([`App::housekeeping`]).
 
 use std::sync::Arc;
@@ -106,7 +106,7 @@ pub const MERGE_IT_REFUSED_TITLE: &str = "Can't merge";
 /// and `git log --oneline` show.
 const SHORT_SHA: usize = 7;
 
-/// The commit `head_sha` cut to [`SHORT_SHA`] characters.
+/// The commit `head_sha` cut to `SHORT_SHA` characters.
 ///
 /// # Arguments
 ///

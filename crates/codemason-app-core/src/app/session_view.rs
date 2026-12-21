@@ -53,7 +53,7 @@ pub struct SessionView {
     /// when only the last message changes (streaming).
     pub message_line_cache: Vec<MessageLineGroup>,
     /// Terminal inner width when the `content_lines` and `wrapped_count`
-    /// fields of [`message_line_cache`] were last computed.  When the width
+    /// fields of `message_line_cache` were last computed.  When the width
     /// changes, all groups need re-wrapping (but not re-rendering).
     pub message_cache_width: u16,
     /// PERF-043: lowest message index whose cache group may be stale.
@@ -77,6 +77,8 @@ pub struct SessionView {
     /// Idle frames leave this `false`; a deferred streaming group, a width
     /// re-wrap, or a cache reconciliation sets it, and
     /// [`App::ensure_copy_content_lines`] rebuilds on demand.
+    ///
+    /// [`App::ensure_copy_content_lines`]: crate::app::state::App::ensure_copy_content_lines
     pub message_content_lines_dirty: bool,
     /// Maximum scroll value for the messages pane (set during render).
     pub message_max_scroll: u16,
@@ -105,6 +107,8 @@ pub struct SessionView {
     /// (spec `inputqueue` FR-001): oldest entry first, bounded to
     /// [`MAX_INPUT_QUEUE`] entries (FR-004). Cleared whenever the session is
     /// reset and never persisted to disk (NFR-005).
+    ///
+    /// [`MAX_INPUT_QUEUE`]: crate::app::state::MAX_INPUT_QUEUE
     pub input_queue: VecDeque<QueuedInput>,
     /// Whether a queue-control `Next` selection is waiting to dispatch the oldest
     /// queued entry at the next turn boundary (spec `inputqueue` FR-024).

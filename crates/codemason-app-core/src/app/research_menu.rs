@@ -1024,7 +1024,7 @@ impl ResearchCreate {
     ///
     /// The run records this line in its frontmatter, and `/research update`
     /// replays it, so it carries every option that was given and no other, and
-    /// it reads back as exactly the values that were written: see [`quote`] for
+    /// it reads back as exactly the values that were written: see `quote` for
     /// how a value is written so the replay parser returns it unchanged.
     ///
     /// # Returns

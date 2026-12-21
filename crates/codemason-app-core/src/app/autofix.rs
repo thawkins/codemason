@@ -1728,6 +1728,9 @@ impl App {
     ///
     /// e.g. `CI failed: 3 attempts`, `Auto-fix: 2 watched`; `None` when no
     /// session is focused or it has nothing bound.
+    ///
+    /// [`AutofixPanelView::session_summary`]:
+    /// crate::autofix_panel::AutofixPanelView::session_summary
     pub fn autofix_status_line(&self) -> Option<String> {
         let id = self.session.session_id.as_deref()?;
         if let Some(summary) = self
