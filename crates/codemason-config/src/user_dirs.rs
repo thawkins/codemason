@@ -138,6 +138,12 @@ pub fn global_blueprints_dir() -> Option<PathBuf> {
     global_state_dir().map(|d| d.join("blueprints"))
 }
 
+/// Global workflows directory: `~/.config/codemason/workflows/`.
+#[must_use]
+pub fn global_workflows_dir() -> Option<PathBuf> {
+    global_state_dir().map(|d| d.join("workflows"))
+}
+
 /// Global templates directory: `~/.config/codemason/templates/`.
 #[must_use]
 pub fn global_templates_dir() -> Option<PathBuf> {
