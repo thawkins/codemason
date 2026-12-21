@@ -9,7 +9,7 @@
 //! Times are epoch milliseconds given by the caller. Depends on `rusqlite` and
 //! the connections of [`Storage`]; exits are plain text here.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
@@ -353,7 +353,8 @@ impl Storage {
     ///
     /// # Errors
     ///
-    /// Returns an error for any other `status`, or if the transaction fails.
+    /// Returns an error for any other `status`, if an earlier attempt of the
+    /// step still waits for a decision, or if the transaction fails.
     pub fn start_workflow_step(
         &self,
         id: &str,
@@ -381,12 +382,18 @@ impl Storage {
         if !owned {
             return Ok(None);
         }
-        let attempt: u32 = tx.query_row(
-            "SELECT COALESCE(MAX(attempt), 0) + 1 FROM workflow_steps \
-             WHERE run_id = ?1 AND step = ?2",
+        let (attempt, waiting): (u32, bool) = tx.query_row(
+            "SELECT COALESCE(MAX(attempt), 0) + 1, COALESCE(MAX(status = 'waiting'), 0) \
+             FROM workflow_steps WHERE run_id = ?1 AND step = ?2",
             params![id, step],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        // A decision names only the step, so two waiting attempts would leave
+        // it unclear which one was approved.
+        ensure!(
+            !waiting,
+            "workflow step '{step}' is already waiting for a decision"
+        );
         tx.execute(
             "INSERT INTO workflow_steps (run_id, step, attempt, status, started_ms) \
              VALUES (?1, ?2, ?3, ?4, ?5)",

@@ -10171,7 +10171,10 @@ pub enum SessionKind {
     /// open, and it is listed with the sessions a person works in.
     Cron,
     /// The session of a workflow run, parent of its step sessions. It holds no
-    /// conversation, so no session list shows it.
+    /// conversation, so [`Storage::list_sessions`],
+    /// [`Storage::list_sessions_grouped`] and [`Storage::list_project_sessions`]
+    /// leave it out. [`Storage::list_child_sessions`] and
+    /// [`Storage::list_archived_sessions`] do return it.
     Workflow,
 }
 

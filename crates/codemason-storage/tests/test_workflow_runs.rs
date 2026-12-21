@@ -275,6 +275,26 @@ fn a_step_starts_only_as_running_or_waiting() {
 }
 
 #[test]
+fn a_step_with_a_waiting_attempt_cannot_start_again() {
+    let storage = live_run();
+    start(&storage, "accept", WorkflowStepStatus::Waiting);
+    let before = stored(&storage);
+    for status in [WorkflowStepStatus::Waiting, WorkflowStepStatus::Running] {
+        let again = storage.start_workflow_step("r", "a", "accept", status, true, START);
+        assert!(
+            again.unwrap_err().to_string().contains("accept"),
+            "{status:?}"
+        );
+    }
+    assert_eq!(stored(&storage), before);
+    // Once decided, a later round may ask again.
+    storage
+        .decide_workflow_step("r", "accept", "rejected", "", 1_500)
+        .unwrap();
+    assert_eq!(start(&storage, "accept", WorkflowStepStatus::Waiting), 2);
+}
+
+#[test]
 fn finished_steps_are_read_in_finish_order() {
     let storage = live_run();
     for step in ["a", "b", "c"] {
@@ -358,6 +378,47 @@ fn decision_after_parking_is_claimable_once() {
     let owner = if b { "b" } else { "c" };
     assert_eq!(run(&storage).owner.as_deref(), Some(owner));
     assert_eq!(run(&storage).status, WorkflowRunStatus::Running);
+}
+
+#[test]
+fn decision_and_finish_at_once_get_distinct_finish_orders() {
+    const ROUNDS: i64 = 20;
+    let dir = crate::test_temp_dir().unwrap();
+    let path = dir.path().join("codemason.db");
+    let runner = Storage::open(&path).unwrap();
+    let person = Storage::open(&path).unwrap();
+    runner
+        .insert_workflow_run(&new_run("r"), "a", START)
+        .unwrap();
+    for _ in 0..ROUNDS {
+        let build = start(&runner, "build", WorkflowStepStatus::Running);
+        start(&runner, "accept", WorkflowStepStatus::Waiting);
+        // A person decides at the moment the runner records a result.
+        let barrier = Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                barrier.wait();
+                assert!(finish(&runner, "build", build));
+            });
+            scope.spawn(|| {
+                barrier.wait();
+                assert_eq!(
+                    person
+                        .decide_workflow_step("r", "accept", "approved", "", 1_500)
+                        .unwrap(),
+                    DecideOutcome::Recorded
+                );
+            });
+        });
+    }
+    let orders: Vec<Option<i64>> = runner
+        .finished_workflow_steps("r", 0)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.finish_order)
+        .collect();
+    let expected: Vec<Option<i64>> = (1..=2 * ROUNDS).map(Some).collect();
+    assert_eq!(orders, expected);
 }
 
 #[test]
@@ -588,4 +649,22 @@ fn workflow_sessions_are_not_listed() {
         .map(|s| s.id)
         .collect();
     assert_eq!(grouped, ["mine"]);
+}
+
+#[test]
+fn a_workflow_session_does_not_block_archiving_its_project() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .create_session_with("run", "/work", None, SessionKind::Workflow)
+        .unwrap();
+    storage.create_session("mine", "/work").unwrap();
+    let project = storage.get_project_by_worktree("/work").unwrap().unwrap();
+    let refused = storage.archive_project(&project.id).unwrap_err();
+    assert!(
+        refused.to_string().contains("1 live session"),
+        "only the visible session counts: {refused}"
+    );
+    storage.archive_session("mine").unwrap();
+    storage.archive_project(&project.id).unwrap();
+    assert_eq!(storage.list_projects().unwrap(), []);
 }
