@@ -448,6 +448,11 @@ globally selected model.
 runtime executes via `run_team_hook` at team lifecycle events — the same
 `HookEntry` format as global session hooks.
 
+A `TeammateIdle` hook reads a JSON object on stdin with `team_name`, `agent_id`
+and `summary`. `gave_up_reason` is present only when the teammate is giving up
+its in-progress task, so a quality gate can let it stop instead of sending it
+back to work.
+
 ---
 
 ## 7) Work context delegation
@@ -876,8 +881,8 @@ creates an ephemeral team, and orchestrates parallel execution.
    predecessor's `team_task_complete` result.
 6. The leader is a passive supervisor: it never re-assigns tasks or shuts
    teammates down, and keeps calling `team_wait` while any subtask can still
-   make progress (a failed or cancelled subtask, and one blocked only on such
-   predecessors, counts as finished). It then synthesises one answer from the
+   make progress (a failed or cancelled subtask, and one that depends on such a
+   subtask directly or through others, counts as finished). It then synthesises one answer from the
    completed results, naming the subtasks that failed or never ran
    (`SYNTHESIS_SYSTEM_PROMPT` guidance), calls `team_cleanup`, and returns the
    answer to your session like any background `new_agent` result. The swarm

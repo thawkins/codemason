@@ -2052,25 +2052,31 @@ impl TaskStore {
     /// # Returns
     ///
     /// The cancelled task, or `None` when `agent_id` does not hold `task_id` in
-    /// progress, in which case no task changes.
+    /// progress, in which case nothing is written.
     ///
     /// # Errors
     ///
     /// A failure to read or write the task list.
     pub fn give_up(&self, task_id: &str, agent_id: &str, reason: &str) -> Result<Option<Task>> {
-        let mut given_up = None;
-        self.write_through_fallible(|list| {
-            if list
-                .in_progress_for(agent_id)
-                .is_some_and(|task| task.id == task_id)
-            {
-                let cancelled = cancel_task_in_list(list, task_id, agent_id)?;
-                let result = format!("{GAVE_UP_PREFIX}{reason}");
-                given_up = Some(record_task_result(list, cancelled.task, Some(&result)));
-            }
-            Ok(())
-        })?;
-        Ok(given_up)
+        let lock = self.acquire_lock(true)?;
+        let raw = if self.path.exists() {
+            fs::read_to_string(&self.path)?
+        } else {
+            String::new()
+        };
+        let mut list: TaskList = parse_task_list(&self.path, &raw, "parse tasks.json")?;
+        if list
+            .in_progress_for(agent_id)
+            .is_none_or(|task| task.id != task_id)
+        {
+            return Ok(None);
+        }
+        let cancelled = cancel_task_in_list(&mut list, task_id, agent_id)?;
+        let result = format!("{GAVE_UP_PREFIX}{reason}");
+        let given_up = record_task_result(&mut list, cancelled.task, Some(&result));
+        Self::write_locked(&self.path, &list)?;
+        drop(lock);
+        Ok(Some(given_up))
     }
 
     /// Assign a `Pending` task straight to `agent_id` in `InProgress` (the

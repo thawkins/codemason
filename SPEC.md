@@ -5466,7 +5466,7 @@ session (team-leader-agent design):
 | `team_task_complete` | Complete task (owner or lead only); optional `result` is stored and handed to dependent tasks |
 | `team_task_cancel` | Cancel a pending/in-progress task (lead only) |
 | `team_assign_task` | Lead assigns task |
-| `team_idle` | Signal idle; refused while the caller has a task in progress, unless `gave_up_reason` says it could not be done, which cancels that task and keeps the reason as its result. The `TeammateIdle` hook runs first; a rejected teammate keeps its task |
+| `team_idle` | Signal idle; refused while the caller has a task in progress, unless `gave_up_reason` says it could not be done, which cancels that task and keeps the reason as its result. The `TeammateIdle` hook runs first and receives `gave_up_reason` on stdin with `team_name`, `agent_id` and `summary`; a rejected teammate keeps its task |
 | `team_shutdown_teammate` | Shutdown teammate (graceful/immediate) |
 | `team_shutdown_ack` | Acknowledge shutdown |
 | `team_wait` | Block until teammates settle; lists the tasks they gave up, with the reasons |

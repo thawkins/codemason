@@ -42,8 +42,9 @@
   `team_idle` takes an optional `gave_up_reason`, which cancels the caller's
   in-progress task and records the reason on it, so its dependents do not start.
   Going idle without completing a task counts as finished, so giving up used to
-  read as success. `team_wait`, `team_task_list` and the swarm report show the
-  reason, and `team_status` counts cancelled tasks.
+  read as success. `team_wait` and `team_task_list` show the lead the reason,
+  `team_status` counts cancelled tasks, and the `TeammateIdle` hook receives
+  `gave_up_reason`.
 - Swarm: the end of a swarm no longer marks the open subtask of a failed
   teammate as completed, and its tally counts each subtask once.
 

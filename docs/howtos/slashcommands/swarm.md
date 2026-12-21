@@ -114,7 +114,8 @@ blocked and lists the teammates it is waiting for.
 A swarm team is led by a `team-leader` sub-agent of your session. The leader
 waits until no subtask can make further progress (it never re-assigns tasks or
 shuts teammates down; blocked teammates start as their dependencies finish, and
-a subtask blocked only on failed or cancelled ones counts as finished, and a
+a subtask that depends, directly or through others, on a failed or cancelled
+one counts as finished, and a
 subtask whose teammate was stopped before completing it counts as failed), then
 combines the completed results, naming what failed or never ran, into a single answer following `SYNTHESIS_SYSTEM_PROMPT`,
 calls `team_cleanup`, and returns the answer to your session like any

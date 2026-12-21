@@ -114,13 +114,22 @@ impl Tool for TeamIdleTool {
         };
 
         // Run TeammateIdle hook before committing idle state.
-        let hook_stdin = json!({
+        let mut hook_input = json!({
             "team_name": team_name,
             "agent_id": agent_id,
             "summary": summary
-        })
-        .to_string();
-        let outcome = run_team_hook(&team_dir, HookEvent::TeammateIdle, Some(&hook_stdin)).await;
+        });
+        // A gate that cannot tell a give-up from finished work could reject it
+        // until the teammate just ends its turn, which counts as finished.
+        if let Some((_, reason)) = &giving_up {
+            hook_input["gave_up_reason"] = json!(reason);
+        }
+        let outcome = run_team_hook(
+            &team_dir,
+            HookEvent::TeammateIdle,
+            Some(&hook_input.to_string()),
+        )
+        .await;
 
         if let HookOutcome::Feedback(feedback) = outcome {
             // Hook rejected idle - keep teammate working. FR-008: the move goes
@@ -159,7 +168,9 @@ impl Tool for TeamIdleTool {
         let give_up_note = match (&gave_up_task, gave_up_reason) {
             (Some(id), _) => format!("Task '{id}' is cancelled and records why you gave it up.\n"),
             (None, Some(_)) => {
-                "You had no task in progress, so gave_up_reason changed nothing.\n".to_string()
+                "No task of yours is in progress now, so nothing was cancelled. If work could \
+                 not be done, tell the lead with `team_message`.\n"
+                    .to_string()
             }
             (None, None) => String::new(),
         };

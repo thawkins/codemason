@@ -206,8 +206,8 @@ fn test_team_leader_launch_swarm_task_text() {
     assert!(text.contains("Blocked"), "{text}");
     assert!(text.contains("team_task_list"), "{text}");
     assert!(
-        text.contains("blocked only on failed or cancelled predecessors"),
-        "a dependent of a failed task counts as finished: {text}"
+        text.contains("directly or through other tasks, on a failed or cancelled one"),
+        "every task behind a failed one counts as finished: {text}"
     );
     assert!(
         text.contains("`Stopped` before completing it counts as failed"),

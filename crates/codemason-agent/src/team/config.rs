@@ -572,7 +572,9 @@ impl PlanStatus {
 /// event from the mutation it is reporting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HookEvent {
-    /// Fires when a teammate reports idle (no more tasks).
+    /// Fires when a teammate reports idle (no more tasks). Its stdin is a JSON
+    /// object with `team_name`, `agent_id` and `summary`, plus
+    /// `gave_up_reason` when the teammate is giving its task up.
     TeammateIdle,
     /// Fires when a new task is added to the shared task list.
     TaskCreated,

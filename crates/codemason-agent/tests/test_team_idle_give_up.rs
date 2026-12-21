@@ -223,10 +223,11 @@ async fn test_team_idle_give_up_without_a_task_in_progress_only_idles() {
             .expect("idling must not be blocked");
 
         assert!(
-            out.content.contains("no task in progress"),
+            out.content.contains("nothing was cancelled"),
             "{}",
             out.content
         );
+        assert!(out.content.contains("team_message"), "{}", out.content);
         assert_eq!(member_status(&manager), MemberStatus::Idle);
         let after = std::fs::read_to_string(manager.team_dir.join("tasks.json")).expect("read");
         assert_eq!(before, after, "no task may change");
@@ -262,6 +263,146 @@ async fn test_team_idle_give_up_hook_rejection_keeps_the_task() {
     assert_eq!(s1.status, TaskStatus::InProgress);
     assert_eq!(s1.result, None);
     assert_eq!(member_status(&manager), MemberStatus::Working);
+}
+
+/// Write a `TeammateIdle` hook into `dir` that rejects idling and returns the
+/// payload it read on stdin as its feedback.
+fn write_echo_gate(dir: &std::path::Path) -> String {
+    #[cfg(unix)]
+    let script = {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("echo.sh");
+        std::fs::write(&script, "#!/bin/sh\ncat\nexit 2\n").expect("write script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        script
+    };
+    #[cfg(windows)]
+    let script = {
+        let script = dir.join("echo.cmd");
+        // `sort` copies the one-line payload.
+        std::fs::write(&script, "@sort\r\n@exit /b 2\r\n").expect("write script");
+        dunce::canonicalize(&script).expect("canonicalize script")
+    };
+    script.to_str().expect("utf8").replace('\\', "/")
+}
+
+/// The hook can tell a give-up from normal idling: the payload carries the
+/// reason only while a task is being given up.
+#[tokio::test]
+async fn test_team_idle_give_up_hook_payload_carries_the_reason() {
+    for (status, reason) in [
+        (TaskStatus::InProgress, json!("the API key is missing")),
+        (TaskStatus::Completed, Value::Null),
+    ] {
+        let (manager, tmp, _bus) = team_manager(TEAM, "lead-1", true);
+        seed(&manager, &[("s1", status, Some("tm-001"))]);
+        let command = write_echo_gate(tmp.path());
+        TeamStore::update(&manager.team_dir, |config| {
+            config.settings.hooks.push(HookEntry {
+                event: HookEvent::TeammateIdle,
+                command,
+            });
+            Ok(())
+        })
+        .expect("configure hook");
+
+        let out = idle(
+            &manager,
+            json!({ "summary": "s", "gave_up_reason": " the API key is missing " }),
+        )
+        .await
+        .expect("the hook's verdict is a tool result");
+
+        let feedback = out.metadata.expect("metadata")["feedback"].clone();
+        let payload: Value =
+            serde_json::from_str(feedback.as_str().expect("feedback")).expect("payload");
+        assert_eq!(payload["agent_id"], "tm-001");
+        assert_eq!(payload["summary"], "s");
+        assert_eq!(payload["gave_up_reason"], reason, "{payload}");
+    }
+}
+
+/// With `auto_claim_tasks` on, giving up frees the teammate for the next task,
+/// but never for one that waits on the task it gave up.
+#[tokio::test]
+async fn test_team_idle_give_up_auto_claims_the_next_independent_task() {
+    let (manager, _tmp, _bus) = team_manager(TEAM, "lead-1", true);
+    seed(
+        &manager,
+        &[
+            ("s1", TaskStatus::InProgress, Some("tm-001")),
+            ("s2", TaskStatus::Pending, None),
+            ("s3", TaskStatus::Pending, None),
+        ],
+    );
+    TaskStore::open(&manager.team_dir)
+        .expect("task store")
+        .update_task("s2", |task| task.depends_on = vec!["s1".to_string()])
+        .expect("s2 waits on s1");
+    // The auto-claim only serves a member whose agent loop is running.
+    let (_running, stop) = tokio::sync::oneshot::channel::<()>();
+    let agent_loop = tokio::spawn(async move {
+        let _ = stop.await;
+    });
+    manager.set_agent_loop_handle("tm-001", Some(agent_loop));
+
+    let out = idle(&manager, json!({ "gave_up_reason": "too hard" }))
+        .await
+        .expect("give up");
+
+    let meta = out.metadata.expect("metadata");
+    assert_eq!(meta["gave_up_task"], "s1");
+    assert_eq!(meta["auto_claimed_task_id"], "s3", "{}", out.content);
+    assert_eq!(task(&manager, "s1").status, TaskStatus::Cancelled);
+    assert_eq!(task(&manager, "s2").status, TaskStatus::Pending);
+    let s3 = task(&manager, "s3");
+    assert_eq!(s3.status, TaskStatus::InProgress);
+    assert_eq!(s3.assigned_to.as_deref(), Some("tm-001"));
+}
+
+/// A task that was closed, or that another member holds, is not the caller's
+/// to give up: the store reports that and does not write.
+#[test]
+fn test_team_idle_give_up_store_leaves_other_tasks_unchanged() {
+    let (manager, _tmp, _bus) = team_manager(TEAM, "lead-1", true);
+    seed(
+        &manager,
+        &[
+            ("done", TaskStatus::Completed, Some("tm-001")),
+            ("dropped", TaskStatus::Cancelled, Some("tm-001")),
+            ("waiting", TaskStatus::Pending, Some("tm-001")),
+            ("theirs", TaskStatus::InProgress, Some("tm-002")),
+        ],
+    );
+    let store = TaskStore::open(&manager.team_dir).expect("task store");
+    let before = std::fs::read_to_string(store.path()).expect("read");
+
+    for id in ["done", "dropped", "waiting", "theirs", "missing"] {
+        let given_up = store.give_up(id, "tm-001", "too hard").expect("give_up");
+        assert!(given_up.is_none(), "{id}: {given_up:?}");
+        let after = std::fs::read_to_string(store.path()).expect("read");
+        assert_eq!(before, after, "{id}");
+    }
+}
+
+/// A teammate that asks for another task mid-task is told both ways out.
+#[tokio::test]
+async fn test_team_idle_give_up_is_named_when_a_second_claim_is_refused() {
+    let (manager, _tmp, _bus) = team_manager(TEAM, "lead-1", true);
+    seed(&manager, &[("s1", TaskStatus::InProgress, Some("tm-001"))]);
+
+    let out = codemason_agent::tool::team_task_claim::TeamTaskClaimTool
+        .execute(json!({ "team_name": TEAM }), &ctx_for(&manager, "tm-001"))
+        .await
+        .expect("the refusal is a tool result");
+
+    assert_eq!(out.metadata.expect("metadata")["already_in_progress"], true);
+    assert!(
+        out.content.contains("team_task_complete"),
+        "{}",
+        out.content
+    );
+    assert!(out.content.contains("gave_up_reason"), "{}", out.content);
 }
 
 /// The task is already cancelled when the teammate is announced idle, so a
