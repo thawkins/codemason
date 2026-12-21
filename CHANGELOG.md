@@ -26,10 +26,9 @@
   project and home on Windows, because a canonical path starts with `\\?\` and
   was compared as text. The path is now judged by where it is, and an unknown
   home folder no longer silences the warning.
-- `/spec reverse --create` lost the model's answer when it continued the
-  message of the command's own status line, and then stopped with nothing to
-  create from. The answer is now taken from the model's own text, and the app
-  says so when there is none.
+- `/spec reverse --create` passes only the model's own text to `/spec create`,
+  not the command's status line or other output shown in the chat. The app now
+  says so when there is no answer to create from.
 
 ## [1.0.196] - 2026-12-20
 
