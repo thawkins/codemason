@@ -197,6 +197,19 @@ fn feedback_is_empty_on_the_first_attempt() {
 }
 
 #[test]
+fn contradicted_check_skipped_on_a_later_attempt_reads_as_skipped() {
+    // `k` runs only when `a` fails, so `a` passing on the second attempt skips it.
+    let mut s = state(&["a"], &[("k", "a")], &[("a", "failed", "k")]);
+    apply_all(&mut s, &[("a", Failed), ("k", Contradicted)]);
+    assert_eq!(s.active(), ["a"]);
+    // Still undecided: `a` can read why it runs again.
+    assert_eq!(s.output_view("k"), OutputView::Latest);
+    apply_all(&mut s, &[("a", Done)]);
+    assert_eq!(s.output_view("k"), OutputView::Skipped);
+    assert_eq!(s.outcome(), Some(Outcome::Completed));
+}
+
+#[test]
 fn attempts_run_out() {
     let mut s = example();
     let attempt = [("build", Done), ("test", Done), ("review", Contradicted)];

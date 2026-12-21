@@ -175,16 +175,20 @@ impl RunState {
 
     /// What a template reading the output of `step` should see now.
     ///
-    /// A repeating check that sent its loop back stays [`OutputView::Latest`],
-    /// so the steps it repeats can read why.
+    /// A repeating check that sent its loop back stays [`OutputView::Latest`]
+    /// while its next attempt is undecided, so the steps it repeats can read why.
     pub fn output_view(&self, step: &str) -> OutputView {
-        if self.finished.contains_key(step) || self.used.contains_key(step) {
+        if self.finished.contains_key(step) {
             return OutputView::Latest;
         }
         match self.statuses().get(step) {
             Some(Status::Skipped) => OutputView::Skipped,
             Some(Status::Finished(_) | Status::Active | Status::Pending) | None => {
-                OutputView::Empty
+                if self.used.contains_key(step) {
+                    OutputView::Latest
+                } else {
+                    OutputView::Empty
+                }
             }
         }
     }
