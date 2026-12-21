@@ -16,7 +16,7 @@
 //! the multi-selection carry an accent bar on their left edge. Team leaders
 //! are drawn under their parent session with a disclosure triangle (a click
 //! on it hides or shows the teammates, a click elsewhere opens the leader),
-//! greyed in the Material disabled colour once not running; teammates,
+//! muted with a hint once not running; teammates,
 //! running and finished sub-agents are drawn alike under their parent: the
 //! agent icon, the name and the first line of the task, dimmed. Background
 //! shell tasks are listed under the session that started them with the
@@ -120,7 +120,6 @@ use egui::{
 
 use crate::dialogs::session_menu;
 use crate::icons::{Icon, icon_label};
-use crate::material::DISABLED_CONTENT_OPACITY;
 use crate::material::badge::{BadgeTone, badge_colours, badge_size, paint_badge};
 use crate::material::feedback::{
     CardInk, card_divider, card_surface, card_tooltip, rested_for_tooltip,
@@ -130,7 +129,7 @@ use crate::material::icon_button::{
 };
 use crate::material::{elided_galley, icon_galley, paint_focus_ring, state_opacity};
 use crate::metrics::{radius, text_size};
-use crate::palette::{Palette, rgb};
+use crate::palette::{Palette, readable_text, rgb, to_rgb};
 use crate::styled_text::drawable;
 
 /// Accessible label of the session list.
@@ -1211,10 +1210,45 @@ fn row_controls(
     asked
 }
 
-/// The Material disabled content colour (`on_surface` at the disabled
-/// opacity): a crashed or finished team leader is drawn in it.
-fn disabled_colour(palette: &Palette) -> Color32 {
-    rgb(palette.m3.on_surface).gamma_multiply(DISABLED_CONTENT_OPACITY)
+/// The colour of an agent row whose work has ended (a crashed or finished
+/// team leader, teammate, sub-agent or shell task).
+///
+/// The row is still information the reader opens and reads, not a disabled
+/// control, so it takes the muted text colour rather than the Material
+/// disabled opacity, which leaves about 2.3:1 on the light theme. Its hint
+/// (`(done)`, `(stopped)`) says what the colour alone would not.
+const fn ended_colour(palette: &Palette) -> Color32 {
+    palette.muted
+}
+
+/// `palette` with the colours a row is inked in lifted until they read on the
+/// `secondary_container` pill of a highlighted or hovered row.
+///
+/// The state colours are only checked against the window's background: on the
+/// pill the light theme's success green reaches 3.3:1, under the 4.5:1 the
+/// small request count needs. A colour that already reads is left unchanged
+/// ([`readable_text`]).
+///
+/// # Arguments
+///
+/// * `palette` - the theme's colours.
+///
+/// # Returns
+///
+/// The palette to draw a row on the pill with.
+#[must_use]
+pub fn row_ink(palette: &Palette) -> Palette {
+    let pill = rgb(palette.m3.secondary_container);
+    let lift = |colour| readable_text(pill, colour);
+    let mut ink = *palette;
+    ink.muted = lift(palette.muted);
+    ink.accent = lift(palette.accent);
+    ink.success = lift(palette.success);
+    ink.warning = lift(palette.warning);
+    ink.error = lift(palette.error);
+    ink.info = lift(palette.info);
+    ink.m3.tertiary = to_rgb(lift(rgb(palette.m3.tertiary)));
+    ink
 }
 
 /// The dim hint after a team leader's label: none while it runs.
@@ -1242,7 +1276,7 @@ fn leader_atoms(
     let colour = match (state, suspended) {
         (LeaderState::Running, false) => palette.text,
         (LeaderState::Running, true) => palette.muted,
-        (LeaderState::Crashed | LeaderState::Done, _) => disabled_colour(palette),
+        (LeaderState::Crashed | LeaderState::Done, _) => ended_colour(palette),
     };
     let mut head = Atom::from(RichText::new(label.to_string()).color(colour));
     let has_task = !task.is_empty();
@@ -1289,7 +1323,7 @@ fn teammate_atoms(
     // A teammate with no session yet (a swarm subtask waiting on its
     // dependencies) is a dimmed placeholder, as is one that has ended.
     let colour = if !started || status.is_terminal() {
-        disabled_colour(palette)
+        ended_colour(palette)
     } else if status == MemberStatus::Suspended {
         palette.muted
     } else {
@@ -1349,7 +1383,7 @@ fn finished_atoms(
     palette: &Palette,
 ) -> Atoms<'static> {
     let size = egui::TextStyle::Button.resolve(ui.style()).size;
-    let colour = disabled_colour(palette);
+    let colour = ended_colour(palette);
     let mut atoms = (
         Atom::custom(
             row_indent_id(),
@@ -1378,7 +1412,7 @@ fn shell_atoms(
     let colour = if status == "running" {
         palette.text
     } else {
-        disabled_colour(palette)
+        ended_colour(palette)
     };
     let mut atoms = (
         Atom::custom(
@@ -1572,7 +1606,7 @@ pub fn state_tone(state: &str) -> BadgeTone {
 
 /// A request's state as a word: `Open`, `Merged`, `Closed`, or whatever the
 /// forge named with its first letter capitalised.
-fn state_word(state: &str) -> String {
+pub(crate) fn state_word(state: &str) -> String {
     let mut chars = state.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
@@ -2538,6 +2572,7 @@ impl SessionsView {
         let mut animating = false;
         let output = scroll.show_viewport(ui, |ui, viewport| {
             ui.set_height(layout.content_height());
+            let on_pill = row_ink(palette);
             for index in layout.visible(&viewport) {
                 let Some(row) = rows.get(index) else {
                     continue;
@@ -2571,13 +2606,16 @@ impl SessionsView {
                         if app.session.session_id.as_deref() == Some(id)
                 );
                 let highlighted = (focused && index == cursor) || open;
-                let response =
-                    row_button(ui, app, row, highlighted, palette, count_width, row_height);
-                if let Some(card) = describe_row(ui, app, row, &response, palette) {
+                let ink = if highlighted { &on_pill } else { palette };
+                let response = row_button(ui, app, row, highlighted, ink, count_width, row_height);
+                // A hovered row gets the same pill, and what is painted over
+                // the button from here on can follow it.
+                let ink = if response.hovered() { &on_pill } else { ink };
+                if let Some(card) = describe_row(ui, app, row, &response, ink, palette) {
                     hovered_card = Some(card);
                 }
                 if let Some(control) =
-                    row_controls(ui, app, &response, row, index, palette, &mut animating)
+                    row_controls(ui, app, &response, row, index, ink, &mut animating)
                 {
                     asked = Some(control);
                 }
@@ -2586,7 +2624,7 @@ impl SessionsView {
                 if response.hovered() && target_of(row).is_some() {
                     ui.ctx().request_repaint_after(TOOLTIP_TICK);
                 }
-                let toggled = leader_disclosure(ui, row, &response, palette);
+                let toggled = leader_disclosure(ui, row, &response, ink);
                 let on_triangle = toggled.is_some();
                 if toggled.is_some() {
                     toggled_leader = toggled;
@@ -2679,7 +2717,8 @@ fn row_button(
 
 /// Paint what a row's atoms leave room for and give assistive technology
 /// what the painted parts say: a header's disclosure, a session row's
-/// badges, another agent row's status tooltip.
+/// badges, another agent row's status tooltip. What is painted on the row is
+/// drawn in `ink` ([`row_ink`] on a pill); its tooltip keeps `palette`.
 ///
 /// # Returns
 ///
@@ -2689,12 +2728,13 @@ fn describe_row(
     app: &App,
     row: &SidebarRow,
     response: &egui::WidgetAtomResponse,
+    ink: &Palette,
     palette: &Palette,
 ) -> Option<(String, Rect, RowTip)> {
     let mut hovered_card = None;
     if let SidebarRow::Header { key, collapsed, .. } = row {
         if let Some(slot) = response.rect(disclosure_id()) {
-            paint_disclosure(ui, slot, *collapsed, header_colour(key, palette));
+            paint_disclosure(ui, slot, *collapsed, header_colour(key, ink));
         }
         // The triangle is only painted: tell assistive
         // technology whether the section is open.
@@ -2703,7 +2743,7 @@ fn describe_row(
         });
     }
     if let Some((id, row_tip)) = row_card_tip(app, row) {
-        paint_session_row(ui, app, response, &id, palette);
+        paint_session_row(ui, app, response, &id, ink);
         // The badges are only painted: give assistive
         // technology what they say.
         let description = row_tip.lines().join(", ");
@@ -2757,7 +2797,7 @@ fn leader_disclosure(
     {
         let colour = match state {
             LeaderState::Running => palette.muted,
-            LeaderState::Crashed | LeaderState::Done => disabled_colour(palette),
+            LeaderState::Crashed | LeaderState::Done => ended_colour(palette),
         };
         let slot = response.rect(disclosure_id());
         if let Some(slot) = slot {

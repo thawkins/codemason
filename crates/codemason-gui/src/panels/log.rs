@@ -4,7 +4,7 @@
 //! The shell drains the tracing log channel into the App each
 //! `Shell::logic` pass (redacted, as in the TUI); this panel only draws
 //! `App::log_entries`, one row per entry, as the TUI's log panel formats
-//! them: `HH:MM:SS LEVEL [agent] message`, with the level a fixed-width word
+//! them: `HH:MM:SS LEVEL [agent] message` in local time, with the level a fixed-width word
 //! coloured from the [`Palette`] (`info`, `tool`, `warn`, `error`, and
 //! `compact` for compaction start/end messages), so every message starts in
 //! the same column. Characters the font cannot draw are drawn as ASCII
@@ -12,7 +12,9 @@
 //! hold ([`EMPTY_TEXT`], [`EMPTY_HINT`]) in the same font, filling the pane as a list does.
 //!
 //! The list is virtualised with `ScrollArea::show_rows` (a multi-line
-//! message is drawn on one row), so only the visible entries are laid out,
+//! message is drawn on one row), so only the visible entries are laid out.
+//! A row that is cut at the pane's edge, or that flattened a multi-line
+//! message, gives the whole message back on hover,
 //! and it sticks to the bottom so it follows the tail until the user scrolls
 //! up.
 //!
@@ -25,6 +27,7 @@ use egui::text::LayoutJob;
 use egui::{Color32, FontId, Role, ScrollArea, TextFormat, WidgetInfo};
 
 use super::rows::{Follow, Line, show_lines};
+use crate::metrics::space;
 use crate::palette::Palette;
 use crate::styled_text::{FONT_SIZE, drawable};
 
@@ -39,6 +42,31 @@ pub const EMPTY_HINT: &str = "Tool calls and errors appear here.";
 
 /// Width of the level column, the longest word (`compact`) plus a space.
 const LEVEL_W: usize = 8;
+
+/// Width a hovered row's whole message wraps at, in points.
+const HOVER_WIDTH: f32 = 480.0;
+
+/// Longest message a hover shows, in characters: a tool's output can run to
+/// many screens, and a tooltip cannot scroll.
+const HOVER_CHARS: usize = 2000;
+
+/// `message` as a hover shows it: whole, or its first [`HOVER_CHARS`]
+/// characters followed by `...`.
+///
+/// # Arguments
+///
+/// * `message` - the entry's message.
+///
+/// # Returns
+///
+/// The text to show.
+#[must_use]
+pub fn hover_text(message: &str) -> String {
+    match message.char_indices().nth(HOVER_CHARS) {
+        Some((end, _)) => format!("{}...", &message[..end]),
+        None => message.to_string(),
+    }
+}
 
 /// The level tag and its colour, as the TUI's log panel draws them.
 fn level_tag(entry: &LogEntry, palette: &Palette) -> (&'static str, Color32) {
@@ -64,7 +92,13 @@ fn entry_job(ctx: &egui::Context, entry: &LogEntry, palette: &Palette) -> Layout
     let format = |color: Color32| TextFormat::simple(font.clone(), color);
     let mut job = LayoutJob::default();
     job.append(
-        &format!("{} ", entry.timestamp.format("%H:%M:%S")),
+        &format!(
+            "{} ",
+            entry
+                .timestamp
+                .with_timezone(&chrono::Local)
+                .format("%H:%M:%S")
+        ),
         0.0,
         format(palette.muted),
     );
@@ -94,6 +128,13 @@ fn entry_job(ctx: &egui::Context, entry: &LogEntry, palette: &Palette) -> Layout
 /// * `app` - the App whose `log_entries` are drawn.
 /// * `palette` - the colours to draw with.
 pub fn log_ui(ui: &mut egui::Ui, app: &App, palette: &Palette) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::same(space::SM as i8))
+        .show(ui, |ui| log_list(ui, app, palette));
+}
+
+/// Draw the log's rows, or its empty state, inside [`log_ui`]'s padding.
+fn log_list(ui: &mut egui::Ui, app: &App, palette: &Palette) {
     let rect = if app.log_entries.is_empty() {
         show_lines(
             ui,
@@ -120,8 +161,18 @@ pub fn log_ui(ui: &mut egui::Ui, app: &App, palette: &Palette) {
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show_rows(ui, row_height, app.log_entries.len(), |ui, range| {
+                let room = ui.clip_rect().right();
                 for entry in app.log_entries.get(range).unwrap_or_default() {
-                    ui.add(egui::Label::new(entry_job(ui.ctx(), entry, palette)).extend());
+                    let row =
+                        ui.add(egui::Label::new(entry_job(ui.ctx(), entry, palette)).extend());
+                    if row.rect.right() > room || entry.message.trim_end().contains('\n') {
+                        // At the pointer: a cut row is wider than the pane, so
+                        // its own centre can be off screen.
+                        row.on_hover_ui_at_pointer(|ui| {
+                            ui.set_max_width(HOVER_WIDTH);
+                            ui.label(hover_text(&entry.message));
+                        });
+                    }
                 }
             })
             .inner_rect

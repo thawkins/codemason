@@ -1,4 +1,16 @@
-//! Suppression of the secondary-click menu on the left column's tab strip.
+//! The dock's tab strips: the titles that fit them, and the suppression of the
+//! secondary-click menu on the left column's.
+//!
+//! # Titles that fit
+//!
+//! A tab too narrow for its title is cut by craft-ui, which turned the left
+//! column's six tabs into `Sess...`, `Cont...`, `Auto...`. [`TabTitles`] is told
+//! the strip's width before the tabs are measured: when the titles do not all
+//! fit on one line it draws each count under its pane's name instead
+//! ([`split_count`]), which takes no width. The accessible name stays the full
+//! title.
+//!
+//! # The strip's menu
 //!
 //! craft-ui's docking renderer opens a tab menu on every tab
 //! (`craft_ui::docking`'s `render::group`, `response.context_menu(...)`), and
@@ -24,8 +36,150 @@
 //! menus (the log and memory panes' Cut/Copy/Paste), and the dock's other
 //! groups keep craft-ui's menu.
 //!
-//! Dependencies: `egui` (plugin hooks and input events) and
-//! [`crate::dock`] for the strip the shell records.
+//! Dependencies: `egui` (plugin hooks and input events), `craft-ui` (the
+//! dock's content trait) and [`crate::dock`] for the strip the shell records.
+
+use std::cell::RefCell;
+
+use craft_ui::docking::DockContent;
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Color32, FontId, WidgetText};
+
+use crate::dock::PaneId;
+use crate::metrics::text_size;
+
+/// Padding craft-ui puts around a tab's title, both sides together.
+const TAB_PADDING: f32 = 24.0;
+
+/// The part of the strip craft-ui keeps free for dragging the group, in
+/// points. Its default of 40 cut titles that had room.
+pub const DRAG_BAR_WIDTH: f32 = 8.0;
+
+/// `title` as the two lines of a narrow tab: the pane's name, and its count in
+/// its parentheses.
+///
+/// # Arguments
+///
+/// * `title` - a full tab title, e.g. `Context (42%)`.
+///
+/// # Returns
+///
+/// The name and the count (`("Context", "(42%)")`); an empty count for a title
+/// that has none.
+#[must_use]
+pub fn split_count(title: &str) -> (&str, &str) {
+    match title.rfind(" (") {
+        Some(at) if title.ends_with(')') => (&title[..at], &title[at + 1..]),
+        _ => (title, ""),
+    }
+}
+
+/// The dock's content: `body` draws the panes, and the tab titles are laid
+/// out to fit their strip.
+pub struct TabTitles<'a, F> {
+    /// The full title of a pane.
+    title: &'a dyn Fn(&PaneId) -> String,
+    /// Draws a pane.
+    body: F,
+    /// The panes of the strip being drawn and the room for their tabs.
+    strip: RefCell<(Vec<PaneId>, f32)>,
+}
+
+impl<F> std::fmt::Debug for TabTitles<'_, F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TabTitles")
+            .field("strip", &self.strip)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a, F> TabTitles<'a, F> {
+    /// Titles from `title` over panes drawn by `body`.
+    ///
+    /// # Arguments
+    ///
+    /// * `title` - the full title of a pane, which stays its accessible name.
+    /// * `body` - draws a pane.
+    ///
+    /// # Returns
+    ///
+    /// The content to give the dock.
+    pub fn new(title: &'a dyn Fn(&PaneId) -> String, body: F) -> Self {
+        Self {
+            title,
+            body,
+            strip: RefCell::new((Vec::new(), 0.0)),
+        }
+    }
+}
+
+impl<F: FnMut(&mut egui::Ui, &PaneId)> DockContent<PaneId> for TabTitles<'_, F> {
+    fn body(&mut self, ui: &mut egui::Ui, panel: &PaneId) {
+        (self.body)(ui, panel);
+    }
+
+    /// Reserves nothing: it is the call that names a strip's panes and width,
+    /// made before craft-ui asks for their labels.
+    fn group_header_width(
+        &self,
+        panels: &[PaneId],
+        _active: &PaneId,
+        _floating: bool,
+        strip_width: f32,
+    ) -> f32 {
+        *self.strip.borrow_mut() = (panels.to_vec(), strip_width - DRAG_BAR_WIDTH);
+        0.0
+    }
+
+    fn label(
+        &mut self,
+        ui: &egui::Ui,
+        panel: &PaneId,
+        logical: &str,
+        font: &FontId,
+        color: Color32,
+    ) -> WidgetText {
+        let strip = self.strip.borrow();
+        if !strip.0.contains(panel) {
+            return logical.into();
+        }
+        let width = |text: &str| {
+            let line = ui
+                .painter()
+                .layout_no_wrap(text.to_string(), font.clone(), color);
+            line.size().x + TAB_PADDING
+        };
+        let titles: Vec<String> = strip.0.iter().map(self.title).collect();
+        let whole: f32 = titles.iter().map(|title| width(title)).sum();
+        let names: f32 = titles.iter().map(|title| width(split_count(title).0)).sum();
+        // With no room for the names either, craft-ui cuts the widest titles to
+        // one line, so the others stay on one line beside them.
+        if whole <= strip.1 || names > strip.1 {
+            return logical.into();
+        }
+        let (name, count) = split_count(logical);
+        // A tab with no count keeps a blank second line, so every name in the
+        // strip sits at one height.
+        let count = if count.is_empty() { " " } else { count };
+        let count_font = FontId::new(text_size::SMALL, font.family.clone());
+        let count_width = ui
+            .painter()
+            .layout_no_wrap(count.to_string(), count_font.clone(), color)
+            .size()
+            .x;
+        // Centred under the name, not in the tab.
+        let indent = ((width(name) - TAB_PADDING - count_width) / 2.0).max(0.0);
+        let mut job = LayoutJob::default();
+        job.append(
+            &format!("{name}\n"),
+            0.0,
+            TextFormat::simple(font.clone(), color),
+        );
+        job.append(count, indent, TextFormat::simple(count_font, color));
+        // Laid out here, because craft-ui lays plain text out on one line.
+        ui.painter().layout_job(job).into()
+    }
+}
 
 /// Where the left column's tab strip was drawn last frame.
 #[derive(Debug, Default)]

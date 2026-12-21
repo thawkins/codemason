@@ -58,7 +58,7 @@ use codemason_app_core::app::{App, LogLevel, UiCommand};
 use codemason_app_core::input_event::KeyInput;
 use codemason_app_core::log_channel::TuiLogReceiver;
 use codemason_app_core::sessions_sidebar_state;
-use craft_ui::docking::{Action, DockArea, DockStyle, Layout, PanelState};
+use craft_ui::docking::{Action, DockArea, DockStyle, Layout, PanelLimits, PanelState};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -1228,20 +1228,16 @@ impl Shell {
         let autofix_tab = crate::panels::autofix::tab_title(app);
         let tasks_tab = crate::panels::tasks::tab_title(app);
         let memory_tab = crate::panels::memory::tab_title(app);
-        let output = DockArea::new(egui::Id::unique("codemason_dock")).show(
-            ui,
-            layout,
-            &style,
-            |pane: &PaneId| match pane {
-                PaneId::Sessions => sessions_tab.clone(),
-                PaneId::Context => context_tab.clone(),
-                PaneId::Autofix => autofix_tab.clone(),
-                PaneId::Tasks => tasks_tab.clone(),
-                PaneId::Memory => memory_tab.clone(),
-                other => other.label().to_string(),
-            },
-            |pane: &PaneId| pane.permissions(),
-            |ui, pane| {
+        let title = |pane: &PaneId| match pane {
+            PaneId::Sessions => sessions_tab.clone(),
+            PaneId::Context => context_tab.clone(),
+            PaneId::Autofix => autofix_tab.clone(),
+            PaneId::Tasks => tasks_tab.clone(),
+            PaneId::Memory => memory_tab.clone(),
+            other => other.label().to_string(),
+        };
+        let mut content =
+            crate::dock_tabs::TabTitles::new(&title, |ui: &mut egui::Ui, pane: &PaneId| {
                 // The strip is the tab row above the body craft-ui gives the
                 // shown pane, so only the panes of the left column record it.
                 if *pane == PaneId::Sessions || pane.is_left_tab() {
@@ -1292,7 +1288,15 @@ impl Shell {
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
                 }
-            },
+            });
+        let output = DockArea::new(egui::Id::unique("codemason_dock")).show_customized(
+            ui,
+            layout,
+            &style,
+            title,
+            |pane: &PaneId| pane.permissions(),
+            |_| PanelLimits::default(),
+            &mut content,
         );
         if let Some(err) = output.error {
             tracing::warn!(%err, "dock layout not drawn");
@@ -1889,6 +1893,7 @@ fn m3_dock_style(style: &mut DockStyle, palette: &Palette) {
     style.accent = rgb(m3.primary);
     style.border = egui::Stroke::new(1.0, rgb(m3.outline_variant));
     style.tab_height = 32.0;
+    style.drag_bar_width = crate::dock_tabs::DRAG_BAR_WIDTH;
     style.floating_background = rgb(m3.surface_container_high);
     style.floating_stroke = egui::Stroke::new(1.0, rgb(m3.outline_variant));
 }

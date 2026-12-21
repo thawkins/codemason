@@ -272,15 +272,17 @@ fn test_autofix_panel_sections_the_rows_by_project() {
         .map(|row| row.label.as_str())
         .collect();
     assert_eq!(second, ["PR #2", "PR #3"], "watching first, then paused");
-    // The plain text carries each heading above its own rows, and each row's
-    // wake-up section under it - the caption and the "none yet" line, which the
-    // pane draws whether or not the request was ever woken.
+    // The plain text carries each heading above its own rows. None of these was
+    // ever woken, so none has a wake-up section, here or in the pane.
     let lines = view.text_lines(now());
     assert_eq!(lines[2], "codemason");
-    assert_eq!(lines[5], WAKEUPS_LABEL);
-    assert_eq!(lines[6], NO_WAKEUPS);
-    assert_eq!(lines[7], "zeta");
-    assert_eq!(lines[8], "PR #2 - Fix 2 [on open]");
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line == WAKEUPS_LABEL || line == NO_WAKEUPS)
+    );
+    assert_eq!(lines[5], "zeta");
+    assert_eq!(lines[6], "PR #2 - Fix 2 [on open]");
 }
 
 #[test]
@@ -918,9 +920,9 @@ async fn test_autofix_panel_scroll_keys_move_the_front_tab_the_right_way() {
 #[tokio::test]
 async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
     use crate::term_events::{CrosstermAppExt, KeyCode, KeyEvent, KeyModifiers};
-    // The pane draws, for each unwoken request, the card's two dense rows
-    // (title and supporting line) plus the wake-up section's caption and its
-    // "No wake-ups yet" line, under one section heading. Counting the request's
+    // The pane draws, for each request woken once, the card's two dense rows
+    // (title and supporting line) plus the wake-up section's caption and the
+    // wake-up's own line, under one section heading. Counting the request's
     // two rows alone stopped Ctrl+PageDown well short of the last card, so the
     // bound must measure the rows the pane really draws.
     const REQUESTS: usize = 20;
@@ -935,7 +937,7 @@ async fn test_autofix_panel_scroll_reaches_the_last_card_of_a_long_list() {
         Some(&heartbeat(now())),
         now(),
         |_, _| 0,
-        no_wakeups,
+        |_| vec![wakeup("PR #1", "ci", "2026-05-05T10:00:00Z", "CI failed")],
     );
     for _ in 0..40 {
         app.handle_key_event(KeyEvent::new(KeyCode::PageDown, KeyModifiers::CONTROL))

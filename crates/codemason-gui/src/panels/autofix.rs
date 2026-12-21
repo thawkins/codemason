@@ -27,7 +27,8 @@
 //!   handful the reader can see;
 //! - one card per request Auto-fix is engaged with, built from Material card
 //!   and badge anatomy: a status line of a state dot, the request's label and
-//!   its Auto-fix mode as a badge at the card's right edge, then the request's
+//!   its Auto-fix mode (or `Merged`, `Closed` once it has ended) as a badge at
+//!   the card's right edge, then the request's
 //!   title, where it is, and the rest of its facts on their own supporting
 //!   lines. A click on the card opens the request's page in the browser through
 //!   `App::open_url`, the same way the sessions sidebar's request list opens
@@ -38,9 +39,8 @@
 //!   (`App::open_autofix_remove`);
 //! - under each card, the request's wake-ups ([`WAKEUPS_LABEL`]): one dense
 //!   row per wake-up saying how long ago it fired and why
-//!   (`AutofixRow::wakeup_lines`), newest first, or [`NO_WAKEUPS`] when the
-//!   request has had none, so a card never leaves the reader guessing whether
-//!   it was ever woken;
+//!   (`AutofixRow::wakeup_lines`), newest first. A request that was never woken
+//!   has no such section, so the same line does not repeat under every card;
 //! - the watcher's poll problems, when its last poll had any, under a count
 //!   line that names them once instead of repeating a prefix on every row;
 //! - what the pane could not read, when the bindings read failed: the rows of
@@ -64,13 +64,14 @@ use codemason_app_core::autofix_panel::{
 // The wake-up copy belongs to the view that also renders it as plain text
 // (`AutofixPanelView::text_lines`), because that text is what bounds this
 // pane's scroll offset; taking it from there keeps the two in step.
-pub use codemason_app_core::autofix_panel::{NO_WAKEUPS, WAKEUPS_LABEL};
+pub use codemason_app_core::autofix_panel::WAKEUPS_LABEL;
 use egui::{
     Align, Color32, CursorIcon, FontId, Layout, Rect, Response, RichText, Role, Sense, Vec2,
     WidgetInfo,
 };
 
 use super::rows::label_panel;
+use super::sessions::{state_tone, state_word};
 use crate::material::badge::{BadgeTone, badge_at};
 use crate::material::button::focusable_small_button;
 use crate::material::card::{self, CardKind, paint_card};
@@ -520,7 +521,8 @@ impl CardGeometry {
     }
 
     /// How tall `request`'s wake-up rows are: the [`WAKEUPS_LABEL`] line and one
-    /// [`DENSE_HEIGHT`] row per wake-up, or the one [`NO_WAKEUPS`] row.
+    /// [`DENSE_HEIGHT`] row per wake-up, or the one row that says the history
+    /// could not be read.
     ///
     /// [`wakeups`] draws exactly this, and [`PaneLayout`] places the rows with
     /// it, so the layout's arithmetic and the drawn rows are one rule.
@@ -610,7 +612,6 @@ fn scroll_unit(geometry: &CardGeometry) -> f32 {
 fn has_others_line(request: &AutofixRow) -> bool {
     request.mode == AutofixMode::Paused
         || request.automerge
-        || (request.state != "open" && !request.state.is_empty())
         || request.last_trigger.is_some()
         || !request.attempts_text().is_empty()
         || request.archived
@@ -646,6 +647,29 @@ fn mode_tone(mode: AutofixMode) -> BadgeTone {
         AutofixMode::On => BadgeTone::Primary,
         AutofixMode::Paused => BadgeTone::Tertiary,
         AutofixMode::Off => BadgeTone::Neutral,
+    }
+}
+
+/// The card's badge: the request's Auto-fix mode while the request is live,
+/// else what ended it.
+///
+/// The mode is what the user set and is never cleared when a request lands, so
+/// a merged request kept saying `on` beside a watcher that no longer polls it.
+/// A merged or closed request names that state instead, in the tone the session
+/// card's badge has for it.
+///
+/// # Arguments
+///
+/// * `request` - the row to describe.
+///
+/// # Returns
+///
+/// The badge's word and its colour family.
+fn badge_of(request: &AutofixRow) -> (String, BadgeTone) {
+    if request.state == "open" || request.state.is_empty() {
+        (request.mode.word().to_string(), mode_tone(request.mode))
+    } else {
+        (state_word(&request.state), state_tone(&request.state))
     }
 }
 
@@ -761,7 +785,7 @@ fn row(
 /// - the request's title as the card's headline, on its own line, where a long
 ///   title can be cut against the card's edge instead of against a mode column;
 /// - where the request lives, on a supporting line of its own;
-/// - the rest of its facts (waiting on you, Auto-merge, state, last wake-up,
+/// - the rest of its facts (waiting on you, Auto-merge, last wake-up,
 ///   wake-up counts, archived) on a second supporting line.
 ///
 /// The surface, corners and outline come from
@@ -820,7 +844,8 @@ fn card(
     // The card is one link with one name: the request and its mode. Everything
     // else it draws is the link's description, so a screen reader hears one
     // node and one action, and the painted lines are never announced twice.
-    let name = format!("{}  {}", request.headline(), request.mode.word());
+    let (badge_word, badge_tone) = badge_of(request);
+    let name = format!("{}  {badge_word}", request.headline());
     response.widget_info(|| WidgetInfo::labeled(Role::Link, ui.is_enabled(), &name));
     let description = facts(request).join(" - ");
     ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -848,14 +873,7 @@ fn card(
         geometry.dot / 2.0,
         accent,
     );
-    let badge = badge_at(
-        ui,
-        palette,
-        mode_tone(request.mode),
-        request.mode.word(),
-        right,
-        centre,
-    );
+    let badge = badge_at(ui, palette, badge_tone, &badge_word, right, centre);
     let mut cut = paint_line(
         ui,
         &request.label,
@@ -1155,7 +1173,11 @@ impl<'a> PaneLayout<'a> {
                 top += height;
                 // The request's wake-ups are an entry of their own, one
                 // [`space::XS`] under its card, so the frame draws only the
-                // rows on screen exactly as it does the cards.
+                // rows on screen exactly as it does the cards. A request that
+                // was never woken has no section.
+                if !request.has_wakeup_section() {
+                    continue;
+                }
                 top += space::XS;
                 let height = geometry.wakeups_height(request);
                 items.push(Laid {
@@ -1288,7 +1310,9 @@ fn empty_state(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
 
 /// Draw the wake-ups recorded for `request` under its card: [`WAKEUPS_LABEL`],
 /// then one dense row per wake-up (`5m - auto-fix: CI failed (attempt 1/3)`),
-/// newest first, or [`NO_WAKEUPS`] when the request has had none.
+/// newest first, or the one line that says the history could not be read. It is
+/// drawn only for a request with a section
+/// ([`AutofixRow::has_wakeup_section`]).
 ///
 /// The rows are drawn outside the card rather than painted inside it, so each
 /// wake-up is a row of its own that assistive technology reads separately and

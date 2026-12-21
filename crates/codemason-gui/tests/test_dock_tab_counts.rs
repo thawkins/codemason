@@ -16,6 +16,7 @@ mod support;
 use codemason_app_core::app::{App, ContextItems, ContextPartitionSnapshot};
 use codemason_app_core::context_panel::context_view;
 use codemason_gui::Shell;
+use codemason_gui::dock_tabs::split_count;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::autofix::AUTOFIX_LABEL;
 use codemason_gui::panels::context::CONTEXT_LABEL;
@@ -436,4 +437,119 @@ fn test_dock_draws_the_counted_tab_titles() {
             .any(|l| l.starts_with(&format!("{LOG_LABEL} ("))),
         "the `{LOG_LABEL}` tab has a count: {labels:?}"
     );
+}
+
+/// The tab titles painted in a window `width` points wide with the left column
+/// shown, with whether craft-ui cut each.
+fn painted_titles(width: f32) -> Vec<(String, bool)> {
+    let mut rig = rig(|_, app| {
+        app.sidebar.visible = true;
+        known_context_usage(app);
+    });
+    rig.harness.set_size(egui::vec2(width, 900.0));
+    rig.harness.run();
+    let strip = rig
+        .harness
+        .get_by_role_and_label(Role::Tab, LOG_LABEL)
+        .rect();
+    rig.harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text)
+                if strip
+                    .y_range()
+                    .contains(text.galley.rect.center().y + text.pos.y) =>
+            {
+                Some((text.galley.job.text.clone(), text.galley.elided))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn test_dock_split_count_separates_a_name_from_its_count() {
+    assert_eq!(split_count("Context (42%)"), ("Context", "(42%)"));
+    assert_eq!(split_count("Sessions (12)"), ("Sessions", "(12)"));
+    assert_eq!(split_count("Log"), ("Log", ""));
+}
+
+#[test]
+fn test_dock_paints_every_tab_name_and_count_in_a_normal_window() {
+    // The titles used to be cut to `Sess...`, `Cont...`, `Auto...` in this
+    // window, which hid the counts as well.
+    let painted = painted_titles(1400.0);
+    for title in [
+        "Context\n(42%)",
+        "Auto-fix\n(0)",
+        "Log\n ",
+        "Tasks\n(0)",
+        "Memory\n(0)",
+    ] {
+        assert!(
+            painted.contains(&(title.to_string(), false)),
+            "{title:?} is not painted whole: {painted:?}"
+        );
+    }
+}
+
+#[test]
+fn test_dock_paints_the_titles_on_one_line_when_they_fit() {
+    let painted = painted_titles(2400.0);
+    for title in ["Context (42%)", "Auto-fix (0)", LOG_LABEL, "Tasks (0)"] {
+        assert!(
+            painted.contains(&(title.to_string(), false)),
+            "{title:?} is not painted whole: {painted:?}"
+        );
+    }
+}
+
+#[test]
+fn test_dock_keeps_the_titles_on_one_line_when_the_names_do_not_fit() {
+    // craft-ui cuts a title to one line, so a two-line tab beside it would set
+    // its name higher than its neighbours'.
+    let painted = painted_titles(900.0);
+    assert!(
+        painted.iter().any(|(_, cut)| *cut),
+        "nothing was cut, so the test proves nothing: {painted:?}"
+    );
+    assert!(
+        painted.iter().all(|(text, _)| !text.contains('\n')),
+        "{painted:?}"
+    );
+}
+
+#[test]
+fn test_dock_centres_each_count_under_its_name() {
+    let mut rig = rig(|_, app| {
+        app.sidebar.visible = true;
+        known_context_usage(app);
+    });
+    rig.harness.set_size(egui::vec2(1400.0, 900.0));
+    rig.harness.run();
+    let mut checked = 0;
+    for clipped in &rig.harness.output().shapes {
+        let egui::Shape::Text(text) = &clipped.shape else {
+            continue;
+        };
+        if !text.galley.job.text.contains("\n(") {
+            continue;
+        }
+        let [name, count] = &text.galley.rows[..] else {
+            panic!("not two lines: {:?}", text.galley.job.text);
+        };
+        // The painted glyphs, because a row's own rectangle starts at the
+        // galley's edge whatever the count's indent.
+        let middle = |row: &egui::epaint::text::PlacedRow| {
+            let first = row.glyphs.first().expect("a glyph").pos.x;
+            let last = row.glyphs.last().expect("a glyph").max_x();
+            row.pos.x + f32::midpoint(first, last)
+        };
+        let off = (middle(name) - middle(count)).abs();
+        assert!(off <= 1.0, "{:?} is {off} off", text.galley.job.text);
+        checked += 1;
+    }
+    assert_eq!(checked, 5, "every counted tab has its count under its name");
 }

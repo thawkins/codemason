@@ -4201,8 +4201,8 @@ pub struct App {
     pub log_window_path: Option<std::path::PathBuf>,
     /// Scroll offset for the log panel (lines from bottom).
     pub log_scroll_offset: u16,
-    /// Scroll offset for the TODO Tasks panel (lines from bottom; render
-    /// maps it via `max_scroll - scroll`).
+    /// Scroll offset for the TODO Tasks panel (lines from top: the panel lists
+    /// the active task first).
     pub tasks_scroll_offset: u16,
     /// Scroll offset for the Memory panel (lines from top).
     pub memory_scroll_offset: u16,
