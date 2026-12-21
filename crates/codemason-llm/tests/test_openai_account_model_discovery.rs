@@ -5,6 +5,7 @@
 //! reaches OpenAI.
 
 #![allow(clippy::await_holding_lock)]
+#![allow(unsafe_code)]
 
 use std::sync::{Arc, Mutex};
 
@@ -20,6 +21,20 @@ use codemason_types::thinking::ThinkingLevel;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+
+/// Restores `CODEX_HOME` when the test ends, including on panic.
+struct CodexHomeRestore(Option<std::ffi::OsString>);
+
+impl Drop for CodexHomeRestore {
+    fn drop(&mut self) {
+        match self.0.take() {
+            // SAFETY: the owning test holds the crate-wide env lock for its whole body.
+            Some(value) => unsafe { std::env::set_var("CODEX_HOME", value) },
+            // SAFETY: the owning test holds the crate-wide env lock for its whole body.
+            None => unsafe { std::env::remove_var("CODEX_HOME") },
+        }
+    }
+}
 
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
@@ -357,6 +372,17 @@ async fn test_model_discovery_falls_back_on_http_failure_and_malformed_payload()
 
 #[tokio::test]
 async fn test_provider_default_models_and_discover_without_storage_use_the_fallback_catalog() {
+    // Without stored storage the provider falls back to the importable Codex CLI
+    // sign-in, so a developer's real `~/.codex/auth.json` would turn this into a
+    // live request. Point CODEX_HOME at an empty scratch dir for the test.
+    let _env = crate::global_env_lock();
+    let codex_home = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/temp/openai-account-discovery-no-codex-home");
+    std::fs::create_dir_all(&codex_home).expect("create scratch CODEX_HOME");
+    let previous = std::env::var_os("CODEX_HOME");
+    // SAFETY: the crate-wide env lock is held until the end of the test body.
+    unsafe { std::env::set_var("CODEX_HOME", &codex_home) };
+    let _restore = CodexHomeRestore(previous);
     let provider = OpenAiAccountProvider::new();
     let defaults = provider.default_models();
     assert!(
