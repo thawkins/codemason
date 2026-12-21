@@ -13,7 +13,9 @@ mod support;
 
 use codemason_agent::event::Event;
 use codemason_agent::permission::PermissionDecision;
-use codemason_app_core::app::{App, ModelPickerEntry, PERMISSION_ANSWER_DELAY, ProviderSetupStep};
+use codemason_app_core::app::{
+    App, ModelPickerEntry, PERMISSION_ANSWER_DELAY, ProviderSetupStep, WorkflowRunLink,
+};
 use codemason_app_core::log_channel::tui_log_channel;
 use codemason_gui::Shell;
 use codemason_gui::dialogs::model_picker::{
@@ -1115,7 +1117,7 @@ fn test_permission_dialog_names_the_subagent_beside_a_preview() {
 fn test_permission_dialog_names_the_workflow_step() {
     let (_rt, events, mut harness) = rig(|app| {
         app.workflow_runs
-            .insert("run".to_string(), SESSION.to_string());
+            .insert("run".to_string(), WorkflowRunLink::new(SESSION, SESSION));
         let step = ("run".to_string(), "flow / test".to_string());
         app.workflow_steps.insert("step".to_string(), step);
     });

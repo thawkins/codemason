@@ -3803,6 +3803,31 @@ fn marketplace_of(entry: &StoreEntry) -> Option<&str> {
     if label.is_empty() { None } else { Some(label) }
 }
 
+/// Where this process shows a workflow run.
+#[derive(Debug, Clone)]
+pub struct WorkflowRunLink {
+    /// The session that last started or continued the run here.
+    pub viewer: String,
+    /// The session that started the run, which shows it when `viewer` is not
+    /// open. The run's own session when no session started it.
+    pub starter: String,
+    /// Set when the runner this link was made for has lost the run, so a late
+    /// report of that loss cannot remove the link of a newer runner.
+    pub(crate) lost: Arc<AtomicBool>,
+}
+
+impl WorkflowRunLink {
+    /// A link of a run that is shown in `viewer` and was started in `starter`.
+    #[must_use]
+    pub fn new(viewer: &str, starter: &str) -> Self {
+        Self {
+            viewer: viewer.to_string(),
+            starter: starter.to_string(),
+            lost: Arc::default(),
+        }
+    }
+}
+
 /// Core TUI application state.
 ///
 /// Holds the message list, input buffer, scroll offset, permission dialogs,
@@ -4370,11 +4395,12 @@ pub struct App {
     /// grandchild under its nearest listed ancestor after its own parent
     /// task has finished. Cleared once no sub-agent runs.
     pub subagent_parents: HashMap<String, String>,
-    /// The session that shows each workflow run this process advances, by the
-    /// run's own session. Usually the session that started the run.
-    pub workflow_runs: HashMap<String, String>,
+    /// Which session shows each workflow run this process advances or has
+    /// parked, by the run's own session.
+    pub workflow_runs: HashMap<String, WorkflowRunLink>,
     /// The sessions of running workflow steps: the run's session, and the
-    /// label `workflow / step` that names the step in a permission prompt.
+    /// label `workflow / step (run id)` that names the step in a permission
+    /// prompt.
     pub workflow_steps: HashMap<String, (String, String)>,
     /// Child sessions of sub-agents that finished since the last cleanup;
     /// their parked views are closed by `close_finished_subagent_views`,

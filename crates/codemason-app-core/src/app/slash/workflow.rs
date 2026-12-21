@@ -11,15 +11,17 @@
 //! command approves a step; no tool leads here.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use codemason_agent::event::Event;
+use codemason_agent::permission::PermissionRequest;
 use codemason_agent::workflow::{
     Decided, DisplayStatus, PromptMode, RunEnd, RunHandle, WorkflowError, WorkflowService, render,
     split_inputs, split_note,
 };
 use codemason_storage::CancelOutcome;
 
-use crate::app::state::{App, LogLevel};
+use crate::app::state::{App, LogLevel, WorkflowRunLink};
 
 /// What a person types before a subcommand.
 const COMMAND: &str = "/workflow";
@@ -49,7 +51,9 @@ const HELP: &str = "## /workflow - multi-agent workflows\n\n\
      | `/workflow cancel <run>` | Stop a run |\n\
      | `/workflow resume <run>` | Continue an interrupted run |\n\
      | `/workflow help` | Show this help |\n\n\
-     The start of a run's id is enough. The step is needed only when several wait.";
+     The start of a run's id is enough. The step is needed only when several wait.\n\n\
+     `cancel` works at once, even while an agent answers. The other commands wait for the end of \
+     the turn.";
 
 fn usage(form: &str) -> Reply {
     (format!("Usage: `{COMMAND} {form}`"), "workflow: usage")
@@ -214,7 +218,10 @@ impl App {
                 // The runner can be in another process, whose events do not
                 // reach this app, so the reply shows what is stored now.
                 let report = service.status(Some(&id)).await?;
-                if report.status != DisplayStatus::Running {
+                if !matches!(
+                    report.status,
+                    DisplayStatus::Running | DisplayStatus::Waiting
+                ) {
                     self.forget_workflow_run(&report.run.run_session_id);
                 }
                 (
@@ -284,9 +291,14 @@ impl App {
                 return;
             }
         };
-        let viewer = self.session.session_id.clone().unwrap_or_default();
-        self.workflow_runs
-            .insert(run.run_session_id.clone(), viewer.clone());
+        let starter = run.starter_session_id.as_ref();
+        let starter = starter.unwrap_or(&run.run_session_id).clone();
+        let viewer = self.session.session_id.as_deref().unwrap_or_default();
+        let link = WorkflowRunLink::new(viewer, &starter);
+        let lost = Arc::clone(&link.lost);
+        // Steps of an earlier runner are over.
+        self.forget_workflow_run(&run.run_session_id);
+        self.workflow_runs.insert(run.run_session_id.clone(), link);
         let event_bus = Arc::clone(&self.event_bus);
         tokio::spawn(async move {
             match handle.wait().await {
@@ -295,27 +307,43 @@ impl App {
                     return;
                 }
             }
+            lost.store(true, Ordering::Relaxed);
             let (status, message) = match service.status(Some(&run.id)).await {
-                Ok(report) => (
-                    report.status,
-                    "This app no longer advances the run. If no other process does, it can be \
-                     resumed within a minute."
-                        .to_string(),
-                ),
+                Ok(report) => match report.status {
+                    // Still owned by the runner that stopped: storage failed
+                    // it, and it has told so itself.
+                    DisplayStatus::Running | DisplayStatus::Interrupted
+                        if report.run.owner == run.owner =>
+                    {
+                        return;
+                    }
+                    DisplayStatus::Running => (
+                        DisplayStatus::Running,
+                        Some(
+                            "Another process advances the run now. Its progress is not shown \
+                             here. If that process stops, the run can be resumed in about a \
+                             minute."
+                                .to_string(),
+                        ),
+                    ),
+                    DisplayStatus::Interrupted => (
+                        DisplayStatus::Interrupted,
+                        Some("Nothing advances the run.".to_string()),
+                    ),
+                    status @ (DisplayStatus::Waiting
+                    | DisplayStatus::Completed
+                    | DisplayStatus::Failed
+                    | DisplayStatus::Cancelled) => (status, None),
+                },
                 Err(e) => (
                     DisplayStatus::Interrupted,
-                    format!("This app no longer advances the run, and cannot read its state: {e}"),
+                    Some(format!(
+                        "This app no longer advances the run, and cannot read its state: {e}"
+                    )),
                 ),
             };
-            let message = match status {
-                DisplayStatus::Running | DisplayStatus::Interrupted => Some(message),
-                DisplayStatus::Waiting
-                | DisplayStatus::Completed
-                | DisplayStatus::Failed
-                | DisplayStatus::Cancelled => None,
-            };
             event_bus.publish(Event::WorkflowRunUpdated {
-                session_id: viewer,
+                session_id: starter,
                 run_id: run.id,
                 run_session_id: run.run_session_id,
                 workflow: run.name,
@@ -330,15 +358,51 @@ impl App {
     /// Drop what routes the prompts of the run in `run_session` to a session.
     fn forget_workflow_run(&mut self, run_session: &str) {
         self.workflow_runs.remove(run_session);
+        self.forget_workflow_steps(run_session);
+        self.withdraw_ended_workflow_prompts();
+    }
+
+    fn forget_workflow_steps(&mut self, run_session: &str) {
         self.workflow_steps.retain(|_, (run, _)| run != run_session);
     }
 
+    /// Remove the permission prompts of workflow steps and runs that have
+    /// ended, in every open session. Nobody waits for the answers any more,
+    /// and a queued prompt locks the input.
+    pub(in crate::app) fn withdraw_ended_workflow_prompts(&mut self) {
+        let (runs, steps) = (&self.workflow_runs, &self.workflow_steps);
+        let open = |request: &PermissionRequest| {
+            let session = |key| request.metadata.get(key).and_then(|id| id.as_str());
+            session("workflow_run_session").is_none_or(|run| runs.contains_key(run))
+                && session("workflow_step_session").is_none_or(|step| steps.contains_key(step))
+        };
+        for view in self.background.iter_mut() {
+            view.permission_queue.retain(open);
+        }
+        let before = self.session.permission_queue.len();
+        self.session.permission_queue.retain(open);
+        if self.session.permission_queue.len() == before {
+            return;
+        }
+        self.note_permission_front();
+        if self.session.permission_queue.is_empty() {
+            if self.session.is_processing {
+                self.set_status_working("processing");
+            } else {
+                self.status = "ready".to_string();
+            }
+        }
+    }
+
     /// The session that shows the run in `run_session`: where someone last
-    /// started or continued it here, else its `starter`.
+    /// started or continued it here, or its `starter` when that session is not
+    /// open.
     pub(crate) fn workflow_viewer<'a>(&'a self, run_session: &str, starter: &'a str) -> &'a str {
         self.workflow_runs
             .get(run_session)
-            .map_or(starter, String::as_str)
+            .map(|run| run.viewer.as_str())
+            .filter(|viewer| self.is_open_session(viewer))
+            .unwrap_or(starter)
     }
 
     /// Handle [`Event::WorkflowRunUpdated`]: keep track of the sessions of the
@@ -360,17 +424,33 @@ impl App {
         message: Option<&str>,
     ) {
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
+        let run = render::short_run_id(run_id);
         match (step, step_session) {
+            // Only the report of a lost run has a message.
+            (None, _) if status == RUNNING && message.is_some() => {
+                let link = self.workflow_runs.get(run_session);
+                if link.is_some_and(|link| !link.lost.load(Ordering::Relaxed)) {
+                    // Continued here since then; the new runner reports.
+                    return;
+                }
+                self.forget_workflow_run(run_session);
+            }
             // A run from the command line has no session that started it.
             (None, _) if status == RUNNING => {
                 if viewer != run_session {
                     self.workflow_runs
-                        .insert(run_session.to_string(), viewer.clone());
+                        .entry(run_session.to_string())
+                        .or_insert_with(|| WorkflowRunLink::new(&viewer, session_id));
                 }
+            }
+            // The link stays: this can arrive after someone continued the run,
+            // and must not undo where that run is shown.
+            (None, _) if status == DisplayStatus::Waiting.as_str() => {
+                self.forget_workflow_steps(run_session);
             }
             (None, _) => self.forget_workflow_run(run_session),
             (Some(step), Some(session)) if status == RUNNING => {
-                let label = format!("{workflow} / {step}");
+                let label = format!("{workflow} / {step} (run {run})");
                 self.workflow_steps
                     .insert(session.to_string(), (run_session.to_string(), label));
             }
@@ -380,7 +460,6 @@ impl App {
             (Some(_), None) => {}
         }
 
-        let run = render::short_run_id(run_id);
         let part = step.map_or_else(String::new, |step| format!(" / {step}"));
         self.push_log_no_agent(
             LogLevel::Info,
@@ -404,7 +483,9 @@ impl App {
                     None => text.push('.'),
                 }
                 if step.is_none() && status == DisplayStatus::Interrupted.as_str() {
-                    text.push_str(&format!("\nContinue it with `{COMMAND} resume {run}`."));
+                    text.push_str(&format!(
+                        "\nContinue it in about a minute with `{COMMAND} resume {run}`."
+                    ));
                 }
                 text
             }

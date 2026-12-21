@@ -203,6 +203,9 @@ impl App {
                 ref text,
             } if self.is_current_session(session_id) => {
                 self.session.stream_in_bytes += text.len() as u64;
+                if self.session.pending_reverse_create.is_some() {
+                    self.session.pending_reverse_answer.push_str(text);
+                }
                 self.append_assistant_text(text);
             }
             Event::ReportBlock {
@@ -1594,6 +1597,15 @@ impl App {
         );
     }
 
+    /// Say that `/spec create` does not follow `/spec reverse --create`,
+    /// because the model gave no prompt for it.
+    fn report_reverse_without_answer(&mut self, spec_name: &str) {
+        self.on_report_block(&format!(
+            "From: /reverse\n\n[warn] The model gave no creation prompt, so \
+             `/spec create {spec_name}` was not run."
+        ));
+    }
+
     /// Handle [`Event::MessageEnd`] for the focused session.
     async fn on_message_end(&mut self, session_id: &str, message_id: &str, reason: &FinishReason) {
         // The "init" message_id is used exclusively by the AGENTS.md
@@ -1603,6 +1615,7 @@ impl App {
         // starts in a fresh message block.
         if message_id == "init" {
             self.session.force_new_message = true;
+            self.session.pending_reverse_answer.clear();
             return;
         }
         self.session.is_processing = false;
@@ -1635,24 +1648,16 @@ impl App {
 
         // FR-012: /spec reverse --create <name> chaining - after the LLM
         // finishes generating the synthetic prompt, invoke
-        // `/spec create <name> <generated-prompt>` using the last
-        // assistant message as the prompt text.
+        // `/spec create <name> <generated-prompt>` using what the model
+        // answered in this turn as the prompt text.
         if let Some(spec_name) = self.session.pending_reverse_create.take() {
             let scaffold_folder = self.session.pending_reverse_create_folder.take();
             if *reason != FinishReason::Cancelled {
-                // The output of a command, which starts with `From: /`, is not
-                // the model's answer. A workflow report can arrive after that
-                // answer, and approval text must not reach a model.
-                let prompt = self
-                    .session
-                    .messages
-                    .iter()
-                    .rev()
-                    .filter(|m| m.role == Role::Assistant)
-                    .map(|m| m.text_content())
-                    .find(|text| !text.starts_with("From: /"))
-                    .unwrap_or_default();
-                if !prompt.is_empty() {
+                let answer = std::mem::take(&mut self.session.pending_reverse_answer);
+                let prompt = crate::app::helpers::sanitize_for_display(&answer);
+                if prompt.trim().is_empty() {
+                    self.report_reverse_without_answer(&spec_name);
+                } else {
                     // FR-027: a `--folder` run already scaffolded the
                     // project, so its `specs/` root must receive the
                     // generated spec rather than the invoking
@@ -1756,18 +1761,26 @@ impl App {
             && self
                 .subagent_open_ancestor(session_id)
                 .is_some_and(|ancestor| self.is_current_session(&ancestor));
-        let workflow_step = self
-            .workflow_steps
-            .get(session_id)
+        let (step_session, workflow_step) = self
+            .session_ancestry(session_id)
+            .find_map(|id| Some((id.to_string(), self.workflow_steps.get(id)?.1.clone())))
             .filter(|_| is_descendant)
-            .map(|(_, label)| label.clone());
+            .unzip();
+        let workflow_run = self
+            .session_ancestry(session_id)
+            .find(|id| self.workflow_runs.contains_key(*id))
+            .map(str::to_string);
+        // The step names its own agent well enough.
         let subagent = self
             .active_subagent_task(session_id)
-            .filter(|_| is_descendant && workflow_step.is_none())
+            .filter(|_| is_descendant && step_session.as_deref() != Some(session_id))
             .map(|task| task.agent_name.clone());
         if self.is_current_session(session_id) || subagent.is_some() || workflow_step.is_some() {
             let description = match (&workflow_step, &subagent) {
-                (Some(step), _) => format!("[workflow {step}] {description}"),
+                (Some(step), Some(agent)) => {
+                    format!("[workflow {step}, sub-agent {agent}] {description}")
+                }
+                (Some(step), None) => format!("[workflow {step}] {description}"),
                 (None, Some(agent)) => format!("[sub-agent {agent}] {description}"),
                 (None, None) => description.to_string(),
             };
@@ -1804,8 +1817,12 @@ impl App {
                         // The sub-agent asking, when it is not this session
                         // itself; a frontend names it next to any preview.
                         "subagent": subagent,
-                        // The same for a workflow step: `workflow / step`.
+                        // The same for a workflow step: `workflow / step`
+                        // and the run.
                         "workflow_step": workflow_step,
+                        // The request is withdrawn when one of these ends.
+                        "workflow_step_session": step_session,
+                        "workflow_run_session": workflow_run,
                         // The requester's real wait (D-06); a request
                         // that does not say gets the ordinary prompt's.
                         "timeout_secs": timeout_secs.unwrap_or(
@@ -2199,6 +2216,15 @@ impl App {
         let summary = summarise_error(error);
         self.status = format!("error: {}", summary);
         self.append_assistant_text(&format!("[warn] {}", summary));
+        // `/reverse` reports its failure with this prefix, and no `MessageEnd`
+        // need follow. Left pending, the chain would take the answer of a
+        // later, unrelated turn.
+        if error.starts_with("reverse: ")
+            && let Some(spec_name) = self.session.pending_reverse_create.take()
+        {
+            self.session.pending_reverse_create_folder = None;
+            self.report_reverse_without_answer(&spec_name);
+        }
         // FR-007/FR-018: an errored turn must not strand the queue.
         // Every processing/compaction guard the drain checks has just
         // been cleared above, so the oldest entry becomes the next user
@@ -4135,8 +4161,10 @@ impl App {
         if self.session.session_id.as_deref() == Some(session_id) {
             return true;
         }
-        let viewer = self.workflow_runs.get(session_id);
-        if viewer.is_some_and(|viewer| self.is_current_session(viewer)) {
+        let run = self.workflow_runs.get(session_id);
+        if run.is_some_and(|run| {
+            self.is_current_session(self.workflow_viewer(session_id, &run.starter))
+        }) {
             return true;
         }
         self.active_tasks

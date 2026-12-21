@@ -9,10 +9,11 @@
 // The fixture owns the lock guard, so its futures stay on the test thread.
 #![allow(clippy::future_not_send)]
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use codemason_agent::event::{Event, FinishReason};
-use codemason_app_core::app::App;
+use codemason_app_core::app::{App, WorkflowRunLink};
 use codemason_storage::{NewWorkflowRun, SessionKind, WorkflowRunStatus, WorkflowStepStatus};
 use codemason_types::message::{Message, Role};
 use pulldown_cmark::{Event as Markdown, Parser, Tag, TagEnd};
@@ -24,6 +25,10 @@ mod slash_support;
 #[path = "support/mod.rs"]
 mod support;
 
+#[path = "../../codemason-agent/tests/support/scripted_llm.rs"]
+mod scripted_llm;
+
+use scripted_llm::{ScriptedProvider, ScriptedReply};
 use slash_support::{EnvGuard, all_messages, app_with_session, enter_project, last_message};
 
 /// The session [`app_with_session`] opens.
@@ -43,8 +48,25 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_app(app_with_session)
+    }
+
+    /// An app whose agents get `replies` from their model.
+    fn with_replies(replies: Vec<ScriptedReply>) -> Self {
+        Self::with_app(|| {
+            let provider = ScriptedProvider {
+                replies: Arc::new(Mutex::new(replies)),
+                ..Default::default()
+            };
+            let mut app = support::make_app_with_provider(Box::new(provider));
+            support::attach_leader_runtime(&mut app);
+            app
+        })
+    }
+
+    fn with_app(app: impl FnOnce() -> App) -> Self {
         let (lock, env, temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
-        let app = app_with_session();
+        let app = app();
         Self {
             events: app.event_bus.subscribe(),
             app,
@@ -88,6 +110,55 @@ impl Fixture {
         })
         .await;
         self.newest_run()
+    }
+
+    /// Gives the app what is published until nothing comes for two seconds.
+    async fn settle(&mut self) {
+        while let Ok(event) = tokio::time::timeout(Duration::from_secs(2), self.events.recv()).await
+        {
+            self.app.handle_event(event.expect("event")).await;
+        }
+    }
+
+    /// Starts a run whose only step is a command that asks for permission,
+    /// and waits until `asked` prompts are queued. Returns the run's id.
+    async fn start_and_ask(&mut self, asked: usize) -> String {
+        self.save(&flow(
+            json!({ "test": { "type": "command", "run": ASKS } }),
+            json!([]),
+        ));
+        self.run("/workflow run flow").await;
+        self.pump("the command asks", |app| {
+            app.session.permission_queue.len() == asked
+        })
+        .await;
+        self.newest_run()
+    }
+
+    /// Ends a turn of the focused session.
+    async fn end_turn(&mut self, message_id: &str) {
+        let end = Event::MessageEnd {
+            session_id: SESSION.to_string(),
+            message_id: message_id.to_string(),
+            reason: FinishReason::Stop,
+        };
+        self.app.handle_event(end).await;
+    }
+
+    /// Streams `text` as the model's answer in the focused session.
+    async fn answer(&mut self, text: &str) {
+        let delta = Event::TextDelta {
+            session_id: SESSION.to_string(),
+            text: text.to_string(),
+        };
+        self.app.handle_event(delta).await;
+    }
+
+    /// The last prompt sent to the model by a command.
+    fn last_prompt(&self) -> Option<String> {
+        let messages = &self.app.session.messages;
+        let prompt = messages.iter().rfind(|m| m.role == Role::User);
+        prompt.map(Message::text_content)
     }
 
     fn newest_run(&self) -> String {
@@ -362,9 +433,10 @@ async fn command_step_prompt_reaches_the_starting_session() {
         "{:?}",
         asked.patterns
     );
+    let run = &f.newest_run()[..8];
     assert_eq!(
         asked.metadata["workflow_step"],
-        "implement-and-review / test"
+        format!("implement-and-review / test (run {run})")
     );
     assert_ne!(asked.session_id, SESSION, "the reply goes to the step");
 }
@@ -390,8 +462,8 @@ async fn agent_step_prompt_reaches_the_starting_session() {
     assert_eq!(
         asked,
         [
-            "[workflow flow / build] Bash: echo hi",
-            "[sub-agent general] Bash: echo hi"
+            "[workflow flow / build (run run-1234)] Bash: echo hi",
+            "[workflow flow / build (run run-1234), sub-agent general] Bash: echo hi"
         ]
     );
 }
@@ -514,35 +586,68 @@ async fn approval_text_is_not_stored_for_the_model() {
     assert_eq!(stored(&f.app), before);
 }
 
-/// `/spec reverse --create` sends the model's last answer on as a prompt. A
-/// report can arrive between that answer and the end of the turn.
+/// `/spec reverse --create` sends the model's answer on as a prompt. Other
+/// text can be drawn before, between and after its parts.
 #[tokio::test]
 async fn approval_text_is_not_taken_for_the_models_answer() {
     let mut f = Fixture::new();
-    f.app.append_assistant_text("Build a widget service.");
     f.app.session.pending_reverse_create = Some("newspec".to_string());
+    // As `/reverse` draws it: the answer continues this message.
     f.app
-        .handle_event(update_with(
-            SESSION,
-            Some(("accept", None)),
-            "waiting",
-            Some("Is accept fine?"),
-        ))
-        .await;
+        .append_assistant_text("From: /reverse\n\n[wait] **Fetching owner/repo...**");
+    f.answer("I have read the rules.").await;
+    f.end_turn("init").await;
+    f.answer("Build a widget ").await;
+    let notice = Event::AgentNotice {
+        session_id: SESSION.to_string(),
+        message: "will retry".to_string(),
+    };
+    f.app.handle_event(notice).await;
+    f.answer("service.").await;
+    let approval = update_with(
+        SESSION,
+        Some(("accept", None)),
+        "waiting",
+        Some("Is accept fine?"),
+    );
+    f.app.handle_event(approval).await;
     assert!(last_message(&f.app).contains("Is accept fine?"));
 
-    f.app
-        .handle_event(Event::MessageEnd {
-            session_id: SESSION.to_string(),
-            message_id: "answer".to_string(),
-            reason: FinishReason::Stop,
-        })
-        .await;
-    let messages = &f.app.session.messages;
-    let prompt = messages.iter().rfind(|m| m.role == Role::User);
-    let prompt = prompt.expect("the prompt of /spec create").text_content();
+    f.end_turn("answer").await;
+    let prompt = f.last_prompt().expect("the prompt of /spec create");
     assert!(prompt.contains("Build a widget service."), "{prompt}");
-    assert!(!prompt.contains("Is accept fine?"), "{prompt}");
+    for other in ["Is accept fine?", "will retry", "Fetching", "the rules"] {
+        assert!(!prompt.contains(other), "`{other}` in: {prompt}");
+    }
+}
+
+#[tokio::test]
+async fn reverse_without_an_answer_says_so() {
+    for fails in [false, true] {
+        let mut f = Fixture::new();
+        f.answer("An older answer.").await;
+        f.end_turn("older").await;
+        f.app.session.pending_reverse_create = Some("newspec".to_string());
+        if fails {
+            let error = Event::AgentError {
+                session_id: SESSION.to_string(),
+                error: "reverse: LLM generation failed: no".to_string(),
+            };
+            f.app.handle_event(error).await;
+        } else {
+            f.end_turn("empty").await;
+        }
+        let shown = last_message(&f.app);
+        assert!(
+            shown.contains("`/spec create newspec` was not run"),
+            "{shown}"
+        );
+
+        // Nor does the answer of the next turn end up there.
+        f.answer("Something else.").await;
+        f.end_turn("next").await;
+        assert_eq!(f.last_prompt(), None, "nothing was sent to the model");
+    }
 }
 
 /// A runner in another process owns the run, so nothing but the reply tells
@@ -599,7 +704,10 @@ async fn decision_told_twice_is_harmless() {
     f.app.handle_event(decided.clone()).await;
     f.app.handle_event(decided).await;
     assert_eq!(
-        f.app.workflow_runs.get("run-session").map(String::as_str),
+        f.app
+            .workflow_runs
+            .get("run-session")
+            .map(|run| run.viewer.as_str()),
         Some(SESSION)
     );
     assert!(f.app.workflow_steps.is_empty());
@@ -673,5 +781,199 @@ fn no_tool_can_approve() {
     assert!(
         !names.iter().any(|name| name.contains("workflow")),
         "{names:?}"
+    );
+}
+
+#[tokio::test]
+async fn cancel_stops_a_live_run_during_a_turn_and_withdraws_its_prompt() {
+    let mut f = Fixture::new();
+    let id = f.start_and_ask(1).await;
+    f.app.session.is_processing = true;
+    let command = format!("/workflow cancel {id}");
+    f.app.run_or_queue_slash_command(command).await;
+    assert!(f.app.session.input_queue.is_empty(), "it must not wait");
+    f.pump("the run is cancelled", |app| {
+        all_messages(app).contains("**cancelled**")
+    })
+    .await;
+    let row = f.app.storage.workflow_run(&id).expect("read").expect("run");
+    assert_eq!(row.status, WorkflowRunStatus::Cancelled);
+    assert!(f.app.session.permission_queue.is_empty());
+    assert_ne!(f.app.status, "awaiting permission");
+}
+
+#[tokio::test]
+async fn two_runs_of_one_workflow_are_told_apart() {
+    let mut f = Fixture::new();
+    let first = f.start_and_ask(1).await;
+    let second = f.start_and_ask(2).await;
+    let runs = |app: &App| -> Vec<String> {
+        let queue = app.session.permission_queue.iter();
+        queue.map(|r| r.patterns[0].clone()).collect()
+    };
+    let asked = runs(&f.app);
+    assert!(asked[0].contains(&first[..8]), "{asked:?}");
+    assert!(asked[1].contains(&second[..8]), "{asked:?}");
+
+    f.run(&format!("/workflow cancel {first}")).await;
+    f.pump("the first run is cancelled", |app| {
+        all_messages(app).contains("**cancelled**")
+    })
+    .await;
+    assert_eq!(runs(&f.app), asked[1..], "only its own prompt goes");
+}
+
+#[tokio::test]
+async fn ended_step_withdraws_the_prompts_below_it() {
+    let mut f = Fixture::new();
+    for event in [
+        update(SESSION, None, "running"),
+        update(SESSION, Some(("build", Some("agent"))), "running"),
+        update(SESSION, Some(("test", Some("step"))), "running"),
+        agent_started("run-session", "agent"),
+        agent_started("agent", "helper"),
+        permission("agent"),
+        permission("helper"),
+        permission("step"),
+    ] {
+        f.app.handle_event(event).await;
+    }
+    assert_eq!(f.app.session.permission_queue.len(), 3);
+    // The step can be followed from another session by now.
+    let link = WorkflowRunLink::new("elsewhere", SESSION);
+    f.app.workflow_runs.insert("run-session".to_string(), link);
+
+    let done = update(SESSION, Some(("build", Some("agent"))), "done");
+    f.app.handle_event(done).await;
+    let left: Vec<&str> = f
+        .app
+        .session
+        .permission_queue
+        .iter()
+        .map(|r| r.session_id.as_str())
+        .collect();
+    assert_eq!(left, ["step"]);
+    f.app.handle_event(update(SESSION, None, "failed")).await;
+    assert!(f.app.session.permission_queue.is_empty());
+}
+
+#[tokio::test]
+async fn run_of_a_closed_viewer_reports_to_its_starter() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept", "publish"])).await;
+    f.run("/session new").await;
+    f.run(&format!("/workflow approve {id} accept")).await;
+    f.run("/session close").await;
+    assert_eq!(f.app.session.session_id.as_deref(), Some(SESSION));
+    f.pump("the starter shows it", |app| {
+        all_messages(app).contains("step `accept`: **approved**")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resume_continues_an_interrupted_run() {
+    let mut f = Fixture::new();
+    f.interrupted_run();
+    let reply = f.run("/workflow resume 1111").await;
+    assert!(reply.contains("continues here"), "{reply}");
+    f.pump("the approval is asked", |app| {
+        all_messages(app).contains("waits for your decision")
+    })
+    .await;
+}
+
+/// Storage fails the runner, which says so itself. The stored run still looks
+/// alive then, and must not be shown as running again.
+#[tokio::test]
+async fn run_that_storage_failed_is_shown_as_interrupted_only() {
+    let mut f = Fixture::new();
+    f.app
+        .storage
+        .conn_lock_for_test()
+        .expect("database")
+        .execute_batch(
+            "CREATE TRIGGER no_steps BEFORE INSERT ON workflow_steps
+             BEGIN SELECT RAISE(ABORT, 'no steps'); END",
+        )
+        .expect("trigger");
+    f.save(&approvals(&["accept"]));
+    f.run("/workflow run flow").await;
+    f.pump("the run is interrupted", |app| {
+        all_messages(app).contains("**interrupted**")
+    })
+    .await;
+    f.settle().await;
+    let shown = all_messages(&f.app);
+    assert!(!shown.contains("**running**"), "{shown}");
+    assert_eq!(shown.matches("**interrupted**").count(), 1, "{shown}");
+    assert!(shown.contains("in about a minute"), "{shown}");
+    assert!(f.app.workflow_runs.is_empty());
+}
+
+#[tokio::test]
+async fn run_taken_over_by_another_process_is_let_go() {
+    let mut f = Fixture::new();
+    let id = f.start_and_ask(1).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let claimed = f
+        .app
+        .storage
+        .claim_workflow_run(&id, "other", now, i64::MAX);
+    assert!(claimed.expect("claim").is_some());
+    f.pump("the loss is told", |app| {
+        all_messages(app).contains("Another process advances the run now")
+    })
+    .await;
+    assert!(last_message(&f.app).contains("in about a minute"));
+    assert!(f.app.workflow_runs.is_empty());
+    assert!(f.app.session.permission_queue.is_empty());
+}
+
+/// Events of an earlier runner can arrive after someone continued the run.
+#[tokio::test]
+async fn late_events_do_not_undo_where_a_run_is_shown() {
+    let mut f = Fixture::new();
+    let link = WorkflowRunLink::new(SESSION, "closed-session");
+    f.app.workflow_runs.insert("run-session".to_string(), link);
+    for event in [
+        update("closed-session", None, "waiting"),
+        update_with("closed-session", None, "running", Some("lost")),
+        update("closed-session", None, "running"),
+        update("closed-session", Some(("test", Some("step"))), "running"),
+        permission("step"),
+    ] {
+        f.app.handle_event(event).await;
+    }
+    assert_eq!(f.app.session.permission_queue.len(), 1);
+    assert!(!all_messages(&f.app).contains("lost"));
+}
+
+#[tokio::test]
+async fn agent_of_a_real_run_asks_with_the_name_of_its_step() {
+    // A sub-agent is not asked about tools that write, `Bash` among them.
+    let ask = ScriptedReply::ToolCallNamed {
+        name: "WebFetch",
+        args: json!({ "url": "https://example.com" }).to_string(),
+    };
+    let mut f = Fixture::with_replies(vec![ask, ScriptedReply::TextOnly("built it")]);
+    let mut workflow = flow(
+        json!({ "build": { "type": "agent", "role": "builder", "prompt": "Build it" } }),
+        json!([]),
+    );
+    workflow["roles"]["builder"]["model"] = json!("ollama/qwen3:latest");
+    f.save(&workflow);
+    f.run("/workflow run flow").await;
+    f.pump("the agent asks", |app| {
+        !app.session.permission_queue.is_empty()
+    })
+    .await;
+    let asked = f.app.session.permission_queue.front().expect("a prompt");
+    let run = &f.newest_run()[..8];
+    let label = format!("[workflow flow / build (run {run})] ");
+    assert!(
+        asked.patterns[0].starts_with(&label),
+        "{:?}",
+        asked.patterns
     );
 }
