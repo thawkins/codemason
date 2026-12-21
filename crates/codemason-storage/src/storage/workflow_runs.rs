@@ -274,7 +274,9 @@ impl Storage {
     /// The run becomes `running`. Steps the previous owner left running become
     /// `interrupted`; approvals keep waiting.
     ///
-    /// Returns `false`, changing nothing, when the run has a live owner, has
+    /// Returns the highest finish order of the run at that moment, 0 when no
+    /// step has finished: what gets a higher one finished under this owner.
+    /// Returns `None`, changing nothing, when the run has a live owner, has
     /// ended or does not exist.
     ///
     /// # Errors
@@ -286,7 +288,7 @@ impl Storage {
         owner: &str,
         now_ms: i64,
         stale_before_ms: i64,
-    ) -> Result<bool> {
+    ) -> Result<Option<i64>> {
         let mut conn = lock_conn!(self)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let claimed = tx.execute(
@@ -295,15 +297,21 @@ impl Storage {
              AND (owner IS NULL OR heartbeat_ms < ?4)",
             params![id, owner, now_ms, stale_before_ms],
         )? > 0;
-        if claimed {
-            tx.execute(
-                "UPDATE workflow_steps SET status = 'interrupted' \
-                 WHERE run_id = ?1 AND status = 'running'",
-                params![id],
-            )?;
+        if !claimed {
+            return Ok(None);
         }
+        tx.execute(
+            "UPDATE workflow_steps SET status = 'interrupted' \
+             WHERE run_id = ?1 AND status = 'running'",
+            params![id],
+        )?;
+        let last_order = tx.query_row(
+            "SELECT COALESCE(MAX(finish_order), 0) FROM workflow_steps WHERE run_id = ?1",
+            params![id],
+            |row| row.get(0),
+        )?;
         tx.commit()?;
-        Ok(claimed)
+        Ok(Some(last_order))
     }
 
     /// Records that `owner` is alive and adds `add_active_ms` to the run's

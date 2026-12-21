@@ -256,6 +256,8 @@ pub(super) struct Runner {
     run: Arc<OwnedRun>,
     /// The workflow and every result read so far.
     progress: Progress,
+    /// Steps that finished after this place are news to the frontends.
+    claimed_order: i64,
     timing: Timing,
     /// Approvals that are recorded and not decided yet.
     waiting: BTreeSet<String>,
@@ -271,22 +273,27 @@ pub(super) struct Runner {
     last_beat: Instant,
 }
 
+/// A run that this process just became the owner of.
+pub(super) struct Claim {
+    pub(super) row: WorkflowRunRow,
+    /// The stored owner.
+    pub(super) token: String,
+    /// The highest finish order at that moment. The frontends already know of
+    /// the steps up to it from whoever recorded them.
+    pub(super) last_order: i64,
+}
+
 impl Runner {
-    /// A runner for `row`, a run that the owner token `token` was just stored
-    /// for. `progress` has the run's workflow and nothing finished.
-    pub(super) fn new(
-        env: StepEnv,
-        row: WorkflowRunRow,
-        token: String,
-        progress: Progress,
-        timing: Timing,
-    ) -> Self {
+    /// A runner for the run of `claim`. `progress` has its workflow and
+    /// nothing finished.
+    pub(super) fn new(env: StepEnv, claim: Claim, progress: Progress, timing: Timing) -> Self {
         Self {
-            agent_starts: row.agent_starts,
+            agent_starts: claim.row.agent_starts,
+            claimed_order: claim.last_order,
             run: Arc::new(OwnedRun {
                 processor: Arc::clone(&env.processor),
-                row,
-                token,
+                row: claim.row,
+                token: claim.token,
                 tick: timing.tick,
             }),
             env,
@@ -359,9 +366,12 @@ impl Runner {
                     if self.running.is_empty() {
                         return Ok(Halt::End(self.final_result(outcome)));
                     }
+                    // The run keeps its outcome, but its steps get no more time.
+                    if self.time_limit_reached {
+                        return Ok(Halt::Stop(self.final_result(outcome)));
+                    }
                 }
                 None => {
-                    // Not sooner: a run that has its outcome keeps it.
                     if self.time_limit_reached {
                         return Ok(time_limit());
                     }
@@ -428,17 +438,13 @@ impl Runner {
             .run
             .store(move |s, run| s.finished_workflow_steps(&run.row.id, after))
             .await?;
-        // The heartbeat stored by the claim. What finished by then is not news:
-        // whoever recorded it has told the frontends. A decision is often
-        // stored in the same millisecond as the claim that follows it.
-        let claimed_ms = self.run.row.heartbeat_ms;
         for row in rows {
             if let Err(e) = self.progress.apply(row.clone()) {
                 // Resuming would read the same records, so the run is over.
                 return Ok(Some(Halt::Stop(Final::Failed(format!("{e:#}")))));
             }
             self.waiting.remove(&row.step);
-            if row.ended_ms.is_some_and(|ended| ended > claimed_ms) {
+            if self.progress.last_order > self.claimed_order {
                 self.run.publish(
                     Some(&row.step),
                     row.session_id.as_deref(),

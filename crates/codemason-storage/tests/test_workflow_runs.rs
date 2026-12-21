@@ -148,12 +148,16 @@ fn second_claim_of_a_live_run_is_refused() {
     let storage = live_run();
     let before = stored(&storage);
     // A heartbeat exactly at the limit is not older than it.
-    assert!(!storage.claim_workflow_run("r", "b", 2_000, START).unwrap());
+    assert_eq!(
+        storage.claim_workflow_run("r", "b", 2_000, START).unwrap(),
+        None
+    );
     assert_eq!(stored(&storage), before);
-    assert!(
-        !storage
+    assert_eq!(
+        storage
             .claim_workflow_run("ghost", "b", 2_000, START)
-            .unwrap()
+            .unwrap(),
+        None
     );
 }
 
@@ -161,10 +165,11 @@ fn second_claim_of_a_live_run_is_refused() {
 fn stale_run_is_claimed_and_the_old_owner_cannot_write() {
     let storage = live_run();
     start(&storage, "wait", WorkflowStepStatus::Waiting);
-    assert!(
+    assert_eq!(
         storage
             .claim_workflow_run("r", "b", 90_000, START + 1)
-            .unwrap()
+            .unwrap(),
+        Some(0)
     );
     assert_eq!(run(&storage).owner.as_deref(), Some("b"));
     assert_eq!(run(&storage).heartbeat_ms, 90_000);
@@ -207,10 +212,11 @@ fn claim_marks_running_steps_interrupted_but_keeps_waiting() {
     assert!(finish(&storage, "done", done));
     start(&storage, "build", WorkflowStepStatus::Running);
     start(&storage, "accept", WorkflowStepStatus::Waiting);
-    assert!(
+    assert_eq!(
         storage
             .claim_workflow_run("r", "b", 90_000, START + 1)
-            .unwrap()
+            .unwrap(),
+        Some(1)
     );
     assert_eq!(
         steps(&storage),
@@ -222,6 +228,42 @@ fn claim_marks_running_steps_interrupted_but_keeps_waiting() {
     );
 }
 
+/// The place must come from the claim's own transaction. Read after it, it
+/// would include what finished in between.
+#[test]
+fn claim_returns_the_last_finish_order_of_its_run() {
+    let storage = live_run();
+    storage
+        .insert_workflow_run(&new_run("other"), "a", START)
+        .unwrap();
+    for _ in 0..3 {
+        let attempt = storage
+            .start_workflow_step("other", "a", "x", WorkflowStepStatus::Running, false, START)
+            .unwrap()
+            .unwrap();
+        assert!(
+            storage
+                .finish_workflow_step("other", "a", "x", attempt, "done", "", None, START)
+                .unwrap()
+        );
+    }
+    for _ in 0..2 {
+        let build = start(&storage, "build", WorkflowStepStatus::Running);
+        assert!(finish(&storage, "build", build));
+    }
+    start(&storage, "accept", WorkflowStepStatus::Waiting);
+
+    let claimed = storage.claim_workflow_run("r", "b", 90_000, START + 1);
+
+    assert_eq!(claimed.unwrap(), Some(2));
+    storage
+        .decide_workflow_step("r", "accept", "approved", "", START)
+        .unwrap();
+    let news = storage.finished_workflow_steps("r", 2).unwrap();
+    assert_eq!(news.len(), 1);
+    assert_eq!(news[0].step, "accept");
+}
+
 #[test]
 fn attempts_only_increase() {
     let storage = live_run();
@@ -231,10 +273,11 @@ fn attempts_only_increase() {
     // Another step counts for itself.
     assert_eq!(start(&storage, "test", WorkflowStepStatus::Running), 1);
     // An interrupted attempt is kept and still counts.
-    assert!(
+    assert_eq!(
         storage
             .claim_workflow_run("r", "b", 90_000, START + 1)
-            .unwrap()
+            .unwrap(),
+        Some(1)
     );
     assert_eq!(
         storage
@@ -367,7 +410,10 @@ fn decision_after_parking_is_claimable_once() {
     let claim = |owner: &str| {
         let other = Storage::open(&path).unwrap();
         barrier.wait();
-        other.claim_workflow_run("r", owner, 2_000, 0).unwrap()
+        other
+            .claim_workflow_run("r", owner, 2_000, 0)
+            .unwrap()
+            .is_some()
     };
     let (b, c) = std::thread::scope(|scope| {
         let b = scope.spawn(|| claim("b"));
@@ -490,10 +536,11 @@ fn ending_a_run_cancels_leftover_steps_and_is_final() {
             .unwrap(),
         DecideOutcome::RunEnded
     );
-    assert!(
-        !storage
+    assert_eq!(
+        storage
             .claim_workflow_run("r", "b", 90_000, 80_000)
-            .unwrap()
+            .unwrap(),
+        None
     );
     assert!(
         !storage

@@ -52,6 +52,24 @@ impl Progress {
         Ok(Self::new(Arc::new(workflow), inputs))
     }
 
+    /// The stored run `run` with every finished attempt of `steps` fed to it.
+    ///
+    /// # Errors
+    ///
+    /// When the stored records cannot be read or do not fit together.
+    pub(super) fn replay(run: &WorkflowRunRow, steps: &[WorkflowStepRow]) -> anyhow::Result<Self> {
+        let mut finished: Vec<&WorkflowStepRow> = steps
+            .iter()
+            .filter(|row| row.finish_order.is_some())
+            .collect();
+        finished.sort_by_key(|row| row.finish_order);
+        let mut progress = Self::from_run(run)?;
+        for row in finished {
+            progress.apply(row.clone())?;
+        }
+        Ok(progress)
+    }
+
     /// Feed the next finished step, in finish order.
     ///
     /// # Errors
@@ -95,12 +113,15 @@ impl Progress {
         Ok(render(template, &self.inputs, &outputs)?)
     }
 
-    /// The text of the approval `step`.
+    /// The text that the waiting approval `step` showed when it was asked.
+    ///
+    /// The steps an approval reads all finished before it and cannot run again
+    /// while it waits, so later results of other steps do not change the text.
     ///
     /// # Errors
     ///
     /// When there is no such approval or its text cannot be filled in.
-    fn approval_text(&self, step: &str) -> anyhow::Result<String> {
+    pub(super) fn approval_text(&self, step: &str) -> anyhow::Result<String> {
         match self.workflow.steps.get(step) {
             Some(Step::Approval { message }) => self.fill(message),
             Some(Step::Agent { .. } | Step::Command { .. } | Step::Check { .. }) | None => {
@@ -108,33 +129,4 @@ impl Progress {
             }
         }
     }
-}
-
-/// Rebuild the text that the approval `step` of `run` showed when it was asked.
-///
-/// The steps an approval reads all finished before it and cannot run again
-/// while it waits, so later results of other steps do not change the text.
-///
-/// # Arguments
-///
-/// * `steps` - every stored attempt of the run.
-///
-/// # Errors
-///
-/// When the stored records cannot be read or do not fit together.
-pub(super) fn approval_text(
-    run: &WorkflowRunRow,
-    steps: &[WorkflowStepRow],
-    step: &str,
-) -> anyhow::Result<String> {
-    let mut finished: Vec<&WorkflowStepRow> = steps
-        .iter()
-        .filter(|row| row.finish_order.is_some())
-        .collect();
-    finished.sort_by_key(|row| row.finish_order);
-    let mut progress = Progress::from_run(run)?;
-    for row in finished {
-        progress.apply(row.clone())?;
-    }
-    progress.approval_text(step)
 }

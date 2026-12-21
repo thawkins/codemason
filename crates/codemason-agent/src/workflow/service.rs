@@ -24,8 +24,8 @@ use tokio::task::JoinHandle;
 use super::discovery::{
     LoadedWorkflow, WorkflowError, WorkflowInfo, list_workflows, load_workflow,
 };
-use super::progress::{Progress, approval_text};
-use super::runner::{RunEnd, Runner, Timing, now_ms, publish_update};
+use super::progress::Progress;
+use super::runner::{Claim, RunEnd, Runner, Timing, now_ms, publish_update};
 use super::steps::{PromptMode, StepEnv};
 use crate::session::processor::SessionProcessor;
 
@@ -223,7 +223,12 @@ impl WorkflowService {
             })
             .await?;
         let progress = Progress::new(Arc::clone(&loaded.workflow), inputs);
-        Ok(self.launch(row, token, progress, prompts))
+        let claim = Claim {
+            row,
+            token,
+            last_order: 0,
+        };
+        Ok(self.launch(claim, progress, prompts))
     }
 
     /// Approve or reject a waiting approval and, when nobody advances the run,
@@ -313,8 +318,8 @@ impl WorkflowService {
             publish_update(&self.processor, &row, Some(&step), None, exit, None);
         }
         let row = if row.status == WorkflowRunStatus::Waiting {
-            if let Some((row, token)) = self.claim(&id).await? {
-                let handle = self.launch(row, token, progress, prompts);
+            if let Some(claim) = self.claim(&id).await? {
+                let handle = self.launch(claim, progress, prompts);
                 return Ok(Decided::Continued(handle));
             }
             // Someone else claimed the run with this decision, or ended it.
@@ -421,7 +426,7 @@ impl WorkflowService {
         let progress = stored_progress(&report.run)?;
         // Someone else can have resumed or cancelled it since.
         match self.claim(&id).await? {
-            Some((row, token)) => Ok(self.launch(row, token, progress, prompts)),
+            Some(claim) => Ok(self.launch(claim, progress, prompts)),
             None => {
                 let row = self.reread(&id).await?;
                 Err(if row.status.is_final() {
@@ -517,30 +522,29 @@ impl WorkflowService {
 
     /// Make this process the owner of a run nobody advances. Returns the run
     /// and the owner token, or `None` when it has an owner or has ended.
-    async fn claim(&self, id: &str) -> Result<Option<(WorkflowRunRow, String)>, WorkflowError> {
+    async fn claim(&self, id: &str) -> Result<Option<Claim>, WorkflowError> {
         let token = new_id();
         let (id, owner, stale_before) = (id.to_string(), token.clone(), self.stale_before());
-        let row = self
+        let claimed = self
             .processor
             .storage_op(move |s| {
-                if s.claim_workflow_run(&id, &owner, now_ms(), stale_before)? {
-                    s.workflow_run(&id)
-                } else {
-                    Ok(None)
-                }
+                let last_order = s.claim_workflow_run(&id, &owner, now_ms(), stale_before)?;
+                Ok(match last_order {
+                    Some(last_order) => s.workflow_run(&id)?.map(|row| (row, last_order)),
+                    None => None,
+                })
             })
             .await?;
-        Ok(row.map(|row| (row, token)))
+        Ok(claimed.map(|(row, last_order)| Claim {
+            row,
+            token,
+            last_order,
+        }))
     }
 
-    /// Advance `row`, which this process owns through `token`.
-    fn launch(
-        &self,
-        row: WorkflowRunRow,
-        token: String,
-        progress: Progress,
-        prompts: PromptMode,
-    ) -> RunHandle {
+    /// Advance the run of `claim`.
+    fn launch(&self, claim: Claim, progress: Progress, prompts: PromptMode) -> RunHandle {
+        let row = &claim.row;
         let env = StepEnv {
             processor: Arc::clone(&self.processor),
             working_dir: PathBuf::from(&row.working_dir),
@@ -548,7 +552,7 @@ impl WorkflowService {
             prompts,
         };
         let run_id = row.id.clone();
-        let runner = Runner::new(env, row, token, progress, self.timing);
+        let runner = Runner::new(env, claim, progress, self.timing);
         RunHandle {
             run_id,
             task: tokio::spawn(runner.run()),
@@ -621,15 +625,7 @@ fn read_report(
     stale_before: i64,
 ) -> anyhow::Result<RunReport> {
     let steps = storage.workflow_steps(&row.id)?;
-    let waiting: Vec<WaitingApproval> = steps
-        .iter()
-        .filter(|step| step.status == WorkflowStepStatus::Waiting)
-        .map(|step| WaitingApproval {
-            step: step.step.clone(),
-            message: approval_text(&row, &steps, &step.step)
-                .unwrap_or_else(|e| format!("(the text of this approval cannot be shown: {e:#})")),
-        })
-        .collect();
+    let waiting = waiting_approvals(&row, &steps);
     let status = match row.status {
         WorkflowRunStatus::Running if is_live(&row, stale_before) => DisplayStatus::Running,
         WorkflowRunStatus::Running => DisplayStatus::Interrupted,
@@ -646,6 +642,35 @@ fn read_report(
         steps,
         waiting,
     })
+}
+
+/// The approvals among `steps` that wait, with their texts.
+fn waiting_approvals(run: &WorkflowRunRow, steps: &[WorkflowStepRow]) -> Vec<WaitingApproval> {
+    let waiting: Vec<&str> = steps
+        .iter()
+        .filter(|step| step.status == WorkflowStepStatus::Waiting)
+        .map(|step| step.step.as_str())
+        .collect();
+    // Most reports are of runs that wait for nothing and need no replay.
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let progress = Progress::replay(run, steps).map_err(|e| format!("{e:#}"));
+    waiting
+        .into_iter()
+        .map(|step| {
+            let text = match &progress {
+                Ok(progress) => progress.approval_text(step).map_err(|e| format!("{e:#}")),
+                Err(e) => Err(e.clone()),
+            };
+            WaitingApproval {
+                step: step.to_string(),
+                message: text.unwrap_or_else(|e| {
+                    format!("(the text of this approval cannot be shown: {e})")
+                }),
+            }
+        })
+        .collect()
 }
 
 /// Split the words typed after `approve <run>` into a step and a note.

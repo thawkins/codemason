@@ -339,7 +339,7 @@ impl World {
             .storage
             .claim_workflow_run(run, owner, heartbeat_ms, i64::MAX)
             .unwrap();
-        assert!(taken);
+        assert!(taken.is_some());
     }
 
     /// Changes the database of a world on a file behind the back of storage.
@@ -1356,7 +1356,8 @@ async fn runner_that_lost_ownership_stops_agents_left_by_finished_steps() {
     gate.add_permits(1);
 }
 
-/// A run that already has its outcome only lets its running steps end.
+/// At the limit running steps stop, also when the run already has its outcome.
+/// It keeps that outcome.
 #[tokio::test]
 async fn time_limit_does_not_replace_the_outcome() {
     let w = world(vec![]);
@@ -1372,8 +1373,6 @@ async fn time_limit_does_not_replace_the_outcome() {
         .heartbeat_workflow_run(&run, &owner, now(), 60_000)
         .unwrap()
         .unwrap();
-    w.beats(&run, 3).await;
-    w.create("go");
 
     let ended = handle.wait().await;
 
@@ -1382,7 +1381,8 @@ async fn time_limit_does_not_replace_the_outcome() {
     };
     assert!(reason.contains("`work`"), "{reason}");
     let slow = w.attempts(&run, "slow");
-    assert_eq!(slow[0].exit.as_deref(), Some("done"), "it could finish");
+    assert_eq!(slow[0].status, WorkflowStepStatus::Cancelled);
+    assert_eq!(slow[0].exit, None);
 }
 
 #[tokio::test]
@@ -1508,6 +1508,42 @@ async fn approving_a_decided_but_unclaimed_run_points_to_resume() {
     let why = refused(w.approve(&run, None).await);
 
     assert!(why.contains("`resume`"), "{why}");
+}
+
+/// The clock can be set back, and a decision takes its time before it is
+/// stored. Only the order of the records says what is news.
+#[tokio::test]
+async fn announcements_do_not_depend_on_the_clock() {
+    let approved = (Some("ask".to_string()), "approved".to_string(), None);
+    let w = world(vec![]);
+    let steps = json!({ "ask": approval(), "work": command(HOLD) });
+    let handle = w.start(&flow(steps, json!([]))).await;
+    let run = handle.run_id.clone();
+    w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
+    let mut events = w.events();
+    w.storage
+        .decide_workflow_step(&run, "ask", "approved", "", an_hour_ago())
+        .unwrap();
+    w.create("go");
+    assert_eq!(handle.wait().await, RunEnd::Completed);
+    let seen = updates(&mut events);
+    assert!(seen.contains(&approved), "{seen:?}");
+
+    // The other way round: recorded before the claim, so it is not news.
+    let w = world(vec![]);
+    let handle = w
+        .start(&flow(json!({ "ask": approval() }), json!([])))
+        .await;
+    let run = handle.run_id.clone();
+    assert_eq!(handle.wait().await, RunEnd::Waiting);
+    w.storage
+        .decide_workflow_step(&run, "ask", "approved", "", now() + 3_600_000)
+        .unwrap();
+    let mut events = w.events();
+    let handle = w.resume(&run).await.unwrap();
+    assert_eq!(handle.wait().await, RunEnd::Completed);
+    let seen = updates(&mut events);
+    assert!(!seen.contains(&approved), "{seen:?}");
 }
 
 #[test]

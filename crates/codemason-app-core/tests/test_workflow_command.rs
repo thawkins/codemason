@@ -553,7 +553,7 @@ async fn decision_for_another_process_shows_the_stored_state() {
     let id = f.start_and_park(&approvals(&["accept"])).await;
     let now = chrono::Utc::now().timestamp_millis();
     let claimed = f.app.storage.claim_workflow_run(&id, "other", now, 0);
-    assert!(claimed.expect("claim"));
+    assert!(claimed.expect("claim").is_some());
 
     let reply = f.run(&format!("/workflow approve {id} accept fine")).await;
     assert!(reply.contains("Approved `accept`"), "{reply}");
