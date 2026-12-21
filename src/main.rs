@@ -16,6 +16,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 use codemason_agent::{
     Config, ModelInfo, StartupTimings, agent,
@@ -40,6 +41,7 @@ mod crash_dump;
 mod interactive_mode;
 mod panic_hook;
 mod plugins;
+mod workflow_cli;
 
 use crate::interactive_mode::{InteractiveArgs, Mode};
 
@@ -232,6 +234,11 @@ enum Commands {
         /// Subcommand and arguments: `list|runs <id>|run <id>|help`
         #[arg(value_name = "ARGS", trailing_var_arg = true, num_args = 0..)]
         args: Vec<String>,
+    },
+    /// Run multi-agent workflows (the `/workflow` slash-command parity surface)
+    Workflow {
+        #[command(subcommand)]
+        command: workflow_cli::WorkflowCommand,
     },
     /// Serve the ACP endpoint on stdio for IDE clients (Zed, VS Code, JetBrains)
     ///
@@ -1162,6 +1169,9 @@ async fn dispatch_command(mut cli: Cli, ctx: CommandContext<'_>) -> Result<After
             let config = ctx.config.read().await.clone();
             cli::handle_automation_command(&args, Arc::clone(&ctx.storage), &config)?;
         }
+        Some(Commands::Workflow { command }) => {
+            workflow_cli::run(command, ctx.session_processor, ctx.working_dir).await?;
+        }
         Some(Commands::Openapi { client }) => {
             // FR-007 parity surface: emit the OpenAPI 3.1 document, or the
             // generated typed client, from the same route table the server
@@ -1513,9 +1523,10 @@ fn init_tracing(
     // emits the OpenAPI JSON or the generated TypeScript client; `models` prints
     // a `provider/model` line per model that both humans and the `--wire-matrix`
     // test parse; the parity subcommands `plugins`, `connectors`, `automation`,
-    // `session`, `config`, `new`, `spec`, and `research` print a report the CLI
-    // tests parse) must not have tracing log lines interleave with that output.
-    // Route tracing to stderr for those commands so the stdout stream stays pure.
+    // `workflow`, `session`, `config`, `new`, `spec`, and `research` print a
+    // report the CLI tests parse) must not have tracing log lines interleave
+    // with that output. Route tracing to stderr for those commands so the stdout
+    // stream stays pure.
     let machine_output = matches!(
         cli.command,
         Some(
@@ -1524,6 +1535,7 @@ fn init_tracing(
                 | Commands::Plugins { .. }
                 | Commands::Connectors { .. }
                 | Commands::Automation { .. }
+                | Commands::Workflow { .. }
                 | Commands::New { .. }
                 | Commands::Spec { .. }
                 | Commands::Session { .. }
@@ -1546,13 +1558,18 @@ fn init_tracing(
     } else if machine_output {
         use tracing_subscriber::layer::SubscriberExt as _;
         use tracing_subscriber::util::SubscriberInitExt as _;
+        let layer = tracing_subscriber::fmt::layer().with_target(false);
+        let layer = if matches!(cli.command, Some(Commands::Workflow { .. })) {
+            // The log names commands from workflow files, which are untrusted.
+            layer
+                .with_ansi(false)
+                .with_writer(BoxMakeWriter::new(|| workflow_cli::CleanStderr))
+        } else {
+            layer.with_writer(BoxMakeWriter::new(std::io::stderr))
+        };
         tracing_subscriber::registry()
             .with(filter)
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .with_target(false)
-                    .with_writer(std::io::stderr),
-            )
+            .with(layer)
             .init();
         None
     } else {

@@ -24,3 +24,5 @@ pub use service::{
 pub use steps::{PromptMode, StepResult, parse_verdict};
 // Frontends split typed inputs with it before `WorkflowService::start`.
 pub use codemason_workflow::split_inputs;
+// What `WorkflowService::cancel` returns.
+pub use codemason_storage::CancelOutcome;

@@ -14,7 +14,8 @@ use codemason_agent::{event::EventBus, storage::Storage};
 /// directly, which bypassed `main`'s clean-exit crash marker and the runtime
 /// `shutdown_timeout`. They now *return* this error; `main` performs the single
 /// exit after its cleanup runs. The taxonomy is fixed: usage/validation errors
-/// are code 2, runtime failures are code 1.
+/// are code 2, runtime failures are code 1, a workflow run that waits for an
+/// approval is code 3, and one interrupted with Ctrl+C is code 130.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CliExit {
     /// The process exit code to use.
@@ -32,6 +33,18 @@ impl CliExit {
     #[must_use]
     pub const fn failure() -> Self {
         Self { code: 1 }
+    }
+
+    /// A workflow run that waits for an approval (exit code 3).
+    #[must_use]
+    pub const fn waiting() -> Self {
+        Self { code: 3 }
+    }
+
+    /// A command interrupted with Ctrl+C (exit code 130, as from a shell).
+    #[must_use]
+    pub const fn interrupted() -> Self {
+        Self { code: 130 }
     }
 }
 

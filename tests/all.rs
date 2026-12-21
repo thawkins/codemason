@@ -60,6 +60,9 @@ mod test_version_flag;
 #[path = "test_wire_matrix_flag.rs"]
 mod test_wire_matrix_flag;
 
+#[path = "test_workflow_cli_command.rs"]
+mod test_workflow_cli_command;
+
 /// Redirects the user-profile variables before any test runs.
 #[path = "common/profile_isolation.rs"]
 mod profile_isolation;
