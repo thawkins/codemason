@@ -3,6 +3,7 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
+use super::team_task_complete::cap_task_result;
 use super::{Tool, ToolContext, ToolOutput};
 use crate::event::Event;
 use crate::team::config::MemberStatus;
@@ -22,9 +23,12 @@ impl Tool for TeamIdleTool {
         "Notify the team lead that you have no more tasks to work on (idle state). \
              This triggers the TeammateIdle hook if configured. REQUIRED parameter: \
              'team_name' (string). Optional: 'summary' (string) describing work completed \
-             before going idle. Common gotcha: use team_task_claim first to verify no tasks \
+             before going idle; 'gave_up_reason' (string) when your in-progress task could \
+             NOT be done: it cancels that task and records why, so tasks that depend on it do \
+             not start. Never pass it for finished work - call team_task_complete for that. \
+             Common gotcha: use team_task_claim first to verify no tasks \
              remain; the tool blocks idle transitions while InProgress tasks are assigned \
-             to you."
+             to you, unless you pass 'gave_up_reason'."
     }
 
     fn parameters_schema(&self) -> Value {
@@ -38,6 +42,10 @@ impl Tool for TeamIdleTool {
                 "summary": {
                     "type": "string",
                     "description": "Optional summary of work completed before going idle"
+                },
+                "gave_up_reason": {
+                    "type": "string",
+                    "description": "Optional. Why your in-progress task could not be done. Cancels the task and keeps the reason for the lead. Not for finished work. Cut at 16 KiB."
                 }
             },
             "required": ["team_name"],
@@ -59,6 +67,11 @@ impl Tool for TeamIdleTool {
             .and_then(|v| v.as_str())
             .unwrap_or("No summary provided.");
 
+        let gave_up_reason = input
+            .get("gave_up_reason")
+            .and_then(|v| v.as_str())
+            .map(str::trim);
+
         let team_dir = find_team_dir(&ctx.working_dir, team_name)
             .ok_or_else(|| anyhow::anyhow!("Team '{team_name}' not found"))?;
         let agent_id = super::team_caller::resolve_caller(ctx, team_name, &team_dir)?
@@ -67,16 +80,27 @@ impl Tool for TeamIdleTool {
 
         // Guard: block idle if this agent still has InProgress tasks that aren't completed.
         // This prevents teammates from going idle mid-task, which leaves tasks stuck.
-        {
-            let task_store = TaskStore::open(&team_dir)?;
-            let list = task_store.read_blocking().await?;
-            if let Some(active) = list.in_progress_for(&agent_id) {
+        // A reason for giving the task up is the way past it. Without a task in
+        // progress a reason, even a blank one, has nothing to act on and must not
+        // keep the teammate from idling.
+        let list = TaskStore::open(&team_dir)?.read_blocking().await?;
+        let giving_up = match (list.in_progress_for(&agent_id), gave_up_reason) {
+            (None, _) => None,
+            (Some(active), Some("")) => anyhow::bail!(
+                "gave_up_reason is blank: say why task '{}' could not be done, or call \
+                 `team_task_complete` if it is finished",
+                active.id
+            ),
+            (Some(active), Some(reason)) => Some((active.id.clone(), cap_task_result(reason).0)),
+            (Some(active), None) => {
                 return Ok(ToolOutput {
                     content: format!(
                         "[!] You cannot go idle while task '{}' is still in progress.\n\
                          Title: {}\n\
                          Call `team_task_complete` (task_id: '{}') first, then call \
-                         `team_task_claim` to pick up more work or `team_idle` once done.",
+                         `team_task_claim` to pick up more work or `team_idle` once done.\n\
+                         If the task could not be done, call `team_idle` again with \
+                         `gave_up_reason` instead.",
                         active.id, active.title, active.id
                     ),
                     metadata: Some(json!({
@@ -87,7 +111,7 @@ impl Tool for TeamIdleTool {
                     })),
                 });
             }
-        }
+        };
 
         // Run TeammateIdle hook before committing idle state.
         let hook_stdin = json!({
@@ -122,6 +146,23 @@ impl Tool for TeamIdleTool {
                 })),
             });
         }
+
+        // Give the task up after the hook, so a teammate it sends back to work
+        // still has its task, and before the idle move, because a swarm takes
+        // an idle teammate with a task in progress as finished.
+        let gave_up_task = match giving_up {
+            Some((task_id, reason)) => TaskStore::open(&team_dir)?
+                .give_up(&task_id, &agent_id, reason)?
+                .map(|task| task.id),
+            None => None,
+        };
+        let give_up_note = match (&gave_up_task, gave_up_reason) {
+            (Some(id), _) => format!("Task '{id}' is cancelled and records why you gave it up.\n"),
+            (None, Some(_)) => {
+                "You had no task in progress, so gave_up_reason changed nothing.\n".to_string()
+            }
+            (None, None) => String::new(),
+        };
 
         // Mark the member as idle (FR-008: through the single status writer,
         // which also clears `current_task_id`).
@@ -174,7 +215,7 @@ impl Tool for TeamIdleTool {
                 content: format!(
                     "Teammate '{agent_id}' reported idle in team '{team_name}', and \
                      `auto_claim_tasks` immediately claimed task '{task_id}' for it.\n\
-                     Summary: {summary}\n\
+                     {give_up_note}Summary: {summary}\n\
                      Start that task now: read it with `team_task_list`, then work it and \
                      call `team_task_complete` when it is done."
                 ),
@@ -183,6 +224,7 @@ impl Tool for TeamIdleTool {
                     "agent_id": agent_id,
                     "status": "working",
                     "auto_claimed_task_id": task_id,
+                    "gave_up_task": gave_up_task,
                     "summary": summary
                 })),
             });
@@ -191,13 +233,14 @@ impl Tool for TeamIdleTool {
         Ok(ToolOutput {
             content: format!(
                 "Teammate '{agent_id}' is now idle in team '{team_name}'.\n\
-                            Summary: {summary}\n\
+                            {give_up_note}Summary: {summary}\n\
                             Waiting for new tasks or shutdown instructions."
             ),
             metadata: Some(json!({
                 "team_name": team_name,
                 "agent_id": agent_id,
                 "status": "idle",
+                "gave_up_task": gave_up_task,
                 "summary": summary
             })),
         })

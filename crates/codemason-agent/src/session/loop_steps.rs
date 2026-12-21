@@ -868,11 +868,15 @@ impl SessionProcessor {
                  3. Call `team_task_complete(task_id)` with the task ID you claimed in step 1 - \
                     **never guess or try to complete a different task**.\n\
                  4. Call `team_idle` to signal you are done and ready for new assignments.\n\n\
+                 If the task cannot be done, skip step 3 and call `team_idle` with \
+                 `gave_up_reason` saying why: that cancels the task. Never do that for \
+                 finished work.\n\n\
                  **Do NOT:**\n\
                  - Start work without calling `team_task_claim` first\n\
                  - Try to complete a task without its task_id\n\
                  - Complete a task that you did not claim\n\
-                 - Go idle while you still have an uncompleted task assigned to you\n\n\
+                 - Go idle while you still have an uncompleted task assigned to you, \
+                    unless you give it up with `gave_up_reason`\n\n\
                  If `team_task_claim` returns \"already has task\", complete that task first \
                  (step 3-4 above), then call `team_task_claim` again.\n\n",
             );

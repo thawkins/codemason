@@ -26,8 +26,8 @@ impl Tool for TeamTaskCancelTool {
 
     fn description(&self) -> &'static str {
         "Cancel a task in the team's shared task list. LEAD-ONLY: a teammate calling this \
-             is refused - only the lead may withdraw work (a teammate that cannot finish a \
-             task should report it and call team_idle instead). REQUIRED parameters: \
+             is refused - only the lead may withdraw work (a teammate that cannot do its \
+             own task calls team_idle with 'gave_up_reason' instead). REQUIRED parameters: \
              'team_name' (string) and 'task_id' (string, e.g. 'task-001'). Optional: \
              'reason' (string) explaining why, which is carried to the owning teammate. \
              Only a 'pending' or 'in_progress' task can be cancelled: 'completed' and \

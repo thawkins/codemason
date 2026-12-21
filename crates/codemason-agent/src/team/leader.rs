@@ -272,7 +272,9 @@ pub fn leader_task_for_swarm(team_name: &str, goal: &str) -> String {
          make further progress, stop waiting.\n\
          2. Synthesise the final answer from the subtasks that completed, following this \
          guidance:\n{synthesis}\n\
-         State clearly which subtasks failed and which never ran.\n\
+         State clearly which subtasks failed and which never ran. A cancelled subtask whose \
+         `team_task_list` entry says `Gave up:` could not be done by its teammate: report the \
+         reason.\n\
          3. Call `team_cleanup`.\n\n\
          Your final message is that answer.\n\nGoal: {goal}",
         synthesis = super::swarm::SYNTHESIS_SYSTEM_PROMPT

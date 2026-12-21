@@ -96,6 +96,17 @@ impl Tool for TeamStatusTool {
             .filter(|t| t.status == TaskStatus::Pending)
             .count();
 
+        let cancelled_tasks = task_list
+            .tasks
+            .iter()
+            .filter(|t| t.status == TaskStatus::Cancelled)
+            .count();
+        let cancelled_note = if cancelled_tasks > 0 {
+            format!(" | {cancelled_tasks} cancelled")
+        } else {
+            String::new()
+        };
+
         let mut lines = vec![
             format!(
                 "Team: {} [{}]",
@@ -104,7 +115,7 @@ impl Tool for TeamStatusTool {
             ),
             format!("Lead session: {}", store.config.lead_session_id),
             format!(
-                "Tasks: {done_tasks}/{total_tasks} done | {in_progress_tasks} in progress | {pending_tasks} pending"
+                "Tasks: {done_tasks}/{total_tasks} done | {in_progress_tasks} in progress | {pending_tasks} pending{cancelled_note}"
             ),
             String::new(),
             format!("Members ({}):", store.config.members.len()),
@@ -286,7 +297,8 @@ impl Tool for TeamStatusTool {
                     "total": total_tasks,
                     "done": done_tasks,
                     "in_progress": in_progress_tasks,
-                    "pending": pending_tasks
+                    "pending": pending_tasks,
+                    "cancelled": cancelled_tasks
                 }
             })),
         })

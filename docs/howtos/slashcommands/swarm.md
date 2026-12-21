@@ -97,6 +97,12 @@ finished: the subtask is completed for it before its dependents start. An idle
 teammate therefore never takes another subtask with only a task id - it always
 has that task's description and dependency results.
 
+A teammate that cannot do its subtask calls `team_idle` with `gave_up_reason`.
+The subtask is then cancelled, with the reason stored as its result
+(`Gave up: <reason>`), and the subtasks that depend on it never start. The open
+subtask of a teammate that failed is not completed for it either; the final
+report counts it as failed.
+
 Each swarm teammate gets a readable name prefixed by its agent type,
 `<agent_type>-<adjective>-<surname>` (for example `explore-focused-turing`).
 In the Sessions pane a teammate that is still waiting on its dependencies is

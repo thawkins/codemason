@@ -976,3 +976,5 @@ mod test_pr_review_worktree;
 mod test_request_problems;
 #[path = "test_team_create_leader_gate.rs"]
 mod test_team_create_leader_gate;
+#[path = "test_team_idle_give_up.rs"]
+mod test_team_idle_give_up;

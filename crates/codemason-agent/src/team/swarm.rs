@@ -246,6 +246,9 @@ pub fn build_swarm_task_prompt(
          When done, call `team_task_complete` to mark task \"{id}\" as completed, and pass \
          `result`: a short account of what you found or changed (files, findings, decisions). \
          Tasks that depend on yours receive it. \
+         If the task cannot be done, do not complete it: call `team_idle` with \
+         `gave_up_reason` saying why, which cancels it so dependent tasks do not start. \
+         Never do that for finished work. \
          Focus only on your assigned task - other teammates are handling other parts.",
         id = subtask.id,
     ));

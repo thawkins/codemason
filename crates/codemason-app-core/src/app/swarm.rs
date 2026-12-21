@@ -373,8 +373,9 @@ impl App {
 
         // Tasks still in progress whose teammate parked as `Idle`: it ended
         // its turn without calling `team_task_complete`, which counts as
-        // finished. `Stopped` does not count: a shutdown can cut a teammate
-        // off mid-task.
+        // finished. One that gave up through `team_idle` left its task
+        // cancelled, so it is not here. `Stopped` does not count: a shutdown
+        // can cut a teammate off mid-task.
         let idle_finished: std::collections::HashSet<String> = task_list
             .iter()
             .flat_map(|tl| &tl.tasks)
@@ -526,7 +527,10 @@ impl App {
                 self.session.swarm_autocomplete = Some(SwarmAutoComplete {
                     team_name: team_name.to_string(),
                     finalises: false,
-                    handle: runtime.spawn(complete_open_swarm_tasks(ts, Some(task_ids))),
+                    handle: runtime.spawn(complete_open_swarm_tasks(
+                        ts,
+                        AutoCompleteScope::Tasks(task_ids),
+                    )),
                 });
             }
             Err(e) => {
@@ -539,7 +543,7 @@ impl App {
     /// status and update the status line / log panel accordingly.
     ///
     /// Once every teammate is terminal, the tasks still open in the task
-    /// store are completed by a job spawned on the runtime
+    /// store, except those of `Failed` teammates, are completed by a job spawned on the runtime
     /// ([`SwarmAutoComplete`]): each `TaskStore::complete` takes the store's
     /// blocking file lock and runs the team's `TaskCompleted` hook (up to
     /// 30 s each), which must not stall the frontend's thread. While the job
@@ -598,23 +602,32 @@ impl App {
                 )
             });
 
-        // If all members are terminal, auto-complete any non-completed tasks
+        // A failed teammate did not finish its task, so that task is not
+        // completed for it; the tally counts it as failed.
+        let failed_ids: std::collections::HashSet<String> = members
+            .iter()
+            .filter(|m| m.status == MemberStatus::Failed)
+            .map(|m| m.agent_id.clone())
+            .collect();
+
+        // If all members are terminal, auto-complete any other non-completed tasks
         // in the task store, off this thread; the pass after the job ends
         // reads the tally below.
         if all_members_terminal && !landed {
             if let Ok(store) = team::TeamStore::load_by_name(&team_name, &working_dir) {
                 if let Ok(ts) = team::TaskStore::open(&store.dir) {
+                    let scope = AutoCompleteScope::AllExceptOwnedBy(failed_ids.clone());
                     match tokio::runtime::Handle::try_current() {
                         Ok(runtime) => {
                             self.session.swarm_autocomplete = Some(SwarmAutoComplete {
                                 team_name,
                                 finalises: true,
-                                handle: runtime.spawn(complete_open_swarm_tasks(ts, None)),
+                                handle: runtime.spawn(complete_open_swarm_tasks(ts, scope)),
                             });
                             return;
                         }
                         // No runtime to hand the job to: complete inline.
-                        Err(_) => complete_open_swarm_tasks(ts, None).await,
+                        Err(_) => complete_open_swarm_tasks(ts, scope).await,
                     }
                 }
             }
@@ -649,21 +662,24 @@ impl App {
             .iter()
             .filter(|t| t.status == team::TaskStatus::Cancelled)
             .count();
-        let failed_members = members
+        // Open tasks only: a failed teammate's cancelled or completed task is
+        // already in one of the counts above.
+        let failed = tl
+            .tasks
             .iter()
-            .filter(|m| m.status == MemberStatus::Failed)
+            .filter(|t| !t.status.is_terminal())
+            .filter(|t| {
+                t.assigned_to
+                    .as_ref()
+                    .is_some_and(|id| failed_ids.contains(id))
+            })
             .count();
 
         if completed + cancelled >= total {
             self.finalize_swarm_completion(&team_name, total, completed, cancelled);
         } else if all_members_terminal {
             // Members done but tasks not all completed - report partial completion
-            self.finalize_swarm_completion(
-                &team_name,
-                total,
-                completed,
-                cancelled + failed_members,
-            );
+            self.finalize_swarm_completion(&team_name, total, completed, cancelled + failed);
         }
     }
 
@@ -1154,21 +1170,37 @@ impl Drop for SwarmAutoComplete {
     }
 }
 
-/// Complete every task of `ts` that is neither completed nor cancelled, on
+/// Which open tasks [`complete_open_swarm_tasks`] completes.
+enum AutoCompleteScope {
+    /// Only the tasks with these ids.
+    Tasks(std::collections::HashSet<String>),
+    /// Every task, except those assigned to these (failed) teammates.
+    AllExceptOwnedBy(std::collections::HashSet<String>),
+}
+
+impl AutoCompleteScope {
+    /// Whether `task` is in this scope.
+    fn covers(&self, task: &team::Task) -> bool {
+        match self {
+            Self::Tasks(ids) => ids.contains(&task.id),
+            Self::AllExceptOwnedBy(agents) => !task
+                .assigned_to
+                .as_ref()
+                .is_some_and(|id| agents.contains(id)),
+        }
+    }
+}
+
+/// Complete every task of `ts` in `scope` that is neither completed nor cancelled, on
 /// behalf of its assignee (or `"swarm"`), as a finalising swarm does once
 /// every teammate has stopped. Each completion takes the store's exclusive
 /// file lock for its read-modify-write only, then runs the team's
 /// `TaskCompleted` hook; failures are logged and the next task still runs.
-/// With `only`, just the tasks it names are completed.
-async fn complete_open_swarm_tasks(
-    ts: team::TaskStore,
-    only: Option<std::collections::HashSet<String>>,
-) {
+async fn complete_open_swarm_tasks(ts: team::TaskStore, scope: AutoCompleteScope) {
     let Ok(tl) = ts.read() else {
         return;
     };
-    let wanted = |task: &&team::Task| only.as_ref().is_none_or(|ids| ids.contains(&task.id));
-    for task in tl.tasks.iter().filter(wanted) {
+    for task in tl.tasks.iter().filter(|task| scope.covers(task)) {
         if task.status != team::TaskStatus::Completed && task.status != team::TaskStatus::Cancelled
         {
             let agent_id = task.assigned_to.as_deref().unwrap_or("swarm");

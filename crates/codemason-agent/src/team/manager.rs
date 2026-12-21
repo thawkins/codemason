@@ -3973,7 +3973,8 @@ impl TeamManager {
             return Err(anyhow::anyhow!(
                 "task '{task_id}' cannot be cancelled by {agent_id}: only the lead may cancel a \
                  task. Ask the lead to cancel it, or complete it with `team_task_complete` if \
-                 it is yours and finished"
+                 it is yours and finished. If it is yours and cannot be done, call `team_idle` \
+                 with `gave_up_reason`"
             ));
         }
 
