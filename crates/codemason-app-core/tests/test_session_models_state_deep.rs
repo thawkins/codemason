@@ -856,6 +856,9 @@ async fn paste_outside_scope_image_attaches_with_a_warning() {
     let outside = crate::test_temp_dir().expect("outside dir");
     let png = outside.path().join("shot.png");
     std::fs::write(&png, b"png").expect("write image");
+    // Windows finds the real home whatever `HOME` says, and the checkout can
+    // be below it. The canonical `\\?\` spelling is not below either folder.
+    let png = png.canonicalize().expect("canonical path");
     let _guard = codemason_app_core::clipboard::ClipboardTestOverrideGuard::new(
         png.to_string_lossy().to_string(),
     );
