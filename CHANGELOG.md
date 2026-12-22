@@ -38,6 +38,11 @@
 
 ### Fixed
 
+- `/alog delete` and activity retention now leave an audit trail. Expiry
+  wrote its "expired" event into the run's own log and then deleted the whole
+  log, record included. The record now goes to a separate expiries table, and
+  `/alog list` shows the 10 most recent expired runs with when, why and how
+  many events each held.
 - `storage.retention.message_days: 0` with retention enabled deleted every
   message at startup: the config was never validated on load, though the docs
   said a zero-day window is rejected. Startup now skips the prune and logs a
