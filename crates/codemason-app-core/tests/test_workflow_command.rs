@@ -18,39 +18,21 @@ use codemason_storage::{NewWorkflowRun, SessionKind, WorkflowRunStatus, Workflow
 use codemason_types::message::{Message, Role};
 use pulldown_cmark::{Event as Markdown, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
-use tokio::sync::broadcast::Receiver;
 
-#[path = "slash_support/mod.rs"]
-mod slash_support;
-#[path = "support/mod.rs"]
-mod support;
+#[path = "workflow_support/mod.rs"]
+mod workflow_support;
 
 #[path = "../../codemason-agent/tests/support/scripted_llm.rs"]
 mod scripted_llm;
 
 use scripted_llm::{ScriptedProvider, ScriptedReply};
-use slash_support::{EnvGuard, all_messages, app_with_session, enter_project, last_message};
-
-/// The session [`app_with_session`] opens.
-const SESSION: &str = "slash-support";
+use workflow_support::slash_support::{all_messages, last_message};
+use workflow_support::{Fixture, SESSION, approvals, flow, support};
 
 /// A command that needs permission.
 const ASKS: &str = "test -d . && touch made-by-the-step";
 
-/// An app in an isolated project. Fields drop in order, so the lock goes last.
-struct Fixture {
-    app: App,
-    events: Receiver<Event>,
-    _env: EnvGuard,
-    temp: tempfile::TempDir,
-    _lock: std::sync::MutexGuard<'static, ()>,
-}
-
 impl Fixture {
-    fn new() -> Self {
-        Self::with_app(app_with_session)
-    }
-
     /// An app whose agents get `replies` from their model.
     fn with_replies(replies: Vec<ScriptedReply>) -> Self {
         Self::with_app(|| {
@@ -62,31 +44,6 @@ impl Fixture {
             support::attach_leader_runtime(&mut app);
             app
         })
-    }
-
-    fn with_app(app: impl FnOnce() -> App) -> Self {
-        let (lock, env, temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
-        let app = app();
-        Self {
-            events: app.event_bus.subscribe(),
-            app,
-            _env: env,
-            temp,
-            _lock: lock,
-        }
-    }
-
-    fn save(&self, workflow: &Value) {
-        let dir = self.temp.path().join(".codemason/workflows");
-        std::fs::create_dir_all(&dir).expect("workflows folder");
-        let name = workflow["name"].as_str().expect("name");
-        std::fs::write(dir.join(format!("{name}.json")), workflow.to_string()).expect("workflow");
-    }
-
-    /// Runs a command and returns its reply.
-    async fn run(&mut self, command: &str) -> String {
-        self.app.execute_slash_command(command).await;
-        last_message(&self.app)
     }
 
     /// Gives the app the published events until `done`.
@@ -161,11 +118,6 @@ impl Fixture {
         prompt.map(Message::text_content)
     }
 
-    fn newest_run(&self) -> String {
-        let runs = self.app.storage.workflow_runs(1).expect("runs");
-        runs.first().expect("a run").id.clone()
-    }
-
     /// Stores an interrupted run whose step `build` never finished.
     fn interrupted_run(&self) -> String {
         let storage = &self.app.storage;
@@ -197,30 +149,6 @@ impl Fixture {
             .expect("step");
         run.id
     }
-}
-
-/// The workflow `flow` with these steps and links.
-fn flow(steps: Value, links: Value) -> Value {
-    json!({
-        "version": 1,
-        "name": "flow",
-        "description": "A test flow",
-        "roles": { "builder": { "agent": "general" } },
-        "steps": steps,
-        "links": links,
-    })
-}
-
-/// A workflow that only asks for approvals, all at once.
-fn approvals(steps: &[&str]) -> Value {
-    let steps: serde_json::Map<String, Value> = steps
-        .iter()
-        .map(|id| {
-            let step = json!({ "type": "approval", "message": format!("Is {id} fine?") });
-            ((*id).to_string(), step)
-        })
-        .collect();
-    flow(Value::Object(steps), json!([]))
 }
 
 /// The example of the design with harmless content, waiting before it starts.

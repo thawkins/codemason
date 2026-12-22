@@ -160,6 +160,7 @@ mod swarm_team_test;
 pub mod toolchain;
 pub mod undo;
 mod windows;
+mod workflow_pane;
 
 /// Test hook: drive one pass of the shared sub-agent launch poll
 /// (`tests/test_slash_commands.rs`, `tests/test_misc_modules_deep.rs`) without

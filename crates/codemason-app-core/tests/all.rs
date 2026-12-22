@@ -859,5 +859,7 @@ mod test_ui_command;
 mod test_ui_command_toggle_parity;
 #[path = "test_workflow_command.rs"]
 mod test_workflow_command;
+#[path = "test_workflow_pane.rs"]
+mod test_workflow_pane;
 #[path = "test_wrap_it.rs"]
 mod test_wrap_it;

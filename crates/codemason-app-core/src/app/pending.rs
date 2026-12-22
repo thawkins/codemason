@@ -139,7 +139,9 @@ impl App {
             // The Research menu's List dialog is waiting for the scan that fills
             // its table.
             || self.research_list_scan_outstanding()
-            || self.autofix_panel_reading();
+            || self.autofix_panel_reading()
+            // Nobody sees the read of a hidden workflow pane.
+            || (self.workflow_pane.shown && self.workflow_pane.is_reading());
         let sessions = std::iter::once(&self.session)
             .chain(self.background.iter())
             .any(session_outstanding);
@@ -164,7 +166,8 @@ impl App {
 
     /// When a periodic housekeeping step is next due while nothing is
     /// pending: the sidebar's pull/merge request count sweep (every
-    /// `REQUEST_SWEEP_INTERVAL` while the sidebar is shown).
+    /// `REQUEST_SWEEP_INTERVAL` while the sidebar is shown), or the workflow
+    /// pane's next read while that pane is shown.
     ///
     /// # Returns
     ///
@@ -173,13 +176,16 @@ impl App {
     /// is armed.
     #[must_use]
     pub fn next_periodic_due(&self) -> Option<Instant> {
-        if !self.sidebar.visible {
-            return None;
-        }
-        let sweep = self.last_request_sweep.map_or_else(Instant::now, |at| {
-            at + super::projects::REQUEST_SWEEP_INTERVAL
+        let sweep = self.sidebar.visible.then(|| {
+            self.last_request_sweep.map_or_else(Instant::now, |at| {
+                at + super::projects::REQUEST_SWEEP_INTERVAL
+            })
         });
         // The step runs inside a pass, which runs no sooner than its gate.
-        Some(sweep.max(self.housekeeping_due_at()))
+        [sweep, self.workflow_pane.next_read()]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|due| due.max(self.housekeeping_due_at()))
     }
 }

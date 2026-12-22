@@ -104,7 +104,7 @@ impl App {
     }
 
     /// A service for the focused session's folder.
-    fn workflow_service(&self) -> WorkflowService {
+    pub(in crate::app) fn workflow_service(&self) -> WorkflowService {
         WorkflowService::new(Arc::clone(&self.session_processor), self.branch_directory())
     }
 
@@ -438,6 +438,7 @@ impl App {
         status: &str,
         message: Option<&str>,
     ) {
+        self.workflow_pane.read_again = true;
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
         let run = render::short_run_id(run_id);
         match (step, step_session) {

@@ -52,6 +52,7 @@ pub mod tool_list_view;
 pub mod tracing_layer;
 pub mod transcript_prefs;
 pub mod usage_stats;
+pub mod workflow_pane;
 
 /// Self-healing staleness caps for spinner/progress latches (in seconds).
 ///

@@ -4218,6 +4218,9 @@ pub struct App {
     pub autofix_panel_read: Arc<std::sync::Mutex<Option<crate::autofix_panel::PanelRead>>>,
     /// When the Auto-fix panel was last refreshed, which paces the refresh.
     pub autofix_panel_read_at: Option<std::time::Instant>,
+    /// The workflow pane, kept current by [`App::refresh_workflow_pane`].
+    /// Boxed, because futures that hold an `App` by value are large already.
+    pub workflow_pane: Box<crate::workflow_pane::WorkflowPane>,
     /// Log entries displayed in the log panel.
     pub log_entries: Vec<LogEntry>,
     /// Per-entry line cache for the log panel, mirroring
