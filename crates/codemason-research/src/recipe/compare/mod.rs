@@ -2,18 +2,26 @@
 //!
 //! - [`understand`] - reads the prompt and proposes the properties.
 //! - [`discover`] - finds the options on the web and picks the list.
+//! - [`cells`] - reads each option's values and settles them into cells.
 //!
 //! An option is on the list only because the user or a page named it. Code
 //! holds the model to that: [`names_in`] checks a name against the text it is
 //! said to come from, and a pick can only point at a name found that way.
 //!
+//! A cell's value is one that a page states, with a quote that is checked the
+//! same way.
+//!
 //! Depends on [`crate::recipe::model`] for the asks,
 //! [`crate::recipe::evidence`] for quote-checked names and
 //! [`crate::web_gatherer`] for the pages.
 
+pub mod cells;
 pub mod discover;
 pub mod understand;
 
+pub use cells::{
+    Cell, CellState, choose, empty_properties, extract_page, resolve_conflicts, settle,
+};
 pub use discover::{
     Candidate, Discovery, OUTSIDE_SPAN, PAGES_FAILED, PAGES_READ, Pick, apply_picks, discover,
     needs_search, options_wanted, tally,

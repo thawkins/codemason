@@ -1,0 +1,523 @@
+//! The cells of a comparison: reading an option's values from a page and
+//! settling the values of several pages.
+
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use codemason_research::recipe::compare::{
+    Cell, CellState, choose, empty_properties, extract_page, resolve_conflicts, settle,
+};
+use codemason_research::recipe::{Better, Evidence, Property};
+use codemason_research::{AskModel, NoopObserver, RecipeError, RecipeModel, RunCancel, Source};
+use serde_json::{Value, json};
+
+/// Gives the same reply to every ask and records the prompts.
+struct Scripted {
+    reply: Result<String, &'static str>,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AskModel for Scripted {
+    async fn complete(&self, _system: &str, prompt: &str) -> anyhow::Result<String> {
+        self.asked.lock().unwrap().push(prompt.to_string());
+        self.reply.clone().map_err(|e| anyhow::anyhow!(e))
+    }
+}
+
+impl Scripted {
+    fn replying(reply: Value) -> Arc<Self> {
+        Arc::new(Self {
+            reply: Ok(reply.to_string()),
+            asked: Mutex::default(),
+        })
+    }
+
+    fn failing() -> Arc<Self> {
+        Arc::new(Self {
+            reply: Err("the provider is down"),
+            asked: Mutex::default(),
+        })
+    }
+
+    fn recipe(self: &Arc<Self>) -> RecipeModel {
+        RecipeModel::new(self.clone(), Arc::new(NoopObserver), RunCancel::new())
+    }
+
+    fn asks(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+}
+
+fn page_at(url: &str, title: &str, body: &str) -> Source {
+    serde_json::from_value(json!({
+        "source_type": "web",
+        "url": url,
+        "title": title,
+        "captured_at": "2026-12-01T00:00:00Z",
+        "body_path": "",
+        "body": body,
+    }))
+    .expect("a web source")
+}
+
+fn page(body: &str) -> Source {
+    page_at("https://a.com/puma", "Review", body)
+}
+
+/// The evidence a page at `url` gives for `value`.
+fn ev(value: &str, url: &str) -> Evidence {
+    let source = page_at(url, "Review", &format!("It says {value} here."));
+    Evidence::from_page(&source, value, &format!("It says {value} here.")).expect("evidence")
+}
+
+fn property(name: &str) -> Property {
+    Property {
+        name: name.into(),
+        look_for: format!("the {name}"),
+        better: Better::Higher,
+        weight: 3,
+    }
+}
+
+// --- settle ----------------------------------------------------------------
+
+#[test]
+fn test_two_sites_same_value_agree() {
+    let values = vec![
+        ev("456 L", "https://a.com/1"),
+        ev("456 L", "https://b.com/1"),
+    ];
+    let cell = settle(values.clone());
+    assert_eq!(cell.state, CellState::Agreed);
+    assert_eq!(cell.chosen, Some(0));
+    assert_eq!(cell.values, values);
+}
+
+#[test]
+fn test_two_pages_one_site_is_single() {
+    let cell = settle(vec![
+        ev("456 L", "https://a.com/1"),
+        ev("456 L", "https://www.a.com/2"),
+    ]);
+    assert_eq!(cell.state, CellState::Single);
+    assert_eq!(cell.chosen, Some(0));
+    assert_eq!(cell.values.len(), 2);
+}
+
+#[test]
+fn test_a_page_without_a_site_never_counts_towards_agreement() {
+    let mut local = ev("456 L", "https://b.com/1");
+    local.site = String::new();
+    let cell = settle(vec![ev("456 L", "https://a.com/1"), local.clone()]);
+    assert_eq!(cell.state, CellState::Single);
+    let cell = settle(vec![local]);
+    assert_eq!(cell.state, CellState::Single);
+}
+
+#[test]
+fn test_different_values_conflict_and_all_stay() {
+    let values = vec![
+        ev("456 L", "https://a.com/1"),
+        ev("410 L", "https://b.com/1"),
+        ev("410 l", "https://c.com/1"),
+    ];
+    let cell = settle(values.clone());
+    assert_eq!(cell.state, CellState::Conflict);
+    // The value backed by the most sites, as its first piece of evidence has it.
+    assert_eq!(cell.chosen, Some(1));
+    assert_eq!(cell.values, values);
+}
+
+#[test]
+fn test_a_tie_between_values_takes_the_first() {
+    // Also two values from one site are a conflict.
+    let cell = settle(vec![
+        ev("456 L", "https://a.com/1"),
+        ev("410 L", "https://a.com/2"),
+    ]);
+    assert_eq!(cell.state, CellState::Conflict);
+    assert_eq!(cell.chosen, Some(0));
+}
+
+#[test]
+fn test_exact_repeats_are_dropped() {
+    let cell = settle(vec![
+        ev("456 L", "https://a.com/1"),
+        ev("456 L", "https://a.com/1"),
+        ev("456 l", "https://a.com/1"),
+    ]);
+    let values: Vec<&str> = cell.values.iter().map(|v| v.value.as_str()).collect();
+    assert_eq!(values, ["456 L", "456 l"]);
+}
+
+#[test]
+fn test_no_values_is_missing() {
+    let cell = settle(Vec::new());
+    assert_eq!(cell.state, CellState::Missing);
+    assert_eq!(cell.chosen, None);
+    assert_eq!(cell.values, []);
+}
+
+#[test]
+fn test_values_differing_only_in_spacing_and_case_agree() {
+    let cell = settle(vec![
+        ev("456 L", "https://a.com"),
+        ev("456 l.", "https://b.com"),
+    ]);
+    assert_eq!(cell.state, CellState::Agreed);
+    for (a, b) in [
+        ("456L", "456  l"),
+        ("Yes!", "yes"),
+        ("5 1/2 in", "5 1/2in."),
+    ] {
+        let cell = settle(vec![ev(a, "https://a.com"), ev(b, "https://b.com")]);
+        assert_eq!(cell.state, CellState::Agreed, "{a} / {b}");
+    }
+}
+
+#[test]
+fn test_values_that_differ_in_more_stay_apart() {
+    for (a, b) in [
+        ("456 L", "4.56 L"),
+        ("-5", "5"),
+        ("10%", "10"),
+        ("5 1/2", "51/2"),
+        ("C+", "C"),
+    ] {
+        let cell = settle(vec![ev(a, "https://a.com"), ev(b, "https://b.com")]);
+        assert_eq!(cell.state, CellState::Conflict, "{a} / {b}");
+    }
+}
+
+#[test]
+fn test_a_cell_is_saved_with_a_snake_case_state() {
+    let cell = settle(vec![ev("456 L", "https://a.com")]);
+    let saved = serde_json::to_value(&cell).unwrap();
+    assert_eq!(saved["state"], "single");
+    assert_eq!(serde_json::from_value::<Cell>(saved).unwrap(), cell);
+}
+
+// --- choose and empty_properties -------------------------------------------
+
+#[test]
+fn test_choose_changes_only_the_chosen_value() {
+    let mut cell = settle(vec![
+        ev("456 L", "https://a.com"),
+        ev("410 L", "https://b.com"),
+    ]);
+    let before = cell.clone();
+    assert!(choose(&mut cell, 1));
+    assert_eq!(cell.chosen, Some(1));
+    assert_eq!(cell.state, CellState::Conflict);
+    assert_eq!(cell.values, before.values);
+}
+
+#[test]
+fn test_choose_rejects_an_index_out_of_range() {
+    let mut cell = settle(vec![
+        ev("456 L", "https://a.com"),
+        ev("410 L", "https://b.com"),
+    ]);
+    let before = cell.clone();
+    assert!(!choose(&mut cell, 2));
+    assert_eq!(cell, before);
+    let mut missing = settle(Vec::new());
+    assert!(!choose(&mut missing, 0));
+    assert_eq!(missing.chosen, None);
+}
+
+#[test]
+fn test_empty_properties_are_the_missing_and_the_unfilled() {
+    let properties = [property("Boot"), property("Price"), property("Range")];
+    let cells = [
+        settle(vec![ev("456 L", "https://a.com")]),
+        settle(Vec::new()),
+    ];
+    let names: Vec<&str> = empty_properties(&cells, &properties)
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["Price", "Range"]);
+}
+
+// --- extract_page ----------------------------------------------------------
+
+const BODY: &str = "The Ford Puma boot holds 456 litres. It costs from 26,000 pounds. \
+The Ford Puma has a manual gearbox. The warranty is three years.";
+
+fn answer(property: usize, value: &str, quote: &str) -> Value {
+    json!({"property": property, "value": value, "quote": quote})
+}
+
+async fn extract(reply: Value, properties: &[&str]) -> Vec<Option<String>> {
+    let model = Scripted::replying(reply);
+    let properties: Vec<Property> = properties.iter().map(|name| property(name)).collect();
+    extract_page(&model.recipe(), "Ford Puma", &properties, &page(BODY))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|found| found.map(|evidence| evidence.value))
+        .collect()
+}
+
+fn some(value: &str) -> Option<String> {
+    Some(value.to_string())
+}
+
+#[tokio::test]
+async fn test_each_value_goes_to_its_own_property() {
+    let got = extract(
+        json!([
+            answer(2, "Manual", "has a manual gearbox"),
+            answer(7, "three years", "The warranty is three years"),
+            answer(0, "456 litres", "boot holds 456 litres"),
+            answer(0, "26,000 pounds", "costs from 26,000 pounds"),
+        ]),
+        &["Boot", "Price", "Gearbox"],
+    )
+    .await;
+    assert_eq!(got, [some("456 litres"), None, some("Manual")]);
+}
+
+#[tokio::test]
+async fn test_quote_not_in_page_is_dropped() {
+    let got = extract(
+        json!([
+            answer(0, "456 litres", "the boot swallows 456 litres"),
+            // A later entry that holds up is used.
+            answer(1, "26,000 pounds", "the price is 26,000 pounds"),
+            answer(1, "26,000 pounds", "costs from 26,000 pounds"),
+        ]),
+        &["Boot", "Price"],
+    )
+    .await;
+    assert_eq!(got, [None, some("26,000 pounds")]);
+}
+
+#[tokio::test]
+async fn test_a_value_that_says_nothing_was_found_is_dropped() {
+    let nothing = [
+        "",
+        " ",
+        "-",
+        "--",
+        "?",
+        "n/a",
+        "N/A.",
+        "Unknown",
+        "Not stated",
+        "not specified",
+        "Not mentioned.",
+        "not found",
+        "not given",
+        "not provided",
+        "not listed",
+        "none stated",
+    ];
+    for value in nothing {
+        let got = extract(
+            json!([answer(0, value, "The warranty is three years")]),
+            &["Boot"],
+        )
+        .await;
+        assert_eq!(got, [None], "{value:?}");
+    }
+    // "none" and "not available" are facts about an option.
+    for value in ["None", "Not available"] {
+        let got = extract(json!([answer(0, value, "has a manual gearbox")]), &["Boot"]).await;
+        assert_eq!(got, [some(value)]);
+    }
+}
+
+#[tokio::test]
+async fn test_the_digits_of_a_value_must_be_in_its_quote() {
+    let rows = [
+        ("456 litres", "boot holds 456 litres", true),
+        ("456L", "boot holds 456 litres", true),
+        ("26000 pounds", "costs from 26,000 pounds", true),
+        ("26,000", "costs from 26,000 pounds", true),
+        ("45 litres", "boot holds 456 litres", false),
+        ("4.56 litres", "boot holds 456 litres", false),
+        ("465 litres", "boot holds 456 litres", false),
+        ("3 years", "The warranty is three years", false),
+        ("456 to 1216 litres", "boot holds 456 litres", false),
+    ];
+    for (value, quote, kept) in rows {
+        let got = extract(json!([answer(0, value, quote)]), &["Boot"]).await;
+        assert_eq!(got[0].is_some(), kept, "{value} from {quote}");
+    }
+}
+
+#[tokio::test]
+async fn test_a_number_or_null_value_does_not_spoil_the_reply() {
+    let got = extract(
+        json!([
+            {"property": 0, "value": 456, "quote": "boot holds 456 litres"},
+            {"property": 1, "value": null, "quote": null},
+            {"property": 2},
+        ]),
+        &["Boot", "Price", "Gearbox"],
+    )
+    .await;
+    assert_eq!(got, [some("456"), None, None]);
+}
+
+#[tokio::test]
+async fn test_the_prompt_asks_for_this_option_only() {
+    let model = Scripted::replying(json!([]));
+    let found = extract_page(
+        &model.recipe(),
+        "Ford Puma",
+        &[property("Boot"), property("Price")],
+        &page(BODY),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found, [None, None]);
+    let prompt = model.asked.lock().unwrap().join("");
+    for part in [
+        "several products",
+        "only values that the page states for this option",
+        "words that state the value",
+        "0: Boot - the Boot",
+        "1: Price - the Price",
+        "Ford Puma",
+    ] {
+        assert!(prompt.contains(part), "{part} is missing: {prompt}");
+    }
+}
+
+#[tokio::test]
+async fn test_a_page_that_names_the_option_only_in_its_title_is_read() {
+    let model = Scripted::replying(json!([answer(0, "456 litres", "boot holds 456 litres")]));
+    let source = page_at(
+        "https://a.com/1",
+        "Ford Puma review",
+        "Its boot holds 456 litres.",
+    );
+    let found = extract_page(&model.recipe(), "Ford Puma", &[property("Boot")], &source)
+        .await
+        .unwrap();
+    assert!(found[0].is_some());
+}
+
+#[tokio::test]
+async fn test_no_ask_when_there_is_nothing_to_read() {
+    let model = Scripted::failing();
+    let recipe = model.recipe();
+    let properties = [property("Boot"), property("Price")];
+    for body in ["The Nissan Juke boot holds 422 litres.", "  "] {
+        let found = extract_page(&recipe, "Ford Puma", &properties, &page(body))
+            .await
+            .unwrap();
+        assert_eq!(found, [None, None], "{body:?}");
+    }
+    let found = extract_page(&recipe, "Ford Puma", &[], &page(BODY))
+        .await
+        .unwrap();
+    assert_eq!(found, []);
+    assert_eq!(model.asks(), 0);
+}
+
+#[tokio::test]
+async fn test_a_model_error_from_a_page_is_returned() {
+    let model = Scripted::failing();
+    let result = extract_page(
+        &model.recipe(),
+        "Ford Puma",
+        &[property("Boot")],
+        &page(BODY),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(RecipeError::Model { .. })),
+        "{result:?}"
+    );
+}
+
+// --- resolve_conflicts -----------------------------------------------------
+
+/// Boot: a conflict. Price: agreed. Range: a conflict.
+fn mixed_cells() -> ([Property; 3], [Cell; 3]) {
+    let cells = [
+        settle(vec![
+            ev("456 L", "https://a.com"),
+            ev("410 L", "https://b.com"),
+        ]),
+        settle(vec![ev("9", "https://a.com"), ev("9", "https://b.com")]),
+        settle(vec![
+            ev("300 km", "https://a.com"),
+            ev("350 km", "https://b.com"),
+        ]),
+    ];
+    (
+        [property("Boot"), property("Price"), property("Range")],
+        cells,
+    )
+}
+
+#[tokio::test]
+async fn test_one_ask_chooses_among_the_values_of_every_conflict() {
+    let model = Scripted::replying(json!([
+        {"property": 2, "choice": 1},
+        {"property": 0, "choice": 1},
+        {"property": 0, "choice": 0},
+        {"property": 1, "choice": 1},
+        {"property": 9, "choice": 1},
+    ]));
+    let (properties, mut cells) = mixed_cells();
+    let before = cells.clone();
+    resolve_conflicts(&model.recipe(), "Ford Puma", &properties, &mut cells)
+        .await
+        .unwrap();
+    assert_eq!(
+        cells.each_ref().map(|c| c.chosen),
+        [Some(1), Some(0), Some(1)]
+    );
+    assert_eq!(
+        cells.each_ref().map(|c| c.state),
+        before.each_ref().map(|c| c.state)
+    );
+    assert_eq!(model.asks(), 1);
+    let prompt = model.asked.lock().unwrap().join("");
+    for part in ["456 L", "410 L", "300 km", "350 km", "a.com", "Ford Puma"] {
+        assert!(prompt.contains(part), "{part} is missing: {prompt}");
+    }
+    assert!(!prompt.contains("Price"), "{prompt}");
+}
+
+#[tokio::test]
+async fn test_a_bad_choice_leaves_the_default() {
+    let model = Scripted::replying(json!([{"property": 0, "choice": 5}]));
+    let (properties, mut cells) = mixed_cells();
+    let before = cells.clone();
+    resolve_conflicts(&model.recipe(), "Ford Puma", &properties, &mut cells)
+        .await
+        .unwrap();
+    assert_eq!(cells, before);
+}
+
+#[tokio::test]
+async fn test_no_conflicts_means_no_ask() {
+    let model = Scripted::failing();
+    let mut cells = [settle(Vec::new()), settle(vec![ev("9", "https://a.com")])];
+    let properties = [property("Boot"), property("Price")];
+    resolve_conflicts(&model.recipe(), "Ford Puma", &properties, &mut cells)
+        .await
+        .unwrap();
+    assert_eq!(model.asks(), 0);
+}
+
+#[tokio::test]
+async fn test_a_model_error_on_conflicts_leaves_the_cells() {
+    let model = Scripted::failing();
+    let (properties, mut cells) = mixed_cells();
+    let before = cells.clone();
+    let result = resolve_conflicts(&model.recipe(), "Ford Puma", &properties, &mut cells).await;
+    assert!(
+        matches!(result, Err(RecipeError::Model { .. })),
+        "{result:?}"
+    );
+    assert_eq!(cells, before);
+}

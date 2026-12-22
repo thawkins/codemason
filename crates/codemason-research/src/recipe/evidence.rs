@@ -169,6 +169,30 @@ pub fn site_of(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Whether two values say the same: they differ at most in case, spacing and
+/// punctuation at the end. A space between two digits stays, so that "5 1/2"
+/// is not "51/2". Nothing else is levelled, and units are not converted: "1 m"
+/// is not "100 cm". Two blank values do not match.
+pub(crate) fn same_value(a: &str, b: &str) -> bool {
+    let a = compared(a);
+    !a.is_empty() && a == compared(b)
+}
+
+/// `value` as [`same_value`] compares it.
+fn compared(value: &str) -> String {
+    let mut out = String::new();
+    for word in value.to_lowercase().split_whitespace() {
+        let after_digit = out.ends_with(|c: char| c.is_ascii_digit());
+        if after_digit && word.starts_with(|c: char| c.is_ascii_digit()) {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    let end = out.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    out.truncate(end.len());
+    out
+}
+
 /// The first [`SOURCE_CHARS`] characters of `source`'s text in a `text` code
 /// fence it cannot break out of, for a prompt; `None` when it has no text.
 ///

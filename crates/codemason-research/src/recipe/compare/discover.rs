@@ -549,7 +549,7 @@ impl GatherObserver for WebProgress<'_> {
 }
 
 /// How a page is called on the card and in notes: by its site.
-fn page_label(url: &str) -> String {
+pub(super) fn page_label(url: &str) -> String {
     Some(site_of(url))
         .filter(|site| !site.is_empty())
         .unwrap_or_else(|| "a page".to_string())
