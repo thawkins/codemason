@@ -1107,39 +1107,68 @@ pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
 /// Build the wrapper script for PowerShell.
 ///
 /// The wrapper:
-/// 1. Dot-sources the state script if it exists (restoring `$env:` variables and `CODEMASON_PWD`).
-/// 2. Changes to the saved directory.
-/// 3. Executes the user command via `Invoke-Expression`.
-/// 4. Persists user-set environment variables to the state script.
-/// 5. Appends the `CODEMASON_PWD` marker.
-/// 6. Cleans up the temporary script file.
+/// 1. Reads the state file if it exists, restoring environment variables and
+///    the saved directory.
+/// 2. Executes the user command via `Invoke-Expression`.
+/// 3. Saves all environment variables to the state file, one
+///    `<base64 value> <name>` line each.
+/// 4. Appends `CODEMASON_PWD=<cwd>`, the line `parse_cwd_from_state` reads.
+/// 5. Cleans up the temporary script file.
+/// 6. Exits with the user command's exit code.
+///
+/// The state file is read as data, never run: PowerShell does not dot-source a
+/// `.state` file, the default execution policy blocks script files, and a folder
+/// name such as `a; b` would run as a command. Values are base64 because they may
+/// hold newlines. .NET reads and writes the file because Windows PowerShell's
+/// own cmdlets do not default to UTF-8, which the parser needs.
+///
+/// The wrapper holds no double quotes, so passing it as a `-Command` argument
+/// needs no escaping.
 pub fn build_powershell_wrapper(state_file: &str, script_file: &str) -> String {
     // Escape the file paths so malicious characters in session IDs or temp
     // directories cannot break out of the generated wrapper script.
     let state_quoted = ps_quote_single(state_file);
     let script_quoted = ps_quote_single(script_file);
 
+    // - `exit` in the user command ends the wrapper with that code once `finally`
+    //   has run, so `finally` must not call `exit` itself.
+    // - `$LASTEXITCODE` is empty when no native program ran, so the success of the
+    //   last statement (`$?`) decides first. `Invoke-Expression` hides `$?`, hence
+    //   the line added to the user command. It is skipped by `return` (a success)
+    //   and by a syntax error (`$UserOk` stays empty, a failure).
     format!(
         "$ErrorActionPreference = 'Continue'\n\
          $StateFile = {state_quoted}\n\
-         if (Test-Path $StateFile) {{ . $StateFile }}\n\
-         if ($env:CODEMASON_PWD) {{ Set-Location $env:CODEMASON_PWD }}\n\
-         $UserCmd = Get-Content -Raw {script_quoted}\n\
-         try {{\n\
-           Invoke-Expression $UserCmd\n\
-         }} finally {{\n\
-           $exitCode = $LASTEXITCODE\n\
-           # Persist environment variables set during the session\n\
-           $envLines = @()\n\
-           Get-ChildItem Env: | ForEach-Object {{\n\
-             $envLines += \"Set-Item -Path 'Env:\\`\" + $_.Key + \"\\`' -Value '\\`\" + $_.Value.Replace(\"'\", \"''\") + \"\\`'\"\n\
+         if (Test-Path -LiteralPath $StateFile) {{\n\
+           foreach ($Line in [IO.File]::ReadAllLines($StateFile)) {{\n\
+             if ($Line.StartsWith('CODEMASON_PWD=')) {{\n\
+               Set-Location -LiteralPath $Line.Substring(14) -ErrorAction SilentlyContinue\n\
+             }} else {{\n\
+               try {{\n\
+                 $Value, $Name = $Line -split ' ', 2\n\
+                 $Value = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Value))\n\
+                 [Environment]::SetEnvironmentVariable($Name, $Value)\n\
+               }} catch {{ }}\n\
+             }}\n\
            }}\n\
-           $envLines += \"Set-Location -Path '\\`\" + (Get-Location).Path + \"\\`'\"\n\
-           $envLines += 'CODEMASON_PWD=' + (Get-Location).Path\n\
-           Set-Content -Path $StateFile -Value $envLines\n\
+         }}\n\
+         $UserCmd = Get-Content -Raw {script_quoted} -Encoding UTF8\n\
+         $UserOk = $null\n\
+         $global:LASTEXITCODE = $null\n\
+         try {{\n\
+           Invoke-Expression ($UserCmd + [Environment]::NewLine + '$UserOk = $?')\n\
+           if ($null -eq $UserOk) {{ $UserOk = $true }}\n\
+         }} finally {{\n\
+           $StateLines = @(Get-ChildItem Env: | ForEach-Object {{\n\
+             [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.Value)) + ' ' + $_.Key\n\
+           }})\n\
+           $StateLines += 'CODEMASON_PWD=' + (Get-Location -PSProvider FileSystem).ProviderPath\n\
+           [IO.File]::WriteAllLines($StateFile, [string[]]$StateLines)\n\
            Remove-Item -Force {script_quoted} -ErrorAction SilentlyContinue\n\
-           exit $exitCode\n\
-         }}\n"
+         }}\n\
+         if ($UserOk) {{ exit 0 }}\n\
+         if ($null -eq $LASTEXITCODE) {{ exit 1 }}\n\
+         exit $LASTEXITCODE\n"
     )
 }
 
@@ -1323,17 +1352,28 @@ fn kill_process_group(pgid: i32) -> std::io::Result<()> {
 /// a `npm run dev` or `sleep & wait` grandchild running, holding its port and
 /// the output pipes. Windows has no process groups, and Git for Windows'
 /// `bash.exe` is itself a launcher for the real shell, so `taskkill /T` ends
-/// the tree. The direct child is killed as well in both cases. Best effort:
-/// the caller still awaits the child's exit.
+/// the tree. Best effort: the caller still awaits the child's exit.
+///
+/// Returns `true` when the direct child was killed as well. `false` means that
+/// `taskkill` needs longer than `limit`: it goes on, and ends the direct child
+/// itself. The caller must then keep the child (dropping it kills it), because
+/// without it `taskkill` no longer finds the rest of the tree. It should kill
+/// the child after [`TASKKILL_GRACE`] in case `taskkill` failed.
 // reason: crate-visible in the lib; flagged only when bash.rs is re-included
 // into the test crate via #[path], where the enclosing module is private.
 #[allow(clippy::redundant_pub_crate)]
-pub(crate) fn start_kill_tree(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        kill_descendants(pid);
+pub(crate) fn start_kill_tree(
+    child: &mut tokio::process::Child,
+    limit: std::time::Duration,
+) -> bool {
+    if let Some(pid) = child.id()
+        && !kill_descendants(pid, limit)
+    {
+        return false;
     }
     // INTENTIONAL: the child may already have exited
     let _ = child.start_kill();
+    true
 }
 
 /// Kill a blocking (`std`) child and every process it started.
@@ -1342,34 +1382,66 @@ pub(crate) fn start_kill_tree(child: &mut tokio::process::Child) {
 /// [`std::process::Command`]. On Unix the child must have been spawned as the
 /// leader of its own process group (`CommandExt::process_group(0)`); otherwise
 /// only the direct child is killed. Best effort: the caller still waits for
-/// the child.
+/// the child. If `taskkill` is slow on Windows, this blocks until it has ended
+/// the child, for at most `TASKKILL_GRACE` longer.
 ///
 /// # Arguments
 ///
 /// * `child` - the running child to kill, with its descendants.
 pub fn kill_std_child_tree(child: &mut std::process::Child) {
-    kill_descendants(child.id());
+    kill_std_child_tree_within(child, TASKKILL_TIMEOUT);
+}
+
+/// [`kill_std_child_tree`] with the time `taskkill` gets as a parameter.
+fn kill_std_child_tree_within(child: &mut std::process::Child, limit: std::time::Duration) {
+    if !kill_descendants(child.id(), limit) {
+        wait_for_taskkill(|| child.try_wait());
+    }
     // INTENTIONAL: the child may already have exited
     let _ = child.kill();
 }
 
-/// The longest [`kill_descendants`] waits for `taskkill`.
-#[cfg(windows)]
-const TASKKILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// The longest a kill blocks its caller while `taskkill` runs.
+// reason: see `start_kill_tree`
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) const TASKKILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a `taskkill` that passed [`TASKKILL_TIMEOUT`] gets to end the direct
+/// child before that child is killed without it.
+// reason: see `start_kill_tree`
+#[allow(clippy::redundant_pub_crate)]
+pub(crate) const TASKKILL_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Block until `try_wait` reports the direct child's exit, for at most
+/// [`TASKKILL_GRACE`].
+fn wait_for_taskkill(
+    mut try_wait: impl FnMut() -> std::io::Result<Option<std::process::ExitStatus>>,
+) {
+    let deadline = Instant::now() + TASKKILL_GRACE;
+    while matches!(try_wait(), Ok(None)) && Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
 
 /// Signal the process tree rooted at `pid`: its process group on Unix, its
 /// whole tree through `taskkill /T` on Windows. Best effort, and blocks for at
-/// most [`TASKKILL_TIMEOUT`].
+/// most `limit`.
+///
+/// Returns `false` when `taskkill` was still running then. It finds the tree
+/// through `pid`, so that process must be left to it.
 ///
 /// On Windows it does not reach the programs that come with Git for Windows
 /// (`sleep`, a nested `bash`) and what they started: such a program replaces
 /// the process that started it, so the tree has a gap there. Other programs
 /// (`cargo`, `node`, `python`) are found.
-fn kill_descendants(pid: u32) {
+fn kill_descendants(pid: u32, limit: std::time::Duration) -> bool {
     #[cfg(unix)]
-    if let Ok(pgid) = i32::try_from(pid) {
-        // INTENTIONAL: the group may already have exited
-        let _ = kill_process_group(pgid);
+    {
+        let _ = limit; // INTENTIONAL: a signal needs no waiting
+        if let Ok(pgid) = i32::try_from(pid) {
+            // INTENTIONAL: the group may already have exited
+            let _ = kill_process_group(pgid);
+        }
     }
     #[cfg(windows)]
     {
@@ -1380,15 +1452,17 @@ fn kill_descendants(pid: u32) {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn();
-        // It finds the tree through `pid`, so the caller may kill that process
-        // only after this has ended.
-        let deadline = Instant::now() + TASKKILL_TIMEOUT;
+        let deadline = Instant::now() + limit;
         if let Ok(mut taskkill) = started {
-            while matches!(taskkill.try_wait(), Ok(None)) && Instant::now() < deadline {
+            while matches!(taskkill.try_wait(), Ok(None)) {
+                if Instant::now() >= deadline {
+                    return false;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
     }
+    true
 }
 
 /// Describe a process exit status for the tool result.
@@ -1480,8 +1554,11 @@ fn truncate_output(content: String, dropped_lines: usize) -> String {
 /// can still read back whatever partial output the command produced *before* it
 /// was cancelled (see the `tokio::select!` in `BashTool::execute`).
 async fn run_with_output(mut cmd: Command, capture: Arc<SharedCapture>) -> Result<RanOutput> {
-    let mut running = KillTreeOnDrop(cmd.spawn()?);
-    let child = &mut running.0;
+    let mut running = KillTreeOnDrop {
+        child: None,
+        limit: TASKKILL_TIMEOUT,
+    };
+    let child = running.child.insert(cmd.spawn()?);
     let child_pid = child.id();
     // Record the process-group id in the shared capture (not a thread-local:
     // tokio may resume this future and the timeout handler on different
@@ -1558,12 +1635,25 @@ async fn run_with_output(mut cmd: Command, capture: Arc<SharedCapture>) -> Resul
 /// Once the child was waited for this does nothing. Its pid, which can belong
 /// to another process by then, is gone from the handle, and what the command
 /// left running in the background goes on.
-struct KillTreeOnDrop(tokio::process::Child);
+///
+/// When `taskkill` needs longer than `limit`, a thread keeps the child until it
+/// is gone: the child is spawned with `kill_on_drop`, so dropping it here would
+/// hide the rest of the tree from `taskkill`.
+struct KillTreeOnDrop {
+    child: Option<tokio::process::Child>,
+    limit: std::time::Duration,
+}
 
 impl Drop for KillTreeOnDrop {
     fn drop(&mut self) {
-        if self.0.id().is_some() {
-            start_kill_tree(&mut self.0);
+        if let Some(mut child) = self.child.take()
+            && child.id().is_some()
+            && !start_kill_tree(&mut child, self.limit)
+        {
+            // INTENTIONAL: without a thread the child is dropped, and so killed
+            let _ = std::thread::Builder::new()
+                .name("taskkill-wait".to_string())
+                .spawn(move || wait_for_taskkill(|| child.try_wait()));
         }
     }
 }

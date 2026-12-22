@@ -57,6 +57,15 @@
 
 ### Fixed
 
+- On a busy Windows machine, a command that timed out or was cancelled could
+  leave the programs it had started running. The shell was killed after three
+  seconds even when `taskkill` was still working, and without the shell
+  `taskkill` could not find the rest. It now gets to finish in the background.
+- On Windows without Git Bash, every `Bash` tool command failed because
+  PowerShell could not parse the script CodeMason ran it with. Commands now run,
+  return their exit code (1 when a PowerShell command fails without starting a
+  program), and the folder and environment variables carry over to the session's
+  next command.
 - `cd` and `export` in a `Bash` tool command now carry over to the session's next
   command, as documented. The command ran in a child shell, so both were lost
   when it ended. They also carry over from a `!command`, and when the command
