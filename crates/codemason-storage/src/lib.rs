@@ -15,7 +15,7 @@ pub mod snapshot;
 pub mod storage;
 
 // Re-export commonly used types
-pub use activity_log::{ActivityLog, AppendError};
+pub use activity_log::{ActivityLog, AppendError, ExpiryRecord};
 pub use pr_review_owner::{current_process_owner, owner_is_alive, review_is_abandoned};
 pub use project::{
     ProjectRemoteRow, ProjectRow, SessionCheckout, SessionWorktree, default_project_name,

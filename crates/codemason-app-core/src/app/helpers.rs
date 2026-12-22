@@ -139,6 +139,42 @@ pub(crate) fn short_run_id(run_id: &codemason_types::id::RunId) -> String {
     tail8(run_id.as_str())
 }
 
+/// How many expiry records `/alog list` shows.
+const ALOG_LIST_EXPIRIES: usize = 10;
+
+/// Append the `/alog list` "Expired runs" section (FR-016): the most recent
+/// expiries, newest first, so a deleted or retention-expired run still
+/// leaves a visible record. Nothing is appended when there are none.
+pub(crate) fn push_alog_expiries(
+    output: &mut String,
+    log: &codemason_storage::activity_log::ActivityLog,
+) {
+    let records = match log.recent_expiries(ALOG_LIST_EXPIRIES) {
+        Ok(records) => records,
+        Err(e) => {
+            output.push_str(&format!("\n[warn] Failed to read expired runs: {e}\n"));
+            return;
+        }
+    };
+    if records.is_empty() {
+        return;
+    }
+    output.push_str(&format!(
+        "\n## Expired runs (latest {ALOG_LIST_EXPIRIES})\n\n\
+         | Run | Expired | Reason | Events |\n|---|---|---|---:|\n"
+    ));
+    for record in records {
+        // The reason is free text; a `|` in it would split the table cell.
+        let reason = record.reason.replace('|', "\\|");
+        output.push_str(&format!(
+            "| `{}` | {} | {reason} | {} |\n",
+            record.run_id.as_str(),
+            record.expired_at.format("%Y-%m-%d %H:%M UTC"),
+            record.event_count,
+        ));
+    }
+}
+
 /// Return the last 8 characters of a string, or the whole string if shorter.
 ///
 /// Delegates to [`codemason_types::strutil::short_suffix`], which takes the cut on

@@ -30,7 +30,7 @@ use crate::app::state::{
 // Helpers
 use crate::app::helpers::{
     activity_log_db_path, is_cancellable, open_verified_alog, parse_alog_run_id_yes,
-    parse_swarm_args, short_id, short_run_id, short_session_id,
+    parse_swarm_args, push_alog_expiries, short_id, short_run_id, short_session_id,
 };
 use crate::app::swarm_team_test::SWARM_TEST_GOAL;
 use crate::app::toolchain;
@@ -2995,7 +2995,10 @@ impl App {
             };
 
             if runs.is_empty() {
-                return Ok("From: /alog list\n\nThe activity log is empty (no runs).".to_string());
+                let mut output =
+                    "From: /alog list\n\nThe activity log is empty (no runs).\n".to_string();
+                push_alog_expiries(&mut output, &log);
+                return Ok(output);
             }
 
             let mut output = String::from(
@@ -3041,6 +3044,7 @@ impl App {
                 ));
             }
 
+            push_alog_expiries(&mut output, &log);
             Ok(output)
         });
 

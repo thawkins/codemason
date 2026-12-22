@@ -46,6 +46,22 @@ use rusqlite::{Connection, OptionalExtension, params};
 use codemason_types::activity::{ACTIVITY_EVENT_SCHEMA_VERSION, ActivityEvent, EventKind};
 use codemason_types::id::{EventId, RunId};
 
+/// The record of one expired run (FR-016), kept after the run's events are
+/// removed so an expiry is never silent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpiryRecord {
+    /// The run that was expired.
+    pub run_id: RunId,
+    /// When the run was expired.
+    pub expired_at: DateTime<Utc>,
+    /// Why it was expired (the reason given to `expire_run`).
+    pub reason: String,
+    /// How many events the run held when it was expired.
+    pub event_count: u64,
+    /// The self-describing expiry lifecycle event (NFR-003).
+    pub event: ActivityEvent,
+}
+
 /// Append-only, SQLite-backed event log for activity events.
 ///
 /// Owns a single [`Connection`] guarded by a [`Mutex`]. All public methods are
@@ -247,7 +263,16 @@ impl ActivityLog {
                 PRIMARY KEY (run_id, seq)
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_activity_events_id
-                ON activity_events(id);",
+                ON activity_events(id);
+            -- FR-016: one row per expired run. Expiry deletes the run's
+            -- events, so its record cannot live among them.
+            CREATE TABLE IF NOT EXISTS activity_expiries (
+                run_id      TEXT    NOT NULL,
+                expired_at  TEXT    NOT NULL,
+                reason      TEXT    NOT NULL,
+                event_count INTEGER NOT NULL,
+                event       TEXT    NOT NULL
+            );",
         )?;
         Ok(())
     }
@@ -263,33 +288,86 @@ impl ActivityLog {
         Ok(max_seq.flatten().map_or(0, |s| (s as u64) + 1))
     }
 
-    /// Insert a lifecycle event (expiry/archive/other) directly, bypassing the
-    /// interrupted check in `append_new` so it works on interrupted runs too
-    /// (FR-016). The caller must already hold the store lock.
-    fn insert_lifecycle_event_locked(
+    /// Build the expiry lifecycle event for `run_id` (FR-016), at the run's
+    /// next sequence number. The caller must already hold the store lock.
+    fn expiry_event_locked(
         conn: &Connection,
         run_id: &RunId,
-        event: &str,
-    ) -> Result<u64> {
-        let seq = Self::next_seq_locked(conn, run_id)?;
-        let kind = EventKind::Lifecycle {
-            event: event.to_string(),
-        };
+        reason: &str,
+    ) -> Result<ActivityEvent> {
+        Ok(ActivityEvent {
+            id: EventId::new(),
+            run_id: run_id.clone(),
+            seq: Self::next_seq_locked(conn, run_id)?,
+            schema_version: ACTIVITY_EVENT_SCHEMA_VERSION,
+            timestamp: Utc::now(),
+            kind: EventKind::Lifecycle {
+                event: format!("expired: {reason}"),
+            },
+        })
+    }
+
+    /// Insert `event` into the run's log directly, bypassing the interrupted
+    /// check in `append_new` so it works on interrupted runs too (FR-016).
+    /// The caller must already hold the store lock.
+    fn insert_event_locked(conn: &Connection, event: &ActivityEvent) -> Result<()> {
         let kind_json =
-            serde_json::to_string(&kind).context("Failed to serialise lifecycle event")?;
+            serde_json::to_string(&event.kind).context("Failed to serialise lifecycle event")?;
         conn.execute(
             INSERT_EVENT_SQL,
             params![
-                run_id.as_str(),
-                seq as i64,
-                EventId::new().as_str(),
-                ACTIVITY_EVENT_SCHEMA_VERSION as i64,
-                Utc::now().to_rfc3339(),
+                event.run_id.as_str(),
+                event.seq as i64,
+                event.id.as_str(),
+                event.schema_version as i64,
+                event.timestamp.to_rfc3339(),
                 kind_json,
             ],
         )
         .context("Failed to insert lifecycle event")?;
-        Ok(seq)
+        Ok(())
+    }
+
+    /// Number of events `run_id` holds. The caller must hold the store lock.
+    fn count_locked(conn: &Connection, run_id: &RunId) -> Result<u64> {
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM activity_events WHERE run_id = ?1",
+            params![run_id.as_str()],
+            |row| row.get(0),
+        )?;
+        Ok(n as u64)
+    }
+
+    /// Record the expiry of a run that held `event_count` events and delete
+    /// its events, in one transaction so a run is never removed without its
+    /// record (FR-016). `event` is the expiry lifecycle event.
+    fn record_expiry_and_delete(
+        conn: &mut Connection,
+        event: &ActivityEvent,
+        reason: &str,
+        event_count: u64,
+    ) -> Result<()> {
+        let event_json =
+            serde_json::to_string(event).context("Failed to serialise expiry event")?;
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO activity_expiries (run_id, expired_at, reason, event_count, event)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                event.run_id.as_str(),
+                event.timestamp.to_rfc3339(),
+                reason,
+                event_count as i64,
+                event_json,
+            ],
+        )
+        .context("Failed to record run expiry")?;
+        tx.execute(
+            "DELETE FROM activity_events WHERE run_id = ?1",
+            params![event.run_id.as_str()],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Returns `true` if the run's last committed event is a termination with
@@ -995,16 +1073,17 @@ impl ActivityLog {
         Ok(event)
     }
 
-    /// Expires (removes) the complete event log for `run_id` after first
-    /// recording the expiry as a lifecycle event (FR-016).
+    /// Expires (removes) the complete event log for `run_id`, keeping a
+    /// record of the expiry (FR-016).
     ///
     /// This is the one operation that removes events from the append-only
     /// store: it is an operator-driven retention action, not a mutation of
-    /// individual committed events (FR-010). Before deletion, a
-    /// [`EventKind::Lifecycle`] event describing the expiry is appended to
-    /// the run's log so the audit trail records *why* and *when* the run was
-    /// expired. The lifecycle event is self-describing (carrying its type,
-    /// schema version, and run identifier per NFR-003).
+    /// individual committed events (FR-010). In the same transaction as the
+    /// deletion, an [`ExpiryRecord`] is written to the separate expiries table
+    /// so the audit trail records *why* and *when* the run was expired and how
+    /// many events it held ([`recent_expiries`](Self::recent_expiries)). The
+    /// record carries a self-describing [`EventKind::Lifecycle`] event (its
+    /// type, schema version, and run identifier per NFR-003).
     ///
     /// After this call, the run no longer appears in
     /// [`list_runs`](Self::list_runs) and its events are gone.
@@ -1014,19 +1093,15 @@ impl ActivityLog {
     /// Returns an error if storage is unavailable (FR-017).
     pub fn expire_run(&self, run_id: &RunId, reason: impl Into<String>) -> Result<()> {
         let reason_str = reason.into();
-        // FR-016: record the expiry as a lifecycle event before deletion.
-        // Direct insert (bypasses the interrupted check in append_new) so
-        // expiry works on interrupted runs too. The insert and the delete
-        // share one lock acquisition (a second `self.lock()` while the first
-        // guard is still alive would deadlock).
-        let conn = self.lock()?;
-        Self::insert_lifecycle_event_locked(&conn, run_id, &format!("expired: {reason_str}"))?;
-        // Remove all events for this run (retention expiry, FR-016).
-        conn.execute(
-            "DELETE FROM activity_events WHERE run_id = ?1",
-            params![run_id.as_str()],
-        )?;
-        Ok(())
+        // FR-016: the expiry is recorded in `activity_expiries`, not among the
+        // run's own events: those are all deleted, so a record written there
+        // was deleted with them and the expiry left no trace. The record and
+        // the delete share one lock acquisition (a second `self.lock()` while
+        // the first guard is alive would deadlock) and one transaction.
+        let mut conn = self.lock()?;
+        let event_count = Self::count_locked(&conn, run_id)?;
+        let event = Self::expiry_event_locked(&conn, run_id, &reason_str)?;
+        Self::record_expiry_and_delete(&mut conn, &event, &reason_str, event_count)
     }
 
     /// Archives the complete event log for `run_id` as JSON Lines (NFR-004)
@@ -1047,19 +1122,56 @@ impl ActivityLog {
         // FR-016: append the expiry lifecycle event BEFORE exporting so the
         // JSONL includes it.
         let conn = self.lock()?;
-        Self::insert_lifecycle_event_locked(&conn, run_id, &format!("expired: {reason_str}"))?;
+        let event_count = Self::count_locked(&conn, run_id)?;
+        let event = Self::expiry_event_locked(&conn, run_id, &reason_str)?;
+        Self::insert_event_locked(&conn, &event)?;
         // Release the lock before reading/exporting so we do not hold it while
         // calling self.export_jsonl (which re-locks).
         drop(conn);
         // Export the complete log (now including the lifecycle event).
         let jsonl = self.export_jsonl(run_id)?;
-        // Remove all events for this run.
-        let conn = self.lock()?;
-        conn.execute(
-            "DELETE FROM activity_events WHERE run_id = ?1",
-            params![run_id.as_str()],
-        )?;
+        // Record the expiry (with the run's size before the lifecycle event
+        // was added) and remove all events for this run.
+        let mut conn = self.lock()?;
+        Self::record_expiry_and_delete(&mut conn, &event, &reason_str, event_count)?;
         Ok(jsonl)
+    }
+
+    /// The most recent expiry records, newest first, at most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if storage is unavailable (FR-017).
+    pub fn recent_expiries(&self, limit: usize) -> Result<Vec<ExpiryRecord>> {
+        let conn = self.lock()?;
+        // `rowid` is the insertion order, so it orders two expiries recorded
+        // within one timestamp tick as well.
+        let mut stmt = conn.prepare_cached(
+            "SELECT run_id, reason, event_count, event FROM activity_expiries
+             ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt.query_map(params![limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (run_id, reason, event_count, event_json) = row?;
+            let event: ActivityEvent =
+                serde_json::from_str(&event_json).context("Failed to parse expiry event")?;
+            Ok(ExpiryRecord {
+                run_id: RunId::from(run_id),
+                expired_at: event.timestamp,
+                reason,
+                event_count: event_count as u64,
+                event,
+            })
+        })
+        .collect()
     }
 
     /// Returns the timestamp of the last event for `run_id`, or `None` if the
