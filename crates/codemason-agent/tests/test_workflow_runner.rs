@@ -45,9 +45,34 @@ mod scripted_llm;
 use scripted_llm::{ScriptedProvider, ScriptedReply};
 
 /// A command that runs until the test creates the file `go`. It also ends when
-/// the test's folder is removed: on Windows it outlives the command step that
-/// was stopped, and its open output would keep the runtime from shutting down.
+/// the test's folder is removed, because on Windows it outlives the command step
+/// that was stopped. Tests that use it run in [`block_on`].
 const HOLD: &str = "while test -f .git && ! test -f go; do sleep 0.1; done";
+
+/// Runs a test that can leave a command behind, without waiting for it.
+///
+/// On Windows the output of a command is read on a blocking thread, and dropping
+/// a runtime waits for that thread as long as anything holds the output open. A
+/// shell that outlived its step could so hang a test that had passed, or hide
+/// why it failed. `main` limits that wait for the same reason.
+fn block_on(test: impl Future<Output = ()>) {
+    struct Abandon(Option<tokio::runtime::Runtime>);
+    impl Drop for Abandon {
+        fn drop(&mut self) {
+            if let Some(runtime) = self.0.take() {
+                runtime.shutdown_background();
+            }
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    // Dropped after a panic too.
+    if let Some(runtime) = &Abandon(Some(runtime)).0 {
+        runtime.block_on(test);
+    }
+}
 
 const CONFIRMED: &str = r#"{"verdict":"confirmed","reason":"all good"}"#;
 const CONTRADICTED: &str = r#"{"verdict":"contradicted","reason":"no tests yet"}"#;
@@ -590,25 +615,27 @@ async fn panicked_runner_is_told_apart_from_a_lost_run() {
     assert_eq!(handle.wait().await, RunEnd::LostOwnership);
 }
 
-#[tokio::test]
-async fn resume_from_another_folder_is_refused() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command(HOLD) });
-    let handle = w.start(&flow(steps, json!([]))).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    w.take_over(&run, "dead", an_hour_ago());
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+#[test]
+fn resume_from_another_folder_is_refused() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({ "work": command(HOLD) });
+        let handle = w.start(&flow(steps, json!([]))).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        w.take_over(&run, "dead", an_hour_ago());
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
 
-    let elsewhere = folder();
-    let other = service(&w.processor, elsewhere.path());
-    let why = refused(other.resume(&run, PromptMode::Never).await);
-    assert!(why.contains("belongs to"), "{why}");
-    assert_eq!(w.run(&run).owner.as_deref(), Some("dead"), "not claimed");
+        let elsewhere = folder();
+        let other = service(&w.processor, elsewhere.path());
+        let why = refused(other.resume(&run, PromptMode::Never).await);
+        assert!(why.contains("belongs to"), "{why}");
+        assert_eq!(w.run(&run).owner.as_deref(), Some("dead"), "not claimed");
 
-    w.create("go");
-    let handle = w.resume(&run).await.unwrap();
-    assert_eq!(handle.wait().await, RunEnd::Completed);
+        w.create("go");
+        let handle = w.resume(&run).await.unwrap();
+        assert_eq!(handle.wait().await, RunEnd::Completed);
+    });
 }
 
 #[tokio::test]
@@ -632,66 +659,70 @@ async fn editing_the_file_does_not_change_a_started_run() {
     assert!(!w.path("edited").exists());
 }
 
-#[tokio::test]
-async fn approving_an_interrupted_run_needs_resume() {
-    let w = world(vec![]);
-    let steps = json!({
-        "ask": approval(),
-        "work": command(HOLD),
-        "mark": command("touch marker"),
+#[test]
+fn approving_an_interrupted_run_needs_resume() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({
+            "ask": approval(),
+            "work": command(HOLD),
+            "mark": command("touch marker"),
+        });
+        let links = json!([link("ask", "approved", "mark")]);
+        let handle = w.start(&flow(steps, links)).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        w.take_over(&run, "dead", an_hour_ago());
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+        assert_eq!(w.status(&run).await, DisplayStatus::Interrupted);
+
+        let decided = w.approve(&run, None).await.unwrap();
+        assert!(matches!(decided, Decided::NeedsResume), "{decided:?}");
+        // Nobody claimed the run, so nothing can start.
+        assert_eq!(w.run(&run).owner.as_deref(), Some("dead"));
+        assert_eq!(w.steps(&run).len(), 2);
+
+        w.create("go");
+        let handle = w.resume(&run).await.unwrap();
+        assert_eq!(handle.wait().await, RunEnd::Completed);
+        let work: Vec<_> = w.attempts(&run, "work").iter().map(|s| s.status).collect();
+        assert_eq!(
+            work,
+            [
+                WorkflowStepStatus::Interrupted,
+                WorkflowStepStatus::Finished
+            ]
+        );
+        assert_eq!(w.attempts(&run, "ask").len(), 1, "asked once");
+        assert!(w.path("marker").exists());
     });
-    let links = json!([link("ask", "approved", "mark")]);
-    let handle = w.start(&flow(steps, links)).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    w.take_over(&run, "dead", an_hour_ago());
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
-    assert_eq!(w.status(&run).await, DisplayStatus::Interrupted);
-
-    let decided = w.approve(&run, None).await.unwrap();
-    assert!(matches!(decided, Decided::NeedsResume), "{decided:?}");
-    // Nobody claimed the run, so nothing can start.
-    assert_eq!(w.run(&run).owner.as_deref(), Some("dead"));
-    assert_eq!(w.steps(&run).len(), 2);
-
-    w.create("go");
-    let handle = w.resume(&run).await.unwrap();
-    assert_eq!(handle.wait().await, RunEnd::Completed);
-    let work: Vec<_> = w.attempts(&run, "work").iter().map(|s| s.status).collect();
-    assert_eq!(
-        work,
-        [
-            WorkflowStepStatus::Interrupted,
-            WorkflowStepStatus::Finished
-        ]
-    );
-    assert_eq!(w.attempts(&run, "ask").len(), 1, "asked once");
-    assert!(w.path("marker").exists());
 }
 
-#[tokio::test]
-async fn resume_of_a_live_or_waiting_run_is_refused() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command(HOLD), "ask": approval() });
-    let links = json!([link("work", "done", "ask")]);
-    let handle = w.start(&flow(steps, links)).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    let why = refused(w.resume(&run).await);
-    assert!(why.contains("still running"), "{why}");
+#[test]
+fn resume_of_a_live_or_waiting_run_is_refused() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({ "work": command(HOLD), "ask": approval() });
+        let links = json!([link("work", "done", "ask")]);
+        let handle = w.start(&flow(steps, links)).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        let why = refused(w.resume(&run).await);
+        assert!(why.contains("still running"), "{why}");
 
-    w.create("go");
-    assert_eq!(handle.wait().await, RunEnd::Waiting);
-    let why = refused(w.resume(&run).await);
-    assert!(why.contains("ask"), "{why}");
+        w.create("go");
+        assert_eq!(handle.wait().await, RunEnd::Waiting);
+        let why = refused(w.resume(&run).await);
+        assert!(why.contains("ask"), "{why}");
 
-    let handle = continued(w.approve(&run, None).await);
-    assert_eq!(handle.wait().await, RunEnd::Completed);
-    let why = refused(w.resume(&run).await);
-    assert!(why.contains("completed"), "{why}");
-    refused(w.approve(&run, Some("ask")).await);
-    assert_eq!(w.attempts(&run, "work").len(), 1);
+        let handle = continued(w.approve(&run, None).await);
+        assert_eq!(handle.wait().await, RunEnd::Completed);
+        let why = refused(w.resume(&run).await);
+        assert!(why.contains("completed"), "{why}");
+        refused(w.approve(&run, Some("ask")).await);
+        assert_eq!(w.attempts(&run, "work").len(), 1);
+    });
 }
 
 /// The process that stored a decision can die before it claims the run.
@@ -716,82 +747,88 @@ async fn resume_continues_a_run_whose_decision_was_only_stored() {
     assert!(w.path("marker").exists());
 }
 
-#[tokio::test]
-async fn runner_that_lost_ownership_stops() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command(HOLD), "mark": command("touch marker") });
-    let links = json!([link("work", "done", "mark")]);
-    let handle = w.start(&flow(steps, links)).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-
-    w.take_over(&run, "other", now());
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
-
-    let steps = w.steps(&run);
-    assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].status, WorkflowStepStatus::Interrupted);
-    assert_eq!(steps[0].exit, None);
-    let row = w.run(&run);
-    assert_eq!(row.status, WorkflowRunStatus::Running);
-    assert_eq!(row.owner.as_deref(), Some("other"));
-}
-
-/// The process is about to exit: whatever its runner still learns must not
-/// reach the records, and nobody has to wait for an old heartbeat.
-#[tokio::test]
-async fn interrupted_run_is_not_recorded_as_ended_and_resumes_at_once() {
-    for ends_as in ["true", "false"] {
+#[test]
+fn runner_that_lost_ownership_stops() {
+    block_on(async {
         let w = world(vec![]);
-        let work = format!("{HOLD}; {ends_as}");
-        let mut handle = w
-            .start(&flow(json!({ "work": command(&work) }), json!([])))
-            .await;
+        let steps = json!({ "work": command(HOLD), "mark": command("touch marker") });
+        let links = json!([link("work", "done", "mark")]);
+        let handle = w.start(&flow(steps, links)).await;
         let run = handle.run_id.clone();
         w.reaches(&run, "work", WorkflowStepStatus::Running).await;
 
-        assert!(w.service.interrupt(&handle).await.unwrap());
-        w.create("go");
-        assert_eq!(handle.ended().await, RunEnd::LostOwnership);
+        w.take_over(&run, "other", now());
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
 
-        assert_eq!(w.status(&run).await, DisplayStatus::Interrupted);
         let steps = w.steps(&run);
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].status, WorkflowStepStatus::Interrupted);
         assert_eq!(steps[0].exit, None);
-
-        let end = w.resume(&run).await.unwrap().wait().await;
-        assert_eq!(end == RunEnd::Completed, ends_as == "true", "{end:?}");
-        assert_eq!(w.attempts(&run, "work").len(), 2);
-    }
+        let row = w.run(&run);
+        assert_eq!(row.status, WorkflowRunStatus::Running);
+        assert_eq!(row.owner.as_deref(), Some("other"));
+    });
 }
 
-#[tokio::test]
-async fn interrupt_leaves_a_run_alone_that_this_process_does_not_advance() {
-    let w = world(vec![]);
-    let mut handle = w
-        .start(&flow(json!({ "work": command("true") }), json!([])))
-        .await;
-    assert_eq!(handle.ended().await, RunEnd::Completed);
-    assert!(!w.service.interrupt(&handle).await.unwrap());
-    assert_eq!(w.status(&handle.run_id).await, DisplayStatus::Completed);
+/// The process is about to exit: whatever its runner still learns must not
+/// reach the records, and nobody has to wait for an old heartbeat.
+#[test]
+fn interrupted_run_is_not_recorded_as_ended_and_resumes_at_once() {
+    block_on(async {
+        for ends_as in ["true", "false"] {
+            let w = world(vec![]);
+            let work = format!("{HOLD}; {ends_as}");
+            let mut handle = w
+                .start(&flow(json!({ "work": command(&work) }), json!([])))
+                .await;
+            let run = handle.run_id.clone();
+            w.reaches(&run, "work", WorkflowStepStatus::Running).await;
 
-    let mut handle = w
-        .start(&flow(json!({ "accept": approval() }), json!([])))
-        .await;
-    assert_eq!(handle.ended().await, RunEnd::Waiting);
-    assert!(!w.service.interrupt(&handle).await.unwrap());
-    assert_eq!(w.status(&handle.run_id).await, DisplayStatus::Waiting);
+            assert!(w.service.interrupt(&handle).await.unwrap());
+            w.create("go");
+            assert_eq!(handle.ended().await, RunEnd::LostOwnership);
 
-    let mut handle = w
-        .start(&flow(json!({ "work": command(HOLD) }), json!([])))
-        .await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    w.take_over(&run, "other", now());
-    assert!(!w.service.interrupt(&handle).await.unwrap());
-    assert_eq!(w.run(&run).owner.as_deref(), Some("other"));
-    assert_eq!(handle.ended().await, RunEnd::LostOwnership);
+            assert_eq!(w.status(&run).await, DisplayStatus::Interrupted);
+            let steps = w.steps(&run);
+            assert_eq!(steps.len(), 1);
+            assert_eq!(steps[0].status, WorkflowStepStatus::Interrupted);
+            assert_eq!(steps[0].exit, None);
+
+            let end = w.resume(&run).await.unwrap().wait().await;
+            assert_eq!(end == RunEnd::Completed, ends_as == "true", "{end:?}");
+            assert_eq!(w.attempts(&run, "work").len(), 2);
+        }
+    });
+}
+
+#[test]
+fn interrupt_leaves_a_run_alone_that_this_process_does_not_advance() {
+    block_on(async {
+        let w = world(vec![]);
+        let mut handle = w
+            .start(&flow(json!({ "work": command("true") }), json!([])))
+            .await;
+        assert_eq!(handle.ended().await, RunEnd::Completed);
+        assert!(!w.service.interrupt(&handle).await.unwrap());
+        assert_eq!(w.status(&handle.run_id).await, DisplayStatus::Completed);
+
+        let mut handle = w
+            .start(&flow(json!({ "accept": approval() }), json!([])))
+            .await;
+        assert_eq!(handle.ended().await, RunEnd::Waiting);
+        assert!(!w.service.interrupt(&handle).await.unwrap());
+        assert_eq!(w.status(&handle.run_id).await, DisplayStatus::Waiting);
+
+        let mut handle = w
+            .start(&flow(json!({ "work": command(HOLD) }), json!([])))
+            .await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        w.take_over(&run, "other", now());
+        assert!(!w.service.interrupt(&handle).await.unwrap());
+        assert_eq!(w.run(&run).owner.as_deref(), Some("other"));
+        assert_eq!(handle.ended().await, RunEnd::LostOwnership);
+    });
 }
 
 /// An agent that needs a second request to finish, so a cancel during its
@@ -809,32 +846,35 @@ fn two_requests() -> Vec<ScriptedReply> {
 
 /// The new owner of a run can live in the same process as the old one, and its
 /// agents run below the same session.
-#[tokio::test]
-async fn runner_that_lost_ownership_leaves_the_new_owners_agents_alone() {
-    let (w, gate) = gated_world(two_requests(), 4);
-    let steps = json!({ "work": command(HOLD) });
-    let handle = w.start(&flow(steps, json!([]))).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    let env = StepEnv {
-        processor: Arc::clone(&w.processor),
-        working_dir: w.dir.path().to_path_buf(),
-        run_session_id: w.run(&run).run_session_id,
-        prompts: PromptMode::Never,
-    };
-    let role = Role {
-        agent: "general".to_string(),
-        model: Some("ollama/qwen3:latest".to_string()),
-    };
-    let new_owners = tokio::spawn(async move { run_agent(&env, &role, "go", None, |_| {}).await });
-    w.asked(1).await;
+#[test]
+fn runner_that_lost_ownership_leaves_the_new_owners_agents_alone() {
+    block_on(async {
+        let (w, gate) = gated_world(two_requests(), 4);
+        let steps = json!({ "work": command(HOLD) });
+        let handle = w.start(&flow(steps, json!([]))).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        let env = StepEnv {
+            processor: Arc::clone(&w.processor),
+            working_dir: w.dir.path().to_path_buf(),
+            run_session_id: w.run(&run).run_session_id,
+            prompts: PromptMode::Never,
+        };
+        let role = Role {
+            agent: "general".to_string(),
+            model: Some("ollama/qwen3:latest".to_string()),
+        };
+        let new_owners =
+            tokio::spawn(async move { run_agent(&env, &role, "go", None, |_| {}).await });
+        w.asked(1).await;
 
-    w.take_over(&run, "other", now());
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+        w.take_over(&run, "other", now());
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
 
-    gate.add_permits(2);
-    let result = new_owners.await.unwrap();
-    assert_eq!(result.exit, Exit::Done, "{:?}", result.reason);
+        gate.add_permits(2);
+        let result = new_owners.await.unwrap();
+        assert_eq!(result.exit, Exit::Done, "{:?}", result.reason);
+    });
 }
 
 /// The old owner's own agent must stop, though it was told only by losing.
@@ -934,26 +974,28 @@ async fn cancel_reaches_a_step_waiting_for_its_turn() {
     assert_eq!(first.wait().await, RunEnd::Completed);
 }
 
-#[tokio::test]
-async fn cancel_from_another_service_is_noticed() {
-    let dir = folder();
-    let w = world_on_file(&dir, vec![]);
-    let steps = json!({ "work": command(HOLD), "mark": command("touch marker") });
-    let links = json!([link("work", "done", "mark")]);
-    let handle = w.start(&flow(steps, links)).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+#[test]
+fn cancel_from_another_service_is_noticed() {
+    block_on(async {
+        let dir = folder();
+        let w = world_on_file(&dir, vec![]);
+        let steps = json!({ "work": command(HOLD), "mark": command("touch marker") });
+        let links = json!([link("work", "done", "mark")]);
+        let handle = w.start(&flow(steps, links)).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
 
-    let other = world_on_file(&dir, vec![]);
-    let outcome = other.service.cancel(&run).await.unwrap();
-    assert_eq!(outcome, CancelOutcome::Requested);
-    assert_eq!(handle.wait().await, RunEnd::Cancelled);
+        let other = world_on_file(&dir, vec![]);
+        let outcome = other.service.cancel(&run).await.unwrap();
+        assert_eq!(outcome, CancelOutcome::Requested);
+        assert_eq!(handle.wait().await, RunEnd::Cancelled);
 
-    let report = other.service.status(Some(&run)).await.unwrap();
-    assert_eq!(report.status, DisplayStatus::Cancelled);
-    assert_eq!(report.steps.len(), 1);
-    assert_eq!(report.steps[0].status, WorkflowStepStatus::Cancelled);
-    assert!(!w.path("marker").exists());
+        let report = other.service.status(Some(&run)).await.unwrap();
+        assert_eq!(report.status, DisplayStatus::Cancelled);
+        assert_eq!(report.steps.len(), 1);
+        assert_eq!(report.steps[0].status, WorkflowStepStatus::Cancelled);
+        assert!(!w.path("marker").exists());
+    });
 }
 
 #[tokio::test]
@@ -975,126 +1017,134 @@ async fn cancel_of_a_waiting_run_ends_it_at_once() {
 }
 
 /// The owner died between a cancel request and its next heartbeat.
-#[tokio::test]
-async fn cancel_requested_before_a_resume_starts_nothing() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command(HOLD) });
-    let handle = w.start(&flow(steps, json!([]))).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    w.take_over(&run, "other", now());
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
-    let outcome = w.service.cancel(&run).await.unwrap();
-    assert_eq!(outcome, CancelOutcome::Requested);
-    w.storage
-        .heartbeat_workflow_run(&run, "other", an_hour_ago(), 0)
-        .unwrap()
-        .unwrap();
+#[test]
+fn cancel_requested_before_a_resume_starts_nothing() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({ "work": command(HOLD) });
+        let handle = w.start(&flow(steps, json!([]))).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        w.take_over(&run, "other", now());
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+        let outcome = w.service.cancel(&run).await.unwrap();
+        assert_eq!(outcome, CancelOutcome::Requested);
+        w.storage
+            .heartbeat_workflow_run(&run, "other", an_hour_ago(), 0)
+            .unwrap()
+            .unwrap();
 
-    let handle = w.resume(&run).await.unwrap();
+        let handle = w.resume(&run).await.unwrap();
 
-    assert_eq!(handle.wait().await, RunEnd::Cancelled);
-    assert_eq!(w.attempts(&run, "work").len(), 1, "nothing was started");
-}
-
-#[tokio::test]
-async fn agent_limit_fails_after_running_steps_finish() {
-    let w = world(vec![ScriptedReply::TextOnly("built it")]);
-    let steps = json!({
-        "first": agent(),
-        "second": agent(),
-        "work": command(HOLD),
-        "mark": command("touch marker"),
+        assert_eq!(handle.wait().await, RunEnd::Cancelled);
+        assert_eq!(w.attempts(&run, "work").len(), 1, "nothing was started");
     });
-    let links = json!([
-        link("first", "done", "second"),
-        link("work", "done", "mark"),
-    ]);
-    let mut workflow = flow(steps, links);
-    workflow["limits"] = json!({ "agent_starts": 1 });
-    let handle = w.start(&workflow).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "first", WorkflowStepStatus::Finished).await;
-    w.beats(&run, 3).await;
-    assert_eq!(w.run(&run).status, WorkflowRunStatus::Running);
-
-    w.create("go");
-    assert_eq!(handle.wait().await, failed("agent limit reached"));
-
-    let work = w.attempts(&run, "work");
-    assert_eq!(work[0].exit.as_deref(), Some("done"), "it could finish");
-    assert_eq!(w.attempts(&run, "second"), []);
-    assert!(w.attempts(&run, "mark").is_empty(), "nothing new starts");
 }
 
-#[tokio::test]
-async fn time_limit_cancels_and_waiting_time_is_free() {
-    let w = world(vec![]);
-    let steps = json!({
-        "ask": approval(),
-        "work": command(HOLD),
-        "mark": command("touch marker"),
+#[test]
+fn agent_limit_fails_after_running_steps_finish() {
+    block_on(async {
+        let w = world(vec![ScriptedReply::TextOnly("built it")]);
+        let steps = json!({
+            "first": agent(),
+            "second": agent(),
+            "work": command(HOLD),
+            "mark": command("touch marker"),
+        });
+        let links = json!([
+            link("first", "done", "second"),
+            link("work", "done", "mark"),
+        ]);
+        let mut workflow = flow(steps, links);
+        workflow["limits"] = json!({ "agent_starts": 1 });
+        let handle = w.start(&workflow).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "first", WorkflowStepStatus::Finished).await;
+        w.beats(&run, 3).await;
+        assert_eq!(w.run(&run).status, WorkflowRunStatus::Running);
+
+        w.create("go");
+        assert_eq!(handle.wait().await, failed("agent limit reached"));
+
+        let work = w.attempts(&run, "work");
+        assert_eq!(work[0].exit.as_deref(), Some("done"), "it could finish");
+        assert_eq!(w.attempts(&run, "second"), []);
+        assert!(w.attempts(&run, "mark").is_empty(), "nothing new starts");
     });
-    let links = json!([
-        link("ask", "approved", "work"),
-        link("work", "done", "mark"),
-        link("work", "failed", "mark"),
-    ]);
-    let mut workflow = flow(steps, links);
-    workflow["limits"] = json!({ "minutes": 1 });
-    let handle = w.start(&workflow).await;
-    let run = handle.run_id.clone();
-    assert_eq!(handle.wait().await, RunEnd::Waiting);
-    let before = w.run(&run).active_ms;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-
-    let approved = Instant::now();
-    let handle = continued(w.approve(&run, None).await);
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    w.beats(&run, 2).await;
-    let added = w.run(&run).active_ms - before;
-    let passed = i64::try_from(approved.elapsed().as_millis()).unwrap();
-    assert!(added > 0, "running time counts");
-    assert!(added <= passed, "{added} ms counted in {passed} ms");
-
-    let owner = w.run(&run).owner.unwrap();
-    w.storage
-        .heartbeat_workflow_run(&run, &owner, now(), 60_000)
-        .unwrap()
-        .unwrap();
-    assert_eq!(handle.wait().await, failed("time limit reached"));
-    let work = w.attempts(&run, "work");
-    assert_eq!(work[0].status, WorkflowStepStatus::Cancelled);
-    assert_eq!(w.attempts(&run, "mark"), []);
 }
 
-#[tokio::test]
-async fn parallel_limit_is_respected() {
-    let w = world(vec![]);
-    let mut events = w.events();
-    let steps = json!({ "a": command(HOLD), "b": command(HOLD), "c": command(HOLD) });
-    let mut workflow = flow(steps, json!([]));
-    workflow["limits"] = json!({ "parallel": 2 });
-    let handle = w.start(&workflow).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "b", WorkflowStepStatus::Running).await;
-    w.beats(&run, 3).await;
-    assert_eq!(w.steps(&run).len(), 2);
+#[test]
+fn time_limit_cancels_and_waiting_time_is_free() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({
+            "ask": approval(),
+            "work": command(HOLD),
+            "mark": command("touch marker"),
+        });
+        let links = json!([
+            link("ask", "approved", "work"),
+            link("work", "done", "mark"),
+            link("work", "failed", "mark"),
+        ]);
+        let mut workflow = flow(steps, links);
+        workflow["limits"] = json!({ "minutes": 1 });
+        let handle = w.start(&workflow).await;
+        let run = handle.run_id.clone();
+        assert_eq!(handle.wait().await, RunEnd::Waiting);
+        let before = w.run(&run).active_ms;
+        tokio::time::sleep(Duration::from_millis(300)).await;
 
-    w.create("go");
-    assert_eq!(handle.wait().await, RunEnd::Completed);
+        let approved = Instant::now();
+        let handle = continued(w.approve(&run, None).await);
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        w.beats(&run, 2).await;
+        let added = w.run(&run).active_ms - before;
+        let passed = i64::try_from(approved.elapsed().as_millis()).unwrap();
+        assert!(added > 0, "running time counts");
+        assert!(added <= passed, "{added} ms counted in {passed} ms");
 
-    let (mut running, mut most) = (0, 0);
-    for (step, status, _) in updates(&mut events) {
-        match (step, status.as_str()) {
-            (Some(_), "running") => running += 1,
-            (Some(_), _) => running -= 1,
-            (None, _) => {}
+        let owner = w.run(&run).owner.unwrap();
+        w.storage
+            .heartbeat_workflow_run(&run, &owner, now(), 60_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(handle.wait().await, failed("time limit reached"));
+        let work = w.attempts(&run, "work");
+        assert_eq!(work[0].status, WorkflowStepStatus::Cancelled);
+        assert_eq!(w.attempts(&run, "mark"), []);
+    });
+}
+
+#[test]
+fn parallel_limit_is_respected() {
+    block_on(async {
+        let w = world(vec![]);
+        let mut events = w.events();
+        let steps = json!({ "a": command(HOLD), "b": command(HOLD), "c": command(HOLD) });
+        let mut workflow = flow(steps, json!([]));
+        workflow["limits"] = json!({ "parallel": 2 });
+        let handle = w.start(&workflow).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "b", WorkflowStepStatus::Running).await;
+        w.beats(&run, 3).await;
+        assert_eq!(w.steps(&run).len(), 2);
+
+        w.create("go");
+        assert_eq!(handle.wait().await, RunEnd::Completed);
+
+        let (mut running, mut most) = (0, 0);
+        for (step, status, _) in updates(&mut events) {
+            match (step, status.as_str()) {
+                (Some(_), "running") => running += 1,
+                (Some(_), _) => running -= 1,
+                (None, _) => {}
+            }
+            most = most.max(running);
         }
-        most = most.max(running);
-    }
-    assert_eq!(most, 2);
-    assert_eq!(w.steps(&run).len(), 3);
+        assert_eq!(most, 2);
+        assert_eq!(w.steps(&run).len(), 3);
+    });
 }
 
 #[tokio::test]
@@ -1132,37 +1182,39 @@ async fn panicked_step_counts_as_failed() {
 
 /// Storage refuses to start `ask`, because the test already did. The runner
 /// gives up without ending the run, so it can be continued.
-#[tokio::test]
-async fn storage_errors_leave_the_run_resumable() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command(HOLD), "ask": approval() });
-    let links = json!([link("work", "done", "ask")]);
-    let handle = w.start(&flow(steps, links)).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    let owner = w.run(&run).owner.unwrap();
-    let waiting = WorkflowStepStatus::Waiting;
-    w.storage
-        .start_workflow_step(&run, &owner, "ask", waiting, false, now())
-        .unwrap()
-        .unwrap();
-    let mut events = w.events();
-    w.create("go");
+#[test]
+fn storage_errors_leave_the_run_resumable() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({ "work": command(HOLD), "ask": approval() });
+        let links = json!([link("work", "done", "ask")]);
+        let handle = w.start(&flow(steps, links)).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        let owner = w.run(&run).owner.unwrap();
+        let waiting = WorkflowStepStatus::Waiting;
+        w.storage
+            .start_workflow_step(&run, &owner, "ask", waiting, false, now())
+            .unwrap()
+            .unwrap();
+        let mut events = w.events();
+        w.create("go");
 
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
 
-    let (step, status, message) = updates(&mut events).pop().unwrap();
-    assert_eq!((step, status.as_str()), (None, "interrupted"));
-    let message = message.unwrap();
-    assert!(message.contains("already waiting"), "{message}");
-    assert_eq!(w.run(&run).status, WorkflowRunStatus::Running);
-    w.storage
-        .heartbeat_workflow_run(&run, &owner, an_hour_ago(), 0)
-        .unwrap()
-        .unwrap();
-    let handle = w.resume(&run).await.unwrap();
-    assert_eq!(handle.wait().await, RunEnd::Waiting);
-    assert_eq!(w.attempts(&run, "work").len(), 1, "its result was kept");
+        let (step, status, message) = updates(&mut events).pop().unwrap();
+        assert_eq!((step, status.as_str()), (None, "interrupted"));
+        let message = message.unwrap();
+        assert!(message.contains("already waiting"), "{message}");
+        assert_eq!(w.run(&run).status, WorkflowRunStatus::Running);
+        w.storage
+            .heartbeat_workflow_run(&run, &owner, an_hour_ago(), 0)
+            .unwrap()
+            .unwrap();
+        let handle = w.resume(&run).await.unwrap();
+        assert_eq!(handle.wait().await, RunEnd::Waiting);
+        assert_eq!(w.attempts(&run, "work").len(), 1, "its result was kept");
+    });
 }
 
 #[tokio::test]
@@ -1330,25 +1382,27 @@ async fn decision_that_came_too_late_is_refused() {
     }
 }
 
-#[tokio::test]
-async fn decision_on_a_live_run_is_picked_up_by_its_runner() {
-    let w = world(vec![]);
-    let steps = json!({
-        "ask": approval(),
-        "work": command(HOLD),
-        "mark": command("touch go"),
+#[test]
+fn decision_on_a_live_run_is_picked_up_by_its_runner() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({
+            "ask": approval(),
+            "work": command(HOLD),
+            "mark": command("touch go"),
+        });
+        let links = json!([link("ask", "approved", "mark")]);
+        let handle = w.start(&flow(steps, links)).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+
+        let decided = w.approve(&run, None).await.unwrap();
+
+        assert!(matches!(decided, Decided::Stored), "{decided:?}");
+        // `mark` releases `work`, so the run ends only if the decision was used.
+        assert_eq!(handle.wait().await, RunEnd::Completed);
     });
-    let links = json!([link("ask", "approved", "mark")]);
-    let handle = w.start(&flow(steps, links)).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-
-    let decided = w.approve(&run, None).await.unwrap();
-
-    assert!(matches!(decided, Decided::Stored), "{decided:?}");
-    // `mark` releases `work`, so the run ends only if the decision was used.
-    assert_eq!(handle.wait().await, RunEnd::Completed);
 }
 
 /// Without agents a step fails like any other: the run goes on and ends.
@@ -1423,81 +1477,87 @@ async fn agent_result_is_kept_without_its_session_link() {
 }
 
 /// An agent can end and leave agents of its own in the background.
-#[tokio::test]
-async fn runner_that_lost_ownership_stops_agents_left_by_finished_steps() {
-    let (w, gate) = gated_world(
-        vec![
-            ScriptedReply::TextOnly("built it"),
-            ScriptedReply::TextOnly("still busy"),
-        ],
-        4,
-    );
-    let steps = json!({ "build": agent(), "work": command(HOLD) });
-    let links = json!([link("build", "done", "work")]);
-    let handle = w.start(&flow(steps, links)).await;
-    let run = handle.run_id.clone();
-    w.asked(1).await;
-    gate.add_permits(1);
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    let manager = w.processor.agent_manager.get().unwrap();
-    let build = w.attempts(&run, "build")[0].session_id.clone().unwrap();
-    let model = Some("ollama/qwen3:latest");
-    let left = manager
-        .spawn_background(&build, "general", "go", model, w.dir.path(), None)
-        .await
-        .unwrap();
-    w.asked(2).await;
-    let told_to_stop = manager.cancel_flag_for_task(&left.id).unwrap();
-    assert!(!told_to_stop.load(Ordering::SeqCst));
+#[test]
+fn runner_that_lost_ownership_stops_agents_left_by_finished_steps() {
+    block_on(async {
+        let (w, gate) = gated_world(
+            vec![
+                ScriptedReply::TextOnly("built it"),
+                ScriptedReply::TextOnly("still busy"),
+            ],
+            4,
+        );
+        let steps = json!({ "build": agent(), "work": command(HOLD) });
+        let links = json!([link("build", "done", "work")]);
+        let handle = w.start(&flow(steps, links)).await;
+        let run = handle.run_id.clone();
+        w.asked(1).await;
+        gate.add_permits(1);
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        let manager = w.processor.agent_manager.get().unwrap();
+        let build = w.attempts(&run, "build")[0].session_id.clone().unwrap();
+        let model = Some("ollama/qwen3:latest");
+        let left = manager
+            .spawn_background(&build, "general", "go", model, w.dir.path(), None)
+            .await
+            .unwrap();
+        w.asked(2).await;
+        let told_to_stop = manager.cancel_flag_for_task(&left.id).unwrap();
+        assert!(!told_to_stop.load(Ordering::SeqCst));
 
-    w.take_over(&run, "other", now());
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+        w.take_over(&run, "other", now());
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
 
-    assert!(told_to_stop.load(Ordering::SeqCst));
-    gate.add_permits(1);
+        assert!(told_to_stop.load(Ordering::SeqCst));
+        gate.add_permits(1);
+    });
 }
 
 /// At the limit running steps stop, also when the run already has its outcome.
 /// It keeps that outcome.
-#[tokio::test]
-async fn time_limit_does_not_replace_the_outcome() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command("exit 3"), "slow": command(HOLD) });
-    let mut workflow = flow(steps, json!([]));
-    workflow["limits"] = json!({ "minutes": 1 });
-    let handle = w.start(&workflow).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "slow", WorkflowStepStatus::Running).await;
-    w.reaches(&run, "work", WorkflowStepStatus::Finished).await;
-    let owner = w.run(&run).owner.unwrap();
-    w.storage
-        .heartbeat_workflow_run(&run, &owner, now(), 60_000)
-        .unwrap()
-        .unwrap();
+#[test]
+fn time_limit_does_not_replace_the_outcome() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({ "work": command("exit 3"), "slow": command(HOLD) });
+        let mut workflow = flow(steps, json!([]));
+        workflow["limits"] = json!({ "minutes": 1 });
+        let handle = w.start(&workflow).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "slow", WorkflowStepStatus::Running).await;
+        w.reaches(&run, "work", WorkflowStepStatus::Finished).await;
+        let owner = w.run(&run).owner.unwrap();
+        w.storage
+            .heartbeat_workflow_run(&run, &owner, now(), 60_000)
+            .unwrap()
+            .unwrap();
 
-    let ended = handle.wait().await;
+        let ended = handle.wait().await;
 
-    let RunEnd::Failed { reason } = ended else {
-        panic!("not failed: {ended:?}");
-    };
-    assert!(reason.contains("`work`"), "{reason}");
-    let slow = w.attempts(&run, "slow");
-    assert_eq!(slow[0].status, WorkflowStepStatus::Cancelled);
-    assert_eq!(slow[0].exit, None);
+        let RunEnd::Failed { reason } = ended else {
+            panic!("not failed: {ended:?}");
+        };
+        assert!(reason.contains("`work`"), "{reason}");
+        let slow = w.attempts(&run, "slow");
+        assert_eq!(slow[0].status, WorkflowStepStatus::Cancelled);
+        assert_eq!(slow[0].exit, None);
+    });
 }
 
-#[tokio::test]
-async fn cancel_wins_over_the_outcome() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command("exit 3"), "slow": command(HOLD) });
-    let handle = w.start(&flow(steps, json!([]))).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "slow", WorkflowStepStatus::Running).await;
-    w.reaches(&run, "work", WorkflowStepStatus::Finished).await;
+#[test]
+fn cancel_wins_over_the_outcome() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({ "work": command("exit 3"), "slow": command(HOLD) });
+        let handle = w.start(&flow(steps, json!([]))).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "slow", WorkflowStepStatus::Running).await;
+        w.reaches(&run, "work", WorkflowStepStatus::Finished).await;
 
-    w.service.cancel(&run).await.unwrap();
+        w.service.cancel(&run).await.unwrap();
 
-    assert_eq!(handle.wait().await, RunEnd::Cancelled);
+        assert_eq!(handle.wait().await, RunEnd::Cancelled);
+    });
 }
 
 /// The text is not stored. Another process must show the one that was asked.
@@ -1569,29 +1629,31 @@ async fn continuing_without_the_folder_is_refused() {
 }
 
 /// The owner can have died a moment ago, which only an old heartbeat shows.
-#[tokio::test]
-async fn refused_resume_says_when_it_will_work() {
-    let w = world(vec![]);
-    let steps = json!({ "work": command(HOLD) });
-    let handle = w.start(&flow(steps, json!([]))).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
-    w.take_over(&run, "dead", now() - 100_000);
-    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+#[test]
+fn refused_resume_says_when_it_will_work() {
+    block_on(async {
+        let w = world(vec![]);
+        let steps = json!({ "work": command(HOLD) });
+        let handle = w.start(&flow(steps, json!([]))).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+        w.take_over(&run, "dead", now() - 100_000);
+        assert_eq!(handle.wait().await, RunEnd::LostOwnership);
 
-    let patient = service_with_stale_time(&w.processor, w.dir.path(), 1000);
-    let why = refused(patient.resume(&run, PromptMode::Never).await);
+        let patient = service_with_stale_time(&w.processor, w.dir.path(), 1000);
+        let why = refused(patient.resume(&run, PromptMode::Never).await);
 
-    assert!(why.contains("may have stopped"), "{why}");
-    let seconds: Vec<u64> = why
-        .split_whitespace()
-        .filter_map(|word| word.parse().ok())
-        .collect();
-    let [silent, left] = seconds[..] else {
-        panic!("not two times: {why}");
-    };
-    assert!((100..200).contains(&silent), "{why}");
-    assert!((800..=901).contains(&left), "{why}");
+        assert!(why.contains("may have stopped"), "{why}");
+        let seconds: Vec<u64> = why
+            .split_whitespace()
+            .filter_map(|word| word.parse().ok())
+            .collect();
+        let [silent, left] = seconds[..] else {
+            panic!("not two times: {why}");
+        };
+        assert!((100..200).contains(&silent), "{why}");
+        assert!((800..=901).contains(&left), "{why}");
+    });
 }
 
 #[tokio::test]
@@ -1613,38 +1675,40 @@ async fn approving_a_decided_but_unclaimed_run_points_to_resume() {
 
 /// The clock can be set back, and a decision takes its time before it is
 /// stored. Only the order of the records says what is news.
-#[tokio::test]
-async fn announcements_do_not_depend_on_the_clock() {
-    let approved = (Some("ask".to_string()), "approved".to_string(), None);
-    let w = world(vec![]);
-    let steps = json!({ "ask": approval(), "work": command(HOLD) });
-    let handle = w.start(&flow(steps, json!([]))).await;
-    let run = handle.run_id.clone();
-    w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
-    let mut events = w.events();
-    w.storage
-        .decide_workflow_step(&run, "ask", "approved", "", an_hour_ago())
-        .unwrap();
-    w.create("go");
-    assert_eq!(handle.wait().await, RunEnd::Completed);
-    let seen = updates(&mut events);
-    assert!(seen.contains(&approved), "{seen:?}");
+#[test]
+fn announcements_do_not_depend_on_the_clock() {
+    block_on(async {
+        let approved = (Some("ask".to_string()), "approved".to_string(), None);
+        let w = world(vec![]);
+        let steps = json!({ "ask": approval(), "work": command(HOLD) });
+        let handle = w.start(&flow(steps, json!([]))).await;
+        let run = handle.run_id.clone();
+        w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
+        let mut events = w.events();
+        w.storage
+            .decide_workflow_step(&run, "ask", "approved", "", an_hour_ago())
+            .unwrap();
+        w.create("go");
+        assert_eq!(handle.wait().await, RunEnd::Completed);
+        let seen = updates(&mut events);
+        assert!(seen.contains(&approved), "{seen:?}");
 
-    // The other way round: recorded before the claim, so it is not news.
-    let w = world(vec![]);
-    let handle = w
-        .start(&flow(json!({ "ask": approval() }), json!([])))
-        .await;
-    let run = handle.run_id.clone();
-    assert_eq!(handle.wait().await, RunEnd::Waiting);
-    w.storage
-        .decide_workflow_step(&run, "ask", "approved", "", now() + 3_600_000)
-        .unwrap();
-    let mut events = w.events();
-    let handle = w.resume(&run).await.unwrap();
-    assert_eq!(handle.wait().await, RunEnd::Completed);
-    let seen = updates(&mut events);
-    assert!(!seen.contains(&approved), "{seen:?}");
+        // The other way round: recorded before the claim, so it is not news.
+        let w = world(vec![]);
+        let handle = w
+            .start(&flow(json!({ "ask": approval() }), json!([])))
+            .await;
+        let run = handle.run_id.clone();
+        assert_eq!(handle.wait().await, RunEnd::Waiting);
+        w.storage
+            .decide_workflow_step(&run, "ask", "approved", "", now() + 3_600_000)
+            .unwrap();
+        let mut events = w.events();
+        let handle = w.resume(&run).await.unwrap();
+        assert_eq!(handle.wait().await, RunEnd::Completed);
+        let seen = updates(&mut events);
+        assert!(!seen.contains(&approved), "{seen:?}");
+    });
 }
 
 #[test]
