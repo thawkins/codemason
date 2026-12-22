@@ -38,6 +38,10 @@
 
 ### Fixed
 
+- `storage.retention.message_days: 0` with retention enabled deleted every
+  message at startup: the config was never validated on load, though the docs
+  said a zero-day window is rejected. Startup now skips the prune and logs a
+  warning.
 - `cargo doc --workspace --no-deps` builds with zero warnings (464 before).
   Stale intra-doc links point at the item's current path, and links to items
   that are private on purpose or gone are plain code text. Doc comments only
@@ -92,6 +96,10 @@
 
 ### Added
 
+- Activity-log retention: with `storage.retention.enabled` set, startup now
+  expires activity runs with no events in `storage.retention.activity_days`
+  days (default 30), the same opt-in as message retention. Before, runs were
+  never expired and the activity database grew without limit.
 - Status bar: the **Details** popup gains a **LAZY** chip that turns lazy tool
   loading on or off, following the GCF toggle pattern. It reads on while
   `tools.lazy_load.mode` is `on` or `auto` and off when `off`; clicking runs the
