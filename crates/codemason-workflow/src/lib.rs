@@ -2,17 +2,20 @@
 //!
 //! This crate is pure: no I/O, no async. It owns the types a workflow file
 //! deserializes into ([`model`]), the checks that decide whether a file is
-//! runnable ([`mod@validate`]), the text inserted into prompts ([`template`]) and
-//! the rules for what runs next ([`state`]). Dependencies: `serde`,
+//! runnable ([`mod@validate`]), the text inserted into prompts ([`template`]),
+//! the rules for what runs next ([`state`]) and where steps are drawn
+//! ([`mod@layout`]). Dependencies: `serde`,
 //! `serde_json`, `thiserror`.
 
 #![deny(unsafe_code)]
 
+pub mod layout;
 pub mod model;
 pub mod state;
 pub mod template;
 pub mod validate;
 
+pub use layout::{COLUMN, ROW, layout};
 pub use model::{Exit, Input, Limits, Link, ParseError, Repeat, Role, Step, Workflow, is_valid_id};
 pub use state::{Outcome, OutputView, RunState, StateError};
 pub use template::{
