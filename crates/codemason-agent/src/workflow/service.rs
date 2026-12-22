@@ -54,8 +54,24 @@ impl RunHandle {
             // Nothing was recorded, so the run becomes an interrupted one.
             Err(e) => {
                 tracing::error!(run = %self.run_id, error = %e, "the workflow runner stopped");
-                RunEnd::LostOwnership
+                // A panic is nobody's report: the caller has to tell it.
+                if e.is_panic() {
+                    RunEnd::Panicked
+                } else {
+                    RunEnd::LostOwnership
+                }
             }
+        }
+    }
+
+    /// A handle for the already spawned `task` of the run `run_id`, so that a
+    /// test can end a run's runner in a way no real runner does.
+    #[doc(hidden)]
+    pub fn for_task(run_id: &str, task: JoinHandle<RunEnd>) -> Self {
+        Self {
+            run_id: run_id.to_string(),
+            token: String::new(),
+            task,
         }
     }
 }
@@ -255,8 +271,9 @@ impl WorkflowService {
     /// # Errors
     ///
     /// [`WorkflowError::UnknownRun`] or [`WorkflowError::AmbiguousRun`] for the
-    /// id, [`WorkflowError::Refused`] when there is no such decision to make,
-    /// or [`WorkflowError::Internal`] when storage fails.
+    /// id, [`WorkflowError::Refused`] when there is no such decision to make or
+    /// the run belongs to another folder, or [`WorkflowError::Internal`] when
+    /// storage fails.
     pub async fn decide(
         &self,
         run: &str,
@@ -266,6 +283,7 @@ impl WorkflowService {
         prompts: PromptMode,
     ) -> Result<Decided, WorkflowError> {
         let report = self.report(self.find(run).await?).await?;
+        self.ensure_own_folder(&report.run)?;
         let before = report.run;
         let id = before.id.clone();
         if before.status.is_final() {
@@ -438,11 +456,12 @@ impl WorkflowService {
     /// # Errors
     ///
     /// [`WorkflowError::UnknownRun`] or [`WorkflowError::AmbiguousRun`] for the
-    /// id, [`WorkflowError::Refused`] when the run has ended, is still running
-    /// or waits for a decision, or [`WorkflowError::Internal`] when storage
-    /// fails.
+    /// id, [`WorkflowError::Refused`] when the run has ended, is still running,
+    /// waits for a decision or belongs to another folder, or
+    /// [`WorkflowError::Internal`] when storage fails.
     pub async fn resume(&self, run: &str, prompts: PromptMode) -> Result<RunHandle, WorkflowError> {
         let report = self.report(self.find(run).await?).await?;
+        self.ensure_own_folder(&report.run)?;
         let id = report.run.id.clone();
         match report.status {
             DisplayStatus::Interrupted => {}
@@ -595,6 +614,27 @@ impl WorkflowService {
 
     fn is_live(&self, row: &WorkflowRunRow) -> bool {
         is_live(row, self.stale_before())
+    }
+
+    /// Refuse a request that would continue `row` from another folder. The
+    /// steps of a run take the config, the permission rules and the agents of
+    /// the folder of the process that advances them, so a run advanced from a
+    /// folder other than its own would run under another project's rules.
+    fn ensure_own_folder(&self, row: &WorkflowRunRow) -> Result<(), WorkflowError> {
+        // Canonical paths, so that links and a Windows `\\?\` prefix do not
+        // make one folder look like two. A folder that cannot be resolved is
+        // compared as stored.
+        let canonical = |path: &std::path::Path| {
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        let own = std::path::Path::new(&row.working_dir);
+        if canonical(own) == canonical(&self.working_dir) {
+            return Ok(());
+        }
+        Err(WorkflowError::Refused(format!(
+            "This run belongs to {}. Run this command there.",
+            row.working_dir
+        )))
     }
 
     /// The refusal to resume `row`. Its process can have died a moment ago:

@@ -549,7 +549,7 @@ async fn approval_survives_reopening_storage() {
 }
 
 #[tokio::test]
-async fn continues_in_the_folder_it_started_in() {
+async fn continues_only_from_the_folder_it_started_in() {
     let w = world(vec![]);
     let steps = json!({ "ask": approval(), "mark": command("touch marker") });
     let links = json!([link("ask", "approved", "mark")]);
@@ -557,14 +557,58 @@ async fn continues_in_the_folder_it_started_in() {
     let run = handle.run_id.clone();
     assert_eq!(handle.wait().await, RunEnd::Waiting);
 
+    // Another folder would run the steps under its own config and rules.
     let elsewhere = folder();
     let other = service(&w.processor, elsewhere.path());
     refused(other.status(None).await);
-    let decided = other.decide(&run, None, true, "", PromptMode::Never).await;
-    assert_eq!(continued(decided).wait().await, RunEnd::Completed);
+    let why = refused(other.decide(&run, None, true, "", PromptMode::Never).await);
+    assert!(why.contains("belongs to"), "{why}");
+    assert!(why.contains("Run this command there"), "{why}");
+    let why = refused(other.decide(&run, None, false, "", PromptMode::Never).await);
+    assert!(why.contains("belongs to"), "{why}");
+    assert_eq!(
+        w.status(&run).await,
+        DisplayStatus::Waiting,
+        "nothing stored"
+    );
 
+    let handle = continued(w.approve(&run, None).await);
+    assert_eq!(handle.wait().await, RunEnd::Completed);
     assert!(w.path("marker").exists());
     assert!(!elsewhere.path().join("marker").exists());
+}
+
+#[tokio::test]
+async fn panicked_runner_is_told_apart_from_a_lost_run() {
+    let task = tokio::spawn(async { panic!("the runner broke") });
+    let mut handle = RunHandle::for_task("run-1", task);
+    assert_eq!(handle.ended().await, RunEnd::Panicked);
+
+    let task = tokio::spawn(std::future::pending::<RunEnd>());
+    task.abort();
+    let handle = RunHandle::for_task("run-2", task);
+    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+}
+
+#[tokio::test]
+async fn resume_from_another_folder_is_refused() {
+    let w = world(vec![]);
+    let steps = json!({ "work": command(HOLD) });
+    let handle = w.start(&flow(steps, json!([]))).await;
+    let run = handle.run_id.clone();
+    w.reaches(&run, "work", WorkflowStepStatus::Running).await;
+    w.take_over(&run, "dead", an_hour_ago());
+    assert_eq!(handle.wait().await, RunEnd::LostOwnership);
+
+    let elsewhere = folder();
+    let other = service(&w.processor, elsewhere.path());
+    let why = refused(other.resume(&run, PromptMode::Never).await);
+    assert!(why.contains("belongs to"), "{why}");
+    assert_eq!(w.run(&run).owner.as_deref(), Some("dead"), "not claimed");
+
+    w.create("go");
+    let handle = w.resume(&run).await.unwrap();
+    assert_eq!(handle.wait().await, RunEnd::Completed);
 }
 
 #[tokio::test]
