@@ -19,8 +19,8 @@ use codemason_gui::dock::PaneId;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::material::step_card;
 use codemason_gui::panels::workflow::{
-    ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, NO_RUNS, NOTE_LABEL,
-    OPEN_SESSION, REJECT, RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
+    ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, LIST_STALE, NO_RUNS,
+    NOTE_LABEL, OPEN_SESSION, REJECT, RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
 };
 use codemason_storage::{
     DecideOutcome, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
@@ -1032,6 +1032,16 @@ fn empty_and_error_states() {
     assert!(read.contains(STALE) && read.contains("the disk is gone"));
     assert!(action.contains("already decided"), "{action}");
     harness.get_by_role_and_label(Role::Button, APPROVE);
+
+    // Only the list of runs is out of date.
+    let harness = pane(WIDE, |app| {
+        show(app, waiting_view(DisplayStatus::Waiting, true), "accept");
+        app.workflow_pane.list_error = Some("a damaged run".to_string());
+    });
+    let alert = harness.get_by_role(Role::Alert);
+    let text = alert.accesskit_node().label().unwrap_or_default();
+    assert!(text.contains(LIST_STALE) && text.contains("a damaged run"));
+    assert!(!text.contains(STALE), "{text}");
 }
 
 #[test]

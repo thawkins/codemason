@@ -294,8 +294,8 @@ pub(crate) struct PaneRead {
     pub(crate) asked: Option<String>,
     /// The folder of the session that was focused.
     pub(crate) folder: PathBuf,
-    /// The newest runs; `None` when they could not be read.
-    pub(crate) runs: Option<Vec<RunHead>>,
+    /// The newest runs, or why they could not be read.
+    pub(crate) runs: Result<Vec<RunHead>, String>,
     /// The run, `None` when `folder` has none, or why it could not be read.
     pub(crate) run: Result<Option<RunView>, String>,
 }
@@ -362,6 +362,9 @@ pub struct WorkflowPane {
     pub note: String,
     /// Why the last read failed. The next successful read clears it.
     pub error: Option<String>,
+    /// Why the last read could not refresh [`Self::runs`]. The run itself can
+    /// have been read all the same. The next read of the list clears it.
+    pub list_error: Option<String>,
     /// Why the last action failed. Kept through reads, until the next action
     /// or until another run is selected.
     pub action_error: Option<String>,
@@ -483,9 +486,13 @@ impl WorkflowPane {
             self.read_again = true;
             return;
         }
-        if let Some(runs) = read.runs {
-            self.runs = runs;
-        }
+        self.list_error = match read.runs {
+            Ok(runs) => {
+                self.runs = runs;
+                None
+            }
+            Err(e) => Some(e),
+        };
         let run = match read.run {
             Ok(run) => run,
             Err(e) => {

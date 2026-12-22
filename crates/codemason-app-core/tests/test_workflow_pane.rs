@@ -432,6 +432,41 @@ async fn failed_read_keeps_the_last_view() {
 }
 
 #[tokio::test]
+async fn an_unreadable_run_in_the_list_does_not_block_the_shown_one() {
+    let mut f = Fixture::new();
+    f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
+    f.store_run("broken", &f.folder(), &approvals(&["accept"]), 2);
+    f.show("run").await;
+    {
+        let conn = f.app.storage.conn_lock_for_test().expect("connection");
+        // A name that is not text, as a damaged row can have.
+        conn.execute_batch("UPDATE workflow_runs SET name = x'ff' WHERE id = 'broken'")
+            .expect("sql");
+    }
+    f.app.request_workflow_action(WorkflowPaneAction::Cancel);
+    f.finish_action().await;
+    f.finish_reads().await;
+
+    assert!(!f.app.workflow_actions_blocked(), "the run was read again");
+    let pane = &f.app.workflow_pane;
+    let run = pane.run.as_ref().expect("a run");
+    assert!(run.report.run.cancel_requested, "as it is now");
+    assert_eq!(pane.error, None, "nothing is wrong with the shown run");
+    let error = pane.list_error.as_ref().expect("the list's error");
+    assert!(error.contains("name"), "{error}");
+    assert_eq!(pane.runs.len(), 2, "the last list is kept");
+
+    {
+        let conn = f.app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch("UPDATE workflow_runs SET name = 'flow'")
+            .expect("sql");
+    }
+    let_refresh_time_pass(&mut f.app);
+    f.finish_reads().await;
+    assert_eq!(f.app.workflow_pane.list_error, None);
+}
+
+#[tokio::test]
 async fn unknown_run_is_an_error_and_the_list_is_still_read() {
     let mut f = Fixture::new();
     f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);

@@ -86,6 +86,9 @@ const READING: &str = "Reading the run...";
 /// Shown over a run that could not be read again.
 pub const STALE: &str = "The run could not be read again. What is shown can be out of date.";
 
+/// Shown when the shown run could be read, but not the list of runs.
+pub const LIST_STALE: &str = "The list of runs could not be read again.";
+
 /// Shown at an approval of an interrupted run, whose decision has no effect
 /// until the run goes on.
 pub const DECISION_NEEDS_RESUME: &str =
@@ -187,6 +190,8 @@ fn pane_body(
             "The run could not be read."
         };
         error_line(ui, palette, what, error);
+    } else if let Some(error) = &pane.list_error {
+        error_line(ui, palette, LIST_STALE, error);
     }
     if let Some(error) = &pane.action_error {
         error_line(ui, palette, "The last action failed.", error);

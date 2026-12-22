@@ -324,18 +324,23 @@ async fn continued(service: &WorkflowService, handle: RunHandle) -> ActionResult
 /// Read the list of runs and the run `asked` for, and build its view.
 async fn read_pane(service: WorkflowService, asked: Option<String>, folder: PathBuf) -> PaneRead {
     let service = Arc::new(service);
-    let (runs, run) = match service.run_heads(LISTED_RUNS).await {
-        Ok(runs) => {
-            let run = read_run(&service, asked.as_deref(), &runs).await;
-            (Some(runs), run)
+    let runs = service.run_heads(LISTED_RUNS).await;
+    let runs = runs.map_err(|e| e.to_string());
+    let run = match (&runs, &asked) {
+        // The newest run of the folder is chosen from the list.
+        (Err(e), None) => Err(e.clone()),
+        // One damaged run in the list must not hide the run asked for.
+        (Ok(_) | Err(_), _) => {
+            let listed = runs.as_deref().unwrap_or_default();
+            let run = read_run(&service, asked.as_deref(), listed).await;
+            run.map_err(|e| e.to_string())
         }
-        Err(e) => (None, Err(e)),
     };
     PaneRead {
         asked,
         folder,
         runs,
-        run: run.map_err(|e| e.to_string()),
+        run,
     }
 }
 
