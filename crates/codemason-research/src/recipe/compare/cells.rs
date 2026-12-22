@@ -13,13 +13,12 @@
 //! [`crate::recipe::evidence`] for the quote check.
 
 use std::collections::{BTreeSet, HashSet};
-use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::discover::page_label;
-use super::{REPLY_RULES, fenced, name_key, name_spans, names_in};
+use super::{REPLY_RULES, fenced, name_key, named_in, names_in, without_names};
 use crate::extract::SOURCE_CHARS;
 use crate::recipe::evidence::{
     Evidence, clean_name, clean_value, fenced_page, join_thousands, same_value,
@@ -67,6 +66,47 @@ pub struct Cell {
     pub chosen: Option<usize>,
     /// Every piece of evidence, in the order the pages were read.
     pub values: Vec<Evidence>,
+}
+
+impl Cell {
+    /// The evidence for the value to show, or `None` for a missing cell. A
+    /// choice that points nowhere, in a file edited by hand, is the first value.
+    #[must_use]
+    pub fn shown(&self) -> Option<&Evidence> {
+        match self.state {
+            CellState::Missing => None,
+            CellState::Agreed | CellState::Single | CellState::Conflict => self
+                .chosen
+                .and_then(|chosen| self.values.get(chosen))
+                .or_else(|| self.values.first()),
+        }
+    }
+
+    /// The evidence by value, that for the shown value first. Only a conflict
+    /// has more than one group.
+    pub(super) fn shown_groups(&self) -> Vec<Vec<&Evidence>> {
+        let Some(shown) = self.shown() else {
+            return Vec::new();
+        };
+        if self.state != CellState::Conflict {
+            return vec![self.values.iter().collect()];
+        }
+        let mut groups: Vec<Vec<&Evidence>> = vec![Vec::new()];
+        for found in &self.values {
+            if same_value(&shown.value, &found.value) {
+                groups[0].push(found);
+                continue;
+            }
+            let same = groups[1..]
+                .iter_mut()
+                .find(|group| same_value(&group[0].value, &found.value));
+            match same {
+                Some(group) => group.push(found),
+                None => groups.push(vec![found]),
+            }
+        }
+        groups
+    }
 }
 
 /// The cell that `values` make.
@@ -270,7 +310,7 @@ pub async fn extract_page(
 }
 
 /// A number or a text holding one, as an index; `None` for anything else.
-fn index(value: &Value) -> Option<usize> {
+pub(super) fn index(value: &Value) -> Option<usize> {
     match value {
         Value::Number(number) => usize::try_from(number.as_u64()?).ok(), // INTENTIONAL: unusable
         Value::String(text) => text.trim().parse().ok(),                 // INTENTIONAL: unusable
@@ -299,40 +339,21 @@ impl<'a> Names<'a> {
     /// `text` with a `|` where it names any of them, so that the numbers of a
     /// name do not join those after it: "iPhone 15 256 GB".
     fn taken_out_of(&self, text: &str) -> String {
-        let mut spans: Vec<Range<usize>> = std::iter::once(self.own)
+        without_names(text, &self.all())
+    }
+
+    /// The option first, then the others.
+    fn all(&self) -> Vec<&'a str> {
+        std::iter::once(self.own)
             .chain(self.others.iter().copied())
-            .flat_map(|name| name_spans(text, name))
-            .collect();
-        spans.sort_by_key(|span| span.start);
-        let mut out = String::with_capacity(text.len());
-        // Where the last name ends.
-        let mut end = 0;
-        for span in spans {
-            if span.start >= end {
-                out.push_str(&text[end..span.start]);
-                out.push('|');
-            }
-            end = end.max(span.end);
-        }
-        out.push_str(&text[end..]);
-        out
+            .collect()
     }
 
     /// Whether `text` names one of the others and not the option itself. A
     /// mention inside a longer listed name is one of the longer name only.
     fn only_others_in(&self, text: &str) -> bool {
-        let own = name_spans(text, self.own);
-        let others: Vec<Range<usize>> = self
-            .others
-            .iter()
-            .flat_map(|name| name_spans(text, name))
-            .collect();
-        let counts = |span: &Range<usize>| {
-            !own.iter().chain(&others).any(|longer| {
-                longer.start <= span.start && span.end <= longer.end && longer.len() > span.len()
-            })
-        };
-        others.iter().any(counts) && !own.iter().any(counts)
+        let named = named_in(text, &self.all());
+        !named.is_empty() && !named.contains(&0)
     }
 }
 
@@ -555,6 +576,23 @@ fn numbers(text: &str) -> Vec<Number> {
         numbers.push(Number { digits, scale });
     }
     numbers
+}
+
+/// Whether every number of `text` is in one of the texts of `backing`, with its
+/// sign and scale. Numbers that are part of one of `names` do not count.
+pub(super) fn numbers_backed(text: &str, backing: &[&str], names: &[&str]) -> bool {
+    let wanted = numbers(&without_names(text, names));
+    if wanted.is_empty() {
+        return true;
+    }
+    let mut found = Vec::new();
+    for text in backing {
+        found.extend(numbers(text));
+        found.extend(numbers(&without_names(text, names)));
+    }
+    wanted
+        .iter()
+        .all(|number| found.iter().any(|found| found.supports(number)))
 }
 
 /// The scale of the number that `after` follows: its own word, or that of the

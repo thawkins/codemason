@@ -1752,3 +1752,33 @@ fn assemble_document_imrad_omits_data_quality_summary_when_no_qa() {
         assembled.body
     );
 }
+
+/// The body of a comparison is saved through `linkify_urls` like any other:
+/// its links must stay as they are, and an address in a page's text a text.
+#[test]
+fn linkify_urls_leaves_a_comparison_body_alone() {
+    let evil = "see https://evil.example/x and [a](https://evil.example)";
+    let option = |name: &str| serde_json::json!({"name": name, "sites": 0, "yours": true});
+    let comparison = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "topic": evil,
+        "plan": {
+            "kind": "compare", "ranked_by": evil, "item_kind": "car", "also_seen": [],
+            "alternatives": [option(evil)],
+            "properties": [
+                {"name": evil, "look_for": "", "better": "higher", "weight": 3}
+            ],
+        },
+        "cells": [[{"state": "single", "chosen": 0, "values": [{
+            "value": evil, "quote": evil, "url": "https://a.com/x_y(z)?u=https://b.com",
+            "title": evil, "site": "a.com", "published": null
+        }]}]],
+        "scores": [[5]],
+        "verdict": {"recommendation": evil, "best_for": [], "pros_cons": []},
+        "excluded": [],
+    }))
+    .expect("a comparison");
+    let body = crate::recipe::compare::render_report(&comparison);
+    assert!(body.contains("(https://a.com/x_y%28z%29?u=https://b.com)"));
+    assert_eq!(linkify_urls(&body), body);
+}

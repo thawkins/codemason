@@ -229,6 +229,8 @@ pub fn load_cited_web_sources(
         let written = [
             crate::io::sanitize_inline(&meta.url),
             crate::io::cloak_url(&meta.url),
+            // As a comparison's report writes it.
+            crate::recipe::compare::web_address(&meta.url).unwrap_or_default(),
         ];
         if let Some(n) = written.iter().find_map(|url| numbers.get(url)) {
             meta.index = *n;
@@ -262,6 +264,9 @@ fn report_web_numbers(
     let Some((_, index)) = report.rsplit_once("\n## References Index") else {
         return std::collections::HashMap::new();
     };
+    // ["", "#", "Type", "Media", "Language", "Path/URL", ...], and fewer
+    // columns in a comparison's report.
+    let mut url_column = 5;
     index
         .lines()
         .take_while(|line| !line.starts_with("## "))
@@ -272,12 +277,15 @@ fn report_web_numbers(
                 .split('|')
                 .map(|cell| cell.trim().replace('\u{0}', r"\|"))
                 .collect();
-            // ["", "#", "Type", "Media", "Language", "Path/URL", ...]
+            if let Some(column) = cells.iter().position(|cell| cell == "Path/URL") {
+                url_column = column;
+                return None;
+            }
             let n = cells.get(1)?.parse::<usize>().ok()?;
             if cells.get(2)?.as_str() != "web" {
                 return None;
             }
-            let cell = cells.get(5)?;
+            let cell = cells.get(url_column)?;
             // `[url](url)`, as `linkify_urls` writes it.
             let linked = cell
                 .strip_suffix(')')

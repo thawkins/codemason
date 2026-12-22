@@ -6,7 +6,7 @@
 //! - [`report`] - the progress stages of the existing report pipeline.
 //! - [`model`] - asking the model for JSON, and the recipe errors.
 //! - [`evidence`] - page text for prompts, and quote-checked values from it.
-//! - [`compare`] - the comparison: its options and what to compare them on.
+//! - [`compare`] - the comparison: its options, cells, scores and report.
 //! - [`setup`] - the saved `plan.json` and its review.
 //!
 //! Depends on [`crate::run_config`] for `Depth` and `Tier`, and on

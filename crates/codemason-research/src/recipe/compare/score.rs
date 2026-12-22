@@ -1,0 +1,711 @@
+//! Scoring the cells of a comparison, ranking its options, and the verdict.
+//!
+//! The model scores one property at a time, for all options side by side
+//! ([`score_cells`]). Code makes the ranking from that ([`rank`]). The model
+//! then writes the recommendation, the best-for picks and the pros and cons
+//! ([`write_verdict`]). It cannot change the ranking: a recommendation that
+//! does not name the top of it is replaced by a plain sentence.
+//!
+//! Scores and cells go together by position: `scores[a][p]` is the score of
+//! `cells[a][p]`, for option `a` of the plan and its property `p`.
+//!
+//! Depends on [`crate::recipe::model`] for the asks.
+
+use std::collections::{BTreeSet, HashSet};
+
+use futures::{StreamExt, stream};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::cells::{index, numbers_backed};
+use super::render::{TABLE_OPTIONS, citations, kept_sentences};
+use super::{Cell, REPLY_RULES, fenced, named_in};
+use crate::recipe::evidence::{Evidence, clean_name, clean_value};
+use crate::recipe::model::{RecipeError, RecipeModel};
+use crate::recipe::setup::{Alternative, Better, Property, RecipePlan};
+
+/// The version written into [`Comparison::version`]. Raise it when an older
+/// build would misread the file.
+pub const COMPARISON_VERSION: u32 = 1;
+
+/// The highest score.
+const MAX_SCORE: u8 = 10;
+
+/// Properties that are scored at the same time.
+const ASKS_AT_ONCE: usize = 4;
+
+/// The most best-for picks.
+const MAX_BEST_FOR: usize = 3;
+
+/// The place of one option in the ranking.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ranked {
+    /// The option, as an index into the plan's alternatives.
+    pub alternative: usize,
+    /// The weighted average of its scores, 0 to 10; `None` without any.
+    pub score: Option<f64>,
+    /// The weight of its scored properties over the weight of all, 0 to 1.
+    pub coverage: f64,
+    /// It has a score and at least half coverage, so it can be recommended.
+    pub eligible: bool,
+}
+
+impl Ranked {
+    /// The score as it is shown: to one decimal, or "-" without one.
+    #[must_use]
+    pub fn score_text(&self) -> String {
+        self.tenths()
+            .map_or_else(|| "-".to_string(), |tenths| format!("{:.1}", tenths / 10.0))
+    }
+
+    /// The coverage as it is shown: a whole percentage, rounded down so that
+    /// just under half does not read as half.
+    #[must_use]
+    pub fn coverage_text(&self) -> String {
+        // The small addition is for 0.29 * 100 = 28.999999999999996.
+        format!("{:.0}%", self.coverage.mul_add(100.0, 1e-9).floor())
+    }
+
+    /// The score in tenths, to the nearest whole one.
+    fn tenths(&self) -> Option<f64> {
+        self.score.map(|score| (score * 10.0).round())
+    }
+}
+
+/// A finished comparison, as `COMPARISON-<date>.json` holds it.
+///
+/// It is read again later, perhaps after an edit by hand, so rows can have the
+/// wrong length and an index can point nowhere: read them with `get`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comparison {
+    /// [`COMPARISON_VERSION`].
+    pub version: u32,
+    /// The prompt as typed.
+    pub topic: String,
+    /// The options and properties compared.
+    pub plan: RecipePlan,
+    /// `cells[alternative][property]`.
+    pub cells: Vec<Vec<Cell>>,
+    /// `scores[alternative][property]`, 0 to 10. `None` for a missing cell and
+    /// for one that could not be scored.
+    pub scores: Vec<Vec<Option<u8>>>,
+    /// The recommendation and what goes with it.
+    pub verdict: Verdict,
+    /// Options taken off the list in the review.
+    pub excluded: Vec<Alternative>,
+    /// Plain sentences about how the prompt was read and the run went.
+    #[serde(default)]
+    pub notes: Vec<String>,
+    /// The line about the run's `--age` time span, as the report prints it.
+    #[serde(default)]
+    pub window: Option<String>,
+}
+
+impl Comparison {
+    /// The ranking of the plan's options by [`rank`], with the plan's weights.
+    /// An option without a row of scores is there too, without a score.
+    #[must_use]
+    pub fn ranking(&self) -> Vec<Ranked> {
+        let mut scores = self.scores.clone();
+        scores.resize(self.plan.alternatives.len(), Vec::new());
+        let weights: Vec<u8> = self.plan.properties.iter().map(|p| p.weight).collect();
+        rank(&scores, &weights)
+    }
+
+    /// The pages behind the cells of the table, each once: source `n` of the
+    /// References Index and of every citation is the entry at `n - 1`.
+    ///
+    /// They are in the order in which they first appear in the report's table,
+    /// which is read row by row, five options at a time.
+    #[must_use]
+    pub fn sources(&self) -> Vec<&Evidence> {
+        let options: Vec<usize> = (0..self.plan.alternatives.len()).collect();
+        let mut seen = HashSet::new();
+        let mut sources = Vec::new();
+        for block in options.chunks(TABLE_OPTIONS) {
+            for property in 0..self.plan.properties.len() {
+                for cell in block.iter().filter_map(|&a| self.cell(a, property)) {
+                    let shown = cell.shown_groups().into_iter().flatten();
+                    sources.extend(shown.filter(|found| seen.insert(&found.url)));
+                }
+            }
+        }
+        sources
+    }
+
+    /// The cell of an option and a property, by index, if the table has it.
+    pub(super) fn cell(&self, alternative: usize, property: usize) -> Option<&Cell> {
+        self.cells.get(alternative)?.get(property)
+    }
+
+    /// The name of an option of the plan, by index.
+    pub(super) fn name(&self, alternative: usize) -> &str {
+        let option = self.plan.alternatives.get(alternative);
+        option.map_or("", |option| &option.name)
+    }
+}
+
+/// What the model concludes from the ranking.
+///
+/// The texts are not escaped, and cite sources as `[n]`: `n` counts from 1 in
+/// [`Comparison::sources`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdict {
+    /// Which option to choose, and why.
+    pub recommendation: String,
+    /// Who should pick something else: at most three.
+    pub best_for: Vec<BestFor>,
+    /// One entry for each alternative, in plan order.
+    pub pros_cons: Vec<ProsCons>,
+}
+
+/// The best option for someone who cares most about one thing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BestFor {
+    /// What they care about: "low running costs".
+    pub need: String,
+    /// The option, as an index into the plan's alternatives.
+    pub alternative: usize,
+}
+
+/// What speaks for and against one option.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProsCons {
+    /// What speaks for it.
+    pub pros: Vec<String>,
+    /// What speaks against it.
+    pub cons: Vec<String>,
+}
+
+/// Rank options by the weighted average of their scores.
+///
+/// A missing score is left out of the average and lowers the coverage. Options
+/// that cannot be recommended come after those that can. Within each group the
+/// highest score is first, and scores that are equal to one decimal are in the
+/// order of `scores`.
+///
+/// Any shape is accepted: scores without a weight are ignored, a weight
+/// without a score is a missing one, and a score above 10 counts as 10.
+///
+/// # Arguments
+/// * `scores` - `scores[alternative][property]`.
+/// * `weights` - the weight of each property.
+#[must_use]
+pub fn rank(scores: &[Vec<Option<u8>>], weights: &[u8]) -> Vec<Ranked> {
+    let total: u64 = weights.iter().map(|weight| u64::from(*weight)).sum();
+    let mut ranked: Vec<Ranked> = scores
+        .iter()
+        .enumerate()
+        .map(|(alternative, scores)| {
+            let (mut covered, mut points) = (0, 0);
+            for (score, weight) in scores.iter().zip(weights) {
+                if let Some(score) = score {
+                    covered += u64::from(*weight);
+                    points += u64::from(*weight) * u64::from((*score).min(MAX_SCORE));
+                }
+            }
+            let share = |part: u64, of: u64| (of > 0).then(|| part as f64 / of as f64);
+            Ranked {
+                alternative,
+                score: share(points, covered),
+                coverage: share(covered, total).unwrap_or_default(),
+                eligible: covered > 0 && covered * 2 >= total,
+            }
+        })
+        .collect();
+    // Stable, so equals stay in plan order. `None` is below any score.
+    ranked.sort_by(|a, b| {
+        let scores = b.tenths().partial_cmp(&a.tenths());
+        b.eligible
+            .cmp(&a.eligible)
+            .then(scores.unwrap_or(std::cmp::Ordering::Equal))
+    });
+    ranked
+}
+
+/// Whether two options share a place: their scores are equal to one decimal,
+/// and both can be recommended or neither can.
+#[must_use]
+pub fn is_tie(a: &Ranked, b: &Ranked) -> bool {
+    a.score.is_some() && a.tenths() == b.tenths() && a.eligible == b.eligible
+}
+
+/// The options at the top of `ranked`: one, several when they tie, or none
+/// when no option can be recommended.
+pub(super) fn leaders(ranked: &[Ranked]) -> Vec<&Ranked> {
+    let Some(first) = ranked.first().filter(|first| first.eligible) else {
+        return Vec::new();
+    };
+    ranked.iter().filter(|other| is_tie(first, other)).collect()
+}
+
+/// What the ranking says, in a plain sentence without the model.
+pub(super) fn standing(comparison: &Comparison, ranked: &[Ranked]) -> String {
+    let leaders = leaders(ranked);
+    let names: Vec<&str> = leaders
+        .iter()
+        .map(|leader| comparison.name(leader.alternative))
+        .collect();
+    match (leaders.as_slice(), names.as_slice()) {
+        ([leader, _, ..], [first @ .., last]) => format!(
+            "{} and {last} are tied at the top, with {} out of 10 each.",
+            first.join(", "),
+            leader.score_text()
+        ),
+        ([leader], [name]) => {
+            let beaten = ranked.iter().any(|other| other.tenths() > leader.tenths());
+            let among = if beaten {
+                " of the options with enough found"
+            } else {
+                ""
+            };
+            format!(
+                "{name} scores highest{among}, with {} out of 10.",
+                leader.score_text()
+            )
+        }
+        _ => {
+            let why = if ranked.iter().any(|option| option.score.is_some()) {
+                "too little was found: no option has scores for at least half of what counts"
+            } else {
+                "no option has a value that could be scored"
+            };
+            format!("There is no recommendation, because {why}.")
+        }
+    }
+}
+
+/// One option's score as the model gives it, loose so that one odd entry does
+/// not cost the others.
+#[derive(Deserialize)]
+struct Scored {
+    #[serde(default)]
+    option: Value,
+    #[serde(default)]
+    score: Value,
+}
+
+/// Score every filled cell from 0 to 10, with one ask for each property that
+/// sees all options side by side.
+///
+/// A missing cell is not sent and gets no score, whatever the model returns. A
+/// property whose ask fails is unscored for every option, which lowers their
+/// coverage.
+///
+/// # Arguments
+/// * `model` - the run's model.
+/// * `topic` - the prompt as typed.
+/// * `plan` - the options and properties.
+/// * `cells` - `cells[alternative][property]`.
+///
+/// # Returns
+/// The scores in the shape of the plan, `scores[alternative][property]`, and
+/// plain sentences for the report about what could not be scored.
+///
+/// # Errors
+/// [`RecipeError::Cancelled`] and [`RecipeError::NoModel`] at once, and the
+/// error of the first property when the asks for all of them fail.
+pub async fn score_cells(
+    model: &RecipeModel,
+    topic: &str,
+    plan: &RecipePlan,
+    cells: &[Vec<Cell>],
+) -> Result<(Vec<Vec<Option<u8>>>, Vec<String>), RecipeError> {
+    let mut scores = vec![vec![None; plan.properties.len()]; plan.alternatives.len()];
+    let mut asks = Vec::new();
+    for (at, property) in plan.properties.iter().enumerate() {
+        let filled: Vec<(usize, &str, &Evidence)> = plan
+            .alternatives
+            .iter()
+            .zip(cells)
+            .enumerate()
+            .filter_map(|(option, (alternative, row))| {
+                Some((option, alternative.name.as_str(), row.get(at)?.shown()?))
+            })
+            .collect();
+        if !filled.is_empty() {
+            asks.push(async move {
+                let found = score_property(model, topic, property, &filled).await;
+                (at, property, filled, found)
+            });
+        }
+    }
+    let mut notes = Vec::new();
+    let (mut any, mut first_error) = (false, None);
+    let mut answers = stream::iter(asks).buffered(ASKS_AT_ONCE);
+    while let Some((at, property, filled, found)) = answers.next().await {
+        let found = match found {
+            Ok(found) => found,
+            Err(e @ (RecipeError::Cancelled | RecipeError::NoModel)) => return Err(e),
+            Err(e) => {
+                tracing::warn!(error = %e, "research: a property was not scored");
+                notes.push(format!(
+                    "{} was not scored, because the model gave no usable answer. This lowers \
+                     the coverage of every option.",
+                    property.name
+                ));
+                first_error.get_or_insert(e);
+                continue;
+            }
+        };
+        any = true;
+        let mut left_out = Vec::new();
+        for (option, name, _) in filled {
+            match found.iter().find(|(scored, _)| *scored == option) {
+                Some((_, score)) => scores[option][at] = Some(*score),
+                None => left_out.push(name),
+            }
+        }
+        if !left_out.is_empty() {
+            notes.push(format!(
+                "The model gave no score on {} for {}.",
+                property.name,
+                left_out.join(", ")
+            ));
+        }
+    }
+    match first_error {
+        Some(e) if !any => Err(e),
+        _ => Ok((scores, notes)),
+    }
+}
+
+/// The usable scores for one property as `(option, score)`, at least one.
+async fn score_property(
+    model: &RecipeModel,
+    topic: &str,
+    property: &Property,
+    filled: &[(usize, &str, &Evidence)],
+) -> Result<Vec<(usize, u8)>, RecipeError> {
+    let name = clean_name(&property.name);
+    let better = better(property);
+    let values: Vec<String> = filled
+        .iter()
+        .map(|(option, name, found)| {
+            format!(
+                "{option}: {} - {} - \"{}\"",
+                clean_name(name),
+                found.value,
+                found.quote_inline()
+            )
+        })
+        .collect();
+    let system = format!("You score options for a comparison. {REPLY_RULES}");
+    let prompt = format!(
+        "Score each numbered option at the end on one property, from 0 (as bad as it gets for \
+         this purpose) to 10 (as good as it gets). Compare the values with each other: equal \
+         values get equal scores, and a small difference in value is a small difference in \
+         score. Go by the values given, not by what you know of the options.\n\
+         Reply with a JSON list with one object for every option:\n\
+         [{{\"option\": the option's number, \"score\": 0 to 10}}]\n\n\
+         The property and the values:\n{}",
+        fenced(&format!(
+            "Compared for: {topic}\nProperty: {name} - {} ({better})\n{}",
+            clean_value(&property.look_for),
+            values.join("\n")
+        )),
+    );
+    let waiting_for = format!("scoring {name}");
+    let reply: Vec<Scored> = model.ask_json(&waiting_for, &system, &prompt).await?;
+    // The first score for an option counts: the caller looks from the front.
+    let scores: Vec<(usize, u8)> = reply
+        .iter()
+        .filter_map(|scored| Some((index(&scored.option)?, score(&scored.score)?)))
+        .filter(|(option, _)| filled.iter().any(|(known, ..)| known == option))
+        .collect();
+    if scores.is_empty() {
+        return Err(RecipeError::BadReply { stage: waiting_for });
+    }
+    Ok(scores)
+}
+
+/// Which way a property is better, as the prompts say it.
+fn better(property: &Property) -> &'static str {
+    match property.better {
+        Better::Higher => "a higher value is better",
+        Better::Lower => "a lower value is better",
+        Better::Judgement => "judge which value is better",
+    }
+}
+
+/// A score from 0 to 10, to the nearest whole one. Anything else is no score:
+/// 85 is on another scale, so cutting it to 10 would be wrong.
+fn score(value: &Value) -> Option<u8> {
+    let score = match value {
+        Value::Number(number) => number.as_f64()?,
+        Value::String(text) => text.trim().parse().ok()?, // INTENTIONAL: unusable
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => return None,
+    };
+    (0.0..=f64::from(MAX_SCORE))
+        .contains(&score)
+        .then(|| score.round() as u8)
+}
+
+/// The verdict as the model gives it.
+#[derive(Deserialize)]
+struct Reply {
+    recommendation: String,
+    #[serde(default)]
+    best_for: Vec<Pick>,
+    #[serde(default)]
+    options: Vec<OptionReply>,
+}
+
+/// A best-for pick as the model gives it.
+#[derive(Deserialize)]
+struct Pick {
+    #[serde(default)]
+    need: String,
+    #[serde(default)]
+    option: Value,
+}
+
+/// The pros and cons of one option as the model gives them.
+#[derive(Deserialize)]
+struct OptionReply {
+    #[serde(default)]
+    option: Value,
+    #[serde(default)]
+    pros: Vec<String>,
+    #[serde(default)]
+    cons: Vec<String>,
+}
+
+/// Ask for the recommendation, the best-for picks and the pros and cons.
+///
+/// The ranking is code's. A sentence of the recommendation that names an
+/// option from below the top is dropped, and when the rest does not name the
+/// top option, or all that tie there, a plain sentence takes its place. The
+/// same happens when the ask fails, and there is no other recommendation when
+/// no option can be recommended.
+///
+/// A sentence is dropped wherever it is when it cites a source that does not
+/// exist, or has a number that is not in a cell of the options it is about: of
+/// those it names and the one it is for, and only on the sources it cites when
+/// it cites any.
+///
+/// # Arguments
+/// * `model` - the run's model.
+/// * `comparison` - the comparison with its scores. Its verdict is not read.
+///
+/// # Returns
+/// The verdict, with pros and cons for each option of the plan, and plain
+/// sentences for the report.
+///
+/// # Errors
+/// [`RecipeError::Cancelled`] and [`RecipeError::NoModel`].
+pub async fn write_verdict(
+    model: &RecipeModel,
+    comparison: &Comparison,
+) -> Result<(Verdict, Vec<String>), RecipeError> {
+    let ranked = comparison.ranking();
+    let mut verdict = Verdict {
+        recommendation: standing(comparison, &ranked),
+        best_for: Vec::new(),
+        pros_cons: vec![ProsCons::default(); comparison.plan.alternatives.len()],
+    };
+    let facts = Facts::new(comparison);
+    let system = format!("You write the conclusion of a comparison. {REPLY_RULES}");
+    let prompt = format!(
+        "Write the recommendation for the comparison at the end. The ranking is final: \
+         recommend the option marked top, or all options marked top when several share the \
+         place. Use only the values and sources given.\n\
+         - \"recommendation\": two or three sentences that name the top option as it is \
+         written there and say why it is the choice. Name no other option in them, and leave \
+         out scores: the report shows them. Use an empty text when no option is marked top.\n\
+         - \"best_for\": up to three picks for people with another priority, from the options \
+         that are not marked as having too little found.\n\
+         - \"options\": for every option, up to four short pros and up to four short cons.\n\
+         Cite the source of a fact as [n] inside its sentence, with n from the list of sources. \
+         Write numbers as the values have them.\n\
+         Reply with this JSON object:\n\
+         {{\"recommendation\": \"the text\",\n \
+         \"best_for\": [{{\"need\": \"what they care most about, in a few words\", \
+         \"option\": the option's number}}],\n \
+         \"options\": [{{\"option\": the option's number, \"pros\": [\"a sentence\"], \
+         \"cons\": [\"a sentence\"]}}]}}\n\n\
+         The comparison:\n{}",
+        fenced(&facts.described(&ranked)),
+    );
+    let reply: Reply = match model
+        .ask_json("writing the recommendation", &system, &prompt)
+        .await
+    {
+        Ok(reply) => reply,
+        Err(e @ (RecipeError::Cancelled | RecipeError::NoModel)) => return Err(e),
+        Err(e) => {
+            tracing::warn!(error = %e, "research: the verdict is the ranking only");
+            let note = "The model gave no usable conclusion, so the recommendation only states \
+                        the ranking, and there are no pros and cons.";
+            return Ok((verdict, vec![note.to_string()]));
+        }
+    };
+
+    let top: BTreeSet<usize> = leaders(&ranked).iter().map(|l| l.alternative).collect();
+    let owners: Vec<usize> = top.iter().copied().collect();
+    let mut kept = facts.supported(&reply.recommendation, &owners);
+    kept.retain(|sentence| facts.named(sentence).is_subset(&top));
+    let named: BTreeSet<usize> = kept.iter().flat_map(|s| facts.named(s)).collect();
+    if !top.is_empty() && named == top {
+        verdict.recommendation = kept.join(" ");
+    }
+    let eligible = |option: &usize| {
+        let place = ranked.iter().find(|place| place.alternative == *option);
+        place.is_some_and(|place| place.eligible)
+    };
+    verdict.best_for = reply
+        .best_for
+        .iter()
+        .filter_map(|pick| {
+            let alternative = index(&pick.option).filter(eligible)?;
+            let need = facts.supported(&pick.need, &[alternative]).join(" ");
+            (!need.is_empty()).then_some(BestFor { need, alternative })
+        })
+        .take(MAX_BEST_FOR)
+        .collect();
+    for option in &reply.options {
+        let Some(at) = index(&option.option) else {
+            continue;
+        };
+        // The first entry for an option counts.
+        if let Some(entry) = verdict.pros_cons.get_mut(at)
+            && *entry == ProsCons::default()
+        {
+            let supported = |texts: &[String]| -> Vec<String> {
+                texts
+                    .iter()
+                    .map(|text| facts.supported(text, &[at]).join(" "))
+                    .filter(|text| !text.is_empty())
+                    .collect()
+            };
+            *entry = ProsCons {
+                pros: supported(&option.pros),
+                cons: supported(&option.cons),
+            };
+        }
+    }
+    Ok((verdict, Vec::new()))
+}
+
+/// What a sentence of the verdict can rest on.
+struct Facts<'a> {
+    comparison: &'a Comparison,
+    names: Vec<&'a str>,
+    sources: Vec<&'a Evidence>,
+}
+
+impl<'a> Facts<'a> {
+    fn new(comparison: &'a Comparison) -> Self {
+        let options = &comparison.plan.alternatives;
+        Self {
+            comparison,
+            names: options.iter().map(|option| option.name.as_str()).collect(),
+            sources: comparison.sources(),
+        }
+    }
+
+    /// The options `text` names, by index.
+    fn named(&self, text: &str) -> BTreeSet<usize> {
+        named_in(text, &self.names)
+    }
+
+    /// The number of a page in the References Index; 0 when it is not there.
+    fn number(&self, found: &Evidence) -> usize {
+        let place = self.sources.iter().position(|s| s.url == found.url);
+        place.map_or(0, |place| place + 1)
+    }
+
+    /// The cells of an option that have a value, each with its property.
+    fn cells(&self, option: usize) -> impl Iterator<Item = (&'a Property, Vec<&'a Evidence>)> {
+        let comparison = self.comparison;
+        let properties = comparison.plan.properties.iter().enumerate();
+        properties.filter_map(move |(at, property)| {
+            let groups = comparison.cell(option, at)?.shown_groups();
+            (!groups.is_empty()).then(|| (property, groups.into_iter().flatten().collect()))
+        })
+    }
+
+    /// The sentences of `text` that hold up, for text about `owners`.
+    fn supported<'t>(&self, text: &'t str, owners: &[usize]) -> Vec<&'t str> {
+        let mut kept = kept_sentences(text, self.sources.len());
+        kept.retain(|sentence| {
+            let (cited, words) = citations(sentence);
+            let mut about = self.named(sentence);
+            about.extend(owners);
+            let mut backing: Vec<&str> = Vec::new();
+            for (property, found) in about.iter().flat_map(|option| self.cells(*option)) {
+                backing.push(&property.name);
+                for found in found {
+                    if cited.is_empty() || cited.contains(&self.number(found)) {
+                        backing.extend([found.value.as_str(), found.quote.as_str()]);
+                    }
+                }
+            }
+            numbers_backed(&words, &backing, &self.names)
+        });
+        kept
+    }
+
+    /// The comparison as the prompt gives it: the ranking, every filled cell
+    /// with its source numbers, and the sources.
+    fn described(&self, ranked: &[Ranked]) -> String {
+        let plan = &self.comparison.plan;
+        let top = leaders(ranked);
+        let mut lines = vec![
+            format!("Topic: {}", self.comparison.topic),
+            format!("Each option is one: {}", clean_name(&plan.item_kind)),
+            "Ranking, best first:".to_string(),
+        ];
+        for place in ranked {
+            let mark = if top.contains(&place) {
+                ", top"
+            } else if place.eligible {
+                ""
+            } else {
+                ", too little found"
+            };
+            lines.push(format!(
+                "option {}: {} - score {}, coverage {}{mark}",
+                place.alternative,
+                clean_name(self.comparison.name(place.alternative)),
+                place.score_text(),
+                place.coverage_text(),
+            ));
+        }
+        lines.push("Properties:".to_string());
+        for property in &plan.properties {
+            lines.push(format!(
+                "{} (importance {} of 5): {} ({})",
+                clean_name(&property.name),
+                property.weight,
+                clean_value(&property.look_for),
+                better(property)
+            ));
+        }
+        lines.push("Values:".to_string());
+        for (option, name) in self.names.iter().enumerate() {
+            lines.push(format!("option {option}: {}", clean_name(name)));
+            for (property, found) in self.cells(option) {
+                let values: Vec<String> = found
+                    .iter()
+                    .map(|found| format!("{} [{}]", found.value, self.number(found)))
+                    .collect();
+                lines.push(format!(
+                    "  {}: {}",
+                    clean_name(&property.name),
+                    values.join("; ")
+                ));
+            }
+        }
+        lines.push("Sources:".to_string());
+        for (at, source) in self.sources.iter().enumerate() {
+            lines.push(format!(
+                "[{}] {} - {}",
+                at + 1,
+                source.title,
+                clean_value(&source.site)
+            ));
+        }
+        lines.join("\n")
+    }
+}

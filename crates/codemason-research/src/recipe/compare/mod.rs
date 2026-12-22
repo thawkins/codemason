@@ -3,6 +3,8 @@
 //! - [`understand`] - reads the prompt and proposes the properties.
 //! - [`discover`] - finds the options on the web and picks the list.
 //! - [`cells`] - reads each option's values and settles them into cells.
+//! - [`score`] - scores the cells, ranks the options and gets the verdict.
+//! - [`render`] - writes the report body.
 //!
 //! An option is on the list only because the user or a page named it. Code
 //! holds the model to that: [`names_in`] checks a name against the text it is
@@ -17,6 +19,8 @@
 
 pub mod cells;
 pub mod discover;
+pub mod render;
+pub mod score;
 pub mod understand;
 
 pub use cells::{
@@ -25,6 +29,12 @@ pub use cells::{
 pub use discover::{
     Candidate, Discovery, OUTSIDE_SPAN, PAGES_FAILED, PAGES_READ, Pick, apply_picks, discover,
     needs_search, options_wanted, tally,
+};
+pub use render::render_report;
+pub(crate) use render::web_address;
+pub use score::{
+    BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Verdict, is_tie, rank, score_cells,
+    write_verdict,
 };
 pub use understand::{Brief, propose_properties, understand};
 
@@ -104,6 +114,48 @@ fn name_spans(text: &str, name: &str) -> Vec<std::ops::Range<usize>> {
             Some(first.at..last.at + last.written.len_utf8())
         })
         .collect()
+}
+
+/// Which of `names` the text names, by index. A mention inside a longer listed
+/// name is one of the longer name only: "Golf GTI" does not name a "Golf".
+fn named_in(text: &str, names: &[&str]) -> std::collections::BTreeSet<usize> {
+    let spans: Vec<(usize, std::ops::Range<usize>)> = names
+        .iter()
+        .enumerate()
+        .flat_map(|(at, name)| name_spans(text, name).into_iter().map(move |s| (at, s)))
+        .collect();
+    let counts = |span: &std::ops::Range<usize>| {
+        !spans.iter().any(|(_, longer)| {
+            longer.start <= span.start && span.end <= longer.end && longer.len() > span.len()
+        })
+    };
+    spans
+        .iter()
+        .filter(|(_, span)| counts(span))
+        .map(|(at, _)| *at)
+        .collect()
+}
+
+/// `text` with a `|` in the place of each of `names`, so that the numbers of a
+/// name do not join those after it: "iPhone 15 256 GB".
+fn without_names(text: &str, names: &[&str]) -> String {
+    let mut spans: Vec<std::ops::Range<usize>> = names
+        .iter()
+        .flat_map(|name| name_spans(text, name))
+        .collect();
+    spans.sort_by_key(|span| span.start);
+    let mut out = String::with_capacity(text.len());
+    // Where the last name ends.
+    let mut end = 0;
+    for span in spans {
+        if span.start >= end {
+            out.push_str(&text[end..span.start]);
+            out.push('|');
+        }
+        end = end.max(span.end);
+    }
+    out.push_str(&text[end..]);
+    out
 }
 
 /// Whether `found`, a part of `text`, is not joined to a letter or digit by a

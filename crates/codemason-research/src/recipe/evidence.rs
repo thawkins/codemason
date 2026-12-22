@@ -111,6 +111,13 @@ pub fn clean_value(value: &str) -> String {
     clean(value, VALUE_CHARS)
 }
 
+/// Any text made safe for a table cell, as [`clean_value`] does but without a
+/// limit on its length: a topic, or a sentence of the report.
+#[must_use]
+pub(crate) fn clean_text(text: &str) -> String {
+    clean(text, usize::MAX)
+}
+
 /// `text` on one line: each run of whitespace is one space, and control
 /// characters are gone.
 fn one_line(text: &str) -> String {
