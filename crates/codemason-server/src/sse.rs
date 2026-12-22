@@ -461,6 +461,7 @@ const fn event_type_name(event: &Event) -> &'static str {
         Event::BackgroundTaskSpawned { .. } => "background_task_spawned",
         Event::BackgroundTaskUpdated { .. } => "background_task_updated",
         Event::BackgroundTaskCompleted { .. } => "background_task_completed",
+        Event::WorkflowRunUpdated { .. } => "workflow_run_updated",
     }
 }
 
@@ -1388,6 +1389,25 @@ pub fn event_to_parts(event: &Event) -> (&'static str, String) {
             "tool": tool,
             "verdict": verdict,
             "rationale": rationale,
+        })),
+        Event::WorkflowRunUpdated {
+            session_id,
+            run_id,
+            run_session_id,
+            workflow,
+            step_id,
+            step_session_id,
+            status,
+            message,
+        } => to_data(&serde_json::json!({
+            "session_id": session_id,
+            "run_id": run_id,
+            "run_session_id": run_session_id,
+            "workflow": workflow,
+            "step_id": step_id,
+            "step_session_id": step_session_id,
+            "status": status,
+            "message": message,
         })),
     };
     (name, data)

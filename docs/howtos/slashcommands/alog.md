@@ -35,7 +35,7 @@ no decision event; its tool-call event already records it.
 | `on` | Enable activity logging via `persist_activity_log`. |
 | `off` | Disable activity logging. |
 | `config` | Show the current activity-log configuration. |
-| `list` | List recorded runs. |
+| `list` | List recorded runs, then the 10 most recently expired runs (`/alog delete` or startup retention) with when, why and how many events each held. |
 | `status` | Show the activity-log runtime status. |
 | `delete <run-id> --yes` | Delete the run. `--yes` is mandatory: run-id and the guard are validated (FR-011/012/013/014/015) and the deletion runs on a blocking thread via `expire_run`. Confirmation reports the number of removed events. |
 | `export <run-id> --yes` | Export the run to `log/exports/export-<run-id>.jsonl` (FR-018/019/020/021/022/023). `--yes` is mandatory here too. |

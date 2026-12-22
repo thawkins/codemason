@@ -1512,6 +1512,36 @@ pub fn resolve_agent_with_customs(
     resolve_agent(name, config)
 }
 
+/// Whether `name` names an agent that is defined somewhere: built in, in a
+/// custom agent file, or under `agent` in the config.
+///
+/// [`resolve_agent_with_customs`] makes up a blank agent for any other name.
+/// This matches names the way it does, `custom:<name>` included.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+/// use codemason_agent::agent::agent_exists;
+/// use codemason_agent::Config;
+///
+/// let config = Config::default();
+/// assert!(agent_exists("general", &config, Path::new(".")));
+/// assert!(!agent_exists("no-such-agent", &config, Path::new(".")));
+/// ```
+#[must_use]
+pub fn agent_exists(name: &str, config: &crate::Config, working_dir: &Path) -> bool {
+    if builtin_agents().iter().any(|a| a.name == name) || config.agent.contains_key(name) {
+        return true;
+    }
+    let raw_name = name.strip_prefix("custom:");
+    let (custom_defs, _) = custom::load_custom_agents(working_dir);
+    custom_defs.iter().any(|def| {
+        let custom_name = def.agent_info.name.as_str();
+        custom_name == name || Some(custom_name) == raw_name
+    })
+}
+
 /// Load every available agent: built-ins plus custom OASF-defined agents.
 ///
 /// Custom agents are discovered from `~/.codemason/agents/` (user-global) and

@@ -158,6 +158,7 @@ below documents the current state of all subsystems.
 - [19E. Agent Client Protocol (`codemason-agent/src/acp/`)](#19e-agent-client-protocol-codemason-agentsrcacp)
 - [19F. Automation Service (`codemason-agent/src/automation/`)](#19f-automation-service-codemason-agentsrcautomation)
 - [19G. Drift Watcher (`codemason-agent/src/drift/`)](#19g-drift-watcher-codemason-agentsrcdrift)
+- [19H. Workflows (`codemason-workflow`, `codemason-agent/src/workflow/`)](#19h-workflows-codemason-workflow-codemason-agentsrcworkflow)
 
 ### Part VII: Operations & Reference
 
@@ -1108,12 +1109,17 @@ Two complementary mechanisms cover the two ways a codemason process can die.
 | Failure | Captured by | Where the evidence lands |
 |---------|-------------|--------------------------|
 | Unwinding panic (in-process) | `panic_hook::install` — writes the payload, location, environment, and a forced backtrace, then chains to the default hook | `log/panics/panic-<timestamp>.log` |
-| Abort — stack overflow, `SIGKILL`, `std::process::abort` | OS core dump (no in-process hook can run) | `coredumpctl` entry / `core_pattern` file; detection marker at `log/panics/last-crash.json` |
+| Abort — stack overflow, `SIGKILL`, `std::process::abort` | OS core dump (no in-process hook can run) | `coredumpctl` entry / `core_pattern` file; detection marker at `<state>/logs/panics/last-crash-<hash>.json` |
 
 **Stack overflows cannot be trapped in-process.** The Rust runtime prints
 `thread '...' has overflowed its stack` and calls `abort()`; nothing after that
 point runs. codemason therefore does not try. Instead, `src/crash_dump.rs` stamps
-`log/panics/last-crash.json` at startup (pid, exe, args, cwd, thread,
+a marker at startup in codemason's state folder,
+`<state>/logs/panics/last-crash-<hash>.json` (`~/.config/codemason` on Linux,
+`~/Library/Application Support/codemason` on macOS, `%APPDATA%\codemason` on
+Windows; `<hash>` names the working directory, so each project has its own
+marker). Keeping it out of the project means a project gets a `log/panics/`
+folder only when a panic report is written there. The marker holds (pid, exe, args, cwd, thread,
 `status: running`, and a platform-specific core-dump retrieval hint), overwrites
 it with `clean exit` on a normal return (or `forced exit` when the GUI's quit
 safety net ends a slow teardown with `process::exit`, through the hook
@@ -3512,6 +3518,7 @@ reason it failed (FR-014).
 | `/security on\|off\|status\|revert\|help` | LLM security-analyzer mode (spec `openhands` FR-006, FR-017). `security-analyzer` is accepted as an alias. See section 19D.7 |
 | `/drift [on\|off\|label <value>\|export <path>\|help]` | Drift watcher (spec `driftwatch` FR-011 to FR-013, FR-021 to FR-023). `/drift` shows the mode, address, counts and the last five checks of this session; `on` and `off` set `drift_watch.mode` in the user-global config; `label` labels this session's latest successful check; `export` writes the labelled checks to a new file. `/drift off` also runs during a turn. See section 19G |
 | `/automation [list]\|runs <id>\|run <id>\|help` | Manage the automation service (spec `openhands` FR-013, FR-014, FR-018). See section 19F |
+| `/workflow [list]\|show <name>\|validate <name>\|run <name> [key=value ...]\|runs\|status [run]\|approve <run> [step] [note]\|reject <run> [step] [note]\|cancel <run>\|resume <run>\|help` | Saved multi-agent workflows: start, approve, cancel and resume runs. `/workflow cancel` also runs while the model is answering; the other subcommands wait for the turn to end. CLI parity via `cdmn workflow`. See section 19H |
 | `/i18n on\|off\|status\|list\|<locale>\|help` | UI internationalisation: enable translation, set the locale, list installed catalogs (spec `openhands` FR-027) |
 | `/queue list\|clear\|next\|help` | Inspect the message input queue (messages and slash commands submitted while the agent executes; spec `inputqueue` FR-013/FR-017 amendment) |
 | `/toolchain list [lang] [--json]` | Language toolchain report |
@@ -7715,6 +7722,201 @@ load and reported as rejected, as for `security_analyzer` (FR-002).
 commands wait for the turn to end, like most slash commands. While the watcher
 is off, the stored checks and labels are kept, and `/drift`, `/drift label` and
 `/drift export` still work (FR-023).
+
+## 19H. Workflows (`codemason-workflow`, `codemason-agent/src/workflow/`)
+
+A workflow is one JSON file that describes a multi-agent process: steps, the
+links between them, checks, limited retries and human approval. It is run from
+the app (`/workflow`) or from a shell (`cdmn workflow`) with no window needed.
+Design: `docs/superpowers/specs/2026-12-21-workflow-runner-design.md`; plan:
+`docs/plans/VISUALWORKFLOW.md`. This is phase 1: the file, the runner and the
+commands. The visual editor is a later phase.
+
+### 19H.1 Files and format
+
+Location, closest wins: `.codemason/workflows/<name>.json` in the nearest
+ancestor folder that has one, then `workflows/` in the user config folder. The
+file stem must equal `name`. A project file hides a user file of the same name.
+
+```json
+{
+  "version": 1,
+  "name": "build-and-review",
+  "description": "Build a change, run the tests, have it reviewed, then ask me.",
+  "inputs": { "goal": { "required": true } },
+  "roles": {
+    "builder": { "agent": "general" },
+    "reviewer": { "agent": "general" }
+  },
+  "limits": { "agent_starts": 20, "minutes": 120 },
+  "steps": {
+    "build": {
+      "type": "agent",
+      "role": "builder",
+      "prompt": "Implement: {{inputs.goal}}\nEarlier review, if any: {{steps.review.output}}"
+    },
+    "test": { "type": "command", "run": "cargo nextest run", "timeout_secs": 1500 },
+    "review": {
+      "type": "check",
+      "role": "reviewer",
+      "prompt": "Does the change meet this goal? {{inputs.goal}}",
+      "repeat": { "from": "build", "max_attempts": 3 }
+    },
+    "accept": { "type": "approval", "message": "Accept this change?" }
+  },
+  "links": [
+    { "from": "build", "on": "done", "to": "test" },
+    { "from": "test", "on": "done", "to": "review" },
+    { "from": "review", "on": "confirmed", "to": "accept" },
+    { "from": "review", "on": "uncertain", "to": "accept" }
+  ]
+}
+```
+
+- `roles`: each role is `agent` (built-in or custom) plus an optional `model`
+  (`provider/model`). A role without a model takes the agent's model from the
+  config. Set `model` when the run must use a particular one.
+- `inputs`: strings, each `required` or with a `default`.
+- `limits` (optional): `agent_starts` (default 50), `minutes` (240), `parallel`
+  (4 steps at once).
+- `timeout_secs` (optional on `agent`, `command` and `check`): defaults 3600 for
+  an agent and 120 for a command.
+- `layout` (optional): ignored by the runner.
+- Unknown fields are errors, so a typo cannot change behaviour. A file with a
+  byte-order mark loads. A step id written twice is an error.
+
+| Step | Exits |
+| --- | --- |
+| `agent` | `done`: the agent completed. `failed`: error, timeout, a reply cut off by the provider, or the agent was cancelled on its own |
+| `command` | `done`: exit code 0. `failed`: any other code, timeout, refused or could not start |
+| `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. A reply that does not parse, or an agent that errors, is `uncertain` |
+| `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
+| `approval` | `approved`, `rejected` |
+
+### 19H.2 Templates
+
+`{{inputs.<name>}}` and `{{steps.<id>.output}}` work in prompts and approval
+messages. Any other `{{...}}` is an error. Templates are not allowed in `run`,
+so no text can be injected into a shell command. An inserted step output is
+wrapped in a tag that says it is data, not instructions, and is cut at 32 KB
+with a visible note. A step may read steps on a path leading to it; a step that
+did not run reads as "(step <id> did not run)". A step in a loop may read the
+check that repeats it (empty on the first attempt). The output of a check is its
+reason; of an approval, the person's note. Input values and step outputs are
+inserted as plain text and never expanded again.
+
+### 19H.3 Rules
+
+1. Steps with no incoming link start first.
+2. When a step finishes, the links that match its exit fire; its others are dead.
+3. A step runs when none of its incoming links is undecided and at least one
+   fired. If all are dead it is skipped and its own links become dead. This
+   covers parallel joins and either/or branches.
+4. An unlinked `done`, `confirmed` or `approved` ends that path successfully.
+5. An unlinked `failed`, `contradicted`, `uncertain` or `rejected` fails the run:
+   no new step starts, and running steps finish and are recorded.
+6. The run completes when nothing is running, waiting or ready.
+
+`repeat` is allowed only on a `check`. Only `contradicted` triggers it: the loop
+body (`from`, the check and every step between them) is reset and run again,
+until `max_attempts` (2 to 10) attempts are used; then `contradicted` follows its
+link or fails the run. `uncertain` never repeats, because running side effects
+again after an unknown result could do harm. Loops may nest.
+
+Limits: when `agent_starts` is reached no further agent step starts and the run
+fails; running steps finish. When `minutes` is reached running steps are
+cancelled and the run fails. `minutes` counts only time when a runner is
+active, so waiting for approval is free. Both totals carry over a `resume`.
+
+Validation (`validate`, and before every `run`) reports all errors together:
+unknown role, step, exit, template or agent name; a missing field; a bad step
+id (lowercase letters, digits, `-`, `_`); a cycle; duplicate links; no steps;
+`repeat.from` not before the check; `max_attempts` outside 2 to 10; a link from
+inside a loop to a step outside it other than from its check; overlapping loops.
+A warning is shown when two steps can run in parallel and both can change files,
+because all steps share one working folder.
+
+### 19H.4 Commands
+
+| Command | Does |
+| --- | --- |
+| `list` | Workflows found, with scope and description |
+| `show <name>` | Steps in order, with the agents, commands and approvals |
+| `validate <name>` | Errors and warnings |
+| `run <name> [key=value ...]` | Lists the agents and commands first, then starts a run and prints its id |
+| `runs` | Recent runs |
+| `status [run]` | Each step's state, attempt, duration and session; the latest run by default |
+| `approve <run> [step] [note]` | Approves. The step is needed only when several wait |
+| `reject <run> [step] [note]` | Rejects |
+| `cancel <run>` | Stops a run |
+| `resume <run>` | Continues an interrupted run |
+
+A run can be named by a unique prefix of its id. Put `--` before a note that
+starts with `-`.
+
+On the command line `run`, `resume`, `approve` and `reject` stay in the
+foreground while they advance a run. Log lines go to standard error; add
+`2>/dev/null` or `--log-level error` for quiet output. Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Completed; or a command that advances no run succeeded (a decision that is only stored, `list`, `show`, ...) |
+| 1 | The run failed or was cancelled, or another process took it over |
+| 2 | Usage or validation error, an unknown run, a refused decision |
+| 3 | The run waits for an approval |
+| 130 | Interrupted with Ctrl+C |
+
+`--yes` is not remembered: pass it again on each command that advances a run.
+Closing the application interrupts its runs.
+
+### 19H.5 Permissions
+
+- **Agent steps** run under the existing sub-agent rule
+  (`docs/howtos/permissions.md` 7.3): they can edit files and run commands
+  without asking, with or without `--yes`. Deny rules, path guards and hooks
+  still apply to them. Starting a workflow is the consent, which is why `run`
+  lists the agents and commands first. Read the file before running it.
+- **Command steps** are judged as a `Bash` call of the default agent. In the app
+  they ask the person like any command. On the command line nothing ever asks:
+  a command fails its step at once, naming the command, unless a permission rule
+  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but the
+  deny rules of the default agent (`agent.<name>.permission`) still hold. A
+  program on the safe list also skips the general deny rules. An approval by a
+  hook or the security analyzer does not count.
+- **Approval steps** can only be answered by a person, in the app or at a real
+  terminal: `cdmn workflow approve` and `reject` refuse (exit 2) when standard
+  input or output is not a terminal, which an agent's shell never has. There is
+  no timeout. The terminal rule stops scripts and ordinary agent commands; it
+  is not a security boundary against a program that deliberately uses or
+  imitates your terminal.
+
+### 19H.6 Storage, ownership and recovery
+
+Runs are stored in the session database (`workflow_runs`, `workflow_steps`),
+with a copy of the workflow text, so editing the file never changes a run that
+has started. Each run has a session of kind `Workflow` that holds its step
+sessions; step output never enters the model context of the session that
+started the run. A run keeps working in the folder it started in, and only
+that folder continues it: `approve`, `reject` and `resume` (in the app and in
+`cdmn workflow`) from any other folder are refused, in the CLI with exit code 2
+and "This run belongs to <folder>. Run this command there.", because the
+config, permission rules and agents of the folder that advances a run apply to
+its steps. `status`, `runs` and `cancel` work from any folder.
+
+Run status: `running`, `waiting` (only approvals remain; nothing is held in
+memory), `interrupted`, `completed`, `failed`, `cancelled`. One runner owns a
+run and writes a heartbeat every 2 seconds. After Ctrl+C in `cdmn workflow`
+the run can be resumed at once (exit code 130). After a crash, a killed
+process or closing the app, which does not release its runs, it shows as
+`interrupted` once the heartbeat is 60 seconds old, so `resume` works about a
+minute later. `resume` repeats the unfinished steps,
+which may repeat changes they already made; `status` warns of this. Approving
+an interrupted run only stores the decision until `resume`.
+
+`cancel` stops new steps, cancels running agents and their sub-agents and drops
+running commands. Dropping a command ends its whole process tree, with one
+limit on Windows: programs that Git for Windows started through `exec` (such as
+`sleep` or a nested `bash`) can keep running after the step is stopped.
 
 ---
 

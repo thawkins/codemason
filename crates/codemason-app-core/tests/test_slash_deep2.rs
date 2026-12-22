@@ -384,6 +384,28 @@ async fn alog_delete_with_yes_removes_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn alog_list_shows_a_deleted_run_as_expired() {
+    // FR-016: deleting a run leaves a record of the deletion.
+    let (_g, _e, _t, mut app) = isolated_app();
+    seed_alog_run("run-gone");
+
+    app.execute_slash_command("/alog delete run-gone --yes")
+        .await;
+    app.execute_slash_command("/alog list").await;
+
+    assert_eq!(app.status, "alog: list");
+    let msg = last_message(&app);
+    assert!(msg.contains("empty (no runs)"), "no live runs: {msg}");
+    assert!(msg.contains("Expired runs"), "expired section: {msg}");
+    assert!(msg.contains("run-gone"), "expired run id: {msg}");
+    assert!(
+        msg.contains("deleted via /alog delete --yes"),
+        "expiry reason: {msg}"
+    );
+    assert!(msg.contains("| 2 |"), "event count: {msg}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn alog_delete_without_yes_is_refused() {
     let (_g, _e, _t, mut app) = isolated_app();
     seed_alog_run("run-guard");

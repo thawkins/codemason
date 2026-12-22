@@ -1371,7 +1371,7 @@ async fn reverse_spec_scaffold_refusal_reports_and_continues() {
 
     let mut app = slash_support::app_with_session();
     app.execute_slash_command(&format!(
-        "/spec reverse octocat/Hello-World --language rust --type cmdline --folder {}",
+        "/spec reverse octocat/Hello-World --language rust --type cmdline --folder \"{}\"",
         blocked.display()
     ))
     .await;

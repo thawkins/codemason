@@ -224,6 +224,11 @@ pub struct SessionView {
     /// `/spec create` writes `specs/<name>/` inside the scaffolded project
     /// rather than the invoking directory (FR-027).
     pub pending_reverse_create_folder: Option<String>,
+    /// What the model has answered so far in the turn that
+    /// [`Self::pending_reverse_create`] waits for. Kept apart from
+    /// `messages`, where replies of commands, notices and workflow reports
+    /// look like the model's own text.
+    pub pending_reverse_answer: String,
     /// Active `/spec impl` run, if any. Drives tasks one at a time: after each
     /// agent turn ends, the TUI checks the just-run task's status and, if
     /// completed, dispatches the next task's prompt.
@@ -503,6 +508,7 @@ impl SessionView {
             rollback_result: Arc::new(std::sync::Mutex::new(None)),
             pending_reverse_create: None,
             pending_reverse_create_folder: None,
+            pending_reverse_answer: String::new(),
             spec_impl_state: None,
             active_spec: None,
             autopilot_enabled: false,

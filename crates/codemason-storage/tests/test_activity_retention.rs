@@ -254,3 +254,102 @@ fn expired_run_does_not_affect_other_runs() {
     assert_eq!(log.run_status(&run_b).unwrap(), RunStatus::Completed);
     assert_eq!(log.read_run(&run_b).unwrap().len(), 2);
 }
+
+/// Seed `run` with `n` model messages.
+fn seed(log: &ActivityLog, run: &str, n: usize) -> RunId {
+    let run_id = RunId::from(run);
+    for i in 0..n {
+        log.record_model_message(&run_id, "user", format!("m{i}"), None)
+            .expect("msg");
+    }
+    run_id
+}
+
+#[test]
+fn expire_run_keeps_an_expiry_record() {
+    // FR-016: the run's events go, but the record of the expiry stays.
+    let log = ActivityLog::open_in_memory().expect("open");
+    let run = seed(&log, "run-kept", 2);
+
+    log.expire_run(&run, "deleted via /alog delete --yes")
+        .expect("expire");
+
+    assert!(!log.list_runs().unwrap().contains(&run), "run is gone");
+    let records = log.recent_expiries(10).expect("expiries");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    assert_eq!(record.run_id, run);
+    assert_eq!(record.reason, "deleted via /alog delete --yes");
+    assert_eq!(record.event_count, 2);
+    // NFR-003: the record carries the self-describing lifecycle event.
+    assert_eq!(record.event.run_id, run);
+    assert_eq!(
+        record.event.kind,
+        EventKind::Lifecycle {
+            event: "expired: deleted via /alog delete --yes".to_string()
+        }
+    );
+    assert_eq!(record.expired_at, record.event.timestamp);
+}
+
+#[test]
+fn expire_runs_older_than_keeps_a_record_per_run() {
+    let log = ActivityLog::open_in_memory().expect("open");
+    seed(&log, "run-a", 1);
+    seed(&log, "run-b", 3);
+
+    let expired = log
+        .expire_runs_older_than(chrono::Duration::seconds(0))
+        .expect("expire");
+    assert_eq!(expired.len(), 2);
+
+    let mut records = log.recent_expiries(10).expect("expiries");
+    records.sort_by(|a, b| a.run_id.as_str().cmp(b.run_id.as_str()));
+    let summary: Vec<(&str, &str, u64)> = records
+        .iter()
+        .map(|r| (r.run_id.as_str(), r.reason.as_str(), r.event_count))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("run-a", "retention limit", 1),
+            ("run-b", "retention limit", 3)
+        ]
+    );
+}
+
+#[test]
+fn archive_run_keeps_an_expiry_record() {
+    let log = ActivityLog::open_in_memory().expect("open");
+    let run = seed(&log, "run-archived", 1);
+
+    log.archive_run(&run, "archived").expect("archive");
+
+    let records = log.recent_expiries(10).expect("expiries");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].run_id, run);
+    assert_eq!(records[0].reason, "archived");
+    assert_eq!(records[0].event_count, 1);
+}
+
+#[test]
+fn recent_expiries_is_newest_first_and_limited() {
+    let log = ActivityLog::open_in_memory().expect("open");
+    for name in ["run-1", "run-2", "run-3"] {
+        let run = seed(&log, name, 1);
+        log.expire_run(&run, "test").expect("expire");
+    }
+
+    let records = log.recent_expiries(2).expect("expiries");
+    let ids: Vec<&str> = records.iter().map(|r| r.run_id.as_str()).collect();
+    assert_eq!(ids, vec!["run-3", "run-2"]);
+}
+
+#[test]
+fn recent_expiries_is_empty_for_a_new_log() {
+    let log = ActivityLog::open_in_memory().expect("open");
+    assert_eq!(
+        log.recent_expiries(10).expect("expiries"),
+        [] as [codemason_storage::ExpiryRecord; 0]
+    );
+}

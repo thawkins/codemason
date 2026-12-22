@@ -271,8 +271,12 @@ async fn test_deck_command_include_old_adds_unchanged_element_slides() {
 async fn test_deck_command_out_flag_writes_to_the_named_path() {
     let (dir, mut app) = fixture("out");
     let out = dir.path().join("named-deck.md");
-    app.execute_slash_command(&format!("/research deck deckspec --out {}", out.display()))
-        .await;
+    // Quoted: the checkout's path can contain a space.
+    app.execute_slash_command(&format!(
+        "/research deck deckspec --out \"{}\"",
+        out.display()
+    ))
+    .await;
     let text = card_report(&drain(&app).await);
     assert!(out.is_file(), "the named path must receive the deck");
     assert!(
@@ -289,8 +293,11 @@ async fn test_deck_command_existing_deck_without_force_is_refused() {
     let out = dir.path().join("named-deck.md");
     std::fs::write(&out, "previous deck").expect("the existing deck is writable");
 
-    app.execute_slash_command(&format!("/research deck deckspec --out {}", out.display()))
-        .await;
+    app.execute_slash_command(&format!(
+        "/research deck deckspec --out \"{}\"",
+        out.display()
+    ))
+    .await;
     let events = drain(&app).await;
     let text = card_report(&events);
     // The refusal ends the run: a terminal failure report names the reason

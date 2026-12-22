@@ -14,7 +14,7 @@
 //! ## Why not `setrlimit`?
 //!
 //! True per-process resource limits (`RLIMIT_NPROC`, `RLIMIT_CPU`, etc.)
-//! require [`std::os::unix::process::CommandExt::pre_exec`], which is an
+//! require `std::os::unix::process::CommandExt::pre_exec`, which is an
 //! `unsafe` function.  The workspace has `unsafe_code = "deny"`, so we use
 //! application-level concurrency control instead.  This gives us bounded
 //! parallelism (preventing fork-bomb scenarios) and graceful back-pressure

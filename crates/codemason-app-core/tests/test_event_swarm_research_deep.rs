@@ -126,15 +126,13 @@ async fn message_end_cancelled_consumes_pending_reverse_create_folder() {
 #[tokio::test]
 async fn message_end_reverse_create_with_folder_chains_into_spec_create() {
     let mut app = new_app("s1");
-    app.session.messages.push(Message::new(
-        "s1",
-        Role::Assistant,
-        vec![MessagePart::Text {
-            text: "Build a widget service.".to_string(),
-        }],
-    ));
     app.session.pending_reverse_create = Some("newspec".to_string());
     app.session.pending_reverse_create_folder = Some("/tmp/scaffold".to_string());
+    app.handle_event(Event::TextDelta {
+        session_id: "s1".to_string(),
+        text: "Build a widget service.".to_string(),
+    })
+    .await;
 
     app.handle_event(Event::MessageEnd {
         session_id: "s1".to_string(),

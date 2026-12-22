@@ -602,7 +602,12 @@ fn git_run(args: &[&str], cwd: Option<&Path>, watch: Option<(&Path, u64)>) -> Re
 
     let verb = args.first().copied().unwrap_or("git");
     let mut command = std::process::Command::new("git");
+    // Windows git refuses paths over MAX_PATH (260) unless `core.longpaths` is
+    // on, and the store's `.add-staging/<unique>` layout under a long profile
+    // path crosses that limit, failing the clone with `Filename too long`.
+    // Harmless elsewhere, so it is passed unconditionally.
     command
+        .args(["-c", "core.longpaths=true"])
         .args(args)
         // Never prompt for credentials; a private repo fails instead of hanging.
         .env("GIT_TERMINAL_PROMPT", "0")

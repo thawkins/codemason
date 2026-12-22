@@ -831,7 +831,7 @@ impl ToolDispatchPipeline {
 /// Matched as a prefix: the layer's refusals start the message, while a tool's
 /// own OS error ("...: Permission denied (os error 13)") only contains the
 /// phrase and is a tool failure, not a permission decision.
-fn is_permission_denial(err_msg: &str) -> bool {
+pub(crate) fn is_permission_denial(err_msg: &str) -> bool {
     let lower = err_msg.to_ascii_lowercase();
     lower.starts_with("permission denied") || lower.starts_with("checkpoint denied")
 }

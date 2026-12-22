@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "name": "implement-and-review",
+  "description": "Build a change, test it, review it, then ask me.",
+  "inputs": { "goal": { "required": true } },
+  "roles": {
+    "builder": { "agent": "general" },
+    "reviewer": { "agent": "general" }
+  },
+  "limits": { "agent_starts": 20, "minutes": 120, "parallel": 4 },
+  "steps": {
+    "build": {
+      "type": "agent",
+      "role": "builder",
+      "prompt": "Implement: {{inputs.goal}}\nEarlier review, if any: {{steps.review.output}}"
+    },
+    "test": { "type": "command", "run": "cargo nextest run", "timeout_secs": 1500 },
+    "review": {
+      "type": "check",
+      "role": "reviewer",
+      "prompt": "Does the change meet this goal? {{inputs.goal}}",
+      "repeat": { "from": "build", "max_attempts": 3 }
+    },
+    "accept": { "type": "approval", "message": "Accept this change?" }
+  },
+  "links": [
+    { "from": "build", "on": "done", "to": "test" },
+    { "from": "test", "on": "done", "to": "review" },
+    { "from": "review", "on": "confirmed", "to": "accept" },
+    { "from": "review", "on": "uncertain", "to": "accept" }
+  ],
+  "layout": { "build": [0, 0], "test": [240, 0], "review": [480, 0], "accept": [720, 0] }
+}

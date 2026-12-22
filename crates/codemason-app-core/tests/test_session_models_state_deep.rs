@@ -877,6 +877,29 @@ async fn paste_outside_scope_image_attaches_with_a_warning() {
 }
 
 #[tokio::test]
+async fn paste_image_inside_the_project_in_another_spelling_has_no_warning() {
+    let (_g, _e, temp, mut app) = isolated_app();
+    app.cwd_path = temp.path().to_path_buf();
+    std::fs::write(temp.path().join("shot.png"), b"png").expect("write image");
+    let png = temp
+        .path()
+        .canonicalize()
+        .expect("canonical")
+        .join("shot.png");
+    assert!(!png.starts_with(&app.cwd_path), "the spelling differs");
+    let _guard = codemason_app_core::clipboard::ClipboardTestOverrideGuard::new(
+        png.to_string_lossy().to_string(),
+    );
+
+    app.handle_key_event(key_mod(KeyCode::Char('v'), KeyModifiers::ALT))
+        .await;
+
+    assert_eq!(app.session.pending_attachments, vec![png]);
+    let logged = |text: &str| app.log_entries.iter().any(|e| e.message.contains(text));
+    assert!(!logged("outside the working directory and home"));
+}
+
+#[tokio::test]
 async fn spool_log_window_history_writes_the_visible_log() {
     let (_g, _e, temp, mut app) = isolated_app();
     let spool = temp.path().join("logwindow.log");

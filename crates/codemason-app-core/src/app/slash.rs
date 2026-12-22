@@ -3,6 +3,7 @@
 mod drift;
 mod spec;
 mod team;
+mod workflow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -30,7 +31,7 @@ use crate::app::state::{
 // Helpers
 use crate::app::helpers::{
     activity_log_db_path, is_cancellable, open_verified_alog, parse_alog_run_id_yes,
-    parse_swarm_args, short_id, short_run_id, short_session_id,
+    parse_swarm_args, push_alog_expiries, short_id, short_run_id, short_session_id,
 };
 use crate::app::swarm_team_test::SWARM_TEST_GOAL;
 use crate::app::toolchain;
@@ -1012,6 +1013,10 @@ impl App {
             // Mirrors the subcommands the `/review` arm handles (spec `prreview`).
             "review" => &["on", "off", "model", "status", "help"],
             "drift" => &["on", "off", "label", "export", "help"],
+            "workflow" => &[
+                "list", "show", "validate", "run", "runs", "status", "approve", "reject", "cancel",
+                "resume", "help",
+            ],
             "skill" => &["list", "help"],
             "backend" => &["show", "local", "docker", "podman", "remote", "help"],
             "automation" => &["list", "runs", "run", "help"],
@@ -2995,7 +3000,10 @@ impl App {
             };
 
             if runs.is_empty() {
-                return Ok("From: /alog list\n\nThe activity log is empty (no runs).".to_string());
+                let mut output =
+                    "From: /alog list\n\nThe activity log is empty (no runs).\n".to_string();
+                push_alog_expiries(&mut output, &log);
+                return Ok(output);
             }
 
             let mut output = String::from(
@@ -3041,6 +3049,7 @@ impl App {
                 ));
             }
 
+            push_alog_expiries(&mut output, &log);
             Ok(output)
         });
 
@@ -3750,6 +3759,7 @@ impl App {
             "security" | "security-analyzer" => self.handle_security_command(args),
             // -- /drift -----------------------------------------------------
             "drift" => self.handle_drift_command(args).await,
+            "workflow" => self.handle_workflow_command(args).await,
             // -- /prompt ----------------------------------------------------
             "prompt" => self.handle_prompt_command(args),
             // /toolchain: language toolchain presence report (FR-002)

@@ -65,6 +65,7 @@ pub mod tool;
 pub mod trigger;
 pub mod updater;
 pub mod user_command;
+pub mod workflow;
 
 /// Shared helpers for the `!`-prefixed bang-command feature (CLI + TUI).
 pub mod bang_command;

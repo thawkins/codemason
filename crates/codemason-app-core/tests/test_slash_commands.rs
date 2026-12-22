@@ -2980,7 +2980,7 @@ async fn test_slash_spec_reverse_folder_scaffolds_project() {
 
     app.execute_slash_command(&format!(
         "/spec reverse octocat/Hello-World --language rust --type cmdline \
-         --folder {}",
+         --folder \"{}\"",
         dir.display()
     ))
     .await;
