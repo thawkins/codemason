@@ -832,6 +832,95 @@ async fn one_action_at_a_time() {
     assert_eq!(f.stored(&id, "b"), STILL_WAITING);
 }
 
+/// Between the end of an action and the next read, the pane still shows the
+/// decided step as waiting.
+#[tokio::test]
+async fn second_click_does_not_act_on_the_old_view() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept", "publish"])).await;
+    f.show(&id).await;
+    assert!(!f.app.workflow_actions_blocked());
+    f.app.request_workflow_action(approve("accept", ""));
+    assert!(f.app.workflow_actions_blocked());
+    f.finish_action().await;
+    assert_eq!(shown_state(&f.app, "accept"), Some(StepState::Waiting));
+    assert!(f.app.workflow_actions_blocked());
+    f.app.request_workflow_action(approve("accept", ""));
+    assert!(!f.app.workflow_action_running(), "it acted on the old view");
+    assert_eq!(f.app.workflow_pane.action_error, None);
+
+    f.finish_reads().await;
+    assert!(!f.app.workflow_actions_blocked());
+    f.act(approve("publish", "")).await;
+    assert_eq!(f.stored(&id, "publish").1, "approved");
+}
+
+#[tokio::test]
+async fn read_from_before_the_end_of_an_action_does_not_allow_the_next() {
+    let mut f = Fixture::new();
+    f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
+    f.show("run").await;
+    let_refresh_time_pass(&mut f.app);
+    f.app.refresh_workflow_pane();
+    assert!(f.app.workflow_pane.is_reading());
+    let older = f.app.workflow_pane.read_at;
+    f.app.request_workflow_action(WorkflowPaneAction::Cancel);
+    f.app.workflow_pane.fail_action();
+    f.finish_action().await;
+
+    // The pass that adopts the older read starts the next one.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while f.app.workflow_pane.read_at == older {
+        assert!(f.app.workflow_actions_blocked());
+        assert!(Instant::now() < deadline, "the older read never landed");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        f.app.refresh_workflow_pane();
+    }
+    assert!(
+        f.app.workflow_actions_blocked(),
+        "the older read is adopted"
+    );
+    f.finish_reads().await;
+    assert!(!f.app.workflow_actions_blocked());
+}
+
+#[tokio::test]
+async fn failed_read_blocks_actions_until_one_succeeds() {
+    let mut f = Fixture::new();
+    f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
+    f.show("run").await;
+    let sql = |app: &App, sql: &str| {
+        let conn = app.storage.conn_lock_for_test().expect("connection");
+        conn.execute_batch(sql).expect("sql");
+    };
+    f.app.request_workflow_action(WorkflowPaneAction::Cancel);
+    f.app.workflow_pane.fail_action();
+    sql(&f.app, "ALTER TABLE workflow_steps RENAME TO hidden_steps;");
+    f.finish_action().await;
+    f.finish_reads().await;
+    assert!(f.app.workflow_pane.error.is_some());
+    assert!(f.app.workflow_actions_blocked());
+
+    sql(&f.app, "ALTER TABLE hidden_steps RENAME TO workflow_steps;");
+    let_refresh_time_pass(&mut f.app);
+    f.finish_reads().await;
+    assert_eq!(f.app.workflow_pane.error, None);
+    assert!(!f.app.workflow_actions_blocked());
+}
+
+#[tokio::test]
+async fn ended_action_blocks_only_its_own_run() {
+    let mut f = Fixture::new();
+    f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
+    f.store_run("other", &f.folder(), &approvals(&["accept"]), 2);
+    f.show("run").await;
+    f.app.request_workflow_action(WorkflowPaneAction::Cancel);
+    f.show("other").await;
+    assert!(f.app.workflow_actions_blocked(), "one action at a time");
+    f.finish_action().await;
+    assert!(!f.app.workflow_actions_blocked());
+}
+
 #[tokio::test]
 async fn action_keeps_the_run_and_step_it_was_requested_for() {
     let mut f = Fixture::new();
@@ -911,6 +1000,13 @@ async fn hidden_pane_still_adopts_its_action() {
     f.finish_action().await;
     let row = f.app.storage.workflow_run("run").expect("read");
     assert!(row.expect("the run").cancel_requested);
+
+    // The old view takes no action, and nobody wakes up to replace it.
+    assert!(f.app.workflow_actions_blocked());
+    assert!(!f.app.workflow_pane.is_reading());
+    assert_eq!(f.app.next_periodic_due(), None);
+    f.show("run").await;
+    assert!(!f.app.workflow_actions_blocked());
 }
 
 #[tokio::test]
@@ -922,6 +1018,7 @@ async fn action_that_dies_does_not_block_the_next() {
     f.app.workflow_pane.fail_action();
     f.finish_action().await;
     assert!(f.action_error().contains("unexpectedly"));
+    f.finish_reads().await;
     assert_eq!(f.stored(&id, "accept"), STILL_WAITING);
     f.act(approve("accept", "")).await;
     assert_eq!(f.stored(&id, "accept").1, "approved");
@@ -937,8 +1034,9 @@ async fn step_session_opens_or_says_why_not() {
     assert_eq!(f.app.session.session_id.as_deref(), Some(SESSION));
 
     let row = f.app.storage.workflow_run(&id).expect("read").expect("run");
+    f.app.workflow_pane.action_error = Some("refused".to_string());
     f.app.open_workflow_step_session(&row.run_session_id);
-    assert_eq!(f.app.workflow_pane.action_error, None);
+    assert_eq!(f.action_error(), "refused", "it is about an action");
     assert_eq!(f.app.session.session_id, Some(row.run_session_id));
     assert!(f.app.workflow_pane.shown);
 }

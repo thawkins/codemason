@@ -22,7 +22,9 @@ use codemason_storage::CancelOutcome;
 
 use super::App;
 use crate::app::state::LogLevel;
-use crate::workflow_pane::{ActionResult, PaneRead, RunView, RunningAction, WorkflowPaneAction};
+use crate::workflow_pane::{
+    ActionResult, EndedAction, PaneRead, RunView, RunningAction, WorkflowPaneAction,
+};
 
 /// How many runs the pane offers.
 const LISTED_RUNS: usize = 20;
@@ -82,6 +84,9 @@ impl App {
         self.workflow_pane.read_at = Some(Instant::now());
         self.workflow_pane.read_again = false;
         self.workflow_pane.read_folder.clone_from(&folder);
+        if let Some(ended) = &mut self.workflow_pane.ended_action {
+            ended.read_since = true;
+        }
         let service = self.workflow_service();
         let asked = self.workflow_pane.selected_run.clone();
         let slot = Arc::clone(&self.workflow_pane.slot);
@@ -94,7 +99,8 @@ impl App {
     /// Do `action` on the shown run, in the background. Selecting something
     /// else meanwhile does not change what it is done on.
     ///
-    /// Ignored while another action runs and when the run does not allow it.
+    /// Ignored while [`Self::workflow_actions_blocked`] and when the run does
+    /// not allow it.
     /// A refusal is shown in
     /// [`action_error`](crate::workflow_pane::WorkflowPane::action_error).
     ///
@@ -104,7 +110,7 @@ impl App {
     ///
     /// * `action` - what to do; a decision names its step.
     pub fn request_workflow_action(&mut self, action: WorkflowPaneAction) {
-        if self.workflow_action_running() {
+        if self.workflow_actions_blocked() {
             return;
         }
         let Some(view) = self.workflow_pane.run.as_ref() else {
@@ -150,10 +156,19 @@ impl App {
     }
 
     /// Whether an action of the workflow pane runs, or its result is not
-    /// adopted yet. No other is started until then.
+    /// adopted yet. See [`Self::workflow_actions_blocked`] for whether another
+    /// can start.
     #[must_use]
     pub fn workflow_action_running(&self) -> bool {
         self.workflow_pane.action.is_some()
+    }
+
+    /// Whether the shown run takes no action now: one runs, or the run is
+    /// still shown as it was before the last one. Buttons are disabled
+    /// meanwhile, so that a second click does not act on an old view.
+    #[must_use]
+    pub fn workflow_actions_blocked(&self) -> bool {
+        self.workflow_action_running() || self.workflow_pane.is_outdated()
     }
 
     /// Adopt the result of a finished action of the workflow pane: follow a
@@ -166,6 +181,10 @@ impl App {
             return;
         };
         self.workflow_pane.read_again = true;
+        self.workflow_pane.ended_action = Some(EndedAction {
+            run_id: action.run_id.clone(),
+            read_since: false,
+        });
         let result = match action.task.await {
             Ok(result) => result.map_err(|e| e.to_string()),
             Err(e) => {
@@ -209,7 +228,9 @@ impl App {
     ///
     /// * `session_id` - the session of one of the step's attempts.
     pub fn open_workflow_step_session(&mut self, session_id: &str) {
-        self.workflow_pane.action_error = self.switch_to_session(session_id).err();
+        if let Err(e) = self.switch_to_session(session_id) {
+            self.workflow_pane.action_error = Some(e);
+        }
     }
 }
 

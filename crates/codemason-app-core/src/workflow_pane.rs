@@ -329,6 +329,16 @@ pub(crate) struct RunningAction {
     pub(crate) task: JoinHandle<Result<(String, ActionResult), WorkflowError>>,
 }
 
+/// An action that has ended, while what is shown can be older than its end.
+#[derive(Debug)]
+pub(crate) struct EndedAction {
+    /// Id of the run it was done on.
+    pub(crate) run_id: String,
+    /// Whether a read has started since. There is one read at a time, so the
+    /// next one to land is that read or a later one.
+    pub(crate) read_since: bool,
+}
+
 /// The state of the workflow pane.
 #[derive(Debug, Default)]
 pub struct WorkflowPane {
@@ -362,6 +372,8 @@ pub struct WorkflowPane {
     pub(crate) slot: Arc<Mutex<Option<PaneRead>>>,
     /// The action in flight. There is one at a time.
     pub(crate) action: Option<RunningAction>,
+    /// The last action, until a read that started after it has succeeded.
+    pub(crate) ended_action: Option<EndedAction>,
 }
 
 impl WorkflowPane {
@@ -383,6 +395,14 @@ impl WorkflowPane {
         if let Some(action) = &self.action {
             action.task.abort();
         }
+    }
+
+    /// Whether the shown run was read before the last action on it ended.
+    pub(crate) fn is_outdated(&self) -> bool {
+        self.ended_action
+            .as_ref()
+            .zip(self.run.as_ref())
+            .is_some_and(|(ended, view)| ended.run_id == view.report.run.id)
     }
 
     /// The session that shows the run in `run_session` while an action may be
@@ -447,6 +467,7 @@ impl WorkflowPane {
             }
         };
         self.error = None;
+        self.ended_action.take_if(|ended| ended.read_since);
         if let Some(run) = &run {
             // The full id: what was asked for can be only its start.
             self.selected_run = Some(run.report.run.id.clone());
