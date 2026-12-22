@@ -59,6 +59,7 @@ pub mod team_task_complete;
 pub mod team_task_create;
 pub mod team_task_list;
 pub mod team_wait;
+pub mod team_write_job;
 /// Sub-agent wait tool.
 pub mod wait_agents;
 

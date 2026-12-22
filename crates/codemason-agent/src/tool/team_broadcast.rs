@@ -91,40 +91,40 @@ impl Tool for TeamBroadcastTool {
         // its own `flock`, so there is no contention between recipients and
         // the pushes can run in parallel on the tokio blocking pool. We
         // construct one `MailboxMessage` per recipient up-front (the only
-        // field that differs is `to`) and move each into its own async task.
-        let succeeded: Vec<String> = Vec::with_capacity(active.len());
-        let failed: Vec<Value> = Vec::with_capacity(active.len());
+        // field that differs is `to`) and move each into its own blocking job.
+        //
+        // Issue #70: every push is spawned on the blocking pool before the
+        // first await, so a cancelled call cannot deliver to some recipients
+        // and drop the rest: each spawned push runs to its end.
         let sender_session = ctx.session_id.clone();
-        let push_futs = active.iter().map(|(agent_id, name)| {
-            let team_dir = team_dir.clone();
-            let from = from.clone();
-            let agent_id = agent_id.clone();
-            let name = name.clone();
-            let content = content.to_string();
-            let sender_session = sender_session.clone();
-            async move {
-                let outcome = Mailbox::open(&team_dir, &agent_id).and_then(|mailbox| {
-                    // SEC-codemason-team-003 (SECTASKS T-018): authenticated
-                    // sender session id, so a spoofed `from: "lead"` is
-                    // detectable and rejected at push time.
-                    mailbox.push(
-                        MailboxMessage::new(
-                            from,
-                            agent_id.clone(),
-                            MessageType::Broadcast,
-                            content,
-                        )
-                        .with_sender_session(&sender_session),
-                    )
-                });
-                (agent_id, name, outcome)
-            }
-        });
-        let results = join_all(push_futs).await;
+        let push_jobs: Vec<_> = active
+            .iter()
+            .map(|(agent_id, _)| {
+                let team_dir = team_dir.clone();
+                // SEC-codemason-team-003 (SECTASKS T-018): authenticated
+                // sender session id, so a spoofed `from: "lead"` is
+                // detectable and rejected at push time.
+                let message = MailboxMessage::new(
+                    from.clone(),
+                    agent_id.clone(),
+                    MessageType::Broadcast,
+                    content,
+                )
+                .with_sender_session(&sender_session);
+                let agent_id = agent_id.clone();
+                tokio::task::spawn_blocking(move || {
+                    Mailbox::open(&team_dir, &agent_id)?.push(message)
+                })
+            })
+            .collect();
+        let results = join_all(push_jobs).await;
 
-        let mut succeeded = succeeded;
-        let mut failed = failed;
-        for (agent_id, name, outcome) in results {
+        let mut succeeded: Vec<String> = Vec::with_capacity(active.len());
+        let mut failed: Vec<Value> = Vec::with_capacity(active.len());
+        for ((agent_id, name), outcome) in active.iter().cloned().zip(results) {
+            let outcome = outcome
+                .map_err(|e| anyhow::anyhow!("delivery job did not complete: {e}"))
+                .and_then(|pushed| pushed);
             match outcome {
                 Ok(()) => succeeded.push(agent_id),
                 Err(e) => failed.push(json!({

@@ -739,16 +739,4 @@ impl Mailbox {
         })
         .await?
     }
-
-    /// PERF-016 / PERF-020: `spawn_blocking` wrapper around
-    /// [`Mailbox::mark_all_read`].
-    pub async fn mark_all_read_blocking(&self, message_ids: Vec<String>) -> Result<usize> {
-        let team_dir = self.team_dir.clone();
-        let agent_id = self.agent_id.clone();
-        tokio::task::spawn_blocking(move || {
-            let mbox = Self::open(&team_dir, &agent_id)?;
-            mbox.mark_all_read(&message_ids)
-        })
-        .await?
-    }
 }

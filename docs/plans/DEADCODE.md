@@ -300,7 +300,9 @@ Progress:
   (mtime invalidation already covers it), and the unused PERF-016 wrappers
   `Mailbox::push_blocking` / `drain_unread_blocking` / `mark_read_blocking`
   / `read_all_blocking`, `TeamStore::save_blocking` and
-  `TaskStore::update_task_blocking`. Kept as test seams or accessors that
+  `TaskStore::update_task_blocking` (the last one,
+  `Mailbox::mark_all_read_blocking`, went with #70, which moved the team
+  tools' writes into one spawned job per tool instead). Kept as test seams or accessors that
   mirror a used sibling: `AcpClient::is_alive`, `AutomationService::get_run`,
   `ContainerBackend::injected_env_summary` (the secret-redaction tests read
   it), `RemoteBackend::has_url`, `HttpMcpClient::is_disconnected`, the

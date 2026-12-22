@@ -3,97 +3,67 @@
 //! FR-016: While the code index is disabled (not active), all graph
 //! sub-commands shall print the same "not active" message as existing
 //! `/codeindex` sub-commands and return without performing any work.
+//!
+//! The commands are driven through `App::execute_slash_command` with no index
+//! attached, so the guard is checked by what the user sees rather than by
+//! where it sits in the source (issue #67).
 
-use std::path::PathBuf;
+use codemason_app_core::app::App;
 
-fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(".."))
-}
+#[path = "support/mod.rs"]
+mod support;
 
-fn slash_rs_path() -> PathBuf {
-    workspace_root().join("crates/codemason-app-core/src/app/slash.rs")
-}
-
-/// The core "not active" message text (without the emoji prefix, which varies
-/// between literal  and \u{26a0}\u{fe0f} escape sequences).
+/// The core "not active" message text (without the warning prefix, which is
+/// `[warn]` for the queries and an emoji for `graph build`).
 const NOT_ACTIVE_MARKER: &str = "Code index is not active. Enable it first with `/codeindex on`";
 
-#[test]
-fn test_all_graph_query_subcommands_have_not_active_guard() {
-    let source = std::fs::read_to_string(slash_rs_path()).expect("read slash.rs");
+/// An app with a live session and no code index.
+fn app_without_index() -> App {
+    let mut app = support::make_app();
+    app.session.session_id = Some("codeindex-disabled".to_string());
+    app.code_index = None;
+    app.code_index_enabled = false;
+    app
+}
 
-    for subcmd in &["godnodes", "explain", "path", "communities"] {
-        let pattern = format!("\"{subcmd}\" =>");
-        let pos = source
-            .find(&pattern)
-            .unwrap_or_else(|| panic!("found `{subcmd}` sub-command"));
+/// Text of the most recent message in the message window.
+fn last_message(app: &App) -> String {
+    app.session
+        .messages
+        .last()
+        .map(codemason_types::message::Message::text_content)
+        .unwrap_or_default()
+}
 
-        // Search within a generous window for the guard (the sub-command
-        // implementation can be quite long before the else branch).
-        let window = &source[pos..pos + 6000];
+#[tokio::test]
+async fn test_graph_subcommands_without_index_print_not_active() {
+    for cmd in [
+        "/codeindex godnodes",
+        "/codeindex explain add_one",
+        "/codeindex path add_one helper",
+        "/codeindex communities",
+        "/codeindex graph build",
+        "/codeindex graph lang rust",
+    ] {
+        let mut app = app_without_index();
+        app.execute_slash_command(cmd).await;
+        assert_eq!(app.status, "codeindex: not active", "{cmd}");
+        let text = last_message(&app);
         assert!(
-            window.contains(NOT_ACTIVE_MARKER),
-            "Graph sub-command `{subcmd}` must have the disabled-index guard message"
-        );
-        assert!(
-            window.contains("\"codeindex: not active\""),
-            "Graph sub-command `{subcmd}` must set status to \"codeindex: not active\""
+            text.contains(NOT_ACTIVE_MARKER),
+            "{cmd} must print the not-active message, got: {text}"
         );
     }
 }
 
-#[test]
-fn test_graph_build_has_not_active_guard() {
-    let source = std::fs::read_to_string(slash_rs_path()).expect("read slash.rs");
-
-    let pos = source
-        .find("\"graph\" =>")
-        .expect("found `graph` sub-command");
-
-    // The graph block should contain the "not active" guard for the build
-    // sub-command.
-    let window = &source[pos..pos + 6000];
-    assert!(
-        window.contains(NOT_ACTIVE_MARKER),
-        "Graph build sub-command must have the disabled-index guard message"
-    );
-}
-
-#[test]
-fn test_not_active_message_matches_existing_subcommands() {
-    // FR-016: the "not active" message must be the SAME as the one used by
-    // existing codeindex sub-commands (e.g. reindex, rebuild).
-    let source = std::fs::read_to_string(slash_rs_path()).expect("read slash.rs");
-
-    // Count occurrences of the marker - there should be at least 6
-    // (reindex, graph build, godnodes, explain, path, communities, rebuild).
-    let count = source.matches(NOT_ACTIVE_MARKER).count();
-    assert!(
-        count >= 6,
-        "Expected at least 6 occurrences of the not-active message, found {count}"
-    );
-}
-
-#[test]
-fn test_not_active_guard_sets_status_correctly() {
-    // All graph sub-commands must set self.status to "codeindex: not active"
-    // when the index is disabled.
-    let source = std::fs::read_to_string(slash_rs_path()).expect("read slash.rs");
-
-    for subcmd in &["godnodes", "explain", "path", "communities"] {
-        let pattern = format!("\"{subcmd}\" =>");
-        let pos = source
-            .find(&pattern)
-            .unwrap_or_else(|| panic!("found `{subcmd}` sub-command"));
-
-        let window = &source[pos..pos + 6000];
-        assert!(
-            window.contains("\"codeindex: not active\".to_string()"),
-            "Graph sub-command `{subcmd}` must set status to \"codeindex: not active\""
-        );
+#[tokio::test]
+async fn test_not_active_message_matches_existing_subcommands() {
+    // FR-016: the graph commands print the SAME message as the older
+    // sub-commands (`reindex`, `rebuild`).
+    for cmd in ["/codeindex reindex", "/codeindex rebuild"] {
+        let mut app = app_without_index();
+        app.execute_slash_command(cmd).await;
+        let text = last_message(&app);
+        assert!(text.contains(NOT_ACTIVE_MARKER), "{cmd}: {text}");
     }
 }

@@ -4,6 +4,19 @@
 
 ### Changed
 
+- Team tools (#70): `team_approve_plan`, `team_submit_plan`,
+  `team_shutdown_ack`, `team_shutdown_teammate` (disk-only path),
+  `team_message`, `team_broadcast`, `team_cleanup`, `team_assign_task` and
+  `team_task_claim` no longer write the roster and mailboxes from the async
+  worker. Each runs its whole write sequence (status update, notification, id
+  bookkeeping) as one job spawned before any await
+  (`tool::team_write_job::run_blocking` / `run_detached`), so a tool-watchdog
+  cancel can lose the tool's output but cannot leave a teammate `Working` with
+  no verdict sent, a plan request with no recorded id, or a claimed task
+  missing from the roster. `team_read_messages` keeps its acknowledgement
+  synchronous: a spawned ack would still mark messages read after a cancel,
+  for output that never reached the caller. The unused
+  `Mailbox::mark_all_read_blocking` wrapper is removed (it had no tests).
 - GUI Tasks panel: cards are ordered active, blocked, to do, done, under a
   `2 of 5 done` line. Each card carries its number (`#3`), and a blocked card
   names the open tasks it waits on (`Blocked by #3 Write the docs`) instead of
@@ -29,7 +42,11 @@
   Stale intra-doc links point at the item's current path, and links to items
   that are private on purpose or gone are plain code text. Doc comments only
   (#69).
-
+- Sessions sidebar: a pull/merge request opened from a session is counted on
+  its row as soon as it is bound, instead of after the next forge poll (#78).
+- `/codeindex`: the `graph`, `godnodes`, `explain`, `path` and `communities`
+  sub-commands are methods of their own; their guard tests now run the
+  commands instead of searching `slash.rs` (#67). No behaviour change.
 - GUI left column: tab names were cut (`Sess...`, `Cont...`) while the strip had
   room. The tabs use the whole strip, and when it is too narrow for every title
   on one line each count is centred under its name instead. Below about 380 points

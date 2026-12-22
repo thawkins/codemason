@@ -125,36 +125,42 @@ impl Tool for TeamShutdownTeammateTool {
             } else {
                 "Graceful shutdown requested by lead; call team_shutdown_ack to terminate."
             };
-            if let Ok(mailbox) = Mailbox::open(&team_dir, &agent_id) {
-                // SEC-codemason-team-003: a lead-authored message must carry the
-                // sender session, or the mailbox write boundary rejects it.
-                if let Err(e) = mailbox.push(
-                    MailboxMessage::new_correlated(
-                        "lead".to_string(),
-                        agent_id.clone(),
-                        MessageType::ShutdownRequest,
-                        content,
-                        &correlation_id,
-                    )
-                    .with_sender_session(&ctx.session_id),
-                ) {
+            // Issue #70: the request and the roster update run as one blocking
+            // job spawned before any await, so a cancel cannot split them.
+            let request = MailboxMessage::new_correlated(
+                "lead".to_string(),
+                agent_id.clone(),
+                MessageType::ShutdownRequest,
+                content,
+                &correlation_id,
+            )
+            // SEC-codemason-team-003: a lead-authored message must carry the
+            // sender session, or the mailbox write boundary rejects it.
+            .with_sender_session(&ctx.session_id);
+            let team_dir = team_dir.clone();
+            let agent_id = agent_id.clone();
+            super::team_write_job::run_blocking(move || {
+                if let Ok(mailbox) = Mailbox::open(&team_dir, &agent_id)
+                    && let Err(e) = mailbox.push(request)
+                {
                     tracing::warn!(error = %e, "disk-only shutdown: cannot push ShutdownRequest");
                 }
-            }
-            TeamStore::update(&team_dir, |config| {
-                if let Some(member) = config.member_by_id_mut(&agent_id) {
-                    member.status = if immediate {
-                        MemberStatus::Stopped
-                    } else {
-                        MemberStatus::ShuttingDown
-                    };
-                    if immediate {
-                        member.current_task_id = None;
+                TeamStore::update(&team_dir, |config| {
+                    if let Some(member) = config.member_by_id_mut(&agent_id) {
+                        member.status = if immediate {
+                            MemberStatus::Stopped
+                        } else {
+                            MemberStatus::ShuttingDown
+                        };
+                        if immediate {
+                            member.current_task_id = None;
+                        }
+                        member.shutdown_request_id = Some(correlation_id);
                     }
-                    member.shutdown_request_id = Some(correlation_id);
-                }
-                Ok(())
-            })?;
+                    Ok(())
+                })
+            })
+            .await?;
         }
 
         let mode = if immediate { "immediate" } else { "graceful" };
