@@ -807,9 +807,18 @@ impl<'a> Subject<'a> {
             .flat_map(|(_, found)| found)
             .map(|found| found.value.as_str())
             .collect();
+        // A value can name another option ("Integrations: Microsoft Teams"), so
+        // only a word like "5G" is taken from it.
+        let in_a_value = |word: &str| {
+            word.contains(|c: char| c.is_ascii_digit())
+                && word.contains(char::is_alphabetic)
+                && values
+                    .iter()
+                    .any(|value| !written_spans(value, word).is_empty())
+        };
         let common = |option: &Alternative, word: &str| {
             names_in(name, word)
-                || values.iter().any(|value| !written_spans(value, word).is_empty())
+                || in_a_value(word)
                 || plan.properties.iter().any(|p| names_in(&p.name, word))
                 // The topic names the user's own options, so a word of theirs
                 // being there does not make it a common one.

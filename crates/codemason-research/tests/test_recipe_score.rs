@@ -813,6 +813,61 @@ async fn test_a_word_in_a_value_of_the_option_stands_for_no_other() {
 }
 
 #[tokio::test]
+async fn test_a_rival_in_a_value_of_the_option_is_still_a_rival() {
+    // (the top option, its value, another option, the reason, it is kept)
+    let apps = "Microsoft Teams, Google Drive";
+    let rows = [
+        (
+            "Slack",
+            apps,
+            "Microsoft Teams",
+            "Teams is a better choice than Slack.",
+            false,
+        ),
+        (
+            "Slack",
+            apps,
+            "Microsoft Teams",
+            "Choose Teams over Slack.",
+            false,
+        ),
+        (
+            "Ford Puma",
+            "Kia platform",
+            "Kia Niro",
+            "The Puma costs less to run than a Kia.",
+            false,
+        ),
+        // The edge that is left: "EV6" is written like "5G", so in a value it
+        // is taken for a common word. The full name still counts.
+        (
+            "Ford Puma",
+            "Kia EV6 motor",
+            "Kia EV6",
+            "The EV6 is faster.",
+            true,
+        ),
+        (
+            "Ford Puma",
+            "Kia EV6 motor",
+            "Kia EV6",
+            "The Kia EV6 is faster.",
+            false,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (top, value, other, text, kept) in rows {
+        let mut comparison = against(other);
+        comparison.plan.alternatives[0].name = top.into();
+        comparison.cells[0][0] = settle(vec![ev(value, "https://a.com/9")]);
+        if judged(&comparison, 0, &[text]).await != [(text, kept)] {
+            failures.push(format!("{top}, {other}: {text:?} is kept: {}", !kept));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[tokio::test]
 async fn test_a_word_of_the_topic_or_a_property_stands_for_no_option() {
     // (topic, the second option, the user named it, the reason, it is kept)
     let rows = [
