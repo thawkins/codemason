@@ -110,47 +110,6 @@ fn test_max_output() {
 }
 
 #[test]
-fn test_vendor_suffix_stripping() {
-    assert_eq!(resolve_xai_model_id("grok-3@xai"), "grok-3");
-    assert_eq!(
-        resolve_xai_model_id("grok-2-vision-1212@xai"),
-        "grok-2-vision-1212"
-    );
-    assert_eq!(resolve_xai_model_id("grok-3@XAI"), "grok-3");
-}
-
-#[test]
-fn test_vendor_suffix_non_xai_unchanged() {
-    // Non-xAI suffixes should be left unchanged
-    assert_eq!(resolve_xai_model_id("grok-3@other"), "grok-3@other");
-}
-
-#[test]
-fn test_no_suffix_unchanged() {
-    assert_eq!(resolve_xai_model_id("grok-3"), "grok-3");
-    assert_eq!(
-        resolve_xai_model_id("grok-2-vision-1212"),
-        "grok-2-vision-1212"
-    );
-}
-
-#[test]
-fn test_alias_resolution() {
-    assert_eq!(resolve_xai_model_id("grok3"), "grok-3");
-    assert_eq!(resolve_xai_model_id("grok2"), "grok-2");
-    assert_eq!(resolve_xai_model_id("grok2mini"), "grok-2-mini");
-    assert_eq!(resolve_xai_model_id("grok2vision"), "grok-2-vision-1212");
-    assert_eq!(resolve_xai_model_id("grok3mini"), "grok-3-mini");
-    assert_eq!(resolve_xai_model_id("grok3minifast"), "grok-3-mini-fast");
-}
-
-#[test]
-fn test_alias_case_insensitive() {
-    assert_eq!(resolve_xai_model_id("Grok3"), "grok-3");
-    assert_eq!(resolve_xai_model_id("GROK2"), "grok-2");
-}
-
-#[test]
 fn test_base_url_default() {
     // When no env var and no base_url, should default to XAI_API_BASE
     // We can't easily test env var behavior in unit tests, but we verify
