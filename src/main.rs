@@ -623,6 +623,7 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
 
     let stream_config = config.stream.clone();
 
+    let retention = config.storage.retention;
     let config = Arc::new(tokio::sync::RwLock::new(config));
 
     // Create session manager and processor
@@ -690,7 +691,7 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     //
     // This is intentionally placed *after* the `dry_run` early-return so a
     // readiness check does not open (or create) the activity-log database.
-    spawn_activity_log_open(&db_path, &session_processor);
+    spawn_activity_log_open(&db_path, &session_processor, retention);
 
     // R-23: the command dispatch below moves `storage` into the TUI (and into
     // several handlers), so keep a handle for the graceful-shutdown WAL
@@ -1652,26 +1653,26 @@ fn load_startup_config(cli: &Cli) -> Result<Config> {
 fn spawn_message_retention(config: &Config, storage: &Arc<Storage>) {
     {
         let retention = config.storage.retention;
-        if retention.enabled {
+        let days = retention.message_days;
+        if let Some(window) = retention.message_window() {
             let storage = Arc::clone(&storage);
-            tokio::task::spawn_blocking(move || {
-                let days = i64::from(retention.message_days);
-                match chrono::Duration::try_days(days)
-                    .ok_or_else(|| anyhow::anyhow!("retention window out of range: {days} days"))
-                    .and_then(|window| storage.prune_messages_older_than(window))
-                {
-                    Ok(0) => tracing::debug!(
-                        days,
-                        "Message retention: no messages older than the window"
-                    ),
-                    Ok(deleted) => {
-                        tracing::info!(deleted, days, "Expired messages past the retention window");
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, days, "Message retention failed");
-                    }
+            tokio::task::spawn_blocking(move || match storage.prune_messages_older_than(window) {
+                Ok(0) => {
+                    tracing::debug!(days, "Message retention: no messages older than the window")
+                }
+                Ok(deleted) => {
+                    tracing::info!(deleted, days, "Expired messages past the retention window");
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, days, "Message retention failed");
                 }
             });
+        } else if retention.enabled {
+            // A zero-day window would delete every message on every start.
+            tracing::warn!(
+                days,
+                "Message retention skipped: storage.retention.message_days must be >= 1"
+            );
         }
         // Auto-fix bookkeeping is pruned whether or not message retention is
         // on: it is machine-written dedup and history, never a transcript, so
@@ -2070,14 +2071,22 @@ async fn connect_mcp_servers(
     }
 }
 
-/// Open the activity-log store off-thread and wire it into the processor.
-fn spawn_activity_log_open(db_path: &std::path::Path, session_processor: &Arc<SessionProcessor>) {
+/// Open the activity-log store off-thread, expire runs past the opt-in
+/// retention window (FR-016), and wire the store into the processor.
+fn spawn_activity_log_open(
+    db_path: &std::path::Path,
+    session_processor: &Arc<SessionProcessor>,
+    retention: codemason_config::retention::RetentionConfig,
+) {
     let alog_path = codemason_agent::storage::ActivityLog::default_path(&db_path);
     {
         let sp = Arc::clone(&session_processor);
         tokio::task::spawn_blocking(move || {
             match codemason_agent::storage::ActivityLog::open(&alog_path) {
                 Ok(log) => {
+                    // Expire before the writer starts, so no run recorded by
+                    // this process can be caught by the pass.
+                    expire_activity_runs(&log, retention);
                     sp.set_activity_log(Arc::new(log));
                     // PERF-040: start the single background writer that batches
                     // all activity-log appends from every session.
@@ -2098,6 +2107,37 @@ fn spawn_activity_log_open(db_path: &std::path::Path, session_processor: &Arc<Se
                 }
             }
         });
+    }
+}
+
+/// Expire activity-log runs whose last event is older than
+/// `storage.retention.activity_days`, when retention is enabled (FR-016).
+fn expire_activity_runs(
+    log: &codemason_agent::storage::ActivityLog,
+    retention: codemason_config::retention::RetentionConfig,
+) {
+    let days = retention.activity_days;
+    let Some(window) = retention.activity_window() else {
+        if retention.enabled {
+            tracing::warn!(
+                days,
+                "Activity retention skipped: storage.retention.activity_days must be >= 1"
+            );
+        }
+        return;
+    };
+    match log.expire_runs_older_than(window) {
+        Ok(expired) if expired.is_empty() => {
+            tracing::debug!(days, "Activity retention: no runs older than the window");
+        }
+        Ok(expired) => {
+            tracing::info!(
+                expired = expired.len(),
+                days,
+                "Expired activity runs past the retention window"
+            );
+        }
+        Err(e) => tracing::warn!(error = %e, days, "Activity retention failed"),
     }
 }
 

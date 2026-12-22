@@ -1814,7 +1814,11 @@ provider entry (`thinking`, `env`, `models`) still merges.
   // startup and by `/db prune` / `cdmn db prune`. Session rows are kept, so
   // an expired transcript stays listed and resumable but reads back empty.
   // `message_days` must be >= 1: a zero-day window would empty the store on
-  // every start and is rejected by `validate()`.
+  // every start, so startup skips it with a warning (`message_window()`).
+  //
+  // `activity_days` (FR-016): while enabled, activity-log runs whose last
+  // event is older than this are expired at startup, before the activity
+  // writer starts. Must be >= 1; a zero-day window is skipped with a warning.
   //
   // `autofix_days` / `autofix_commits` prune Auto-fix's own bookkeeping
   // (`autofix_events`, `session_request_history`) on every start, whether or
@@ -1824,6 +1828,7 @@ provider entry (`thinking`, `env`, `models`) still merges.
     "retention": {
       "enabled": false,
       "message_days": 14,
+      "activity_days": 30,
       "autofix_days": 30,
       "autofix_commits": 50
     }

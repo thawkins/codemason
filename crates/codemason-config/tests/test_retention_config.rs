@@ -3,7 +3,9 @@
 
 #![forbid(unsafe_code)]
 
-use codemason_config::retention::{DEFAULT_MESSAGE_DAYS, RetentionConfig, StorageConfig};
+use codemason_config::retention::{
+    DEFAULT_ACTIVITY_DAYS, DEFAULT_MESSAGE_DAYS, RetentionConfig, StorageConfig,
+};
 
 /// The default config leaves retention off, so the startup prune never runs
 /// unless the operator opts in.
@@ -72,4 +74,99 @@ fn absent_storage_section_is_disabled_and_not_serialised() {
         back.get("storage").is_none(),
         "the storage key must be omitted at its default state"
     );
+}
+
+/// Activity runs are kept 30 days by default once retention is on (FR-016).
+#[test]
+fn retention_activity_days_defaults_to_thirty() {
+    let cfg = RetentionConfig::default();
+    assert_eq!(cfg.activity_days, DEFAULT_ACTIVITY_DAYS);
+    assert_eq!(cfg.activity_days, 30);
+    let parsed: StorageConfig =
+        serde_json::from_str(r#"{ "retention": { "enabled": true } }"#).expect("parse");
+    assert_eq!(parsed.retention.activity_days, 30);
+}
+
+/// `activity_days` parses, and a non-default value is not the default state.
+#[test]
+fn retention_activity_days_parses_and_counts_as_non_default() {
+    let cfg: StorageConfig =
+        serde_json::from_str(r#"{ "retention": { "activity_days": 7 } }"#).expect("parse");
+    assert_eq!(cfg.retention.activity_days, 7);
+    assert!(!cfg.is_default());
+}
+
+/// With retention off, activity runs are never expired, whatever the window.
+#[test]
+fn retention_activity_window_is_none_while_disabled() {
+    let cfg = RetentionConfig {
+        activity_days: 7,
+        ..RetentionConfig::default()
+    };
+    assert_eq!(cfg.activity_window(), None);
+}
+
+/// With retention on, the window is `activity_days` days.
+#[test]
+fn retention_activity_window_is_the_configured_days_when_enabled() {
+    let cfg = RetentionConfig {
+        enabled: true,
+        activity_days: 7,
+        ..RetentionConfig::default()
+    };
+    assert_eq!(cfg.activity_window(), Some(chrono::Duration::days(7)));
+}
+
+/// A zero-day activity window would expire every run on every start.
+#[test]
+fn retention_rejects_a_zero_day_activity_window() {
+    let cfg = RetentionConfig {
+        enabled: true,
+        activity_days: 0,
+        ..RetentionConfig::default()
+    };
+    let problems = cfg.validate();
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("activity_days"));
+}
+
+/// Nothing validates the retention block at load, so the window itself must
+/// refuse a zero-day value rather than expire every run on start.
+#[test]
+fn retention_activity_window_is_none_for_a_zero_day_window() {
+    let cfg = RetentionConfig {
+        enabled: true,
+        activity_days: 0,
+        ..RetentionConfig::default()
+    };
+    assert_eq!(cfg.activity_window(), None);
+}
+
+/// With retention off, startup never prunes messages.
+#[test]
+fn retention_message_window_is_none_while_disabled() {
+    assert_eq!(RetentionConfig::default().message_window(), None);
+}
+
+/// With retention on, the window is `message_days` days.
+#[test]
+fn retention_message_window_is_the_configured_days_when_enabled() {
+    let cfg = RetentionConfig {
+        enabled: true,
+        message_days: 3,
+        ..RetentionConfig::default()
+    };
+    assert_eq!(cfg.message_window(), Some(chrono::Duration::days(3)));
+}
+
+/// Nothing validates the retention block at load, so the window itself must
+/// refuse a zero-day value rather than delete every message on start.
+#[test]
+fn retention_message_window_is_none_for_a_zero_day_window() {
+    let cfg = RetentionConfig {
+        enabled: true,
+        message_days: 0,
+        ..RetentionConfig::default()
+    };
+    assert_eq!(cfg.message_window(), None);
 }

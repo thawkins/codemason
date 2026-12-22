@@ -1758,7 +1758,8 @@ To run the same prune automatically at every start, enable retention in
 ```
 
 Retention is **off by default**; with no `storage` section no message is ever
-expired. Deleting rows returns their pages to SQLite's freelist, so `codemason.db`
+expired. While it is on, startup also expires activity-log runs (`/alog list`)
+with no events in `activity_days` days (default 30). Deleting rows returns their pages to SQLite's freelist, so `codemason.db`
 keeps its size until a `VACUUM` - which needs exclusive access, so stop every
 other codemason process first.
 
