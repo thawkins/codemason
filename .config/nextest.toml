@@ -126,3 +126,13 @@ threads-required = "num-test-threads"
 [[profile.ci.overrides]]
 filter = 'test(/::test_(dropped_command_ends_its_grandchildren$|slow_taskkill_)/)'
 threads-required = "num-test-threads"
+
+# These hold real work to a wall-clock limit. Beside a full set of other tests
+# they miss it for want of a processor, so each runs alone.
+[[profile.default.overrides]]
+filter = 'test(/(^test_deck_determinism::.*within_budget|::h001_local_phase_timeout_aborts_slow_local_gather)$/)'
+threads-required = "num-test-threads"
+
+[[profile.ci.overrides]]
+filter = 'test(/(^test_deck_determinism::.*within_budget|::h001_local_phase_timeout_aborts_slow_local_gather)$/)'
+threads-required = "num-test-threads"
