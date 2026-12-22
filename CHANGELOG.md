@@ -57,6 +57,11 @@
 
 ### Fixed
 
+- Plugins can read their settings. `codemason.config.get(key)` always returned
+  `undefined` because nothing supplied a value; it now reads the plugin's own
+  section of the new `plugins.config` block in the user-global
+  `codemason.json`, on `/plugins enable` and `/plugins test` alike. The plugin
+  guide now says the call returns JSON text to parse, not a JSON value.
 - A `git status` that CodeMason ran in the background could leave an empty
   `index.lock` in the repository, after which `git add` and `git commit` failed
   with "Unable to create ... index.lock: File exists". The project context

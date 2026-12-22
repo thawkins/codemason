@@ -16,6 +16,9 @@
 //!     "permissions": {                 // optional per-plugin permission grants
 //!       "codex-weather": ["network.outbound"]
 //!     },
+//!     "config": {                      // optional per-plugin settings
+//!       "codex-weather": { "default_city": "Paris" }
+//!     },
 //!     "stores": {                      // plugin store browser endpoints
 //!       "codex":  { "url": "https://example.org/codex/index.json" },
 //!       "claude": { "url": "https://example.org/claude/index.json" },
@@ -64,6 +67,11 @@ pub struct PluginsConfig {
     /// `{"codex-weather": ["network.outbound"]}`). Defaults to empty.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, Vec<String>>,
+    /// Per-plugin settings keyed by plugin id (for example
+    /// `{"codex-weather": {"default_city": "Paris"}}`). A plugin reads its own
+    /// entry through `codemason.config.get(key)`. Defaults to empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub config: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// Plugin store browser settings (spec `pluginstores` FR-019). When `None`
     /// the browser uses the compiled default endpoints and budgets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +166,7 @@ impl Default for PluginsConfig {
             max_memory_mb: default_max_memory_mb(),
             store_dir: None,
             permissions: BTreeMap::new(),
+            config: BTreeMap::new(),
             stores: None,
         }
     }
