@@ -636,6 +636,10 @@ impl App {
         // Session id: ensure_session() guarantees this is Some.
         let session_id = self.session.session_id.clone().unwrap_or_default();
 
+        // Checked here too: the Create dialog builds its command without the
+        // parser that refuses a flag the type does not take.
+        let recipe = cmd.recipe_options();
+
         match cmd {
             // FUNC-043: `Help` is handled above; a no-op here avoids the
             // `unreachable!()` panic if the early-return ever changes. Reuse
@@ -690,7 +694,19 @@ impl App {
                 url_cloak,
                 max_age,
                 domain_filter,
+                research_type: _,
+                alternatives: _,
+                properties: _,
+                no_review: _,
             } => {
+                let recipe = match recipe {
+                    Ok(recipe) => recipe,
+                    Err(refusal) => {
+                        self.status = "research: create invalid option".to_string();
+                        self.refuse_research_run(&name, &topic, Some(&invocation), &refusal);
+                        return;
+                    }
+                };
                 // Reject an unusable name before announcing the run or seeding
                 // its progress tracker.
                 let research_name = match ResearchName::try_new(&name) {
@@ -848,6 +864,8 @@ impl App {
                     max_age,
                     domain_filter,
                     invocation: Some(invocation.clone()),
+                    recipe,
+                    ignored_settings: Vec::new(),
                 };
                 if let Some(spec) = &collection_spec {
                     codemason_research::collection::apply_to_request(spec, &mut req);

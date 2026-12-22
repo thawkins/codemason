@@ -1506,6 +1506,9 @@ impl CreateResearchRequest {
             max_age: self.max_age.clone(),
             domain_filter: self.domain_filter(),
             invocation: Some(self.invocation_summary()),
+            // The body has no fields for the research types yet (Task 19).
+            recipe: Default::default(),
+            ignored_settings: Vec::new(),
         }
     }
 }
@@ -2039,6 +2042,9 @@ pub(crate) fn research_error_response(
             StatusCode::NOT_FOUND,
             format!("research item '{name}' not found. Closest matches: {suggestions}"),
         ),
+        codemason_research::ResearchError::ContinueNotSupported(refusal) => {
+            error_response(StatusCode::BAD_REQUEST, refusal)
+        }
         codemason_research::ResearchError::InvalidName(_) => {
             error_response(StatusCode::BAD_REQUEST, "invalid research name")
         }

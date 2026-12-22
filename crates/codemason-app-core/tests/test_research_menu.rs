@@ -182,10 +182,16 @@ fn test_a_blank_option_is_the_option_left_out() {
         chapter_count: _,
         max_age,
         domain_filter,
+        research_type,
+        alternatives,
+        properties,
+        no_review,
     } = create_command(&create)
     else {
         unreachable!("filtered above");
     };
+    assert!(research_type.is_none() && alternatives.is_empty());
+    assert!(properties.is_empty() && !no_review);
     assert_eq!(name, "rust-async");
     assert_eq!(topic, "Rust async patterns");
     // Nothing filled in: the configured default applies to every one of these,

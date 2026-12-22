@@ -12,4 +12,4 @@ pub use depth_plan::{
     Bounds, ComparePlan, MAX_ALTERNATIVES, ReportPlan, TrackPlan, compare_plan, cost_line,
     report_plan, stated_count, track_plan,
 };
-pub use kind::{RecipeOptions, ResearchKind};
+pub use kind::{RecipeOptions, ResearchKind, continue_refusal, recipe_options};

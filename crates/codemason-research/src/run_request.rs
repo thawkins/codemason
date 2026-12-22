@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::recipe::RecipeOptions;
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use crate::session::{
     AnalysisConfig, InputConfig, LocalConfig, ModelConfig, OutputConfig, ResilienceConfig,
@@ -171,6 +172,11 @@ pub struct ResearchRunRequest {
     /// "topic" --tier full`) recorded in `RESEARCH.md` frontmatter so a future
     /// `/research update` command can replay the run.
     pub invocation: Option<String>,
+    /// `--type` and what the user fixed for it.
+    pub recipe: RecipeOptions,
+    /// Collection settings dropped because only a report takes them, by flag
+    /// name; filled by [`crate::collection::apply_to_request`].
+    pub ignored_settings: Vec<String>,
 }
 
 impl ResearchRunRequest {
@@ -265,7 +271,11 @@ impl ResearchRunRequest {
             return Err(InvocationParseError::Empty);
         }
         let command = normalize_invocation(trimmed);
-        match crate::cli::ResearchCliCommand::parse_recorded(&command) {
+        let parsed = crate::cli::ResearchCliCommand::parse_recorded(&command);
+        let recipe = parsed
+            .recipe_options()
+            .map_err(InvocationParseError::InvalidArgument)?;
+        match parsed {
             crate::cli::ResearchCliCommand::Create {
                 name,
                 topic,
@@ -313,6 +323,10 @@ impl ResearchRunRequest {
                 url_cloak,
                 max_age,
                 domain_filter,
+                research_type: _,
+                alternatives: _,
+                properties: _,
+                no_review: _,
             } => {
                 if name.is_empty() {
                     return Err(InvocationParseError::MissingName);
@@ -369,6 +383,8 @@ impl ResearchRunRequest {
                     // Keep the recorded command verbatim so the replayed run
                     // re-stamps the original invocation in frontmatter.
                     invocation: Some(trimmed.to_string()),
+                    recipe,
+                    ignored_settings: Vec::new(),
                 })
             }
             crate::cli::ResearchCliCommand::Invalid(diagnostic)
@@ -685,6 +701,8 @@ pub fn build_session_config(
             .unwrap_or_else(|| cfg_research.is_some_and(|r| r.evaluate.enabled)),
         // A fresh run gathers; `continue` opts in to the checkpoint (R-21).
         resume: false,
+        recipe: req.recipe.clone(),
+        ignored_settings: req.ignored_settings.clone(),
         review_plan: req.review_plan,
         review_plan_timeout_secs: 0,
         collection: req.collection.clone(),

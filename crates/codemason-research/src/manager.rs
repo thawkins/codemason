@@ -26,6 +26,7 @@ use crate::document::{
 };
 use crate::io::{IndexEntry, ResearchIo, ResearchIoError};
 use crate::item::ResearchItem;
+use crate::recipe::{ResearchKind, continue_refusal};
 use crate::research_name::{ResearchName, ResearchNameError};
 use crate::source::Source;
 use crate::state::{ResearchState, SubQuestionStatus};
@@ -64,6 +65,12 @@ pub enum ResearchError {
     /// A duplicate create attempt (FR-016).
     #[error("research item '{0}' already exists; use `/research open {0}` to view it")]
     AlreadyExists(String),
+    /// A run of a type whose pipeline is not built yet.
+    #[error("`--type {}` research is not available yet", .0.as_str())]
+    TypeNotAvailable(ResearchKind),
+    /// `continue` on an item whose type cannot be continued.
+    #[error("{0}")]
+    ContinueNotSupported(String),
     /// The primary `--from-url` page could not be fetched.
     #[error("failed to fetch --from-url '{url}': {message}")]
     FromUrlFetchFailed {
@@ -879,6 +886,13 @@ impl ResearchManager {
         name: &str,
         follow_up: Option<&str>,
     ) -> Result<ResearchState> {
+        // Checked before anything is written. An item that cannot be read is
+        // left to the steps below to report.
+        if let Ok(item) = self.show(name).await
+            && let Some(refusal) = continue_refusal(item.kind, name)
+        {
+            return Err(ResearchError::ContinueNotSupported(refusal));
+        }
         // A run never writes `state.json`, so an item a run created has none:
         // its plan starts from the item's own topic (R-21).
         let mut state = match self.load_state(name).await {

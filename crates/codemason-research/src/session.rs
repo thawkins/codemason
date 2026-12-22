@@ -22,6 +22,7 @@ use crate::manager::{ResearchError, ResearchManager, Result};
 use crate::patcher::PatchResult;
 use crate::planner::Planner;
 use crate::readability::{PolishResult, ReadabilityAudit};
+use crate::recipe::ResearchKind;
 use crate::research_name::ResearchName;
 use crate::run_config::{Depth, OutputFormat, ResearchMode};
 use crate::run_manifest::RunStep;
@@ -1203,6 +1204,26 @@ impl ResearchSession {
         }
     }
 
+    /// Say in the run's events and log which collection settings were dropped.
+    fn note_ignored_settings(&self, config: &SessionConfig, observer: &Arc<dyn SessionObserver>) {
+        if config.ignored_settings.is_empty() {
+            return;
+        }
+        let detail = format!(
+            "collection settings only a report takes: {}",
+            config.ignored_settings.join(", ")
+        );
+        self.log_run_event(
+            "collection_settings_ignored",
+            serde_json::json!({ "flags": config.ignored_settings }),
+        );
+        observer.on_event(SessionEvent::RunStep {
+            step: "collection settings".to_string(),
+            status: "ignored".to_string(),
+            detail: Some(detail),
+        });
+    }
+
     /// Run a complete research session end-to-end. The flow is:
     ///
     /// 1. Validate name + emit the setup phase.
@@ -1302,6 +1323,8 @@ impl ResearchSession {
         let project_root = project_root_for(self.manager.root()).to_path_buf();
 
         Self::emit_setup_events(config, &observer);
+        self.note_ignored_settings(config, &observer);
+        ensure_type_available(config.recipe.kind)?;
         let mut state = Self::new_run_state(name, title, config);
         self.ensure_provider_available()?;
         self.collect_seed_inputs(config, &observer, &mut state)
@@ -1677,6 +1700,7 @@ impl ResearchSession {
         if !config.tags.is_empty() {
             item.tags.clone_from(&config.tags);
         }
+        item.kind = config.recipe.kind;
         mark_in_progress(&mut item);
         self.manager.start_gathering(name_str).await?;
         Ok((item, stored_invocation))
@@ -2001,6 +2025,18 @@ pub struct RunOutcome {
 /// The tier's vault threshold is set here as on the tiered path: without it
 /// the gatherer's default of one source let a single weak vault match stand
 /// in for a sub-question's whole search (R-17).
+/// Refuse a run of a type that has no pipeline, before it searches or makes
+/// an item, so that it cannot silently run as a report.
+///
+/// TODO(research-recipes Tasks 9 and 11): remove with the comparison and
+/// tracker pipelines.
+fn ensure_type_available(kind: ResearchKind) -> Result<()> {
+    match kind {
+        ResearchKind::Report => Ok(()),
+        ResearchKind::Compare | ResearchKind::Track => Err(ResearchError::TypeNotAvailable(kind)),
+    }
+}
+
 fn researcher_web_settings(web: WebGatherer, config: &SessionConfig) -> WebGatherer {
     apply_run_web_settings(web, config, config.allow_pdf_web_sources())
         .with_sufficient_sources(config.engine.tier.sufficient_sources())

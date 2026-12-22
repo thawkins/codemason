@@ -213,6 +213,14 @@ pub enum ResearchCliCommand {
         /// `--site <list>` / `--exclude-site <list>` / `--prefer-sites` - the
         /// site filter for web search hits. Empty when no site flag is given.
         domain_filter: crate::domain_filter::DomainFilter,
+        /// `--type report|compare|track`; `None` means report.
+        research_type: Option<String>,
+        /// `--alternative <name>` (repeatable): options to compare.
+        alternatives: Vec<String>,
+        /// `--property <text>` (repeatable): what to compare or watch.
+        properties: Vec<String>,
+        /// `--no-review` - do not pause to review the plan.
+        no_review: bool,
     },
     /// `codemason research open <name>`
     Open {
@@ -482,6 +490,79 @@ impl ResearchCliCommand {
         command.reject_missing_target()
     }
 
+    /// The type of the run a `create` command names, with what it fixed in
+    /// advance. Any other command gives the report defaults.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of [`crate::recipe::recipe_options`].
+    pub fn recipe_options(&self) -> Result<crate::recipe::RecipeOptions, String> {
+        let Self::Create {
+            research_type,
+            alternatives,
+            properties,
+            no_review,
+            mode,
+            tier,
+            format,
+            iterations,
+            chapter_count,
+            template,
+            brief,
+            review_plan,
+            clarify,
+            max_queries,
+            max_findings,
+            from_urls,
+            from_files,
+            use_local,
+            use_specs,
+            sources_dir,
+            max_local_sources,
+            local_concurrency,
+            local_phase_timeout_secs,
+            ..
+        } = self
+        else {
+            return Ok(crate::recipe::RecipeOptions::default());
+        };
+        // The flags that steer only the report pipeline (spec section 11).
+        let report_flags: Vec<&str> = [
+            ("--mode", mode.is_some()),
+            ("--tier", tier.is_some()),
+            ("--format", format.is_some()),
+            ("--iterations", iterations.is_some()),
+            ("--chapter-count", chapter_count.is_some()),
+            ("--template", template.is_some()),
+            ("--brief", brief.is_some()),
+            ("--review-plan", *review_plan),
+            ("--clarify", *clarify == Some(true)),
+            ("--max-queries", max_queries.is_some()),
+            ("--max-findings", max_findings.is_some()),
+            ("--from-url", !from_urls.is_empty()),
+            ("--from-file", !from_files.is_empty()),
+            ("--use-local", *use_local),
+            ("--use-specs", *use_specs),
+            ("--sources-dir", sources_dir.is_some()),
+            ("--max-local-sources", max_local_sources.is_some()),
+            ("--local-concurrently", local_concurrency.is_some()),
+            (
+                "--local-phase-timeout-secs",
+                local_phase_timeout_secs.is_some(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(flag, typed)| typed.then_some(flag))
+        .collect();
+        crate::recipe::recipe_options(
+            research_type.as_deref(),
+            alternatives,
+            properties,
+            *no_review,
+            &report_flags,
+        )
+    }
+
     /// Turn a verb parsed without its required name (or query/path) into a
     /// usage error naming what is missing, instead of passing an empty name
     /// on to the manager.
@@ -667,6 +748,10 @@ impl ResearchCliCommand {
         let mut sites: Vec<String> = Vec::new();
         let mut exclude_sites: Vec<String> = Vec::new();
         let mut prefer_sites = false;
+        let mut research_type: Option<String> = None;
+        let mut alternatives: Vec<String> = Vec::new();
+        let mut properties: Vec<String> = Vec::new();
+        let mut no_review = false;
         // Set when `--max-concepts` / `--max-findings` receives a value that is
         // not a non-negative integer, so the run is rejected instead of the
         // invalid argument being silently ignored (FR-019).
@@ -713,6 +798,9 @@ impl ResearchCliCommand {
                                 from_files.push((*v).to_string());
                             }
                             "--depth" => depth = Some((*v).to_string()),
+                            "--type" => research_type = Some((*v).to_string()),
+                            "--alternative" => alternatives.push((*v).to_string()),
+                            "--property" => properties.push((*v).to_string()),
                             "--tier" => tier = Some((*v).to_string()),
                             "--mode" => mode = Some((*v).to_string()),
                             "--summarization-model" => {
@@ -887,6 +975,7 @@ impl ResearchCliCommand {
                 "--review-plan" => review_plan = true,
                 "--url-cloak" => url_cloak = true,
                 "--prefer-sites" => prefer_sites = true,
+                "--no-review" => no_review = true,
                 _ if strict && arg.starts_with("--") => {
                     if rejected.is_none() {
                         rejected = Some(format!("unknown flag `{arg}` for `create`"));
@@ -919,7 +1008,7 @@ impl ResearchCliCommand {
             });
         }
         let topic = topic_words.join(" ");
-        Self::Create {
+        let command = Self::Create {
             name,
             topic,
             from_urls,
@@ -970,6 +1059,14 @@ impl ResearchCliCommand {
                 exclude_sites,
                 prefer_sites,
             ),
+            research_type,
+            alternatives,
+            properties,
+            no_review,
+        };
+        match command.recipe_options() {
+            Ok(_) => command,
+            Err(message) => Self::Invalid(message),
         }
     }
 
@@ -1273,6 +1370,12 @@ impl ResearchCliCommand {
         format!(
             r"Available `{prefix}` commands:
 
+Types (`create <name> <topic> --type <type>`):
+  report    What is known about this topic? (default)
+  compare   Which of these options should I choose?
+  track     What is new or different since last time?
+
+Commands:
   create <name> [topic] [flags]    Start a new research run
   list [--all] [--json]            List research items
   show <name> [--json]             Show one research item
@@ -1304,13 +1407,24 @@ impl ResearchCliCommand {
   help                             Show this help message
 
 Common create flags:
+  --type report|compare|track                        Kind of research (default report)
+  --depth shallow|standard|deep
+  --age <SPAN>                                       Reject web sources older than SPAN (30d, 6m, 2y);
+                                                     implies rejecting undated web sources; the window
+                                                     start date is appended to every search query
+  --alternative <NAME> (repeatable)                  An option to compare (compare)
+  --property <TEXT> (repeatable)                     What to compare or watch (compare, track)
+  --no-review                                        Do not pause to review the plan
+                                                     (compare, track)
+
+Expert options:
   --from-url <URL> (repeatable)                      Seed the run from URL(s)
   --from-file <PATH> (repeatable)                    Seed the run from file(s)
   --iterations N                                     Gather-loop iteration budget
-  --depth shallow|standard|deep
   --tier light|full|dissertation
   --chapter-count N                                  Dissertation chapters (default 5, max 12)
   --mode tiered|supervisor|competitive (competitive implies --format comparison-table)
+                                                     (see --type compare)
   --format report|executive-summary|comparison-table|source-bibliography|imrad|newsletter
   --sources-dir <dir>                                Extra local sources directory
   --template <name>                                  Output template override
@@ -1346,9 +1460,6 @@ Common create flags:
   --oa-enable                                        Force open-access recovery on
   --no-oa                                            Force open-access recovery off
   --url-cloak                                        Emit source URLs as defanged plain text
-  --age <SPAN>                                       Reject web sources older than SPAN (30d, 6m, 2y);
-                                                     implies rejecting undated web sources; the window
-                                                     start date is appended to every search query
   --site <SITES>                                     Keep web sources from these sites only (comma-
                                                      separated; a site covers its subdomains)
   --exclude-site <SITES>                             Drop web sources from these sites
@@ -1424,6 +1535,9 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--from-file",
     "--iterations",
     "--depth",
+    "--type",
+    "--alternative",
+    "--property",
     "--tier",
     "--mode",
     "--summarization-model",
@@ -1457,6 +1571,7 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--site",
     "--exclude-site",
     // `create` switches.
+    "--no-review",
     "--use-local",
     "--use-specs",
     "--use-low-relevance",
@@ -1555,6 +1670,9 @@ pub const CREATE_VALUE_FLAGS: &[&str] = &[
     "--from-files",
     "--iterations",
     "--depth",
+    "--type",
+    "--alternative",
+    "--property",
     "--tier",
     "--mode",
     "--summarization-model",

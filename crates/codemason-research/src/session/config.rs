@@ -2,6 +2,7 @@
 //! [`super::ResearchSession::run`].
 
 use crate::engine::EngineConfig;
+use crate::recipe::RecipeOptions;
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use crate::web_gatherer::DEFAULT_FETCH_CONCURRENCY;
 use std::path::PathBuf;
@@ -56,6 +57,10 @@ pub struct SessionConfig {
     /// for gathering (R-21): `continue` sets it so a stopped run picks up at
     /// analysis without fetching again.
     pub resume: bool,
+    /// The research type and what the user fixed for it.
+    pub recipe: RecipeOptions,
+    /// Collection settings the run dropped, by flag name; noted in its log.
+    pub ignored_settings: Vec<String>,
 }
 
 /// Topic and seed inputs for a research session.

@@ -1017,6 +1017,11 @@ impl ResearchCreate {
                 self.lines("--exclude-site"),
                 self.is_on("--prefer-sites"),
             ),
+            // The dialog does not offer the research types yet (Task 14).
+            research_type: None,
+            alternatives: Vec::new(),
+            properties: Vec::new(),
+            no_review: false,
         })
     }
 

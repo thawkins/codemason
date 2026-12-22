@@ -244,3 +244,73 @@ fn typed_parse_is_unchanged_by_the_recorded_escaping() {
         other => panic!("expected Create, got {other:?}"),
     }
 }
+
+// -- research types --------------------------------------------------------
+
+#[test]
+fn test_type_options_survive_the_recording_round_trip() {
+    use codemason_research::cli::quote_recorded_value;
+    let alternatives = [
+        "Ford Puma",
+        "the \"sport\" model",
+        "Acme, Inc.",
+        "--no-review",
+    ];
+    let mut recorded = format!(
+        "/research create suvs {} --type compare --property {} --no-review",
+        quote_recorded_value("small SUVs"),
+        quote_recorded_value("boot \\ space"),
+    );
+    for name in alternatives {
+        recorded.push_str(&format!(" --alternative {}", quote_recorded_value(name)));
+    }
+
+    let req = ResearchRunRequest::from_invocation(&recorded).expect("must replay");
+
+    assert_eq!(req.topic, "small SUVs");
+    assert_eq!(req.recipe.kind.as_str(), "compare");
+    assert_eq!(req.recipe.alternatives, alternatives);
+    assert_eq!(req.recipe.properties, ["boot \\ space"]);
+    assert!(req.recipe.no_review);
+}
+
+/// Reads the checked-in `research/` folder; never writes to it.
+#[test]
+fn test_every_recorded_invocation_still_parses() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research");
+    let mut seen = 0;
+    for item in std::fs::read_dir(&root).expect("research folder") {
+        let dir = item.expect("entry").path();
+        let Ok(files) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for file in files {
+            let path = file.expect("file").path();
+            let report = path.extension().is_some_and(|e| e == "md")
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("RESEARCH"));
+            if !report {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read report");
+            let Some(line) = text.lines().find(|l| l.starts_with("invocation: ")) else {
+                continue;
+            };
+            let block = format!("name: replay\ntitle: replay\n{line}\n");
+            let recorded = codemason_research::ResearchItem::from_frontmatter(&block)
+                .expect("frontmatter")
+                .invocation
+                .expect("invocation");
+            ResearchRunRequest::from_invocation(&recorded)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            seen += 1;
+        }
+    }
+    assert!(
+        seen > 0,
+        "no recorded invocation found under {}",
+        root.display()
+    );
+}

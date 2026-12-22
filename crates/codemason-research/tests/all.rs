@@ -142,6 +142,8 @@ mod test_plan_review;
 mod test_property;
 #[path = "test_provider_stats.rs"]
 mod test_provider_stats;
+#[path = "test_recipe_cli.rs"]
+mod test_recipe_cli;
 #[path = "test_recipe_depth_plan.rs"]
 mod test_recipe_depth_plan;
 #[path = "test_reconcile.rs"]

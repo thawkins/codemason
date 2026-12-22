@@ -677,3 +677,50 @@ async fn test_research_progress_held_update_is_flushed() {
     assert!(message.contains("2 fetched"), "{message}");
     assert!(!item_tracker(&app).refresh_pending);
 }
+
+/// The first run notice that reports `name` failed.
+async fn failure_notice(
+    rx: &mut tokio::sync::broadcast::Receiver<Event>,
+    name: &str,
+) -> Option<String> {
+    let marker = format!("{name} failed:");
+    for _ in 0..100 {
+        if let Ok(Ok(Event::AgentNotice { message, .. })) =
+            tokio::time::timeout(std::time::Duration::from_millis(100), rx.recv()).await
+            && message.contains(&marker)
+        {
+            return Some(message);
+        }
+    }
+    None
+}
+
+/// A type with no pipeline must not run as a report, and `continue` on such an
+/// item points to `update`.
+#[tokio::test]
+async fn test_compare_create_is_unavailable_and_continue_points_to_update() {
+    let dir = crate::test_temp_dir().expect("temp dir");
+    let mut app = app_with_session();
+    app.cwd_path = dir.path().to_path_buf();
+    let mut rx = app.event_bus.subscribe();
+
+    app.execute_slash_command("/research create suvs small SUVs --type compare")
+        .await;
+    let notice = failure_notice(&mut rx, "suvs").await.expect("run fails");
+    assert!(notice.contains("not available yet"), "{notice}");
+    assert!(!dir.path().join("research").join("suvs").exists());
+
+    let manager = codemason_research::ResearchManager::new(dir.path().join("research"));
+    manager.create("cars", "t", "t").await.expect("create");
+    let report = std::fs::read_dir(dir.path().join("research").join("cars"))
+        .expect("item dir")
+        .map(|e| e.expect("entry").path())
+        .find(|p| p.extension().is_some_and(|e| e == "md"))
+        .expect("report");
+    let text = std::fs::read_to_string(&report).expect("read");
+    std::fs::write(&report, text.replacen("---\n", "---\ntype: compare\n", 1)).expect("write");
+
+    app.execute_slash_command("/research continue cars").await;
+    let notice = failure_notice(&mut rx, "cars").await.expect("run fails");
+    assert!(notice.contains("/research update cars"), "{notice}");
+}

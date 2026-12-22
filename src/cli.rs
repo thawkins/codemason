@@ -180,13 +180,14 @@ pub enum ResearchCommands {
         from_files: Vec<String>,
         /// Research mode: tiered|supervisor|competitive (competitive implies
         /// --format comparison-table unless an explicit --format is supplied)
-        #[arg(long, value_name = "MODE")]
+        /// (see --type compare)
+        #[arg(long, value_name = "MODE", hide_short_help = true)]
         mode: Option<String>,
         /// Maximum parallel researcher agents in supervisor/competitive modes
         #[arg(long, value_name = "N", hide_short_help = true)]
         max_concurrent_research_units: Option<usize>,
         /// Number of gathering iterations
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         iterations: Option<u32>,
         /// Research depth: shallow|standard|deep
         #[arg(long)]
@@ -196,7 +197,7 @@ pub enum ResearchCommands {
         tier: Option<String>,
         /// Chapters a dissertation-tier run partitions its topic into
         /// (default 5, max 12)
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", hide_short_help = true)]
         chapter_count: Option<usize>,
         /// Output format: report|executive-summary|comparison-table|source-bibliography|imrad|newsletter
         /// (defaulted to comparison-table when --mode competitive is set)
@@ -206,7 +207,7 @@ pub enum ResearchCommands {
         #[arg(long, hide_short_help = true)]
         sources_dir: Option<String>,
         /// Optional template name (FR-020)
-        #[arg(long)]
+        #[arg(long, hide_short_help = true)]
         template: Option<String>,
         /// Override the maximum number of candidate pages fetched in
         /// parallel during the web-gathering phase (default 10). The old
@@ -362,6 +363,18 @@ pub enum ResearchCommands {
         /// Favour the `--site` sites instead of keeping only them.
         #[arg(long, hide_short_help = true)]
         prefer_sites: bool,
+        /// Research type: report|compare|track (default report)
+        #[arg(long = "type", value_name = "TYPE")]
+        research_type: Option<String>,
+        /// An option to compare (repeatable; needs --type compare)
+        #[arg(long = "alternative", value_name = "NAME")]
+        alternatives: Vec<String>,
+        /// What to compare or watch (repeatable; needs --type compare or track)
+        #[arg(long = "property", value_name = "TEXT")]
+        properties: Vec<String>,
+        /// Do not pause to review the plan (--type compare or track)
+        #[arg(long)]
+        no_review: bool,
     },
     /// List research items
     List {
@@ -773,6 +786,10 @@ fn research_cli_command(
             sites,
             exclude_sites,
             prefer_sites,
+            research_type,
+            alternatives,
+            properties,
+            no_review,
             json: _,
         } => {
             let topic = topic.join(" ");
@@ -847,6 +864,10 @@ fn research_cli_command(
                         .flat_map(|s| codemason_research::domain_filter::split_site_list(s)),
                     prefer_sites,
                 ),
+                research_type,
+                alternatives,
+                properties,
+                no_review,
             }
         }
         ResearchCommands::List { all, json } => ResearchCliCommand::List { all, json },
@@ -1029,6 +1050,8 @@ fn create_run_request(
     command: codemason_research::cli::ResearchCliCommand,
     invocation: Option<String>,
 ) -> Option<codemason_research::ResearchRunRequest> {
+    // A refused combination gives no request rather than a report run.
+    let recipe = command.recipe_options().ok()?;
     let codemason_research::cli::ResearchCliCommand::Create {
         name,
         topic,
@@ -1076,6 +1099,10 @@ fn create_run_request(
         max_concepts,
         max_findings,
         domain_filter,
+        research_type: _,
+        alternatives: _,
+        properties: _,
+        no_review: _,
     } = command
     else {
         return None;
@@ -1143,6 +1170,8 @@ fn create_run_request(
         domain_filter,
         // The verbatim command line, for frontmatter replay.
         invocation,
+        recipe,
+        ignored_settings: Vec::new(),
     };
     Some(req)
 }
@@ -1417,6 +1446,10 @@ pub async fn handle_research_command_with_model(
                 return Err(CliExit::usage().into());
             }
             let invocation = Some(record_cli_invocation(argv));
+            if let Err(refusal) = command.recipe_options() {
+                cliprintln_err!("codemason-research: {refusal}");
+                return Err(CliExit::usage().into());
+            }
             let Some(req) = create_run_request(command, invocation) else {
                 return Err(CliExit::usage().into());
             };

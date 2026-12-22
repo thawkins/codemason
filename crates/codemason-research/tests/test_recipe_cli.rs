@@ -1,0 +1,306 @@
+//! `--type` and its companions: parsing, refusals, the recorded type and the
+//! run-time guard for types that have no pipeline yet.
+
+use std::sync::{Arc, Mutex};
+
+use codemason_research::cli::ResearchCliCommand;
+use codemason_research::collection::{Collection, CollectionDefaults, apply_to_request};
+use codemason_research::recipe::{ResearchKind, continue_refusal};
+use codemason_research::{
+    NoopAnalysisEngine, ResearchError, ResearchIo, ResearchItem, ResearchManager, ResearchName,
+    ResearchRunRequest, ResearchSession, SessionConfig, SessionEvent, SessionObserver,
+    build_session_config,
+};
+
+/// Every flag spec section 11 says steers only the report pipeline, with a
+/// value where it takes one.
+const REPORT_ONLY: &[&str] = &[
+    "--mode tiered",
+    "--tier full",
+    "--format imrad",
+    "--iterations 2",
+    "--chapter-count 3",
+    "--template t",
+    "--brief b",
+    "--review-plan",
+    "--clarify",
+    "--max-queries 4",
+    "--max-findings 5",
+    "--from-url https://example.com/a",
+    "--from-file a.md",
+    "--use-local",
+    "--use-specs",
+    "--sources-dir docs",
+    "--max-local-sources 3",
+    "--local-concurrently 2",
+    "--local-phase-timeout-secs 9",
+];
+
+fn invalid(line: &str) -> String {
+    match ResearchCliCommand::parse(line) {
+        ResearchCliCommand::Invalid(message) => message,
+        other => panic!("`{line}` was not refused: {other:?}"),
+    }
+}
+
+fn request(line: &str) -> ResearchRunRequest {
+    ResearchRunRequest::from_invocation(&format!("/research {line}"))
+        .unwrap_or_else(|e| panic!("`{line}`: {e}"))
+}
+
+#[test]
+fn test_compare_refuses_a_report_only_flag_by_name() {
+    let message = invalid("create suvs small SUVs --type compare --tier full");
+    assert!(
+        message.contains("--tier") && message.contains("--type compare"),
+        "{message}"
+    );
+}
+
+#[test]
+fn test_every_report_only_flag_is_refused() {
+    for kind in ["compare", "track"] {
+        for flag in REPORT_ONLY {
+            let message = invalid(&format!("create s topic --type {kind} {flag}"));
+            let name = flag.split(' ').next().unwrap_or_default();
+            assert!(
+                message.contains(name) && message.contains(&format!("--type {kind}")),
+                "{flag} with {kind}: {message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_report_still_takes_every_report_only_flag() {
+    for flag in REPORT_ONLY {
+        let cmd = ResearchCliCommand::parse(&format!("create s topic {flag}"));
+        assert!(matches!(cmd, ResearchCliCommand::Create { .. }), "{flag}");
+    }
+}
+
+#[test]
+fn test_search_flags_are_honoured_for_every_type() {
+    let flags = "--depth deep --age 6m --site example.com --exclude-site x.com --prefer-sites \
+                 --papers --use-pdf --web-time 60 --max-search-calls 9 --fetch-concurrency 3 \
+                 --fetch-timeout-secs 5 --search-max-retries 1 --search-retry-base-delay-ms 10 \
+                 --research-model a:b --tag t --collection c --no-clarify";
+    for kind in ["report", "compare", "track"] {
+        let req = request(&format!("create s topic --type {kind} {flags}"));
+        assert_eq!(req.recipe.kind.as_str(), kind);
+        assert_eq!(req.depth.as_deref(), Some("deep"));
+        assert_eq!(req.web_phase_timeout_secs, Some(60));
+    }
+}
+
+#[test]
+fn test_alternative_needs_compare() {
+    for line in [
+        "create s topic --alternative Golf",
+        "create s topic --type track --alternative Golf",
+    ] {
+        let message = invalid(line);
+        assert!(message.contains("--alternative"), "{message}");
+        assert!(message.contains("--type compare"), "{message}");
+    }
+}
+
+#[test]
+fn test_property_needs_compare_or_track() {
+    let message = invalid("create s topic --property price");
+    assert!(message.contains("--property"), "{message}");
+    let message = invalid("create s topic --no-review");
+    assert!(message.contains("--no-review"), "{message}");
+    for kind in ["compare", "track"] {
+        let req = request(&format!(
+            "create s topic --type {kind} --property price --no-review"
+        ));
+        assert_eq!(req.recipe.properties, ["price"]);
+        assert!(req.recipe.no_review);
+    }
+}
+
+#[test]
+fn test_unknown_type_names_the_choices() {
+    let message = invalid("create s topic --type versus");
+    for word in ["versus", "report", "compare", "track"] {
+        assert!(message.contains(word), "{message}");
+    }
+}
+
+#[test]
+fn test_repeated_alternatives_keep_order() {
+    let req = request(
+        "create s topic --type compare --alternative \"Ford Puma\" --alternative Golf \
+         --alternative \"Acme, Inc.\"",
+    );
+    assert_eq!(req.recipe.alternatives, ["Ford Puma", "Golf", "Acme, Inc."]);
+}
+
+#[test]
+fn test_type_is_recorded_and_absent_means_report() {
+    let mut item = ResearchItem::new(ResearchName::try_new("suvs").unwrap(), "t", "t");
+    assert!(!item.render_frontmatter().contains("type:"));
+    item.kind = ResearchKind::Compare;
+    let text = item.render_frontmatter();
+    assert!(text.contains("type: compare"));
+}
+
+#[test]
+fn test_frontmatter_type_round_trips() {
+    for kind in [
+        ResearchKind::Report,
+        ResearchKind::Compare,
+        ResearchKind::Track,
+    ] {
+        let mut item = ResearchItem::new(ResearchName::try_new("suvs").unwrap(), "t", "t");
+        item.kind = kind;
+        let parsed = ResearchItem::from_frontmatter(&item.render_frontmatter()).unwrap();
+        assert_eq!(parsed.kind, kind);
+    }
+}
+
+#[test]
+fn test_unknown_frontmatter_type_reads_as_report() {
+    let item = ResearchItem::from_frontmatter("name: suvs\ntitle: t\ntype: versus\n").unwrap();
+    assert_eq!(item.kind, ResearchKind::Report);
+}
+
+#[test]
+fn test_continue_refusal_points_to_update() {
+    assert_eq!(continue_refusal(ResearchKind::Report, "s"), None);
+    for kind in [ResearchKind::Compare, ResearchKind::Track] {
+        let message = continue_refusal(kind, "s").unwrap();
+        assert!(message.contains("/research update s"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn test_continue_is_refused_and_points_to_update() {
+    let tmp = crate::test_temp_dir().expect("temp dir");
+    let dir = tmp.path().to_path_buf();
+    let manager = ResearchManager::new(dir.clone());
+    manager.create("suvs", "t", "t").await.unwrap();
+    let path = ResearchIo::item_dir(&dir, &ResearchName::try_new("suvs").unwrap());
+    let report = std::fs::read_dir(&path)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "md"))
+        .unwrap();
+    let text = std::fs::read_to_string(&report).unwrap();
+    let typed = text.replacen("---\n", "---\ntype: track\n", 1);
+    std::fs::write(&report, &typed).unwrap();
+
+    let err = manager.continue_item("suvs", None).await.unwrap_err();
+
+    assert!(err.to_string().contains("/research update suvs"), "{err}");
+    assert_eq!(std::fs::read_to_string(&report).unwrap(), typed);
+}
+
+fn collection() -> Collection {
+    Collection {
+        name: "c".to_string(),
+        instructions: "be brief".to_string(),
+        pinned_sources: vec!["https://example.com/a".to_string(), "a.md".to_string()],
+        defaults: CollectionDefaults {
+            depth: Some("deep".to_string()),
+            tier: Some("light".to_string()),
+            mode: Some("supervisor".to_string()),
+            format: Some("imrad".to_string()),
+        },
+    }
+}
+
+#[test]
+fn test_collection_report_defaults_are_ignored_with_a_note() {
+    let mut req = request("create s topic --type compare");
+    apply_to_request(&collection(), &mut req);
+    assert_eq!(req.depth.as_deref(), Some("deep"));
+    assert_eq!((req.tier, req.mode, req.output_format), (None, None, None));
+    assert_eq!(req.brief, None);
+    assert!(req.from_urls.is_empty() && req.from_files.is_empty());
+    assert_eq!(
+        req.ignored_settings,
+        [
+            "--brief",
+            "--from-url",
+            "--from-file",
+            "--tier",
+            "--mode",
+            "--format"
+        ]
+    );
+
+    let mut report = request("create s topic");
+    apply_to_request(&collection(), &mut report);
+    assert_eq!(report.tier.as_deref(), Some("light"));
+    assert_eq!(report.ignored_settings, Vec::<String>::new());
+}
+
+#[derive(Default)]
+struct Events(Mutex<Vec<SessionEvent>>);
+
+impl SessionObserver for Events {
+    fn on_event(&self, event: SessionEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+fn session(dir: &std::path::Path) -> ResearchSession {
+    ResearchSession::new(
+        ResearchManager::new(dir.to_path_buf()),
+        None,
+        None,
+        Arc::new(NoopAnalysisEngine),
+    )
+}
+
+#[tokio::test]
+async fn test_types_without_a_pipeline_fail_before_any_item_is_made() {
+    for kind in ["compare", "track"] {
+        let tmp = crate::test_temp_dir().expect("temp dir");
+        let dir = tmp.path().to_path_buf();
+        let mut req = request(&format!("create suvs topic --type {kind}"));
+        apply_to_request(&collection(), &mut req);
+        let config: SessionConfig = build_session_config(&req, None);
+        let events = Arc::new(Events::default());
+
+        let err = session(&dir)
+            .run("suvs", "t", &config, events.clone())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, ResearchError::TypeNotAvailable(_)), "{err}");
+        assert!(err.to_string().contains("not available yet"), "{err}");
+        assert!(!dir.join("suvs").exists(), "{kind} made an item folder");
+        let events = events.0.lock().unwrap();
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                SessionEvent::RunStep { detail: Some(d), .. } if d.contains("--tier")
+            )),
+            "the run's log names the dropped settings: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn test_help_starts_with_types_and_keeps_old_flags_under_expert_options() {
+    let help = ResearchCliCommand::build_help_message();
+    let types = help.find("Types (").expect("types block");
+    let verbs = help.find("  create <name>").expect("verbs");
+    assert!(types < verbs, "{help}");
+    let (common, expert) = help.split_once("Expert options:").expect("expert block");
+    for flag in [
+        "--type",
+        "--depth",
+        "--age",
+        "--alternative",
+        "--property",
+        "--no-review",
+    ] {
+        assert!(common.contains(flag), "{flag}");
+    }
+    assert!(expert.contains("--tier") && expert.contains("--mode"));
+    assert!(expert.contains("(see --type compare)"));
+}

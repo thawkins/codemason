@@ -880,3 +880,41 @@ fn existing_item_refusal_refuses_a_name_on_disk() {
     assert!(super::existing_item_refusal(&root, "free-name").is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The CLI takes the research-type flags, and its recording replays them,
+/// names with spaces and quotes included.
+#[test]
+fn research_type_flags_reach_the_command_and_replay() {
+    let argv = [
+        "cdmn",
+        "research",
+        "create",
+        "suvs",
+        "small SUVs",
+        "--type",
+        "compare",
+        "--alternative",
+        "Ford Puma",
+        "--alternative=the \"sport\" one",
+        "--property",
+        "boot space",
+        "--no-review",
+    ]
+    .map(String::from);
+    let cli = TestCli::parse_from(argv[1..].iter());
+    let command = super::research_cli_command(cli.command).expect("maps");
+    let typed = command.recipe_options().expect("options");
+
+    let req = super::create_run_request(command, Some(super::record_cli_invocation(argv)))
+        .expect("request");
+    let replayed = codemason_research::ResearchRunRequest::from_invocation(
+        req.invocation.as_deref().expect("recorded"),
+    )
+    .expect("replays");
+
+    assert_eq!(req.recipe, typed);
+    assert_eq!(replayed.recipe, typed);
+    assert_eq!(typed.alternatives, ["Ford Puma", "the \"sport\" one"]);
+    assert_eq!(typed.properties, ["boot space"]);
+    assert!(typed.no_review);
+}
