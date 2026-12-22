@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use codemason_agent::workflow::{DisplayStatus, RunHandle, RunHead, RunReport, WorkflowError};
 use codemason_storage::{WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
 use codemason_types::strutil::floor_char_boundary;
-use codemason_workflow::{Exit, Step, Workflow, layout};
+pub use codemason_workflow::Exit;
+use codemason_workflow::{Step, Workflow, layout};
 use tokio::task::JoinHandle;
 
 /// How often a shown pane reads its run again. A run that another process
@@ -344,6 +345,9 @@ pub(crate) struct EndedAction {
 pub struct WorkflowPane {
     /// Whether the pane is on screen. A hidden pane reads nothing.
     pub shown: bool,
+    /// Set when someone asks for the pane, which can be shown behind another
+    /// one. The frontend brings it to the front and clears this.
+    pub raise: bool,
     /// The 20 newest runs of every folder, newest first.
     pub runs: Vec<RunHead>,
     /// The run to show. `None` until the first read has picked the newest run

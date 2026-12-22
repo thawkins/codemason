@@ -1,5 +1,6 @@
 //! A step card: one workflow step on the live-view graph, a fixed-size
-//! outlined card naming the step, its kind and its state.
+//! outlined card naming the step, its kind and its state. [`step_row`] is the
+//! same step as one row of a list.
 //!
 //! [`step_card`] draws into a rectangle of the caller's choosing, such as a
 //! place on a pan-and-zoom canvas, and takes every size from that rectangle
@@ -9,14 +10,17 @@
 //!
 //! Dependencies: `egui`, and this crate's palette, icons and metrics.
 
-use egui::{Color32, Rect, Response, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo};
+use egui::{
+    Color32, CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo,
+};
 
 use super::card::{CardKind, corner_radius, paint_card_filled};
 use super::{
-    elided_galley, icon_galley, label_large, paint_focus_ring, paint_state_layer, supporting_role,
+    elided_galley, icon_galley, label_font, label_large, one_line, paint_focus_ring,
+    paint_state_layer, supporting_role, text_galley,
 };
 use crate::icons::Icon;
-use crate::metrics::text_size;
+use crate::metrics::{radius, text_size};
 use crate::palette::{Palette, rgb};
 
 /// The size a step card is designed for, in points.
@@ -35,9 +39,14 @@ const GAP: f32 = 8.0;
 /// Width of a selected card's outline, in points.
 const SELECTED_WIDTH: f32 = 2.0;
 
-/// The most characters of a title that are laid out: more than the card can
-/// show, so a huge title from a workflow file costs no more than a long one.
-const TITLE_CHARS: usize = 256;
+/// Height of a [`step_row`], in points.
+pub const ROW_HEIGHT: f32 = 28.0;
+
+/// Size of the icon in a [`step_row`], in points.
+const ROW_ICON_SIZE: f32 = 16.0;
+
+/// Height of the state pill in a [`step_row`], in points.
+const PILL_HEIGHT: f32 = 18.0;
 
 /// The colour family of a step card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +121,8 @@ pub fn tone_colours(palette: &Palette, tone: StepTone) -> (Color32, Color32) {
 /// # Returns
 ///
 /// The card's response, a button named `title, kind, state`; `clicked()`
-/// reports a click and, while it has focus, `Enter` or `Space`.
+/// reports a click and, while it has focus, `Enter` or `Space`. Hovering a
+/// card whose title is cut shows the title.
 pub fn step_card(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -155,24 +165,14 @@ pub fn step_card(
 
     let left = icon_slot.right() + GAP;
     let width = rect.right() - PADDING - left;
-    let title: String = card
-        .title
-        .chars()
-        .take(TITLE_CHARS)
-        .map(|c| {
-            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
+    let title = one_line(card.title);
     let small = egui::FontId::proportional(text_size::SMALL);
     let lines = [
         elided_galley(ui, &title, label_large(ui.ctx()), content, width),
         elided_galley(ui, card.kind, small.clone(), content, width),
         elided_galley(ui, card.state, small, content, width),
     ];
+    let cut = lines[0].elided;
     let height: f32 = lines.iter().map(|line| line.size().y).sum();
     let mut top = rect.center().y - height / 2.0;
     for line in lines {
@@ -182,5 +182,93 @@ pub fn step_card(
     }
 
     paint_focus_ring(ui, &response, radius, palette);
+    if cut {
+        return response.on_hover_text(title);
+    }
+    response
+}
+
+/// Draw a step as one row of a list box: its icon, its title and, at the right
+/// edge, its state in a pill of the tone's colours.
+///
+/// The row takes no keyboard focus: the list box that holds it has the focus
+/// and moves the selection.
+///
+/// # Arguments
+///
+/// * `ui` - the ui to draw in; the row fills its available width and is
+///   [`ROW_HEIGHT`] tall.
+/// * `palette` - the colours.
+/// * `card` - what it shows.
+///
+/// # Returns
+///
+/// The row's response, a list box option named `title, kind, state`.
+pub fn step_row(ui: &mut egui::Ui, palette: &Palette, card: &StepCard<'_>) -> Response {
+    let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
+    let name = format!("{}, {}, {}", card.title, card.kind, card.state);
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::ListBoxOption, ui.is_enabled(), card.selected, &name)
+    });
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_selected(card.selected);
+    });
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let m3 = &palette.m3;
+    let radius = CornerRadius::same(radius::XS);
+    let ink = if card.selected {
+        ui.painter()
+            .rect_filled(rect, radius, rgb(m3.secondary_container));
+        rgb(m3.on_secondary_container)
+    } else {
+        rgb(m3.on_surface)
+    };
+    paint_state_layer(ui, &response, radius, ink);
+
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let (fill, content) = tone_colours(palette, card.tone);
+    let state = text_galley(
+        ui,
+        card.state,
+        label_font(ui.ctx(), text_size::SMALL),
+        content,
+    );
+    let pill = Rect::from_min_size(
+        egui::pos2(
+            rect.right() - 3.0f32.mul_add(GAP, state.size().x),
+            rect.center().y - PILL_HEIGHT / 2.0,
+        ),
+        Vec2::new(2.0f32.mul_add(GAP, state.size().x), PILL_HEIGHT),
+    );
+    painter.rect_filled(pill, PILL_HEIGHT / 2.0, fill);
+    // Some tones share their fill with the row under them.
+    painter.rect_stroke(
+        pill,
+        PILL_HEIGHT / 2.0,
+        Stroke::new(1.0, rgb(m3.outline_variant)),
+        StrokeKind::Inside,
+    );
+    painter.galley(pill.center() - state.size() / 2.0, state, content);
+
+    let icon = icon_galley(ui, card.icon, ROW_ICON_SIZE, ink);
+    let icon_centre = egui::pos2(rect.left() + GAP + ROW_ICON_SIZE / 2.0, rect.center().y);
+    painter.galley(icon_centre - icon.size() / 2.0, icon, ink);
+
+    let left = rect.left() + 2.0f32.mul_add(GAP, ROW_ICON_SIZE);
+    let title = one_line(card.title);
+    let font = egui::FontId::proportional(text_size::BODY);
+    let line = elided_galley(ui, &title, font, ink, pill.left() - GAP - left);
+    let cut = line.elided;
+    painter.galley(
+        egui::pos2(left, rect.center().y - line.size().y / 2.0),
+        line,
+        ink,
+    );
+    if cut {
+        return response.on_hover_text(title);
+    }
     response
 }

@@ -7,7 +7,9 @@ mod support_material;
 
 use codemason_app_core::theme_tokens::ThemeCatalog;
 use codemason_gui::icons::Icon;
-use codemason_gui::material::step_card::{SIZE, StepCard, StepTone, step_card, tone_colours};
+use codemason_gui::material::step_card::{
+    ROW_HEIGHT, SIZE, StepCard, StepTone, step_card, step_row, tone_colours,
+};
 use codemason_gui::palette::Palette;
 use codemason_gui::theme::{AA_CONTRAST, contrast_ratio};
 use egui::accesskit::Role;
@@ -172,4 +174,41 @@ fn test_material_step_card_click_and_enter_both_press_it() {
     harness.key_press(egui::Key::Enter);
     harness.run();
     assert_eq!(*harness.state(), 2, "Enter presses the focused card");
+}
+
+#[test]
+fn test_material_step_card_row_is_a_named_option_that_takes_no_focus() {
+    for selected in [false, true] {
+        let palette = support_material::palette();
+        let mut harness = support_material::builder().build_ui(move |ui| {
+            step_row(ui, &palette, &card("review", selected));
+        });
+        let node = harness.get_by_label("review, check, waiting");
+        assert_eq!(node.accesskit_node().role(), Role::ListBoxOption);
+        assert_eq!(node.accesskit_node().is_selected(), Some(selected));
+        assert_eq!(node.rect().height(), ROW_HEIGHT);
+        // Its list box is the Tab stop.
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        assert_eq!(harness.ctx.memory(|m| m.focused()), None);
+    }
+}
+
+#[test]
+fn test_material_step_card_row_cuts_a_long_title_before_the_state() {
+    let palette = support_material::palette();
+    let long = "a very long step name\n".repeat(40);
+    let harness = support_material::builder().build_ui(move |ui| {
+        ui.set_max_width(220.0);
+        step_row(ui, &palette, &card(&long, false));
+    });
+    let texts = texts(&harness.output().shapes);
+    let find = |start: &str| {
+        let found = texts.iter().find(|(text, ..)| text.starts_with(start));
+        found.unwrap_or_else(|| panic!("{start} in {texts:?}"))
+    };
+    let (_, title, _, rows) = find("a very long");
+    let (_, state, _, _) = find("waiting");
+    assert_eq!(*rows, 1);
+    assert!(title.right() < state.left(), "{title} runs into {state}");
 }

@@ -413,6 +413,8 @@ mod test_tool_list_gui;
 mod test_websearch_dialog_gui;
 #[path = "test_websearch_test_dialog_gui.rs"]
 mod test_websearch_test_dialog_gui;
+#[path = "test_workflow_panel_gui.rs"]
+mod test_workflow_panel_gui;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
 

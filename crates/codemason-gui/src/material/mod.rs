@@ -22,7 +22,8 @@
 //! - [`sheet`]: the navigation drawer, its items, and side sheets;
 //! - [`chip`]: assist and filter chips;
 //! - [`badge`]: small state-label pills;
-//! - [`step_card`]: one workflow step as a card on the live-view graph;
+//! - [`step_card`]: one workflow step as a card on the live-view graph, and
+//!   as a row of its step list;
 //! - [`stepper`]: a horizontal rail of steps, one node each, labelled beneath;
 //! - [`strip`]: a header's named facts, one strip per line, and the single
 //!   lines and paragraphs a pane states under them;
@@ -215,6 +216,25 @@ pub(crate) fn icon_galley(
         f32::INFINITY,
         egui::TextStyle::Button,
     )
+}
+
+/// The most characters of a name that are laid out on one line: more than a
+/// line can show, so a huge name costs no more than a long one.
+const LINE_CHARS: usize = 256;
+
+/// The start of `text` as one line: every control character and line break is
+/// a space. For names that come from a file.
+pub(crate) fn one_line(text: &str) -> String {
+    text.chars()
+        .take(LINE_CHARS)
+        .map(|c| {
+            if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 /// `text` laid out in `font` and `colour`, on one line.

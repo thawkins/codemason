@@ -38,6 +38,7 @@ impl App {
     ///   unique; `None` for the newest run of the focused session's folder.
     pub fn open_workflow_pane(&mut self, run: Option<String>) {
         self.workflow_pane.shown = true;
+        self.workflow_pane.raise = true;
         self.workflow_pane.select(run);
         self.refresh_workflow_pane();
     }

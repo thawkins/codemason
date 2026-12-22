@@ -11,6 +11,7 @@
 //! - [`memory`] is the project's memories ([`crate::dock::PaneId::Memory`]).
 //! - [`context`] is the context-window breakdown ([`crate::dock::PaneId::Context`]).
 //! - [`autofix`] is the watched Auto-fix requests ([`crate::dock::PaneId::Autofix`]).
+//! - [`workflow`] is a workflow run as a graph ([`crate::dock::PaneId::Workflow`]).
 //! - `research` is the research and deck progress views, drawn above
 //!   the transcript while a `/research` run is going.
 //! - [`question_widget`] is the inline question widget a pending question is
@@ -44,3 +45,4 @@ pub mod sessions;
 pub mod spec_widget;
 pub mod status_bar;
 pub mod tasks;
+pub mod workflow;
