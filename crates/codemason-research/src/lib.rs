@@ -204,7 +204,8 @@ pub use readability::{
     PolishChange, PolishResult, ReadabilityAudit, audit_readability, polish_analysis,
 };
 pub use recipe::{
-    Bounds, ComparePlan, MAX_ALTERNATIVES, RecipeOptions, ReportPlan, ResearchKind, TrackPlan,
+    Bounds, ComparePlan, MAX_ALTERNATIVES, RecipeError, RecipeEvent, RecipeGate, RecipeModel,
+    RecipeOptions, RecipePlan, ReportPlan, ResearchKind, ReviewDecision, StageState, TrackPlan,
     compare_plan, cost_line, report_plan, stated_count, track_plan,
 };
 pub use reconcile::{

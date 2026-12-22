@@ -1,0 +1,200 @@
+//! What a comparison or tracker works on: `plan.json`, and its review.
+//!
+//! A run settles its list of options and properties once, lets a
+//! [`RecipeGate`] review it, and saves it with [`save_plan`]. Later runs of
+//! the item load it with [`load_plan`] and keep the same list.
+//!
+//! Depends on [`crate::io`] for the item's folder and atomic writes.
+
+use std::path::Path;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::io::{ResearchIo, ResearchIoError};
+use crate::manager::ResearchError;
+use crate::recipe::kind::ResearchKind;
+use crate::recipe::model::RecipeError;
+use crate::research_name::ResearchName;
+
+/// The plan file's name inside the item's folder.
+pub const PLAN_FILE: &str = "plan.json";
+
+/// The version [`save_plan`] writes. Raise it when an older build would
+/// misread the file.
+const PLAN_VERSION: u64 = 1;
+
+/// Which way a property is better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Better {
+    /// A higher number is better.
+    Higher,
+    /// A lower number is better.
+    Lower,
+    /// It is not a number: the model judges it.
+    Judgement,
+}
+
+/// One thing the alternatives are compared on, or a tracker records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Property {
+    /// Its name.
+    pub name: String,
+    /// What to look for on a page.
+    pub look_for: String,
+    /// Which way it is better.
+    pub better: Better,
+    /// How much it counts, 1 to 5. Any number read from JSON is brought into
+    /// that range; code that sets the field keeps to it.
+    #[serde(deserialize_with = "weight_in_range")]
+    pub weight: u8,
+}
+
+/// Read a weight, bringing a number outside 1 to 5 to the nearer end.
+fn weight_in_range<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    // As f64, so that 0, -4, 900 and 3.0 are all read rather than refused.
+    let weight = f64::deserialize(deserializer)?;
+    Ok(weight.round().clamp(1.0, 5.0) as u8)
+}
+
+/// One option of a comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alternative {
+    /// Its name.
+    pub name: String,
+    /// How many sites recommend it.
+    pub sites: usize,
+    /// The user named it.
+    pub yours: bool,
+    /// The sites behind it, as [`site_of`](crate::recipe::evidence::site_of)
+    /// gives them, which the report lists.
+    #[serde(default)]
+    pub named_by: Vec<String>,
+}
+
+/// The settled list a run works from.
+///
+/// Names from pages or a model are cleaned with
+/// [`clean_name`](crate::recipe::evidence::clean_name) before they go in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipePlan {
+    /// The research type the plan is for.
+    pub kind: ResearchKind,
+    /// How the alternatives were ranked, as the review shows it.
+    pub ranked_by: String,
+    /// The options to compare. Empty for a tracker.
+    pub alternatives: Vec<Alternative>,
+    /// Options found but not picked, offered in the review.
+    pub also_seen: Vec<Alternative>,
+    /// What one option or tracked item is: "car", "release".
+    pub item_kind: String,
+    /// What to compare or record.
+    pub properties: Vec<Property>,
+}
+
+/// The answer to a plan review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewDecision {
+    /// Run with this plan, which the reviewer may have edited.
+    Approve(RecipePlan),
+    /// Stop the run.
+    Cancel,
+}
+
+/// Something that reviews a run's plan: in the app, the person at the review
+/// screen.
+///
+/// A session with no gate does not pause. The gate owns the waiting time: it
+/// approves the plan unchanged when nobody answers in time, because only it
+/// knows whether someone has started to edit. The caller must still stop
+/// waiting when the run is cancelled.
+#[async_trait]
+pub trait RecipeGate: Send + Sync {
+    /// Wait for the decision on `plan`.
+    ///
+    /// # Arguments
+    /// * `name` - the research item's name.
+    /// * `topic` - the run's topic.
+    /// * `plan` - the plan the run proposes.
+    async fn review(&self, name: &str, topic: &str, plan: RecipePlan) -> ReviewDecision;
+}
+
+/// The part of the file that says which build can read the rest.
+#[derive(Deserialize)]
+struct PlanHeader {
+    #[serde(default)]
+    version: u64,
+}
+
+/// The file as written.
+#[derive(Serialize)]
+struct PlanFile<'a> {
+    version: u64,
+    #[serde(flatten)]
+    plan: &'a RecipePlan,
+}
+
+/// The plan saved for item `name`, or `None` when it has none.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+///
+/// # Errors
+/// [`RecipeError::Plan`] when the file is there but is not a plan, or was
+/// written by a newer version; [`RecipeError::Io`] when it cannot be read.
+/// Neither may be treated as "no plan": the run would replace the user's list.
+pub async fn load_plan(
+    root: &Path,
+    name: &ResearchName,
+) -> Result<Option<RecipePlan>, RecipeError> {
+    let path = ResearchIo::item_dir(root, name).join(PLAN_FILE);
+    let text = match ResearchIo::read_file(&path).await {
+        Ok(text) => text,
+        Err(ResearchIoError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(ResearchError::from(e).into()),
+    };
+    let unusable = |reason: String| RecipeError::Plan {
+        file: format!("{name}/{PLAN_FILE}"),
+        reason,
+    };
+    // The version first: a newer file need not have this build's fields.
+    let header: PlanHeader = serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))?;
+    if header.version > PLAN_VERSION {
+        return Err(unusable(format!(
+            "it was written by a newer codemason (plan version {}; this one reads up to {PLAN_VERSION})",
+            header.version
+        )));
+    }
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| unusable(e.to_string()))
+}
+
+/// Save `plan` for item `name`, replacing any earlier one in one step.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+/// * `plan` - the settled plan.
+///
+/// # Errors
+/// [`RecipeError::Io`] when the file cannot be written.
+pub async fn save_plan(
+    root: &Path,
+    name: &ResearchName,
+    plan: &RecipePlan,
+) -> Result<(), RecipeError> {
+    let file = PlanFile {
+        version: PLAN_VERSION,
+        plan,
+    };
+    let text = serde_json::to_string_pretty(&file).map_err(|e| RecipeError::Plan {
+        file: format!("{name}/{PLAN_FILE}"),
+        reason: e.to_string(),
+    })?;
+    ResearchIo::atomic_write(ResearchIo::item_dir(root, name).join(PLAN_FILE), &text)
+        .await
+        .map_err(|e| ResearchError::from(e).into())
+}

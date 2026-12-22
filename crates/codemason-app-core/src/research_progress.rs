@@ -651,6 +651,10 @@ pub fn encode_cluster_progress_event(
 
 /// Encode a [`SessionEvent`] plus run metadata as a sentinel-prefixed
 /// `AgentNotice` message string.
+///
+/// A [`SessionEvent::Recipe`] encodes to an empty string, which must not be
+/// published: this message has no field for its stages and rows, and any step
+/// made from one would be a false line on the card.
 pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> String {
     let (phase, status, detail, total_sources, pdf_count, youtube_count, excluded_count) =
         match event {
@@ -1285,6 +1289,7 @@ pub fn encode_progress_event(name: &str, topic: &str, event: &SessionEvent) -> S
                 0,
                 0,
             ),
+            SessionEvent::Recipe(_) => return String::new(),
         };
     let payload = ProgressPayload {
         name: name.to_string(),

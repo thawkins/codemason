@@ -34,8 +34,9 @@ use codemason_research::{
     WebSearchTool,
 };
 
-/// A model `/research ask` and `POST /research/{name}/ask` call: one
-/// [`crate::send_one_shot`] completion per question.
+/// The model behind `/research ask`, `POST /research/{name}/ask` and the
+/// comparison and tracker runs: one [`crate::send_one_shot`] completion per
+/// ask.
 pub struct OneShotAskModel {
     /// The providers.
     pub provider_registry: Arc<ProviderRegistry>,
@@ -43,18 +44,26 @@ pub struct OneShotAskModel {
     pub storage: Option<Arc<Storage>>,
     /// The model to ask.
     pub model_ref: ModelRef,
+    /// The most tokens one answer may have: [`ASK_MAX_TOKENS`] or
+    /// [`RECIPE_MAX_TOKENS`].
+    pub max_tokens: u32,
 }
 
 impl std::fmt::Debug for OneShotAskModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OneShotAskModel")
             .field("model_ref", &self.model_ref)
+            .field("max_tokens", &self.max_tokens)
             .finish_non_exhaustive()
     }
 }
 
-/// Answers are short; this caps one at about 1,500 words.
-const ASK_MAX_TOKENS: u32 = 2_048;
+/// The limit for a question's answer, which is short: about 1,500 words.
+pub const ASK_MAX_TOKENS: u32 = 2_048;
+
+/// The limit for a comparison or tracker ask: a page of tracker items as JSON
+/// does not fit in [`ASK_MAX_TOKENS`], and a cut-off reply cannot be used.
+pub const RECIPE_MAX_TOKENS: u32 = 8_192;
 
 #[async_trait]
 impl codemason_research::AskModel for OneShotAskModel {
@@ -65,7 +74,7 @@ impl codemason_research::AskModel for OneShotAskModel {
             self.model_ref.clone(),
             Some(system.to_string()),
             prompt.to_string(),
-            Some(ASK_MAX_TOKENS),
+            Some(self.max_tokens),
         )
         .await
     }
@@ -181,6 +190,17 @@ pub fn build_research_session(
             .with_summarizer(sum.clone())
             .with_concepts_engine(sum),
         None => session,
+    };
+    let session = match (provider_registry.clone(), active_model) {
+        (Some(provider_registry), Some(model_ref)) => {
+            session.with_recipe_model(Arc::new(OneShotAskModel {
+                provider_registry,
+                storage: storage.clone(),
+                model_ref,
+                max_tokens: RECIPE_MAX_TOKENS,
+            }))
+        }
+        _ => session,
     };
     let session = match provider_registry {
         Some(reg) => {

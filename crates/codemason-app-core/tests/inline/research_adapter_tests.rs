@@ -47,3 +47,26 @@ fn test_build_research_session_wires_available_tools() {
         "default registry should provide glob/grep/read/list tools: {debug}"
     );
 }
+
+/// The card cannot show recipe progress yet, and a notice it cannot decode
+/// would appear as a chat bubble, so none is published.
+#[test]
+fn test_recipe_events_publish_no_notice() {
+    use codemason_research::{RecipeEvent, SessionEvent, SessionObserver, StageState};
+    let bus = Arc::new(EventBus::new(16));
+    let mut notices = bus.subscribe();
+    let observer = TuiResearchObserver {
+        app_event_bus: bus,
+        session_id: "s".into(),
+        name: "n".into(),
+        topic: "t".into(),
+    };
+    observer.on_event(SessionEvent::Recipe(RecipeEvent::stage(
+        1,
+        StageState::Running,
+        "",
+    )));
+    assert!(notices.try_recv().is_err(), "nothing was published");
+    observer.on_event(SessionEvent::WebQuerySearched { query: "q".into() });
+    assert!(notices.try_recv().is_ok(), "other events still are");
+}

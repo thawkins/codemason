@@ -417,6 +417,12 @@ pub enum SessionEvent {
         /// `--from-file` paths.
         from_files: Vec<String>,
     },
+    /// Structured progress for the run's card: stages, rows and counts. A
+    /// Report run sends its stages this way beside the events above.
+    Recipe(
+        /// Progress event.
+        crate::recipe::RecipeEvent,
+    ),
 }
 
 /// Outcome of the synthesis phase, surfaced via

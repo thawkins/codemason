@@ -2,14 +2,31 @@
 //!
 //! - [`kind`] - the research types and the options a run of one takes.
 //! - [`depth_plan`] - the table of limits each depth sets for each type.
+//! - [`events`] - the structured progress a run reports.
+//! - [`report`] - the progress stages of the existing report pipeline.
+//! - [`model`] - asking the model for JSON, and the recipe errors.
+//! - [`evidence`] - page text for prompts, and quote-checked values from it.
+//! - [`setup`] - the saved `plan.json` and its review.
 //!
-//! Depends on [`crate::run_config`] for `Depth` and `Tier`.
+//! Depends on [`crate::run_config`] for `Depth` and `Tier`, and on
+//! [`crate::session`] for the event stream.
 
 pub mod depth_plan;
+pub mod events;
+pub mod evidence;
 pub mod kind;
+pub mod model;
+pub mod report;
+pub mod setup;
 
 pub use depth_plan::{
     Bounds, ComparePlan, MAX_ALTERNATIVES, ReportPlan, TrackPlan, compare_plan, cost_line,
     report_plan, stated_count, track_plan,
 };
+pub use events::{RecipeEvent, StageState};
+pub use evidence::Evidence;
 pub use kind::{RecipeOptions, ResearchKind, continue_refusal, recipe_options};
+pub use model::{RecipeError, RecipeModel};
+pub use setup::{
+    Alternative, Better, Property, RecipeGate, RecipePlan, ReviewDecision, load_plan, save_plan,
+};

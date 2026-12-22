@@ -348,6 +348,7 @@ async fn default_agent_model(
         provider_registry,
         storage: Some(state.storage.clone()),
         model_ref,
+        max_tokens: codemason_agent::research_adapter::ASK_MAX_TOKENS,
     })
 }
 

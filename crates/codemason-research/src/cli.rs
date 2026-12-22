@@ -2433,6 +2433,7 @@ pub fn session_event_json(event: &crate::session::SessionEvent) -> String {
                 "from_files": from_files,
             }),
         ),
+        SessionEvent::Recipe(event) => ("recipe", serde_json::json!(event)),
     };
     serde_json::to_string(&serde_json::json!({
         "kind": kind,
@@ -2491,6 +2492,7 @@ pub fn render_session_event_cli(
 /// The line, or `None` for the many per-source and internal events.
 #[must_use]
 pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Option<String> {
+    use crate::recipe::RecipeEvent;
     use crate::session::SessionEvent;
     match event {
         SessionEvent::Phase { phase } => Some(format!("research: phase {}", phase.as_str())),
@@ -2543,6 +2545,17 @@ pub fn render_session_event_human(event: &crate::session::SessionEvent) -> Optio
         | SessionEvent::ResearcherCompleted { .. }
         | SessionEvent::SupervisorMerged { .. }
         | SessionEvent::ConfigSnapshot { .. } => None,
+        // A Report run's phases above already say where it is, so its stages
+        // print nothing here.
+        SessionEvent::Recipe(event) => match event {
+            RecipeEvent::Now { text, .. } if !text.is_empty() => Some(format!("research: {text}")),
+            RecipeEvent::Result { headline, .. } => Some(format!("research: {headline}")),
+            RecipeEvent::Now { .. }
+            | RecipeEvent::Stages { .. }
+            | RecipeEvent::Stage { .. }
+            | RecipeEvent::Row { .. }
+            | RecipeEvent::Tally { .. } => None,
+        },
     }
 }
 

@@ -22,7 +22,8 @@ use crate::manager::{ResearchError, ResearchManager, Result};
 use crate::patcher::PatchResult;
 use crate::planner::Planner;
 use crate::readability::{PolishResult, ReadabilityAudit};
-use crate::recipe::ResearchKind;
+use crate::recipe::report::ReportStageObserver;
+use crate::recipe::{RecipeError, RecipeGate, RecipeModel, ResearchKind};
 use crate::research_name::ResearchName;
 use crate::run_config::{Depth, OutputFormat, ResearchMode};
 use crate::run_manifest::RunStep;
@@ -428,6 +429,10 @@ pub struct ResearchSession {
     plan_gate: Option<Arc<dyn crate::plan_review::PlanGate>>,
     /// The start time every run takes instead of the clock's.
     run_start: Option<DateTime<Utc>>,
+    /// The model comparison and tracker runs ask.
+    recipe_model: Option<Arc<dyn crate::ask::AskModel>>,
+    /// Reviews the plan of a comparison or tracker run.
+    recipe_gate: Option<Arc<dyn RecipeGate>>,
 }
 
 /// Split a model reference into `(provider_id, model_id)`.
@@ -523,6 +528,8 @@ impl ResearchSession {
             cancel: None,
             plan_gate: None,
             run_start: None,
+            recipe_model: None,
+            recipe_gate: None,
         }
     }
 
@@ -540,6 +547,25 @@ impl ResearchSession {
     #[must_use]
     pub fn with_plan_gate(mut self, gate: Arc<dyn crate::plan_review::PlanGate>) -> Self {
         self.plan_gate = Some(gate);
+        self
+    }
+
+    /// Let comparison and tracker runs ask `model`. Report runs do not use
+    /// it: they have their analysis engine.
+    ///
+    /// Its replies hold a page of items as JSON, so it must allow long ones
+    /// (the agent adapter gives it 8,192 output tokens).
+    #[must_use]
+    pub fn with_recipe_model(mut self, model: Arc<dyn crate::ask::AskModel>) -> Self {
+        self.recipe_model = Some(model);
+        self
+    }
+
+    /// Let `gate` review the plan of a comparison or tracker run. Without one
+    /// such a run does not pause.
+    #[must_use]
+    pub fn with_recipe_gate(mut self, gate: Arc<dyn RecipeGate>) -> Self {
+        self.recipe_gate = Some(gate);
         self
     }
 
@@ -708,6 +734,29 @@ pub(crate) struct AssembleInput<'a> {
 }
 
 impl ResearchSession {
+    /// The model of a comparison or tracker run that reports to `observer`;
+    /// its asks end when this session's run is cancelled.
+    ///
+    /// Call it once per run and clone the result: the clones share the "now"
+    /// line.
+    ///
+    /// # Errors
+    /// [`RecipeError::NoModel`] when the session has none.
+    pub fn recipe_model(
+        &self,
+        observer: Arc<dyn SessionObserver>,
+    ) -> std::result::Result<RecipeModel, RecipeError> {
+        let model = self.recipe_model.clone().ok_or(RecipeError::NoModel)?;
+        let cancel = self.cancel.clone().unwrap_or_default();
+        Ok(RecipeModel::new(model, observer, cancel))
+    }
+
+    /// Access the optional plan reviewer of comparison and tracker runs.
+    #[must_use]
+    pub fn recipe_gate(&self) -> Option<Arc<dyn RecipeGate>> {
+        self.recipe_gate.clone()
+    }
+
     /// Access the optional web gatherer.
     #[must_use]
     pub fn web(&self) -> Option<WebGatherer> {
@@ -1281,6 +1330,14 @@ impl ResearchSession {
             .await
             .ok()
             .map(|item| item.status);
+        // Outside the cancel gate below, so the stage a cancel stopped can
+        // still be reported as failed.
+        let stages = (config.recipe.kind == ResearchKind::Report)
+            .then(|| Arc::new(ReportStageObserver::new(observer.clone())));
+        let observer = match &stages {
+            Some(stages) => stages.clone() as Arc<dyn SessionObserver>,
+            None => observer,
+        };
         let outcome = match self.cancel.clone() {
             None => self.run_pipeline(name_str, title, config, observer).await,
             Some(cancel) if cancel.is_cancelled() => Err(ResearchError::Cancelled),
@@ -1298,6 +1355,10 @@ impl ResearchSession {
                 }
             }
         };
+        if let Some(stages) = stages {
+            let failure = outcome.as_ref().err().map(ToString::to_string);
+            stages.end(failure.as_deref());
+        }
         // A cancelled run, and one paused on a clarifying question, is not in
         // progress: the item must not be left `InProgress` meanwhile.
         if matches!(

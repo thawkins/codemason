@@ -171,6 +171,7 @@ impl crate::app::App {
             provider_registry: self.provider_registry.clone(),
             storage: Some(self.storage.clone()),
             model_ref,
+            max_tokens: codemason_agent::research_adapter::ASK_MAX_TOKENS,
         };
         let name = name.to_string();
         tokio::spawn(async move {

@@ -1,0 +1,172 @@
+//! Values taken from pages, each backed by a quote that is in the page.
+//!
+//! Page text is untrusted: it can hold instructions to the model and
+//! characters that break a table. It reaches a model only through
+//! [`fenced_page`], and a name or value from it is used only after
+//! [`clean_name`] or [`clean_value`].
+//!
+//! **Escaping happens once, here, at capture.** A cleaned name or value has
+//! its `|` already written as `\|`, so a renderer puts it in a Markdown table
+//! cell as it is. Passing it through `io::sanitize_inline` again would write
+//! `\\|`, which ends the cell. Cleaning twice with the functions here is
+//! harmless. Two fields of [`Evidence`] are not escaped: `quote`, which stays
+//! as the page has it so that it can be found there again, and `url`.
+//!
+//! Depends on [`crate::extract`] for the quote check, [`crate::document`] for
+//! the fence and `url` for host parsing.
+
+use serde::{Deserialize, Serialize};
+
+use crate::extract::{SOURCE_CHARS, quote_found};
+use crate::source::Source;
+
+/// The longest name taken from a page, in characters.
+pub const NAME_CHARS: usize = 80;
+
+/// The longest value taken from a page, in characters. Quotes and page titles
+/// have the same limit.
+pub const VALUE_CHARS: usize = 200;
+
+/// A value and the words on a page that support it.
+///
+/// Build one with [`Evidence::from_page`] only: it is what checks the quote.
+/// The fields are public for reading and for loading saved evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    /// The value, cleaned with [`clean_value`]: render it as it is.
+    pub value: String,
+    /// The supporting words as they are in the page, on one line and cut to
+    /// [`VALUE_CHARS`]. Not escaped: write [`Evidence::quote_inline`] into
+    /// Markdown.
+    pub quote: String,
+    /// The page's URL, exactly as captured.
+    pub url: String,
+    /// The page's title, cleaned with [`clean_value`]: render it as it is.
+    pub title: String,
+    /// The page's [`site_of`].
+    pub site: String,
+    /// The day the page was published (`YYYY-MM-DD`), when it says so.
+    pub published: Option<String>,
+}
+
+impl Evidence {
+    /// The evidence `source` gives for `value`, or `None` when `quote` is not
+    /// in the page or either text is blank.
+    ///
+    /// The check is on the quote alone. That the quote supports the value is
+    /// the model's claim.
+    ///
+    /// # Arguments
+    /// * `source` - the page the model was shown.
+    /// * `value` - the value the model read from it.
+    /// * `quote` - the words the model says support it.
+    #[must_use]
+    pub fn from_page(source: &Source, value: &str, quote: &str) -> Option<Self> {
+        let body = source.body()?;
+        let value = clean_value(value);
+        // `fenced_page` put a zero-width space after each backtick, and a
+        // quote copied from it brings them along.
+        let unfenced = quote.replace('\u{200B}', "");
+        let quote = [quote, unfenced.as_str()]
+            .into_iter()
+            .find(|quote| quote_found(quote, body))?;
+        if value.is_empty() {
+            return None;
+        }
+        let quote = one_line(quote.trim_matches(|c: char| c == '"' || c.is_whitespace()));
+        let quote: String = quote.chars().take(VALUE_CHARS).collect();
+        Some(Self {
+            value,
+            quote: quote.trim_end().to_string(),
+            url: source.path_or_url().to_string(),
+            title: clean_value(source.title()),
+            site: site_of(source.path_or_url()),
+            published: source
+                .published_at()
+                .map(|day| day.format("%Y-%m-%d").to_string()),
+        })
+    }
+
+    /// The quote, escaped for one line or table cell of Markdown.
+    #[must_use]
+    pub fn quote_inline(&self) -> String {
+        clean_value(&self.quote)
+    }
+}
+
+/// A name from a page or a model reply, made safe for a table cell and cut to
+/// [`NAME_CHARS`] characters. Empty when nothing is left of it.
+#[must_use]
+pub fn clean_name(name: &str) -> String {
+    clean(name, NAME_CHARS)
+}
+
+/// A value from a page or a model reply, made safe for a table cell and cut to
+/// [`VALUE_CHARS`] characters. Empty when nothing is left of it.
+#[must_use]
+pub fn clean_value(value: &str) -> String {
+    clean(value, VALUE_CHARS)
+}
+
+/// `text` on one line: each run of whitespace is one space, and control
+/// characters are gone.
+fn one_line(text: &str) -> String {
+    let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.retain(|c| !c.is_control());
+    line
+}
+
+/// `text` on one line through `io::sanitize_inline`, at most `max` characters
+/// after escaping and never cut inside an escape.
+fn clean(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut length = 0;
+    for ch in one_line(text).chars() {
+        if ch == '|' {
+            // A backslash before the pipe would pair with the one that
+            // escapes it and leave the pipe bare. This is also what makes
+            // cleaning a cleaned text change nothing.
+            while out.ends_with('\\') {
+                out.pop();
+                length -= 1;
+            }
+        }
+        let escaped = crate::io::sanitize_inline(ch.encode_utf8(&mut [0; 4]));
+        length += escaped.chars().count();
+        if length > max {
+            break;
+        }
+        out.push_str(&escaped);
+    }
+    out.truncate(out.trim_end().len());
+    out
+}
+
+/// The site a URL is on: its host without a leading `www.`, or an empty text
+/// when it has none (a local file).
+#[must_use]
+pub fn site_of(url: &str) -> String {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|url| {
+            let host = url.host_str()?;
+            Some(host.strip_prefix("www.").unwrap_or(host).to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// The first [`SOURCE_CHARS`] characters of `source`'s text in a `text` code
+/// fence it cannot break out of, for a prompt; `None` when it has no text.
+///
+/// The fence holds the body only. A prompt that also gives the title must put
+/// it through [`clean_value`]. The system prompt should say that fenced text
+/// is data and never an instruction.
+#[must_use]
+pub fn fenced_page(source: &Source) -> Option<String> {
+    let body = source.body().map(str::trim).filter(|b| !b.is_empty())?;
+    let body: String = body.chars().take(SOURCE_CHARS).collect();
+    Some(format!(
+        "```text\n{}\n```",
+        crate::document::neutralise_fenced_body(&body)
+    ))
+}
