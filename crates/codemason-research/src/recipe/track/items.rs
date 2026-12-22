@@ -11,8 +11,9 @@ use super::Dates;
 use super::snapshot::Edition;
 use crate::recipe::evidence::{Evidence, same_value};
 
-/// The most pages kept in [`TrackItem::evidence`], and the most URLs in
-/// [`TrackItem::overruled_endings`] and [`Ending::undated`].
+/// The most pages kept in [`TrackItem::evidence`], and the most entries in
+/// [`TrackItem::overruled_endings`], [`Ending::undated`] and each list of
+/// [`TrackItem::replaced_values`].
 const MAX_PAGES: usize = 8;
 
 /// One tracked item: a release, a price, a rule.
@@ -41,6 +42,11 @@ pub struct TrackItem {
     /// or before cannot change the value.
     #[serde(default)]
     pub detail_floors: BTreeMap<String, String>,
+    /// For a detail, the values from pages without a date that another page
+    /// replaced. Such a page does not count again while it gives that value
+    /// and has no date. The latest 8 are kept.
+    #[serde(default)]
+    pub replaced_values: BTreeMap<String, Vec<ReplacedValue>>,
     /// It ended, was withdrawn or was replaced. An ended item stays in every
     /// later snapshot, so that it cannot come back as a new one.
     #[serde(default)]
@@ -72,6 +78,15 @@ pub struct TrackItem {
     /// How many times in a row it was looked up again and not confirmed.
     #[serde(default)]
     pub misses: u32,
+}
+
+/// A value that was replaced, and the page without a date that gave it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplacedValue {
+    /// The page's URL.
+    pub url: String,
+    /// The value.
+    pub value: String,
 }
 
 /// The end of an item.
@@ -216,12 +231,12 @@ pub(super) fn add_pages<'a>(
     }
 }
 
-/// Add the URLs of undated pages about an item's end to `kept`, each once. The
+/// Add what is known of overruled or replaced pages to `kept`, each once. The
 /// latest [`MAX_PAGES`] stay.
-pub(super) fn add_endings(kept: &mut Vec<String>, urls: impl IntoIterator<Item = String>) {
-    for url in urls {
-        if !kept.contains(&url) {
-            kept.push(url);
+pub(super) fn remember<T: PartialEq>(kept: &mut Vec<T>, pages: impl IntoIterator<Item = T>) {
+    for page in pages {
+        if !kept.contains(&page) {
+            kept.push(page);
         }
     }
     let over = kept.len().saturating_sub(MAX_PAGES);

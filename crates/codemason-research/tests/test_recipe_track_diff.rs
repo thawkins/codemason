@@ -35,6 +35,7 @@ fn item(id: &str, title: &str) -> TrackItem {
         details: BTreeMap::new(),
         detail_dates: BTreeMap::new(),
         detail_floors: BTreeMap::new(),
+        replaced_values: BTreeMap::new(),
         overruled_endings: Vec::new(),
         ended: false,
         ending: None,
@@ -1158,4 +1159,180 @@ fn test_one_item_through_many_editions() {
     assert_eq!(last.items.len(), 1);
     assert_eq!(last.items[0].details["price"].value, "$35");
     assert_eq!(last.items[0].first_seen, on("2026-12-01"));
+}
+
+/// A page of `day` at `url` that gives GPT-X a price.
+fn price_at(url: &str, value: &str, day: &str) -> Found {
+    let mut report = found("GPT-X", day);
+    report.evidence.url = format!("https://{url}/");
+    report.details.insert("price".into(), page(value, url, day));
+    report
+}
+
+#[test]
+fn test_replaced_undated_page_does_not_change_the_value_back() {
+    let old = || price_at("old.example", "$25", "");
+    let last = play(vec![
+        ("2026-12-02", vec![old()], "added"),
+        (
+            "2026-12-09",
+            vec![price_at("new.example", "$30", "2026-12-08")],
+            "$25 to $30",
+        ),
+        ("2026-12-16", vec![old()], "unchanged"),
+        // In other words, and beside a page that does count.
+        (
+            "2026-12-23",
+            vec![
+                price_at("old.example", "$25.", ""),
+                price_at("c.example", "$35", ""),
+            ],
+            "$30 to $35",
+        ),
+    ]);
+    assert_eq!(last.items[0].details["price"].value, "$35");
+}
+
+#[test]
+fn test_undated_pages_that_disagree_change_a_value_once() {
+    let (a, b) = (
+        || price_at("a.example", "$25", ""),
+        || price_at("b.example", "$30", ""),
+    );
+    play(vec![
+        ("2026-12-02", vec![a()], "added"),
+        ("2026-12-09", vec![b()], "$25 to $30"),
+        ("2026-12-16", vec![a()], "unchanged"),
+        ("2026-12-23", vec![b()], "unchanged"),
+        ("2026-12-30", vec![a()], "unchanged"),
+        ("2027-01-06", vec![b(), a()], "unchanged"),
+        ("2027-01-13", vec![a(), b()], "unchanged"),
+    ]);
+}
+
+#[test]
+fn test_undated_page_that_changes_itself_is_reported_each_time() {
+    let vendor = |value| vec![price_at("vendor.example", value, "")];
+    let last = play(vec![
+        ("2026-12-02", vendor("$25"), "added"),
+        ("2026-12-09", vendor("$30"), "$25 to $30"),
+        ("2026-12-16", vendor("$25"), "$30 to $25"),
+    ]);
+    assert_eq!(last.items[0].replaced_values.len(), 0);
+    // Also when another page that says the same was found first.
+    let mut both = vec![price_at("news.example", "$30", "")];
+    both.extend(vendor("$30"));
+    play(vec![
+        ("2026-12-02", vendor("$25"), "added"),
+        ("2026-12-09", both, "$25 to $30"),
+        ("2026-12-16", vendor("$25"), "$30 to $25"),
+    ]);
+}
+
+#[test]
+fn test_replaced_page_counts_again_with_a_new_value_or_a_date() {
+    let first = |rest: Vec<(&'static str, Vec<Found>, &'static str)>| {
+        let mut editions = vec![
+            (
+                "2026-12-02",
+                vec![price_at("a.example", "$25", "")],
+                "added",
+            ),
+            (
+                "2026-12-09",
+                vec![price_at("b.example", "$30", "")],
+                "$25 to $30",
+            ),
+        ];
+        editions.extend(rest);
+        play(editions);
+    };
+    first(vec![
+        (
+            "2026-12-16",
+            vec![price_at("a.example", "$35", "")],
+            "$30 to $35",
+        ),
+        // It has changed since, so its first value is news.
+        (
+            "2026-12-23",
+            vec![price_at("a.example", "$25", "")],
+            "$35 to $25",
+        ),
+    ]);
+    first(vec![(
+        "2026-12-16",
+        vec![price_at("a.example", "$25", "2026-12-15")],
+        "$30 to $25",
+    )]);
+}
+
+#[test]
+fn test_replaced_page_that_had_a_date_is_not_remembered() {
+    // Its date was enough to hold it off, and now it has none.
+    play(vec![
+        (
+            "2026-12-02",
+            vec![price_at("a.example", "$25", "2026-12-01")],
+            "added",
+        ),
+        (
+            "2026-12-09",
+            vec![price_at("b.example", "$30", "")],
+            "$25 to $30",
+        ),
+        (
+            "2026-12-16",
+            vec![price_at("a.example", "$25", "")],
+            "$30 to $25",
+        ),
+    ]);
+}
+
+#[test]
+fn test_replaced_values_are_kept_for_the_latest_pages() {
+    let mut editions = vec![("2026-12-01", vec![price_at("0", "$0", "")], "added")];
+    let days: Vec<String> = (2..12).map(|day| format!("2026-12-{day:02}")).collect();
+    let expected: Vec<String> = (1..11).map(|n| format!("${} to ${n}", n - 1)).collect();
+    for (at, day) in days.iter().enumerate() {
+        let n = at + 1;
+        let report = price_at(&n.to_string(), &format!("${n}"), "");
+        editions.push((day, vec![report], &expected[at]));
+    }
+    let last = play(editions);
+    let replaced = &last.items[0].replaced_values["price"];
+    assert_eq!(replaced.len(), 8);
+    assert_eq!(replaced[0].value, "$2");
+    assert_eq!(replaced[7].value, "$9");
+}
+
+#[test]
+fn test_taking_back_restores_the_replaced_values() {
+    let previous = play(vec![
+        (
+            "2026-12-02",
+            vec![price_at("a.example", "$25", "")],
+            "added",
+        ),
+        (
+            "2026-12-09",
+            vec![price_at("b.example", "$30", "")],
+            "$25 to $30",
+        ),
+    ]);
+    let (mut next, mut changes) = run_on(
+        "2026-12-16",
+        &previous,
+        vec![price_at("c.example", "30 USD", "")],
+    );
+    assert_eq!(next.items[0].replaced_values["price"].len(), 2);
+    let same = pairs(&[("gpt-x", "price")]);
+    take_back_changes(&previous, &mut next, &mut changes, &same);
+    assert_eq!(
+        next.items[0].replaced_values,
+        previous.items[0].replaced_values
+    );
+    // So the page that gives the recorded value is not held to be replaced.
+    let (_, changes) = run_on("2026-12-23", &next, vec![price_at("a.example", "$25", "")]);
+    assert_eq!(outcome(&changes), "unchanged");
 }

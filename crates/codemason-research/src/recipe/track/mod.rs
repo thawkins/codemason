@@ -23,6 +23,10 @@
 //!      page without a date, the day of that edition is its floor, and a page
 //!      dated on that day or before has no say either. A page that only
 //!      confirms a value does not move the floor.
+//!    - For a value: a page without a date whose value was recorded and then
+//!      replaced by another page. It is known by its URL and that value, and
+//!      counts again once it gives another value or has a date. A page that
+//!      replaced its own value is not such a page: it is up to date.
 //!    - For the end of a live item: a page that says it ended and is dated
 //!      before the item's latest page.
 //!    - For the end of any item: a page without a date that says it ended and
@@ -60,7 +64,7 @@ pub mod snapshot;
 pub use diff::{
     Change, Changes, DetailChange, Recheck, compare, items_to_recheck, take_back_changes,
 };
-pub use items::{Ending, Found, Matched, TrackItem, match_items};
+pub use items::{Ending, Found, Matched, ReplacedValue, TrackItem, match_items};
 pub use snapshot::{
     Edition, InvalidEdition, SNAPSHOT_VERSION, Snapshot, newest_snapshot, next_edition,
     save_snapshot, snapshot_path,
