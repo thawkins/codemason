@@ -2,8 +2,8 @@
 
 Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
 `/workflow` and `cdmn workflow`) is built on branch `claude/visual-workflow-management-17747f`
-and documented in SPEC.md section 19H; the run with a real model is still open.
-Phases 2 to 5 are not started.
+and documented in SPEC.md section 19H; a run with a real model completed on
+2026-12-22. Phases 2 to 5 are planned in section 6 and not started.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -78,15 +78,14 @@ also weaker than CodeMason's permission rules, which should stay in charge.
    `App::poll_swarm_unblock` (`app-core/src/app/swarm.rs:330`), polled by the app.
    The workflow runner must live in `codemason-agent`, so that scheduled and
    server runs work without a window.
-2. **A stopped teammate counts as a finished dependency.** The same function
-   treats `Idle` and `Stopped` members as complete (`swarm.rs:371`), even if their
-   task is not. From reading the code, a stopped predecessor can release its
-   dependents. This was not reproduced. The runner must use recorded step outcomes
-   instead, and the swarm behaviour deserves its own check.
+2. **A stopped teammate counted as a finished dependency.** At the review, the same
+   function treated `Idle` and `Stopped` members as complete, even if their
+   task was not. The runner uses recorded step outcomes instead. *Fixed since* in the
+   swarm itself: the task list alone now decides what is completed.
 3. **MCP images reach the model as text.** `McpToolWrapper` serialises the whole
    result to a JSON string (`tool/mcp_tool.rs:147`). DeskDive's `desktop_observe`
    returns a base64 JPEG, so the model would get encoded text, not a picture.
-   This must be fixed before desktop steps are useful.
+   This must be fixed before desktop steps are useful. *Still true on 2026-12-22.*
 
 ## 4. Options
 
@@ -133,15 +132,15 @@ without a model.
 
 ### 5.2 Step types
 
-| Step | Does | Exits | Release |
+| Step | Does | Exits | Phase |
 | --- | --- | --- | --- |
 | Agent | Runs one agent with a prompt | done, failed | 1 |
 | Command | Runs a shell command under existing permissions | done, failed | 1 |
 | Check | Judges a result by exit code or a verifying agent | confirmed, contradicted, uncertain | 1 |
 | Approval | Waits for a person | approved, rejected | 1 |
-| Team | Runs a blueprint through a team leader | done, failed | 2 |
-| For each | Runs a step per list item, with a parallel limit | done, failed | 2 |
-| Desktop | Drives an application through DeskDive | confirmed, contradicted, uncertain | 3 |
+| Team | Runs a blueprint through a team leader | done, failed | 4 |
+| For each | Runs a step per list item, with a parallel limit | done, failed | 4 |
+| Desktop | Drives an application through DeskDive | confirmed, contradicted, uncertain | 5 |
 
 Rules:
 
@@ -221,7 +220,7 @@ workflow without `layout` is arranged automatically, which lets an agent draft o
   general node-editor crate adds little. `egui-snarl` 0.13 targets egui 0.37 and is
   the fallback if drawing links by hand proves costly.
 - Every edit must also work by keyboard, with a step list beside the canvas.
-- The terminal UI lists and runs workflows but does not edit them visually.
+- `cdmn workflow` lists and runs workflows but does not edit them.
 
 ### 5.5 Running and safety
 
@@ -257,27 +256,222 @@ DeskDive is young: the repository was created on 2026-12-15 and has had six
 releases since. Its Windows binaries are unsigned. Keep it optional, pin a version,
 and treat its published performance figures as unverified.
 
-## 6. Delivery order
+## 6. Delivery plan
 
-| Phase | Delivers | Done when |
-| --- | --- | --- |
-| 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` commands | The example above runs headless; tests cover branch, join, repeat, cancel and resume |
-| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session |
-| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical |
-| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again |
-| 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly |
+| Phase | Delivers | Done when | Status |
+| --- | --- | --- | --- |
+| 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built 2026-12-22, not merged |
+| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Not started |
+| 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Not started |
+| 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
+| 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
 
 Phase 1 comes before the canvas because the canvas is only as useful as what it
-can run. Phase 2 comes before editing because it tests the drawing approach cheaply.
+can run. Phase 2 comes before editing because it tests the drawing approach
+cheaply. Phase 4 needs only phase 1, so it can move ahead of phase 3 if triggers
+matter more than editing. Phase 5 needs only phase 1 and its own first step.
+
+The sections below set scope and order. Each phase still gets its own approved
+design in `docs/superpowers/specs/` and its own pull request, as phase 1 did.
+
+### 6.1 Phase 1: model and runner (built)
+
+Design: [2026-12-21-workflow-runner-design.md](../superpowers/specs/2026-12-21-workflow-runner-design.md).
+User documentation: SPEC.md section 19H and QUICKSTART.md.
+
+A real-model run on 2026-12-22 stopped at the approval with exit code 3, and
+approving it from a new process completed it. In that run the reviewing agent gave
+no verdict, so the check was `uncertain`. The cause is not known; look at it before
+phase 2, because a check that is often uncertain makes a poor demonstration.
+
+Known problems are filed as GitHub issues
+[299](https://github.com/thawkins/codemason/issues/299),
+[307](https://github.com/thawkins/codemason/issues/307) and
+[308](https://github.com/thawkins/codemason/issues/308).
+
+### 6.2 Phase 2: live view
+
+**Goal:** see a run as a graph while it happens, without being able to change the
+file.
+
+**Builds on:** `WorkflowRunUpdated`, which already carries the run, step, status and
+step session; `WorkflowService::status`, which returns every attempt; the
+dockable panes in `codemason-gui/src/dock.rs`.
+
+1. **Automatic layout** in `codemason-workflow`: a pure function from a workflow to
+   positions, in columns by distance from the start. Saved `layout` positions win;
+   steps without one are arranged.
+2. **View model** in `codemason-app-core`: the run's steps, states, attempts and
+   waiting approvals, loaded from `status` and refreshed by the event.
+3. **Step card** in `codemason_gui::material`, with a test. State is shown by icon
+   and text as well as colour.
+4. **Workflow pane:** pan and zoom on egui's `Scene`, links with their exit names,
+   the repeat link drawn back to its start, and a fit-to-window command.
+5. **Run list and step list** beside the canvas. Everything on the canvas can also
+   be reached from the step list by keyboard.
+6. **Opening a step** shows its session, output, reason and earlier attempts.
+7. **Approve, reject, cancel and resume** from the pane, through the same service
+   calls as `/workflow`.
+
+**Fix first**, because the pane would expose them:
+
+- `status` without a run id loads every stored run with its full text. The pane
+  needs a query limited by folder and count.
+- A step agent that was stopped or panicked stays listed as running in the Agents
+  view until the application exits.
+
+**Watch for:** a run started by `cdmn workflow` in another process sends no events to
+the application. While the pane is visible it must also re-read the stored run
+every few seconds.
+
+**Tests:** layout of a branch, join, loop and disconnected step; state changes from
+events; a run owned by another process; `egui_kittest` tests of the pane by keyboard.
+
+**Not included:** any change to a workflow file.
+
+### 6.3 Phase 3: editor
+
+**Goal:** make and change a workflow without writing JSON, while keeping the file
+readable in review.
+
+**Builds on:** the phase 2 pane and the existing `validate`.
+
+1. **Edits that preserve the file.** The model keeps steps, roles and inputs in
+   sorted maps and always writes `limits`, so parsing and re-writing a file changes
+   it even when nothing was edited. Editing must change only the affected part of
+   the text and keep key order and formatting. Settle this first: the phase's "done
+   when" depends on it.
+2. **Edit operations** as pure functions in `codemason-workflow`: add, rename and
+   delete a step, link and unlink, set a field, move a box. Renaming also updates
+   links, `repeat.from`, `layout` and `{{steps.<id>.output}}` references.
+3. **Undo and redo** over those operations.
+4. **Canvas editing:** a palette of step types, dragging boxes, and drawing a link
+   from a named exit. Each has a keyboard equivalent.
+5. **Settings panel** for the selected step, and one for inputs, roles and limits.
+6. **Validation as you edit**, with each problem shown on its step. An invalid
+   workflow can be saved but not run.
+7. **Saving:** write to a temporary file and replace. If the file changed on disk
+   since it was opened, show the difference and ask; never overwrite silently.
+8. **Dry run:** show the order, agents, commands and approvals without starting
+   anything.
+9. **Drafting by an agent.** The agent's draft opens on the canvas as unsaved. A
+   person saves it and a person runs it; the agent tool can do neither.
+
+**Fix first:** `validate` does not check `version`; parsing does, but an editor also
+checks workflows that never went through a file. A link from an unknown step is
+reported without naming a step, so the canvas could not show where the problem is.
+
+**Tests:** every example file is byte-identical after open and save; moving a box
+changes only `layout`; renaming a step updates every reference; undo restores the
+exact text; a conflicting change on disk is not lost.
+
+**Not included:** editing a run that has started. A run keeps its own copy of the
+file, as in phase 1.
+
+### 6.4 Phase 4: wider orchestration
+
+**Goal:** run whole teams and lists of work as steps, and start workflows without a
+person at the keyboard.
+
+This is three separate pieces. Design and ship them one at a time, in this order.
+
+**4a. Triggers**
+
+1. `AutomationDefinition` gains an optional `workflow` with `inputs`, as an
+   alternative to `agent` and `prompt`; setting both is an error.
+2. A webhook payload can fill an input. It reaches prompts as marked data and never
+   reaches a command.
+3. Triggered runs use the non-prompting mode, so a command without a permission
+   rule fails at once.
+4. An approval leaves the run `waiting` and sends a notification through the
+   automation's dispatch targets. Automation history needs a "waiting" state.
+5. Decide what happens when a trigger fires while its last run is unfinished. The
+   safe default is to skip it and record that.
+
+**4b. Team and For each steps**
+
+1. **Format:** both are new step types. A file that uses one declares `"version": 2`,
+   so an older CodeMason refuses it with a clear message. Version 1 files stay valid.
+2. **Team step:** runs a blueprint through the `team-leader` agent and waits. Its
+   exit comes from the recorded task outcomes, so a cancelled or given-up task makes
+   the step `failed`, whatever the leader's summary says.
+3. **For each step:** runs one agent or command step per item of a JSON list, from an
+   input or an earlier output, with a required maximum item count and a parallel
+   limit. A list that does not parse is `failed`. Items reach a command only as
+   environment variables, never as text in the command.
+4. **State:** `RunState` and the `workflow_steps` key gain an item number, which needs
+   a storage migration. Resume repeats only unfinished items.
+5. **Limits:** teammates and items count towards `agent_starts` and the process-wide
+   agent limit. An optional cost limit per run is added here, because this is where
+   spending can grow without being noticed.
+6. **Canvas:** a Team or For each card shows progress such as "3 of 8" and opens to
+   list its members or items.
+
+**4c. Save a swarm as a workflow**
+
+1. Turn each subtask into an agent step and each dependency into a `done` link,
+   keeping its agent type and model as a role.
+2. Open the result on the canvas as an unsaved draft. Without phase 3, write it as a
+   new file and refuse to replace an existing one.
+3. Say what was lost: teammates can message each other, workflow steps cannot.
+
+**Separate worktrees for parallel steps** stay out until the merge back is designed.
+Until then validation keeps warning when two parallel steps can both write.
+
+**Tests:** a trigger during an unfinished run; a payload containing instructions and
+template syntax; a team with one cancelled task; a For each with a failed item, a
+resume halfway and an over-long list; a saved swarm that validates and runs.
+
+### 6.5 Phase 5: desktop steps
+
+**Goal:** a workflow can look at and operate a real application window, with
+DeskDive's own safety gates left in place. Section 5.6 has the rules.
+
+1. **MCP images**, useful without DeskDive and shipped on its own.
+   `McpToolWrapper` still turns the whole result into JSON text
+   (`tool/mcp_tool.rs:147`). Image content must reach models that accept images as an
+   image, and be described in text to those that do not, with a size limit.
+2. **Review DeskDive again** before building on it: its current release, tool names,
+   licence and Windows signing. Section 2 describes v0.4.1 only. Pin the version.
+3. **Setup and consent:** desktop steps are off by default. Turning them on says that
+   screenshots go to the configured model.
+4. **Desktop step:** a goal, the application it concerns and a time limit, with exits
+   `confirmed`, `contradicted` and `uncertain`. "Acted, but could not check" is
+   `uncertain` and never repeats automatically.
+5. **One at a time:** a lock covering every run and every CodeMason process, released
+   if its owner dies.
+6. **Waiting at the desktop** is its own state on the canvas. A desktop step in a
+   triggered run fails at once instead of waiting for nobody.
+7. **Stopping:** cancel, a time-out and Ctrl+C all call `session_stop` and check that
+   the session ended.
+
+**Tests:** a scripted MCP server stands in for DeskDive in the test suite: image
+result, unclear result, lost connection, cancel during an action. The real product is
+tried by hand on Windows, Linux and macOS before release.
+
+**Stop here if** step 2 finds the project abandoned or its tools changed beyond
+section 5.6. Step 1 keeps its value either way.
+
+### 6.6 Rules for every phase
+
+- Only a person approves. No agent tool, trigger, HTTP route or DeskDive result can.
+- Step output, webhook payloads and screen contents are data, never instructions.
+- A run cannot be made looser than its file or the user's permission rules.
+- The runner works without a window. The canvas shows and edits; it never decides
+  what runs next.
+- Existing version 1 files keep working.
+- SPEC.md, QUICKSTART.md and CHANGELOG.md are updated in the same pull request.
 
 ## 7. Decisions
 
 Decided on 2026-12-21: DeskDive is used both as a design source and as a desktop
 step, with the desktop step last (phase 5).
 
-Still open:
+Still open, with the answer this plan assumes:
 
-1. **Is a graphical editor in the desktop GUI enough?** This assumes yes, with the
-   terminal UI limited to listing and running.
-2. **Should workflows replace blueprints eventually?** This assumes no: a
-   blueprint stays the definition of a team, and a workflow can call one.
+| Question | Needed by | Assumed |
+| --- | --- | --- |
+| Is a graphical editor in the desktop GUI enough? | Phase 3 | Yes; `cdmn workflow` lists, runs and validates only |
+| Should triggers come before the editor? | Phase 3 | No; the order above stands |
+| May a person approve over the HTTP server? | Phase 4 | No; only in the application or a real terminal |
+| Should workflows replace blueprints eventually? | Phase 4 | No; a blueprint defines a team, and a workflow can call one |
