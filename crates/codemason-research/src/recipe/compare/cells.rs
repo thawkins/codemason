@@ -18,7 +18,9 @@ use serde_json::Value;
 
 use super::discover::page_label;
 use super::{REPLY_RULES, fenced, names_in};
-use crate::recipe::evidence::{Evidence, clean_name, clean_value, fenced_page, same_value};
+use crate::recipe::evidence::{
+    Evidence, clean_name, clean_value, fenced_page, join_thousands, same_value,
+};
 use crate::recipe::model::{RecipeError, RecipeModel};
 use crate::recipe::setup::Property;
 use crate::source::Source;
@@ -66,8 +68,8 @@ pub struct Cell {
 
 /// The cell that `values` make.
 ///
-/// Values are the same when they differ in case, spacing or end punctuation
-/// only. All the same from two or more sites is [`CellState::Agreed`], from one
+/// Values are the same when they differ in case, spacing, end punctuation or
+/// the grouping of thousands only. All the same from two or more sites is [`CellState::Agreed`], from one
 /// site [`CellState::Single`]; a page without a site counts for none. Any two
 /// different values are a [`CellState::Conflict`], also from one site.
 ///
@@ -257,20 +259,15 @@ fn says_nothing(value: &str) -> bool {
     !value.chars().any(char::is_alphanumeric) || NOTHING_FOUND.contains(&value.as_str())
 }
 
-/// The numbers in `text`, without the commas that group thousands: "1,216.5"
-/// is one number, "1216.5".
+/// The numbers in `text`, with their thousands joined: "1,216.5" and
+/// "1 216.5" are both the number "1216.5". See [`join_thousands`].
 fn numbers(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = join_thousands(text).chars().collect();
     let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
-    let groups = |at: usize| (1..=3).all(|i| digit(at + i)) && !digit(at + 4);
     let mut numbers = Vec::new();
     let mut number = String::new();
     for (at, &c) in chars.iter().enumerate() {
-        if c.is_ascii_digit() {
-            number.push(c);
-        } else if !number.is_empty() && c == ',' && groups(at) {
-            // A thousands separator is not part of the number.
-        } else if !number.is_empty() && matches!(c, '.' | ',') && digit(at + 1) {
+        if c.is_ascii_digit() || (!number.is_empty() && matches!(c, '.' | ',') && digit(at + 1)) {
             number.push(c);
         } else if !number.is_empty() {
             numbers.push(std::mem::take(&mut number));

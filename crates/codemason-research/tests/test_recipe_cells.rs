@@ -521,3 +521,66 @@ async fn test_a_model_error_on_conflicts_leaves_the_cells() {
     );
     assert_eq!(cells, before);
 }
+
+// --- thousands -------------------------------------------------------------
+
+#[test]
+fn test_grouped_thousands_are_the_same_value() {
+    let rows = [
+        ("1,200", "1200", CellState::Agreed),
+        ("1 200", "1,200", CellState::Agreed),
+        ("1\u{a0}200", "1200", CellState::Agreed),
+        ("1\u{202f}200", "1200", CellState::Agreed),
+        ("1,216.5 kg", "1216.5 kg", CellState::Agreed),
+        ("\u{a3}26,995", "\u{a3}26995", CellState::Agreed),
+        ("\u{a3}26 995", "\u{a3}26,995", CellState::Agreed),
+        ("1,234,567", "1234567", CellState::Agreed),
+        ("1 234 567", "1,234,567", CellState::Agreed),
+        ("5 1/2", "51/2", CellState::Conflict),
+        ("4,56", "456", CellState::Conflict),
+        ("1,2", "12", CellState::Conflict),
+        ("4.560", "4560", CellState::Conflict),
+        ("12 345 67", "1234567", CellState::Conflict),
+        ("10%", "10", CellState::Conflict),
+        ("2024 205 hp", "2024205 hp", CellState::Conflict),
+        ("1 2000", "12000", CellState::Conflict),
+        ("1, 200", "1200", CellState::Conflict),
+        ("1,234 567", "1234567", CellState::Conflict),
+        ("1.5 200", "1.5200", CellState::Conflict),
+    ];
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter_map(|(a, b, state)| {
+            let cell = settle(vec![ev(a, "https://a.com"), ev(b, "https://b.com")]);
+            (cell.state != *state).then(|| format!("{a:?} / {b:?}: {:?}", cell.state))
+        })
+        .collect();
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn test_a_grouped_number_in_the_quote_supports_the_value() {
+    let rows = [
+        ("26,995", "It costs \u{a3}26 995 new", true),
+        ("\u{a3}26995", "It costs \u{a3}26\u{a0}995 new", true),
+        ("26 995", "It costs \u{a3}26\u{202f}995 new", true),
+        ("26995", "It costs \u{a3}26,995 new", true),
+        ("1,216.5 kg", "It weighs 1216.5 kg", true),
+        ("1234567", "Sales reached 1 234 567", true),
+        ("205 hp", "The 2024 205 hp model", true),
+        // A part of a grouped number is not that number.
+        ("995", "It costs \u{a3}26 995 new", false),
+    ];
+    let mut wrong = Vec::new();
+    for (value, quote, kept) in rows {
+        let model = Scripted::replying(json!([answer(0, value, quote)]));
+        let source = page(&format!("Ford Puma. {quote}."));
+        let found = extract_page(&model.recipe(), "Ford Puma", &[property("Price")], &source)
+            .await
+            .unwrap();
+        if found[0].is_some() != kept {
+            wrong.push(format!("{value:?} from {quote:?}"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}

@@ -169,10 +169,11 @@ pub fn site_of(url: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Whether two values say the same: they differ at most in case, spacing and
-/// punctuation at the end. A space between two digits stays, so that "5 1/2"
-/// is not "51/2". Nothing else is levelled, and units are not converted: "1 m"
-/// is not "100 cm". Two blank values do not match.
+/// Whether two values say the same: they differ at most in case, spacing,
+/// punctuation at the end and the grouping of thousands ([`join_thousands`]).
+/// Any other space between two digits stays, so that "5 1/2" is not "51/2".
+/// Nothing else is levelled, and units are not converted: "1 m" is not
+/// "100 cm". Two blank values do not match.
 pub(crate) fn same_value(a: &str, b: &str) -> bool {
     let a = compared(a);
     !a.is_empty() && a == compared(b)
@@ -180,8 +181,10 @@ pub(crate) fn same_value(a: &str, b: &str) -> bool {
 
 /// `value` as [`same_value`] compares it.
 fn compared(value: &str) -> String {
+    // This also makes a no-break space an ordinary one.
+    let line = value.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = String::new();
-    for word in value.to_lowercase().split_whitespace() {
+    for word in join_thousands(&line.to_lowercase()).split(' ') {
         let after_digit = out.ends_with(|c: char| c.is_ascii_digit());
         if after_digit && word.starts_with(|c: char| c.is_ascii_digit()) {
             out.push(' ');
@@ -190,6 +193,50 @@ fn compared(value: &str) -> String {
     }
     let end = out.trim_end_matches(['.', ',', ';', ':', '!', '?']);
     out.truncate(end.len());
+    out
+}
+
+/// `text` without the separators that group the thousands of its numbers:
+/// "1,234,567" and "1 234 567" become "1234567".
+///
+/// A grouped number is one to three digits, then groups of exactly three
+/// digits, each after the same separator, a comma or a space. So "2024 205"
+/// and "1,2" stay. A point is always a decimal point, never a separator:
+/// "4.560" stays, and the digits after it start no group. A comma before
+/// exactly three digits is always taken to group them, also where a decimal
+/// comma was meant.
+///
+/// `text` is taken to hold ordinary spaces only: the cleaning here and
+/// [`same_value`] make a no-break space one.
+pub(crate) fn join_thousands(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
+    let group = |at: usize| (at..at + 3).all(digit) && !digit(at + 3);
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < chars.len() {
+        if !digit(at) {
+            out.push(chars[at]);
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while digit(at) {
+            out.push(chars[at]);
+            at += 1;
+        }
+        let fraction = start >= 2 && matches!(chars[start - 1], '.' | ',') && digit(start - 2);
+        let Some(&separator @ (',' | ' ')) = chars.get(at) else {
+            continue;
+        };
+        if at - start > 3 || fraction {
+            continue;
+        }
+        while chars.get(at) == Some(&separator) && group(at + 1) {
+            out.extend(&chars[at + 1..at + 4]);
+            at += 4;
+        }
+    }
     out
 }
 
