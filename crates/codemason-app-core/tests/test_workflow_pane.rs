@@ -297,7 +297,7 @@ async fn event_refreshes_the_pane() {
     let run = f.newest_run();
     let pane = &f.app.workflow_pane;
     assert_eq!(pane.selected_run.as_deref(), Some(run.as_str()));
-    assert_eq!(pane.selected_step.as_deref(), Some("accept"));
+    assert_eq!(pane.selected_step(), Some("accept"));
     assert_eq!(pane.runs.len(), 1);
     assert!(pane.run.as_ref().is_some_and(|run| run.own_folder));
 }
@@ -319,7 +319,7 @@ async fn the_step_to_act_on_is_selected_and_a_choice_is_kept() {
     let mut f = Fixture::new();
     let steps = approvals(&["a", "b", "c"]);
     f.store_run("run", &f.folder(), &steps, 1);
-    let selected = |app: &App| app.workflow_pane.selected_step.clone();
+    let selected = |app: &App| app.workflow_pane.selected_step().map(str::to_string);
 
     f.app.open_workflow_pane(None);
     f.finish_reads().await;
@@ -336,10 +336,17 @@ async fn the_step_to_act_on_is_selected_and_a_choice_is_kept() {
     assert_eq!(shown_state(&f.app, "c"), Some(StepState::Waiting));
     assert_eq!(selected(&f.app).as_deref(), Some("b"), "the choice is kept");
 
-    f.app.workflow_pane.selected_step = Some("gone".to_string());
+    f.app.workflow_pane.note = "for b".to_string();
+    let_refresh_time_pass(&mut f.app);
+    f.finish_reads().await;
+    assert_eq!(f.app.workflow_pane.note, "for b", "nor does the note go");
+
+    f.app.workflow_pane.select_step(Some("gone".to_string()));
+    f.app.workflow_pane.note = "for gone".to_string();
     let_refresh_time_pass(&mut f.app);
     f.finish_reads().await;
     assert_eq!(selected(&f.app).as_deref(), Some("c"), "the waiting step");
+    assert_eq!(f.app.workflow_pane.note, "", "it was for another step");
 }
 
 #[tokio::test]
@@ -654,8 +661,8 @@ async fn approve_decides_the_selected_step() {
     let mut f = Fixture::new();
     let id = f.start_and_park(&approvals(&["a", "b"])).await;
     f.show(&id).await;
-    assert_eq!(f.app.workflow_pane.selected_step.as_deref(), Some("a"));
-    f.app.workflow_pane.selected_step = Some("b".to_string());
+    assert_eq!(f.app.workflow_pane.selected_step(), Some("a"));
+    f.app.workflow_pane.select_step(Some("b".to_string()));
     f.app.workflow_pane.note = "looks good".to_string();
 
     f.act(approve("b", "looks good")).await;
@@ -930,7 +937,7 @@ async fn action_keeps_the_run_and_step_it_was_requested_for() {
     f.start_step("other", "a", WorkflowStepStatus::Waiting);
     f.show(&first).await;
     f.app.request_workflow_action(approve("a", ""));
-    f.app.workflow_pane.selected_step = Some("b".to_string());
+    f.app.workflow_pane.select_step(Some("b".to_string()));
     f.app.select_workflow_run("other".to_string());
     f.app.workflow_pane.note = "for the other run".to_string();
     f.finish_action().await;

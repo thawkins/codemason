@@ -112,6 +112,7 @@ pub fn select_sized(
         None
     };
     let menu_id = id.with("menu");
+    let mut chosen_by_key = false;
     let shown = egui::Popup::menu(&response)
         .id(menu_id)
         .open_memory(open)
@@ -129,10 +130,18 @@ pub fn select_sized(
                 crate::panels::keyboard_owner::register(ui.ctx(), item.id);
                 if item.clicked() {
                     clicked = Some(index);
+                    chosen_by_key |= item.has_focus();
+                    // Only a click of the pointer closes the menu by itself.
+                    ui.close();
                 }
             }
             clicked
         });
+    if chosen_by_key {
+        // The option that had the keyboard is gone. The field takes it back, or
+        // the next `Enter` would go to whatever listens to the whole window.
+        response.request_focus();
+    }
     let chosen = options.get(*selected).copied().unwrap_or_default();
     // A screen reader announces the chosen option as the field's value, not as
     // a selection state, and is told whether the menu is open.

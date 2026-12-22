@@ -7,26 +7,29 @@
 //! step whose card is out of view moves the view just enough to show it.
 //!
 //! How the links run is worked out once per graph ([`Routes`]) and kept in egui
-//! memory with the view. Links are drawn behind the cards; a label is placed
-//! where it covers neither a card nor another label.
+//! memory with the view. A link is a curve from the right edge of a card to the
+//! left edge of the next one. When another card is in its way it runs around
+//! it instead, along a lane above the cards when there is room. A repeat link
+//! is dashed and runs below. Only when saved positions leave no way out of a
+//! card, or into one, does a link stay a curve behind the cards. A label is
+//! placed where it covers neither a card, another label nor another link.
 //!
 //! Dependencies: `egui`, `codemason-app-core` for the run, and
 //! [`crate::material::step_card`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use codemason_app_core::workflow_pane::{Graph, RunView};
+use codemason_app_core::workflow_pane::{Graph, GraphLink, RunView};
 use egui::accesskit::Affine;
 use egui::epaint::CubicBezierShape;
 use egui::{Color32, FontId, Id, Pos2, Rangef, Rect, Scene, Shape, Stroke, Vec2};
 
-use super::card_of;
+use super::{card_of, owns_keys};
 use crate::material::step_card::{SIZE, step_card};
 use crate::material::text_galley;
 use crate::metrics::{radius, space, text_size};
 use crate::palette::{Palette, rgb};
-use crate::panels::keyboard_owner;
 
 /// The zoom a person can choose. A graph that does not fit at the lower end
 /// can be zoomed out until it does.
@@ -39,8 +42,15 @@ const MARGIN: f32 = 24.0;
 /// Length and half width of an arrow head.
 const ARROW: Vec2 = Vec2::new(8.0, 4.0);
 
-/// How far a repeat link runs below the cards, and below the next one.
+/// How far a lane is from the cards, and from the next lane.
 const LANE: f32 = 20.0;
+
+/// How far from its card a link that runs around others turns: the nearest of
+/// these that is free. All fit between two columns.
+const TURNS: [f32; 6] = [14.0, 22.0, 30.0, 38.0, 46.0, 54.0];
+
+/// How many straight pieces a curve is taken as when looking for cards on it.
+const PIECES: u8 = 64;
 
 /// How far a repeat link leaves and arrives beside the middle of its card.
 const LANE_PORT: f32 = 30.0;
@@ -59,6 +69,8 @@ const LABEL_TRIES: i16 = 60;
 enum Path {
     /// From the right edge of a card to the left edge of another.
     Curve([Pos2; 4]),
+    /// From the right edge of a card around others to the left edge of another.
+    Around([Pos2; 6]),
     /// From the bottom of a card to the bottom of an earlier one.
     Lane([Pos2; 4]),
 }
@@ -181,7 +193,7 @@ pub(super) fn graph_ui(
                 let response = ui
                     .push_id(&step.id, |ui| step_card(ui, palette, *rect, &card))
                     .inner;
-                keyboard_owner::register(ui.ctx(), response.id);
+                owns_keys(ui, &response);
                 // egui leaves the zoom and pan of a scene out of what it tells
                 // assistive technology, which would look for the card elsewhere.
                 if let Some(at) = to_window {
@@ -258,35 +270,64 @@ impl Routes {
             })
             .collect();
         let mut bounds = cards.values().fold(Rect::NOTHING, |all, r| all.union(*r));
-        let floor = bounds.bottom();
-        let ports = Ports::new(graph, &cards);
-        let mut lanes: Vec<Rect> = Vec::new();
-        let mut labels: Vec<Rect> = Vec::new();
-        let mut links = Vec::new();
+        let ends = |link: &GraphLink| Some((*cards.get(&link.from)?, *cards.get(&link.to)?));
+        let curve = |ports: &Ports, index: usize, (from, to): (Rect, Rect)| {
+            let start = Pos2::new(from.right(), ports.leave[&index]);
+            let end = Pos2::new(to.left(), ports.arrive[&index]);
+            let bend = Vec2::new(((end.x - start.x).abs() / 2.0).max(MARGIN), 0.0);
+            [start, start + bend, end - bend, end]
+        };
+        // The links that need a way around go to the top of a card's edge, where
+        // they cross no other link of that card on their way up.
+        let direct = Ports::new(graph, &cards, &BTreeSet::new());
+        let around: BTreeSet<usize> = (graph.links.iter().enumerate())
+            .filter(|(_, link)| !link.repeat)
+            .filter_map(|(index, link)| Some((index, ends(link)?)))
+            .filter(|(index, ends)| crosses(&curve(&direct, *index, *ends), *ends, &cards))
+            .map(|(index, _)| index)
+            .collect();
+        let ports = Ports::new(graph, &cards, &around);
+
+        let mut lanes = Lanes::new(&cards, bounds);
+        let mut paths = Vec::new();
         for (index, link) in graph.links.iter().enumerate() {
-            let (Some(from), Some(to)) = (cards.get(&link.from), cards.get(&link.to)) else {
+            let Some(ends) = ends(link) else {
                 continue;
             };
             let path = if link.repeat {
-                Path::Lane(lane(*from, *to, floor, &cards, &mut lanes))
+                Path::Lane(lanes.below(ends.0, ends.1))
             } else {
-                let start = Pos2::new(from.right(), ports.leave[&index]);
-                let end = Pos2::new(to.left(), ports.arrive[&index]);
-                let bend = Vec2::new(((end.x - start.x).abs() / 2.0).max(MARGIN), 0.0);
-                Path::Curve([start, start + bend, end - bend, end])
+                let direct = curve(&ports, index, ends);
+                let way = if crosses(&direct, ends, &cards) {
+                    lanes.around(ends, direct[0], direct[3])
+                } else {
+                    None
+                };
+                way.map_or(Path::Curve(direct), Path::Around)
             };
-            let size = label_galley(ui, &link.label, Color32::PLACEHOLDER).size();
-            let size = size + Vec2::new(space::XS, 0.0);
-            let label_rect = place_label(&path, size, &cards, &labels);
+            paths.push((path, &link.label));
+        }
+
+        let mut labels: Vec<Rect> = Vec::new();
+        let mut links = Vec::new();
+        for (index, (path, label)) in paths.iter().enumerate() {
+            let others = (paths.iter().enumerate())
+                .filter(|(other, _)| *other != index)
+                .flat_map(|(_, (path, _))| path.legs());
+            let taken: Vec<Rect> = (cards.values().copied())
+                .chain(labels.iter().copied())
+                .chain(others)
+                .collect();
+            let size = label_galley(ui, label, Color32::PLACEHOLDER).size();
+            let label_rect = place_label(path, size + Vec2::new(space::XS, 0.0), &taken);
             labels.push(label_rect);
-            let (Path::Curve(points) | Path::Lane(points)) = &path;
-            bounds = points.iter().fold(bounds, |all, at| {
+            bounds = path.points().iter().fold(bounds, |all, at| {
                 all.union(Rect::from_center_size(*at, Vec2::ZERO))
             });
             bounds = bounds.union(label_rect);
             links.push(Route {
-                path,
-                label: link.label.clone(),
+                path: path.clone(),
+                label: (*label).clone(),
                 label_rect,
             });
         }
@@ -311,7 +352,9 @@ struct Ports {
 }
 
 impl Ports {
-    fn new(graph: &Graph, cards: &BTreeMap<String, Rect>) -> Self {
+    /// The ports of every link of `graph`. The links in `first` come before the
+    /// others of their card.
+    fn new(graph: &Graph, cards: &BTreeMap<String, Rect>, first: &BTreeSet<usize>) -> Self {
         let mut out: BTreeMap<&str, Vec<Port>> = BTreeMap::new();
         let mut into: BTreeMap<&str, Vec<Port>> = BTreeMap::new();
         for (index, link) in graph.links.iter().enumerate() {
@@ -320,12 +363,19 @@ impl Ports {
             }
             if let (Some(from), Some(to)) = (cards.get(&link.from), cards.get(&link.to)) {
                 let far = (to.left() - from.left()).abs();
+                let height = |card: &Rect| {
+                    if first.contains(&index) {
+                        f32::NEG_INFINITY
+                    } else {
+                        card.top()
+                    }
+                };
                 out.entry(&link.from)
                     .or_default()
-                    .push((to.top(), far, index));
+                    .push((height(to), far, index));
                 into.entry(&link.to)
                     .or_default()
-                    .push((from.top(), far, index));
+                    .push((height(from), far, index));
             }
         }
         Self {
@@ -362,59 +412,172 @@ fn spread(
     heights
 }
 
-/// The way of a repeat link: down from `from`, along a lane and up to `to`.
-///
-/// The lane is right below the two cards when it is free there, else below
-/// every card (`floor`).
-fn lane(
-    from: Rect,
-    to: Rect,
-    floor: f32,
-    cards: &BTreeMap<String, Rect>,
-    lanes: &mut Vec<Rect>,
-) -> [Pos2; 4] {
-    let start = Pos2::new(from.center().x + LANE_PORT, from.bottom());
-    let end = Pos2::new(to.center().x - LANE_PORT, to.bottom());
-    let at = |y: f32| [start, Pos2::new(start.x, y), Pos2::new(end.x, y), end];
-    let run = |y: f32| {
-        Rect::from_two_pos(Pos2::new(start.x, y), Pos2::new(end.x, y)).expand(LANE / 2.0 - 1.0)
-    };
-    let near = start.y.max(end.y) + LANE;
-    let way = at(near);
-    let clear = way.windows(2).all(|leg| {
-        // A leg starts on the edge of its own card, which is no obstacle.
-        let leg = Rect::from_two_pos(leg[0], leg[1]).expand(1.0);
-        cards
-            .values()
-            .all(|card| *card == from || *card == to || !card.intersects(leg))
-    });
-    let free = |y: f32, lanes: &[Rect]| lanes.iter().all(|used| !used.intersects(run(y)));
-    let y = if clear && free(near, lanes) {
-        near
-    } else {
+/// Whether a curve between the cards `ends` runs behind another card.
+fn crosses(curve: &[Pos2; 4], ends: (Rect, Rect), cards: &BTreeMap<String, Rect>) -> bool {
+    let room = Rect::from_points(curve);
+    let near: Vec<&Rect> = cards
+        .values()
+        .filter(|card| **card != ends.0 && **card != ends.1 && card.intersects(room))
+        .collect();
+    if near.is_empty() {
+        return false;
+    }
+    let shape = bezier(curve);
+    let at = |n: u8| shape.sample(f32::from(n) / f32::from(PIECES));
+    (0..PIECES).any(|n| {
+        let piece = Rect::from_two_pos(at(n), at(n + 1));
+        near.iter().any(|card| card.intersects(piece))
+    })
+}
+
+/// `points` as a curve that can be sampled.
+fn bezier(points: &[Pos2; 4]) -> CubicBezierShape {
+    CubicBezierShape::from_points_stroke(*points, false, Color32::TRANSPARENT, Stroke::NONE)
+}
+
+/// The straight ways between the cards that links have taken so far.
+struct Lanes<'a> {
+    cards: &'a BTreeMap<String, Rect>,
+    /// The room of all cards.
+    room: Rect,
+    /// The room each lane keeps free of others.
+    level: Vec<Rect>,
+    /// The same for the ways up and down to the lanes.
+    upright: Vec<Rect>,
+}
+
+impl<'a> Lanes<'a> {
+    const fn new(cards: &'a BTreeMap<String, Rect>, room: Rect) -> Self {
+        Self {
+            cards,
+            room,
+            level: Vec::new(),
+            upright: Vec::new(),
+        }
+    }
+
+    /// Whether the straight way from `a` to `b` touches no card but `own`.
+    fn is_clear(&self, a: Pos2, b: Pos2, own: Option<Rect>) -> bool {
+        let way = Rect::from_two_pos(a, b).expand(1.0);
+        let mut cards = self.cards.values();
+        cards.all(|card| own == Some(*card) || !card.intersects(way))
+    }
+
+    /// The room of the lane at height `y` between two places.
+    fn lane(y: f32, from: f32, to: f32) -> Rect {
+        Rect::from_two_pos(Pos2::new(from, y), Pos2::new(to, y)).expand(LANE / 2.0 - 1.0)
+    }
+
+    /// Whether another link has a lane there.
+    fn is_free(&self, lane: Rect) -> bool {
+        self.level.iter().all(|used| !used.intersects(lane))
+    }
+
+    /// The way of a repeat link: down from `from`, along a lane and up to `to`.
+    ///
+    /// The lane is right below the two cards when it is free there, else below
+    /// every card.
+    fn below(&mut self, from: Rect, to: Rect) -> [Pos2; 4] {
+        let start = Pos2::new(from.center().x + LANE_PORT, from.bottom());
+        let end = Pos2::new(to.center().x - LANE_PORT, to.bottom());
+        let at = |y: f32| [start, Pos2::new(start.x, y), Pos2::new(end.x, y), end];
+        let near = start.y.max(end.y) + LANE;
+        let way = at(near);
+        // The first and last leg start on the edge of their own card.
+        let clear = self.is_clear(way[0], way[1], Some(from))
+            && self.is_clear(way[1], way[2], None)
+            && self.is_clear(way[2], way[3], Some(to));
+        let y = if clear && self.is_free(Self::lane(near, start.x, end.x)) {
+            near
+        } else {
+            self.outside(self.room.bottom(), LANE, start.x, end.x)
+        };
+        self.level.push(Self::lane(y, start.x, end.x));
+        at(y)
+    }
+
+    /// The first free height beyond every card, going from `edge` by `step`.
+    fn outside(&self, edge: f32, step: f32, from: f32, to: f32) -> f32 {
         // One more than there are lanes: at least one of them is free.
-        (1..=lanes.len() + 1)
-            .map(|place| LANE.mul_add(place as f32, floor))
-            .find(|y| free(*y, lanes))
-            .unwrap_or(near)
-    };
-    lanes.push(run(y));
-    at(y)
+        (1..=self.level.len() + 1)
+            .map(|place| step.mul_add(place as f32, edge))
+            .find(|y| self.is_free(Self::lane(*y, from, to)))
+            .unwrap_or(edge + step)
+    }
+
+    /// The way of a link from `start` to `end`, on the edges of the cards
+    /// `ends`, that touches no other card: out of the card, up to a lane, along
+    /// it, down, and into the other card.
+    ///
+    /// The lane is right above the two cards, else above every card, else below
+    /// one or both of them, else below every card. `None` when a card in the way
+    /// blocks each of these.
+    fn around(&mut self, ends: (Rect, Rect), start: Pos2, end: Pos2) -> Option<[Pos2; 6]> {
+        let (from, to) = ends;
+        let above = from.top().min(to.top()) - LANE;
+        let below = from.bottom().max(to.bottom()) + LANE;
+        let heights = [
+            above,
+            self.outside(self.room.top(), -LANE, start.x, end.x),
+            from.top() - LANE,
+            to.top() - LANE,
+            from.bottom() + LANE,
+            to.bottom() + LANE,
+            below,
+            self.outside(self.room.bottom(), LANE, start.x, end.x),
+        ];
+        let way = heights.into_iter().find_map(|y| {
+            let out = self.turn(start, y, 1.0, from)?;
+            let into = self.turn(end, y, -1.0, to)?;
+            let (a, b) = (Pos2::new(out, y), Pos2::new(into, y));
+            (self.is_clear(a, b, None) && self.is_free(Self::lane(y, out, into))).then_some([
+                start,
+                Pos2::new(out, start.y),
+                a,
+                b,
+                Pos2::new(into, end.y),
+                end,
+            ])
+        })?;
+        self.level.push(Self::lane(way[2].y, way[2].x, way[3].x));
+        self.upright.push(Self::riser(way[1], way[2]));
+        self.upright.push(Self::riser(way[3], way[4]));
+        Some(way)
+    }
+
+    /// The room of the way up or down from `a` to `b`.
+    fn riser(a: Pos2, b: Pos2) -> Rect {
+        Rect::from_two_pos(a, b).expand(3.0)
+    }
+
+    /// Where a link that leaves its card `own` at `port`, to the right for a
+    /// `side` of 1 and to the left for -1, can turn towards height `y`.
+    fn turn(&self, port: Pos2, y: f32, side: f32, own: Rect) -> Option<f32> {
+        TURNS
+            .into_iter()
+            .map(|away| side.mul_add(away, port.x))
+            .find(|x| {
+                let (corner, lane) = (Pos2::new(*x, port.y), Pos2::new(*x, y));
+                let riser = Self::riser(corner, lane);
+                self.is_clear(port, corner, Some(own))
+                    && self.is_clear(corner, lane, None)
+                    && self.upright.iter().all(|used| !used.intersects(riser))
+            })
+    }
 }
 
 /// The place of a label of `size` on `path`: the middle, or the nearest place
-/// to it that covers no card and no other label.
-fn place_label(path: &Path, size: Vec2, cards: &BTreeMap<String, Rect>, labels: &[Rect]) -> Rect {
+/// to it that covers nothing of what is `taken`.
+fn place_label(path: &Path, size: Vec2, taken: &[Rect]) -> Rect {
     let on_path = |t: f32| match path {
-        Path::Curve(points) => {
-            CubicBezierShape::from_points_stroke(*points, false, Color32::TRANSPARENT, Stroke::NONE)
-                .sample(t)
+        Path::Curve(points) => bezier(points).sample(t),
+        Path::Around([_, _, left, right, _, _]) | Path::Lane([_, left, right, _]) => {
+            left.lerp(*right, t)
         }
-        Path::Lane([_, left, right, _]) => left.lerp(*right, t),
     };
     let free = |rect: &Rect| {
         let clear = rect.expand(1.0);
-        cards.values().chain(labels).all(|r| !r.intersects(clear))
+        taken.iter().all(|r| !r.intersects(clear))
     };
     let middle = Rect::from_center_size(on_path(0.5), size);
     // A label off its link could be taken for another link's, so every place on
@@ -431,6 +594,28 @@ fn place_label(path: &Path, size: Vec2, cards: &BTreeMap<String, Rect>, labels: 
         .unwrap_or(middle)
 }
 
+impl Path {
+    /// The points that give the path its shape.
+    const fn points(&self) -> &[Pos2] {
+        match self {
+            Self::Curve(points) | Self::Lane(points) => points,
+            Self::Around(points) => points,
+        }
+    }
+
+    /// The straight legs of a path that has them, for labels to stay off. A
+    /// curve is left out: between two columns there is no room beside it.
+    fn legs(&self) -> impl Iterator<Item = Rect> {
+        let points = match self {
+            Self::Curve(_) => &[],
+            Self::Around(_) | Self::Lane(_) => self.points(),
+        };
+        points
+            .windows(2)
+            .map(|leg| Rect::from_two_pos(leg[0], leg[1]))
+    }
+}
+
 impl Route {
     /// Draw the link and its label.
     fn draw(&self, ui: &egui::Ui, palette: &Palette, background: Color32) {
@@ -445,6 +630,10 @@ impl Route {
                     Stroke::new(1.5, colour),
                 ));
                 (points[3], Vec2::new(-1.0, 0.0))
+            }
+            Path::Around(points) => {
+                painter.add(Shape::line(points.to_vec(), Stroke::new(1.5, colour)));
+                (points[5], Vec2::new(-1.0, 0.0))
             }
             Path::Lane(points) => {
                 let length: f32 = points.windows(2).map(|leg| leg[0].distance(leg[1])).sum();

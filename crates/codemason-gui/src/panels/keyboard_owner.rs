@@ -87,3 +87,19 @@ pub fn holds_keyboard(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Controls>(record_id()))
         .is_some_and(|record| record.ids.contains(&focused))
 }
+
+/// Whether [`register`] was called for `id` in the frame being drawn.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context, whose temporary memory holds the record.
+/// * `id` - the egui id of the control.
+///
+/// # Returns
+///
+/// `true` when the control was drawn in this frame and can hold the focus.
+pub(crate) fn registered_now(ctx: &egui::Context, id: Id) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<Controls>(record_id()))
+        .is_some_and(|record| record.frame == frame && record.ids.contains(&id))
+}

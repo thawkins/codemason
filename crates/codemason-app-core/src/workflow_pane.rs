@@ -355,9 +355,10 @@ pub struct WorkflowPane {
     pub selected_run: Option<String>,
     /// The selected run as last read.
     pub run: Option<RunView>,
-    /// Id of the selected step.
-    pub selected_step: Option<String>,
-    /// The note typed for a decision.
+    /// Id of the selected step. Private, so that every change of it goes
+    /// through [`Self::select_step`].
+    selected_step: Option<String>,
+    /// The note typed for a decision about the selected step.
     pub note: String,
     /// Why the last read failed. The next successful read clears it.
     pub error: Option<String>,
@@ -381,6 +382,28 @@ pub struct WorkflowPane {
 }
 
 impl WorkflowPane {
+    /// Id of the selected step.
+    #[must_use]
+    pub fn selected_step(&self) -> Option<&str> {
+        self.selected_step.as_deref()
+    }
+
+    /// Select a step. The note belongs to the step it was typed for, so
+    /// selecting another one clears it.
+    ///
+    /// # Arguments
+    ///
+    /// * `step` - the step's id; `None` for no step.
+    pub fn select_step(&mut self, step: Option<String>) {
+        if self.selected_step == step {
+            return;
+        }
+        if self.selected_step.is_some() {
+            self.note.clear();
+        }
+        self.selected_step = step;
+    }
+
     /// Whether a read is on its way or waits to be adopted by
     /// `App::refresh_workflow_pane`.
     #[must_use]
@@ -477,7 +500,7 @@ impl WorkflowPane {
             self.selected_run = Some(run.report.run.id.clone());
             let selected = self.selected_step.as_deref();
             if !run.steps.iter().any(|step| Some(&*step.id) == selected) {
-                self.selected_step = run.step_to_select().map(|step| step.id.clone());
+                self.select_step(run.step_to_select().map(|step| step.id.clone()));
             }
         }
         self.run = run;

@@ -20,10 +20,11 @@ use codemason_gui::keys::default_keymap;
 use codemason_gui::material::step_card;
 use codemason_gui::panels::workflow::{
     APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, NO_RUNS, NOTE_LABEL, OPEN_SESSION, REJECT,
-    RESUME, STALE, STEPS_LABEL, workflow_ui,
+    RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
 };
 use codemason_storage::{
-    NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    DecideOutcome, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
+    WorkflowStepStatus,
 };
 use craft_keymap::Platform;
 use egui::Key;
@@ -98,8 +99,8 @@ struct Rig {
 }
 
 /// Stores the run `id` of [`two_approvals`] in `folder`, with `build` done and
-/// both approvals waiting.
-fn store_run(app: &App, id: &str, folder: &Path) {
+/// both approvals waiting. Its owner was last alive at `heartbeat`.
+fn store_run(app: &App, id: &str, folder: &Path, heartbeat: i64) {
     let run = NewWorkflowRun {
         id: id.to_string(),
         name: "flow".to_string(),
@@ -110,9 +111,8 @@ fn store_run(app: &App, id: &str, folder: &Path) {
         starter_session_id: None,
     };
     let storage = &app.storage;
-    // A heartbeat of the future keeps the run live during the test.
     storage
-        .insert_workflow_run(&run, OWNER, i64::MAX / 2)
+        .insert_workflow_run(&run, OWNER, heartbeat)
         .expect("run");
     let start = |step, status| {
         let started = storage.start_workflow_step(id, OWNER, step, status, false, 1);
@@ -137,8 +137,23 @@ fn store_run(app: &App, id: &str, folder: &Path) {
     start("ship", WorkflowStepStatus::Waiting);
 }
 
+/// A heartbeat of the future: the run stays live during the test.
+const ALIVE: i64 = i64::MAX / 2;
+
+/// A heartbeat of long ago: the run is interrupted.
+const DEAD: i64 = 1;
+
+/// A draft that the App runs as soon as an `Enter` reaches it, which leaves its
+/// answer in the transcript.
+const DRAFT: &str = "/help";
+
 /// A window whose Workflow pane shows the run `run-a`; `run-b` is stored too.
 fn rig() -> Rig {
+    rig_with(ALIVE)
+}
+
+/// [`rig`], with this heartbeat for the owner of both runs.
+fn rig_with(heartbeat: i64) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let dir = crate::scratch_tempdir("workflow-pane-");
     let app = {
@@ -149,8 +164,8 @@ fn rig() -> Rig {
         app.session.directory = folder.clone();
         app.cwd = folder.display().to_string();
         app.sidebar.visible = false;
-        store_run(&app, "run-a", &folder);
-        store_run(&app, "run-b", &folder);
+        store_run(&app, "run-a", &folder, heartbeat);
+        store_run(&app, "run-b", &folder, heartbeat);
         app.open_workflow_pane(Some("run-a".to_string()));
         app
     };
@@ -197,12 +212,19 @@ impl Rig {
     }
 
     /// Presses Tab until the control with this role and label has the focus.
+    /// The window has more buttons called [`RESUME`]; the pane's is meant.
     fn tab_to(&mut self, role: Role, label: &str) {
         for _ in 0..150 {
+            let pane = self
+                .harness
+                .get_by_role_and_label(Role::ComboBox, RUN_LABEL);
+            let from = pane.rect().min;
             let reached = self
                 .harness
-                .query_by_role_and_label(role, label)
-                .is_some_and(|node| node.is_focused());
+                .query_all_by_role_and_label(role, label)
+                .any(|node| {
+                    node.is_focused() && node.rect().min.x >= from.x && node.rect().min.y >= from.y
+                });
             if reached {
                 return;
             }
@@ -220,7 +242,7 @@ impl Rig {
     }
 
     fn selected(&self) -> Option<&str> {
-        self.app().workflow_pane.selected_step.as_deref()
+        self.app().workflow_pane.selected_step()
     }
 
     /// How `step` of `run` is stored: its exit, once it has one.
@@ -233,6 +255,34 @@ impl Rig {
     fn cancel_requested(&self, run: &str) -> bool {
         let row = self.app().storage.workflow_run(run).expect("read");
         row.expect("run").cancel_requested
+    }
+
+    /// Puts [`DRAFT`] in the prompt.
+    fn type_draft(&mut self) {
+        self.harness.state_mut().app_mut().session.input = DRAFT.to_string();
+        self.harness.step();
+    }
+
+    /// Presses Enter once more, which must leave the draft alone.
+    fn enter_keeps_the_draft(&mut self) {
+        self.press(Key::Enter);
+        let session = &self.app().session;
+        assert_eq!(session.input, DRAFT);
+        assert!(session.messages.is_empty(), "{:?}", session.messages);
+    }
+
+    /// Finishes the waiting `step` of `run-a` as another process would, and
+    /// waits until the pane shows it.
+    fn approve_elsewhere(&mut self, step: &'static str) {
+        let storage = &self.app().storage;
+        let done = storage.decide_workflow_step("run-a", step, "approved", "", 3);
+        assert_eq!(done.expect("decide"), DecideOutcome::Recorded);
+        self.harness.state_mut().app_mut().workflow_pane.read_at = None;
+        self.step_until("the decision is shown", |app| {
+            let run = app.workflow_pane.run.as_ref().expect("a run");
+            let shown = run.steps.iter().find(|s| s.id == step).expect("step");
+            shown.state.as_str() == "approved"
+        });
     }
 
     /// Waits for the action in flight and for the read after it.
@@ -284,17 +334,129 @@ fn step_list_is_usable_by_keyboard() {
 #[test]
 fn keys_on_the_pane_do_not_send_the_draft() {
     let mut rig = rig();
-    rig.harness.state_mut().app_mut().session.input = "a draft".to_string();
+    rig.type_draft();
     rig.tab_to(Role::ListBox, STEPS_LABEL);
-    rig.press(Key::Enter);
     rig.press(Key::Space);
-    let app = rig.app();
-    assert_eq!(app.session.input, "a draft");
-    assert!(
-        app.session.messages.is_empty(),
-        "{:?}",
-        app.session.messages
+    rig.enter_keeps_the_draft();
+}
+
+#[test]
+fn enter_after_resume_does_not_send_the_draft() {
+    let mut rig = rig_with(DEAD);
+    rig.type_draft();
+    rig.tab_to(Role::Button, RESUME);
+    rig.press(Key::Enter);
+    let changed = |app: &App| {
+        let run = app.workflow_pane.run.as_ref();
+        app.workflow_actions_blocked()
+            || run.is_some_and(|run| run.report.status != DisplayStatus::Interrupted)
+    };
+    assert!(changed(rig.app()), "the run was asked to go on");
+    rig.enter_keeps_the_draft();
+}
+
+#[test]
+fn enter_after_the_cancel_question_does_not_send_the_draft() {
+    // Kept with Esc, kept with its button, confirmed.
+    for answer in [Some(Key::Escape), None, Some(Key::Enter)] {
+        let mut rig = rig();
+        rig.type_draft();
+        rig.tab_to(Role::Button, CANCEL_RUN);
+        rig.press(Key::Enter);
+        rig.harness.get_by_label(CONFIRM_CANCEL_RUN);
+        match answer {
+            Some(key) => rig.press(key),
+            None => rig.click(KEEP_RUN),
+        }
+        assert!(rig.harness.query_by_label(CONFIRM_CANCEL_RUN).is_none());
+        rig.enter_keeps_the_draft();
+        rig.finish_action();
+        assert_eq!(rig.cancel_requested("run-a"), answer == Some(Key::Enter));
+        rig.enter_keeps_the_draft();
+    }
+}
+
+#[test]
+fn enter_after_choosing_a_run_does_not_send_the_draft() {
+    // The run that is shown already, and another one.
+    for option in ["flow run-a, running", "flow run-b, running"] {
+        let mut rig = rig();
+        rig.type_draft();
+        rig.tab_to(Role::ComboBox, RUN_LABEL);
+        rig.press(Key::Enter);
+        rig.tab_to(Role::MenuItem, option);
+        rig.press(Key::Enter);
+        assert!(rig.harness.query_by_label(option).is_none(), "closed");
+        rig.enter_keeps_the_draft();
+    }
+}
+
+#[test]
+fn enter_after_a_focused_button_went_away_does_not_send_the_draft() {
+    let mut rig = rig();
+    rig.type_draft();
+    rig.tab_to(Role::Button, APPROVE);
+    rig.approve_elsewhere("accept");
+    assert!(rig.harness.query_by_label(APPROVE).is_none());
+    rig.enter_keeps_the_draft();
+}
+
+#[test]
+fn a_note_goes_with_no_other_approval() {
+    let mut rig = rig();
+    rig.tab_to(Role::MultilineTextInput, NOTE_LABEL);
+    rig.harness.event(egui::Event::Text("for accept".into()));
+    rig.harness.run_steps(3);
+    assert_eq!(rig.app().workflow_pane.note, "for accept");
+
+    // A refresh that keeps the selection keeps the note.
+    rig.harness.state_mut().app_mut().workflow_pane.read_at = None;
+    rig.harness.step();
+    rig.step_until("read again", |app| !app.workflow_pane.is_reading());
+    assert_eq!(rig.app().workflow_pane.note, "for accept");
+
+    // Someone else decides while the note is being typed.
+    rig.approve_elsewhere("accept");
+    rig.tab_to(Role::ListBox, STEPS_LABEL);
+    rig.press(Key::ArrowDown);
+    assert_eq!(rig.selected(), Some("ship"));
+    assert_eq!(rig.app().workflow_pane.note, "");
+    rig.click(APPROVE);
+    rig.finish_action();
+    let steps = rig.app().storage.workflow_steps("run-a").expect("steps");
+    let ship = steps.iter().find(|s| s.step == "ship").expect("ship");
+    assert_eq!(ship.exit.as_deref(), Some("approved"));
+    assert_ne!(ship.output.as_deref(), Some("for accept"));
+}
+
+#[test]
+fn view_command_shows_its_run_without_more_input() {
+    let mut rig = rig();
+    assert_eq!(
+        rig.harness.state().layout().panel_state(&PaneId::Workflow),
+        craft_ui::docking::PanelState::Front
     );
+    rig.harness.state_mut().app_mut().session.input = "/workflow view run-b".to_string();
+    rig.harness.ctx.memory_mut(|m| {
+        m.request_focus(codemason_gui::panels::prompt::prompt_id());
+    });
+    rig.harness.step();
+    rig.harness.key_press(Key::Enter);
+    rig.harness.step();
+    // From here on, a frame is drawn only when the window asks for one.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let shown = |rig: &Rig| {
+        let run = rig.app().workflow_pane.run.as_ref();
+        run.is_some_and(|run| run.report.run.id == "run-b")
+    };
+    while !shown(&rig) {
+        assert!(Instant::now() < deadline, "run-b is never shown");
+        let views = &rig.harness.output().viewport_output;
+        let delay = views[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(delay < Duration::from_secs(1), "no frame is due: {delay:?}");
+        std::thread::sleep(delay);
+        rig.harness.step();
+    }
 }
 
 #[test]
@@ -522,7 +684,7 @@ fn show(app: &mut App, run: RunView, step: &str) {
         started_ms: 1,
     }];
     app.workflow_pane.selected_run = Some(head.run.id.clone());
-    app.workflow_pane.selected_step = Some(step.to_string());
+    app.workflow_pane.select_step(Some(step.to_string()));
     app.workflow_pane.run = Some(run);
 }
 
@@ -598,7 +760,7 @@ fn clicking_a_card_selects_the_step() {
         .get_by_role_and_label(Role::Button, "test, check, confirmed")
         .click();
     harness.run_steps(3);
-    let selected = harness.state().workflow_pane.selected_step.as_deref();
+    let selected = harness.state().workflow_pane.selected_step();
     assert_eq!(selected, Some("test"));
     let row = harness.get_by_role_and_label(Role::ListBoxOption, "test, check, confirmed");
     assert_eq!(row.accesskit_node().is_selected(), Some(true));
@@ -893,4 +1055,149 @@ fn a_cut_title_is_whole_in_the_details() {
         );
     });
     harness.get_by_label(id);
+}
+
+/// A link as painted: its points, from the card it leaves to the one it enters.
+fn solid_links(harness: &Harness<'_, App>) -> Vec<Vec<egui::Pos2>> {
+    fn collect(shape: &egui::Shape, into: &mut Vec<Vec<egui::Pos2>>) {
+        match shape {
+            egui::Shape::CubicBezier(curve) => into.push(curve.flatten(Some(0.1))),
+            egui::Shape::Path(path) if !path.closed && path.points.len() > 2 => {
+                into.push(path.points.clone());
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
+            _ => {}
+        }
+    }
+    let area = cards(harness)
+        .iter()
+        .fold(egui::Rect::NOTHING, |all, (_, card)| all.union(*card))
+        .expand(1.0);
+    let mut links = Vec::new();
+    for clipped in &harness.output().shapes {
+        collect(&clipped.shape, &mut links);
+    }
+    // Icons are paths too; a link starts and ends at a card.
+    links.retain(|points| area.contains(points[0]) && area.contains(points[points.len() - 1]));
+    links
+}
+
+/// The steps between which each painted link runs, after checking that it
+/// crosses no other card.
+fn clear_links(harness: &Harness<'_, App>) -> Vec<(String, String)> {
+    let cards = cards(harness);
+    let mut ends: Vec<(String, String)> = solid_links(harness)
+        .iter()
+        .map(|points| {
+            let at = |point: egui::Pos2, edge: fn(&egui::Rect) -> f32| {
+                let card = cards.iter().find(|(_, card)| {
+                    (edge(card) - point.x).abs() < 0.5 && card.y_range().contains(point.y)
+                });
+                card.unwrap_or_else(|| panic!("no card at {point}: {cards:?}"))
+            };
+            let (from, start) = at(points[0], egui::Rect::right);
+            let (to, end) = at(points[points.len() - 1], egui::Rect::left);
+            for (step, card) in &cards {
+                let inside = card.shrink(0.5);
+                let crosses = points.windows(2).any(|leg| {
+                    (0..=200).any(|n| inside.contains(leg[0].lerp(leg[1], n as f32 / 200.0)))
+                });
+                let own = card == start || card == end;
+                assert!(own || !crosses, "{from} -> {to} crosses {step}: {points:?}");
+            }
+            (from.clone(), to.clone())
+        })
+        .collect();
+    ends.sort();
+    ends
+}
+
+/// The pane over a run of `source` in which `step` has started.
+fn graph_of(source: &Value, step: &str) -> Harness<'static, App> {
+    pane(egui::vec2(1500.0, 1500.0), |app| {
+        let steps = vec![attempt(step, 1, WorkflowStepStatus::Running, None)];
+        let run = view(&source.to_string(), DisplayStatus::Running, steps, true);
+        assert!(run.graph.is_ok(), "{:?}", run.graph);
+        show(app, run, step);
+    })
+}
+
+#[test]
+fn no_link_crosses_a_card_between_its_ends() {
+    // Four steps in a row, each also linked past the ones after it.
+    let command = json!({ "type": "command", "run": "true" });
+    let row = flow(
+        json!({ "a": command, "b": command, "c": command, "d": command }),
+        json!([
+            { "from": "a", "on": "done", "to": "b" },
+            { "from": "a", "on": "failed", "to": "d" },
+            { "from": "b", "on": "done", "to": "c" },
+            { "from": "b", "on": "failed", "to": "d" },
+            { "from": "c", "on": "done", "to": "d" },
+        ]),
+    );
+    // Uneven rows, and a card right above the end of a link.
+    let mut uneven = row.clone();
+    uneven["layout"] = json!({ "a": [0, 150], "b": [230, 110], "c": [470, 190], "d": [700, 130] });
+    let mut stacked = row.clone();
+    stacked["layout"] = json!({ "a": [0, 0], "b": [240, 0], "c": [480, -100], "d": [480, 0] });
+    // `d` is left of `a`.
+    let mut backwards = row.clone();
+    backwards["layout"] = json!({ "a": [480, 0], "b": [720, 0], "c": [240, 0], "d": [0, 0] });
+    for source in [&row, &uneven, &stacked, &backwards] {
+        let links = clear_links(&graph_of(source, "a"));
+        let expected = [("a", "b"), ("a", "d"), ("b", "c"), ("b", "d"), ("c", "d")]
+            .map(|(from, to)| (from.to_string(), to.to_string()));
+        assert_eq!(links, expected, "{}", source["layout"]);
+    }
+    let links = clear_links(&graph_of(&branching(), "build"));
+    assert_eq!(links.len(), 4);
+}
+
+#[test]
+fn a_link_past_a_card_runs_above_with_its_label() {
+    let harness = graph_of(&branching(), "build");
+    let cards = cards(&harness);
+    let top = cards
+        .iter()
+        .map(|(_, card)| card.top())
+        .fold(f32::MAX, f32::min);
+    let links = solid_links(&harness);
+    let above: Vec<_> = links
+        .iter()
+        .filter(|points| points.iter().any(|at| at.y < top))
+        .collect();
+    let [around] = &above[..] else {
+        panic!("one link runs above the cards: {links:?}");
+    };
+    let label = painted(&harness)
+        .into_iter()
+        .find(|(text, _)| text == "failed")
+        .expect("its label");
+    let lane = around.iter().map(|at| at.y).fold(f32::MAX, f32::min);
+    assert!(
+        (label.1.center().y - lane).abs() < 1.0,
+        "{label:?} at {lane}"
+    );
+}
+
+#[test]
+fn a_walled_in_step_keeps_its_link() {
+    // `b` touches `a`, so nothing can leave `a` to the right.
+    let command = json!({ "type": "command", "run": "true" });
+    let mut source = flow(
+        json!({ "a": command, "b": command, "c": command }),
+        json!([
+            { "from": "a", "on": "done", "to": "b" },
+            { "from": "a", "on": "failed", "to": "c" },
+        ]),
+    );
+    source["layout"] = json!({ "a": [0, 0], "b": [176, 0], "c": [480, 0] });
+    let harness = graph_of(&source, "a");
+    assert_eq!(solid_links(&harness).len(), 2);
+    let cards = cards(&harness);
+    let texts = painted(&harness);
+    let label = texts.iter().find(|(text, _)| text == "failed");
+    let (_, label) = label.expect("the label");
+    assert!(cards.iter().all(|(_, card)| !card.intersects(*label)));
 }

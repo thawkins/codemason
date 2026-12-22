@@ -102,7 +102,9 @@ pub fn tone_colours(palette: &Palette, tone: StepTone) -> (Color32, Color32) {
         // The solid role: some themes give the primary and tertiary
         // containers one colour, and "waiting for you" must stand out.
         StepTone::Attention => (m3.primary, m3.on_primary),
-        StepTone::Good => (m3.tertiary_container, m3.on_tertiary_container),
+        // Material has no success role, and in several themes the tertiary
+        // container is as red as the error container.
+        StepTone::Good => return (palette.success_container, rgb(m3.on_surface)),
         StepTone::Bad => (m3.error_container, m3.on_error_container),
         StepTone::Muted => (m3.surface, supporting_role(m3, false)),
     };

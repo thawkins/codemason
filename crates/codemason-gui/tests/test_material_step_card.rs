@@ -212,3 +212,13 @@ fn test_material_step_card_row_cuts_a_long_title_before_the_state() {
     assert_eq!(*rows, 1);
     assert!(title.right() < state.left(), "{title} runs into {state}");
 }
+
+#[test]
+fn test_material_step_card_good_is_the_theme_success_colour() {
+    let catalog = ThemeCatalog::builtin();
+    for name in catalog.names() {
+        let palette = Palette::from_tokens(&catalog.get(name).expect("listed theme"));
+        let (fill, _) = tone_colours(&palette, StepTone::Good);
+        assert_eq!(fill, palette.success_container, "{name}");
+    }
+}
