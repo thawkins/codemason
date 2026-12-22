@@ -7872,20 +7872,27 @@ Runs are stored in the session database (`workflow_runs`, `workflow_steps`),
 with a copy of the workflow text, so editing the file never changes a run that
 has started. Each run has a session of kind `Workflow` that holds its step
 sessions; step output never enters the model context of the session that
-started the run. A run keeps working in the folder it started in, also when it
-is approved from another folder.
+started the run. A run keeps working in the folder it started in, and only
+that folder continues it: `approve`, `reject` and `resume` (in the app and in
+`cdmn workflow`) from any other folder are refused, in the CLI with exit code 2
+and "This run belongs to <folder>. Run this command there.", because the
+config, permission rules and agents of the folder that advances a run apply to
+its steps. `status`, `runs` and `cancel` work from any folder.
 
 Run status: `running`, `waiting` (only approvals remain; nothing is held in
 memory), `interrupted`, `completed`, `failed`, `cancelled`. One runner owns a
 run and writes a heartbeat every 2 seconds. After Ctrl+C in `cdmn workflow`
-the run can be resumed at once (exit code 130). After a crash or a killed
-process, it shows as `interrupted` once the heartbeat is 60 seconds old, so
-`resume` works about a minute later. `resume` repeats the unfinished steps,
+the run can be resumed at once (exit code 130). After a crash, a killed
+process or closing the app, which does not release its runs, it shows as
+`interrupted` once the heartbeat is 60 seconds old, so `resume` works about a
+minute later. `resume` repeats the unfinished steps,
 which may repeat changes they already made; `status` warns of this. Approving
 an interrupted run only stores the decision until `resume`.
 
 `cancel` stops new steps, cancels running agents and their sub-agents and drops
-running commands.
+running commands. Dropping a command ends its whole process tree, with one
+limit on Windows: programs that Git for Windows started through `exec` (such as
+`sleep` or a nested `bash`) can keep running after the step is stopped.
 
 ---
 

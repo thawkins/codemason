@@ -17,11 +17,17 @@
   3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
   commands without asking, as every sub-agent does; command steps ask in the
   app and fail at once in a shell unless a rule or `--yes` allows them. After
-  Ctrl+C a run can be resumed at once; after a crash, about a minute later. See SPEC.md
+  Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
+  is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
 
 ### Fixed
 
+- The shared Bash tool now ends the whole process tree of a command that is
+  cancelled or dropped, not only the shell. Before, programs the command had
+  started could keep running after Ctrl+C, a cancel or a timeout.
+- Installing a plugin from git on Windows no longer fails with "Filename too
+  long" when the repository has long paths.
 - Pasting an image that is inside the project warned that it was outside the
   project and home on Windows, because a canonical path starts with `\\?\` and
   was compared as text. The path is now judged by where it is, and an unknown

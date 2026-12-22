@@ -1,7 +1,7 @@
 # Workflow Format and Runner (phase 1) - Design
 
 Date: 2026-12-21
-Status: approved 2026-12-21, not implemented
+Status: approved 2026-12-21, phase 1 implemented on branch claude/visual-workflow-management-17747f (not yet merged)
 Parent: `docs/plans/VISUALWORKFLOW.md`
 
 ## Intent

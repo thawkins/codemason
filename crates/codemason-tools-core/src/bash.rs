@@ -1830,7 +1830,10 @@ impl Tool for BashTool {
 
                     // -- Timeout cleanup --------------------------------------
                     // Dropping the command kills its process tree, unless the
-                    // shell had already ended.
+                    // shell had already ended. A timeout in the drain window
+                    // after the shell exited therefore leaves a grandchild that
+                    // holds the pipe running, on purpose: signalling the stored
+                    // pgid once the shell was reaped could hit a reused pid.
                     drop(cmd);
                     if matches!(&timed_out, Ok(Ok(o)) if o.timed_out) {
                         tracing::warn!(pgid = capture.pgid.get(), "command timed out");

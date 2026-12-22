@@ -3204,9 +3204,16 @@ Read this before you start:
   fails at once unless a permission rule allows the command or you pass
   `--yes`. `--yes` is not remembered; pass it on each `run`, `resume`,
   `approve` and `reject`.
-- After Ctrl+C (exit code 130) you can `resume` the run at once. After a crash
-  or a killed process, wait about a minute. `resume` runs the unfinished steps
-  again, so they may repeat changes they already made.
+- After Ctrl+C (exit code 130) and once `cdmn` has exited, you can `resume`
+  the run at once. After a crash, a killed process or closing the app, wait
+  about a minute. `resume` runs the unfinished steps again, so they may repeat
+  changes they already made.
+- A run belongs to the folder it started in. `approve`, `reject` and `resume`
+  from another folder are refused (exit code 2) with the folder to use; run them
+  there. `status`, `runs` and `cancel` work from anywhere.
+- On Windows, when a command step is stopped (cancel, Ctrl+C or timeout),
+  programs that Git for Windows started through `exec` (such as `sleep` or a
+  nested `bash`) can keep running.
 - In a shell, log lines go to standard error. Add `2>/dev/null` or
   `--log-level error` for quiet output.
 
