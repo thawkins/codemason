@@ -168,11 +168,36 @@ fn test_supervisor_mode_ignores_the_table() {
 
 #[test]
 fn test_other_types_ignore_the_table() {
-    let mut req = request(Some("shallow"));
-    req.recipe.kind = ResearchKind::Compare;
-    let config = config_for(&req);
-    assert_eq!(config.web.pages_per_query, None);
-    assert_eq!(config.web.web_phase_timeout_secs, Some(180));
+    // A comparison has a web time of its own: 120 seconds when shallow.
+    for (kind, web_secs) in [(ResearchKind::Track, 180), (ResearchKind::Compare, 120)] {
+        let mut req = request(Some("shallow"));
+        req.recipe.kind = kind;
+        let config = config_for(&req);
+        assert_eq!(config.web.pages_per_query, None);
+        assert_eq!(config.web.web_phase_timeout_secs, Some(web_secs));
+    }
+}
+
+#[test]
+fn test_a_comparison_takes_its_web_time_from_flag_config_then_table() {
+    let request = |depth| {
+        let mut req = request(depth);
+        req.recipe.kind = ResearchKind::Compare;
+        req
+    };
+    let secs = |req: &ResearchRunRequest, app: Option<&Config>| {
+        build_session_config(req, app).web.web_phase_timeout_secs
+    };
+    assert_eq!(secs(&request(None), None), Some(300));
+    assert_eq!(secs(&request(Some("standard")), None), Some(300));
+    assert_eq!(secs(&request(Some("deep")), None), Some(900));
+
+    let mut app = Config::default();
+    app.research.limits.web_phase_timeout_secs = Some(90);
+    let mut req = request(Some("deep"));
+    assert_eq!(secs(&req, Some(&app)), Some(90));
+    req.web_phase_timeout_secs = Some(45);
+    assert_eq!(secs(&req, Some(&app)), Some(45));
 }
 
 #[tokio::test]

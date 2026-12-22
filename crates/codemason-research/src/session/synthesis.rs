@@ -766,6 +766,7 @@ impl ResearchSession {
         let synthesis_sources = &state.sources;
         let topic = &state.topic;
         let mut item_with_sources = ResearchItem::new(state.name.clone(), &state.item_title, topic);
+        item_with_sources.kind = config.recipe.kind;
         item_with_sources.set_queries(state.web_queries.clone());
         if let Some(model) = final_model_label {
             item_with_sources.model = Some(model);

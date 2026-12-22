@@ -5,6 +5,9 @@
 //! - [`cells`] - reads each option's values and settles them into cells.
 //! - [`score`] - scores the cells, ranks the options and gets the verdict.
 //! - [`render`] - writes the report body.
+//! - [`run`](mod@run) - joins them into a run; its `research` part fills the
+//!   cells and its `web` part keeps the counts.
+//! - [`files`] - reads and writes the finished comparison.
 //!
 //! An option is on the list only because the user or a page named it. Code
 //! holds the model to that: [`names_in`] checks a name against the text it is
@@ -19,9 +22,13 @@
 
 pub mod cells;
 pub mod discover;
+pub mod files;
 pub mod render;
+mod research;
+pub mod run;
 pub mod score;
 pub mod understand;
+mod web;
 
 pub use cells::{
     Cell, CellState, choose, empty_properties, extract_page, resolve_conflicts, settle,
@@ -30,8 +37,10 @@ pub use discover::{
     Candidate, Discovery, OUTSIDE_SPAN, PAGES_FAILED, PAGES_READ, Pick, apply_picks, discover,
     needs_search, options_wanted, tally,
 };
-pub use render::render_report;
+pub use files::{comparison_path, load_comparison};
 pub(crate) use render::web_address;
+pub use render::{render_cloaked_report, render_report};
+pub use run::COMPARE_STAGES;
 pub use score::{
     BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Reason, Verdict, is_tie, rank,
     score_cells, write_verdict,

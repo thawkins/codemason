@@ -695,19 +695,20 @@ async fn failure_notice(
     None
 }
 
-/// A type with no pipeline must not run as a report, and `continue` on such an
-/// item points to `update`.
+/// A comparison without a model must not run as a report, and `continue` on
+/// such an item points to `update`.
 #[tokio::test]
-async fn test_compare_create_is_unavailable_and_continue_points_to_update() {
+async fn test_compare_create_needs_a_model_and_continue_points_to_update() {
     let dir = crate::test_temp_dir().expect("temp dir");
     let mut app = app_with_session();
     app.cwd_path = dir.path().to_path_buf();
+    app.session.agent_info.model = None;
     let mut rx = app.event_bus.subscribe();
 
     app.execute_slash_command("/research create suvs small SUVs --type compare")
         .await;
     let notice = failure_notice(&mut rx, "suvs").await.expect("run fails");
-    assert!(notice.contains("not available yet"), "{notice}");
+    assert!(notice.contains("needs a model"), "{notice}");
     assert!(!dir.path().join("research").join("suvs").exists());
 
     let manager = codemason_research::ResearchManager::new(dir.path().join("research"));

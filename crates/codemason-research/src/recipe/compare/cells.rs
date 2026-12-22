@@ -244,10 +244,7 @@ pub async fn extract_page(
     let (Some(text), Some(body)) = (fenced_page(page), page.body()) else {
         return Ok(found);
     };
-    // What `fenced_page` shows of the body.
-    let shown: String = body.trim().chars().take(SOURCE_CHARS).collect();
-    let named = names_in(page.title(), alternative) || names_in(&shown, alternative);
-    if properties.is_empty() || !named {
+    if properties.is_empty() || !is_named_on(page, alternative) {
         return Ok(found);
     }
     let names = Names::new(alternative, others);
@@ -307,6 +304,17 @@ pub async fn extract_page(
         }
     }
     Ok(found)
+}
+
+/// Whether `page` names `alternative` in its title or in the part of its text
+/// that the model is shown.
+pub(super) fn is_named_on(page: &Source, alternative: &str) -> bool {
+    // What `fenced_page` shows of the body.
+    let shown = |body: &str| body.trim().chars().take(SOURCE_CHARS).collect::<String>();
+    names_in(page.title(), alternative)
+        || page
+            .body()
+            .is_some_and(|body| names_in(&shown(body), alternative))
 }
 
 /// A number or a text holding one, as an index; `None` for anything else.

@@ -205,8 +205,8 @@ pub use readability::{
 };
 pub use recipe::{
     Bounds, ComparePlan, MAX_ALTERNATIVES, RecipeError, RecipeEvent, RecipeGate, RecipeModel,
-    RecipeOptions, RecipePlan, ReportPlan, ResearchKind, ReviewDecision, StageState, TrackPlan,
-    compare_plan, cost_line, report_plan, stated_count, track_plan,
+    RecipeOptions, RecipePlan, RecipeWork, ReportPlan, ResearchKind, ReviewDecision, StageState,
+    TrackPlan, compare_plan, cost_line, report_plan, stated_count, track_plan,
 };
 pub use reconcile::{
     CrossLocusReconcile, ReconcilePair, SourceTensions, TensionKind, TensionRecord,
@@ -246,7 +246,7 @@ pub use web_date::extract_published_at;
 pub use web_gatherer::{
     DEFAULT_FETCH_CONCURRENCY, DEFAULT_FETCH_TIMEOUT, DEFAULT_MAX_QUERIES, DEFAULT_MAX_WEB_RESULTS,
     DEFAULT_SEARCH_MAX_RETRIES, DEFAULT_SEARCH_RETRY_BASE_DELAY_MS, FetchFailure, FetchFailureKind,
-    GatherEvent, GatherResult, HeuristicQueryDecomposer, LlmQueryDecomposer, QueryDecomposer,
-    WebFetchTool, WebFetchedPage, WebGatherError, WebGatherer, WebSearchHit, WebSearchTool,
-    WebSourceKind, classify_web_source, search_query_age_hint,
+    GatherEvent, GatherResult, HeuristicQueryDecomposer, LlmQueryDecomposer, PageMemo,
+    QueryDecomposer, WebFetchTool, WebFetchedPage, WebGatherError, WebGatherer, WebSearchHit,
+    WebSearchTool, WebSourceKind, classify_web_source, search_query_age_hint,
 };

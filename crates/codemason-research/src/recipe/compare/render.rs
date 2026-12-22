@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 
 use super::score::{Comparison, Ranked, is_tie, leaders, standing};
 use super::{Cell, CellState, name_key};
+use crate::io::cloak_url;
 use crate::recipe::evidence::{Evidence, clean_text};
 use crate::recipe::setup::Alternative;
 
@@ -27,6 +28,17 @@ pub(super) const TABLE_OPTIONS: usize = 5;
 /// is shown as missing.
 #[must_use]
 pub fn render_report(comparison: &Comparison) -> String {
+    render(comparison, false)
+}
+
+/// [`render_report`] for a run with `--url-cloak`: the index shows the
+/// addresses defanged, and none is a link.
+#[must_use]
+pub fn render_cloaked_report(comparison: &Comparison) -> String {
+    render(comparison, true)
+}
+
+fn render(comparison: &Comparison, cloak: bool) -> String {
     let sources = comparison.sources();
     let numbers = sources
         .iter()
@@ -38,6 +50,7 @@ pub fn render_report(comparison: &Comparison) -> String {
         ranked: comparison.ranking(),
         sources,
         numbers,
+        cloak,
     };
     let sections = [
         ("Topic", report.topic()),
@@ -74,6 +87,8 @@ struct Report<'a> {
     sources: Vec<&'a Evidence>,
     /// The number of each source by its URL.
     numbers: HashMap<&'a str, usize>,
+    /// Show addresses defanged.
+    cloak: bool,
 }
 
 impl Report<'_> {
@@ -397,6 +412,7 @@ impl Report<'_> {
             String::from("| # | Type | Path/URL | Title | Published |\n|---|---|---|---|---|\n");
         for (at, source) in self.sources.iter().enumerate() {
             let (kind, address) = match web_address(&source.url) {
+                Some(address) if self.cloak => ("web", cloak_url(&address)),
                 Some(address) => {
                     // An address has no brackets left, so the link cannot end
                     // early, and inside a link it needs no guard of its own.

@@ -20,6 +20,12 @@
   Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
+- Research: `/research create <name> <topic> --type compare` (and
+  `cdmn research create ... --type compare`, and schedules) compares options.
+  The run finds the options the prompt asks for, fills a table of properties
+  with quoted sources, scores each option and writes the report and
+  `COMPARISON-<date>.json`. The settled list is kept in `plan.json`, so an
+  update researches the same options again.
 
 ### Changed
 

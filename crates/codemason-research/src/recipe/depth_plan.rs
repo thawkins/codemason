@@ -15,7 +15,7 @@ use crate::web_gatherer::DEFAULT_MAX_QUERIES;
 pub const MAX_ALTERNATIVES: usize = 12;
 
 /// Pages read per alternative in one round that goes back for empty cells.
-const GAP_PAGES_PER_ALTERNATIVE: usize = 2;
+pub(crate) const GAP_PAGES_PER_ALTERNATIVE: usize = 2;
 
 /// Limits for a report run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

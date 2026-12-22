@@ -239,3 +239,25 @@ async fn send_one_shot_registered_provider_without_env_key_errors() {
     .expect_err("a missing key must be reported");
     assert!(err.to_string().contains("No API key found"), "err: {err}");
 }
+
+#[tokio::test]
+#[serial_test::serial]
+async fn send_one_shot_counts_the_tokens_for_a_research_summary() {
+    use codemason_research::run_counters::RunCounters;
+
+    let registry = registry("router", vec![Reply::Text("hello".to_string())], false);
+    let before = RunCounters::snapshot();
+    send_one_shot(
+        registry,
+        None,
+        model("router"),
+        None,
+        "hi".to_string(),
+        None,
+    )
+    .await
+    .expect("the scripted stream must succeed");
+    let used = RunCounters::snapshot().since(before);
+    assert!(used.input_tokens >= 1, "{used:?}");
+    assert!(used.output_tokens >= 2, "{used:?}");
+}

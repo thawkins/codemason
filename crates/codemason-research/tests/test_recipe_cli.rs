@@ -259,7 +259,7 @@ fn session(dir: &std::path::Path) -> ResearchSession {
 }
 
 #[tokio::test]
-async fn test_types_without_a_pipeline_fail_before_any_item_is_made() {
+async fn test_a_type_that_cannot_run_fails_before_any_item_is_made() {
     for kind in ["compare", "track"] {
         let tmp = crate::test_temp_dir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
@@ -273,8 +273,13 @@ async fn test_types_without_a_pipeline_fail_before_any_item_is_made() {
             .await
             .unwrap_err();
 
-        assert!(matches!(err, ResearchError::TypeNotAvailable(_)), "{err}");
-        assert!(err.to_string().contains("not available yet"), "{err}");
+        // This session has no model, which a comparison cannot work without.
+        if kind == "compare" {
+            assert!(err.to_string().contains("needs a model"), "{err}");
+        } else {
+            assert!(matches!(err, ResearchError::TypeNotAvailable(_)), "{err}");
+            assert!(err.to_string().contains("not available yet"), "{err}");
+        }
         assert!(!dir.join("suvs").exists(), "{kind} made an item folder");
         let events = events.0.lock().unwrap();
         assert!(

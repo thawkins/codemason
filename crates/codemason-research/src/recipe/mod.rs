@@ -7,6 +7,8 @@
 //! - [`model`] - asking the model for JSON, and the recipe errors.
 //! - [`evidence`] - page text for prompts, and quote-checked values from it.
 //! - [`compare`] - the comparison: its options, cells, scores and report.
+//! - [`run`] - what a run is given, and how it ends.
+//! - [`stages`] - closes the stages of a run that ended early.
 //! - [`setup`] - the saved `plan.json` and its review.
 //!
 //! Depends on [`crate::run_config`] for `Depth` and `Tier`, and on
@@ -19,7 +21,9 @@ pub mod evidence;
 pub mod kind;
 pub mod model;
 pub mod report;
+pub mod run;
 pub mod setup;
+pub mod stages;
 
 pub use depth_plan::{
     Bounds, ComparePlan, MAX_ALTERNATIVES, ReportPlan, TrackPlan, compare_plan, cost_line,
@@ -29,6 +33,7 @@ pub use events::{RecipeEvent, StageState};
 pub use evidence::Evidence;
 pub use kind::{RecipeOptions, ResearchKind, continue_refusal, recipe_options};
 pub use model::{RecipeError, RecipeModel};
+pub use run::RecipeWork;
 pub use setup::{
     Alternative, Better, Property, RecipeGate, RecipePlan, ReviewDecision, load_plan, save_plan,
 };

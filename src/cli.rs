@@ -1512,6 +1512,7 @@ pub async fn handle_research_command_with_model(
                     summary.push_str(&codemason_research::provider_calls_suffix(
                         &outcome.provider_tool_calls,
                     ));
+                    summary.push_str(&outcome.recipe_suffix());
                     cliprintln!("{summary}");
                 }
                 Err(codemason_research::ResearchError::NeedsClarification { question }) => {
@@ -1559,6 +1560,7 @@ pub async fn handle_research_command_with_model(
                             summary.push_str(&codemason_research::provider_calls_suffix(
                                 &outcome.provider_tool_calls,
                             ));
+                            summary.push_str(&outcome.recipe_suffix());
                             cliprintln!("{summary}");
                         }
                         Err(e) => {
@@ -1714,10 +1716,11 @@ pub async fn handle_research_command_with_model(
             match result {
                 Ok(outcome) => {
                     cliprintln!(
-                        "codemason-research: updated research/{} ({} sources{})",
+                        "codemason-research: updated research/{} ({} sources{}){}",
                         outcome.research_name,
                         outcome.sources.len(),
-                        codemason_research::provider_calls_suffix(&outcome.provider_tool_calls)
+                        codemason_research::provider_calls_suffix(&outcome.provider_tool_calls),
+                        outcome.recipe_suffix()
                     );
                 }
                 Err(codemason_research::ResearchError::NeedsClarification { question }) => {
@@ -1744,12 +1747,13 @@ pub async fn handle_research_command_with_model(
                     match result {
                         Ok(outcome) => {
                             cliprintln!(
-                                "codemason-research: updated research/{} ({} sources{})",
+                                "codemason-research: updated research/{} ({} sources{}){}",
                                 outcome.research_name,
                                 outcome.sources.len(),
                                 codemason_research::provider_calls_suffix(
                                     &outcome.provider_tool_calls
-                                )
+                                ),
+                                outcome.recipe_suffix()
                             );
                         }
                         Err(e) => {

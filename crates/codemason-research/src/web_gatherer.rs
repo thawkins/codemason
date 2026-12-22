@@ -59,6 +59,7 @@ const VAULT_FRESHNESS_DAYS: i64 = 7;
 
 mod classify;
 mod decomposer;
+mod page_memo;
 mod relevance;
 mod title;
 
@@ -67,6 +68,7 @@ pub use decomposer::{
     DEFAULT_MAX_QUERIES, FixedQueries, HeuristicQueryDecomposer, LlmQueryDecomposer,
     QueryDecomposer,
 };
+pub use page_memo::PageMemo;
 pub use relevance::PreparedQuery;
 use title::clean_web_source_title;
 
@@ -479,6 +481,9 @@ pub struct GatherResult {
     /// Number of fetched pages left out by `--age`, undated ones included.
     /// Also counted in `excluded_count`.
     pub outside_window: usize,
+    /// The addresses of those pages, so that a run of several passes can count
+    /// each once.
+    pub outside_urls: Vec<String>,
     /// Number of unique candidate URLs that passed the title/snippet pre-filter
     /// and were considered for fetching during the width sweep.
     pub considered_count: usize,
@@ -498,6 +503,7 @@ impl GatherResult {
             youtube_count: 0,
             excluded_count: 0,
             outside_window: 0,
+            outside_urls: Vec::new(),
             considered_count: 0,
             engines: Vec::new(),
         }
@@ -956,11 +962,22 @@ pub trait WebSearchTool: Send + Sync {
 }
 
 /// Fetch one page body, capped at [`MAX_SOURCE_BODY_BYTES`], and count its
-/// bytes toward the run's total (R-51).
-async fn fetch_counted(fetch: &dyn WebFetchTool, url: &str) -> anyhow::Result<WebFetchedPage> {
-    let page = fetch.fetch_with_limit(url, MAX_SOURCE_BODY_BYTES).await?;
-    crate::run_counters::record_fetch(page.body.len());
-    Ok(page)
+/// bytes toward the run's total (R-51). A page that `memo` holds is not
+/// fetched or counted again.
+async fn fetch_counted(
+    fetch: &dyn WebFetchTool,
+    memo: Option<&PageMemo>,
+    url: &str,
+) -> anyhow::Result<WebFetchedPage> {
+    let fetched = async {
+        let page = fetch.fetch_with_limit(url, MAX_SOURCE_BODY_BYTES).await?;
+        crate::run_counters::record_fetch(page.body.len());
+        Ok(page)
+    };
+    match memo {
+        Some(memo) => memo.get_or_fetch(url, fetched).await,
+        None => fetched.await,
+    }
 }
 
 /// Trait abstracting the existing `webfetch` tool.
@@ -1278,6 +1295,8 @@ pub struct WebGatherer {
     /// memoised by normalized query text so identical sub-queries across
     /// parallel researchers issue only one provider call.
     query_cache: Option<Arc<SharedQueryCache>>,
+    /// Optional shared page memo: a page it holds is not fetched again.
+    page_memo: Option<Arc<PageMemo>>,
     /// Optional run-scoped per-provider search-request counter. When
     /// configured, each logical search call is recorded and an end-of-pass
     /// [`GatherEvent::ProviderCallsSummary`] is emitted.
@@ -1351,6 +1370,7 @@ impl WebGatherer {
             page_summary_timeout: PAGE_SUMMARY_TIMEOUT,
             search_budget: None,
             query_cache: None,
+            page_memo: None,
             provider_stats: None,
             volume_cap: None,
             age_window: None,
@@ -1684,6 +1704,14 @@ impl WebGatherer {
         self
     }
 
+    /// Attach a shared page memo, so that a page found by several passes of a
+    /// run is fetched once.
+    #[must_use]
+    pub fn with_page_memo(mut self, memo: Arc<PageMemo>) -> Self {
+        self.page_memo = Some(memo);
+        self
+    }
+
     /// Attach a run-scoped per-provider search-request counter. Each logical
     /// search call is recorded and an end-of-pass
     /// [`GatherEvent::ProviderCallsSummary`] is emitted.
@@ -1731,13 +1759,14 @@ impl WebGatherer {
                 "PDF web source excluded; use --use-pdf to enable"
             ));
         }
-        let page =
-            tokio::time::timeout(self.fetch_timeout, fetch_counted(self.fetch.as_ref(), url))
-                .await
-                .map_err(|_| {
-                    anyhow::anyhow!("fetch timed out after {}s", self.fetch_timeout.as_secs())
-                })?
-                .map_err(|e| anyhow::anyhow!("failed to fetch seed URL {url}: {e}"))?;
+        let memo = self.page_memo.as_deref();
+        let page = tokio::time::timeout(
+            self.fetch_timeout,
+            fetch_counted(self.fetch.as_ref(), memo, url),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("fetch timed out after {}s", self.fetch_timeout.as_secs()))?
+        .map_err(|e| anyhow::anyhow!("failed to fetch seed URL {url}: {e}"))?;
         let body = fence_source_body(&page.body);
         let title = clean_web_source_title(&page.title, url);
         let media_type = classify_web_source(url, page.content_type.as_deref())
@@ -1989,6 +2018,7 @@ impl WebGatherer {
             youtube_count,
             excluded_count: 0,
             outside_window: 0,
+            outside_urls: Vec::new(),
             considered_count,
             engines,
         }))
@@ -2411,9 +2441,15 @@ impl WebGatherer {
                     let tally_cell = &tally_cell;
                     let prepared_cell = &prepared_cell;
                     async move {
-                        let candidate =
-                            fetch_candidate(fetch_tool.clone(), fetch_timeout, index, query, hit)
-                                .await;
+                        let candidate = fetch_candidate(
+                            fetch_tool.clone(),
+                            self.page_memo.as_deref(),
+                            fetch_timeout,
+                            index,
+                            query,
+                            hit,
+                        )
+                        .await;
                         self.settle_candidate(
                             candidate,
                             observer,
@@ -2593,6 +2629,7 @@ impl WebGatherer {
             excluded_by_reason,
             failed_by_kind,
             held: _,
+            outside_urls,
         } = tally;
         // Restore search-ranking order so `web-NN.md` numbers track hit
         // position rather than fetch-completion timing.
@@ -2701,6 +2738,7 @@ impl WebGatherer {
             youtube_count,
             excluded_count,
             outside_window,
+            outside_urls,
             considered_count,
             engines,
         }
@@ -3115,6 +3153,7 @@ impl WebGatherer {
             excluded_count,
             // No hits, so no page was read.
             outside_window: 0,
+            outside_urls: Vec::new(),
             considered_count,
             engines: Vec::new(),
         }
@@ -3219,7 +3258,11 @@ impl WebGatherer {
         if let Some(window) = self.age_window
             && let Some(reason) = window.span.rejection_reason(page.published_at, window.now)
         {
-            lock_unpoisoned(tally).exclude(&hit.search_engine, ExclusionReason::TooOld);
+            {
+                let mut tally = lock_unpoisoned(tally);
+                tally.exclude(&hit.search_engine, ExclusionReason::TooOld);
+                tally.outside_urls.push(page.url.clone());
+            }
             tracing::info!(
                 query = %query,
                 url = %page.url,
@@ -3419,7 +3462,11 @@ impl WebGatherer {
                         );
                         let recovered_result = tokio::time::timeout(
                             fetch_timeout,
-                            fetch_counted(fetch_tool.as_ref(), &recovered_url),
+                            fetch_counted(
+                                fetch_tool.as_ref(),
+                                self.page_memo.as_deref(),
+                                &recovered_url,
+                            ),
                         )
                         .await;
                         match recovered_result {
@@ -3637,6 +3684,8 @@ struct SweepTally {
     // drops an enrichment in flight, the page is kept from here instead of
     // being lost after its capture was already reported.
     held: Vec<(usize, Source)>,
+    // The pages left out by `--age`.
+    outside_urls: Vec<String>,
 }
 
 impl SweepTally {
@@ -3795,6 +3844,7 @@ fn lock_unpoisoned<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
 /// language alongside the other in-flight fetches.
 async fn fetch_candidate(
     fetch_tool: Arc<dyn WebFetchTool>,
+    page_memo: Option<&PageMemo>,
     fetch_timeout: Duration,
     index: usize,
     query: Arc<str>,
@@ -3817,7 +3867,11 @@ async fn fetch_candidate(
         if let Some(page_type) = special_page_type {
             Ok(Ok(synthesize_hit_page(&hit, page_type)))
         } else {
-            tokio::time::timeout(fetch_timeout, fetch_counted(fetch_tool.as_ref(), &hit.url)).await
+            tokio::time::timeout(
+                fetch_timeout,
+                fetch_counted(fetch_tool.as_ref(), page_memo, &hit.url),
+            )
+            .await
         };
     // Best-effort language detection is CPU-bound lingua work:
     // compute it here, concurrent with the other in-flight

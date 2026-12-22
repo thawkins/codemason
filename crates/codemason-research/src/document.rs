@@ -312,7 +312,6 @@ fn derive_headline_from_observation(finding: &str, finding_number: usize) -> Str
 /// for downstream tooling.
 #[must_use]
 pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
-    let frontmatter = doc.item.render_frontmatter();
     let title = strip_control_chars(&doc.item.title);
     let topic = strip_control_chars(&doc.item.topic);
 
@@ -362,6 +361,33 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
         }
     }
 
+    finish_document(&doc.item, &title, body, &assemble_corpa_body(doc))
+}
+
+/// Assemble the report of a comparison or tracker run and its companion.
+///
+/// They have the frame of every report: the frontmatter and the title line
+/// around `body`, and the header and the sources table around `corpa`.
+///
+/// # Arguments
+/// * `item` - the item with the run's sources.
+/// * `body` - the report from its first section on.
+/// * `corpa` - the companion's own sections.
+#[must_use]
+pub fn assemble_recipe_document(item: &ResearchItem, body: &str, corpa: &str) -> AssembledDocument {
+    let title = strip_control_chars(&item.title);
+    let body = linkify_urls(&format!("# Title: {title}\n\n{body}"));
+    finish_document(item, &title, body, corpa)
+}
+
+/// Put the frontmatter on `body`, and the companion around `corpa_body`.
+fn finish_document(
+    item: &ResearchItem,
+    title: &str,
+    body: String,
+    corpa_body: &str,
+) -> AssembledDocument {
+    let frontmatter = item.render_frontmatter();
     // -- CORPA.md companion document --------------------------------------
     // The QA render sections are split into this separate per-research
     // `CORPA.md` file so RESEARCH.md keeps its narrative focus (spec
@@ -374,12 +400,12 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
          together with `RESEARCH.md`; the `[#N]` source indices reference \
          the Sources Reference table at the bottom of this file.\n\n"
     ));
-    corpa.push_str(&assemble_corpa_body(doc));
+    corpa.push_str(corpa_body);
     corpa.push_str("## Sources Reference\n\n");
     corpa.push_str(&ResearchIo::render_references_index_table(
-        &doc.item.sources,
+        &item.sources,
         Utc::now(),
-        doc.item.url_cloak,
+        item.url_cloak,
     ));
     let corpa = linkify_urls(&corpa);
 

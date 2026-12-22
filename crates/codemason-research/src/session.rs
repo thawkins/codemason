@@ -22,8 +22,8 @@ use crate::manager::{ResearchError, ResearchManager, Result};
 use crate::patcher::PatchResult;
 use crate::planner::Planner;
 use crate::readability::{PolishResult, ReadabilityAudit};
-use crate::recipe::report::ReportStageObserver;
-use crate::recipe::{RecipeError, RecipeGate, RecipeModel, ResearchKind};
+use crate::recipe::stages::StageWatch;
+use crate::recipe::{RecipeError, RecipeGate, RecipeModel, RecipeWork, ResearchKind};
 use crate::research_name::ResearchName;
 use crate::run_config::{Depth, OutputFormat, ResearchMode};
 use crate::run_manifest::RunStep;
@@ -1052,6 +1052,8 @@ impl ResearchSession {
             excluded_count: 0,
             outside_window: 0,
             provider_tool_calls,
+            headline: None,
+            work: None,
         })
     }
 }
@@ -1091,6 +1093,7 @@ mod config;
 mod events;
 mod fallback;
 mod gather;
+mod recipe;
 mod supervisor;
 mod synthesis;
 mod topic;
@@ -1203,7 +1206,7 @@ impl RunState {
 ///
 /// # Returns
 /// The instant the run's web phase must end by.
-fn web_phase_deadline(config: &SessionConfig) -> Option<Instant> {
+pub(crate) fn web_phase_deadline(config: &SessionConfig) -> Option<Instant> {
     config
         .web
         .web_phase_timeout_secs
@@ -1332,12 +1335,8 @@ impl ResearchSession {
             .map(|item| item.status);
         // Outside the cancel gate below, so the stage a cancel stopped can
         // still be reported as failed.
-        let stages = (config.recipe.kind == ResearchKind::Report)
-            .then(|| Arc::new(ReportStageObserver::new(observer.clone())));
-        let observer = match &stages {
-            Some(stages) => stages.clone() as Arc<dyn SessionObserver>,
-            None => observer,
-        };
+        let stages = StageWatch::new(config.recipe.kind, observer);
+        let observer = stages.observer();
         let outcome = match self.cancel.clone() {
             None => self.run_pipeline(name_str, title, config, observer).await,
             Some(cancel) if cancel.is_cancelled() => Err(ResearchError::Cancelled),
@@ -1355,15 +1354,16 @@ impl ResearchSession {
                 }
             }
         };
-        if let Some(stages) = stages {
-            let failure = outcome.as_ref().err().map(ToString::to_string);
-            stages.end(failure.as_deref());
-        }
-        // A cancelled run, and one paused on a clarifying question, is not in
-        // progress: the item must not be left `InProgress` meanwhile.
+        let failure = outcome.as_ref().err().map(ToString::to_string);
+        stages.end(failure.as_deref());
+        // A cancelled run, one paused on a clarifying question and one whose
+        // recipe gave up is not in progress: the item must not be left
+        // `InProgress` meanwhile.
         if matches!(
             outcome,
-            Err(ResearchError::Cancelled | ResearchError::NeedsClarification { .. })
+            Err(ResearchError::Cancelled
+                | ResearchError::NeedsClarification { .. }
+                | ResearchError::Recipe(_))
         ) {
             self.restore_status_after_cancel(name_str, prior_status)
                 .await;
@@ -1415,6 +1415,11 @@ impl ResearchSession {
         ensure_type_available(config.recipe.kind)?;
         let now = self.run_start.unwrap_or_else(Utc::now);
         let mut state = Self::new_run_state(name, title, config, now);
+        if config.recipe.kind != ResearchKind::Report {
+            return self
+                .run_recipe_type(name_str, config, state, observer)
+                .await;
+        }
         self.ensure_provider_available()?;
         self.collect_seed_inputs(config, &observer, &mut state)
             .await?;
@@ -1805,7 +1810,16 @@ impl ResearchSession {
         }
         item.kind = config.recipe.kind;
         mark_in_progress(&mut item);
-        self.manager.start_gathering(name_str).await?;
+        // A report records its invocation with the finished document. A recipe
+        // run records it now: its list is saved early, so a stopped one can
+        // already be updated.
+        let invocation = match config.recipe.kind {
+            ResearchKind::Report => None,
+            ResearchKind::Compare | ResearchKind::Track => config.invocation.as_deref(),
+        };
+        self.manager
+            .start_run(name_str, config.recipe.kind, invocation)
+            .await?;
         Ok((item, stored_invocation))
     }
 
@@ -2060,6 +2074,8 @@ impl ResearchSession {
             excluded_count,
             outside_window,
             provider_tool_calls,
+            headline: None,
+            work: None,
         })
     }
 }
@@ -2124,6 +2140,36 @@ pub struct RunOutcome {
     /// run gathered no sources via the web pipeline or no provider-stats
     /// counter was attached.
     pub provider_tool_calls: Vec<(String, usize)>,
+    /// What a comparison or tracker run found, in one plain sentence. `None`
+    /// for a report.
+    pub headline: Option<String>,
+    /// The work of a comparison or tracker run. `None` for a report.
+    pub work: Option<RecipeWork>,
+}
+
+impl RunOutcome {
+    /// What a comparison or tracker run did and found, to add to a one-line
+    /// summary: `"; 9 model requests, 12 searches, 20 pages read. <headline>"`.
+    /// Empty for a report.
+    #[must_use]
+    pub fn recipe_suffix(&self) -> String {
+        let count =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut suffix = String::new();
+        if let Some(work) = self.work {
+            suffix = format!(
+                "; {}, {}, {} read.",
+                count(work.asks, "model request", "model requests"),
+                count(work.searches, "search", "searches"),
+                count(work.pages, "page", "pages"),
+            );
+        }
+        if let Some(headline) = &self.headline {
+            suffix.push(' ');
+            suffix.push_str(headline);
+        }
+        suffix
+    }
 }
 
 // -- Free helpers ---------------------------------------------------------
@@ -2131,12 +2177,11 @@ pub struct RunOutcome {
 /// Refuse a run of a type that has no pipeline, before it searches or makes
 /// an item, so that it cannot silently run as a report.
 ///
-/// TODO(research-recipes Tasks 9 and 11): remove with the comparison and
-/// tracker pipelines.
+/// TODO(research-recipes Task 11): remove with the tracker pipeline.
 fn ensure_type_available(kind: ResearchKind) -> Result<()> {
     match kind {
-        ResearchKind::Report => Ok(()),
-        ResearchKind::Compare | ResearchKind::Track => Err(ResearchError::TypeNotAvailable(kind)),
+        ResearchKind::Report | ResearchKind::Compare => Ok(()),
+        ResearchKind::Track => Err(ResearchError::TypeNotAvailable(kind)),
     }
 }
 
@@ -2276,14 +2321,14 @@ pub(crate) fn read_source_body(
 /// logging, finalize, document assembly); this struct computes all counts in
 /// one pass and is shared by those sites.
 #[derive(Debug, Default, Clone, Copy)]
-struct MediaCounts {
-    pdf: usize,
-    youtube: usize,
+pub(crate) struct MediaCounts {
+    pub(crate) pdf: usize,
+    pub(crate) youtube: usize,
 }
 
 impl MediaCounts {
     /// Count the web media types in `sources` in a single pass.
-    fn of(sources: &[Source]) -> Self {
+    pub(crate) fn of(sources: &[Source]) -> Self {
         let mut counts = Self::default();
         for source in sources {
             if let Source::Web { media_type, .. } = source {

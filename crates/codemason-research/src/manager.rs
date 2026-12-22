@@ -21,8 +21,8 @@
 
 use crate::deck::{DeckElement, ReportSeries};
 use crate::document::{
-    AssembledDocument, ResearchDocument, assemble_document, mark_in_progress,
-    render_corpa_skeleton, render_skeleton, render_supporting_file,
+    AssembledDocument, ResearchDocument, assemble_document, assemble_recipe_document,
+    mark_in_progress, render_corpa_skeleton, render_skeleton, render_supporting_file,
 };
 use crate::io::{IndexEntry, ResearchIo, ResearchIoError};
 use crate::item::ResearchItem;
@@ -68,6 +68,10 @@ pub enum ResearchError {
     /// A run of a type whose pipeline is not built yet.
     #[error("`--type {}` research is not available yet", .0.as_str())]
     TypeNotAvailable(ResearchKind),
+    /// A comparison or tracker run failed: the message of its
+    /// [`RecipeError`](crate::recipe::RecipeError).
+    #[error("{0}")]
+    Recipe(String),
     /// `continue` on an item whose type cannot be continued.
     #[error("{0}")]
     ContinueNotSupported(String),
@@ -782,11 +786,45 @@ impl ResearchManager {
                 self.suggest_closest(name.as_str()).await,
             ));
         }
-        // 1. Render frontmatter + body for the new content.
         let assembled = assemble_document(doc);
+        self.write_files(&doc.item, &assembled).await?;
+        Ok(assembled)
+    }
 
-        // 2. Rewrite supporting files for every source that has a body.
-        for (idx, source) in doc.item.sources.iter().enumerate() {
+    /// Write the report and the CORPA companion of a comparison or tracker run
+    /// for an existing item, and its `sources` as [`Self::write_document`]
+    /// does: source `n` of the item is `sources/web-<n>.md`.
+    ///
+    /// # Arguments
+    /// * `item` - the item with the run's sources; its frontmatter is written.
+    /// * `body` - the report from its first section on, without a title.
+    /// * `corpa` - the sections of the companion before its sources table.
+    ///
+    /// # Errors
+    /// [`ResearchError::NotFound`] when there is no such item, and
+    /// [`ResearchError::Io`] when a file cannot be written.
+    pub async fn write_recipe_document(
+        &self,
+        item: &ResearchItem,
+        body: &str,
+        corpa: &str,
+    ) -> Result<AssembledDocument> {
+        if !ResearchIo::item_exists(&self.research_root, &item.name).await {
+            return Err(ResearchError::NotFound(
+                item.name.to_string(),
+                self.suggest_closest(item.name.as_str()).await,
+            ));
+        }
+        let assembled = assemble_recipe_document(item, body, corpa);
+        self.write_files(item, &assembled).await?;
+        Ok(assembled)
+    }
+
+    /// Write `assembled` and the supporting files of `item`'s sources.
+    async fn write_files(&self, item: &ResearchItem, assembled: &AssembledDocument) -> Result<()> {
+        let name = &item.name;
+        // 1. Rewrite supporting files for every source that has a body.
+        for (idx, source) in item.sources.iter().enumerate() {
             let prefix = match source {
                 Source::Web { .. } => "web",
                 Source::Local { .. } => "local",
@@ -795,31 +833,30 @@ impl ResearchManager {
             };
             // Supporting files use 1-based zero-padded numbering (`web-01.md`),
             // not the position within the sources list.
-            let index = supporting_index(prefix, &doc.item.sources[..=idx]);
-            let path = ResearchIo::source_body_path(&self.research_root, &name, prefix, index);
-            if let Some(body) = render_supporting_file(source, doc.item.url_cloak) {
+            let index = supporting_index(prefix, &item.sources[..=idx]);
+            let path = ResearchIo::source_body_path(&self.research_root, name, prefix, index);
+            if let Some(body) = render_supporting_file(source, item.url_cloak) {
                 ResearchIo::atomic_write(&path, &body).await?;
             }
         }
 
-        // 3. Write the report under this run's dated name, so an earlier
+        // 2. Write the report under this run's dated name, so an earlier
         //    run's `RESEARCH-<date>.md` survives.
         let stamp = crate::io::dated_stamp(Utc::now());
-        let path = ResearchIo::dated_research_md_path(&self.research_root, &name, &stamp);
+        let path = ResearchIo::dated_research_md_path(&self.research_root, name, &stamp);
         ResearchIo::atomic_write(&path, &assembled.content).await?;
 
-        // 4. Write the CORPA companion with the QA render sections.
-        let corpa_path = ResearchIo::dated_corpa_md_path(&self.research_root, &name, &stamp);
+        // 3. Write the CORPA companion with the QA render sections.
+        let corpa_path = ResearchIo::dated_corpa_md_path(&self.research_root, name, &stamp);
         ResearchIo::atomic_write(&corpa_path, &assembled.corpa).await?;
 
         tracing::info!(
             name = %name,
-            sources = doc.item.sources.len(),
+            sources = item.sources.len(),
             path = %path.display(),
             "research: wrote research report"
         );
-        self.refresh_index_entry(&name).await?;
-        Ok(assembled)
+        self.refresh_index_entry(name).await
     }
 
     /// Mark the item `InProgress` and persist.
@@ -829,6 +866,34 @@ impl ResearchManager {
         self.persist_frontmatter(&item).await?;
         self.refresh_index_entry(&item.name).await?;
         Ok(())
+    }
+
+    /// Mark the item `InProgress` as a run of type `kind`, and persist both, so
+    /// that a run that is stopped leaves an item of its type.
+    ///
+    /// # Arguments
+    /// * `name` - the item.
+    /// * `kind` - the type of the run that starts.
+    /// * `invocation` - the command to record for `/research update`; `None`
+    ///   keeps the recorded one.
+    ///
+    /// # Errors
+    /// Those of [`Self::show`], and [`ResearchError::Io`] when the report
+    /// cannot be written.
+    pub async fn start_run(
+        &self,
+        name: &str,
+        kind: ResearchKind,
+        invocation: Option<&str>,
+    ) -> Result<()> {
+        let mut item = self.show(name).await?;
+        item.kind = kind;
+        if let Some(invocation) = invocation {
+            item.invocation = Some(invocation.to_string());
+        }
+        mark_in_progress(&mut item);
+        self.persist_frontmatter(&item).await?;
+        self.refresh_index_entry(&item.name).await
     }
 
     /// Mark the item `Complete` and persist.

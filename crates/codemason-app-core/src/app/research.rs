@@ -346,10 +346,11 @@ impl ResearchRunContext {
             &self.session_id,
             name,
             &format!(
-                "{verb} `research/{}` with {} sources{}",
+                "{verb} `research/{}` with {} sources{}{}",
                 outcome.research_name,
                 outcome.sources.len(),
                 format_provider_calls(&outcome.provider_tool_calls),
+                outcome.recipe_suffix(),
             ),
         );
     }

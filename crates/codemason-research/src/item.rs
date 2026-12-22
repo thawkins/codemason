@@ -66,7 +66,9 @@ pub struct ResearchItem {
     pub topic: String,
     /// Lifecycle status - see [`ResearchStatus`].
     pub status: ResearchStatus,
-    /// The research type, written as `type:`; a report writes no line.
+    /// The research type, written as `type:`; a report writes no line, and an
+    /// item without one is a report.
+    #[serde(default)]
     pub kind: ResearchKind,
     /// UTC timestamp at which the item was created.
     pub created_at: DateTime<Utc>,

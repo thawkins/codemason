@@ -6,6 +6,7 @@
 //!
 //! Depends on [`crate::ask::AskModel`] for the call and `serde_json`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserializer;
@@ -29,6 +30,9 @@ pub enum RecipeError {
     /// The run has no model, and its type cannot work without one.
     #[error("this type of research needs a model: select one and run it again")]
     NoModel,
+    /// The run has no web tools to search with.
+    #[error("this type of research needs web search and web fetch, which are not available")]
+    NoWeb,
     /// The model replied twice, and neither reply was the JSON asked for.
     #[error("{stage}: the model did not reply with usable JSON, also when asked again")]
     BadReply {
@@ -83,9 +87,39 @@ pub enum RecipeError {
         /// What is wrong with it.
         reason: String,
     },
+    /// A `COMPARISON-<date>.json` could not be used.
+    #[error("could not use {file}: {reason}")]
+    Comparison {
+        /// The file's name.
+        file: String,
+        /// What is wrong with it.
+        reason: String,
+    },
     /// Reading or writing the item failed.
     #[error("{0}")]
     Io(#[from] ResearchError),
+}
+
+impl From<RecipeError> for ResearchError {
+    /// The error as the session returns it, with the same message. A stopped
+    /// recipe is a cancelled run.
+    fn from(error: RecipeError) -> Self {
+        match error {
+            RecipeError::Cancelled => Self::Cancelled,
+            RecipeError::Io(error) => error,
+            RecipeError::NoModel
+            | RecipeError::NoWeb
+            | RecipeError::BadReply { .. }
+            | RecipeError::Model { .. }
+            | RecipeError::NoPages
+            | RecipeError::NothingInWindow { .. }
+            | RecipeError::NoOptions { .. }
+            | RecipeError::OneOption { .. }
+            | RecipeError::Snapshot { .. }
+            | RecipeError::Plan { .. }
+            | RecipeError::Comparison { .. } => Self::Recipe(error.to_string()),
+        }
+    }
 }
 
 /// The message of [`RecipeError::NoOptions`].
@@ -117,6 +151,8 @@ pub struct RecipeModel {
     observer: Arc<dyn SessionObserver>,
     cancel: RunCancel,
     asks: Arc<Mutex<OpenAsks>>,
+    /// Model calls made.
+    calls: Arc<AtomicUsize>,
 }
 
 impl std::fmt::Debug for RecipeModel {
@@ -143,7 +179,15 @@ impl RecipeModel {
             observer,
             cancel,
             asks: Arc::default(),
+            calls: Arc::default(),
         }
+    }
+
+    /// How many times the model was called so far, by all clones: second asks
+    /// and calls that failed included.
+    #[must_use]
+    pub fn calls(&self) -> usize {
+        self.calls.load(Ordering::Relaxed)
     }
 
     /// Ask for a `T` as JSON.
@@ -178,6 +222,11 @@ impl RecipeModel {
         let _shown = ShownAsk::open(self, waiting_for);
         let retry = format!("{prompt}\n\n{RETRY_NOTE}");
         for prompt in [prompt, retry.as_str()] {
+            if self.cancel.is_cancelled() {
+                return Err(RecipeError::Cancelled);
+            }
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            crate::run_counters::record_llm_call();
             let reply = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return Err(RecipeError::Cancelled),

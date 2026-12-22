@@ -164,6 +164,14 @@ pub async fn send_one_shot(
                 StreamEvent::Error { message } => {
                     bail!("LLM stream error: {message}")
                 }
+                // For the summary of a research run, whose asks come through
+                // here.
+                StreamEvent::Usage {
+                    input_tokens,
+                    output_tokens,
+                } => {
+                    codemason_research::run_counters::record_llm_usage(input_tokens, output_tokens);
+                }
                 StreamEvent::Finish { .. } => break,
                 other => {
                     // Only the variant name is logged: `StreamEvent` carries

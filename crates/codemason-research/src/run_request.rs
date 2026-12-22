@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-use crate::recipe::{RecipeOptions, ResearchKind, report_plan};
+use crate::recipe::{RecipeOptions, ResearchKind, compare_plan, report_plan};
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use crate::session::{
     AnalysisConfig, InputConfig, LocalConfig, ModelConfig, OutputConfig, ResilienceConfig,
@@ -709,22 +709,31 @@ pub fn build_session_config(
         collection: req.collection.clone(),
         tags: req.tags.clone(),
     };
-    apply_report_plan(&mut session, req, &limits);
+    apply_depth_plan(&mut session, req, &limits);
     session
 }
 
-/// Set a report's limits from the depth table ([`report_plan`]).
+/// Set a report's limits from the depth table ([`report_plan`]), and the web
+/// time of a comparison from its own ([`compare_plan`]).
 ///
 /// Each number is the typed flag, else the `research.limits` value, else the
 /// table's. `config` already holds the first two, or today's default. Standard
 /// is that default, and a run without `--depth` is standard, so only shallow
 /// and deep change anything. Supervisor and competitive runs, and the other
-/// research types, do not use the table.
-fn apply_report_plan(
+/// research types, do not use the report's table.
+fn apply_depth_plan(
     config: &mut SessionConfig,
     req: &ResearchRunRequest,
     limits: &codemason_config::ResearchLimitsConfig,
 ) {
+    if config.recipe.kind == ResearchKind::Compare {
+        // The other limits of a comparison are read from its table as it runs.
+        let plan = compare_plan(config.analysis.depth.unwrap_or(Depth::Standard));
+        config.web.web_phase_timeout_secs = req
+            .web_phase_timeout_secs
+            .or(limits.web_phase_timeout_secs)
+            .or(Some(plan.web_secs));
+    }
     if config.recipe.kind != ResearchKind::Report || config.engine.mode != ResearchMode::Tiered {
         return;
     }

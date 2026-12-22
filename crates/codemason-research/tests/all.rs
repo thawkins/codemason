@@ -148,6 +148,8 @@ mod test_recipe_cells;
 mod test_recipe_cli;
 #[path = "test_recipe_compare_render.rs"]
 mod test_recipe_compare_render;
+#[path = "test_recipe_compare_run.rs"]
+mod test_recipe_compare_run;
 #[path = "test_recipe_depth_plan.rs"]
 mod test_recipe_depth_plan;
 #[path = "test_recipe_discover.rs"]

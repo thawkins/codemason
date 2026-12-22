@@ -8,27 +8,27 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Instant;
 
 use futures::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 
 use super::understand::{DEFAULT_RANKING, described};
+use super::web::WebLog;
 use super::{Brief, REPLY_RULES, fenced, name_key, names_in};
 use crate::recipe::depth_plan::{ComparePlan, MAX_ALTERNATIVES};
-use crate::recipe::events::RecipeEvent;
 use crate::recipe::evidence::{Evidence, VALUE_CHARS, clean_name, fenced_page, site_of};
 use crate::recipe::model::{RecipeError, RecipeModel};
 use crate::recipe::setup::Alternative;
-use crate::session::{SessionEvent, SessionObserver};
+use crate::session::SessionObserver;
 use crate::source::Source;
-use crate::web_gatherer::{FixedQueries, GatherEvent, GatherObserver, WebGatherer};
+use crate::web_gatherer::WebGatherer;
 
-/// The [`RecipeEvent::Tally`] label of pages read.
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages read.
 pub const PAGES_READ: &str = "pages read";
-/// The [`RecipeEvent::Tally`] label of pages that could not be fetched.
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages that could not be fetched.
 pub const PAGES_FAILED: &str = "failed";
-/// The [`RecipeEvent::Tally`] label of pages left out by `--age`.
+/// The [`RecipeEvent::Tally`](crate::recipe::RecipeEvent::Tally) label of pages left out by `--age`.
 pub const OUTSIDE_SPAN: &str = "outside the time span";
 
 /// Pages whose options are extracted at the same time.
@@ -230,7 +230,8 @@ pub fn apply_picks(
 /// [`needs_search`] says no, the user's options are returned as they are, with
 /// no search and no ask.
 ///
-/// Progress goes to `observer` as [`RecipeEvent::Now`] lines and the tallies
+/// Progress goes to `observer` as
+/// [`RecipeEvent::Now`](crate::recipe::RecipeEvent::Now) lines and the tallies
 /// [`PAGES_READ`], [`PAGES_FAILED`] and [`OUTSIDE_SPAN`], counted from 0. The
 /// stage itself is the caller's to open and close.
 ///
@@ -264,19 +265,33 @@ pub async fn discover(
     plan: &ComparePlan,
     observer: &Arc<dyn SessionObserver>,
 ) -> Result<Discovery, RecipeError> {
-    // Also ends a search that is under way, and comes before a result.
-    model
-        .unless_cancelled(find_options(web, model, brief, plan, observer))
-        .await?
+    let log = WebLog::new(observer.clone());
+    discover_in(&log, web, model, brief, plan, None).await
 }
 
-/// [`discover`] without its watch on the run's cancel handle.
-async fn find_options(
+/// [`discover`] as one of the passes in `log`, which must end by `deadline`.
+pub(super) async fn discover_in(
+    log: &WebLog,
     web: &WebGatherer,
     model: &RecipeModel,
     brief: &Brief,
     plan: &ComparePlan,
-    observer: &Arc<dyn SessionObserver>,
+    deadline: Option<Instant>,
+) -> Result<Discovery, RecipeError> {
+    // Also ends a search that is under way, and comes before a result.
+    model
+        .unless_cancelled(find_options(log, web, model, brief, plan, deadline))
+        .await?
+}
+
+/// [`discover_in`] without its watch on the run's cancel handle.
+async fn find_options(
+    log: &WebLog,
+    web: &WebGatherer,
+    model: &RecipeModel,
+    brief: &Brief,
+    plan: &ComparePlan,
+    deadline: Option<Instant>,
 ) -> Result<Discovery, RecipeError> {
     let wanted = options_wanted(brief, plan);
     if !needs_search(brief) {
@@ -291,7 +306,7 @@ async fn find_options(
         });
     }
     let queries = plan_queries(model, brief, plan.discovery_queries).await?;
-    let (read, outside_span) = read_pages(web, brief, plan, &queries, observer).await;
+    let (read, outside_span) = read_pages(log, web, brief, plan, &queries, deadline).await;
     let mut notes = Vec::new();
     let mut found = Vec::new();
     let (pages, nothing) = match read {
@@ -366,9 +381,11 @@ fn why_nothing(error: &RecipeError) -> String {
         }
         RecipeError::NoPages
         | RecipeError::NoModel
+        | RecipeError::NoWeb
         | RecipeError::Cancelled
         | RecipeError::Snapshot { .. }
         | RecipeError::Plan { .. }
+        | RecipeError::Comparison { .. }
         | RecipeError::Io(_) => "no page could be read".to_string(),
     }
 }
@@ -416,7 +433,7 @@ async fn plan_queries(
 }
 
 /// `query` with each limit of the prompt that it leaves out added to it.
-fn within_limits(mut query: String, brief: &Brief) -> String {
+pub(super) fn within_limits(mut query: String, brief: &Brief) -> String {
     const SMALL_WORDS: &[&str] = &["a", "an", "the", "in", "on", "of", "for", "to", "with"];
     for limit in &brief.limits {
         // In lower case, because "UK" keeps to "in the uk".
@@ -436,116 +453,28 @@ fn within_limits(mut query: String, brief: &Brief) -> String {
 /// Search `queries` and read the pages. Returns them, or why there is none,
 /// with the number of pages left out by `--age`.
 async fn read_pages(
+    log: &WebLog,
     web: &WebGatherer,
     brief: &Brief,
     plan: &ComparePlan,
     queries: &[String],
-    observer: &Arc<dyn SessionObserver>,
+    deadline: Option<Instant>,
 ) -> (Result<Vec<Source>, RecipeError>, usize) {
-    let per_query = plan.discovery_pages.max(1);
-    let web = web
-        .clone()
-        .with_decomposer(Arc::new(FixedQueries::new(queries.to_vec())))
-        .with_volume_cap(Some(per_query));
-    let progress = WebProgress {
-        observer: observer.as_ref(),
-        read: AtomicUsize::new(0),
-        failed: AtomicUsize::new(0),
-        searched: AtomicUsize::new(0),
-        search_stopped: AtomicBool::new(false),
-    };
-    progress.now("searching for options".to_string());
-    let result = web
-        .gather_with_observer(&brief.subject, per_query * queries.len(), Some(&progress))
+    log.now("searching for options");
+    let pages = plan.discovery_pages;
+    let pass = log
+        .pass(web, &brief.subject, queries, pages, deadline)
         .await;
-    let result = match result {
-        Ok(result) => result,
-        Err(e) => {
-            tracing::warn!(error = %e, "research: the search for options could not start");
-            return (Err(RecipeError::NoPages), 0);
-        }
-    };
-    if result.outside_window > 0 {
-        progress.count(OUTSIDE_SPAN, result.outside_window);
+    if !pass.pages.is_empty() {
+        return (Ok(pass.pages), pass.outside);
     }
-    if !result.sources.is_empty() {
-        return (Ok(result.sources), result.outside_window);
-    }
-    // The search tool is given the cut-off date too, so a complete search with
-    // no hit at all also means that nothing is recent enough.
-    let nothing_recent = result.considered_count == 0
-        && progress.searched.load(Ordering::Relaxed) == queries.len()
-        && !progress.search_stopped.load(Ordering::Relaxed);
     let none = match web.age_window() {
-        Some(window) if result.outside_window > 0 || nothing_recent => {
-            RecipeError::NothingInWindow {
-                since: window.cutoff_date(),
-            }
-        }
+        Some(window) if pass.outside > 0 || pass.no_hits => RecipeError::NothingInWindow {
+            since: window.cutoff_date(),
+        },
         Some(_) | None => RecipeError::NoPages,
     };
-    (Err(none), result.outside_window)
-}
-
-/// Turns the gatherer's events into the card's counts and "now" line.
-struct WebProgress<'a> {
-    observer: &'a dyn SessionObserver,
-    read: AtomicUsize,
-    failed: AtomicUsize,
-    /// Searches that ended.
-    searched: AtomicUsize,
-    /// A search failed or was not made.
-    search_stopped: AtomicBool,
-}
-
-impl WebProgress<'_> {
-    fn now(&self, text: String) {
-        let waiting = false;
-        self.send(RecipeEvent::Now { text, waiting });
-    }
-
-    fn count(&self, label: &str, count: usize) {
-        let label = label.to_string();
-        self.send(RecipeEvent::Tally { label, count });
-    }
-
-    fn send(&self, event: RecipeEvent) {
-        self.observer.on_event(SessionEvent::Recipe(event));
-    }
-}
-
-impl GatherObserver for WebProgress<'_> {
-    fn on_event(&self, event: GatherEvent) {
-        match event {
-            GatherEvent::SourceCaptured { url, .. } => {
-                self.now(format!("reading {}", page_label(&url)));
-                self.count(PAGES_READ, self.read.fetch_add(1, Ordering::Relaxed) + 1);
-            }
-            GatherEvent::FetchFailed { .. } => {
-                self.count(
-                    PAGES_FAILED,
-                    self.failed.fetch_add(1, Ordering::Relaxed) + 1,
-                );
-            }
-            GatherEvent::QuerySearched { .. } => {
-                self.searched.fetch_add(1, Ordering::Relaxed);
-            }
-            GatherEvent::SearchFailed { .. } | GatherEvent::SearchBudgetExhausted { .. } => {
-                self.search_stopped.store(true, Ordering::Relaxed);
-            }
-            GatherEvent::QueriesDecomposed { .. }
-            | GatherEvent::SourceExcluded { .. }
-            | GatherEvent::SearchReturnedNoHits
-            | GatherEvent::SearchRetrying { .. }
-            | GatherEvent::WidthSweepSummary { .. }
-            | GatherEvent::VaultSufficient { .. }
-            | GatherEvent::PhaseStarted { .. }
-            | GatherEvent::PhaseTimedOut { .. }
-            | GatherEvent::ProviderCallsSummary { .. }
-            | GatherEvent::SearchPartiallyFailed { .. }
-            | GatherEvent::VaultStoreFailed { .. } => {}
-        }
-    }
+    (Err(none), pass.outside)
 }
 
 /// How a page is called on the card and in notes: by its site.
@@ -570,14 +499,17 @@ async fn extract_all(
     pages: &[Source],
     notes: &mut Vec<String>,
 ) -> Result<Vec<(String, Evidence)>, RecipeError> {
-    let replies: Vec<_> = futures::stream::iter(pages)
-        .map(|page| async move {
+    let mut asks = Vec::new();
+    for page in pages {
+        asks.push(async move {
             match extract_options(model, brief, page).await {
                 // A stopped run must not go on with the pages that are left.
                 Err(RecipeError::Cancelled) => Err(RecipeError::Cancelled),
                 reply => Ok((page, reply)),
             }
-        })
+        });
+    }
+    let replies: Vec<_> = futures::stream::iter(asks)
         .buffered(PAGES_AT_ONCE)
         .try_collect()
         .await?;

@@ -14,7 +14,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use futures::{StreamExt, stream};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::cells::{index, numbers_backed};
@@ -89,19 +89,24 @@ impl Ranked {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comparison {
     /// [`COMPARISON_VERSION`].
+    #[serde(default)]
     pub version: u32,
     /// The prompt as typed.
     pub topic: String,
     /// The options and properties compared.
     pub plan: RecipePlan,
     /// `cells[alternative][property]`.
+    #[serde(default)]
     pub cells: Vec<Vec<Cell>>,
     /// `scores[alternative][property]`, 0 to 10. `None` for a missing cell and
     /// for one that could not be scored.
+    #[serde(default, deserialize_with = "lenient_scores")]
     pub scores: Vec<Vec<Option<u8>>>,
     /// What the model concludes from it.
+    #[serde(default)]
     pub verdict: Verdict,
     /// Options taken off the list in the review.
+    #[serde(default)]
     pub excluded: Vec<Alternative>,
     /// Plain sentences about how the prompt was read and the run went.
     #[serde(default)]
@@ -109,6 +114,22 @@ pub struct Comparison {
     /// The line about the run's `--age` time span, as the report prints it.
     #[serde(default)]
     pub window: Option<String>,
+}
+
+/// Read the scores of a file that may have been edited by hand: a number
+/// outside 0 to 10 is brought to the nearer end, and anything else is no score.
+fn lenient_scores<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Vec<Option<u8>>>, D::Error> {
+    let rows = Vec::<Vec<Value>>::deserialize(deserializer)?;
+    let score = |value: &Value| {
+        let score = value.as_f64()?.round();
+        Some(score.clamp(0.0, f64::from(MAX_SCORE)) as u8)
+    };
+    Ok(rows
+        .iter()
+        .map(|row| row.iter().map(score).collect())
+        .collect())
 }
 
 impl Comparison {
@@ -164,10 +185,13 @@ pub struct Verdict {
     /// Why the option at the top of the ranking is the choice, or each of
     /// those that tie there: at most four. They do not say which one that is.
     /// Empty when the model gave none that holds up.
+    #[serde(default)]
     pub reasons: Vec<Reason>,
     /// Who should pick something else: at most three.
+    #[serde(default)]
     pub best_for: Vec<BestFor>,
     /// One entry for each alternative, in plan order.
+    #[serde(default)]
     pub pros_cons: Vec<ProsCons>,
 }
 
@@ -193,8 +217,10 @@ pub struct BestFor {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProsCons {
     /// What speaks for it.
+    #[serde(default)]
     pub pros: Vec<String>,
     /// What speaks against it.
+    #[serde(default)]
     pub cons: Vec<String>,
 }
 
