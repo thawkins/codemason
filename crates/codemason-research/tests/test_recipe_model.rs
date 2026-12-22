@@ -411,6 +411,27 @@ async fn test_ask_json_prefers_the_only_json_fence() {
     assert_eq!(first_reply::<Vec<Item>>(reply).await, Some(items(&["a"])));
 }
 
+/// A second fence that was meant as JSON but is broken may be the answer, so
+/// the one before it must not pass for it.
+#[tokio::test]
+async fn test_ask_json_refuses_a_draft_fence_before_a_broken_one() {
+    let draft = "```json\n[{\"name\":\"x\"}]\n```\n";
+    for broken in [
+        "```json\n[{\"name\":\"a\"}, {\"name\":]\n```",
+        "```json\n[{\"name\":\"a\"}, {\"name\":",
+        "```\n{\"name\": a}\n```",
+    ] {
+        let reply = format!("{draft}Final:\n{broken}");
+        assert_eq!(first_reply::<Vec<Item>>(&reply).await, None, "{reply}");
+    }
+    // Neither a fence of something else nor a missing end fence is a reason
+    // to ask again.
+    let reply = format!("{draft}```sh\nls\n```");
+    assert_eq!(first_reply::<Vec<Item>>(&reply).await, Some(items(&["x"])));
+    let reply = "```json\n[{\"name\":\"a\"}]\nThat is all.";
+    assert_eq!(first_reply::<Vec<Item>>(reply).await, Some(items(&["a"])));
+}
+
 #[test]
 fn test_a_cleaned_text_never_ends_in_a_backslash() {
     assert_eq!(clean_value(r"C:\dir\"), r"C:\dir");

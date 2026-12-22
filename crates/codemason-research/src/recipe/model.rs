@@ -126,8 +126,8 @@ impl RecipeModel {
     ///
     /// The reply may be bare JSON, JSON in a code fence, or JSON with text
     /// around it. A reply that is cut off, malformed or of another shape, or
-    /// that holds several values of the shape, is asked for once more. An empty list is a valid reply: whether it is
-    /// acceptable is for the caller to say.
+    /// that holds several values of the shape, is asked for once more. An empty
+    /// list is a valid reply: whether it is acceptable is for the caller to say.
     ///
     /// `T` must be an object or a list. Give its fields `#[serde(default)]`
     /// only where a missing value is acceptable: a missing required field is
@@ -222,7 +222,9 @@ impl Drop for ShownAsk<'_> {
 /// A reply that is JSON as a whole is the answer, and so is the only code
 /// fence that holds JSON. Otherwise the text is searched for whole, outermost
 /// values, and exactly one of them may fit `T`: a draft before the final list,
-/// or a `[]` in a remark, must not pass for the answer.
+/// or a `[]` in a remark, must not pass for the answer. For the same reason a
+/// fence of JSON beside one that opens like JSON but is broken or never closed
+/// is refused.
 ///
 /// When a value in the text is cut off or malformed the reply is refused, so
 /// that a complete piece inside it is not taken for the whole. A `[` that
@@ -231,11 +233,16 @@ fn read_json<T: DeserializeOwned>(reply: &str) -> Option<T> {
     if let Some(value) = json_value(reply) {
         return fit(value);
     }
-    let mut fenced = fences(reply)
-        .into_iter()
-        .filter_map(|text| json_value(&text));
-    if let (Some(value), None) = (fenced.next(), fenced.next()) {
-        return fit(value);
+    let mut fenced = Vec::new();
+    let mut broken = false;
+    for fence in fences(reply) {
+        match json_value(&fence.text) {
+            Some(value) if fence.closed => fenced.push(value),
+            _ => broken |= fence.text.trim_start().starts_with(['{', '[']),
+        }
+    }
+    if fenced.len() == 1 {
+        return fenced.pop().filter(|_| !broken).and_then(fit);
     }
     let mut found = None;
     let mut rest = reply;
@@ -265,22 +272,32 @@ fn json_value(text: &str) -> Option<Value> {
         .filter(|value: &Value| value.is_object() || value.is_array())
 }
 
-/// The content of each closed code fence in `reply`.
-fn fences(reply: &str) -> Vec<String> {
-    let mut closed = Vec::new();
-    let mut open: Option<String> = None;
+/// The content of one code fence.
+struct Fence {
+    text: String,
+    /// It has an end fence; the last one of a cut-off reply may not.
+    closed: bool,
+}
+
+/// Each code fence in `reply`.
+fn fences(reply: &str) -> Vec<Fence> {
+    let mut fences: Vec<Fence> = Vec::new();
     for line in reply.lines() {
-        if line.trim_start().starts_with("```") {
-            match open.take() {
-                Some(content) => closed.push(content),
-                None => open = Some(String::new()),
+        let open = fences.last_mut().filter(|fence| !fence.closed);
+        match (line.trim_start().starts_with("```"), open) {
+            (true, Some(fence)) => fence.closed = true,
+            (true, None) => fences.push(Fence {
+                text: String::new(),
+                closed: false,
+            }),
+            (false, Some(fence)) => {
+                fence.text.push_str(line);
+                fence.text.push('\n');
             }
-        } else if let Some(content) = &mut open {
-            content.push_str(line);
-            content.push('\n');
+            (false, None) => {}
         }
     }
-    closed
+    fences
 }
 
 /// `value` as a `T`, or `None` when it has another shape.
