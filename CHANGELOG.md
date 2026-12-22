@@ -66,6 +66,16 @@
   return their exit code (1 when a PowerShell command fails without starting a
   program), and the folder and environment variables carry over to the session's
   next command.
+- `cd` and `export` in a `Bash` tool command now carry over to the session's next
+  command, as documented. The command ran in a child shell, so both were lost
+  when it ended. They also carry over from a `!command`, and when the command
+  fails or calls `exit`. `cd ..` is still refused, so use `bash_reset` to go back
+  to the working directory.
+- The `Bash` tool lost a session's saved folder when its path contained a space
+  (for example `C:\Users\Some Name`), so the next command started in the wrong
+  folder. Shell characters in a folder name, such as `;` or `$(...)`, could also
+  run as a command. The folder is now saved quoted, so any name is restored
+  exactly.
 - Plugins can read their settings. `codemason.config.get(key)` always returned
   `undefined` because nothing supplied a value; it now reads the plugin's own
   section of the new `plugins.config` block in the user-global

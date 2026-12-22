@@ -368,10 +368,13 @@ command output never blows up the agent context.
 
 ### Persistent shell state & working directory
 
-The tool maintains a per-session state file that records the current working directory.
-Commands can `cd` within the sandbox and codemason tracks the change (publishing
-`Event::ShellCwdChanged` on the event bus) so subsequent commands run from the updated
-directory.
+The tool maintains a per-session state file that records the current working directory
+and the exported environment variables. Commands can `cd` within the sandbox and codemason
+tracks the change (publishing `Event::ShellCwdChanged` on the event bus) so subsequent
+commands run from the updated directory. Both are saved when the command fails or calls
+`exit` too, but not when it times out, or when it sets its own `EXIT` trap and then calls
+`exit`. `cd ..` is refused by the directory-escape check, so use `bash_reset` to return to
+the agent's working directory.
 
 ### Sudo askpass broker
 

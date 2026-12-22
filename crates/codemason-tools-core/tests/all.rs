@@ -88,6 +88,8 @@ mod test_apply_patch;
 #[path = "test_bash_reset_tool.rs"]
 mod test_bash_reset_tool;
 
+#[path = "test_bash_saved_folder.rs"]
+mod test_bash_saved_folder;
 #[path = "test_bash_shell_program.rs"]
 mod test_bash_shell_program;
 #[path = "test_bash_syntax_check_budget.rs"]
