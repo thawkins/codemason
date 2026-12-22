@@ -771,6 +771,96 @@ impl Drop for SessionReservation {
     }
 }
 
+/// Settles the task of a foreground sub-agent whose caller never gets to do it:
+/// the future of [`AgentManager::spawn_sync_with_allowed_tools`] was dropped or
+/// panicked. Without this the task would read as running for the rest of the
+/// process.
+///
+/// The agent's turn is part of that future, and its tool calls are aborted with
+/// it, so nothing of the agent itself runs on. The cancel flag is set for work
+/// that only looks at the flag.
+struct ForegroundGuard<'a> {
+    manager: &'a AgentManager,
+    parent_session_id: &'a str,
+    task_id: &'a str,
+    child_session_id: &'a str,
+    start: Instant,
+    /// Whether the task still has to be settled here.
+    armed: bool,
+}
+
+impl ForegroundGuard<'_> {
+    /// Leave the task alone: its caller has settled it and reports its end.
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ForegroundGuard<'_> {
+    /// Must neither block nor panic: it can run while the thread unwinds.
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let manager = self.manager;
+        if let Some((_, flag)) = manager.cancel_flags.remove(self.task_id) {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let panicked = std::thread::panicking();
+        let status = if panicked {
+            TaskStatus::Failed
+        } else {
+            TaskStatus::Cancelled
+        };
+        // A task that a forced kill already ended keeps that end, which was
+        // published then. An entry that is gone was not reported by anyone.
+        let mut already_ended = false;
+        if let Some(mut entry) = manager.tasks.get_mut(self.task_id) {
+            already_ended = entry.status.is_terminal();
+            if !already_ended {
+                entry.status = status.clone();
+                entry.completed_at = Some(Utc::now());
+                if panicked {
+                    entry.error = Some(Arc::from(AGENT_PANICKED));
+                }
+            }
+            // No caller is left to report to; the next drain reaps the entry.
+            entry.reported = true;
+        }
+        manager
+            .has_pending_background
+            .store(true, Ordering::Relaxed);
+        manager.suspend_flags.remove(self.child_session_id);
+        manager.inboxes.remove(self.child_session_id);
+        if already_ended {
+            return;
+        }
+        let session_id = self.parent_session_id.to_string();
+        let task_id = self.task_id.to_string();
+        manager.event_bus.publish(if panicked {
+            Event::SubagentComplete {
+                session_id,
+                task_id,
+                child_session_id: self.child_session_id.to_string(),
+                summary: format!("Error: {AGENT_PANICKED}"),
+                success: false,
+                duration_ms: self.start.elapsed().as_millis() as u64,
+                finish_reason: "error".to_string(),
+                status: status.as_str().to_string(),
+                output_file: None,
+            }
+        } else {
+            Event::SubagentCancelled {
+                session_id,
+                task_id,
+            }
+        });
+    }
+}
+
+/// The error of a foreground sub-agent that ended in a panic.
+const AGENT_PANICKED: &str = "the sub-agent stopped because of an internal error (panic)";
+
 impl AgentManager {
     /// Creates a new task manager.
     pub fn new(
@@ -842,6 +932,9 @@ impl AgentManager {
     /// [`Event::SubagentStart`]: two spawns of one parent can publish events
     /// that differ only in their ids, and an error carries no entry.
     ///
+    /// Dropping the future stops the agent and records it as cancelled; a panic
+    /// in it records the agent as failed.
+    ///
     /// Used by the pull-request review to keep its request small enough for
     /// models with a limited context window: the reviewing agent still runs as
     /// the built-in `general` agent, but only the review-relevant tool surface
@@ -884,6 +977,15 @@ impl AgentManager {
             model,
         );
         self.tasks.insert(task_id.clone(), entry);
+        // Declared before the run, so that a drop stops the agent first.
+        let mut guard = ForegroundGuard {
+            manager: self,
+            parent_session_id,
+            task_id: &task_id,
+            child_session_id: &child_sid,
+            start,
+            armed: true,
+        };
         // P-11: a spawn_sync task is never injected by `drain_completed` (it
         // is not background - its result is returned inline). It is marked
         // `reported` when it finishes and the pending flag is armed then, so
@@ -972,6 +1074,7 @@ impl AgentManager {
                     entry.reported = true;
                     entry.value().clone()
                 };
+                guard.disarm();
                 self.has_pending_background.store(true, Ordering::Relaxed);
                 self.cancel_flags.remove(&task_id);
                 self.suspend_flags.remove(&child_sid);
@@ -1022,6 +1125,7 @@ impl AgentManager {
                         entry.reported = true;
                     }
                 }
+                guard.disarm();
                 self.has_pending_background.store(true, Ordering::Relaxed);
                 self.cancel_flags.remove(&task_id);
                 self.suspend_flags.remove(&child_sid);
@@ -1029,7 +1133,7 @@ impl AgentManager {
                 self.event_bus.publish(Event::SubagentComplete {
                     session_id: parent_session_id.to_string(),
                     task_id: task_id.clone(),
-                    child_session_id: child_sid,
+                    child_session_id: child_sid.clone(),
                     summary: format!("Error: {error_msg}"),
                     success: false,
                     duration_ms,

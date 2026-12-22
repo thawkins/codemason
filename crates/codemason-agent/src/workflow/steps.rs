@@ -109,8 +109,9 @@ pub enum CommandEnd {
 
 /// Run `prompt` as a sub-agent of the run session.
 ///
-/// Do not drop the future to stop the agent: its task would stay registered
-/// as running. Cancel the run session's tasks and await the result.
+/// Dropping the future stops the agent and records its task as cancelled, but
+/// not the background agents it started. To stop those too, cancel the run
+/// session's tasks and await the result.
 ///
 /// # Arguments
 ///
