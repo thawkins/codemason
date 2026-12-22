@@ -2845,7 +2845,10 @@ finishes or fails. Each open project has its own services: code index
 (opened when its config enables indexing and it has a `.codemason` directory),
 specs, custom agents, plugin commands, and an MCP client with its own tool
 registry (user-global and plugin servers, stdio servers started in the
-project root; a project's own config still cannot add servers). A
+project root; a project's own config still cannot add servers). The
+JavaScript of a project's enabled plugins runs in one host thread per
+project (`codemason_agent::plugin_host`); its tools are added to that
+project's registry only, and a turn waits for them to load. A
 project's services are released when its last open session closes. Design
 and milestones: `docs/plans/MULTISESSION.md`.
 

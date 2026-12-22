@@ -573,7 +573,7 @@ impl App {
         std::sync::Arc<Vec<codemason_types::llm::ToolDefinition>>,
         Option<codemason_agent::tool::lazy_load::AdoptedSet>,
     ) {
-        let registry = &self.session_processor.tool_registry;
+        let registry = &self.session_processor.tool_registry_for(&self.cwd_path);
         // `display_adopted_set` also answers for a session that has not sent a
         // request yet (no stored epoch), so the Context panel's sent/deferred
         // split matches what the first request will advertise in lazy mode.
@@ -689,7 +689,7 @@ impl App {
     /// per-item breakdown.
     fn live_context_partitions(&self) -> LiveContextPartitions {
         let echo_reasoning = self.reasoning_is_sent();
-        let registry = &self.session_processor.tool_registry;
+        let registry = &self.session_processor.tool_registry_for(&self.cwd_path);
         let (defs, adopted) = self.advertised_tool_definitions();
         // The tool lists show every tool the session can advertise: the ones the
         // next request sends (sent/pinned/loaded) marked `Some(true)` and the

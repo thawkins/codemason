@@ -1173,7 +1173,7 @@ Manage plugins from the GUI or the CLI:
 | Command | Description |
 |---|---|
 | `/plugins list [--verbose]` | Open the interactive plugin panel: the table is pinned at the top (a fixed column heading and separator) above a scrollable list, and the capability blocks (contributions, unsupported capabilities, errors, summary) are listed at the end of the same body. `Up`/`Down`/`Home`/`End` navigate, `Space` toggles the highlighted plugin's enabled state (enable/disable), `Esc` closes; `--verbose` appends per-plugin usage counters |
-| `/plugins add <source> [--force]` | Install from a local directory, `.zip`/`.tar.gz`, an `https://` archive URL, or a `git+<https-url>#<ref>[:<subpath>]` git source (enabled and loads at the next session start) |
+| `/plugins add <source> [--force]` | Install from a local directory, `.zip`/`.tar.gz`, an `https://` archive URL, or a `git+<https-url>#<ref>[:<subpath>]` git source (enabled; its tools are available from the next message) |
 | `/plugins remove <pluginid>` | Uninstall a plugin (refused while enabled) |
 | `/plugins enable <pluginid>` | Enable, load, and register its tools/commands |
 | `/plugins disable <pluginid>` | Unload and deregister without deleting files |

@@ -118,7 +118,7 @@ pub struct SandboxContext {
     runtime: rquickjs::Runtime,
     /// The engine context the host API is installed into.
     ctx: rquickjs::Context,
-    /// Per-execution budget applied to [`rearm_deadline`](Self::rearm_deadline).
+    /// Budget of the next execution, applied by [`rearm_deadline`](Self::rearm_deadline).
     execution_budget: Duration,
     /// Interrupt bookkeeping. The handler checks `expired` first and then the
     /// `Instant` deadline; clearing+rearming between executions is cheap
@@ -282,6 +282,13 @@ impl SandboxContext {
         if let Ok(mut guard) = self.deadline_at.write() {
             *guard = Instant::now() + self.execution_budget;
         }
+    }
+
+    /// Set the time limit of the executions that follow. A context starts with
+    /// the entry-point limit; once the entry has run, tool and command calls get
+    /// their own, shorter one (FR-017).
+    pub const fn set_execution_budget(&mut self, budget: Duration) {
+        self.execution_budget = budget;
     }
 
     /// Alias for [`reset_interrupt`](Self::reset_interrupt) with the entry

@@ -36,6 +36,7 @@ pub mod permission;
 /// Plugin bridging helpers: surface enabled plugins' MCP servers to the
 /// session (spec `plugins` FR-030).
 pub mod plugin;
+pub mod plugin_host;
 /// Copilot-style pull-request review engine (spec `prreview`).
 pub mod pr_review;
 pub mod project;

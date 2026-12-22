@@ -1219,6 +1219,9 @@ async fn run_default_mode(cli: &Cli, ctx: CommandContext<'_>) -> Result<()> {
         )
         .await?;
     } else {
+        // Loaded in the background; the first turn waits for it (spec `plugins`
+        // FR-008). Every other mode opens the host with its first turn.
+        ctx.session_processor.open_plugin_host(&ctx.working_dir);
         launch_gui(
             ctx.event_bus,
             ctx.storage,
@@ -1903,6 +1906,12 @@ fn build_session_processor(
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        plugin_hosts: codemason_agent::plugin_host::PluginHosts::new(
+            codemason_app_core::app::SLASH_COMMANDS
+                .iter()
+                .map(|c| c.trigger.to_string())
+                .collect(),
+        ),
         mcp_notifications: Default::default(),
         bg_service: std::sync::OnceLock::new(),
         active_spec: tokio::sync::RwLock::new(None),

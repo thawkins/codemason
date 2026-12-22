@@ -164,6 +164,31 @@ impl HostCalls {
             .clone()
     }
 
+    /// Remove and return the recorded messages, so a live session shows each
+    /// one once.
+    #[must_use]
+    pub fn take_messages(&self) -> Vec<PluginMessage> {
+        std::mem::take(
+            &mut self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .messages,
+        )
+    }
+
+    /// Remove and return the recorded log lines.
+    #[must_use]
+    pub fn take_logs(&self) -> Vec<PluginLogLine> {
+        std::mem::take(
+            &mut self
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .logs,
+        )
+    }
+
     /// Snapshot of tools registered by `register_tool`.
     #[must_use]
     pub fn tools(&self) -> Vec<PluginToolDecl> {

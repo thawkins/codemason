@@ -2789,7 +2789,7 @@ impl App {
         // `(no tools)` instead of a count - matching the assembler's own gate
         // (`agent/mod.rs:2533-2536`) and the zero-tool wire surface the
         // session processor sends for such agents (`processor.rs:1719`).
-        let registry = Arc::clone(&self.session_processor.tool_registry);
+        let registry = self.session_processor.tool_registry_for(&self.cwd_path);
         let tool_free = crate::app::prompt::is_tool_free_agent(&agent);
         let tool_defs = crate::app::prompt::effective_tool_defs(&registry, &agent, subagent_mode);
         let tool_count = tool_defs.len();
@@ -10182,7 +10182,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         // restriction (FR-029). The bare `/<name>` form and `/skill <name>`
         // share this function, and the ledger keeps a repeat invocation silent.
         codemason_agent::tool::allowed_tools::report_skill_allowed_tools_once(
-            &self.session_processor.tool_registry,
+            &self.session_processor.tool_registry_for(&self.cwd_path),
             &skill.name,
             &skill.allowed_tools,
         );
@@ -11293,7 +11293,11 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         // must agree with the registry, so it reports the registered count -
         // `ToolRegistry::list()`, every registered key. Every registered tool is
         // advertised, so registered and visible are the same number.
-        let registered_tools = self.session_processor.tool_registry.list().len();
+        let registered_tools = self
+            .session_processor
+            .tool_registry_for(&self.cwd_path)
+            .list()
+            .len();
         let tool_info = format!("- **Tools registered**: {registered_tools}");
 
         // Cost summary from token usage

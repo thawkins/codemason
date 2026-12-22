@@ -11,18 +11,17 @@
 //!
 //! ## Scope
 //!
-//! This module owns the `/plugins` family only (FR-006, FR-014). Registering
-//! plugin-*contributed* tools into the live session registries is the
-//! session-start integration (T-016), deliberately not done here. The *command*
-//! half is adopted here: every subcommand that changes the store re-resolves the
-//! contributed slash surface
-//! ([`App::refresh_plugin_command_surface`](crate::app::App)), so a plugin
-//! installed mid-session is reachable from the `/` menu without a restart.
+//! This module owns the `/plugins` family only (FR-006, FR-014). The JavaScript
+//! of enabled plugins runs in the session processor's per-project hosts
+//! ([`codemason_agent::plugin_host`]). Every subcommand that changes the store
+//! re-resolves the contributed slash surface and has those hosts follow the
+//! change ([`App::refresh_plugin_command_surface`](crate::app::App)), so a
+//! plugin installed mid-session is usable without a restart.
 //!
 //! ## `!Send` sandbox contexts
 //!
 //! The plugin manager owns `rquickjs` sandbox contexts, which are `!Send` and
-//! `!Sync`. The [`PluginSession`] is therefore created, used, and dropped
+//! `!Sync`. The [`PluginSession`] a subcommand uses is therefore created, used, and dropped
 //! entirely inside one synchronous [`handle_plugins_command`] call - it is
 //! never stored on [`App`](crate::app::App) and never crosses an `.await`, so
 //! `App` stays `Send + Sync` for the async event loop.
@@ -416,9 +415,13 @@ impl crate::app::App {
     /// before `try_plugin_command` - and would keep a command missing after the
     /// plugin holding its name is disabled or removed. This is the same pair the
     /// project-switch path refreshes.
+    ///
+    /// The plugin JavaScript running in every open project follows the change as
+    /// well (FR-011, FR-012).
     pub fn refresh_plugin_command_surface(&mut self) {
         self.plugin_commands = crate::app::state::plugin_commands_for_surface(&self.cwd_path);
         self.user_commands = crate::app::state::user_commands_for_surface(&self.cwd_path);
         self.cached_skill_registry = None;
+        self.session_processor.sync_plugin_hosts();
     }
 }

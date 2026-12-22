@@ -847,6 +847,8 @@ mod test_history_merge;
 mod test_merge_it;
 #[path = "test_model_picker_fallback_window.rs"]
 mod test_model_picker_fallback_window;
+#[path = "test_plugin_hosts.rs"]
+mod test_plugin_hosts;
 #[path = "test_quit_confirmation.rs"]
 mod test_quit_confirmation;
 #[path = "test_slash_mid_turn.rs"]

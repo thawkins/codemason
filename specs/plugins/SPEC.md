@@ -77,8 +77,8 @@ reviewer can overturn it deliberately.
   `unsupported_capabilities` and reported, not silently dropped.
 - **A3 - Plugins never execute until enabled and permitted.** Discovery and `/plugins
   list` parse manifests only; JavaScript code executes only for an **enabled** plugin
-  during session start, or inside `/plugins test`. Disabling takes effect without a
-  restart.
+  in a project a session has open, or inside `/plugins test`. Disabling takes effect
+  without a restart.
 - **A4 - The host API is versioned and additive.** The API object presented to plugin
   code is `codemason` with `api_version: 1`. Version 1 is additive-only: fields and
   functions may be added, never removed or retyped. Plugin code declares the API
@@ -207,7 +207,12 @@ before selecting `<subpath>`, so the installed files are the ones that ref carri
 validating its descriptor, checking its declared host-API version against the host's,
 allocating a fresh script context from the sandbox pool, injecting the host API, and
 executing its entry point, and shall record the plugin's lifecycle state as `loaded` or
-`errored` with the cause.
+`errored` with the cause. Plugins run in one host per open project: the first turn (or
+the app opening the project) starts it, each turn waits for its loads before the tool
+list is built, and in the app it ends when no open session or running turn uses the
+project (`cdmn serve` keeps it until the server stops). A change of the `plugins`
+settings restarts it at the next turn. Its tools are offered only to that project's
+sessions. The project is the directory whose store the session's `/plugins` commands use.
 
 **FR-009** — When `/plugins list` is invoked, the system shall print one row per
 discovered plugin showing id, name, version, dialect, state (`disabled`, `enabled`,
@@ -222,13 +227,14 @@ pointing at a package file, shall refuse non-`https` URLs, and shall refuse inst
 when a plugin with the same id already exists unless `--force` is supplied.
 
 **FR-011** — When `/plugins enable <pluginid>` is invoked, the system shall mark the
-plugin enabled, shall immediately attempt to load it into the current session using the
-same procedure as session-start loading, and shall report the resulting state.
+plugin enabled, shall immediately attempt to load it using the same procedure as
+session-start loading, and shall report the resulting state. Every open project's host
+then loads it.
 
 **FR-012** — When `/plugins disable <pluginid>` is invoked, the system shall mark the
 plugin disabled, shall unload it from the current session, shall deregister every tool
 and command the plugin contributed, and shall confirm how many tools and commands were
-deregistered.
+deregistered. Every open project's host then unloads it.
 
 **FR-013** — When `/plugins test <pluginid>` is invoked, the system shall load the plugin
 into an isolated test harness, shall execute its entry point with a captured message

@@ -975,6 +975,8 @@ mod test_pr_review_prompt;
 #[path = "test_pr_review_reviewer.rs"]
 mod test_pr_review_reviewer;
 
+#[path = "test_plugin_host.rs"]
+mod test_plugin_host;
 #[path = "test_pr_review_worktree.rs"]
 mod test_pr_review_worktree;
 #[path = "test_request_problems.rs"]
