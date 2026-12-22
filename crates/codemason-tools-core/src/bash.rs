@@ -367,13 +367,29 @@ pub fn ps_quote_single(s: &str) -> String {
 
 // -- State parsing ----------------------------------------------------------
 
+/// How [`build_posix_wrapper`] writes a single quote inside the single-quoted
+/// folder it saves: end the string, add a double-quoted `'`, start a new string.
+///
+/// Not the `'\''` of [`sh_quote_single`]: the wrapper substitutes this text with
+/// `${var//pattern/text}`, and bash versions differ on a backslash in `text`.
+const QUOTE_IN_SAVED_FOLDER: &str = r#"'"'"'"#;
+
 /// Parse the current working directory from a state file's contents.
 ///
 /// The state file may contain lines written by `export -p` (e.g.
 /// `declare -x PWD="/some/dir"`) **and** an explicit trailing line in the
-/// form `CODEMASON_PWD=/some/dir` which we prefer because it is unambiguous.
+/// form `CODEMASON_PWD='/some/dir'` which we prefer because it is unambiguous.
+/// The folder is quoted as [`build_posix_wrapper`] writes it; an unquoted line is
+/// read as it stands.
 fn parse_cwd_from_state(state: &str) -> Option<String> {
-    // Prefer the explicit marker we append after every command.
+    // Prefer the explicit marker we append after every command. It ends the
+    // file, and a folder name may hold a newline, so read to the end of the file
+    // rather than to the end of the line.
+    if let Some((_, value)) = state.rsplit_once("\nCODEMASON_PWD='")
+        && let Some(value) = value.strip_suffix("'\n")
+    {
+        return Some(value.replace(QUOTE_IN_SAVED_FOLDER, "'"));
+    }
     for line in state.lines().rev() {
         if let Some(val) = line.strip_prefix("CODEMASON_PWD=") {
             let v = val.trim_matches('"').trim_matches('\'');
@@ -1026,7 +1042,9 @@ async fn validate_bash_syntax(cmd: &str) -> Result<()> {
 /// 1. Sources the state file (restoring env vars and `CODEMASON_PWD`).
 /// 2. Runs the user command from the temporary script file.
 /// 3. Saves exported variables via `export -p`.
-/// 4. Appends `CODEMASON_PWD=<cwd>` as an unambiguous marker.
+/// 4. Appends `CODEMASON_PWD='<cwd>'` as an unambiguous marker. The next command
+///    sources this line, so the folder is quoted: unquoted, a space cut the path
+///    short and the rest of the name ran as a command.
 /// 5. Cleans up the temporary script file.
 pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
     // Use forward slashes even on Windows (Git Bash understands them)
@@ -1040,6 +1058,9 @@ pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
     } else {
         script_file.to_string()
     };
+
+    // Inside the wrapper's double quotes, so its own `"` are escaped.
+    let quote = QUOTE_IN_SAVED_FOLDER.replace('"', "\\\"");
 
     // Escape the file paths so malicious characters in session IDs or temp
     // directories cannot break out of the generated wrapper script.
@@ -1056,7 +1077,11 @@ pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
          bash \"$SCRIPT_FILE\"\n\
          EXIT_CODE=$?\n\
          export -p 2>/dev/null > \"$STATE_FILE\" || true\n\
-         printf 'CODEMASON_PWD=%s\\n' \"$(pwd)\" >> \"$STATE_FILE\"\n\
+         SAVED_PWD=\"$(pwd; printf x)\"\n\
+         SAVED_PWD=\"${{SAVED_PWD%?x}}\"\n\
+         QUOTE=\"{quote}\"\n\
+         SAVED_PWD=${{SAVED_PWD//\\'/$QUOTE}}\n\
+         printf \"CODEMASON_PWD='%s'\\n\" \"$SAVED_PWD\" >> \"$STATE_FILE\"\n\
          rm -f \"$SCRIPT_FILE\"\n\
          exit $EXIT_CODE\n"
     )

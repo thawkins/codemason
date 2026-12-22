@@ -57,6 +57,11 @@
 
 ### Fixed
 
+- The `Bash` tool lost a session's saved folder when its path contained a space
+  (for example `C:\Users\Some Name`), so the next command started in the wrong
+  folder. Shell characters in a folder name, such as `;` or `$(...)`, could also
+  run as a command. The folder is now saved quoted, so any name is restored
+  exactly.
 - A `git status` that CodeMason ran in the background could leave an empty
   `index.lock` in the repository, after which `git add` and `git commit` failed
   with "Unable to create ... index.lock: File exists". The project context
