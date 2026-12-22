@@ -1,0 +1,563 @@
+# Research Recipes: Report, Comparison and Tracker - Design
+
+Date: 2026-12-22
+Status: proposed, waiting for approval
+Plan: `docs/superpowers/plans/2026-12-22-research-recipes.md`
+
+## 1. Intent
+
+Research grew one option at a time. It now has 3 modes, 3 tiers, 3 depths, 6
+formats and over 40 flags, and one 5,759-line file (`session.rs`) runs them all.
+This design replaces that front door with three things a person asks for:
+
+| Type | The question it answers |
+|---|---|
+| **Report** | What is known about this topic? |
+| **Comparison** | Which of these options should I choose? |
+| **Tracker** | What is new or different since last time? |
+
+Each type runs at **shallow**, **standard** or **deep**. Results stay in
+`research/<name>/`, as now.
+
+## 2. What exists today
+
+Read from the code on 2026-12-22, at `3550b884`.
+
+| Use case | What is there | What is wrong |
+|---|---|---|
+| Report | `ResearchSession::run_pipeline`, works well | **Shallow and standard do almost the same web work.** The main sweep is uncapped at both (`web_gatherer.rs` `volume_policy`). Depth only sizes the small gap-fill pass after it (6 pages against 9) and the stored-source shortcut. The dialog's hint promises "1 pass" and "3 passes". Only deep differs. |
+| Comparison | `--mode competitive` | **The alternatives come from a keyword list, not research** (`entities.rs`). "compare the top 5 small SUV vehicles on the market in the uk" yields `Option A`, `Option B`, `Option C`, with "the uk" as the only property. Confirmed by running the extractor. |
+| | `comparison.rs` | Table cells are the first sentence containing the property's first word. There is no scoring and no recommendation. |
+| | `collect_supervisor_research` | The number of alternatives is cut to the parallel-worker limit (default 5), silently. |
+| Tracker | `/research update`, `/research schedule`, `diff_findings` | Compares the *wording* of two reports. A reworded headline reads as new. **Removed items are never reported**: `diff_reports` collects them, `diff_findings` drops them. |
+| | `write_document` | A second run on the same day overwrites that day's report. Every run overwrites `sources/web-NN.md`, so an older report's `[#N]` can point at a different page. |
+
+Worth keeping and reused here: search and fetch (`WebGatherer`), the quote check
+(`extract::parse_reply`), the plan pause (`plan_review`), run claims, cancel,
+cron schedules, export, the Ask tab, collections and the run card.
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+
+- Start any of the three types from one short screen: type, topic, depth.
+- Find the alternatives for a comparison from the prompt alone.
+- Back every comparison cell and every tracked change with a quote and a link.
+- Show what a run is doing now, how far it has got and what it is waiting for.
+- Make depth mean something for all three types.
+- Keep every saved item, recorded command and schedule working.
+
+**Non-goals**
+
+- Emailing or publishing the newsletter. It is a file you export.
+- Comparing more than 12 alternatives.
+- Tracking changes to private or signed-in pages.
+- Converting old items to the new types.
+- Removing the old modes, tiers and formats (section 12).
+
+**Anti-goals: a failure even if it works**
+
+- A comparison that includes an option neither you nor any source named.
+- A newsletter that says something was removed only because a search missed it.
+- An empty cell counted as a bad score.
+- A run that looks frozen.
+
+## 4. Approaches considered
+
+1. **Three recipes over a shared engine - chosen.** Each type has its own small
+   pipeline and calls the existing search, fetch, quote-check and storage code.
+   Can land in stages. Cost: the old paths stay in the tree until they are retired.
+2. **Presets over today's engine.** Fastest. Leaves the engine opaque, and
+   comparison and tracking would still need new engine work.
+3. **Rewrite the engine.** Cleanest end state. Re-does about 39,000 lines and
+   risks fetch and citation fixes already made.
+
+Decided by the user on 2026-12-22:
+
+- Approach 1.
+- Old options are hidden from the screen but keep working when typed.
+- A comparison pauses for you to check its list, then continues by itself if
+  nobody answers.
+- "Removed" needs evidence.
+- Depth applies to all three types.
+
+## 5. Depth
+
+One table in code, `recipe/depth_plan.rs`, holds these numbers. The screen, the
+commands and the engine all read it, so the hint cannot disagree with the run.
+
+### Report
+
+| | Shallow | Standard | Deep |
+|---|---|---|---|
+| Search queries | up to 5 | up to 20 | rounds of follow-up questions, up to 5 |
+| Pages | up to 3 a query | every relevant hit | every relevant hit |
+| Web time limit | 1 min | 3 min | 10 min |
+| Analysis | quick (`light` tier) | full (`full` tier) | full |
+| Findings | up to 8 | up to 20 | up to 20 |
+
+**Standard is exactly today's default run.** Shallow becomes smaller than it is
+today. Deep keeps today's engine and gains time.
+
+### Comparison
+
+| | Shallow | Standard | Deep |
+|---|---|---|---|
+| Alternatives, when you give no number | 3 | 5 | 8 |
+| Properties | up to 5 | up to 8 | up to 12 |
+| Searches to find alternatives | 2 | 3 | 5 |
+| Pages per finding search | 3 | 4 | 4 |
+| Searches per alternative | 2 | 3 | 4 |
+| Pages per search | 2 | 2 | 3 |
+| Rounds that go back for empty cells | 0 | 1 | 2 |
+| Web time limit | 2 min | 5 min | 15 min |
+| Most searches / pages at those sizes | 8 / 18 | 23 / 52 | 53 / 148 |
+
+A number in the prompt always wins: "top 5" gives 5 at every depth, to a maximum
+of 12. Each round for empty cells does one search and two pages per alternative.
+
+### Tracker
+
+| | Shallow | Standard | Deep |
+|---|---|---|---|
+| Search queries | 5 | 12 | 20 |
+| Pages per search | 3 | 3 | 4 |
+| New items added in one run | up to 15 | up to 30 | up to 60 |
+| Earlier items re-checked | up to 10 | up to 20 | up to 40 |
+| How an item is re-checked | its page again | plus 1 search | plus 2 searches |
+| Web time limit | 1.5 min | 4 min | 12 min |
+
+A third of the tracker's web time is reserved for re-checks. The limit is on new items
+only: an earlier item is never dropped to make room. If more were found, the newsletter
+says how many were left out.
+
+**Precedence for every number:** a typed flag, then `research.limits` in
+`codemason.json`, then this table. `research.max_queries` and `research.max_findings`
+apply to Report only. They always have a value (20 by default), so a shallow report
+takes the smaller of that and the table.
+
+## 6. Report
+
+The pipeline does not change. A report run is today's tiered run with its tier,
+query cap, page cap, web time and finding cap set from section 5. It also emits
+the new progress stages (section 9) by translating the events it already sends.
+
+`--type` left out means Report. With `--mode supervisor` or `--mode competitive`
+it means the old path, unchanged.
+
+## 7. Comparison
+
+### 7.1 Stages
+
+1. **Understand.** One model call turns the prompt into: the subject, the number
+   wanted, limits such as "in the UK", options already named, properties asked
+   for, and what "top" means here (best-selling, best-reviewed, cheapest). If the
+   prompt does not say, "top" means *most often recommended*. The report states it.
+2. **Find options.** Skipped when the prompt names at least two and asks for no
+   more. Otherwise:
+   - Search for rankings and round-ups within the stated limits.
+   - From each page, extract the options it recommends, each with a quote.
+   - Code counts how many separate sites back each option. Pages from one site
+     count once.
+   - One model call merges spellings of the same option and picks the list. It can
+     only pick from the extracted options. Code rejects any other name.
+   - Options you named are always kept, up to 12. If you name more, the first 12 are used
+     and the report says so.
+3. **Choose properties.** Yours first, then the model's suggestions up to the
+   depth's limit. Each has a name, what to look for, which way is better (higher,
+   lower, or a judgement) and a weight from 1 to 5.
+4. **Your check.** The run pauses (section 8.2).
+5. **Research.** Each alternative is searched and read, four at a time. One model
+   call per page extracts all properties as `{value, quote}`. A quote that is not
+   in the page is discarded.
+6. **Fill gaps.** Alternatives with empty cells get another search aimed at those
+   properties, for the depth's number of rounds.
+7. **Score.** Section 7.3.
+8. **Write.** Section 7.4.
+
+### 7.2 Cells
+
+| State | Meaning | Shown as |
+|---|---|---|
+| Agreed | two or more sites give the same value | value |
+| Single | one site gives it | value, "1 source" |
+| Conflict | sites disagree | chosen value and the others |
+| Missing | no checked quote was found | "Not found" |
+
+For a conflict, one model call per alternative chooses among the extracted values.
+It picks by index, so it cannot write a new value. The rest stay visible.
+
+### 7.3 Scoring
+
+- One model call per property sees every alternative's value side by side and
+  scores each from 0 to 10.
+- Code computes the total: the weighted average over the cells that have a score.
+- A missing cell has no score and is left out of the average. The alternative
+  shows its **coverage**: the weight of its filled cells over the total weight.
+- An alternative under 50% coverage is listed but cannot be the recommendation.
+- Equal totals to one decimal place are reported as a tie.
+- A final model call writes the recommendation, up to three "best if you care most
+  about ..." picks, and pros and cons. It is given the ranking and cannot change
+  it. A sentence citing a source that does not exist is dropped.
+
+Changing a weight in the viewer re-ranks at once, with no model call, because the
+per-property scores are stored. It does not rewrite the report.
+
+### 7.4 Report layout
+
+1. `## Topic`
+2. `## Executive Summary` - the recommendation, and who should pick something else
+3. `## Ranking` - rank, alternative, score, coverage
+4. `## Comparison Table` - properties down, alternatives across
+5. `## Alternatives` - for each: pros, cons, notable gaps
+6. `## How the list was chosen` - what "top" meant, sites behind each option,
+   options considered and left out
+7. `## Conflicts and gaps`
+8. `## References Index`
+
+Above five alternatives the table splits into blocks of five, properties repeated,
+so it fits a page when exported.
+
+### 7.5 Running it again
+
+`/research update <name>` keeps the approved alternatives and properties and
+refreshes the values. To compare a different set, create a new item.
+
+## 8. Tracker
+
+### 8.1 Stages
+
+1. **Prepare.** Load the newest snapshot. If there is none, this is the first
+   edition.
+2. **Agree what to watch** (first run only). The model proposes what counts as an
+   item ("model release", "price change") and up to five details to record for each
+   ("version", "price", "status"). The run pauses for your check. The answer is
+   kept for every later run, so editions stay comparable.
+3. **Search.** Runs fresh every time. The stored-source shortcut is off here.
+4. **Extract items.** From each page: title, details, date and a quote. The model
+   sees the earlier items' ids and titles and says which one each item matches.
+   Code first matches identical titles, rejects unknown ids, and allows each
+   earlier item one match.
+5. **Re-check.** Each earlier item with no match is looked up again (section 5).
+6. **Compare and write.**
+
+### 8.2 The check, for comparisons and first-time trackers
+
+- The run waits 5 minutes, then continues with its own list.
+- The first edit stops that clock. Your changes are never cut off.
+- Runs with nobody watching do not pause: the CLI, HTTP and schedules.
+- `--no-review` turns the pause off.
+
+### 8.3 What each heading means
+
+| Heading | Rule |
+|---|---|
+| **Added** | Matches no earlier item. If its date is before the last edition, it says "first reported on (date)". |
+| **Changed** | At least one recorded detail has a different value, with a quote for the new one. Different wording alone is not a change. |
+| **Removed** | A page read in this run, in the search or a re-check, says it ended, was withdrawn or was replaced, with a quote. A dead page is not evidence. |
+| **Not confirmed this time** | Not found and no evidence either way. Carried forward, with the number of editions it has been unconfirmed. |
+| **Unchanged** | Counted, not listed. |
+
+Details are compared after ignoring case, spacing and end punctuation. For what
+still differs, one model call may rule that two values mean the same ("$20" and
+"from 20 USD"). It can only turn a change into no change.
+
+A removed item stays in the snapshot as ended, so it cannot come back as Added. If
+it does return, it is Changed, with "is back".
+
+### 8.4 Newsletter layout
+
+`UPDATE-<edition>.md`:
+
+1. Title and period: "What's new in AI models: 14 to 22 December 2026"
+2. One opening paragraph, then up to three highlights
+3. `## Added`
+4. `## Changed` - each with before and after
+5. `## Removed` - each with the reason
+6. `## Not confirmed this time`
+7. One line: "24 other items are unchanged."
+8. `## References`
+
+The model writes only the title, opening and highlights, from the finished lists.
+An edition with no changes says so and is still written.
+
+The first run writes the current view and a snapshot. It writes no newsletter,
+because there is nothing to compare with.
+
+Every run also writes `RESEARCH-<date>.md`, the current view: each live item with its
+details, dates and links, then ended items. Code renders it from the snapshot, with no
+extra model call. The Report tab, Ask and export work on it.
+
+### 8.5 When a run goes wrong
+
+| Case | Result |
+|---|---|
+| No page could be read | The run fails. No snapshot, and the last edition stays current. |
+| Time or the re-check limit runs out | The remaining items are "Not confirmed", never "Removed". They do not count as a miss, and are first in line next time. |
+| Stopped by you | Nothing is written. |
+| The newest snapshot cannot be read | The run stops and names the file. It does not start over as a first edition. |
+
+## 9. Screens
+
+All built from `codemason_gui::material`. The new parts are a choice card
+(`material::choice_card`) and a comparison grid.
+
+### 9.1 Create
+
+```
++--------------------------------------------------------------+
+| Create research                                              |
+|                                                              |
+| +------------------+ +------------------+ +----------------+ |
+| | (o) Report       | | ( ) Comparison   | | ( ) Tracker    | |
+| | What is known    | | Which option     | | What changed   | |
+| | about a topic    | | should I choose  | | since last run | |
+| +------------------+ +------------------+ +----------------+ |
+|                                                              |
+| Topic                                                        |
+| [ compare the top 5 small SUVs on the market in the UK     ] |
+| Looks like a comparison.  [Switch to Comparison]             |
+|                                                              |
+| Depth    [ Shallow |  Standard  | Deep ]                     |
+| Up to 23 searches and 52 pages. Web search stops at 5 min.   |
+|                                                              |
+| v Options                                                    |
+|   Alternatives   [Ford Puma x] [add...]                      |
+|   Properties     [boot size x] [add...]                      |
+|   Published      [ Any time            v ]                   |
+|   [ ] Also search this project's files      (Report only)    |
+|   Name           [ small-suvs-uk ]                           |
+|                                                              |
+|                                  [Cancel]  [Start research]  |
++--------------------------------------------------------------+
+```
+
+- The type hint is a suggestion from words in the topic ("compare", " vs ",
+  "top 5", "best"; "what's new", "track", "changes"). It never switches by itself.
+- For a tracker, Alternatives is hidden and Properties reads "Details to record".
+- The line under Depth comes from the depth table, plus any number in the topic.
+- The Advanced tabs go. Section 12 covers the typed options.
+
+### 9.2 Check the list
+
+```
++--------------------------------------------------------------+
+| Check the comparison                                         |
+| "Top" here means: best-selling in the UK, 2026               |
+|                                                              |
+| Alternatives                                                 |
+|   Ford Puma        named by 6 sites                      [x] |
+|   Nissan Juke      named by 5 sites                      [x] |
+|   [+ Add alternative]                                        |
+|   Also seen: [Seat Arona +] [Skoda Kamiq +]                  |
+|                                                              |
+| Properties                      Better       Importance      |
+|   Price from                    [Lower  v]   [* * * * *] [x] |
+|   Boot space                    [Higher v]   [* * * - -] [x] |
+|   [+ Add property]                                           |
+|                                                              |
+| Continues with this list in 4:12   [Stop run]  [Continue]    |
++--------------------------------------------------------------+
+```
+
+After the first edit the last line reads "Waiting for you."
+
+### 9.3 Progress
+
+One card in the transcript, as now, with one row per piece of work.
+
+Comparison:
+
+```
+ (o) Comparison: small-suvs-uk              Standard   [Stop]
+ [v Understand]-[v Find options]-[v Your check]-[o Research]-
+ [ Fill gaps]-[ Score]-[ Write]
+
+ Step 4 of 7: researching 5 alternatives               3m 12s
+   Ford Puma      done       6 pages   [########] 8 of 8
+   Nissan Juke    reading    4 pages   [#####   ] 5 of 8
+   Kia Niro       searching  1 page    [        ] 0 of 8
+   MG ZS          waiting
+ 38 pages read - 2 failed - 1 conflict
+
+ Now: reading autocar.co.uk
+ > 41 steps
+```
+
+Tracker:
+
+```
+ (o) Tracker: ai-models                     Standard   [Stop]
+ [v Prepare]-[v Search]-[v Items]-[o Re-check]-[ Compare]-[ Write]
+
+ Step 4 of 6: re-checking items not seen this time     2m 05s
+ [############        ] 7 of 11
+ 31 pages read - 26 matched - 4 new - 7 re-checked
+```
+
+Rules that keep the feedback honest:
+
+- Bars show counted work (pages, cells, items). There is no invented percentage and
+  no guessed finish time.
+- After 20 seconds with no event, the "Now" line says what the run is waiting for:
+  "Waiting for the model: scoring Boot space (34 s)".
+- A failed page or alternative shows on its row. The run carries on.
+- The status-bar chip shows the same step: "Research: 4 of 7".
+
+When it finishes:
+
+| Type | Summary line | Buttons |
+|---|---|---|
+| Report | "20 findings from 145 sources" | Open report, Build deck, Open folder |
+| Comparison | "Best: Ford Puma, 8.1 of 10. Next: Kia Niro, 7.8" | Open comparison, Open folder |
+| Tracker | "4 added, 2 changed, 1 removed, 3 not confirmed" | Open newsletter, Schedule, Open folder |
+
+### 9.4 Viewer
+
+A **Comparison** tab opens first for a comparison:
+
+```
+ Rank  Alternative   Score  Coverage |  Importance
+  1    Ford Puma      8.1     100%   |  Price       [* * * * *]
+  2    Kia Niro       7.8      88%   |  Boot space  [* * * - -]
+
+               Ford Puma       Kia Niro         Nissan Juke
+ Price from    26,000 GBP      29,000 GBP !     Not found
+ Boot space    456 l           451 l            422 l
+```
+
+- `!` marks a conflict. Choosing a cell shows each value, its quote and its link.
+- Changing importance re-ranks at once. A "Reset" button returns the saved weights.
+
+An **Updates** tab opens first for a tracker: editions on the left, newest first,
+and the chosen newsletter on the right. Export writes the document that is open.
+
+The Report, Sources, Ask and Table tabs stay.
+
+### 9.5 List
+
+The table gains a **Type** column and a filter chip for each type. A tracker row
+shows its last edition's counts ("+4, 2 changed, -1"). Items from before this
+change are Reports, including those made with `--mode competitive`.
+
+## 10. Files
+
+Everything stays in `research/<name>/`.
+
+| File | Report | Comparison | Tracker | Rewritten? |
+|---|---|---|---|---|
+| `RESEARCH-<date>.md` | yes | yes | full current view | same day only, as now |
+| `CORPA-<date>.md` | yes | search log, dropped quotes | same | same day only, as now |
+| `sources/web-NN.md` | yes | yes | yes | every run, as now |
+| `plan.json` | - | approved list and properties | what to watch | no: written once, when the list is settled, with or without a review |
+| `COMPARISON-<date>.json` | - | cells, quotes, scores | - | same day only |
+| `SNAPSHOT-<edition>.json` | - | - | every item | never |
+| `UPDATE-<edition>.md` | - | - | newsletter | never |
+
+- An edition is the date, then `-2`, `-3` for more runs that day. Order is by date
+  and then number, so `-10` follows `-9`.
+- Comparison cells, snapshots and newsletters hold their own quotes and links.
+  Overwriting `sources/` cannot change what an older edition says.
+- A newsletter's frontmatter holds its counts, so the list can show them without
+  reading the whole file.
+- The report's frontmatter gains `type: report|compare|track`. A missing line
+  reads as report.
+
+## 11. Commands and API
+
+```
+/research create <name> <topic> [--type report|compare|track]
+                 [--depth shallow|standard|deep]
+                 [--alternative <name>]... [--property <text>]... [--no-review]
+/research update <name>
+/research export <name> [--format pdf|docx|html] [--update]
+```
+
+- `cdmn research create` takes the same flags. `POST /research` takes `type`,
+  `alternatives` and `properties`.
+- `--alternative` needs `--type compare`. `--property` needs compare or track.
+- Comparison and Tracker honour the flags that steer searching and reading: `--age`, the
+  site filters, `--papers`, `--use-pdf`, `--web-time`, `--max-search-calls`, the fetch and
+  retry settings, models, tags and collection.
+- They refuse, by name, the flags that steer only the report pipeline: `--mode`, `--tier`,
+  `--format`, `--iterations`, `--chapter-count`, `--template`, `--brief`, `--review-plan`,
+  `--clarify`, `--max-queries`, `--max-findings`, `--from-url`, `--from-file` and local
+  sources. If one of these comes from a collection's defaults instead, it is ignored and
+  the run's log says so.
+- `/research continue` is refused for these two types and points to `/research update`,
+  which reuses the settled list.
+- `--update` exports a tracker's newest newsletter.
+- `/research schedule` works as now. For a tracker the alert uses the newsletter's
+  counts and opens `UPDATE-<edition>.md`, and no `CHANGES-<date>.md` is written.
+- Comparison and Tracker need a model. With none selected the run is refused before
+  it searches. A Report keeps its no-model fallback.
+
+## 12. What happens to the old options
+
+- They are off the Create screen and still work when typed. `/research help` lists
+  them under "Expert options".
+- Recorded commands replay as before, with two intended differences: a recorded
+  `--depth shallow` runs the smaller shallow run, and a recorded `--depth deep` with no
+  time limit of its own may search for 10 minutes, not 3.
+- `--mode competitive` keeps its old behaviour, including the placeholder names. Its
+  help text points to `--type compare`.
+- Removing the old paths is a later decision, once saved items no longer use them.
+
+## 13. Code structure
+
+```
+crates/codemason-research/src/recipe/
+  mod.rs         Recipe dispatch and the context a recipe is given
+  kind.rs        ResearchKind, RecipeOptions
+  depth_plan.rs  the section 5 tables
+  events.rs      stages, rows and counts for the card
+  setup.rs       plan.json and the review gate
+  model.rs       ask for JSON, retry once, report what was waited for
+  evidence.rs    quote-checked values with their page
+  report.rs      progress stages for the existing pipeline
+  compare/       understand, discover, cells, score, render, mod
+  track/         items, snapshot, recheck, diff, render, mod
+```
+
+- Rules (counting, matching, scoring, diffing, rendering) are pure functions. Model
+  and web calls stay in the stage that needs them, behind `AskModel` and
+  `WebGatherer`, so tests use stubs.
+- `session.rs` is split by moving code, with no behaviour change: configuration,
+  events, the supervisor path, gathering and synthesis each get a file in
+  `session/`.
+
+**Untrusted text.** Pages can contain instructions aimed at the model. Page text is
+fenced with `neutralise_fenced_body`. Names and values taken from pages are cleaned
+with `sanitize_inline` and capped: 80 characters for a name, 200 for a value. No
+model reply is used as a file name, URL or command.
+
+## 14. Success checks
+
+1. "compare the top 5 small SUV vehicles on the market in the uk" produces five
+   named cars, each backed by at least one site, with no typing beyond the topic.
+2. Every filled cell opens a quote that is in the captured page.
+3. A tracker run twice on the same stub pages reports no changes.
+4. A tracker whose second run loses a page reports "Not confirmed", not "Removed".
+5. On the same stub web, pages read grow from shallow to standard to deep for Comparison
+   and Tracker. For Report, shallow reads fewer than standard, and deep runs more than one
+   round of searches.
+6. Every invocation recorded under `research/` still parses.
+7. During a run the card is never silent for more than 20 seconds without saying
+   what it is waiting for.
+
+Checks 2 to 7 are automated tests. Check 1 also needs one live run with a real model
+and search key, because a stub cannot show that real pages give good options.
+
+## 15. Calls made in this design
+
+These were not discussed. Change any of them at approval.
+
+- "Top" means *most often recommended* when the prompt does not say.
+- At most 12 alternatives, and 50% coverage to be recommended.
+- `/research update` keeps a comparison's approved list.
+- The first tracker run produces no newsletter.
+- A tracker watches at most five details per item, and never drops an earlier item.
+- `/research continue` does not apply to Comparison or Tracker.
+- Report-only flags are refused when typed, and ignored when a collection supplies them.
+- Expert options leave the dialog completely. There is no Advanced section.
+- All the numbers in section 5 beyond today's defaults.
