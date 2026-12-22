@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 
 use super::score::{Comparison, Ranked, is_tie, leaders, standing};
 use super::{Cell, CellState, name_key};
-use crate::io::cloak_url;
+use crate::io::{cloak_addresses, cloak_url};
 use crate::recipe::evidence::{Evidence, clean_text};
 use crate::recipe::setup::Alternative;
 
@@ -479,6 +479,16 @@ fn origin(option: &Alternative) -> String {
 /// A text that was cleaned at capture is not escaped twice.
 fn plain(text: &str) -> String {
     escaped(&clean_text(text), true)
+}
+
+/// [`plain`] for text of a page or the model in the companion, with the
+/// addresses in it defanged when `cloak` is set.
+pub(crate) fn page_text(text: &str, cloak: bool) -> String {
+    if cloak {
+        plain(&cloak_addresses(text))
+    } else {
+        plain(text)
+    }
 }
 
 /// A cleaned text with every mark that Markdown would act on escaped.

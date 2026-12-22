@@ -35,6 +35,7 @@ use crate::digest::{EvidenceDigest, TripleDraft};
 use crate::io::{ResearchIo, cloak_url};
 use crate::item::{ResearchItem, strip_control_chars};
 use crate::locus::{DepthInvestigation, LocusSet};
+use crate::recipe::compare::{page_text, web_address};
 use crate::reconcile::{CrossLocusReconcile, SourceTensions};
 use crate::research_name::ResearchName;
 use crate::source::{LocalSourceKind, Source};
@@ -361,7 +362,18 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
         }
     }
 
-    finish_document(&doc.item, &title, body, &assemble_corpa_body(doc))
+    let references = ResearchIo::render_references_index_table(
+        &doc.item.sources,
+        Utc::now(),
+        doc.item.url_cloak,
+    );
+    finish_document(
+        &doc.item,
+        &title,
+        body,
+        &assemble_corpa_body(doc),
+        &references,
+    )
 }
 
 /// Assemble the report of a comparison or tracker run and its companion.
@@ -377,15 +389,30 @@ pub fn assemble_document(doc: &ResearchDocument) -> AssembledDocument {
 pub fn assemble_recipe_document(item: &ResearchItem, body: &str, corpa: &str) -> AssembledDocument {
     let title = strip_control_chars(&item.title);
     let body = linkify_urls(&format!("# Title: {title}\n\n{body}"));
-    finish_document(item, &title, body, corpa)
+    let cloak = item.url_cloak;
+    // The addresses become links below, so nothing in them may end one early.
+    let mut sources = item.sources.clone();
+    for source in &mut sources {
+        if let Source::Web { url, .. } = source
+            && let Some(address) = web_address(url)
+        {
+            *url = address;
+        }
+    }
+    let references = ResearchIo::references_index_table(&sources, Utc::now(), cloak, &|text| {
+        page_text(text, cloak)
+    });
+    finish_document(item, &title, body, corpa, &references)
 }
 
-/// Put the frontmatter on `body`, and the companion around `corpa_body`.
+/// Put the frontmatter on `body`, and the companion around `corpa_body` and the
+/// table `references`.
 fn finish_document(
     item: &ResearchItem,
     title: &str,
     body: String,
     corpa_body: &str,
+    references: &str,
 ) -> AssembledDocument {
     let frontmatter = item.render_frontmatter();
     // -- CORPA.md companion document --------------------------------------
@@ -402,11 +429,7 @@ fn finish_document(
     ));
     corpa.push_str(corpa_body);
     corpa.push_str("## Sources Reference\n\n");
-    corpa.push_str(&ResearchIo::render_references_index_table(
-        &item.sources,
-        Utc::now(),
-        item.url_cloak,
-    ));
+    corpa.push_str(references);
     let corpa = linkify_urls(&corpa);
 
     let mut content = String::with_capacity(frontmatter.len() + 1 + body.len());

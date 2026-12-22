@@ -305,7 +305,8 @@ impl<'a> Researcher<'a> {
         mut states: Vec<OptionState>,
     ) -> Result<(Vec<OptionState>, Vec<Source>), RecipeError> {
         let has_gaps = |state: &OptionState| !state.failed && !state.empty().is_empty();
-        let time_is_over = || self.deadline.is_some_and(|end| end <= Instant::now());
+        // Asked last, after there is known to be a gap.
+        let time_is_over = || self.log.time_is_over(self.deadline);
         let skip = if self.limits.gap_rounds == 0 {
             Some("not at this depth")
         } else if !states.iter().any(has_gaps) {

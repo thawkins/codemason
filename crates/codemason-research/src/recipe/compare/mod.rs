@@ -38,7 +38,7 @@ pub use discover::{
     needs_search, options_wanted, tally,
 };
 pub use files::{comparison_path, load_comparison};
-pub(crate) use render::web_address;
+pub(crate) use render::{page_text, web_address};
 pub use render::{render_cloaked_report, render_report};
 pub use run::COMPARE_STAGES;
 pub use score::{

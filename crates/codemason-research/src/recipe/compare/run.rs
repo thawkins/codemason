@@ -19,14 +19,13 @@ use super::research::{Researched, Researcher};
 use super::score::{COMPARISON_VERSION, Comparison, Verdict, score_cells, standing, write_verdict};
 use super::understand::{Brief, propose_properties, understand};
 use super::web::{WebLog, WebTotals};
-use super::{Cell, name_key, resolve_conflicts};
+use super::{Cell, name_key, page_text, resolve_conflicts};
 use crate::extract::EXTRACT_CONCURRENCY;
-use crate::io::{ResearchIo, cloak_url};
+use crate::io::ResearchIo;
 use crate::item::ResearchItem;
 use crate::manager::ResearchError;
 use crate::recipe::depth_plan::{ComparePlan, MAX_ALTERNATIVES, compare_plan};
 use crate::recipe::events::RecipeEvent;
-use crate::recipe::evidence::clean_text;
 use crate::recipe::kind::ResearchKind;
 use crate::recipe::model::RecipeError;
 use crate::recipe::run::{Card, RecipeContext, RecipeDone};
@@ -428,6 +427,10 @@ fn written_item(
     pages: &[Source],
 ) -> ResearchItem {
     let mut item = ctx.item.clone();
+    // Each report is dated by its own run, as every type's is: the date leads to
+    // the file.
+    item.created_at = chrono::Utc::now();
+    item.modified_at = item.created_at;
     item.sources.clear();
     item.set_queries(totals.searches.clone());
     for source in comparison.sources() {
@@ -446,7 +449,7 @@ fn corpa_sections(totals: &WebTotals, searches: usize, cloak: bool) -> String {
         out.push_str("The search limit was reached, so not every search below was made.\n\n");
     }
     for query in &totals.searches {
-        out.push_str(&format!("- {}\n", clean_text(query)));
+        out.push_str(&format!("- {}\n", page_text(query, cloak)));
     }
     if totals.searches.is_empty() {
         out.push_str("_(none)_\n");
@@ -458,18 +461,9 @@ fn corpa_sections(totals: &WebTotals, searches: usize, cloak: bool) -> String {
     }
     out.push_str("| Page | Why |\n|---|---|\n");
     for page in &totals.dropped {
-        let address = if cloak {
-            cloak_url(&page.url)
-        } else {
-            clean_text(&page.url)
-        };
-        let mut reason = clean_text(&page.reason);
-        if cloak {
-            // The error of a failed fetch can hold the address again.
-            reason = reason
-                .replace("https://", "hxxps://")
-                .replace("http://", "hxxp://");
-        }
+        let address = page_text(&page.url, cloak);
+        // The error of a failed fetch can hold the address again.
+        let reason = page_text(&page.reason, cloak);
         out.push_str(&format!("| {address} | {reason} |\n"));
     }
     out.push('\n');

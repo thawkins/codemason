@@ -87,6 +87,16 @@ impl WebLog {
         self.lock().clone()
     }
 
+    /// Whether the run's web time is over. If it is, the totals say so: ask
+    /// only when there is web work left to do.
+    pub(super) fn time_is_over(&self, deadline: Option<Instant>) -> bool {
+        let over = deadline.is_some_and(|deadline| deadline <= Instant::now());
+        if over {
+            self.lock().out_of_time = true;
+        }
+        over
+    }
+
     /// Search `queries` and read the pages, `per_query` for each.
     ///
     /// # Arguments
@@ -102,9 +112,7 @@ impl WebLog {
         per_query: usize,
         deadline: Option<Instant>,
     ) -> Pass {
-        let time_is_over = || deadline.is_some_and(|deadline| deadline <= Instant::now());
-        if time_is_over() {
-            self.lock().out_of_time = true;
+        if self.time_is_over(deadline) {
             return Pass::default();
         }
         let per_query = per_query.max(1);
@@ -136,8 +144,8 @@ impl WebLog {
                 };
             }
         };
+        self.time_is_over(deadline);
         let mut totals = self.lock();
-        totals.out_of_time |= time_is_over();
         if !result.outside_urls.is_empty() {
             let pages = result.outside_urls.iter().map(|url| canonical_url(url));
             totals.outside.extend(pages);

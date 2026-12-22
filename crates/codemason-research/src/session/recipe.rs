@@ -45,7 +45,7 @@ impl ResearchSession {
             .with_query_cache(Arc::new(SharedQueryCache::new()))
             .with_page_memo(Arc::new(PageMemo::default()));
 
-        let (mut item, _) = self.open_research_item(name_str, config, &state).await?;
+        let (mut item, _, before) = self.open_research_item(name_str, config, &state).await?;
         Self::apply_item_topic_fallback(config, &mut state, &item);
         item.topic.clone_from(&state.topic);
         if item.title.trim().is_empty() {
@@ -71,7 +71,16 @@ impl ResearchSession {
         };
         // Boxed: the compiler cannot see through the recipe's nested streams
         // that the future of the whole session is `Send`.
-        let mut outcome = run_recipe(&ctx).boxed().await?;
+        let outcome = run_recipe(&ctx).boxed().await;
+        if let Some(before) = before
+            && let Err(e) = self
+                .manager
+                .settle_superseded(&ctx.item.name, &before)
+                .await
+        {
+            tracing::warn!(error = %e, "research: could not settle the earlier report");
+        }
+        let mut outcome = outcome?;
         outcome.provider_tool_calls = self.report_provider_stats(&observer);
         Ok(outcome)
     }

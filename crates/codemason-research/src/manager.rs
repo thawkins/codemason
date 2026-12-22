@@ -871,33 +871,78 @@ impl ResearchManager {
     /// Mark the item `InProgress` as a run of type `kind`, and persist both, so
     /// that a run that is stopped leaves an item of its type.
     ///
+    /// The finished report of an item is not touched by a comparison or
+    /// tracker run: it stays as it is until the new one is written, whatever
+    /// ends the run.
+    ///
     /// # Arguments
     /// * `name` - the item.
     /// * `kind` - the type of the run that starts.
     /// * `invocation` - the command to record for `/research update`; `None`
     ///   keeps the recorded one.
     ///
+    /// # Returns
+    /// The report as it was, when this changed it: see
+    /// [`Self::settle_superseded`].
+    ///
     /// # Errors
     /// Those of [`Self::show`], and [`ResearchError::Io`] when the report
-    /// cannot be written.
-    pub async fn start_run(
+    /// cannot be read or written.
+    pub(crate) async fn start_run(
         &self,
         name: &str,
         kind: ResearchKind,
         invocation: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<Option<ReportBefore>> {
         let mut item = self.show(name).await?;
+        let finished = match item.status {
+            ResearchStatus::Complete | ResearchStatus::Archived => true,
+            ResearchStatus::Draft | ResearchStatus::InProgress => false,
+        };
+        if finished && kind != ResearchKind::Report {
+            return Ok(None);
+        }
+        let path = ResearchIo::find_research_md(&self.research_root, &item.name).await?;
+        let mut content = ResearchIo::read_file(&path).await?;
+        if item.status == ResearchStatus::InProgress {
+            // Left by a run that was killed.
+            content = replace_frontmatter_status_line(&content, ResearchStatus::Draft);
+        }
         item.kind = kind;
         if let Some(invocation) = invocation {
             item.invocation = Some(invocation.to_string());
         }
         mark_in_progress(&mut item);
         self.persist_frontmatter(&item).await?;
-        self.refresh_index_entry(&item.name).await
+        self.refresh_index_entry(&item.name).await?;
+        Ok(Some(ReportBefore { path, content }))
+    }
+
+    /// Put the report that [`Self::start_run`] changed back as it was, when the
+    /// run has written another one. Nothing else would end its `InProgress`.
+    ///
+    /// # Errors
+    /// [`ResearchError::Io`] when a file cannot be read or written.
+    pub(crate) async fn settle_superseded(
+        &self,
+        name: &ResearchName,
+        before: &ReportBefore,
+    ) -> Result<()> {
+        let newest = ResearchIo::find_research_md(&self.research_root, name).await?;
+        if newest != before.path {
+            ResearchIo::atomic_write(&before.path, &before.content).await?;
+        }
+        Ok(())
     }
 
     /// Mark the item `Complete` and persist.
     pub async fn complete_gathering(&self, name: &str) -> Result<()> {
+        self.replace_status(name, ResearchStatus::Complete).await
+    }
+
+    /// Set the status in the item's newest report and leave the rest of the
+    /// report as it is.
+    pub(crate) async fn replace_status(&self, name: &str, status: ResearchStatus) -> Result<()> {
         let name = ResearchName::try_new(name)?;
         let path = ResearchIo::find_research_md(&self.research_root, &name).await?;
         let content = ResearchIo::read_file(&path).await?;
@@ -905,13 +950,9 @@ impl ResearchManager {
         // only replace the status line. Re-rendering from a re-read item would
         // drop the `sources` count because `from_frontmatter` treats it as a
         // count-only hint and initialises `sources` to an empty vec.
-        let new_content = replace_frontmatter_status_line(&content, ResearchStatus::Complete);
+        let new_content = replace_frontmatter_status_line(&content, status);
         ResearchIo::atomic_write(&path, &new_content).await?;
-        tracing::info!(
-            name = %name,
-            status = %ResearchStatus::Complete.as_str(),
-            "research: marked item complete"
-        );
+        tracing::info!(name = %name, status = %status.as_str(), "research: set the item's status");
         self.refresh_index_entry(&name).await?;
         Ok(())
     }
@@ -1759,6 +1800,13 @@ impl ResearchManager {
         };
         suggest_closest_from(&names, target)
     }
+}
+
+/// A report as it was before a run marked it as in progress.
+#[derive(Debug)]
+pub(crate) struct ReportBefore {
+    path: PathBuf,
+    content: String,
 }
 
 // -- Free helpers ---------------------------------------------------------

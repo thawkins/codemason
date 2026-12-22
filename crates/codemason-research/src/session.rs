@@ -18,7 +18,7 @@ use crate::engine::Critic;
 use crate::io::ResearchIo;
 use crate::item::ResearchItem;
 use crate::local_gatherer::LocalGatherer;
-use crate::manager::{ResearchError, ResearchManager, Result};
+use crate::manager::{ReportBefore, ResearchError, ResearchManager, Result};
 use crate::patcher::PatchResult;
 use crate::planner::Planner;
 use crate::readability::{PolishResult, ReadabilityAudit};
@@ -1356,26 +1356,30 @@ impl ResearchSession {
         };
         let failure = outcome.as_ref().err().map(ToString::to_string);
         stages.end(failure.as_deref());
-        // A cancelled run, one paused on a clarifying question and one whose
-        // recipe gave up is not in progress: the item must not be left
-        // `InProgress` meanwhile.
-        if matches!(
+        // A cancelled run, one paused on a clarifying question and a recipe that
+        // failed, for whatever reason, is not in progress: the item must not be
+        // left `InProgress` meanwhile.
+        let stopped = matches!(
             outcome,
-            Err(ResearchError::Cancelled
-                | ResearchError::NeedsClarification { .. }
-                | ResearchError::Recipe(_))
-        ) {
-            self.restore_status_after_cancel(name_str, prior_status)
+            Err(ResearchError::Cancelled | ResearchError::NeedsClarification { .. })
+        );
+        let is_recipe = config.recipe.kind != ResearchKind::Report;
+        if stopped || (is_recipe && outcome.is_err()) {
+            self.restore_status_after_cancel(name_str, prior_status, is_recipe)
                 .await;
         }
         outcome
     }
 
     /// Put a stopped run's item back to `prior` (draft when it had none).
+    ///
+    /// `keep_counts` leaves the rest of the report alone. Otherwise its
+    /// frontmatter is written anew, without the number of its sources.
     async fn restore_status_after_cancel(
         &self,
         name: &str,
         prior: Option<crate::status::ResearchStatus>,
+        keep_counts: bool,
     ) {
         let status = prior
             .filter(|s| *s != crate::status::ResearchStatus::InProgress)
@@ -1391,7 +1395,12 @@ impl ResearchSession {
                 return;
             }
         }
-        match self.manager.transition_status(name, status).await {
+        let restored = if keep_counts {
+            self.manager.replace_status(name, status).await
+        } else {
+            self.manager.transition_status(name, status).await
+        };
+        match restored {
             Ok(()) | Err(ResearchError::NotFound(..)) => {}
             Err(e) => {
                 tracing::warn!(name, error = %e, "research: could not reset a cancelled run's status");
@@ -1424,7 +1433,8 @@ impl ResearchSession {
         self.collect_seed_inputs(config, &observer, &mut state)
             .await?;
         state.seed_entries = state.web_queries.len();
-        let (item, stored_invocation) = self.open_research_item(name_str, config, &state).await?;
+        let (item, stored_invocation, _) =
+            self.open_research_item(name_str, config, &state).await?;
         state.collection.clone_from(&item.collection);
         state.tags.clone_from(&item.tags);
         let (mut router, router_observer) = Self::init_router(name_str, config, &state, &observer);
@@ -1775,13 +1785,14 @@ impl ResearchSession {
     /// * `state` - supplies the resolved title and topic.
     ///
     /// # Returns
-    /// The item and the invocation stored in its frontmatter before this run.
+    /// The item, the invocation stored in its frontmatter before this run, and
+    /// the report as it was when this changed it.
     async fn open_research_item(
         &self,
         name_str: &str,
         config: &SessionConfig,
         state: &RunState,
-    ) -> Result<(ResearchItem, Option<String>)> {
+    ) -> Result<(ResearchItem, Option<String>, Option<ReportBefore>)> {
         // -- Create / load the on-disk item ------------------------------
         let item_exists = ResearchIo::item_exists(self.manager.root(), &state.name).await;
         let mut item = if item_exists {
@@ -1817,10 +1828,11 @@ impl ResearchSession {
             ResearchKind::Report => None,
             ResearchKind::Compare | ResearchKind::Track => config.invocation.as_deref(),
         };
-        self.manager
+        let before = self
+            .manager
             .start_run(name_str, config.recipe.kind, invocation)
             .await?;
-        Ok((item, stored_invocation))
+        Ok((item, stored_invocation, before))
     }
 
     /// Create the mode-aware tier router and its session-event bridge.

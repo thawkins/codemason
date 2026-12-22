@@ -551,6 +551,17 @@ impl ResearchIo {
         captured_at: DateTime<Utc>,
         cloak_urls: bool,
     ) -> String {
+        Self::references_index_table(sources, captured_at, cloak_urls, &sanitize_inline)
+    }
+
+    /// [`Self::render_references_index_table`] with `text` making what a page
+    /// says of itself, its title and author, safe for a cell.
+    pub(crate) fn references_index_table(
+        sources: &[Source],
+        captured_at: DateTime<Utc>,
+        cloak_urls: bool,
+        text: &dyn Fn(&str) -> String,
+    ) -> String {
         if sources.is_empty() {
             return format!(
                 "| # | Type | Media | Language | Path/URL | Title | Author | Published | Relevance | Search tool | Engine | Captured |\n\
@@ -576,9 +587,9 @@ impl ResearchIo {
             } else {
                 sanitize_inline(source.path_or_url())
             };
-            let title = sanitize_inline(source.title());
+            let title = text(source.title());
             let author = match source.author() {
-                Some(a) if !a.is_empty() => format!("[{}]", sanitize_inline(a)),
+                Some(a) if !a.is_empty() => format!("[{}]", text(a)),
                 _ => "-".to_string(),
             };
             let published = source
@@ -705,6 +716,25 @@ pub fn cloak_url(value: &str) -> String {
         }
     }
     format!("`{cloaked}`")
+}
+
+/// `text` with each web address in it defanged as [`cloak_url`] does, from the
+/// scheme to the end of its word.
+pub(crate) fn cloak_addresses(text: &str) -> String {
+    let cloaked = |word: &str| {
+        let lower = word.to_ascii_lowercase();
+        let schemes = ["http://", "https://"];
+        let Some(start) = schemes.iter().filter_map(|s| lower.find(s)).min() else {
+            return word.to_string();
+        };
+        let mut address = word[start..].replace('.', "[.]");
+        // An address can hold another one.
+        while let Some(at) = address.to_ascii_lowercase().find("http") {
+            address.replace_range(at..at + 4, "hxxp");
+        }
+        format!("{}{address}", &word[..start])
+    };
+    text.split(' ').map(cloaked).collect::<Vec<_>>().join(" ")
 }
 
 /// Case-insensitively strip `scheme` from the front of `url`, returning the

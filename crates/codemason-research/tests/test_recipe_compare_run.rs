@@ -10,7 +10,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use codemason_research::recipe::compare::{CellState, Comparison, load_comparison, render_report};
 use codemason_research::recipe::{Alternative, RecipePlan};
 use codemason_research::{
-    AskModel, NoopAnalysisEngine, RecipeEvent, RecipeGate, ResearchError, ResearchItem,
+    AskModel, NoopAnalysisEngine, RecipeEvent, RecipeGate, ResearchError, ResearchIo, ResearchItem,
     ResearchKind, ResearchManager, ResearchRunRequest, ResearchSession, ResearchStatus,
     ReviewDecision, RunCancel, RunOutcome, SessionConfig, SessionEvent, SessionObserver,
     StageState, WebFetchTool, WebFetchedPage, WebGatherer, WebSearchHit, WebSearchTool,
@@ -80,9 +80,10 @@ struct Web {
     pages: Vec<Page>,
     /// A search whose query holds this fails.
     broken: Option<&'static str>,
-    /// How long each fetch takes.
     /// How long a page about one car takes.
     slow: Duration,
+    /// The title of every page, instead of a plain one.
+    title: Option<&'static str>,
     searched: Mutex<Vec<String>>,
     fetched: Mutex<Vec<String>>,
 }
@@ -141,7 +142,7 @@ impl WebFetchTool for Web {
         Ok(WebFetchedPage {
             published_at: page.published_at,
             url: url.into(),
-            title: "Small SUV vehicles".into(),
+            title: self.title.unwrap_or("Small SUV vehicles").into(),
             body: Arc::from(format!("{}\n{filler}", page.body)),
             content_type: None,
             page_type: None,
@@ -167,6 +168,8 @@ struct Model {
     named: Vec<&'static str>,
     /// An ask whose prompt holds this fails.
     fails_on: Option<&'static str>,
+    /// An ask whose prompt holds this takes this long.
+    slow_on: Option<(&'static str, Duration)>,
     /// Stop the run at the first ask whose prompt holds this.
     stops_on: Option<(&'static str, RunCancel)>,
     asked: Mutex<Vec<String>>,
@@ -262,6 +265,11 @@ impl AskModel for Model {
         {
             cancel.cancel();
             tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+        if let Some((text, wait)) = self.slow_on
+            && prompt.contains(text)
+        {
+            tokio::time::sleep(wait).await;
         }
         if self.fails_on.is_some_and(|text| prompt.contains(text)) {
             anyhow::bail!("the model is down");
@@ -424,6 +432,46 @@ impl Run {
             .show("suvs")
             .await
             .unwrap()
+    }
+
+    /// Make the files of the last run those of `date`, as if it had run then.
+    async fn date_back(&self, date: &str) {
+        let today = Utc::now().format("%Y-%m-%d").to_string();
+        for prefix in ["RESEARCH-", "CORPA-", "COMPARISON-"] {
+            for path in self.files(prefix) {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let dated = text.replace(&format!("created: {today}"), &format!("created: {date}"));
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                std::fs::remove_file(&path).unwrap();
+                std::fs::write(path.with_file_name(name.replace(&today, date)), dated).unwrap();
+            }
+        }
+        let manager = ResearchManager::new(self.root());
+        manager.refresh_index().await.unwrap();
+    }
+
+    /// The name and content of every report file.
+    fn dated_files(&self) -> Vec<(PathBuf, String)> {
+        let prefixes = ["RESEARCH-", "CORPA-", "COMPARISON-"];
+        let files = prefixes.iter().flat_map(|prefix| self.files(prefix));
+        files
+            .map(|path| (path.clone(), std::fs::read_to_string(path).unwrap()))
+            .collect()
+    }
+
+    /// The report that Open shows.
+    async fn opened(&self) -> PathBuf {
+        let item = self.item().await;
+        ResearchIo::resolve_research_md(&self.root(), &item.name, item.created_at)
+            .await
+            .unwrap()
+    }
+
+    /// The reports in which a search finds `text`.
+    async fn found(&self, text: &str) -> Vec<PathBuf> {
+        let manager = ResearchManager::new(self.root());
+        let hits = manager.search(text, 10).await.unwrap();
+        hits.into_iter().map(|hit| hit.path).collect()
     }
 
     /// The bodies of the pages kept in `sources/`.
@@ -909,15 +957,16 @@ async fn test_the_type_is_on_disk_after_a_finished_run() {
 async fn test_a_failed_update_keeps_the_earlier_files() {
     let mut run = Run::new(car_web(), Model::default());
     run.go(PROMPT, "").await.expect("the first run");
-    let comparison = run.only("COMPARISON-");
+    let before = run.dated_files();
     run.model = Some(Arc::new(Model {
         fails_on: Some(READ),
         ..Model::default()
     }));
     let error = run.go(PROMPT, "").await.unwrap_err().to_string();
     assert!(error.contains("the model is down"), "{error}");
-    assert_eq!(run.only("COMPARISON-"), comparison);
+    assert_eq!(run.dated_files(), before);
     assert!(run.only("RESEARCH-").contains("## Ranking"));
+    assert!(!run.only("RESEARCH-").contains("sources: 0"));
     let states = run.events.stages();
     assert_eq!(states[3].0, StageState::Failed, "{states:?}");
     assert!(states[3].1.contains("the model is down"), "{states:?}");
@@ -1205,4 +1254,212 @@ async fn test_load_comparison_reads_edited_files_and_refuses_newer_ones() {
     let gone = path.with_file_name("COMPARISON-2000-01-01.json");
     let error = load_comparison(&gone).unwrap_err().to_string();
     assert!(error.contains("COMPARISON-2000-01-01.json"), "{error}");
+}
+
+// --- a run on a later day --------------------------------------------------
+
+const FIRST_DAY: &str = "2026-01-02";
+
+/// The files of `before` are as they were.
+fn assert_unchanged(before: &[(PathBuf, String)]) {
+    for (path, text) in before {
+        assert_eq!(
+            &std::fs::read_to_string(path).unwrap(),
+            text,
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_a_later_update_is_what_opens_and_is_searched() {
+    let mut run = Run::new(car_web(), Model::default());
+    run.go(PROMPT, "").await.expect("the first run");
+    run.date_back(FIRST_DAY).await;
+    let before = run.dated_files();
+    assert_eq!(before.len(), 3);
+
+    let mut web = car_web();
+    for page in &mut web.pages {
+        page.body = page.body.replace("20,000 GBP", "77,777 GBP");
+    }
+    run.web = Arc::new(web);
+    run.go(PROMPT, "").await.expect("the update");
+
+    assert_unchanged(&before);
+    let newest = run.files("RESEARCH-").pop().unwrap();
+    assert_ne!(newest, before[0].0);
+    assert_eq!(run.opened().await, newest);
+    assert_eq!(run.found("77,777").await, std::slice::from_ref(&newest));
+    let manager = ResearchManager::new(run.root());
+    let listed = manager.list(false).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, ResearchStatus::Complete);
+    assert_eq!(listed[0].created_at.date_naive(), Utc::now().date_naive());
+
+    // A third run on the same day leaves the first report alone too.
+    run.go(PROMPT, "").await.expect("another update");
+    assert_unchanged(&before);
+    assert_eq!(run.opened().await, newest);
+}
+
+#[tokio::test]
+async fn test_a_later_update_that_fails_or_stops_keeps_the_good_report() {
+    for stops in [false, true] {
+        let mut run = Run::new(car_web(), Model::default());
+        run.go(PROMPT, "").await.expect("the first run");
+        run.date_back(FIRST_DAY).await;
+        let before = run.dated_files();
+        run.model = Some(Arc::new(Model {
+            fails_on: (!stops).then_some(READ),
+            stops_on: stops.then(|| (READ, run.cancel.clone())),
+            ..Model::default()
+        }));
+        run.go(PROMPT, "").await.expect_err("no update");
+
+        assert_eq!(run.dated_files(), before, "stops: {stops}");
+        assert_eq!(run.opened().await, before[0].0);
+        assert_eq!(run.found("20,000 GBP").await, [before[0].0.clone()]);
+        assert_eq!(run.item().await.status, ResearchStatus::Complete);
+    }
+}
+
+#[tokio::test]
+async fn test_an_item_stopped_on_one_day_is_completed_on_another() {
+    let mut run = Run::new(car_web(), Model::default());
+    run.model = Some(Arc::new(Model {
+        stops_on: Some((READ, run.cancel.clone())),
+        ..Model::default()
+    }));
+    run.go(PROMPT, "").await.expect_err("stopped");
+    run.date_back(FIRST_DAY).await;
+    let before = run.dated_files();
+
+    run.cancel = RunCancel::new();
+    run.model = Some(Arc::new(Model::default()));
+    run.go(PROMPT, "").await.expect("the update");
+
+    assert_unchanged(&before);
+    let newest = run.files("RESEARCH-").pop().unwrap();
+    assert_ne!(newest, before[0].0);
+    assert_eq!(run.opened().await, newest);
+    assert_eq!(run.found("20,000 GBP").await, [newest]);
+    assert_eq!(run.item().await.status, ResearchStatus::Complete);
+}
+
+#[tokio::test]
+async fn test_a_file_that_cannot_be_written_leaves_no_run_in_progress() {
+    // A new item, whose pages cannot be saved.
+    let mut run = Run::new(car_web(), Model::default());
+    run.model = Some(Arc::new(Model {
+        stops_on: Some((READ, run.cancel.clone())),
+        ..Model::default()
+    }));
+    run.go(PROMPT, "").await.expect_err("stopped");
+    let sources = run.item_dir().join("sources");
+    std::fs::remove_dir_all(&sources).unwrap();
+    std::fs::write(&sources, "in the way").unwrap();
+    run.cancel = RunCancel::new();
+    run.model = Some(Arc::new(Model::default()));
+    let error = run.go(PROMPT, "").await.unwrap_err();
+    assert!(matches!(error, ResearchError::Io(_)), "{error}");
+    assert_eq!(run.item().await.status, ResearchStatus::Draft);
+
+    // A finished item, whose comparison cannot be saved.
+    let run = Run::new(car_web(), Model::default());
+    run.go(PROMPT, "").await.expect("the first run");
+    let comparison = run.files("COMPARISON-").remove(0);
+    std::fs::remove_file(&comparison).unwrap();
+    std::fs::create_dir(&comparison).unwrap();
+    let error = run.go(PROMPT, "").await.unwrap_err();
+    assert!(matches!(error, ResearchError::Io(_)), "{error}");
+    assert_eq!(run.item().await.status, ResearchStatus::Complete);
+    assert!(!run.only("RESEARCH-").contains("sources: 0"));
+}
+
+// --- the time for the second look ------------------------------------------
+
+#[tokio::test]
+async fn test_gaps_left_for_lack_of_time_are_owned_up_to() {
+    let slow = Duration::from_secs(5);
+    let boot = "The Ford Puma boot space is";
+    let without_range = || {
+        let mut web = car_web();
+        web.pages
+            .retain(|page| page.url != "https://b.com/Ford-Puma");
+        web
+    };
+    // The first page found in the gap round leaves a gap for the second one.
+    let mut two_rounds = without_range();
+    for page in &mut two_rounds.pages {
+        if page.url == "https://a.com/Ford-Puma" {
+            page.body = "Our Ford Puma review.\nThe Ford Puma price is 1 GBP.".into();
+        }
+    }
+    let mut late = car_page(
+        "https://c.com/Ford-Puma",
+        "Ford Puma",
+        &[("boot space", "456 litres")],
+    );
+    late.found_by = "Ford Puma boot space range".into();
+    two_rounds.pages.push(late);
+    let cases = [
+        ("before the first round", without_range(), "", true),
+        ("between the rounds", two_rounds, "--depth deep", true),
+        ("no gaps", car_web(), "", false),
+    ];
+    for (case, web, flags, noted) in cases {
+        let run = Run::new(
+            web,
+            Model {
+                slow_on: Some((boot, slow)),
+                ..Model::default()
+            },
+        );
+        run.go(PROMPT, &format!("--web-time 4 {flags}"))
+            .await
+            .expect("the run finishes");
+        let report = run.only("RESEARCH-");
+        assert_eq!(report.contains("time limit"), noted, "{case}: {report}");
+    }
+}
+
+// --- hostile pages ---------------------------------------------------------
+
+#[tokio::test]
+async fn test_nothing_a_page_says_is_live_in_the_companion() {
+    const HOSTILE: &str = "![x](https://evil.test/p.png)";
+    for cloak in [false, true] {
+        let cars = [HOSTILE, "Ford Puma"];
+        let mut undated = round_up("https://old.com/![y](https://evil.test/d.png)", &cars);
+        undated.published_at = None;
+        let mut web = Web::new(vec![
+            round_up("https://one.com/best", &cars),
+            round_up("https://two.com/best", &cars),
+            undated,
+            car_page("https://a.com/x", HOSTILE, &[("price", "1 GBP")]),
+            car_page("https://a.com/puma", "Ford Puma", &[("price", "2 GBP")]),
+        ]);
+        web.title = Some("![z](https://evil.test/t.png) | [w](https://evil.test/w)");
+        let run = Run::new(web, Model::default());
+        let flags = if cloak { "--url-cloak" } else { "" };
+        run.go(PROMPT, &format!("--age 30d {flags}"))
+            .await
+            .expect("the run finishes");
+        let corpa = run.only("CORPA-");
+        let search = corpa.lines().find(|line| line.starts_with("- !"));
+        assert!(search.is_some(), "the option is searched for: {corpa}");
+        let dropped = corpa.split("## Dropped Pages").nth(1).unwrap();
+        assert!(dropped.contains("old"), "the page is dropped: {corpa}");
+        for mark in ["![", "[w](", "[x](", "[y](", "[z]("] {
+            assert!(!corpa.contains(mark), "{mark} in {corpa}");
+        }
+        assert!(!corpa.contains("](https://evil.test"), "{corpa}");
+        if cloak {
+            for address in ["https", "http:", "evil.test", "old.com"] {
+                assert!(!corpa.contains(address), "{address} in {corpa}");
+            }
+        }
+    }
 }
