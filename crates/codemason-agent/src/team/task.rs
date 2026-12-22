@@ -33,7 +33,7 @@ pub enum TaskStatus {
     InProgress,
     /// Successfully completed.
     Completed,
-    /// Cancelled by the lead.
+    /// Cancelled by the lead, or given up by its owner ([`TaskStore::give_up`]).
     Cancelled,
 }
 
@@ -80,7 +80,8 @@ impl TaskStatus {
     /// The *ownership* restrictions that narrow these pairs - completion
     /// requires the owner or the lead (FR-001), releasing an `InProgress` task
     /// requires the owner or the lead, and cancelling an `InProgress` task is the
-    /// lead's alone (FR-005) - are actor checks that the caller applies on top of
+    /// lead's alone (FR-005), except that its owner may give it up
+    /// ([`TaskStore::give_up`]) - are actor checks that the caller applies on top of
     /// this table. This function answers only "is this state pair legal", so it
     /// takes no actor.
     ///
@@ -111,6 +112,10 @@ impl TaskStatus {
 }
 
 // -- Task ---------------------------------------------------------------------
+
+/// Start of the [`Task::result`] of a task its owner gave up
+/// ([`TaskStore::give_up`]); the reason follows.
+pub const GAVE_UP_PREFIX: &str = "Gave up: ";
 
 /// A single unit of work in the shared task list.
 ///
@@ -151,7 +156,8 @@ pub struct Task {
     pub completed_by: Option<String>,
     /// Short account of what the completing agent found or changed, given
     /// with the completion. Dependent swarm subtasks receive it in their
-    /// prompts. Omitted from `tasks.json` when absent.
+    /// prompts. A task its owner gave up holds [`GAVE_UP_PREFIX`] and the
+    /// reason instead. Omitted from `tasks.json` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
 }
@@ -219,6 +225,8 @@ impl Task {
     /// `depends_on` lookup is O(1), giving O(D) per claim check (D =
     /// dependency count) instead of the previous O(T * D) when
     /// `completed_ids` was a `Vec<String>`.
+    ///
+    /// [`TeamManager::claim_next_task`]: crate::team::manager::TeamManager::claim_next_task
     #[must_use]
     pub fn is_claimable(&self, completed_ids: &std::collections::HashSet<String>) -> bool {
         self.status == TaskStatus::Pending
@@ -270,7 +278,7 @@ impl TaskList {
     /// Validate the whole list, not just each task (M5-T3; spec `teamssetup`
     /// FR-038, FR-039).
     ///
-    /// This is the invariant a write must satisfy, and [`TaskStore::write_locked`]
+    /// This is the invariant a write must satisfy, and `TaskStore::write_locked`
     /// enforces it after every write, so a list that fails here is never
     /// persisted. Three properties are checked, each against the list as a
     /// whole rather than against one task in isolation:
@@ -576,7 +584,7 @@ fn transition_refusal(task_id: &str, from: TaskStatus, to: TaskStatus) -> String
 ///
 /// The helper mutates `list` in memory only. It never touches the disk, so a
 /// refused transition leaves `tasks.json` byte-identical (FR-004) by
-/// construction: the caller has not reached [`TaskStore::write_locked`] yet.
+/// construction: the caller has not reached `TaskStore::write_locked` yet.
 ///
 /// Order of checks:
 ///
@@ -942,6 +950,8 @@ pub fn record_task_result(list: &mut TaskList, mut task: Task, result: Option<&s
 /// `TeamTaskCompletionRejected` with the same facts and the same words the
 /// caller saw. A task that does not exist is still a plain error: there is no
 /// owner to name and the previous release refused it too.
+///
+/// [`TeamManager::complete_task`]: crate::team::manager::TeamManager::complete_task
 pub fn complete_task_in_list(
     list: &mut TaskList,
     task_id: &str,
@@ -1103,7 +1113,7 @@ fn claim_status_refusal(task_id: &str, status: TaskStatus) -> String {
 ///
 /// The helper mutates `list` in memory only. It never touches the disk, so a
 /// refused claim leaves `tasks.json` byte-identical by construction: the caller
-/// has not reached [`TaskStore::write_locked`] yet.
+/// has not reached `TaskStore::write_locked` yet.
 ///
 /// # Claim rule
 ///
@@ -1137,6 +1147,8 @@ fn claim_status_refusal(task_id: &str, status: TaskStatus) -> String {
 /// non-pending status (`cancelled` and `completed` both name their own status),
 /// an unsatisfied dependency, or a different task already in progress for this
 /// agent.
+///
+/// [`TeamManager::claim_next_task`]: crate::team::manager::TeamManager::claim_next_task
 pub fn claim_task_in_list(
     list: &mut TaskList,
     target: Option<&str>,
@@ -1266,12 +1278,12 @@ fn cancel_status_refusal(task_id: &str, status: TaskStatus) -> String {
 ///
 /// The helper mutates `list` in memory only. It never touches the disk, so a
 /// refused cancellation leaves `tasks.json` byte-identical by construction
-/// (FR-004): the caller has not reached [`TaskStore::write_locked`] yet.
+/// (FR-004): the caller has not reached `TaskStore::write_locked` yet.
 ///
 /// # Cancellation rule
 ///
 /// * **Which statuses may be cancelled.** Only `Pending` and `InProgress`
-///   (FR-005). Both terminal statuses are refused by [`cancel_status_refusal`],
+///   (FR-005). Both terminal statuses are refused by `cancel_status_refusal`,
 ///   naming the status the task holds, so cancelling a completed task reports
 ///   `completed` and re-cancelling a cancelled one reports `cancelled` rather
 ///   than pretending it was pending (FR-006).
@@ -1283,7 +1295,8 @@ fn cancel_status_refusal(task_id: &str, status: TaskStatus) -> String {
 /// * **Assignment.** Cancellation leaves `assigned_to` and `claimed_at` as they
 ///   are: the record of who was doing the abandoned work is worth keeping, and
 ///   clearing the owner would let the task be mistaken for unworked.
-/// * **Actor.** The lead alone may cancel (FR-005). That is an actor check the
+/// * **Actor.** The lead alone may cancel (FR-005), apart from an owner giving
+///   up its own task ([`TaskStore::give_up`]). That is an actor check the
 ///   caller applies before calling this helper, which is actor-independent for
 ///   the same reason [`transition_task`] is.
 ///
@@ -1305,6 +1318,8 @@ fn cancel_status_refusal(task_id: &str, status: TaskStatus) -> String {
 /// # Errors
 ///
 /// The refusal for an unknown task ID or a task in a terminal status.
+///
+/// [`TeamManager::cancel_task`]: crate::team::manager::TeamManager::cancel_task
 pub fn cancel_task_in_list(
     list: &mut TaskList,
     task_id: &str,
@@ -1691,7 +1706,7 @@ impl TaskStore {
     }
 
     /// PERF-023: write-through persistence entry point used by
-    /// [`TeamManager`]'s in-memory `TaskList` cache.
+    /// [`TeamManager`](crate::team::manager::TeamManager)'s in-memory `TaskList` cache.
     ///
     /// Acquires an exclusive `flock`, re-reads the on-disk list, applies
     /// `f` to it, and writes the result back atomically. The re-read +
@@ -1746,6 +1761,8 @@ impl TaskStore {
     /// Return the path to the `tasks.json` file (PERF-023: exposed so the
     /// in-memory cache on [`TeamManager`] can stat it for mtime-based
     /// invalidation without re-opening a `TaskStore`).
+    ///
+    /// [`TeamManager`]: crate::team::manager::TeamManager
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
@@ -2026,6 +2043,50 @@ impl TaskStore {
         drop(lock);
         result?;
         Ok(cancelled)
+    }
+
+    /// Give up `agent_id`'s own in-progress task `task_id` because it could not
+    /// be done: the `team_idle` tool's `gave_up_reason`.
+    ///
+    /// The task is cancelled by [`cancel_task_in_list`] and its result becomes
+    /// [`GAVE_UP_PREFIX`] followed by `reason`, both in one locked write, so no
+    /// reader sees a cancelled task without its reason. The owner made the
+    /// decision, so unlike a lead's cancellation nobody is notified.
+    ///
+    /// # Arguments
+    ///
+    /// * `task_id` - the task to give up.
+    /// * `agent_id` - the caller; only a task it owns can be given up.
+    /// * `reason` - why the task could not be done.
+    ///
+    /// # Returns
+    ///
+    /// The cancelled task, or `None` when `agent_id` does not hold `task_id` in
+    /// progress, in which case nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read or write the task list.
+    pub fn give_up(&self, task_id: &str, agent_id: &str, reason: &str) -> Result<Option<Task>> {
+        let lock = self.acquire_lock(true)?;
+        let raw = if self.path.exists() {
+            fs::read_to_string(&self.path)?
+        } else {
+            String::new()
+        };
+        let mut list: TaskList = parse_task_list(&self.path, &raw, "parse tasks.json")?;
+        if list
+            .in_progress_for(agent_id)
+            .is_none_or(|task| task.id != task_id)
+        {
+            return Ok(None);
+        }
+        let cancelled = cancel_task_in_list(&mut list, task_id, agent_id)?;
+        let result = format!("{GAVE_UP_PREFIX}{reason}");
+        let given_up = record_task_result(&mut list, cancelled.task, Some(&result));
+        Self::write_locked(&self.path, &list)?;
+        drop(lock);
+        Ok(Some(given_up))
     }
 
     /// Assign a `Pending` task straight to `agent_id` in `InProgress` (the

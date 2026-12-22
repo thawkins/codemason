@@ -6,7 +6,7 @@
 //! out itself, and the plain-text renderer's html2text pass draws it as an
 //! ASCII grid.
 //!
-//! Every cell written through [`cell`] is escaped, so a value carrying a `|`
+//! Every cell written through [`cell`](crate::mdtable::cell) is escaped, so a value carrying a `|`
 //! (a shell pipe in a command, an `a|b` in a description) or an embedded line
 //! break cannot split its row into extra columns.
 //!

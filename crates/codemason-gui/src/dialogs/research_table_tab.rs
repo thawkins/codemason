@@ -15,7 +15,7 @@
 //!   the path; every extract also writes a CSV beside the report.
 //!
 //! The tab only draws and reports what was asked
-//! ([`TabAction`](super::research_view_tabs::TabAction)); the viewer runs it.
+//! ([`TabAction`]); the viewer runs it.
 //!
 //! Dependencies: `codemason-app-core` (the extraction state and table),
 //! `egui`, and this crate's Material components.

@@ -73,7 +73,7 @@ pub enum UiCommand {
     /// request to check.
     CheckIt,
     /// Review the pull request the focused session is bound to
-    /// ([`App::review_it`]): the same on-demand review `/review` with no
+    /// (`App::review_it`): the same on-demand review `/review` with no
     /// argument runs, reported in the transcript and posted from a task of its
     /// own. With `vcs.review.enabled` false it saves the switch as on first and
     /// then runs the review; a typed `/review` request keeps the FR-016 answer

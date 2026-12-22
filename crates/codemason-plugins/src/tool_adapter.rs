@@ -6,7 +6,7 @@
 //! `codemason.register_tool({ name, description, parameters, handler })` while
 //! its entry point executes. For each declaration the session layer builds a
 //! [`PluginToolAdapter`] (one per tool per loaded plugin) via
-//! [`register_plugin_tools`]: the adapter implements the existing [`Tool`]
+//! [`PluginManager::register_plugin_tools`]: the adapter implements the existing [`Tool`]
 //! trait so plugin tools are first-class registry members with the
 //! plugin-declared JSON schema (FR-005) under permission domain
 //! `plugin:<pluginid>` (A5).
@@ -157,7 +157,7 @@ impl Tool for PluginToolAdapter {
 impl PluginManager {
     /// All tool names this manager's loaded plugins currently register, in
     /// name order. Combined with the built-in registry list, this forms the
-    /// collision surface checked by [`register_plugin_tools`] (FR-024).
+    /// collision surface checked by `register_plugin_tools` (FR-024).
     #[must_use]
     pub fn registered_plugin_tool_names(&self) -> BTreeSet<String> {
         let mut set = BTreeSet::new();

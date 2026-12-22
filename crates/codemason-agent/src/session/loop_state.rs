@@ -409,7 +409,7 @@ pub const LOOP_WRITE_TOOLS: &[&str] = &[
 /// (spec `teamssetup` FR-014 gates an unapproved teammate's write- and
 /// bash-class calls) refuses the *tool*, because deciding whether a particular
 /// command string mutates the workspace is a heuristic
-/// ([`bash_sub_command_is_write`]) and a gate built on a heuristic is a gate with
+/// (`bash_sub_command_is_write`) and a gate built on a heuristic is a gate with
 /// holes. Name matching follows [`LOOP_WRITE_TOOLS`]: canonical name plus the
 /// registered aliases.
 pub const LOOP_BASH_TOOLS: &[&str] = &["Bash", "run_code"];

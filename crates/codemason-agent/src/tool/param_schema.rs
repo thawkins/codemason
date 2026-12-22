@@ -17,6 +17,8 @@
 //! Only the *property names* are validated. Value types, `enum` membership
 //! and conditional requirements stay with each tool, because those need the
 //! tool's own vocabulary to produce a useful message.
+//!
+//! [`validate_tool_input`]: crate::tool::param_schema::validate_tool_input
 
 use anyhow::Result;
 use serde_json::{Map, Value};

@@ -126,3 +126,81 @@ async fn test_swarm_completion_leaves_synthesis_to_the_leader() {
     );
     std::fs::remove_dir_all(&dir).expect("clean scratch dir");
 }
+
+/// Finalise a swarm whose tasks are `(task status, status of its teammate)`;
+/// returns the app and each task's final status.
+async fn finalise_with(name: &str, rows: &[(TaskStatus, MemberStatus)]) -> (App, Vec<TaskStatus>) {
+    let dir = scratch(name);
+    let mut app = finished_swarm(&dir).await;
+    let team_dir = TeamStore::load_by_name(TEAM, &dir).expect("team").dir;
+    let store = TaskStore::open(&team_dir).expect("task store");
+    store
+        .write_through(|list| {
+            list.tasks.clear();
+            for (index, (status, _)) in rows.iter().enumerate() {
+                let mut task = Task::new(format!("s{index}"), format!("Title s{index}"));
+                task.status = *status;
+                task.assigned_to = Some(format!("tm-00{index}"));
+                list.tasks.push(task);
+            }
+        })
+        .expect("seed tasks");
+    app.session.team_members = rows
+        .iter()
+        .enumerate()
+        .map(|(index, (_, status))| {
+            let mut member = TeamMember::new(
+                format!("swarm-s{index}"),
+                format!("tm-00{index}"),
+                "general",
+            );
+            member.status = *status;
+            member
+        })
+        .collect();
+    finalise(&mut app).await;
+    let tasks = store.read().expect("read tasks").tasks;
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
+    (app, tasks.iter().map(|t| t.status).collect())
+}
+
+/// A teammate that failed did not finish its task: the end of the swarm leaves
+/// that task open and counts it as failed. Idle and stopped teammates' tasks
+/// are completed as before.
+#[tokio::test]
+async fn test_swarm_completion_does_not_complete_a_failed_members_task() {
+    let (app, statuses) = Box::pin(finalise_with(
+        "failed-member",
+        &[
+            (TaskStatus::InProgress, MemberStatus::Failed),
+            (TaskStatus::InProgress, MemberStatus::Idle),
+            (TaskStatus::InProgress, MemberStatus::Stopped),
+        ],
+    ))
+    .await;
+    assert_eq!(
+        statuses,
+        [
+            TaskStatus::InProgress,
+            TaskStatus::Completed,
+            TaskStatus::Completed
+        ]
+    );
+    assert!(chat_contains(&app, "(2 completed, 1 failed/cancelled)"));
+}
+
+/// Each task is counted once: a failed teammate whose task was already
+/// cancelled or completed adds nothing.
+#[tokio::test]
+async fn test_swarm_completion_counts_a_failed_members_closed_task_once() {
+    let (app, _) = Box::pin(finalise_with(
+        "failed-closed",
+        &[
+            (TaskStatus::InProgress, MemberStatus::Failed),
+            (TaskStatus::Cancelled, MemberStatus::Failed),
+            (TaskStatus::Completed, MemberStatus::Failed),
+        ],
+    ))
+    .await;
+    assert!(chat_contains(&app, "(1 completed, 2 failed/cancelled)"));
+}

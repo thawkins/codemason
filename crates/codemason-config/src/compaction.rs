@@ -60,7 +60,7 @@ pub struct CompactionConfig {
     /// When set (e.g. `0.8` = 80%), compaction fires once the effective request
     /// token count exceeds `context_window * threshold`. The value is used
     /// exactly as written, so `0.5` means 50 %. When `None`, the runner falls
-    /// back to the buffer-based trigger described on [`buffer`], which is raised
+    /// back to the buffer-based trigger described on `buffer`, which is raised
     /// to at least 70 % of the context window.
     ///
     /// The effective count is the provider-reported `input_tokens` of the last

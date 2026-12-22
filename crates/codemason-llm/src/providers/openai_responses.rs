@@ -230,7 +230,7 @@ impl ResponsesApiClient {
 
     /// Builds the request body for the Responses API.
     ///
-    /// Delegates to [`build_responses_request_body`], which the Codex client
+    /// Delegates to `build_responses_request_body`, which the Codex client
     /// shares so both Responses-family clients encode the same body.
     ///
     /// Returns `Err(WireLoss)` when the history contains a construct the

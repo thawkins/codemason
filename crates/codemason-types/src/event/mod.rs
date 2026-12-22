@@ -1006,7 +1006,7 @@ pub enum Event {
         /// Agent ID of the resumed teammate.
         agent_id: String,
     },
-    /// A teammate changed [`MemberStatus`].
+    /// A teammate changed `MemberStatus`.
     ///
     /// Spec `teamssetup` FR-035: this is the *complete* record of member status
     /// motion. Every status write publishes exactly one of these carrying the
@@ -1330,13 +1330,13 @@ pub struct RequestIdentity {
 /// secrets. Deriving `Debug` makes every `tracing::debug!("{event:?}")`, every
 /// `.expect()` message, and every panic payload a potential credential leak.
 ///
-/// The rendering below delegates to [`DebugProxy`], which reproduces the
+/// The rendering below delegates to `DebugProxy`, which reproduces the
 /// derived field-by-field shape but replaces credential-bearing fields with
 /// presence flags. The credential-bearing variants are then piped through the
 /// shared [`redact_secrets`](crate::sanitize::redact_secrets) pass, so any
 /// value registered in the secret registry or matching `SECRET_PATTERN` is
 /// masked; every other variant renders content-free via
-/// [`render_event_debug`](crate::event::render_event_debug) and needs no
+/// `render_event_debug` and needs no
 /// redaction pass.
 impl std::fmt::Debug for Event {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -79,7 +79,7 @@ const EXTRACT_LIMITS: ExtractLimits = ExtractLimits {
 
 /// Wall-clock budget for one plugin archive download (ANTIPAT M19).
 ///
-/// Was a bare `from_secs(60)` inside [`download_and_extract`]; naming it keeps
+/// Was a bare `from_secs(60)` inside `download_and_extract`; naming it keeps
 /// the crate's other limits (`MAX_ARCHIVE_BYTES`, `FetchLimits::DEFAULT_TIMEOUT`)
 /// company.
 pub const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(1);

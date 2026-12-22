@@ -5,8 +5,8 @@
 //! may call. Entries are resolved by comparing them, case-insensitively, with the
 //! names the [`ToolRegistry`] holds: [`super::build_allowed_tool_set`] stores each
 //! entry under its **registry name** and the per-step filter compares names with
-//! [`eq_ignore_ascii_case`]. [`unresolved_allowed_tools`] is the same comparison,
-//! made once when the restriction is applied.
+//! [`eq_ignore_ascii_case`](str::eq_ignore_ascii_case). [`unresolved_allowed_tools`] is the same
+//! comparison, made once when the restriction is applied.
 //!
 //! ## Two spellings resolve to one name
 //!
@@ -49,7 +49,7 @@
 //! times in one session, and a naive `warn!` at the invocation site would repeat
 //! the same sentence and train the reader to ignore it. The ledger is process-wide
 //! and poison-tolerant, matching the other `OnceLock` registries in this crate (see
-//! [`super::alias_table::report_unresolved_targets_once`] and
+//! `super::alias_table::report_unresolved_targets_once` and
 //! [`crate::hooks::report_retired_matcher_spellings_once`]), so a second run of the
 //! same skill is silent while a *different* skill naming the same stale entry still
 //! reports - that skill has its own manifest to fix.
@@ -68,6 +68,11 @@
 //! loader starts reading such a key it should call
 //! [`report_unresolved_allowed_tools_once`] with the profile's name, and the ledger
 //! keeps the two reports distinct.
+//!
+//! [`report_unresolved_allowed_tools_once`]:
+//! crate::tool::allowed_tools::report_unresolved_allowed_tools_once
+//! [`unresolved_allowed_tools`]: crate::tool::allowed_tools::unresolved_allowed_tools
+//! [`super::build_allowed_tool_set`]: crate::tool::build_allowed_tool_set
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock, PoisonError};

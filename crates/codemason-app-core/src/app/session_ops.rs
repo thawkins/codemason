@@ -801,7 +801,7 @@ impl App {
     /// serve the next request.
     ///
     /// FR-010/FR-011: resolves the active model the same way as
-    /// [`App::active_provider_id`] (selected model, then agent model, then
+    /// `App::active_provider_id` (selected model, then agent model, then
     /// the first registry default) and queries the provider registry's
     /// static catalog for its context window. Falls back to the cached
     /// context window recorded during model selection for dynamically
@@ -845,7 +845,7 @@ impl App {
     /// path uses the cached snapshot from [`crate::app::SessionView::context_snapshot_cache`]
     /// instead; this method is the synchronous fallback (first frame) and the
     /// reference implementation the blocking refresh task mirrors via
-    /// [`compute_disk_context_partitions`].
+    /// `compute_disk_context_partitions`.
     pub fn context_partition_snapshot(&self) -> ContextPartitionSnapshot {
         let working_dir = self.cwd_path.clone();
         let config = self.current_config();
@@ -866,7 +866,7 @@ impl App {
     /// Schedule a background refresh of the Context panel snapshot.
     ///
     /// T-013/FR-015: the disk- and SQLite-bound partition computations never
-    /// run on the UI thread. This spawns [`compute_disk_context_partitions`]
+    /// run on the UI thread. This spawns `compute_disk_context_partitions`
     /// on `tokio::task::spawn_blocking`, combining its result with the
     /// UI-thread-safe partitions captured here. Calls are coalesced: while a
     /// refresh is in flight, further scheduling is a no-op. The finished
@@ -1570,6 +1570,8 @@ impl App {
     /// One `bool` per pending question of the focused session, in list order:
     /// `true` once that question's own answer delay has passed. Empty when no
     /// question is pending.
+    ///
+    /// [`SessionView::questions`]: crate::app::session_view::SessionView::questions
     #[must_use]
     pub fn note_questions_shown(&mut self) -> Vec<bool> {
         let now = self.permission_now();
@@ -3862,7 +3864,7 @@ impl App {
     /// Called at the turn boundaries (`MessageEnd` with a non-cancelled finish
     /// reason, and `AgentError`) once the finishing handler has cleared
     /// `is_processing`. Entries are popped from the head so FIFO order is never
-    /// violated (FR-019) and the drain reuses [`App::dispatch_user_message`],
+    /// violated (FR-019) and the drain reuses `App::dispatch_user_message`,
     /// which spawns the turn asynchronously so the UI thread is not blocked
     /// (NFR-004). The counter reflects the decremented length on the next frame
     /// (FR-008).
@@ -3955,7 +3957,7 @@ impl App {
     /// Resume a queue drain that a completed compaction left waiting.
     ///
     /// A `/compact` queued ahead of another entry starts compaction from
-    /// [`App::dispatch_queued_input`] and leaves the boundary busy; compaction
+    /// `App::dispatch_queued_input` and leaves the boundary busy; compaction
     /// emits no `MessageEnd`, so nothing else would come back for the entry
     /// behind it and it would sit in the queue until an unrelated turn
     /// finished. [`App::poll_compaction_result`] raises this marker when it
@@ -6474,6 +6476,9 @@ impl App {
     /// Whether an attachment was removed; an index past the end removes
     /// nothing and is not an error (the strip is drawn from the same list,
     /// which a click can outrun by a frame).
+    ///
+    /// [`SessionView::pending_attachments`]:
+    /// crate::app::session_view::SessionView::pending_attachments
     pub fn remove_pending_attachment(&mut self, index: usize) -> bool {
         if index >= self.session.pending_attachments.len() {
             return false;
@@ -6769,7 +6774,7 @@ impl App {
     /// implement decisions start or re-delegate a turn: resolving mid-turn would
     /// start a second one over the first, and a `Reject` racing a running turn
     /// would overwrite that turn's `cancel_flag`, so a `/stop` would cancel the
-    /// wrong work. The gate reads [`Self::is_input_blocked`] *and*
+    /// wrong work. The gate reads `Self::is_input_blocked` *and*
     /// `cancel_flag`:
     ///
     /// - `is_input_blocked` covers a turn already being processed, either

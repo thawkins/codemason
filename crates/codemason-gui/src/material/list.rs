@@ -79,7 +79,7 @@ const ROW_ICON_SIZE: f32 = 16.0;
 /// the gap after it, in points.
 const ICON_SLOT: f32 = ROW_ICON_SIZE + DENSE_GAP;
 
-/// Space before a [`dense_row`]'s headline, in points: the disclosure slot
+/// Space before a `dense_row`'s headline, in points: the disclosure slot
 /// and the swatch, whether or not the row has either.
 ///
 /// A caller that draws a second line under a dense row indents it by

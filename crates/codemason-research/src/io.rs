@@ -29,7 +29,7 @@
 //! Every run writes its report to `RESEARCH-YYYY-MM-DD.md` and its companion to
 //! `CORPA-YYYY-MM-DD.md`, so a re-run of an existing item (`/research update`)
 //! keeps the earlier report instead of overwriting it (see
-//! [`ResearchIo::dated_research_file_name`]).
+//! `ResearchIo::dated_research_file_name`).
 
 use crate::research_name::ResearchName;
 use crate::source::Source;

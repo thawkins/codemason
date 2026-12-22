@@ -9,7 +9,7 @@
 //! - a header strip saying how many memories the panel lists and how many the
 //!   project holds (the panel lists at most
 //!   `codemason_app_core::app::side_panels`' cap), with their total size;
-//! - one section heading per category ([`heading`]) with its count;
+//! - one section heading per category (`heading`) with its count;
 //! - one card per memory: the category as a
 //!   [badge](crate::material::badge) at the card's left edge, the memory's id,
 //!   confidence and size at the right edge of that line, the memory's content

@@ -297,6 +297,8 @@ pub struct FetchedPage {
 ///     }
 /// }
 /// ```
+///
+/// [`classify_and_extract`]: crate::masterfetch::crawl::classify::classify_and_extract
 #[async_trait::async_trait]
 pub trait CrawlFetcher: Send + Sync {
     /// Fetch a single page and return its classified content + discovered

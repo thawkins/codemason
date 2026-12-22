@@ -701,7 +701,7 @@ enum StoredDock {
 /// Profile pane, removed with the agent-loop profiler.
 const REMOVED_PANES: [&str; 3] = ["ActiveAgents", "Teams", "Profile"];
 
-/// `value`, a stored layout file, without the [`REMOVED_PANES`]: they are
+/// `value`, a stored layout file, without the `REMOVED_PANES`: they are
 /// taken out of every tab group (its `active` index kept in range) and out
 /// of the hidden places, and a hidden place's optional reference to one (its
 /// `anchor`, or the `before` of a tab placement) becomes `null`, so a layout

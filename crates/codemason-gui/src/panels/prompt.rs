@@ -76,7 +76,7 @@
 //! ([`crate::panels::messages::scroll_to_bottom`]), the one before it
 //! ([`COLLAPSE_ALL_LABEL`]) closes every open block
 //! ([`crate::panels::messages::collapse_all`]), and the first ([`ATTACH_MENU_LABEL`],
-//! a `+`) opens the attach menu ([`attach_menu`]). All three are drawn whether
+//! a `+`) opens the attach menu (`attach_menu`). All three are drawn whether
 //! or not they have anything to act on, so the field never moves, and they sit
 //! before the queue counter so none shifts another.
 //!
@@ -358,7 +358,7 @@ impl PromptInput {
     /// The focus to pass to [`crate::keys::KeyRouter::route`]:
     /// [`Focus::Prompt`] while the prompt is focused and editable,
     /// [`Focus::Modal`] while an app-core modal locks it or the sessions
-    /// sidebar has the keyboard, [`Focus::QuestionWidget`] while one of an
+    /// sidebar has the keyboard, `Focus::QuestionWidget` while one of an
     /// inline question widget's controls has the keyboard (FR-023),
     /// [`Focus::Widget`] while another text field has the keyboard, else
     /// [`Focus::Elsewhere`].

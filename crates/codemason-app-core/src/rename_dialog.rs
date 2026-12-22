@@ -3,7 +3,7 @@
 //!
 //! One text field holding the session's current title, selected so typing
 //! replaces it; `Enter` saves the name through
-//! [`App::rename_session_by_id`] and `Esc` cancels. The dialog replaces the
+//! `App::rename_session_by_id` and `Esc` cancels. The dialog replaces the
 //! `/session rename <title>` line the menu and `F2` used to type into the
 //! prompt: that line landed in the prompt of whichever session was focused -
 //! or waited in the input queue behind a running turn - and had to be sent as

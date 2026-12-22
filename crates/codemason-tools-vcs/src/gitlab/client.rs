@@ -62,7 +62,7 @@ impl GitLabClient {
     /// jobs list longer than one `per_page` window) use this; everything else
     /// uses [`Self::get`].
     ///
-    /// A 429 response is retried up to [`MAX_RATE_LIMIT_RETRIES`] times,
+    /// A 429 response is retried up to `MAX_RATE_LIMIT_RETRIES` times,
     /// honouring the `Retry-After` header, before the call ultimately fails.
     ///
     /// # Errors

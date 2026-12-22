@@ -162,7 +162,7 @@ impl Provider for GeminiProvider {
         Ok(models)
     }
 
-    /// Creates a [`GeminiClient`] configured with the given API key and optional base URL.
+    /// Creates a `GeminiClient` configured with the given API key and optional base URL.
     ///
     /// # Errors
     ///

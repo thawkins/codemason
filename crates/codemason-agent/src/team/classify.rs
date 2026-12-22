@@ -186,7 +186,7 @@ pub fn strip_explicit_agent_type_hint(text: &str) -> String {
 
 /// Infer an agent type from free-form task text.
 ///
-/// Performs case-insensitive keyword matching against [`KEYWORD_MAP`].
+/// Performs case-insensitive keyword matching against `KEYWORD_MAP`.
 /// Returns [`DEFAULT_AGENT_TYPE`] when no keyword matches.
 #[must_use]
 pub fn infer_agent_type(text: &str) -> String {

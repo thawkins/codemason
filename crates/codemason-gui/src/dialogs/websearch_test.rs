@@ -151,7 +151,7 @@ fn state_id() -> Id {
 ///
 /// The probe runs the same diagnostic `/websearch test` runs, on the window's
 /// own runtime so the UI thread never waits for the network. A caller with no
-/// runtime ([`open_failed`]'s message) still gets the dialog: it reports why it
+/// runtime (`open_failed`'s message) still gets the dialog: it reports why it
 /// has nothing to show instead of appearing to hang.
 ///
 /// # Arguments
@@ -195,7 +195,7 @@ pub fn open(ctx: &egui::Context, runtime: Option<&Handle>) {
 ///
 /// This is the entry point for a caller that has the probe's answer without
 /// running it: a test seeding the cards it asserts on, and
-/// [`open_failed`]'s mirror for a report that came from somewhere else.
+/// `open_failed`'s mirror for a report that came from somewhere else.
 ///
 /// # Arguments
 ///

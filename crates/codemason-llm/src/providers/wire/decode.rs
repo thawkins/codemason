@@ -30,7 +30,7 @@
 //! requires - the provider layer must not decode them.
 //!
 //! The accumulator does hold a whole-argument call, but only one the provider
-//! hands over in a single frame and asks to be deferred ([`defer`](ToolCallAccumulator::defer),
+//! hands over in a single frame and asks to be deferred ([`defer`],
 //! Gemini's `functionCall`): the string already exists, so keeping it copies
 //! nothing that was not already allocated.
 //!
@@ -94,6 +94,10 @@
 //! request, and a replayed history carries both ids. A closed call stays in the
 //! ledger for the same reason - two sequential calls in one response collide just as
 //! two parallel ones do.
+//!
+//! [`defer`]: crate::providers::wire::decode::ToolCallAccumulator::defer
+//! [`StreamEvent`]: codemason_types::llm::StreamEvent
+//! [`ToolCallAccumulator`]: crate::providers::wire::decode::ToolCallAccumulator
 
 use super::{StreamKeying, ToolWireProfile};
 use crate::llm::StreamEvent;
@@ -101,7 +105,7 @@ use crate::llm::StreamEvent;
 /// The key that identifies the tool call a stream frame belongs to (FR-004).
 ///
 /// Which variant a provider passes is decided by what its frame supplies
-/// ([`stream_key`]) and, for the fallback, by the family's [`StreamKeying`]; the
+/// (`stream_key`) and, for the fallback, by the family's [`StreamKeying`]; the
 /// accumulator records the key so a later end frame can name the call an earlier
 /// start frame opened, whatever order the frames arrive in.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

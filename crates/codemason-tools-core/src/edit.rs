@@ -697,7 +697,7 @@ async fn create_file(
 
 /// Build a `cat -n`-style line-numbered snippet of `content` centred on the
 /// edited byte range `[change_start, change_end)` with at least
-/// [`SNIPPET_CONTEXT_LINES`] lines of context before and after, clamped to the
+/// `SNIPPET_CONTEXT_LINES` lines of context before and after, clamped to the
 /// file boundaries (FR-008).
 #[must_use]
 pub fn build_snippet(content: &str, change_start: usize, change_end: usize) -> String {

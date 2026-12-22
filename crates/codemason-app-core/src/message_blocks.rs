@@ -465,7 +465,7 @@ pub enum TranscriptBlock {
     /// activity line and the counters, with the log one click away. The block
     /// carries the run's *name* rather than a snapshot, because the tracker in
     /// [`App::research_progress`](crate::app::App::research_progress) is the
-    /// one source of truth; [`part_block`] keeps the message text beside it so
+    /// one source of truth; `part_block` keeps the message text beside it so
     /// a frontend that no longer holds the run has the log to fall back on.
     ResearchRun {
         /// The run's name, as the message's first line spells it.

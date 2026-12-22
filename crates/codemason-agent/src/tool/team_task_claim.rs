@@ -99,44 +99,47 @@ impl Tool for TeamTaskClaimTool {
             // Claim a specific task by ID. The claim hook and the
             // `TeamTaskClaimed` event fire from the claim itself (FR-017), so
             // nothing here has to publish or run a hook.
-            match store.claim_specific(task_id, &agent_id).await {
-                Ok(task) => {
-                    // M8-T3: update the claiming member's current_task_id
-                    // so team_status and the TUI can show what they're working on.
-                    // PERF-017: combine this config write with the claim
-                    // write by doing a single `TeamStore::load` + `save`
-                    // cycle instead of a separate load per field.
-                    if let Err(e) = crate::team::TeamStore::update(&team_dir, |config| {
-                        if let Some(m) = config.member_by_id_mut(&agent_id) {
-                            m.current_task_id = Some(task.id.clone());
-                        }
-                        Ok(())
-                    }) {
-                        tracing::warn!(agent_id = %agent_id, error = %e,
-                            "team_task_claim: could not record the claimed task on the roster");
+            //
+            // Issue #70: the claim and the roster update run as one task
+            // spawned before any await, so a cancelled call cannot leave a
+            // claimed task missing from the claimer's roster entry.
+            let claim = {
+                let team_dir = team_dir.clone();
+                let task_id = task_id.to_string();
+                let agent_id = agent_id.clone();
+                super::team_write_job::run_detached(async move {
+                    let claim = TaskStore::open(&team_dir)?
+                        .claim_specific(&task_id, &agent_id)
+                        .await;
+                    if let Ok(task) = &claim {
+                        record_current_task(&team_dir, &agent_id, &task.id);
                     }
-                    Ok(ToolOutput {
-                        content: format!(
-                            "Claimed task '{}'.\nTitle: {}\nDescription: {}\nDependencies: {}",
-                            task.id,
-                            task.title,
-                            task.description,
-                            if task.depends_on.is_empty() {
-                                "none".to_string()
-                            } else {
-                                task.depends_on.join(", ")
-                            }
-                        ),
-                        metadata: Some(json!({
-                            "team_name": team_name,
-                            "claimed": true,
-                            "task_id": task.id,
-                            "title": task.title,
-                            "description": task.description,
-                            "agent_id": agent_id
-                        })),
-                    })
-                }
+                    Ok(claim)
+                })
+                .await?
+            };
+            match claim {
+                Ok(task) => Ok(ToolOutput {
+                    content: format!(
+                        "Claimed task '{}'.\nTitle: {}\nDescription: {}\nDependencies: {}",
+                        task.id,
+                        task.title,
+                        task.description,
+                        if task.depends_on.is_empty() {
+                            "none".to_string()
+                        } else {
+                            task.depends_on.join(", ")
+                        }
+                    ),
+                    metadata: Some(json!({
+                        "team_name": team_name,
+                        "claimed": true,
+                        "task_id": task.id,
+                        "title": task.title,
+                        "description": task.description,
+                        "agent_id": agent_id
+                    })),
+                }),
                 Err(e) => {
                     let err_msg = e.to_string();
 
@@ -166,7 +169,25 @@ impl Tool for TeamTaskClaimTool {
             }
         } else {
             // Claim the next available task
-            let (claimed, already_had) = store.claim_next(&agent_id).await?;
+            //
+            // Issue #70: the claim and the roster update run as one task
+            // spawned before any await, as for a specific claim above.
+            let (claimed, already_had) = {
+                let team_dir = team_dir.clone();
+                let agent_id = agent_id.clone();
+                super::team_write_job::run_detached(async move {
+                    let (claimed, already_had) =
+                        TaskStore::open(&team_dir)?.claim_next(&agent_id).await?;
+                    if let Some(task) = claimed.as_ref().filter(|_| !already_had) {
+                        // M8-T3: update the claiming member's current_task_id.
+                        // The `TeamTaskClaimed` event and the `TaskClaimed`
+                        // hook fire from the claim itself (FR-017).
+                        record_current_task(&team_dir, &agent_id, &task.id);
+                    }
+                    Ok((claimed, already_had))
+                })
+                .await?
+            };
 
             match claimed {
                 None => {
@@ -211,7 +232,8 @@ impl Tool for TeamTaskClaimTool {
                         content: format!(
                             "[!] You already have task '{}' in progress.\n\
                                            Title: {}\nDescription: {}\n\
-                                           You must call `team_task_complete` for this task before claiming another.",
+                                           You must call `team_task_complete` for this task before claiming another, \
+                                           or, if it cannot be done, give it up with `team_idle` and `gave_up_reason`.",
                             task.id, task.title, task.description
                         ),
                         metadata: Some(json!({
@@ -225,18 +247,7 @@ impl Tool for TeamTaskClaimTool {
                     })
                 }
                 Some(task) => {
-                    // M8-T3: update the claiming member's current_task_id.
-                    // The `TeamTaskClaimed` event and the `TaskClaimed` hook
-                    // fire from the claim itself (FR-017).
-                    if let Err(e) = crate::team::TeamStore::update(&team_dir, |config| {
-                        if let Some(m) = config.member_by_id_mut(&agent_id) {
-                            m.current_task_id = Some(task.id.clone());
-                        }
-                        Ok(())
-                    }) {
-                        tracing::warn!(agent_id = %agent_id, error = %e,
-                            "team_task_claim: could not record the claimed task on the roster");
-                    } // Successfully claimed a new task
+                    // Successfully claimed a new task
                     Ok(ToolOutput {
                         content: format!(
                             "Claimed task '{}'.\nTitle: {}\nDescription: {}\nDependencies: {}",
@@ -261,5 +272,27 @@ impl Tool for TeamTaskClaimTool {
                 }
             }
         }
+    }
+}
+
+/// Record `task_id` as the member's current task on the roster.
+///
+/// M8-T3: lets `team_status` and the TUI show what each member is working
+/// on. PERF-017: one `TeamStore::update` cycle. Best-effort: the claim itself
+/// is already on disk, so a failure is logged rather than returned.
+///
+/// # Arguments
+/// * `team_dir` - the team directory.
+/// * `agent_id` - the claiming member.
+/// * `task_id` - the claimed task.
+fn record_current_task(team_dir: &std::path::Path, agent_id: &str, task_id: &str) {
+    if let Err(e) = crate::team::TeamStore::update(team_dir, |config| {
+        if let Some(m) = config.member_by_id_mut(agent_id) {
+            m.current_task_id = Some(task_id.to_string());
+        }
+        Ok(())
+    }) {
+        tracing::warn!(agent_id = %agent_id, error = %e,
+            "team_task_claim: could not record the claimed task on the roster");
     }
 }

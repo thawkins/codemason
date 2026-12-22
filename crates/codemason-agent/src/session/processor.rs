@@ -592,7 +592,7 @@ async fn permit_resource(
 /// cached array built before the load can never be served after it.
 type ToolDefinitionCacheKey = (u64, bool, AliasTable, AdoptedFingerprint);
 
-/// The adopted-set fingerprint that is part of [`ToolDefinitionCacheKey`]
+/// The adopted-set fingerprint that is part of `ToolDefinitionCacheKey`
 /// (spec `metatoolspec` FR-003, FR-008).
 ///
 /// `epoch` identifies the cache epoch (FR-016) and `order` hashes the adopted
@@ -705,6 +705,8 @@ pub struct SessionProcessor {
     /// identical tool calls. After [`TOOL_REPEAT_LIMIT`] identical calls the
     /// guard prompts the user (primary runs) or denies the call with a
     /// corrective observation (subagent / auto-approve runs).
+    ///
+    /// [`TOOL_REPEAT_LIMIT`]: crate::session::permissions::TOOL_REPEAT_LIMIT
     pub tool_repeat_guard: std::sync::Arc<
         parking_lot::Mutex<HashMap<String, crate::session::permissions::RepeatTracker>>,
     >,
@@ -760,7 +762,7 @@ pub struct SessionProcessor {
     /// Uses `OnceLock` so it can be set after the processor is constructed.
     pub spec_manager: std::sync::OnceLock<Arc<codemason_specs::SpecManager>>,
     /// Cached tool definitions for the agent loop. Populated after MCP client
-    /// registration via [`set_mcp_client`] and invalidated when tools change.
+    /// registration via [`set_mcp_client`](Self::set_mcp_client) and invalidated when tools change.
     ///
     /// FR-015: the entry is keyed by `(tool-registry version,
     /// expose_alias_names, the alias table)`, because the advertising switch and
@@ -772,15 +774,17 @@ pub struct SessionProcessor {
     /// Mirrors [`cached_tool_definitions`]: the comma-joined name list is built
     /// once when the definitions cache is populated and reused on every loop
     /// step, avoiding the 111-String-per-step allocation on the hot path.
-    /// Invalidated together with [`cached_tool_definitions`] by
-    /// [`invalidate_tool_cache`].
+    /// Invalidated together with `cached_tool_definitions` by
+    /// [`invalidate_tool_cache`](codemason_llm::providers::tool_cache::invalidate_tool_cache).
+    ///
+    /// [`cached_tool_definitions`]: Self::cached_tool_definitions
     pub cached_tool_names: parking_lot::RwLock<Option<Arc<[String]>>>,
     /// Cached total serialised byte size of the cached tool definitions
-    /// (P-7 / PERF-014). Populated alongside [`cached_tool_definitions`] so
+    /// (P-7 / PERF-014). Populated alongside `cached_tool_definitions` so
     /// the per-step request-size estimate can reuse the sum instead of
     /// re-serialising ~111 `ToolDefinition::parameters` JSON schemas on every
-    /// step. Invalidated together with [`cached_tool_definitions`] by
-    /// [`invalidate_tool_cache`].
+    /// step. Invalidated together with `cached_tool_definitions` by
+    /// [`invalidate_tool_cache`](codemason_llm::providers::tool_cache::invalidate_tool_cache).
     pub cached_tool_definition_bytes: parking_lot::RwLock<Option<u64>>,
     /// H2: cache of warm LLM clients keyed by `provider/model`. Providers
     /// rebuild their `reqwest::Client` (and thus their connection pool / TLS /
@@ -893,6 +897,9 @@ pub struct SessionProcessor {
     /// (termination status `interrupted`). Created by
     /// [`SessionProcessor::start_loop`], removed on termination and by
     /// [`SessionProcessor::clear_loop`].
+    ///
+    /// [`StopCondition::HumanIntervention`]:
+    /// crate::session::loop_state::StopCondition::HumanIntervention
     pub active_loop_interrupts: parking_lot::RwLock<HashMap<String, Arc<AtomicBool>>>,
     /// FR-018 (T-012): the pre-loop workspace capture of each goal-driven
     /// loop run, keyed by session id. Armed lazily by
@@ -952,6 +959,8 @@ pub struct CachedSkillRegistry {
 /// `CODEMASON_CONFIG` or `CODEMASON_CONFIG_CONTENT` was set at load time - when
 /// set, the cache is bypassed on the next load because env vars have no
 /// mtime to track.
+///
+/// [`Config::config_paths`]: codemason_config::config::Config::config_paths
 #[derive(Clone)]
 pub struct CachedConfig {
     /// The resolved configuration wrapped in `Arc` for cheap cloning.
@@ -1187,6 +1196,8 @@ impl SessionProcessor {
     /// previous tracker. The tracker is removed when the loop terminates
     /// (any stop condition) - plain chat turns have no entry and behave
     /// exactly as before.
+    ///
+    /// [`LoopTracker`]: crate::session::loop_state::LoopTracker
     pub async fn start_loop(&self, session_id: &str, mut spec: LoopSpec) {
         // T-003 (FR-013, FR-014): a `None` budget in the spec means "the
         // config default applies" (T-002 semantics); resolve it here so
@@ -1994,6 +2005,11 @@ impl SessionProcessor {
     /// While lazy mode is `off` the session's set is dropped instead and one
     /// debug line is logged: nothing is deferred, so there is no set to keep
     /// (FR-012).
+    ///
+    /// [`EpochReason::ModeChanged`]: crate::tool::lazy_load::EpochReason::ModeChanged
+    /// [`EpochReason::Refresh`]: crate::tool::lazy_load::EpochReason::Refresh
+    /// [`EpochReason::Compaction`]: crate::tool::lazy_load::EpochReason::Compaction
+    /// [`EpochReason::SessionStart`]: crate::tool::lazy_load::EpochReason::SessionStart
     pub fn reset_epoch(&self, session_id: &str, reason: crate::tool::lazy_load::EpochReason) {
         let definitions = self.get_cached_tool_definitions(
             &self.tool_registry,
@@ -2448,7 +2464,7 @@ impl SessionProcessor {
     /// files have changed since the last load.
     ///
     /// Returns the config wrapped in `Arc` so it can be cloned cheaply into
-    /// the per-turn [`TurnClient`] and per-tool-call [`ToolContext`]s.
+    /// the per-turn `TurnClient` and per-tool-call [`ToolContext`]s.
     pub fn load_config_cached(&self) -> Arc<codemason_config::Config> {
         use std::time::SystemTime;
         let env_overrides_present = std::env::var_os("CODEMASON_CONFIG").is_some()
@@ -2953,6 +2969,8 @@ impl SessionProcessor {
     /// - An LLM API call fails
     /// - Tool execution fails and no tool-result recovery is possible
     /// - The processing is cancelled via the cancel flag
+    ///
+    /// [`process_message`]: Self::process_message
     pub async fn process_user_message(
         &self,
         session_id: &str,

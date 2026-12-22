@@ -136,6 +136,8 @@ pub fn capitalize_tool_name(name: &str) -> String {
 /// a session resumed from saved history - FR-028 replays a stored
 /// [`MessagePart::ToolCall`] verbatim, unrewritten - keeps its rich rendering
 /// instead of falling through to the generic argument dump.
+///
+/// [`MessagePart::ToolCall`]: codemason_types::message::MessagePart::ToolCall
 pub fn canonical_tool_name(tool: &str) -> &str {
     match tool {
         "update_file" => "Write",
@@ -2577,6 +2579,8 @@ fn team_result_summary(tool: &str, ctx: &ResultCtx<'_>) -> Option<String> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("unknown");
                 Some(format!("blocked by task '{}'", task_id))
+            } else if let Some(task_id) = out.get("gave_up_task").and_then(|v| v.as_str()) {
+                Some(format!("gave up task '{}'", task_id))
             } else {
                 Some("marked idle".to_string())
             }

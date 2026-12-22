@@ -121,7 +121,7 @@ pub mod storage {
         /// of fields.
         ///
         /// Implementors that support the full Task model should implement
-        /// [`create_task`] directly and leave this method as the provided
+        /// `create_task` directly and leave this method as the provided
         /// default.
         fn create_task_simple(
             &self,
@@ -176,7 +176,7 @@ pub mod storage {
         /// of fields.
         ///
         /// Implementors that support the full Task model should implement
-        /// [`update_task`] directly and leave this method as the provided
+        /// `update_task` directly and leave this method as the provided
         /// default.
         fn update_task_simple(
             &self,

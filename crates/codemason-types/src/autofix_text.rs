@@ -21,14 +21,14 @@ pub const REVIEW_KEY: &str = "review";
 
 /// Status-line wording for a CI failure, e.g. `auto-fix: CI failed (attempt 1/3)`.
 ///
-/// The wake-up prompt's headline uses it too, continuing "on <request>".
+/// The wake-up prompt's headline uses it too, continuing "on `<request>`".
 pub const CI_LABEL: &str = "CI failed";
 /// Status-line wording for a merge conflict.
 pub const CONFLICT_LABEL: &str = "merge conflict";
 /// Status-line wording for new review comments.
 pub const REVIEW_LABEL: &str = "new review comments or discussion notes";
 
-/// Prompt-headline wording for a merge conflict, continuing "on <request>".
+/// Prompt-headline wording for a merge conflict, continuing "on `<request>`".
 pub const CONFLICT_HEADLINE: &str = "the branch has merge conflicts";
 /// Prompt-headline wording for new review comments.
 pub const REVIEW_HEADLINE: &str = "there are new review comments or discussion notes";

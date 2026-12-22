@@ -153,7 +153,7 @@ pub fn image_mime_type(path: &std::path::Path) -> &'static str {
 
 /// Decode `%XX` percent-encoding in a file-URI path component.
 ///
-/// Decodes percent-encoded bytes into raw bytes and constructs a [`PathBuf`].
+/// Decodes percent-encoded bytes into raw bytes and constructs a [`PathBuf`](std::path::PathBuf).
 /// On Unix, raw bytes are preserved via `OsStr::from_bytes` so non-UTF-8 paths
 /// round-trip correctly.  On other platforms, invalid UTF-8 is replaced with
 /// the Unicode replacement character (lossy).
@@ -842,7 +842,7 @@ pub enum ProviderSetupStep {
     },
     /// Choosing which already-configured provider to switch to.
     ///
-    /// Distinct from [`SelectProvider`] which lists *all* providers for first-time
+    /// Distinct from `SelectProvider` which lists *all* providers for first-time
     /// setup. This variant lists only those that have usable credentials, and is
     /// used by the `/model` slash-command flow.
     SelectConfiguredProvider {
@@ -897,6 +897,8 @@ pub enum ProviderSetupStep {
         /// Currently highlighted provider in the multi-selection list.
         selected_provider_index: usize,
         /// In-memory draft [`RouterConfig`] being edited.
+        ///
+        /// [`RouterConfig`]: codemason_llm::providers::router_config::RouterConfig
         draft_config: codemason_llm::providers::router_config::RouterConfig,
         /// Which of the four buckets is active when the right pane is focused.
         active_bucket: codemason_llm::providers::router_config::Tier,
@@ -1704,6 +1706,8 @@ pub struct PendingMergeIt {
 /// Populated when [`Event::LoopChangeSummary`] arrives: the user is offered a
 /// one-key rollback to the pre-loop workspace snapshot. `Enter` accepts
 /// (restores the snapshot), `Esc` declines (changes are kept).
+///
+/// [`Event::LoopChangeSummary`]: codemason_types::event::Event::LoopChangeSummary
 #[derive(Debug, Clone)]
 pub struct RollbackOfferState {
     /// Session whose loop terminated and whose capture is pending.
@@ -2585,7 +2589,7 @@ pub struct QueuedInput {
     pub origin: MessageOrigin,
 }
 
-/// What [`App::dispatch_fixed_turn`] did with an instruction the app wrote
+/// What `App::dispatch_fixed_turn` did with an instruction the app wrote
 /// rather than the reader.
 ///
 /// A caller whose own report claims a turn is under way reads this instead of
@@ -2607,7 +2611,7 @@ pub enum FixedTurnOutcome {
 /// The spawned install worker runs `codemason_plugins::add(force = false)` off the
 /// event loop and turns its result into this value, which the UI thread drains
 /// in [`App::poll_plugin_store_install_result`]. Carrying the finished report
-/// text (rather than the raw [`AddOutcome`]) keeps every field `Send`, so the
+/// text (rather than the raw `AddOutcome`) keeps every field `Send`, so the
 /// result crosses the worker boundary without the parsed manifest, and lets the
 /// poll touch the message window and the panel without re-rendering the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2674,7 +2678,7 @@ impl LaunchOrigin {
 /// One in-flight sub-agent launch queued on the shared launch set
 /// (spec `agentssetup` D3).
 ///
-/// The launch is registered by [`App::begin_subagent_launch`], which puts it on
+/// The launch is registered by `App::begin_subagent_launch`, which puts it on
 /// [`App::subagent_launches`] and returns its id; the outcome lands in
 /// [`App::subagent_launch_results`] under the same id and the next
 /// [`App::poll_subagent_launch_results`] drains it. Ids are monotonic per
@@ -3235,7 +3239,7 @@ impl PluginStoreBrowser {
         self.apply_filter();
     }
 
-    /// Apply one enrichment update ([`ManifestUpdate`]) to the entry it names, then
+    /// Apply one enrichment update (`ManifestUpdate`) to the entry it names, then
     /// re-apply the filter so a newly filled description becomes searchable (spec
     /// `pluginstores` FR-048).
     ///
@@ -3441,7 +3445,7 @@ impl PluginStoreBrowser {
     /// counts the loaded entries whose id is in the store scan, independent of the
     /// category they declare; a category with no entry (or an unknown label) counts
     /// `0`. The count composes the same predicates
-    /// [`Self::matching_indices`] applies, so it always agrees with the result set
+    /// `Self::matching_indices` applies, so it always agrees with the result set
     /// selecting that row would show.
     #[must_use]
     pub fn category_entry_count(&self, label: &str) -> usize {
@@ -4116,7 +4120,7 @@ pub struct App {
     /// Pending result from the off-loop `ENTER` install (spec `pluginstores`
     /// T-009; FR-006, FR-011, FR-025, FR-026).
     ///
-    /// The spawned install worker ([`App::spawn_plugin_store_install`]) deposits
+    /// The spawned install worker (`App::spawn_plugin_store_install`) deposits
     /// the finished report here; the UI thread drains it in
     /// [`App::poll_plugin_store_install_result`], appends the report to the
     /// message window, records the footer notice, and (on success) re-derives
@@ -4230,8 +4234,8 @@ pub struct App {
     pub log_window_path: Option<std::path::PathBuf>,
     /// Scroll offset for the log panel (lines from bottom).
     pub log_scroll_offset: u16,
-    /// Scroll offset for the TODO Tasks panel (lines from bottom; render
-    /// maps it via `max_scroll - scroll`).
+    /// Scroll offset for the TODO Tasks panel (lines from top: the panel lists
+    /// the active task first).
     pub tasks_scroll_offset: u16,
     /// Scroll offset for the Memory panel (lines from top).
     pub memory_scroll_offset: u16,
@@ -4386,7 +4390,7 @@ pub struct App {
     /// Tracks the current sub-step counter for each session (resets when step changes).
     pub substep_counter_per_session: HashMap<String, u32>,
     /// Maps short session IDs (`short_sid`) to display agent names.
-    /// Display names are "ag[nnn]" (auto-allocated) or the actual agent name if available.
+    /// Display names are "ag\[nnn\]" (auto-allocated) or the actual agent name if available.
     pub sid_to_display_name: HashMap<String, String>,
     /// Active background sub-agent tasks (F14).
     pub active_tasks: Vec<codemason_agent::task::TaskEntry>,
@@ -4520,7 +4524,7 @@ pub struct App {
     /// (spec `agentssetup` D3).
     ///
     /// Every TUI launch path registers here through
-    /// [`App::begin_subagent_launch`], which refuses (naming the busy ids) once
+    /// `App::begin_subagent_launch`, which refuses (naming the busy ids) once
     /// [`App::subagent_launch_cap`] launches are in flight. The entry is removed
     /// when its outcome is drained by [`App::poll_subagent_launch_results`], so
     /// this is the single "already launching" guard the `/spawn` command used to
@@ -4608,6 +4612,8 @@ pub struct App {
     /// FR-015). The worker appends one rendered [`GovCreateProgress`] line
     /// per stage boundary; the UI thread drains them into the
     /// in-place-updated progress message.
+    ///
+    /// [`GovCreateProgress`]: codemason_tools_extended::archdoc::govcreate_run::GovCreateProgress
     pub govcreate_progress: Arc<std::sync::Mutex<Vec<String>>>,
     /// Rendered progress-panel text for the active govcreate run (T-013).
     pub govcreate_progress_text: Option<String>,
@@ -5989,7 +5995,7 @@ impl App {
     /// Settle every pending question whose own deadline has passed.
     ///
     /// When the user leaves a question untouched for
-    /// [`crate::app::event_handler::QUESTION_TIMEOUT_SECS`] it settles itself so
+    /// `crate::app::event_handler::QUESTION_TIMEOUT_SECS` it settles itself so
     /// the waiting agent is never blocked indefinitely. Each pending question
     /// carries its own deadline, so the sweep settles **every** due question in
     /// one pass rather than only the earliest (FR-031).

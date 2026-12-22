@@ -1,5 +1,7 @@
 //! `team_approve_plan` - Lead approves or rejects a teammate's submitted plan.
 
+use std::path::Path;
+
 use anyhow::Result;
 use serde_json::{Value, json};
 
@@ -115,56 +117,19 @@ impl Tool for TeamApprovePlanTool {
             }
         }
 
-        // Update member plan_status and status.
-        TeamStore::update(&team_dir, |config| {
-            if let Some(member) = config.member_by_id_mut(&agent_id) {
-                if approved {
-                    member.plan_status = PlanStatus::Approved;
-                    member.status = MemberStatus::Working;
-                } else {
-                    member.plan_status = PlanStatus::Rejected;
-                    // Keep PlanPending so the UI shows they need to resubmit.
-                }
-            }
-            Ok(())
-        })?;
-
-        let teammate_mailbox = Mailbox::open(&team_dir, &agent_id)?;
-        // SEC-codemason-team-003 (SECTASKS T-018): a lead-authored message
-        // carries the lead session's authenticated id so the recipient can
-        // corroborate the derived `from`.
-        let mut msg = MailboxMessage::new(
-            "lead".to_string(),
-            agent_id.clone(),
-            if approved {
-                MessageType::PlanApproved
-            } else {
-                MessageType::PlanRejected
-            },
-            feedback,
-        )
-        .with_sender_session(&ctx.session_id);
-        // M5-T4: copy the correlation id from the member's plan_request_id so
-        // the teammate can tell which plan was approved/rejected.
-        //
-        // From the status update above to the id cleanup below the I/O stays
-        // synchronous: an await in between would let a cancelled call leave a
-        // member working without the verdict ever being sent.
+        // Issue #70: the status update, the verdict and the id cleanup run as
+        // one blocking job spawned before any await, so a cancelled call can
+        // never leave a member working without the verdict being sent.
         {
-            let store = TeamStore::load(&team_dir)?;
-            if let Some(m) = store.config.member_by_id(&agent_id) {
-                msg.correlation_id = m.plan_request_id.clone();
-            }
+            let team_dir = team_dir.clone();
+            let agent_id = agent_id.clone();
+            let feedback = feedback.to_string();
+            let session_id = ctx.session_id.clone();
+            super::team_write_job::run_blocking(move || {
+                send_verdict(&team_dir, &agent_id, approved, &feedback, &session_id)
+            })
+            .await?;
         }
-        teammate_mailbox.push(msg)?;
-
-        // M5-T4: clear the member's plan_request_id now that the reply is sent.
-        TeamStore::update(&team_dir, |config| {
-            if let Some(m) = config.member_by_id_mut(&agent_id) {
-                m.plan_request_id = None;
-            }
-            Ok(())
-        })?;
 
         let verdict = if approved { "approved" } else { "rejected" };
         Ok(ToolOutput {
@@ -179,4 +144,71 @@ impl Tool for TeamApprovePlanTool {
             })),
         })
     }
+}
+
+/// Record a plan verdict on the roster and deliver it to the teammate.
+///
+/// Runs as one unit: the member's `plan_status`/`status` update, the
+/// `PlanApproved`/`PlanRejected` message (carrying the member's
+/// `plan_request_id` as correlation id) and the clearing of that id.
+///
+/// # Arguments
+/// * `team_dir` - the team directory.
+/// * `agent_id` - the teammate receiving the verdict.
+/// * `approved` - the verdict.
+/// * `feedback` - the message body.
+/// * `session_id` - the lead's authenticated session id.
+///
+/// # Errors
+/// Returns an error if the roster or the mailbox cannot be written.
+fn send_verdict(
+    team_dir: &Path,
+    agent_id: &str,
+    approved: bool,
+    feedback: &str,
+    session_id: &str,
+) -> Result<()> {
+    // Update member plan_status and status; read the correlation id under
+    // the same lock.
+    let correlation_id = TeamStore::update(team_dir, |config| {
+        let Some(member) = config.member_by_id_mut(agent_id) else {
+            return Ok(None);
+        };
+        if approved {
+            member.plan_status = PlanStatus::Approved;
+            member.status = MemberStatus::Working;
+        } else {
+            member.plan_status = PlanStatus::Rejected;
+            // Keep PlanPending so the UI shows they need to resubmit.
+        }
+        Ok(member.plan_request_id.clone())
+    })?;
+
+    let teammate_mailbox = Mailbox::open(team_dir, agent_id)?;
+    // SEC-codemason-team-003 (SECTASKS T-018): a lead-authored message
+    // carries the lead session's authenticated id so the recipient can
+    // corroborate the derived `from`.
+    let mut msg = MailboxMessage::new(
+        "lead".to_string(),
+        agent_id.to_string(),
+        if approved {
+            MessageType::PlanApproved
+        } else {
+            MessageType::PlanRejected
+        },
+        feedback,
+    )
+    .with_sender_session(session_id);
+    // M5-T4: copy the correlation id from the member's plan_request_id so
+    // the teammate can tell which plan was approved/rejected.
+    msg.correlation_id = correlation_id;
+    teammate_mailbox.push(msg)?;
+
+    // M5-T4: clear the member's plan_request_id now that the reply is sent.
+    TeamStore::update(team_dir, |config| {
+        if let Some(m) = config.member_by_id_mut(agent_id) {
+            m.plan_request_id = None;
+        }
+        Ok(())
+    })
 }

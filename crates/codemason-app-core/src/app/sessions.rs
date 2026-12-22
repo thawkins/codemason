@@ -1021,7 +1021,7 @@ impl App {
     /// (FR-13).
     ///
     /// Sessions that were deleted or archived are skipped, and at most
-    /// [`MAX_RESTORED_SESSIONS`] are reopened. The previously focused session
+    /// `MAX_RESTORED_SESSIONS` are reopened. The previously focused session
     /// ends up focused and the rest keep their most-recently-focused order in
     /// the background.
     ///
@@ -1269,7 +1269,7 @@ impl App {
     /// # Arguments
     ///
     /// * `directory` - the new session's working directory (already checked
-    ///   by [`App::allowed_session_directory`] when it came from the user).
+    ///   by `App::allowed_session_directory` when it came from the user).
     ///
     /// # Errors
     ///

@@ -42,7 +42,7 @@ impl RuntimeFlag {
     ///
     /// There are two persistence paths:
     ///
-    /// - A flag with a top-level config key ([`RuntimeFlag::global_config_key`])
+    /// - A flag with a top-level config key (`RuntimeFlag::global_config_key`)
     ///   is written through [`RuntimeFlag::persist_to_global`], which edits that
     ///   one key in the **user-global** config file and leaves every other key
     ///   byte-identical. `/alog off` must survive a restart, and the global file
@@ -86,7 +86,7 @@ impl RuntimeFlag {
     /// re-serialising the merged [`Config`](crate::config::Config): writing the
     /// merged value would fold a project overlay (and any key this build does
     /// not model) into the user's global file. See
-    /// [`Config::set_global_bool_key`](crate::config::Config::set_global_bool_key).
+    /// `Config::set_global_bool_key`.
     ///
     /// If the config file cannot be read, the error is propagated rather than
     /// silently overwriting the file with defaults.

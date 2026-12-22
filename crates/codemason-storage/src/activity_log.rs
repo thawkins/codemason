@@ -7,7 +7,7 @@
 //!   projected into any derived state.
 //! - **FR-002** - the store assigns each event a monotonically increasing
 //!   per-run sequence number and stores the event's immutable [`EventId`].
-//!   A [`UNIQUE`] constraint on `(run_id, seq)` rejects any attempt to reuse a
+//!   A `UNIQUE` constraint on `(run_id, seq)` rejects any attempt to reuse a
 //!   sequence number; rows are never updated or deleted (the schema exposes
 //!   no mutation or deletion API).
 //! - **FR-017** - if storage is unavailable during an append, the operation
@@ -17,7 +17,7 @@
 //!   targeting a p99 below 10 ms on local storage.
 //!
 //! The store is intentionally self-contained: it owns its own
-//! [`Connection`](rusqlite::Connection) and schema, separate from the
+//! [`Connection`] and schema, separate from the
 //! session/message [`Storage`](crate::storage::Storage), so the append-only
 //! event log remains an independent source of truth (per the spec's
 //! separation of durable facts from derived state).
@@ -766,6 +766,11 @@ impl ActivityLog {
     /// # Errors
     ///
     /// See [`ActivityLog::append_new`] and [`AppendError`].
+    ///
+    /// [`TerminationReason::Completed`]: codemason_types::activity::TerminationReason::Completed
+    /// [`TerminationReason::Aborted`]: codemason_types::activity::TerminationReason::Aborted
+    /// [`TerminationReason::Interrupted`]:
+    /// codemason_types::activity::TerminationReason::Interrupted
     pub fn record_termination(
         &self,
         run_id: &RunId,
@@ -791,7 +796,7 @@ impl ActivityLog {
     /// The status is a projection of the append-only log:
     /// - [`RunStatus::Active`] - the run has no termination event yet.
     /// - [`RunStatus::Completed`] - the last termination event has reason
-    ///   [`TerminationReason::Completed`].
+    ///   [`TerminationReason::Completed`](codemason_types::activity::TerminationReason::Completed).
     /// - [`RunStatus::Interrupted`] - the last termination event has reason
     ///   [`TerminationReason::Interrupted`] or [`TerminationReason::Aborted`].
     ///
@@ -799,6 +804,13 @@ impl ActivityLog {
     ///
     /// Returns an error if storage is unavailable or a stored row cannot be
     /// deserialised (FR-017).
+    ///
+    /// [`TerminationReason::Interrupted`]:
+    /// codemason_types::activity::TerminationReason::Interrupted
+    /// [`TerminationReason::Aborted`]: codemason_types::activity::TerminationReason::Aborted
+    /// [`RunStatus::Interrupted`]: codemason_types::activity::RunStatus::Interrupted
+    /// [`RunStatus::Completed`]: codemason_types::activity::RunStatus::Completed
+    /// [`RunStatus::Active`]: codemason_types::activity::RunStatus::Active
     pub fn run_status(&self, run_id: &RunId) -> Result<codemason_types::activity::RunStatus> {
         // M-003: status is determined by the *last* state-affecting event:
         // a resume (lifecycle) event overrides a prior interruption, and the

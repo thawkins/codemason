@@ -2,7 +2,7 @@
 //!
 //! The pure parts - diff parsing (`diff`), prompt construction and answer
 //! parsing (`prompt`) and review composition (`compose`) - take strings and
-//! values; the I/O (GitHub, git, model) lives in [`PrReviewer`].
+//! values; the I/O (GitHub, git, model) lives in [`PrReviewer`](crate::pr_review::PrReviewer).
 //!
 //! [`PrReviewer::prepare`] runs one review up to (not including) posting. It
 //! reads the pull request and every page of its changed files (FR-013), picks
@@ -22,6 +22,10 @@
 //! when the feature has been turned off in the meantime (FR-028), and records and
 //! announces the outcome (FR-012, FR-014). [`PrReviewer::run`] is both steps in
 //! one call, announcing a refused or failed review as well (FR-014, FR-025).
+//!
+//! [`PrReviewer::run`]: crate::pr_review::PrReviewer::run
+//! [`PrReviewer::post`]: crate::pr_review::PrReviewer::post
+//! [`PrReviewer::prepare`]: crate::pr_review::PrReviewer::prepare
 
 /// Compose the review body, inline comments and suggestion blocks.
 pub mod compose;
@@ -219,7 +223,7 @@ impl PrReviewer {
     /// bus through its processor).
     ///
     /// Review worktrees are created under
-    /// [`default_worktree_root`](crate::project::worktree::default_worktree_root)
+    /// [`default_worktree_root`]
     /// unless [`PrReviewer::with_worktree_root`] overrides it, and a review run
     /// is bounded by [`REVIEW_TIME_LIMIT_SECS`] unless
     /// [`PrReviewer::with_time_limit_secs`] overrides it.
@@ -249,7 +253,7 @@ impl PrReviewer {
     }
 
     /// Sets the directory review worktrees are created under, overriding
-    /// [`default_worktree_root`](crate::project::worktree::default_worktree_root).
+    /// [`default_worktree_root`].
     #[must_use]
     pub fn with_worktree_root(mut self, root: PathBuf) -> Self {
         self.worktree_root = Some(root);
@@ -278,7 +282,7 @@ impl PrReviewer {
     /// failed without running it on another provider (FR-026).
     ///
     /// The reviewing agent is the built-in `general` agent started through
-    /// [`AgentManager::spawn_sync_with_allowed_tools`] with the starting session
+    /// `AgentManager::spawn_sync_with_allowed_tools` with the starting session
     /// as parent, the review worktree as working directory, the model passed
     /// explicitly and
     /// [`REVIEW_TIME_LIMIT_SECS`] as its bound (FR-005, NFR-002). Its answer is
@@ -824,8 +828,8 @@ fn request_label(target: &ReviewTarget) -> String {
 /// (`posted`, `not started`, `failed`).
 const REVIEW_NOTICE_MARKER: &str = ": review ";
 
-/// Whether `message` is a review outcome notice, in the form [`posted_notice`]
-/// and [`unposted_notice`] build it (FR-014).
+/// Whether `message` is a review outcome notice, in the form `posted_notice`
+/// and `unposted_notice` build it (FR-014).
 pub fn is_review_notice(message: &str) -> bool {
     let Some((_, outcome)) = message.rsplit_once(REVIEW_NOTICE_MARKER) else {
         return false;

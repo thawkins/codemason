@@ -110,13 +110,18 @@ pub fn context_used_percent(app: &App) -> Option<u64> {
 #[must_use]
 pub fn category_colour(category: ContextCategory, palette: &Palette) -> Color32 {
     match category {
-        ContextCategory::History => palette.info,
-        ContextCategory::SystemPrompt => palette.accent,
-        ContextCategory::Skills => palette.syntax.function,
-        ContextCategory::Memory => palette.success,
-        ContextCategory::Instructions => palette.syntax.string,
-        ContextCategory::BuiltInTools => palette.warning,
-        ContextCategory::McpTools => palette.syntax.keyword,
+        // The theme's categorical colours are the set it keeps apart. The
+        // state and syntax colours are not: several themes give two of them
+        // one value, which drew System prompt and Skills as the same swatch.
+        // Index 6 is left out because the light themes' orange sits close to
+        // their index 2 brown.
+        ContextCategory::SystemPrompt => palette.categorical[0],
+        ContextCategory::Memory => palette.categorical[1],
+        ContextCategory::BuiltInTools => palette.categorical[2],
+        ContextCategory::McpTools => palette.categorical[3],
+        ContextCategory::Skills => palette.categorical[4],
+        ContextCategory::History => palette.categorical[5],
+        ContextCategory::Instructions => palette.categorical[7],
         ContextCategory::ToolMetadata => palette.muted,
         ContextCategory::Unattributed => rgb(palette.m3.outline),
     }

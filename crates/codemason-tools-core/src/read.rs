@@ -137,8 +137,8 @@ const MAX_READ_OUTPUT_CHARS: usize = 200_000;
 /// Supports optional `start_line` and `end_line` parameters (1-based, inclusive)
 /// for reading a specific range of lines.
 ///
-/// For files larger than [`LARGE_FILE_THRESHOLD`] lines, when no line range is
-/// specified the tool returns the first [`PREVIEW_LINES`] lines together with a
+/// For files larger than `LARGE_FILE_THRESHOLD` lines, when no line range is
+/// specified the tool returns the first `PREVIEW_LINES` lines together with a
 /// structural section map so the caller can decide which sections to read next.
 pub struct ReadTool;
 

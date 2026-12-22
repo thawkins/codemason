@@ -250,7 +250,8 @@ pub fn leader_task_for_existing_team(team_name: &str, context: &str) -> String {
 
 /// The leader task for a `/swarm` team: a passive supervisor that waits
 /// until no subtask can make further progress (failed or cancelled tasks,
-/// and tasks blocked only on them, count as finished), synthesises one answer
+/// tasks whose teammate stopped before completing them, and tasks blocked
+/// only on any of these, count as finished), synthesises one answer
 /// to the goal naming what failed or never ran, and cleans up.
 ///
 /// The swarm's frontend keeps unblocking dependent members, so the leader
@@ -262,15 +263,19 @@ pub fn leader_task_for_swarm(team_name: &str, goal: &str) -> String {
         "You lead swarm team '{team_name}'. It already exists: each teammate owns one \
          pre-assigned subtask, so do NOT call `team_create`, do NOT re-assign tasks and \
          do NOT call `team_shutdown_teammate`. A `Blocked` or parked teammate is waiting \
-         on its dependencies; it is started automatically when they finish.\n\n\
+         on its dependencies; it is started automatically when they complete.\n\n\
          1. Call `team_wait`, then check `team_task_list` and `team_status`. Keep calling \
          `team_wait` while any task can still make progress. A task counts as finished \
-         when it is completed, failed or cancelled, and so does a task that is blocked \
-         only on failed or cancelled predecessors: it will never run. When no task can \
+         when it is completed, failed or cancelled. So does a task that depends, \
+         directly or through other tasks, on a failed or cancelled one: it will never run. \
+         A task whose teammate \
+         is `Stopped` before completing it counts as failed. When no task can \
          make further progress, stop waiting.\n\
          2. Synthesise the final answer from the subtasks that completed, following this \
          guidance:\n{synthesis}\n\
-         State clearly which subtasks failed and which never ran.\n\
+         State clearly which subtasks failed and which never ran. A cancelled subtask whose \
+         `team_task_list` entry says `Gave up:` could not be done by its teammate: report the \
+         reason.\n\
          3. Call `team_cleanup`.\n\n\
          Your final message is that answer.\n\nGoal: {goal}",
         synthesis = super::swarm::SYNTHESIS_SYSTEM_PROMPT

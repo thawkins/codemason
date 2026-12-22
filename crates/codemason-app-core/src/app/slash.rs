@@ -8604,148 +8604,19 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                 self.codeindex_languages();
             }
             "graph" => {
-                // Parse the second word: build | export | lang
-                let graph_sub = args.split_whitespace().nth(1).unwrap_or("");
-                match graph_sub {
-                    "build" => {
-                        if self.code_index.is_some() {
-                            self.codeindex_graph_build();
-                        } else {
-                            self.append_assistant_text(
-                                        "\u{26a0}\u{fe0f} Code index is not active. Enable it first with `/codeindex on`.",
-                                    );
-                            self.status = "codeindex: not active".to_string();
-                        }
-                    }
-                    "lang" => {
-                        // FR-018: optional per-language graph filter.
-                        let lang = args.split_whitespace().nth(2).unwrap_or("");
-                        if lang.is_empty() {
-                            self.append_assistant_text(
-                                "Usage: `/codeindex graph lang <language>`\n\n\
-                                         Example: `/codeindex graph lang rust`\n\n\
-                                         Rebuilds the semantic edge graph using only \
-                                           files detected as the given language, allowing \
-                                           per-language subgraph analysis.",
-                            );
-                            self.status = "codeindex: graph lang (usage)".to_string();
-                        } else if self.code_index.is_some() {
-                            self.codeindex_graph_lang(lang);
-                        } else {
-                            self.append_assistant_text(
-                                          "\u{26a0}\u{fe0f} Code index is not active. Enable it first with `/codeindex on`.",
-                                      );
-                            self.status = "codeindex: not active".to_string();
-                        }
-                    }
-                    _ => {
-                        self.append_assistant_text(
-                            "Usage: `/codeindex graph <build|export|lang <lang>>`",
-                        );
-                    }
-                }
+                self.codeindex_graph(args);
             }
             "godnodes" => {
-                // Parse optional N (default 10, max 100).
-                let n = args
-                    .split_whitespace()
-                    .nth(1)
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .map(|v| v.clamp(1, 100))
-                    .unwrap_or(10);
-
-                if let Some(idx) = self.code_index.clone() {
-                    // FR-015: empty-graph guard.
-                    if idx.graph_edge_count().unwrap_or(0) == 0 {
-                        self.append_assistant_text(
-                            "[warn] No graph data available. \
-                                     Run `/codeindex graph build` first to build \
-                                     the semantic edge graph.",
-                        );
-                        self.status = "codeindex: godnodes (empty graph)".to_string();
-                    } else {
-                        self.codeindex_godnodes(&idx, n);
-                    }
-                } else {
-                    self.append_assistant_text(
-                        "[warn] Code index is not active. Enable it first with `/codeindex on`.",
-                    );
-                    self.status = "codeindex: not active".to_string();
-                }
+                self.codeindex_godnodes(args);
             }
             "explain" => {
-                // Parse the symbol name (everything after "explain").
-                let symbol = args.split_whitespace().nth(1).unwrap_or("").trim();
-
-                if symbol.is_empty() {
-                    self.append_assistant_text("Usage: `/codeindex explain <symbol>`");
-                    self.status = "codeindex: explain (usage)".to_string();
-                } else if let Some(idx) = self.code_index.clone() {
-                    // FR-015: empty-graph guard.
-                    if idx.graph_edge_count().unwrap_or(0) == 0 {
-                        self.append_assistant_text(
-                            "[warn] No graph data available. \
-                                     Run `/codeindex graph build` first to build \
-                                     the semantic edge graph.",
-                        );
-                        self.status = "codeindex: explain (empty graph)".to_string();
-                    } else {
-                        self.codeindex_explain(&idx, symbol);
-                    }
-                } else {
-                    self.append_assistant_text(
-                        "[warn] Code index is not active. Enable it first with `/codeindex on`.",
-                    );
-                    self.status = "codeindex: not active".to_string();
-                }
+                self.codeindex_explain(args);
             }
             "path" => {
-                // Parse two symbol names: path <A> <B>.
-                let parts: Vec<&str> = args.split_whitespace().collect();
-                let from = parts.get(1).copied().unwrap_or("");
-                let to = parts.get(2).copied().unwrap_or("");
-
-                if from.is_empty() || to.is_empty() {
-                    self.append_assistant_text("Usage: `/codeindex path <symbolA> <symbolB>`");
-                    self.status = "codeindex: path (usage)".to_string();
-                } else if let Some(idx) = self.code_index.clone() {
-                    // FR-015: empty-graph guard.
-                    if idx.graph_edge_count().unwrap_or(0) == 0 {
-                        self.append_assistant_text(
-                            "[warn] No graph data available. \
-                                     Run `/codeindex graph build` first to build \
-                                     the semantic edge graph.",
-                        );
-                        self.status = "codeindex: path (empty graph)".to_string();
-                    } else {
-                        self.codeindex_path(&idx, from, to);
-                    }
-                } else {
-                    self.append_assistant_text(
-                        "[warn] Code index is not active. Enable it first with `/codeindex on`.",
-                    );
-                    self.status = "codeindex: not active".to_string();
-                }
+                self.codeindex_path(args);
             }
             "communities" => {
-                if let Some(idx) = self.code_index.clone() {
-                    // FR-015: empty-graph guard.
-                    if idx.graph_edge_count().unwrap_or(0) == 0 {
-                        self.append_assistant_text(
-                            "[warn] No graph data available. \
-                                     Run `/codeindex graph build` first to build \
-                                     the semantic edge graph.",
-                        );
-                        self.status = "codeindex: communities (empty graph)".to_string();
-                    } else {
-                        self.codeindex_communities(&idx);
-                    }
-                } else {
-                    self.append_assistant_text(
-                        "[warn] Code index is not active. Enable it first with `/codeindex on`.",
-                    );
-                    self.status = "codeindex: not active".to_string();
-                }
+                self.codeindex_communities();
             }
             "rebuild" => {
                 self.codeindex_rebuild();
@@ -8761,6 +8632,163 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
                             "Usage: `/codeindex on|off|show|status|lang|reindex|rebuild|graph <build|export|lang>|explain <symbol>|path <A> <B>|communities|godnodes|skillgen|help`",
                         );
             }
+        }
+    }
+
+    /// Run `/codeindex graph <build|lang <language>>`: rebuild the semantic edge graph,
+    /// reporting usage or that the index is not active.
+    fn codeindex_graph(&mut self, args: &str) {
+        // Parse the second word: build | export | lang
+        let graph_sub = args.split_whitespace().nth(1).unwrap_or("");
+        match graph_sub {
+            "build" => {
+                if self.code_index.is_some() {
+                    self.codeindex_graph_build();
+                } else {
+                    self.append_assistant_text(
+                                "\u{26a0}\u{fe0f} Code index is not active. Enable it first with `/codeindex on`.",
+                            );
+                    self.status = "codeindex: not active".to_string();
+                }
+            }
+            "lang" => {
+                // FR-018: optional per-language graph filter.
+                let lang = args.split_whitespace().nth(2).unwrap_or("");
+                if lang.is_empty() {
+                    self.append_assistant_text(
+                        "Usage: `/codeindex graph lang <language>`\n\n\
+                                 Example: `/codeindex graph lang rust`\n\n\
+                                 Rebuilds the semantic edge graph using only \
+                                   files detected as the given language, allowing \
+                                   per-language subgraph analysis.",
+                    );
+                    self.status = "codeindex: graph lang (usage)".to_string();
+                } else if self.code_index.is_some() {
+                    self.codeindex_graph_lang(lang);
+                } else {
+                    self.append_assistant_text(
+                                  "\u{26a0}\u{fe0f} Code index is not active. Enable it first with `/codeindex on`.",
+                              );
+                    self.status = "codeindex: not active".to_string();
+                }
+            }
+            _ => {
+                self.append_assistant_text("Usage: `/codeindex graph <build|export|lang <lang>>`");
+            }
+        }
+    }
+
+    /// Run `/codeindex godnodes [N]`: list the N (default 10, max 100) most-connected
+    /// symbols, guarded against an inactive index and an empty graph (FR-015, FR-016).
+    fn codeindex_godnodes(&mut self, args: &str) {
+        // Parse optional N (default 10, max 100).
+        let n = args
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<usize>().ok())
+            .map(|v| v.clamp(1, 100))
+            .unwrap_or(10);
+
+        if let Some(idx) = self.code_index.clone() {
+            // FR-015: empty-graph guard.
+            if idx.graph_edge_count().unwrap_or(0) == 0 {
+                self.append_assistant_text(
+                    "[warn] No graph data available. \
+                             Run `/codeindex graph build` first to build \
+                             the semantic edge graph.",
+                );
+                self.status = "codeindex: godnodes (empty graph)".to_string();
+            } else {
+                self.codeindex_godnodes_report(&idx, n);
+            }
+        } else {
+            self.append_assistant_text(
+                "[warn] Code index is not active. Enable it first with `/codeindex on`.",
+            );
+            self.status = "codeindex: not active".to_string();
+        }
+    }
+
+    /// Run `/codeindex explain <symbol>`: describe a symbol's graph neighbourhood,
+    /// guarded against an inactive index and an empty graph (FR-015, FR-016).
+    fn codeindex_explain(&mut self, args: &str) {
+        // Parse the symbol name (everything after "explain").
+        let symbol = args.split_whitespace().nth(1).unwrap_or("").trim();
+
+        if symbol.is_empty() {
+            self.append_assistant_text("Usage: `/codeindex explain <symbol>`");
+            self.status = "codeindex: explain (usage)".to_string();
+        } else if let Some(idx) = self.code_index.clone() {
+            // FR-015: empty-graph guard.
+            if idx.graph_edge_count().unwrap_or(0) == 0 {
+                self.append_assistant_text(
+                    "[warn] No graph data available. \
+                             Run `/codeindex graph build` first to build \
+                             the semantic edge graph.",
+                );
+                self.status = "codeindex: explain (empty graph)".to_string();
+            } else {
+                self.codeindex_explain_report(&idx, symbol);
+            }
+        } else {
+            self.append_assistant_text(
+                "[warn] Code index is not active. Enable it first with `/codeindex on`.",
+            );
+            self.status = "codeindex: not active".to_string();
+        }
+    }
+
+    /// Run `/codeindex path <A> <B>`: show the shortest graph path between two symbols,
+    /// guarded against an inactive index and an empty graph (FR-015, FR-016).
+    fn codeindex_path(&mut self, args: &str) {
+        // Parse two symbol names: path <A> <B>.
+        let parts: Vec<&str> = args.split_whitespace().collect();
+        let from = parts.get(1).copied().unwrap_or("");
+        let to = parts.get(2).copied().unwrap_or("");
+
+        if from.is_empty() || to.is_empty() {
+            self.append_assistant_text("Usage: `/codeindex path <symbolA> <symbolB>`");
+            self.status = "codeindex: path (usage)".to_string();
+        } else if let Some(idx) = self.code_index.clone() {
+            // FR-015: empty-graph guard.
+            if idx.graph_edge_count().unwrap_or(0) == 0 {
+                self.append_assistant_text(
+                    "[warn] No graph data available. \
+                             Run `/codeindex graph build` first to build \
+                             the semantic edge graph.",
+                );
+                self.status = "codeindex: path (empty graph)".to_string();
+            } else {
+                self.codeindex_path_report(&idx, from, to);
+            }
+        } else {
+            self.append_assistant_text(
+                "[warn] Code index is not active. Enable it first with `/codeindex on`.",
+            );
+            self.status = "codeindex: not active".to_string();
+        }
+    }
+
+    /// Run `/codeindex communities`: list the graph's symbol communities,
+    /// guarded against an inactive index and an empty graph (FR-015, FR-016).
+    fn codeindex_communities(&mut self) {
+        if let Some(idx) = self.code_index.clone() {
+            // FR-015: empty-graph guard.
+            if idx.graph_edge_count().unwrap_or(0) == 0 {
+                self.append_assistant_text(
+                    "[warn] No graph data available. \
+                             Run `/codeindex graph build` first to build \
+                             the semantic edge graph.",
+                );
+                self.status = "codeindex: communities (empty graph)".to_string();
+            } else {
+                self.codeindex_communities_report(&idx);
+            }
+        } else {
+            self.append_assistant_text(
+                "[warn] Code index is not active. Enable it first with `/codeindex on`.",
+            );
+            self.status = "codeindex: not active".to_string();
         }
     }
 
@@ -8856,7 +8884,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     /// * `n` - how many symbols to list (already clamped to 1..=100).
     ///
     /// Reports the table or the query failure; returns nothing.
-    fn codeindex_godnodes(&mut self, idx: &codemason_codeindex::CodeIndex, n: usize) {
+    fn codeindex_godnodes_report(&mut self, idx: &codemason_codeindex::CodeIndex, n: usize) {
         match idx.godnodes(n) {
             Ok(nodes) => {
                 let mut output = String::from("## God Nodes (Top Most-Connected Symbols)\n\n");
@@ -8891,7 +8919,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     ///
     /// Reports the edges, a not-found notice or the query failure; returns
     /// nothing.
-    fn codeindex_explain(&mut self, idx: &codemason_codeindex::CodeIndex, symbol: &str) {
+    fn codeindex_explain_report(&mut self, idx: &codemason_codeindex::CodeIndex, symbol: &str) {
         match idx.explain(symbol) {
             Ok(Some(result)) => {
                 let mut output = format!(
@@ -8950,7 +8978,12 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     /// * `to` - the end symbol (non-empty).
     ///
     /// Reports the path, a no-path notice or the query failure; returns nothing.
-    fn codeindex_path(&mut self, idx: &codemason_codeindex::CodeIndex, from: &str, to: &str) {
+    fn codeindex_path_report(
+        &mut self,
+        idx: &codemason_codeindex::CodeIndex,
+        from: &str,
+        to: &str,
+    ) {
         match idx.path(from, to) {
             Ok(Some(result)) => {
                 let mut output = format!(
@@ -8995,7 +9028,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     /// * `idx` - the active code index (its graph is known to be non-empty).
     ///
     /// Reports the table, a none-found notice or the failure; returns nothing.
-    fn codeindex_communities(&mut self, idx: &codemason_codeindex::CodeIndex) {
+    fn codeindex_communities_report(&mut self, idx: &codemason_codeindex::CodeIndex) {
         match idx.communities() {
             Ok(communities) => {
                 if communities.is_empty() {

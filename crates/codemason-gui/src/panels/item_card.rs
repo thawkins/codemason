@@ -1,8 +1,8 @@
 //! Material Design 3 cards for the Tasks and Memory side panes.
 //!
 //! Both panes list rows app-core keeps cached, and both draw them the same
-//! way: one outlined card per row ([`card`]), with the row's state as a
-//! [badge](crate::material::badge) at the card's left edge, the facts that
+//! way: one outlined card per row ([`card()`]), with the row's state as a
+//! [badge] at the card's left edge, the facts that
 //! qualify it at the right edge of that same line, the row's name as the
 //! card's headline (or, for a row whose name is prose, as its body text) and
 //! anything else worth saying on supporting lines under it.
@@ -145,7 +145,7 @@ impl Card<'_> {
 /// One card's line heights, its inset and the fonts those lines are painted
 /// in, in points, every one of them measured from the window.
 ///
-/// [`Metrics::height`] and [`card`] both read this, so the room a card reserves
+/// [`Metrics::height`] and [`card()`] both read this, so the room a card reserves
 /// and the text drawn in it are one rule.
 #[derive(Clone, Debug)]
 pub struct Metrics {
@@ -202,7 +202,7 @@ impl Metrics {
     }
 
     /// How tall `card` is: its inset twice, its first line, and every block it
-    /// has content for. [`card`] allocates exactly this.
+    /// has content for. [`card()`] allocates exactly this.
     ///
     /// # Arguments
     ///

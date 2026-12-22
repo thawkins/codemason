@@ -1,6 +1,6 @@
 //! Research progress tracking for the `/research create` slash command.
 //!
-//! The TUI's [`crate::app::TuiResearchObserver`] forwards
+//! The TUI's `crate::app::TuiResearchObserver` forwards
 //! [`codemason_research::SessionEvent`]s from the research engine to the TUI via
 //! [`Event::AgentNotice`]. Each event carries a structured payload (prefixed with
 //! [`PROGRESS_SENTINEL`]) that this module parses into [`ResearchStep`] entries
@@ -10,6 +10,8 @@
 //! message window so users can follow each research phase (setup, web, local,
 //! specs, synthesize, assemble, finalize) and its progress instead of a stream
 //! of raw JSON lines.
+//!
+//! [`Event::AgentNotice`]: codemason_types::event::Event::AgentNotice
 
 pub use codemason_research::session::SessionPhase;
 
@@ -24,6 +26,8 @@ use crate::deck_progress::DeckTracker;
 /// Using a sentinel (instead of a new `Event` variant) keeps the change local
 /// to the TUI and avoids touching the shared `codemason-types` event enum and its
 /// SSE serializer.
+///
+/// [`Event::AgentNotice`]: codemason_types::event::Event::AgentNotice
 pub const PROGRESS_SENTINEL: &str = "__research_progress__";
 
 /// Status of a single research step.
@@ -1371,6 +1375,8 @@ pub struct DecodedProgress {
 /// Try to decode an [`Event::AgentNotice`] message as a research progress
 /// update. Returns `None` if the message is not sentinel-prefixed or the
 /// payload is malformed.
+///
+/// [`Event::AgentNotice`]: codemason_types::event::Event::AgentNotice
 pub fn decode_progress_event(message: &str) -> Option<DecodedProgress> {
     let rest = message.strip_prefix(PROGRESS_SENTINEL)?;
     let payload: ProgressPayload = serde_json::from_str(rest).ok()?;

@@ -155,7 +155,7 @@ fn content_id(memory: i64) -> Id {
 ///
 /// * `ctx` - the frame's context.
 /// * `identity` - the memory as the pane read it, which the write must still
-///   match; its id is also what [`content_id`] keys the editor by.
+///   match; its id is also what `content_id` keys the editor by.
 /// * `summary` - the line under the headline naming the memory, which the
 ///   Memory pane composes from the memory's category and id.
 /// * `content` - the memory's content as stored: the draft starts as a copy of

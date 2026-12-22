@@ -308,8 +308,8 @@ per-project state lives in `.codemason/`. Start with
    their own lines, so a long title is cut at the card's edge instead of at a mode
    column, and under the card the request's wake-ups with the reason each one
    fired (`5m - auto-fix: CI failed (attempt 1/3)`, newest first, the five most
-   recent and a line saying earlier ones are not listed, or `No wake-ups yet`
-   when it has never been woken); a click opens the request in the browser, and
+   recent and a line saying earlier ones are not listed; a request that was never
+   woken lists none, and a merged or closed one is badged with that state); a click opens the request in the browser, and
    a right-click anywhere on the card offers **Remove**, which stops Auto-fix
    watching it behind a confirmation (the same unbinding `/autofix unbind` does;
    the request itself is left open), and the pane answers the keyboard the same
@@ -324,7 +324,9 @@ per-project state lives in `.codemason/`. Start with
   title carries what its pane holds, in parentheses: `Context (42%)` (the share
   of the context window the last request used), `Auto-fix (2)` (the requests
   Auto-fix watches), `Tasks (4)` and `Memory (12)` (the items in each pane),
-  and `Sessions (7)` as before; the Log tab is named only. The
+  and `Sessions (7)` as before; the Log tab is named only. When the titles do not
+  fit on one line, each count is centred under its name. The Tasks pane lists the
+  active task first, then blocked, to do and done. The
   window opens maximized the first time, then remembers its size, position
   and layout. It follows the system's dark or light setting; `/theme` opens a
   picker over seven built-in themes (dark, light, high contrast, Catppuccin

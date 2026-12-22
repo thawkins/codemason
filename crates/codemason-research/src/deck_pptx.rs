@@ -684,6 +684,8 @@ pub trait DeckSlideSink: Send + Sync {
     /// The default implementation delegates to [`Self::write_deck`] and reports
     /// nothing, so a sink that has no natural per-slide point keeps working
     /// unchanged; a sink that can see its slides overrides it.
+    ///
+    /// [`DeckStage::Export`]: crate::deck_progress::DeckStage::Export
     async fn write_deck_with_progress(
         &self,
         plan: &DeckSlidePlan,

@@ -452,7 +452,7 @@ fn hint_from_score(score: f64) -> &'static str {
 ///
 /// Extracts common terms (excluding stopwords and the original query terms)
 /// that appear across multiple results. Terms are ranked by frequency and
-/// truncated to [`MAX_RELATED_QUERIES`].
+/// truncated to `MAX_RELATED_QUERIES`.
 ///
 /// This is a pure function - no network I/O.
 #[must_use]

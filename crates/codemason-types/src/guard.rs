@@ -15,6 +15,9 @@
 //! Guards here never panic, and only [`contained_join`], [`reject_symlink_escape`]
 //! and [`reject_symlink_components`] touch the filesystem (to detect a symlink
 //! escape or refuse to operate on a symlinked path).
+//!
+//! [`reject_symlink_components`]: crate::guard::reject_symlink_components
+//! [`reject_symlink_escape`]: crate::guard::reject_symlink_escape
 
 use std::path::{Component, Path, PathBuf};
 
@@ -501,7 +504,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// (a header plus a large `&str`) and must not be copied into one buffer first:
 /// the callback receives the still-open temp file as a `Write` sink, so each
 /// part is written straight through and the peak memory stays the caller's own
-/// copy. [`write_atomic_with`] is the same helper handing the raw [`File`] to a
+/// copy. [`write_atomic_with`] is the same helper handing the raw [`File`](std::fs::File) to a
 /// caller that needs `sync_data`/`set_len` and the like.
 ///
 /// # Errors

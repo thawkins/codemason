@@ -200,10 +200,13 @@ rewritten - fix the edge and the write proceeds.
 | `agent_ids` | array | no | `team_wait` | Agent IDs (e.g. `tm-001`) to wait for; omit to wait for all working teammates |
 | `timeout_secs` | number | no | `team_wait` | Max seconds to wait before returning partial results (default 300) |
 | `summary` | string | no | `team_idle` | Summary of work completed before going idle |
+| `gave_up_reason` | string | no | `team_idle` | Why the caller's in-progress task could not be done. Cancels that task and records the reason; ignored when no task is in progress |
 | `force` | boolean | no | `team_cleanup` | Remove even if teammates are still live or shutting down (default `false`) |
 
 `team_wait` blocks until spawned teammates finish — always use it after
-`team_create`/`team_spawn`. `team_cleanup` tears down team state after all
+`team_create`/`team_spawn`. It lists the tasks teammates gave up, with their
+reasons. `team_idle` is refused while the caller has a task in progress, unless
+`gave_up_reason` is given. `team_cleanup` tears down team state after all
 teammates have stopped.
 
 ---

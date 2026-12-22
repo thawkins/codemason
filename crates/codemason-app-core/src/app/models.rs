@@ -223,7 +223,7 @@ impl App {
     /// Use this for standalone messages that must arrive as pre-drawn text
     /// rather than Markdown source (e.g. a summary whose shape a code block
     /// already fixes). Slash-command replies are NOT rendered this way - see
-    /// [`prepare_transcript_text`].
+    /// [`prepare_transcript_text`](Self::prepare_transcript_text).
     ///
     /// Research code blocks and research progress lines are still bypassed.
     pub fn render_markdown_unconditionally(&mut self, text: &str) -> String {

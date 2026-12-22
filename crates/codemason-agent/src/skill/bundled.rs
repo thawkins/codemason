@@ -14,7 +14,7 @@ use std::path::PathBuf;
 ///
 /// * `name` - The skill identifier (e.g., "simplify")
 /// * `description` - Human-readable description
-/// * `argument_hint` - Optional usage hint (e.g., "[`output_path`]")
+/// * `argument_hint` - Optional usage hint (e.g., "`output_path`")
 /// * `disable_model_invocation` - If true, model cannot invoke this skill
 /// * `allowed_tools` - Tools the skill may use
 /// * `body` - The instruction body

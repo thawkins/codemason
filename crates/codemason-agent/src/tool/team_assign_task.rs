@@ -112,48 +112,33 @@ impl Tool for TeamAssignTaskTool {
         }
 
         let task_store = TaskStore::open(&team_dir)?;
-        // FR-003/FR-017: the assignment is a claim, so it moves the status
-        // through the shared transition and fires the claim hook from there.
-        let task = task_store.assign(task_id, &agent_id).await?;
-        if task.status != crate::team::TaskStatus::InProgress
-            || task.assigned_to.as_deref() != Some(agent_id.as_str())
-        {
-            let owner = task.assigned_to.as_deref().unwrap_or("nobody");
-            anyhow::bail!(
-                "{}; task '{task_id}' was not assigned to '{to}' (current owner: {owner})",
-                crate::team::task_status_clause(task_id, task.status)
-            );
-        }
-
-        // M4-T2: notify the assigned teammate via their mailbox so they pick
-        // up the task without having to poll. This is a best-effort delivery:
-        // a failure here does not roll back the assignment (the task is
-        // already InProgress on disk) - we record the notification outcome
-        // in the tool output so the lead has visibility.
-        let notification = match Mailbox::open(&team_dir, &agent_id) {
-            Ok(mailbox) => {
-                let content = format!(
-                    "Task '{}' has been assigned to you by the lead.\nTitle: {}\n\
-                     Call `team_task_claim` is not needed - the task is already InProgress and \
-                     assigned to you. Use `team_task_complete` when done.",
-                    task.id, task.title
-                );
-                // SEC-codemason-team-003 (SECTASKS T-018): authenticated lead
-                // session id on every lead-authored assignment.
-                match mailbox.push(
-                    MailboxMessage::new(
-                        "lead".to_string(),
-                        agent_id.clone(),
-                        MessageType::Message,
-                        content,
-                    )
-                    .with_sender_session(&ctx.session_id),
-                ) {
-                    Ok(()) => "delivered".to_string(),
-                    Err(e) => format!("failed: {e}"),
+        // Issue #70: the assignment and the notification run as one task
+        // spawned before any await, so a cancelled call cannot leave a task
+        // assigned to a teammate who is never told about it.
+        let (task, notification) = {
+            let task_id = task_id.to_string();
+            let to = to.to_string();
+            let agent_id = agent_id.clone();
+            let session_id = ctx.session_id.clone();
+            super::team_write_job::run_detached(async move {
+                // FR-003/FR-017: the assignment is a claim, so it moves the
+                // status through the shared transition and fires the claim
+                // hook from there.
+                let task = task_store.assign(&task_id, &agent_id).await?;
+                if task.status != crate::team::TaskStatus::InProgress
+                    || task.assigned_to.as_deref() != Some(agent_id.as_str())
+                {
+                    let owner = task.assigned_to.as_deref().unwrap_or("nobody");
+                    anyhow::bail!(
+                        "{}; task '{task_id}' was not assigned to '{to}' (current owner: {owner})",
+                        crate::team::task_status_clause(&task_id, task.status)
+                    );
                 }
-            }
-            Err(e) => format!("failed to open mailbox: {e}"),
+                let notification =
+                    notify_assignee(&task_store.team_dir, &agent_id, &task, &session_id);
+                Ok((task, notification))
+            })
+            .await?
         };
 
         Ok(ToolOutput {
@@ -170,5 +155,52 @@ impl Tool for TeamAssignTaskTool {
                 "notification": notification
             })),
         })
+    }
+}
+
+/// Tell the assignee about its new task through its mailbox.
+///
+/// M4-T2: this is a best-effort delivery: a failure does not roll back the
+/// assignment (the task is already InProgress on disk); the outcome is
+/// returned so the tool output gives the lead visibility.
+///
+/// # Arguments
+/// * `team_dir` - the team directory.
+/// * `agent_id` - the assignee.
+/// * `task` - the assigned task.
+/// * `session_id` - the lead's authenticated session id.
+///
+/// # Returns
+/// `"delivered"`, or a description of the failure.
+fn notify_assignee(
+    team_dir: &std::path::Path,
+    agent_id: &str,
+    task: &crate::team::Task,
+    session_id: &str,
+) -> String {
+    match Mailbox::open(team_dir, agent_id) {
+        Ok(mailbox) => {
+            let content = format!(
+                "Task '{}' has been assigned to you by the lead.\nTitle: {}\n\
+                 Call `team_task_claim` is not needed - the task is already InProgress and \
+                 assigned to you. Use `team_task_complete` when done.",
+                task.id, task.title
+            );
+            // SEC-codemason-team-003 (SECTASKS T-018): authenticated lead
+            // session id on every lead-authored assignment.
+            match mailbox.push(
+                MailboxMessage::new(
+                    "lead".to_string(),
+                    agent_id.to_string(),
+                    MessageType::Message,
+                    content,
+                )
+                .with_sender_session(session_id),
+            ) {
+                Ok(()) => "delivered".to_string(),
+                Err(e) => format!("failed: {e}"),
+            }
+        }
+        Err(e) => format!("failed to open mailbox: {e}"),
     }
 }

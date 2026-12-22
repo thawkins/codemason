@@ -2,7 +2,7 @@
 //!
 //! The [`AgentManager`] tracks spawned sub-agent tasks, supports both synchronous
 //! (blocking) and background (non-blocking) execution, and publishes lifecycle
-//! events via the [`EventBus`](crate::event::EventBus).
+//! events via the [`EventBus`].
 //!
 //! # Architecture
 //!
@@ -1082,7 +1082,7 @@ impl AgentManager {
         .await
     }
 
-    /// [`spawn_background`] with a `setup` step that runs after the child
+    /// `spawn_background` with a `setup` step that runs after the child
     /// session is created and before the task is registered or its first step
     /// runs.
     ///
@@ -1131,6 +1131,8 @@ impl AgentManager {
     /// `wait_agents` (explicit or omit-`task_ids` waits) and its completion is
     /// never injected into the parent session's message stream - the task is
     /// simply reaped when done. Used by the TUI `/spawn` command.
+    ///
+    /// [`spawn_background`]: Self::spawn_background
     pub async fn spawn_detached(
         &self,
         parent_session_id: &str,
@@ -1992,11 +1994,11 @@ impl AgentManager {
     /// the ids occupying the limit, as one consistent snapshot (FR-011).
     ///
     /// The scan is the same `DashMap` iteration the spawn path performs and the
-    /// occupancy is computed by the same [`occupies_limit`] predicate, so the
+    /// occupancy is computed by the same `occupies_limit` predicate, so the
     /// number a listing reports can never disagree with the number the spawn
     /// refusal enforces (NFR-003: no storage read is added).
     ///
-    /// Occupancy counts every task that [occupies a slot](occupies_limit),
+    /// Occupancy counts every task that `occupies a slot`,
     /// whatever its parent session - the limit is manager-wide, so a report
     /// that described only one session would overstate the headroom.
     ///
@@ -2258,7 +2260,7 @@ impl AgentManager {
     /// terminal status of a task whose entry is gone.
     ///
     /// Serving a snapshot is also what makes its records evictable
-    /// ([`RecentFinishLog::purge`]): the caller adopts what it is handed, so a
+    /// (`RecentFinishLog::purge`): the caller adopts what it is handed, so a
     /// record nothing has been handed yet is never the one dropped - which is
     /// what keeps a burst larger than [`RECENTLY_FINISHED_CAP`] from stranding
     /// the rows it finished.

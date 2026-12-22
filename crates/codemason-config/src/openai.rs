@@ -2,7 +2,7 @@
 //! FR-024, FR-032).
 //!
 //! codemason exposes an OpenAI-compatible HTTP adapter (`GET /v1/models`,
-//! `POST /v1/chat/completions`) over its existing [`SessionProcessor`] agent
+//! `POST /v1/chat/completions`) over its existing `SessionProcessor` agent
 //! loop. This section gates that surface and carries the bearer token it must
 //! present.
 //!

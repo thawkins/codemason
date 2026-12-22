@@ -143,7 +143,7 @@ struct RuleGroup {
 
 /// The parsed, in-memory representation of a `robots.txt` file.
 ///
-/// Produced by [`parse_robots_txt`]. Holds zero or more [`RuleGroup`]s and a
+/// Produced by [`parse_robots_txt`]. Holds zero or more `RuleGroup`s and a
 /// flag indicating whether the file was empty / absent (which means
 /// allow-all).
 ///
@@ -810,7 +810,7 @@ pub fn extract_path(url: &str) -> Result<String, RobotsError> {
 /// checks (FR-028).
 ///
 /// Holds a [`RobotsCache`] and an optional [`reqwest::Client`]. When
-/// [`is_allowed`] is called for a domain not in the cache (or whose entry has
+/// [`is_allowed`](Self::is_allowed) is called for a domain not in the cache (or whose entry has
 /// expired), the checker fetches `https://{domain}/robots.txt`, parses it,
 /// and caches the result.
 ///

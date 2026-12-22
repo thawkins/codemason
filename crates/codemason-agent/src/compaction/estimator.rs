@@ -139,7 +139,7 @@ fn json_serialized_len(value: &serde_json::Value) -> usize {
 /// attached screenshot estimate as ~166 000 tokens, so pre-send compaction fired
 /// on the very first turn after `Alt+V` and summarised the conversation - and the
 /// image with it - before the model ever saw it. The image is still *detected* by
-/// its URI length (see [`message_shape`]); only its cost is per-image.
+/// its URI length (see `message_shape`); only its cost is per-image.
 #[must_use]
 pub fn estimate_message_tokens(message: &ChatMessage) -> usize {
     let mut bytes = message.role.len();

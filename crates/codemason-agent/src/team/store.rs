@@ -133,7 +133,7 @@ pub fn find_project_teams_dir(working_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Locate the on-disk directory for a named team, caching the result on the
-/// supplied [`ToolContext`] (PERF-019) so repeated tool calls within the
+/// supplied [`ToolContext`](crate::tool::ToolContext) (PERF-019) so repeated tool calls within the
 /// same agent step skip the directory walk.
 ///
 /// `find_team_dir` walks up the directory tree calling `candidate.is_dir()`
@@ -142,6 +142,8 @@ pub fn find_project_teams_dir(working_dir: &Path) -> Option<PathBuf> {
 /// call. PERF-019 caches the resolved `PathBuf` on the
 /// [`ToolContext::cached_team_dir`] field so the walk runs at most once per
 /// `process_user_message` turn.
+///
+/// [`ToolContext::cached_team_dir`]: crate::tool::ToolContext::cached_team_dir
 #[must_use]
 pub fn find_team_dir_cached(ctx: &crate::tool::ToolContext, name: &str) -> Option<PathBuf> {
     // SEC-codemason-team-002: never serve a cached entry for an invalid name.

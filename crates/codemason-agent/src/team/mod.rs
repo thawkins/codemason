@@ -85,8 +85,8 @@ pub use swarm::{
     parse_decomposition_with_default, swarm_prompt_with_results,
 };
 pub use task::{
-    CompletionRefusal, CompletionRefusalReason, Task, TaskCancellation, TaskClaim, TaskList,
-    TaskStatus, TaskStore, TaskTransition, cancel_task_in_list, claim_task_in_list,
+    CompletionRefusal, CompletionRefusalReason, GAVE_UP_PREFIX, Task, TaskCancellation, TaskClaim,
+    TaskList, TaskStatus, TaskStore, TaskTransition, cancel_task_in_list, claim_task_in_list,
     complete_task_in_list, fire_task_created_hook, fire_task_hook, record_task_result,
     transition_task,
 };

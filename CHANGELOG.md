@@ -21,6 +21,40 @@
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
 
+### Changed
+
+- Team tools (#70): `team_approve_plan`, `team_submit_plan`,
+  `team_shutdown_ack`, `team_shutdown_teammate` (disk-only path),
+  `team_message`, `team_broadcast`, `team_cleanup`, `team_assign_task` and
+  `team_task_claim` no longer write the roster and mailboxes from the async
+  worker. Each runs its whole write sequence (status update, notification, id
+  bookkeeping) as one job spawned before any await
+  (`tool::team_write_job::run_blocking` / `run_detached`), so a tool-watchdog
+  cancel can lose the tool's output but cannot leave a teammate `Working` with
+  no verdict sent, a plan request with no recorded id, or a claimed task
+  missing from the roster. `team_read_messages` keeps its acknowledgement
+  synchronous: a spawned ack would still mark messages read after a cancel,
+  for output that never reached the caller. The unused
+  `Mailbox::mark_all_read_blocking` wrapper is removed (it had no tests).
+- GUI Tasks panel: cards are ordered active, blocked, to do, done, under a
+  `2 of 5 done` line. Each card carries its number (`#3`), and a blocked card
+  names the open tasks it waits on (`Blocked by #3 Write the docs`) instead of
+  their UUIDs. The panel opens at its top, and `Ctrl+PageUp`/`Ctrl+PageDown`
+  count from there.
+- GUI Log panel: times are local rather than unmarked UTC, the list has the
+  other panes' padding, and a line cut at the pane's edge shows its whole
+  message on hover.
+- GUI Auto-fix panel: a request that was never woken no longer lists
+  `No wake-ups yet` under its card, and a merged or closed request is badged
+  `Merged` or `Closed` instead of `on`.
+- GUI Context panel: every category has a colour of its own, from the theme's
+  categorical set. System prompt and Skills were the same blue in both default
+  themes.
+- CI: a new `Rustdoc (zero warnings)` job runs
+  `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, so a broken
+  intra-doc link or a public doc linking to a private item fails the build
+  (#69).
+
 ### Fixed
 
 - A headless run such as `cdmn workflow run` no longer prints an "Event dropped
@@ -44,6 +78,41 @@
 - `/spec reverse --create` passes only the model's own text to `/spec create`,
   not the command's status line or other output shown in the chat. The app now
   says so when there is no answer to create from.
+- `cargo doc --workspace --no-deps` builds with zero warnings (464 before).
+  Stale intra-doc links point at the item's current path, and links to items
+  that are private on purpose or gone are plain code text. Doc comments only
+  (#69).
+- Sessions sidebar: a pull/merge request opened from a session is counted on
+  its row as soon as it is bound, instead of after the next forge poll (#78).
+- `/codeindex`: the `graph`, `godnodes`, `explain`, `path` and `communities`
+  sub-commands are methods of their own; their guard tests now run the
+  commands instead of searching `slash.rs` (#67). No behaviour change.
+- GUI left column: tab names were cut (`Sess...`, `Cont...`) while the strip had
+  room. The tabs use the whole strip, and when it is too narrow for every title
+  on one line each count is centred under its name instead. Below about 380 points
+  of width a name is still cut, with the full title on hover.
+- GUI Sessions panel: the pull-request count and state colours on a selected or
+  hovered row reach 4.5:1 in every built-in theme (3.3:1 before in the light
+  theme), and finished or stopped agents are drawn in the muted text colour
+  instead of at 38% opacity.
+- Swarm: a dependent subtask no longer starts when the teammate of a subtask it
+  depends on was stopped before completing it, or when that subtask was
+  cancelled. The unblock check counted every `Stopped` or `Idle` teammate as
+  having finished. The swarm's team leader is told to treat a stopped
+  teammate's open subtask as failed instead of waiting for it.
+- Swarm: when a teammate goes idle without calling `team_task_complete`, its
+  subtask is now completed in the task list (firing the `TaskCompleted` hook)
+  before its dependents start. Dependents used to start while it was still in
+  progress, so they could neither claim nor complete their own subtask.
+- Teams and swarms: a teammate can say that it could not finish its task.
+  `team_idle` takes an optional `gave_up_reason`, which cancels the caller's
+  in-progress task and records the reason on it, so its dependents do not start.
+  Going idle without completing a task counts as finished, so giving up used to
+  read as success. `team_wait` and `team_task_list` show the lead the reason,
+  `team_status` counts cancelled tasks, and the `TeammateIdle` hook receives
+  `gave_up_reason`.
+- Swarm: the end of a swarm no longer marks the open subtask of a failed
+  teammate as completed, and its tally counts each subtask once.
 
 ## [1.0.196] - 2026-12-20
 

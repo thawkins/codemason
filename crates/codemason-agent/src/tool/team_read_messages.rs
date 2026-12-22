@@ -150,9 +150,11 @@ impl Tool for TeamReadMessagesTool {
         // affected messages stay unread and are re-peeked next time
         // (idempotent `mark_read`).
         //
-        // The ack stays synchronous, not `mark_all_read_blocking`: an await
-        // here would let a cancelled call mark messages read whose output
-        // never reached the caller.
+        // The ack stays synchronous, not a `team_write_job`: unlike the other
+        // team tools, losing this tool's output is itself the harm. A spawned
+        // ack runs to its end even when the call is cancelled at its await, so
+        // it would mark messages read whose output never reached the caller
+        // (issue #70).
         let ids: Vec<String> = unread.iter().map(|m| m.message_id.clone()).collect();
         if let Err(e) = mailbox.mark_all_read(&ids) {
             tracing::warn!(

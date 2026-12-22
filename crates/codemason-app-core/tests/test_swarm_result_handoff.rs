@@ -135,6 +135,236 @@ async fn test_swarm_unblock_rewrites_prompt_with_predecessor_result() {
     std::fs::remove_dir_all(&dir).expect("clean scratch dir");
 }
 
+/// Poll once with predecessor `s1` in `task_status` and its teammate in
+/// `member_status`; returns the persisted status of dependent `s2`'s teammate.
+async fn dependent_status_after_poll(
+    name: &str,
+    task_status: TaskStatus,
+    member_status: MemberStatus,
+) -> MemberStatus {
+    let dir = scratch(name);
+    let (mut app, team_dir) = swarm_with_blocked_dependent(&dir).await;
+    TaskStore::open(&team_dir)
+        .expect("task store")
+        .update_task("s1", |task| {
+            task.status = task_status;
+            task.result = None;
+        })
+        .expect("set s1 status");
+    app.session.team_members[0].status = member_status;
+
+    app.poll_swarm_unblock();
+
+    let config = TeamStore::load(&team_dir).expect("load team").config;
+    let status = config.member_by_name("swarm-s2").expect("s2 member").status;
+    assert_eq!(app.session.team_members[1].status, status);
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
+    status
+}
+
+/// A teammate stopped before completing its task did not finish it, so its
+/// dependents must not start.
+#[tokio::test]
+async fn test_swarm_unblock_ignores_stopped_member_with_open_task() {
+    let status =
+        dependent_status_after_poll("stopped", TaskStatus::InProgress, MemberStatus::Stopped).await;
+    assert_eq!(status, MemberStatus::Blocked);
+}
+
+/// A cancelled task never satisfies a dependency, whatever its teammate does.
+#[tokio::test]
+async fn test_swarm_unblock_ignores_cancelled_predecessor() {
+    for (name, member) in [
+        ("cancelled-idle", MemberStatus::Idle),
+        ("cancelled-stopped", MemberStatus::Stopped),
+    ] {
+        let status = dependent_status_after_poll(name, TaskStatus::Cancelled, member).await;
+        assert_eq!(status, MemberStatus::Blocked, "{name}");
+    }
+}
+
+/// Move the 2 s unblock throttle back so the next poll checks.
+fn make_unblock_due(app: &mut App) {
+    app.session.swarm_unblock_last_poll = Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .expect("clock");
+}
+
+/// The swarm of [`swarm_with_blocked_dependent`] whose first teammate went
+/// idle without calling `team_task_complete`: `s1` is still in progress.
+async fn swarm_with_idle_finish(dir: &Path) -> (App, TaskStore) {
+    let (app, team_dir) = swarm_with_blocked_dependent(dir).await;
+    let tasks = TaskStore::open(&team_dir).expect("task store");
+    tasks
+        .update_task("s1", |task| {
+            task.status = TaskStatus::InProgress;
+            task.result = None;
+        })
+        .expect("reopen s1");
+    (app, tasks)
+}
+
+/// A teammate that ends its turn without calling `team_task_complete` parks
+/// as `Idle`; that counts as finished. Its task is completed in the store, so
+/// the dependent's teammate can claim and complete its own.
+#[tokio::test]
+async fn test_swarm_unblock_completes_idle_members_task_for_its_dependent() {
+    let dir = scratch("idle");
+    let (mut app, tasks) = swarm_with_idle_finish(&dir).await;
+
+    app.poll_swarm_unblock();
+    app.wait_swarm_autocomplete_for_tests().await;
+    make_unblock_due(&mut app);
+    app.poll_swarm_unblock();
+
+    assert_eq!(app.session.team_members[1].status, MemberStatus::Spawning);
+    let list = tasks.read().expect("read tasks");
+    let s1 = list.get("s1").expect("s1");
+    assert_eq!(s1.status, TaskStatus::Completed);
+    assert_eq!(s1.completed_by.as_deref(), Some("tm-001"));
+    let s2 = list.get("s2").expect("s2");
+    assert_eq!(
+        s2.status,
+        TaskStatus::InProgress,
+        "s2 is claimed for tm-002"
+    );
+    tasks
+        .complete("s2", "tm-002")
+        .await
+        .expect("the dependent's teammate can complete its task");
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
+}
+
+/// Teammate `tm-001` calls the real `team_idle` tool with `input`, through a
+/// manager of the team, and the app handles the events that publishes.
+async fn call_team_idle(app: &mut App, dir: &Path, team_dir: &Path, input: serde_json::Value) {
+    use codemason_agent::tool::{TeamContext, Tool, ToolContext};
+    use std::sync::Arc;
+
+    let manager = codemason_agent::team::TeamManager::new(
+        TEAM,
+        "lead-session",
+        team_dir.to_path_buf(),
+        Arc::clone(&app.session_processor),
+        app.event_bus.clone(),
+    )
+    .into_arc();
+    let ctx = ToolContext {
+        session_id: "teammate-session".to_string(),
+        working_dir: dir.to_path_buf(),
+        event_bus: app.event_bus.clone(),
+        storage: None,
+        agent_manager: None,
+        active_model: None,
+        provider_registry: None,
+        team_context: Some(Arc::new(TeamContext {
+            team_name: TEAM.to_string(),
+            agent_id: "tm-001".to_string(),
+            is_lead: false,
+        })),
+        team_manager: Some(manager),
+        code_index: None,
+        bg_service: None,
+        spec_manager: None,
+        active_spec_id: None,
+        config: None,
+        read_timestamps: Arc::default(),
+        cached_team_dir: Arc::default(),
+        agent_role: codemason_agent::agent::AgentRole::Standard,
+        user_input_pending: None,
+        permission_checker: None,
+        allowed_roots: Vec::new(),
+        canonical_cache: Arc::new(codemason_tools_core::CanonicalPathCache::new()),
+        tool_registry: ToolContext::default_tool_registry(),
+    };
+    let mut events = app.event_bus.subscribe();
+    codemason_agent::tool::team_idle::TeamIdleTool
+        .execute(input, &ctx)
+        .await
+        .expect("team_idle");
+    while let Ok(event) = events.try_recv() {
+        app.handle_event(event).await;
+    }
+}
+
+/// A teammate that gives up through `team_idle` is idle like one that
+/// finished, but its task is cancelled: the dependent stays blocked.
+#[tokio::test]
+async fn test_swarm_unblock_keeps_dependent_of_a_given_up_task_blocked() {
+    let dir = scratch("gave-up");
+    let (mut app, tasks) = swarm_with_idle_finish(&dir).await;
+    let team_dir = tasks.path().parent().expect("team dir").to_path_buf();
+    TeamStore::update(&team_dir, |config| {
+        config.settings.auto_claim_tasks = false;
+        config.members[0].status = MemberStatus::Working;
+        Ok(())
+    })
+    .expect("s1's teammate is working");
+    app.session.team_members[0].status = MemberStatus::Working;
+
+    call_team_idle(
+        &mut app,
+        &dir,
+        &team_dir,
+        serde_json::json!({ "team_name": TEAM, "gave_up_reason": "the parser is generated" }),
+    )
+    .await;
+    assert_eq!(app.session.team_members[0].status, MemberStatus::Idle);
+
+    // As for a plain idle: a first poll that would complete the task, and a
+    // second that would release its dependent.
+    app.poll_swarm_unblock();
+    app.wait_swarm_autocomplete_for_tests().await;
+    make_unblock_due(&mut app);
+    app.poll_swarm_unblock();
+
+    let config = TeamStore::load(&team_dir).expect("load team").config;
+    assert_eq!(config.members[1].status, MemberStatus::Blocked);
+    assert_eq!(app.session.team_members[1].status, MemberStatus::Blocked);
+    let list = tasks.read().expect("read tasks");
+    let s1 = list.get("s1").expect("s1");
+    assert_eq!(s1.status, TaskStatus::Cancelled);
+    assert_eq!(
+        s1.result.as_deref(),
+        Some("Gave up: the parser is generated")
+    );
+    assert_eq!(list.get("s2").expect("s2").status, TaskStatus::Pending);
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
+}
+
+/// The end of the job that completes an idle teammate's task is not the
+/// swarm's tally: a pass that then finds every teammate finished still
+/// auto-completes the open tasks before it finalises.
+#[tokio::test]
+async fn test_swarm_idle_task_completion_does_not_finalise_the_swarm() {
+    let dir = scratch("idle-not-final");
+    let (mut app, _tasks) = swarm_with_idle_finish(&dir).await;
+    app.poll_swarm_unblock();
+    app.wait_swarm_autocomplete_for_tests().await;
+    app.session.team_members[1].status = MemberStatus::Stopped;
+    app.session.swarm_completion_last_poll = Instant::now()
+        .checked_sub(Duration::from_secs(3))
+        .expect("clock");
+
+    app.poll_swarm_completion().await;
+
+    let completed = |app: &App| app.session.swarm_state.as_ref().expect("swarm").completed;
+    assert!(!completed(&app), "the tally waits for the finalising job");
+    app.wait_swarm_autocomplete_for_tests().await;
+    app.poll_swarm_completion().await;
+    assert!(completed(&app));
+    std::fs::remove_dir_all(&dir).expect("clean scratch dir");
+}
+
+/// A task completed before its teammate was stopped still counts.
+#[tokio::test]
+async fn test_swarm_unblock_accepts_completed_task_of_stopped_member() {
+    let status =
+        dependent_status_after_poll("done-stopped", TaskStatus::Completed, MemberStatus::Stopped)
+            .await;
+    assert_eq!(status, MemberStatus::Spawning);
+}
+
 /// A decomposition landing creates a swarm team with auto-claim off, names
 /// each teammate `<agent-type>-<adjective>-<surname>`, gives each ready task
 /// to its own teammate, reserves a dependent task (still pending) for its

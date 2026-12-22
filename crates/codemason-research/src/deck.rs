@@ -1149,7 +1149,7 @@ pub struct DeckRenderOptions {
     ///
     /// An implication slide lists the findings ranked behind it, which live in
     /// the Findings element of the same deck; carrying them here keeps
-    /// [`render_element_slide`] a function of the options alone rather than of
+    /// `render_element_slide` a function of the options alone rather than of
     /// the diff's element ordering.
     pub findings: Vec<DeckItem>,
     /// The finding paragraphs and implication-to-finding mapping the slides
