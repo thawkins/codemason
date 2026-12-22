@@ -38,6 +38,13 @@
 
 ### Fixed
 
+- A `git status` that CodeMason ran in the background could leave an empty
+  `index.lock` in the repository, after which `git add` and `git commit` failed
+  with "Unable to create ... index.lock: File exists". The project context
+  kills git after one second, and in a large or slow repository that could
+  happen while `git status` was refreshing the index. Every `git status`
+  CodeMason runs itself (project context, worktree clean check, `autofix_add`,
+  the `git_status` tool) now leaves the index alone and takes no lock.
 - `storage.retention.message_days: 0` with retention enabled deleted every
   message at startup: the config was never validated on load, though the docs
   said a zero-day window is rejected. Startup now skips the prune and logs a

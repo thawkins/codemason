@@ -164,8 +164,16 @@ pub fn validate_clone_directory(directory: &str) -> Result<()> {
 /// [`GIT_TIMEOUT`]: a git that overruns is killed and reported as an error, so
 /// a hung credential prompt or network fetch cannot block indefinitely
 /// (FUNC-050).
+///
+/// `git status` runs with `GIT_OPTIONAL_LOCKS=0`: it otherwise refreshes the
+/// index through `index.lock`, and a kill at the timeout would leave that lock
+/// behind and block the user's next `git add` or commit.
 pub fn run_git_output(args: &[&str], cwd: &std::path::Path) -> Result<GitOutput> {
-    let mut child = Command::new("git")
+    let mut command = Command::new("git");
+    if args.first() == Some(&"status") {
+        command.env("GIT_OPTIONAL_LOCKS", "0");
+    }
+    let mut child = command
         .args(args)
         .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
