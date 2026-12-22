@@ -502,6 +502,7 @@ impl SessionProcessor {
         // instead.
         let alias_table =
             crate::tool::alias_table::AliasTable::from_tools_config(&session_config.tools);
+        self.plugins_ready(session_id, &working_dir).await;
         let tool_registry = self.tool_registry_for(&working_dir);
         alias_table.report_unresolved_targets_once(&tool_registry);
 

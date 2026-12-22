@@ -752,6 +752,8 @@ pub struct SessionProcessor {
     /// (spec MULTISESSION M8).
     pub project_tool_registries:
         parking_lot::Mutex<std::collections::HashMap<PathBuf, ProjectToolRegistry>>,
+    /// The plugin hosts of the open projects (spec `plugins` FR-008).
+    pub plugin_hosts: crate::plugin_host::PluginHosts,
     /// Optional background task service for the `bg` tool (M3).
     /// Uses `OnceLock` so it can be set after storage is created.
     pub bg_service: std::sync::OnceLock<Arc<crate::background::BackgroundTaskService>>,
@@ -1951,13 +1953,15 @@ impl SessionProcessor {
             .and_then(|statuses| Arc::clone(statuses).downcast::<T>().ok())
     }
 
-    /// Terminate every MCP server connection this session owns.
+    /// Terminate every MCP server connection this session owns, and close the
+    /// plugin hosts.
     ///
     /// The shutdown path (TUI exit, headless run end, signal handler) calls this
     /// so the stdio server children codemason spawned are killed before the process
     /// exits. A no-op when no MCP client was ever published. Idempotent and
     /// best-effort: teardown must never fail on a wedged server.
     pub async fn shutdown_mcp(&self) {
+        self.retain_plugin_hosts(|_| false);
         // Other projects' servers (spec MULTISESSION M8) first.
         let projects: Vec<ProjectToolRegistry> = self
             .project_tool_registries
@@ -2011,12 +2015,13 @@ impl SessionProcessor {
     /// [`EpochReason::Compaction`]: crate::tool::lazy_load::EpochReason::Compaction
     /// [`EpochReason::SessionStart`]: crate::tool::lazy_load::EpochReason::SessionStart
     pub fn reset_epoch(&self, session_id: &str, reason: crate::tool::lazy_load::EpochReason) {
+        let registry = self.session_tool_registry(session_id);
         let definitions = self.get_cached_tool_definitions(
-            &self.tool_registry,
+            &registry,
             &AliasTable::default(),
             AdoptedFingerprint::default(),
         );
-        drop(self.start_epoch(session_id, reason, &self.tool_registry, definitions));
+        drop(self.start_epoch(session_id, reason, &registry, definitions));
     }
 
     /// Whether lazy loading is active for `session_id` right now (spec
@@ -2231,7 +2236,7 @@ impl SessionProcessor {
     /// The adopted set the session's lazy surfaces report (spec `metatoolspec`
     /// FR-017, FR-018): the session's stored set, or - when no epoch has started
     /// yet, as before a session's first request - the `SessionStart` base set
-    /// lazy mode would install, built from `self.tool_registry`'s definitions.
+    /// lazy mode would install, built from its project registry's definitions.
     ///
     /// The prospective set is returned, never installed: only an epoch reset
     /// installs one (FR-016), and the first turn starts its epoch from the
@@ -2261,11 +2266,12 @@ impl SessionProcessor {
         if !lazy_active {
             return None;
         }
-        let (catalogue, pinned, _unknown_pins, built_in) = self.epoch_inputs(&self.tool_registry);
+        let registry = self.session_tool_registry(session_id);
+        let (catalogue, pinned, _unknown_pins, built_in) = self.epoch_inputs(&registry);
         Some(crate::tool::lazy_load::AdoptedSet::new(
             0,
             crate::tool::lazy_load::EpochReason::SessionStart,
-            self.tool_registry.definitions(),
+            registry.definitions(),
             catalogue,
             &pinned,
             &built_in,
@@ -2576,7 +2582,8 @@ impl SessionProcessor {
 
     /// The tool registry a session working in `working_dir` uses
     /// (spec MULTISESSION M8): its project's own registry when that project
-    /// has opened its MCP servers, otherwise the base registry.
+    /// has opened its MCP servers, otherwise the base registry - in both cases
+    /// plus the tools of the project's plugins, when its host is open.
     ///
     /// # Arguments
     ///
@@ -2585,16 +2592,97 @@ impl SessionProcessor {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
-        let mut projects = self.project_tool_registries.lock();
-        let Some(project) = projects.get_mut(&root) else {
-            return Arc::clone(&self.tool_registry);
+        let registry = {
+            let mut projects = self.project_tool_registries.lock();
+            match projects.get_mut(&root) {
+                Some(project) => {
+                    let base_version = self.tool_registry.version();
+                    if project.base_version != base_version {
+                        project.registry =
+                            build_project_registry(&self.tool_registry, &project.wrappers);
+                        project.base_version = base_version;
+                    }
+                    Arc::clone(&project.registry)
+                }
+                None => Arc::clone(&self.tool_registry),
+            }
         };
-        let base_version = self.tool_registry.version();
-        if project.base_version != base_version {
-            project.registry = build_project_registry(&self.tool_registry, &project.wrappers);
-            project.base_version = base_version;
+        self.plugin_hosts.layer(&root, registry)
+    }
+
+    /// The tool registry of a stored session's project; the base registry for a
+    /// session that is not stored.
+    fn session_tool_registry(&self, session_id: &str) -> Arc<ToolRegistry> {
+        match self.session_manager.get_session(session_id) {
+            Ok(Some(session)) => self.tool_registry_for(&session.directory),
+            Ok(None) => Arc::clone(&self.tool_registry),
+            Err(e) => {
+                tracing::warn!(error = %e, session_id, "session not read; using the base tools");
+                Arc::clone(&self.tool_registry)
+            }
         }
-        Arc::clone(&project.registry)
+    }
+
+    /// Starts loading the enabled plugins of the project `working_dir` is in,
+    /// unless its host is open already (spec `plugins` FR-008). Returns at once;
+    /// a turn waits for the result through [`Self::plugins_ready`].
+    pub fn open_plugin_host(&self, working_dir: &std::path::Path) {
+        let root = PathBuf::from(codemason_storage::project_root(
+            &working_dir.display().to_string(),
+        ));
+        let config = self
+            .load_config_for(&root)
+            .plugins
+            .clone()
+            .unwrap_or_default();
+        self.plugin_hosts.open(&root, &config, &self.tool_registry);
+    }
+
+    /// Opens the plugin host of `working_dir`'s project when needed and waits
+    /// until its plugins have loaded. Each plugin's load is bounded by
+    /// `plugins.max_entry_ms`.
+    ///
+    /// # Arguments
+    ///
+    /// * `session_id` - the session that is shown what the plugins report.
+    /// * `working_dir` - that session's working directory.
+    pub async fn plugins_ready(&self, session_id: &str, working_dir: &std::path::Path) {
+        self.open_plugin_host(working_dir);
+        let root = PathBuf::from(codemason_storage::project_root(
+            &working_dir.display().to_string(),
+        ));
+        self.plugin_hosts
+            .loaded(&root, session_id, &self.event_bus)
+            .await;
+        // A lazy-load epoch keeps the catalogue it started with, so a plugin
+        // tool that appeared since would stay unreachable until a compaction.
+        let adopted = self.adopted_sets();
+        let outdated = adopted.get(session_id).is_some_and(|set| {
+            self.tool_registry_for(working_dir)
+                .list()
+                .iter()
+                .any(|name| {
+                    name.starts_with("plugin_") && set.catalogue().bundle_of(name).is_none()
+                })
+        });
+        if outdated {
+            adopted.remove_set(session_id);
+        }
+    }
+
+    /// Makes every open project adopt a change to the installed or enabled
+    /// plugins (spec `plugins` FR-011, FR-012). Returns at once; the next turn
+    /// waits for the change.
+    pub fn sync_plugin_hosts(&self) {
+        for root in self.plugin_hosts.sync() {
+            self.open_plugin_host(&root);
+        }
+    }
+
+    /// Closes the plugin host of every project whose root `keep` rejects. A turn
+    /// that is still running keeps its plugins until it ends.
+    pub fn retain_plugin_hosts(&self, keep: impl Fn(&std::path::Path) -> bool) {
+        self.plugin_hosts.retain(keep);
     }
 
     /// Connects a project's own MCP servers and gives its sessions a tool

@@ -43,6 +43,7 @@ fn make_app_with_storage(storage: Arc<Storage>) -> App {
         code_index: std::sync::OnceLock::new(),
         project_code_indexes: Default::default(),
         project_tool_registries: Default::default(),
+        plugin_hosts: Default::default(),
         mcp_notifications: Default::default(),
         extraction_engine: std::sync::OnceLock::new(),
         stream_config: codemason_agent::StreamConfig::default(),

@@ -254,7 +254,7 @@ pub async fn invoke_forked_skill(
     // runs (FR-029). The ledger keeps a second fork of the same skill silent, and
     // keeps this quiet when the invoking surface already reported it.
     crate::tool::allowed_tools::report_skill_allowed_tools_once(
-        &processor.tool_registry,
+        &processor.tool_registry_for(working_dir),
         &invocation.skill_name,
         &invocation.allowed_tools,
     );

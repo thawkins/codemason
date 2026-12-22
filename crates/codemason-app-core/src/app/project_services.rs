@@ -9,7 +9,9 @@
 //! `App::project_services`. Each such project also gets its own MCP client
 //! (phase B): the user-global and plugin servers, started in the project
 //! root, with its own tool registry, so its sessions see its MCP tools and
-//! not the launch project's. Switching to a session in another project parks
+//! not the launch project's. The JavaScript of a project's enabled plugins
+//! runs in a host of its own too (spec `plugins` FR-008), the launch project's
+//! included. Switching to a session in another project parks
 //! the old project's index, restores or opens the new one, and reloads the
 //! project-scoped lists. A project's services are released when no open
 //! session uses it; the launch project's are kept for the whole run.
@@ -172,6 +174,7 @@ impl App {
             Some(services) => services,
             None => self.open_project_services(&new_root),
         };
+        self.session_processor.open_plugin_host(&new_root);
         self.code_index = services.code_index;
         self.code_index_watch_session = services.watch_session;
         self.code_index_enabled = services.code_index_enabled;
@@ -324,6 +327,8 @@ impl App {
             .filter(|root| **root != launch && !in_use.contains(*root))
             .cloned()
             .collect();
+        self.session_processor
+            .retain_plugin_hosts(|root| *root == *launch || in_use.contains(root));
         for root in unused {
             if let Some(services) = self.project_services.remove(&root) {
                 services.stop();
