@@ -1,0 +1,21 @@
+[package]
+autotests = false
+name = "codemason-workflow"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors = ["Tim Hawkins"]
+license = "MIT"
+description = "Workflow file format, parsing and validation for codemason"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- Workflows: a saved multi-agent process in one JSON file
+  (`.codemason/workflows/<name>.json`, or `workflows/` in the user config
+  folder). Steps are agents, shell commands, checks and approvals; links decide
+  what runs next on each result, a failed check can repeat part of the workflow
+  a limited number of times, and an unclear check result is never retried.
+  Runs are stored in the session database, so they survive a restart. Run them
+  with `/workflow [list]|show|validate|run|runs|status|approve|reject|cancel|resume`
+  in the app or `cdmn workflow ...` in a shell. Only a person can approve, from
+  the app or a real terminal, and there is no timeout. `cdmn workflow` exits
+  with 0 (completed), 1 (failed or cancelled), 2 (usage or validation error),
+  3 (waiting for approval) or 130 (Ctrl+C). Agent steps can edit files and run
+  commands without asking, as every sub-agent does; command steps ask in the
+  app and fail at once in a shell unless a rule or `--yes` allows them. After
+  Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
+  is continued only from the folder it started in. See SPEC.md
+  section 19H and the Workflows section of QUICKSTART.md.
+
 ### Changed
 
 - Team tools (#70): `team_approve_plan`, `team_submit_plan`,
@@ -38,6 +57,27 @@
 
 ### Fixed
 
+- A headless run such as `cdmn workflow run` no longer prints an "Event dropped
+  (no active subscribers)" warning for every event. With no UI listening, these
+  drops are expected; they are now logged at trace level.
+- codemason no longer creates `log/panics/` in your project on every start. The
+  crash marker that detects a killed or aborted session moved to codemason's
+  state folder (`~/.config/codemason/logs/panics/` on Linux,
+  `~/Library/Application Support/codemason/logs/panics/` on macOS,
+  `%APPDATA%\codemason\logs\panics\` on Windows), one per project. `log/panics/`
+  appears only when a panic report is written.
+- The shared Bash tool now ends the whole process tree of a command that is
+  cancelled or dropped, not only the shell. Before, programs the command had
+  started could keep running after Ctrl+C, a cancel or a timeout.
+- Installing a plugin from git on Windows no longer fails with "Filename too
+  long" when the repository has long paths.
+- Pasting an image that is inside the project warned that it was outside the
+  project and home on Windows, because a canonical path starts with `\\?\` and
+  was compared as text. The path is now judged by where it is, and an unknown
+  home folder no longer silences the warning.
+- `/spec reverse --create` passes only the model's own text to `/spec create`,
+  not the command's status line or other output shown in the chat. The app now
+  says so when there is no answer to create from.
 - `/alog delete` and activity retention now leave an audit trail. Expiry
   wrote its "expired" event into the run's own log and then deleted the whole
   log, record included. The record now goes to a separate expiries table, and

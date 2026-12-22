@@ -4,7 +4,7 @@
 //! (id `ollama`, model `qwen3:latest`) whose client replays a script of
 //! replies and records every request. The copies differed only in the
 //! optional hooks this module exposes as fields (a chat notification, a
-//! stream delay, a thinking config), so they share this one.
+//! stream delay, a gate, a thinking config), so they share this one.
 //!
 //! Reply order: each `chat` call takes the first scripted reply; once one
 //! reply is left it repeats for every further call. An empty script answers
@@ -40,6 +40,8 @@ pub enum ScriptedReply {
     /// A stream that ends with no events at all (a connection that closed with
     /// no finish signal and no content).
     SilentEof,
+    /// The client panics instead of answering.
+    Panic,
 }
 
 /// The mock provider. Build it with a struct literal and
@@ -57,6 +59,9 @@ pub struct ScriptedProvider {
     /// How long `chat` waits (yielding to the runtime) before returning its
     /// stream, so a test can act while the turn is still inside the LLM stage.
     pub chat_delay: Option<Duration>,
+    /// When set, every `chat` call waits for one permit and uses it up, so a
+    /// test decides when the model answers.
+    pub gate: Option<Arc<tokio::sync::Semaphore>>,
     /// The thinking config advertised on the one model.
     pub thinking_config: Option<ThinkingConfig>,
 }
@@ -69,6 +74,7 @@ struct ScriptedClient {
     captured: Arc<Mutex<Vec<ChatRequest>>>,
     notify_chat: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     chat_delay: Option<Duration>,
+    gate: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 #[async_trait::async_trait]
@@ -99,7 +105,11 @@ impl LlmClient for ScriptedClient {
             // delay exists to open would never occur.
             tokio::time::sleep(delay).await;
         }
+        if let Some(gate) = &self.gate {
+            gate.acquire().await.expect("gate is open").forget();
+        }
         let events: Vec<StreamEvent> = match reply {
+            ScriptedReply::Panic => panic!("scripted panic"),
             ScriptedReply::TextOnly(text) => vec![
                 StreamEvent::TextDelta {
                     text: text.to_string(),
@@ -187,6 +197,7 @@ impl Provider for ScriptedProvider {
             captured: Arc::clone(&self.shared_captured),
             notify_chat: self.notify_chat.clone(),
             chat_delay: self.chat_delay,
+            gate: self.gate.clone(),
         }))
     }
 }

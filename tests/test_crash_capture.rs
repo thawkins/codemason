@@ -20,8 +20,10 @@ use crash_dump::CrashRecord;
 #[test]
 fn crash_marker_records_and_reports_unclean_exit() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let path = crash_dump::write_record(dir.path(), "running").expect("write");
-    assert!(path.ends_with("log/panics/last-crash.json"));
+    let state = dir.path().join("state");
+    let cwd = dir.path().join("cwd");
+    let path = crash_dump::write_record(&state, &cwd, "running").expect("write");
+    assert!(path.starts_with(state.join("logs").join("panics")));
 
     // A pid that cannot exist on this kernel (max pid + 1) simulates the
     // process having died without unwinding.
@@ -34,7 +36,7 @@ fn crash_marker_records_and_reports_unclean_exit() {
     )
     .expect("rewrite");
 
-    let found = crash_dump::previous_unclean_exit(dir.path())
+    let found = crash_dump::previous_unclean_exit(&state, &cwd)
         .expect("scan")
         .expect("unclean exit expected");
     assert!(found.is_unclean());
@@ -46,9 +48,11 @@ fn crash_marker_records_and_reports_unclean_exit() {
 #[test]
 fn crash_marker_forced_exit_is_not_reported_as_unclean() {
     let dir = tempfile::tempdir().expect("tempdir");
-    crash_dump::write_record(dir.path(), "running").expect("write running");
-    crash_dump::write_record(dir.path(), "forced exit").expect("write forced");
-    let found = crash_dump::previous_unclean_exit(dir.path()).expect("scan");
+    let state = dir.path().join("state");
+    let cwd = dir.path().join("cwd");
+    crash_dump::write_record(&state, &cwd, "running").expect("write running");
+    crash_dump::write_record(&state, &cwd, "forced exit").expect("write forced");
+    let found = crash_dump::previous_unclean_exit(&state, &cwd).expect("scan");
     assert!(
         found.is_none(),
         "forced exit must not be reported as a crash"

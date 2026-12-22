@@ -1354,6 +1354,7 @@ dependencies = [
  "codemason-tools-extended",
  "codemason-tools-vcs",
  "codemason-types",
+ "codemason-workflow",
  "criterion",
  "ctor",
  "dashmap",
@@ -1894,8 +1895,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "codemason-workflow"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

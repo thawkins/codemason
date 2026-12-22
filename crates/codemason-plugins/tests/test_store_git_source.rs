@@ -393,6 +393,11 @@ fn add_installs_a_whole_repo_source_whose_claude_manifest_is_nested() {
 /// shrinks the cap under the other install tests in this binary.
 const TEST_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 const TEST_MAX_TREE_BYTES: u64 = 2048;
+/// The git timeout for the test that must be stopped by the size cap instead.
+/// Starting git, its hook and the kill take about a second on an idle machine
+/// and over two on a loaded one, so [`TEST_GIT_TIMEOUT`] is too close. It stays
+/// below the hook's 10 s stall, so a missing size poll still ends in a timeout.
+const TEST_STALL_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn set_test_git_limits() {
     codemason_plugins::add::set_git_limits_override(TEST_GIT_TIMEOUT, TEST_MAX_TREE_BYTES);
@@ -512,7 +517,7 @@ fn add_refuses_an_unsafe_subpath_instead_of_installing_the_whole_repo() {
 /// I/O error.
 #[test]
 fn add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run() {
-    set_test_git_limits();
+    codemason_plugins::add::set_git_limits_override(TEST_STALL_GIT_TIMEOUT, TEST_MAX_TREE_BYTES);
     let _env = crate::global_env_lock();
     let root = temp_dir("git-stall");
     let (url, remote) = remote_with_plugin(&root, ".", "Stall");
@@ -569,7 +574,7 @@ fn add_git_source_kills_a_clone_that_outgrows_the_cap_mid_run() {
         "the clone must be stopped by the size cap, not the timeout: got {err:?}"
     );
     assert!(
-        elapsed < TEST_GIT_TIMEOUT,
+        elapsed < TEST_STALL_GIT_TIMEOUT,
         "the clone must be killed before the timeout, took {elapsed:?}"
     );
     // Killing only `git` left the hook's `sleep` running with git's inherited

@@ -161,32 +161,28 @@ fn test_token_cache_does_not_alias_a_reused_handle_address() {
         return;
     }
 
-    let first: Box<CountingStorage> = Box::new(CountingStorage::new("glpat-first"));
-    let first_addr = std::ptr::from_ref(first.as_ref()) as usize;
-    assert_eq!(load_token(first.as_ref()).as_deref(), Some("glpat-first"));
+    // One slot holds both stores in turn, so the second is certain to live at
+    // the first one's address; the token cache used to be keyed by that address
+    // alone. Waiting for the allocator to hand a freed address back is a matter
+    // of luck on Windows, which picks free blocks at random.
+    let mut slot = Some(CountingStorage::new("glpat-first"));
+    let first = slot.as_ref().expect("first store");
+    let first_addr = std::ptr::from_ref(first) as usize;
+    assert_eq!(load_token(first).as_deref(), Some("glpat-first"));
     assert_eq!(first.get_calls(), 1);
-    drop(first);
+    // Free the first store before the second is built, as a reused handle is.
+    drop(slot.take());
 
-    // Allocate until a fresh store lands at the freed address; the token cache
-    // used to be keyed by that address alone.
-    let mut second = None;
-    for i in 0..256 {
-        let candidate = Box::new(CountingStorage::new(&format!("glpat-second-{i}")));
-        if std::ptr::from_ref(candidate.as_ref()) as usize == first_addr {
-            second = Some(candidate);
-            break;
-        }
-    }
-    let second = second.expect("allocator should reuse the freed handle address");
-    let expected = second
-        .token
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-        .expect("token set");
+    slot = Some(CountingStorage::new("glpat-second"));
+    let second = slot.as_ref().expect("second store");
     assert_eq!(
-        load_token(second.as_ref()).as_deref(),
-        Some(expected.as_str()),
+        std::ptr::from_ref(second) as usize,
+        first_addr,
+        "the second store must reuse the first one's address"
+    );
+    assert_eq!(
+        load_token(second).as_deref(),
+        Some("glpat-second"),
         "a reused handle address must not return the previous store's token"
     );
     assert_eq!(second.get_calls(), 1, "the new store must be read once");

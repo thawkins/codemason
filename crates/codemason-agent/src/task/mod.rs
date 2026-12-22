@@ -18,6 +18,7 @@
 //!       \- SubagentComplete event published
 //! ```
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -828,12 +829,18 @@ impl AgentManager {
             working_dir,
             time_bound_secs,
             None,
+            |_| {},
         )
         .await
     }
 
     /// Synchronous sub-agent spawn with an optional restriction on the tools
     /// the sub-agent is offered.
+    ///
+    /// `on_start` receives the child session id before the sub-agent runs.
+    /// A caller that needs the id early, or when the run fails, cannot rely on
+    /// [`Event::SubagentStart`]: two spawns of one parent can publish events
+    /// that differ only in their ids, and an error carries no entry.
     ///
     /// Used by the pull-request review to keep its request small enough for
     /// models with a limited context window: the reviewing agent still runs as
@@ -848,6 +855,7 @@ impl AgentManager {
         working_dir: &std::path::Path,
         time_bound_secs: Option<u64>,
         allowed_tools: Option<&[&str]>,
+        on_start: impl FnOnce(&str) + Send,
     ) -> anyhow::Result<TaskResult> {
         // D4 fix: Generate human-readable task ID based on agent name
         // e.g., "explore-a1b2c3d4" instead of full UUID
@@ -887,6 +895,8 @@ impl AgentManager {
             .insert(task_id.clone(), cancel_flag.clone());
         self.suspend_flags
             .insert(child_sid.clone(), Arc::new(AtomicBool::new(false)));
+
+        on_start(&child_sid);
 
         // Publish start event
         self.event_bus.publish(Event::SubagentStart {
@@ -2083,6 +2093,46 @@ impl AgentManager {
         }
     }
 
+    /// Cancels the running and suspended tasks of `root_session_id` and of
+    /// every session below it. [`Self::cancel_all`] reaches direct children
+    /// only.
+    ///
+    /// The tree comes from the stored sessions, because a finished task that
+    /// [`Self::drain_completed`] removed can have left agents running below
+    /// it. The registered tasks are followed as well: they cover a session
+    /// created since that read, and are all there is when the read fails.
+    pub async fn cancel_tree(&self, root_session_id: &str) {
+        let root = root_session_id.to_string();
+        let stored = self
+            .processor
+            .storage_op(move |storage| storage.session_tree_ids(&root))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(
+                    session_id = %root_session_id,
+                    error = %error,
+                    "could not read the session tree; cancelling the tasks still registered"
+                );
+                Vec::new()
+            });
+        let tasks = self.tasks_snapshot().await;
+        let mut visited = HashSet::new();
+        let mut pending: Vec<&str> = stored.iter().map(String::as_str).collect();
+        pending.push(root_session_id);
+        while let Some(session_id) = pending.pop() {
+            if !visited.insert(session_id) {
+                continue;
+            }
+            self.cancel_all(session_id).await;
+            pending.extend(
+                tasks
+                    .iter()
+                    .filter(|task| task.parent_session_id == session_id)
+                    .map(|task| task.child_session_id.as_str()),
+            );
+        }
+    }
+
     /// Returns completed background tasks that have not yet been reported
     /// to the parent session, and marks them as reported.
     ///
@@ -2327,7 +2377,7 @@ impl AgentManager {
     /// `selected_model` fallback) exactly as the run itself does, so the
     /// model recorded on the task entry is the one the sub-agent actually
     /// runs with. `None` when the agent cannot be resolved or has no model.
-    fn resolve_subagent_model(
+    pub(crate) fn resolve_subagent_model(
         &self,
         agent_name: &str,
         model_override: Option<&str>,

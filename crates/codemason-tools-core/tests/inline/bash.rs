@@ -494,6 +494,74 @@ async fn test_run_with_output_captures_normal_output() {
     );
 }
 
+// -- run_with_output: what a dropped command leaves behind ----------------
+
+/// A shell that runs `script` in `dir`, as `BashTool` starts one.
+fn shell_in(dir: &std::path::Path, script: &str) -> Command {
+    build_shell_command(&ShellType::GitBash(super::bash_program()), script, dir)
+}
+
+/// Whether something in `dir` still appends to the file `beat`.
+async fn still_beats(dir: &std::path::Path) -> bool {
+    let size = || std::fs::metadata(dir.join("beat")).map_or(0, |m| m.len());
+    let before = size();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    size() != before
+}
+
+/// Appends to `beat` for as long as `go` exists, at most a minute.
+const BEAT: &str = "for i in $(seq 300); do test -f go || break; echo x >> beat; sleep 0.2; done";
+
+/// Dropping a running command must end the programs its shell started, not
+/// only the shell: they would go on changing files.
+#[tokio::test]
+async fn test_dropped_command_ends_its_grandchildren() {
+    let dir = target_temp::test_temp_dir().expect("scratch folder");
+    std::fs::write(dir.path().join("go"), "").expect("go");
+    // On Windows a program of the system: those of Git for Windows, such as
+    // `bash` and `sleep`, are out of reach, see `kill_descendants`.
+    let script = if cfg!(windows) {
+        "ping -n 30 127.0.0.1 >> beat; true".to_string()
+    } else {
+        format!("bash -c '{BEAT}'; true")
+    };
+    let cmd = shell_in(dir.path(), &script);
+    let mut running = Box::pin(run_with_output(cmd, SharedCapture::new()));
+    let started = async {
+        while !dir.path().join("beat").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::select! {
+        _ = &mut running => panic!("the command ended by itself"),
+        () = started => {}
+    }
+
+    let dropping = std::time::Instant::now();
+    drop(running);
+    let took = dropping.elapsed();
+
+    let survived = still_beats(dir.path()).await;
+    std::fs::remove_file(dir.path().join("go")).expect("go");
+    assert!(!survived, "a grandchild outlived the dropped command");
+    assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
+}
+
+/// What a command that ended left running in the background goes on.
+#[tokio::test]
+async fn test_finished_command_keeps_its_background_program() {
+    let dir = target_temp::test_temp_dir().expect("scratch folder");
+    std::fs::write(dir.path().join("go"), "").expect("go");
+    let cmd = shell_in(dir.path(), &format!("bash -c '{BEAT}' >/dev/null 2>&1 &"));
+
+    let ran = run_with_output(cmd, SharedCapture::new()).await;
+
+    assert!(ran.expect("the shell runs").output.status.success());
+    let survived = still_beats(dir.path()).await;
+    std::fs::remove_file(dir.path().join("go")).expect("go");
+    assert!(survived, "the background program was ended");
+}
+
 // -- BashTool timeout regression test ------------------------------------
 
 /// A command that runs past the configured timeout must be reported as a
@@ -545,4 +613,34 @@ async fn test_bash_tool_timeout_returns_error_with_partial_output() {
         elapsed < 15,
         "timeout path should return promptly, took {elapsed}s"
     );
+}
+
+/// The shell ended before the timeout; only its background program still held
+/// the output. The shell's pid may belong to another process by then, so
+/// nothing may be killed through it, and the program goes on.
+#[tokio::test]
+async fn test_timeout_after_the_shell_ended_kills_nothing() {
+    use crate::CanonicalPathCache;
+    use crate::event::EventBus;
+    use std::sync::RwLock;
+
+    let tmp = target_temp::test_temp_dir().expect("tempdir");
+    std::fs::write(tmp.path().join("go"), "").expect("go");
+    let ctx = ToolContext {
+        session_id: "test-timeout-drain-session".to_string(),
+        working_dir: tmp.path().to_path_buf(),
+        event_bus: Arc::new(EventBus::new(128)),
+        read_timestamps: Arc::new(RwLock::new(std::collections::HashMap::new())),
+        canonical_cache: Arc::new(CanonicalPathCache::new()),
+        allowed_roots: vec![tmp.path().to_path_buf()],
+    };
+    let input = serde_json::json!({ "command": format!("({BEAT}) &"), "timeout": 2 });
+
+    let result = BashTool.execute(input, &ctx).await;
+
+    let error = result.expect_err("the output was still open").to_string();
+    assert!(error.contains("timed out after 2 seconds"), "{error}");
+    let survived = still_beats(tmp.path()).await;
+    std::fs::remove_file(tmp.path().join("go")).expect("go");
+    assert!(survived, "the background program was ended");
 }

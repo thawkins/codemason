@@ -713,6 +713,14 @@ per-turn function of the run's own offered tool surface:
   goes back to the sub-agent, and a reply from another surface closes the
   queued request.
 
+- **Workflow agent steps** are sub-agent runs, so they follow this rule: they
+  can edit files and run commands without asking, deny rules still apply, and
+  `cdmn workflow run` lists the agents and commands before it starts. A
+  workflow *command* step is not a sub-agent: it is judged as a `Bash` call of
+  the default agent, asks in the app, and in a shell fails at once unless a rule
+  or `--yes` allows it. `--yes` and YOLO skip the general deny rules, but the
+  default agent's own deny rules still hold. See SPEC.md section 19H.5.
+
 ### 7.4 Persistence
 
 YOLO is a user-only toggle, so it is always written to the user-global config

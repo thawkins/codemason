@@ -83,6 +83,7 @@ fn test_global_state_and_subdirectory_helpers() {
     assert_child(&root, &user_dirs::global_skills_dir(), "skills");
     assert_child(&root, &user_dirs::global_teams_dir(), "teams");
     assert_child(&root, &user_dirs::global_blueprints_dir(), "blueprints");
+    assert_child(&root, &user_dirs::global_workflows_dir(), "workflows");
     assert_child(&root, &user_dirs::global_templates_dir(), "templates");
     assert_child(&root, &user_dirs::global_agent_memory_dir(), "agent-memory");
     assert_child(&root, &user_dirs::global_mcp_servers_dir(), "servers");

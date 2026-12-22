@@ -1279,6 +1279,26 @@ pub enum Event {
         /// Why this was extracted.
         reason: String,
     },
+    /// A workflow run, or one of its steps, changed state.
+    WorkflowRunUpdated {
+        /// Session that started the run, or the run's own session when it was
+        /// started from the command line.
+        session_id: String,
+        /// The run.
+        run_id: String,
+        /// The run's own session, parent of its step sessions.
+        run_session_id: String,
+        /// Workflow name.
+        workflow: String,
+        /// The step that changed; `None` when the run itself did.
+        step_id: Option<String>,
+        /// Session the step runs in, once it has one.
+        step_session_id: Option<String>,
+        /// A run status, or a step status or exit when `step_id` is set.
+        status: String,
+        /// The text of an approval, or the reason a run ended.
+        message: Option<String>,
+    },
 }
 
 /// Which pull/merge request an [`Event::AutofixTrigger`] was published for.
@@ -1553,6 +1573,7 @@ impl Event {
             Self::ModelDownloadStarted { .. } => "ModelDownloadStarted",
             Self::ModelDownloadProgress { .. } => "ModelDownloadProgress",
             Self::ModelDownloadFinished { .. } => "ModelDownloadFinished",
+            Self::WorkflowRunUpdated { .. } => "WorkflowRunUpdated",
         }
     }
 
@@ -1645,7 +1666,8 @@ impl Event {
             | Self::SecurityVerdict { session_id, .. }
             | Self::ModelDownloadStarted { session_id, .. }
             | Self::ModelDownloadProgress { session_id, .. }
-            | Self::ModelDownloadFinished { session_id, .. } => Some(session_id.as_str()),
+            | Self::ModelDownloadFinished { session_id, .. }
+            | Self::WorkflowRunUpdated { session_id, .. } => Some(session_id.as_str()),
             Self::CompressionStarted { session_id, .. }
             | Self::CompressionFinished { session_id, .. } => Some(session_id.as_str()),
             Self::ProviderLoadingStarted { .. } | Self::ProviderLoadingFinished { .. } => None,
@@ -1753,10 +1775,11 @@ impl EventBus {
         self.sender.subscribe()
     }
 
-    /// Broadcasts an event to all current subscribers.
-    ///
-    /// Silently drops the event if there are no active subscribers.
     /// Publishes an event to all active subscribers.
+    ///
+    /// With no active subscribers the event is dropped and logged only at
+    /// `trace` level: a headless run (`cdmn workflow run`, `cdmn run`) has no
+    /// UI listening, so a drop there is normal, not a fault.
     ///
     /// The underlying broadcast channel has a fixed-size buffer (1024 by default).
     /// When the buffer is full, the oldest events are dropped and slow subscribers
@@ -1782,7 +1805,7 @@ impl EventBus {
         // type name. When the count is zero we skip the clone/send and only
         // log once we have a concrete event to inspect.
         if self.sender.receiver_count() == 0 {
-            self.warn_no_subscribers(&event);
+            self.trace_no_subscribers(&event);
             return;
         }
 
@@ -1805,10 +1828,14 @@ impl EventBus {
         }
     }
 
-    /// Log a dropped-event warning for an event that had no active
-    /// subscribers. The optional `[short-id:step]` tag is resolved from the
-    /// event's session id when a step counter is active for it.
-    fn warn_no_subscribers(&self, event: &Event) {
+    /// Log, at `trace` level, an event that had no active subscribers. The
+    /// optional `[short-id:step]` tag is resolved from the event's session id
+    /// when a step counter is active for it.
+    ///
+    /// Trace, not warn: events published before a UI subscribes, or in a
+    /// headless run with no UI at all, are expected. As a warning they
+    /// printed one line per event to the terminal of every CLI run.
+    fn trace_no_subscribers(&self, event: &Event) {
         let tag = event.session_id().and_then(|sid| {
             let step = self.current_step(sid);
             if step > 0 {
@@ -1834,13 +1861,13 @@ impl EventBus {
             }
         });
         if let Some(tag) = tag {
-            tracing::warn!(
+            tracing::trace!(
                 "Event dropped (no active subscribers) {}: {}",
                 tag,
                 event.type_name()
             );
         } else {
-            tracing::warn!(
+            tracing::trace!(
                 "Event dropped (no active subscribers): {}",
                 event.type_name()
             );

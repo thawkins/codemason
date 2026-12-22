@@ -556,6 +556,7 @@ impl App {
         // `/spec create <name> <generated-prompt>` after the LLM finishes.
         if let Some(ref name) = parsed.create {
             self.session.pending_reverse_create = Some(name.clone());
+            self.session.pending_reverse_answer.clear();
         }
 
         // FR-027: when a project folder was scaffolded, the chained

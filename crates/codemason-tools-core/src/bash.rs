@@ -1311,8 +1311,18 @@ pub fn kill_std_child_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
+/// The longest [`kill_descendants`] waits for `taskkill`.
+#[cfg(windows)]
+const TASKKILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Signal the process tree rooted at `pid`: its process group on Unix, its
-/// whole tree through `taskkill /T` on Windows. Best effort.
+/// whole tree through `taskkill /T` on Windows. Best effort, and blocks for at
+/// most [`TASKKILL_TIMEOUT`].
+///
+/// On Windows it does not reach the programs that come with Git for Windows
+/// (`sleep`, a nested `bash`) and what they started: such a program replaces
+/// the process that started it, so the tree has a gap there. Other programs
+/// (`cargo`, `node`, `python`) are found.
 fn kill_descendants(pid: u32) {
     #[cfg(unix)]
     if let Ok(pgid) = i32::try_from(pid) {
@@ -1322,11 +1332,20 @@ fn kill_descendants(pid: u32) {
     #[cfg(windows)]
     {
         // INTENTIONAL: best effort; the caller's direct kill still runs
-        let _ = std::process::Command::new("taskkill")
+        let started = std::process::Command::new("taskkill")
             .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .spawn();
+        // It finds the tree through `pid`, so the caller may kill that process
+        // only after this has ended.
+        let deadline = Instant::now() + TASKKILL_TIMEOUT;
+        if let Ok(mut taskkill) = started {
+            while matches!(taskkill.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
     }
 }
 
@@ -1412,15 +1431,15 @@ fn truncate_output(content: String, dropped_lines: usize) -> String {
 ///    still holds a pipe open, the window expires and we return partial output
 ///    rather than hanging.
 ///
-/// The returned value carries the direct child's PID (== process-group ID, since
-/// the child is spawned with `process_group(0)`), so the caller can `killpg` any
-/// still-running grandchildren on timeout.
+/// Dropping the future before the command ended kills its whole process tree
+/// (see [`KillTreeOnDrop`]).
 ///
 /// Captured stdout/stderr are written into `capture` so that a timeout handler
 /// can still read back whatever partial output the command produced *before* it
 /// was cancelled (see the `tokio::select!` in `BashTool::execute`).
 async fn run_with_output(mut cmd: Command, capture: Arc<SharedCapture>) -> Result<RanOutput> {
-    let mut child = cmd.spawn()?;
+    let mut running = KillTreeOnDrop(cmd.spawn()?);
+    let child = &mut running.0;
     let child_pid = child.id();
     // Record the process-group id in the shared capture (not a thread-local:
     // tokio may resume this future and the timeout handler on different
@@ -1490,6 +1509,23 @@ async fn run_with_output(mut cmd: Command, capture: Arc<SharedCapture>) -> Resul
     })
 }
 
+/// A shell child whose whole process tree is killed when this is dropped
+/// before the child was waited for: the command timed out or was cancelled, or
+/// the process is exiting.
+///
+/// Once the child was waited for this does nothing. Its pid, which can belong
+/// to another process by then, is gone from the handle, and what the command
+/// left running in the background goes on.
+struct KillTreeOnDrop(tokio::process::Child);
+
+impl Drop for KillTreeOnDrop {
+    fn drop(&mut self) {
+        if self.0.id().is_some() {
+            start_kill_tree(&mut self.0);
+        }
+    }
+}
+
 /// The result of a foreground command execution: the captured output.
 struct RanOutput {
     output: std::process::Output,
@@ -1522,7 +1558,8 @@ struct SharedCapture {
     stdout: Arc<Mutex<StreamCapture>>,
     stderr: Arc<Mutex<StreamCapture>>,
     /// Process-group id (== direct child PID) recorded by `run_with_output`
-    /// after spawn, read back by the timeout handler to `killpg` survivors.
+    /// after spawn, for the log of the timeout handler. Never kill through it:
+    /// the child may have been waited for, see [`KillTreeOnDrop`].
     /// A `OnceLock` shared via `Arc` is required because tokio may poll the
     /// writer and the timeout handler on different worker threads.
     pgid: std::sync::OnceLock<u32>,
@@ -1742,13 +1779,11 @@ impl Tool for BashTool {
                     let mut cmd = build_shell_command(shell, &wrapper, &ctx.working_dir);
                     // `build_shell_command` detaches stdin from the tty so nothing
                     // can block on it; sudo is handled via SUDO_ASKPASS instead.
-                    // `kill_on_drop(true)` + `process_group(0)` ensure that when
-                    // the future is dropped (e.g. the timeout below elapses) the
-                    // *whole process group* - including any orphaned grandchildren
-                    // like a deadlocked `cargo test` binary - is terminated, not
-                    // just the direct `bash`. This was the root cause of orphaned
-                    // test binaries continuing to consume CPU / hold locks after a
-                    // timeout fired.
+                    // `run_with_output` ends the whole process tree when it is
+                    // dropped before the command ended (the timeout below, or a
+                    // cancelled caller), so no grandchild such as a deadlocked
+                    // `cargo test` binary goes on. `kill_on_drop(true)` alone
+                    // would end only the direct `bash`.
                     if let Some(ref mut b) = broker {
                         for (k, v) in b.env_vars() {
                             cmd.env(k, v);
@@ -1793,34 +1828,15 @@ impl Tool for BashTool {
                         }
                     };
 
-                    // -- Timeout cleanup: kill the whole process group --------
-                    // `kill_on_drop` only terminates the direct child. If the
-                    // command (e.g. `cargo test --workspace`) spawned grandchildren
-                    // that inherited the pipes, those survive the drop. SIGKILL the
-                    // entire group so no deadlocked test binary is left behind
-                    // holding a mutex.
-                    let timed_out_flag = matches!(&timed_out, Ok(Ok(o)) if o.timed_out);
-                    if timed_out_flag {
-                        #[cfg(unix)]
-                        if let Some(pgid) = capture.pgid.get() {
-                            match kill_process_group(*pgid as i32) {
-                                Ok(_) => {
-                                    tracing::warn!(
-                                        pgid,
-                                        "killed process group after command timeout"
-                                    )
-                                }
-                                Err(e) => tracing::warn!(
-                                    pgid,
-                                    error = %e,
-                                    "failed to kill process group after timeout (group may have already exited)"
-                                ),
-                            }
-                        }
-                        #[cfg(not(unix))]
-                        {
-                            let _ = &cmd; // INTENTIONAL: cfg-gated unused binding
-                        }
+                    // -- Timeout cleanup --------------------------------------
+                    // Dropping the command kills its process tree, unless the
+                    // shell had already ended. A timeout in the drain window
+                    // after the shell exited therefore leaves a grandchild that
+                    // holds the pipe running, on purpose: signalling the stored
+                    // pgid once the shell was reaped could hit a reused pid.
+                    drop(cmd);
+                    if matches!(&timed_out, Ok(Ok(o)) if o.timed_out) {
+                        tracing::warn!(pgid = capture.pgid.get(), "command timed out");
                     }
 
                     timed_out

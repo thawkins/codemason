@@ -990,6 +990,12 @@ per-project state lives in `.codemason/`. Start with
   the CLI, and `GET /automation`, `GET /automation/runs/{id}`,
   `POST /automation/{id}/run` over HTTP. `automation.enabled: false` (or an
   absent block) makes the subsystem inert
+- **Workflows** - a saved multi-agent process in one JSON file
+  (`.codemason/workflows/<name>.json`): agent, command, check and approval
+  steps, links between them, limited retries and human approval, with runs that
+  survive a restart. Managed through `/workflow` in the GUI and
+  `cdmn workflow list|show|validate|run|runs|status|approve|reject|cancel|resume`
+  on the CLI (exit codes 0, 1, 2, 3 and 130). See SPEC.md section 19H
 - **OpenAPI 3.1 contract and typed client** — the REST API is described by an
   OpenAPI 3.1 document served at `GET /openapi.json`, rendered from a single
   route table in the server crate so it cannot drift from the served routes; a

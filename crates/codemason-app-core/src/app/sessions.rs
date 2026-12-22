@@ -209,35 +209,59 @@ impl App {
     /// The open session a running sub-agent session `session_id` descends
     /// from: the focused session or a background one, found by walking from
     /// child to parent, so a nested sub-agent reaches it through its
-    /// intermediate parents, even ones that have finished.
+    /// intermediate parents, even ones that have finished. The session of a
+    /// workflow run or of one of its steps leads to the session showing the run.
     ///
     /// # Returns
     ///
-    /// The ancestor's session id, or `None` when `session_id` is not a running
-    /// sub-agent session or its chain reaches no open session.
+    /// The ancestor's session id, or `None` when `session_id` is neither a
+    /// running sub-agent session nor one of a workflow run, or its chain
+    /// reaches no open session.
     pub(crate) fn subagent_open_ancestor(&self, session_id: &str) -> Option<String> {
-        // Bounds the walk, so a parent cycle in a corrupt task list cannot spin.
-        const MAX_DEPTH: usize = 16;
         // Only a running sub-agent asks; its ancestors may have finished, so
         // the walk continues through `subagent_parents`, which keeps their
         // links after their tasks leave `active_tasks`.
-        self.active_subagent_task(session_id)?;
-        let mut current = session_id;
-        for _ in 0..MAX_DEPTH {
-            let parent = self
-                .subagent_parents
-                .get(current)
+        if !self.workflow_runs.contains_key(session_id)
+            && !self.workflow_steps.contains_key(session_id)
+        {
+            self.active_subagent_task(session_id)?;
+        }
+        self.session_ancestry(session_id)
+            .skip(1)
+            .find(|id| self.is_open_session(id))
+            .map(str::to_string)
+    }
+
+    /// `session_id` and the sessions above it, from child to parent, through
+    /// sub-agents, workflow steps and workflow runs.
+    pub(crate) fn session_ancestry<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        // Bounds the walk, so a parent cycle in a corrupt task list cannot spin.
+        const MAX_DEPTH: usize = 16;
+        std::iter::successors(Some(session_id), |current| {
+            // The viewer of a run comes before the stored parent of its
+            // session, which is always the session that started it.
+            if let Some(run) = self.workflow_runs.get(*current) {
+                return Some(self.workflow_viewer(current, &run.starter));
+            }
+            self.workflow_steps
+                .get(*current)
+                .map(|(run, _)| run)
+                .or_else(|| self.subagent_parents.get(*current))
                 .map(String::as_str)
                 .or_else(|| {
                     self.active_subagent_task(current)
                         .map(|task| task.parent_session_id.as_str())
-                })?;
-            if self.is_current_session(parent) || self.background.position(parent).is_some() {
-                return Some(parent.to_string());
-            }
-            current = parent;
-        }
-        None
+                })
+        })
+        .take(MAX_DEPTH + 1)
+    }
+
+    /// Whether `session_id` is the focused session or a background one.
+    pub(crate) fn is_open_session(&self, session_id: &str) -> bool {
+        self.is_current_session(session_id) || self.background.position(session_id).is_some()
     }
 
     /// The running sub-agent task whose child session is `session_id`.
@@ -639,9 +663,16 @@ impl App {
             } if message_id != "init" => Some(session_id.clone()),
             _ => None,
         };
-        let owner = event
-            .session_id()
-            .and_then(|sid| self.background_owner(sid));
+        let owner = match &event {
+            // Someone can have continued the run from another session.
+            Event::WorkflowRunUpdated {
+                session_id,
+                run_session_id,
+                ..
+            } => Some(self.workflow_viewer(run_session_id, session_id)),
+            _ => event.session_id(),
+        }
+        .and_then(|sid| self.background_owner(sid));
         // A team event reaches every view that tracks the team: the full
         // handler runs in one of them, the others mirror its state change
         // (see `app/team_event_routing.rs`).
@@ -654,9 +685,13 @@ impl App {
             Some(route) => (route.owner, None),
             None => (owner, None),
         };
+        let workflow_changed = matches!(event, Event::WorkflowRunUpdated { .. });
         match owner {
             Some(index) => self.handle_background_event(index, event).await,
             None => self.handle_focused_event(event).await,
+        }
+        if workflow_changed {
+            self.withdraw_ended_workflow_prompts();
         }
         if let Some((mirrors, event)) = mirror {
             self.mirror_team_event(&mirrors, &event);

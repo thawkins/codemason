@@ -3,6 +3,7 @@
 mod drift;
 mod spec;
 mod team;
+mod workflow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1012,6 +1013,10 @@ impl App {
             // Mirrors the subcommands the `/review` arm handles (spec `prreview`).
             "review" => &["on", "off", "model", "status", "help"],
             "drift" => &["on", "off", "label", "export", "help"],
+            "workflow" => &[
+                "list", "show", "validate", "run", "runs", "status", "approve", "reject", "cancel",
+                "resume", "help",
+            ],
             "skill" => &["list", "help"],
             "backend" => &["show", "local", "docker", "podman", "remote", "help"],
             "automation" => &["list", "runs", "run", "help"],
@@ -3754,6 +3759,7 @@ impl App {
             "security" | "security-analyzer" => self.handle_security_command(args),
             // -- /drift -----------------------------------------------------
             "drift" => self.handle_drift_command(args).await,
+            "workflow" => self.handle_workflow_command(args).await,
             // -- /prompt ----------------------------------------------------
             "prompt" => self.handle_prompt_command(args),
             // /toolchain: language toolchain presence report (FR-002)

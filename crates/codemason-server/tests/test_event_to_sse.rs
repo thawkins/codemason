@@ -743,6 +743,34 @@ fn test_model_response_no_secrets_passes_through() {
     assert_eq!(v["text"], "Normal response text");
 }
 
+#[test]
+fn test_workflow_run_updated() {
+    let (name, v) = parse_data(&Event::WorkflowRunUpdated {
+        session_id: "starter".into(),
+        run_id: "r1".into(),
+        run_session_id: "run-session".into(),
+        workflow: "release".into(),
+        step_id: Some("accept".into()),
+        step_session_id: None,
+        status: "waiting".into(),
+        message: Some("Ship it?".into()),
+    });
+    assert_eq!(name, "workflow_run_updated");
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "session_id": "starter",
+            "run_id": "r1",
+            "run_session_id": "run-session",
+            "workflow": "release",
+            "step_id": "accept",
+            "step_session_id": null,
+            "status": "waiting",
+            "message": "Ship it?",
+        })
+    );
+}
+
 // ---------------------------------------------------------------------------
 // event_to_sse wrapper coverage (audit gap: only the inner event_to_parts was
 // exercised; the public wrapper that actually builds the `SseEvent` was not).

@@ -3107,6 +3107,124 @@ each dispatch target names the environment variable holding its credential
 
 ---
 
+## Workflows
+
+A workflow is a saved multi-agent process: a JSON file with agent steps,
+commands, checks and approvals. You run it from the app or from a shell.
+
+**1. Save the file** as `.codemason/workflows/build-and-review.json` in your
+project (the file name must match `name`). A copy in the user config folder's
+`workflows/` also works; a project file wins.
+
+```json
+{
+  "version": 1,
+  "name": "build-and-review",
+  "description": "Build a change, run the tests, have it reviewed, then ask me.",
+  "inputs": { "goal": { "required": true } },
+  "roles": {
+    "builder": { "agent": "general" },
+    "reviewer": { "agent": "general" }
+  },
+  "limits": { "agent_starts": 20, "minutes": 120 },
+  "steps": {
+    "build": {
+      "type": "agent",
+      "role": "builder",
+      "prompt": "Implement: {{inputs.goal}}\nEarlier review, if any: {{steps.review.output}}"
+    },
+    "test": { "type": "command", "run": "cargo nextest run", "timeout_secs": 1500 },
+    "review": {
+      "type": "check",
+      "role": "reviewer",
+      "prompt": "Does the change meet this goal? {{inputs.goal}}",
+      "repeat": { "from": "build", "max_attempts": 3 }
+    },
+    "accept": { "type": "approval", "message": "Accept this change?" }
+  },
+  "links": [
+    { "from": "build", "on": "done", "to": "test" },
+    { "from": "test", "on": "done", "to": "review" },
+    { "from": "review", "on": "confirmed", "to": "accept" },
+    { "from": "review", "on": "uncertain", "to": "accept" }
+  ]
+}
+```
+
+It builds the goal, runs the tests, has a second agent judge the result and, if
+the judge says it fails (`contradicted`), builds again with the judge's reason,
+up to 3 times. Then it asks you. Change `cargo nextest run` to your own test
+command. Set a `model` on a role (`"model": "provider/model"`) to choose it.
+
+**2. Check it:**
+
+```sh
+cdmn workflow validate build-and-review
+cdmn workflow show build-and-review
+```
+
+**3. Run it:**
+
+```
+/workflow run build-and-review goal=add a --version flag      # in the app
+
+cdmn workflow run build-and-review goal="add a --version flag"   # in a shell
+```
+
+`run` first lists the agents and commands it will use. The run continues until
+it ends or reaches the approval. In a shell it then exits with code 3.
+
+**4. Approve or reject** (only you can; there is no timeout). A terminal is
+required, which stops scripts and ordinary agent commands; it is not a security
+boundary against a program that deliberately uses or imitates your terminal.
+
+```
+/workflow approve <run>           # in the app
+cdmn workflow approve <run>       # in a real terminal
+cdmn workflow reject <run> "needs tests"
+```
+
+`<run>` is the id from `run`, or its first few characters. If several approvals
+wait, add the step name: `approve <run> accept`. Use `--` before a note that
+starts with `-`. See where a run stands with `/workflow status [run]`,
+`cdmn workflow status [run]` and `cdmn workflow runs`.
+
+**5. Cancel or resume:**
+
+```
+/workflow cancel <run>            # also works while the model is answering
+cdmn workflow cancel <run>
+cdmn workflow resume <run>        # after a crash or Ctrl+C
+```
+
+Read this before you start:
+
+- **Agent steps can edit files and run commands without asking.** They follow
+  the rule for sub-agents (`docs/howtos/permissions.md`, 7.3); deny rules still
+  apply. Starting a workflow is your consent, so read the file first.
+- **Command steps ask you in the app.** In a shell they cannot ask: the step
+  fails at once unless a permission rule allows the command or you pass
+  `--yes`. `--yes` is not remembered; pass it on each `run`, `resume`,
+  `approve` and `reject`.
+- After Ctrl+C (exit code 130) and once `cdmn` has exited, you can `resume`
+  the run at once. After a crash, a killed process or closing the app, wait
+  about a minute. `resume` runs the unfinished steps again, so they may repeat
+  changes they already made.
+- A run belongs to the folder it started in. `approve`, `reject` and `resume`
+  from another folder are refused (exit code 2) with the folder to use; run them
+  there. `status`, `runs` and `cancel` work from anywhere.
+- On Windows, when a command step is stopped (cancel, Ctrl+C or timeout),
+  programs that Git for Windows started through `exec` (such as `sleep` or a
+  nested `bash`) can keep running.
+- In a shell, log lines go to standard error. Add `2>/dev/null` or
+  `--log-level error` for quiet output.
+
+Exit codes of `cdmn workflow`: 0 completed, 1 failed or cancelled, 2 usage or
+validation error, 3 waiting for approval, 130 Ctrl+C. Full reference: SPEC.md
+section 19H.
+
+---
+
 ## Troubleshooting
 
 **"No Copilot token found"**

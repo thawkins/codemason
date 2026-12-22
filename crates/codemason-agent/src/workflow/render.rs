@@ -1,0 +1,385 @@
+//! Workflows and runs as markdown, for the app and the command line.
+//!
+//! Text from workflow files, step outputs and model replies is untrusted. It
+//! only ever appears in a code span ([`code`]) or an indented code block
+//! ([`block`]), which nothing inside it can end, and its control characters
+//! are shown instead of obeyed. An indented block is part of the list before
+//! it, so a block always follows a paragraph.
+//!
+//! The commands to type differ between frontends (`/workflow` and
+//! `cdmn workflow`), so functions that name one take it as `prefix`.
+//!
+//! Dependencies: `codemason-workflow` (format), [`super::service`] (reports).
+
+use std::fmt::Write as _;
+
+use codemason_storage::{WorkflowStepRow, WorkflowStepStatus};
+use codemason_types::sanitize_terminal::sanitize_terminal;
+use codemason_types::strutil::{format_duration_compact, short_prefix, truncate_chars};
+use codemason_workflow::{Issue, Role, Severity, Step, Workflow};
+
+use super::discovery::{LoadedWorkflow, Scope, WorkflowError, WorkflowInfo};
+use super::runner::now_ms;
+use super::service::{DisplayStatus, RunReport};
+use crate::pr_review::compose::code_span;
+
+/// Most characters of a description or reason shown on a line.
+const MAX_LINE_CHARS: usize = 300;
+
+/// `text` with the characters that could control a terminal or reorder text
+/// written out. They are not dropped: a person who reads a command before it
+/// runs must see everything that is in it.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut buffer = [0; 4];
+    for c in text.replace("\r\n", "\n").chars() {
+        if sanitize_terminal(c.encode_utf8(&mut buffer)).is_empty() {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Untrusted `text` as a code span on one line, cut to a readable length.
+#[must_use]
+pub fn code(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.is_empty() {
+        return "(empty)".to_string();
+    }
+    code_span(&truncate_chars(&visible(&words.join(" ")), MAX_LINE_CHARS))
+}
+
+/// Untrusted `text` as a code block with all its lines. It must follow a
+/// paragraph, not a list.
+#[must_use]
+pub fn block(text: &str) -> String {
+    let text = visible(text);
+    let text = text.trim_matches('\n');
+    if text.trim().is_empty() {
+        return "    (empty)\n".to_string();
+    }
+    text.split('\n').fold(String::new(), |mut out, line| {
+        out.push_str("    ");
+        out.push_str(line);
+        out.push('\n');
+        out
+    })
+}
+
+/// The start of a run's id, which commands accept.
+#[must_use]
+pub fn short_run_id(id: &str) -> String {
+    short_prefix(id, 8)
+}
+
+/// The workflows found, and the files that cannot be read.
+///
+/// # Arguments
+///
+/// * `unreadable` - one line for each such file.
+/// * `prefix` - the command to type, such as `/workflow`.
+#[must_use]
+pub fn list(workflows: &[WorkflowInfo], unreadable: &[String], prefix: &str) -> String {
+    let mut out = String::new();
+    if workflows.is_empty() {
+        out.push_str(
+            "No workflows found. Save one as `.codemason/workflows/<name>.json` in the project.\n",
+        );
+    } else {
+        out.push_str("Workflows:\n\n");
+        for info in workflows {
+            let scope = match info.scope {
+                Scope::Project => "project",
+                Scope::User => "user",
+            };
+            let _ = write!(out, "- {} ({scope})", code(&info.name));
+            if !info.description.trim().is_empty() {
+                let _ = write!(out, ": {}", code(&info.description));
+            }
+            out.push('\n');
+        }
+        let _ = writeln!(
+            out,
+            "\nStart one with `{prefix} run <name> [key=value ...]`."
+        );
+    }
+    if !unreadable.is_empty() {
+        out.push_str("\nThese files cannot be read:\n\n");
+        out.push_str(&block(&unreadable.join("\n")));
+    }
+    out
+}
+
+/// One workflow: its inputs, limits and steps.
+#[must_use]
+pub fn show(loaded: &LoadedWorkflow) -> String {
+    let workflow = &loaded.workflow;
+    let mut out = format!("## {}\n\n", code(&workflow.name));
+    if !workflow.description.trim().is_empty() {
+        let _ = writeln!(out, "{}\n", code(&workflow.description));
+    }
+    if !workflow.inputs.is_empty() {
+        out.push_str("Inputs:\n\n");
+        for (name, input) in &workflow.inputs {
+            let rule = match (&input.default, input.required) {
+                (_, true) => "required".to_string(),
+                (Some(default), false) => format!("default {}", code(default)),
+                (None, false) => "optional".to_string(),
+            };
+            let _ = writeln!(out, "- {}: {rule}", code(name));
+        }
+        out.push('\n');
+    }
+    let limits = &workflow.limits;
+    let _ = writeln!(
+        out,
+        "Limits: {} agent starts, {} minutes, {} steps at once.\n",
+        limits.agent_starts, limits.minutes, limits.parallel
+    );
+    out.push_str(&steps(workflow));
+    out.push_str(&warnings(loaded));
+    out
+}
+
+/// Every step in order with the agent, the command or the question it has.
+/// A person starting the workflow agrees to these.
+#[must_use]
+pub fn steps(workflow: &Workflow) -> String {
+    let mut out = String::new();
+    for id in workflow.step_order() {
+        let Some(step) = workflow.steps.get(id) else {
+            continue;
+        };
+        let agent = |name: &str| match workflow.roles.get(name) {
+            Some(Role { agent, model }) => {
+                let model = model.as_deref().map(|m| format!(" on {}", code(m)));
+                format!("agent {}{}", code(agent), model.unwrap_or_default())
+            }
+            None => format!("unknown role {}", code(name)),
+        };
+        let (what, text) = match step {
+            Step::Agent { role, .. } => (agent(role), None),
+            Step::Command { run, .. } => ("command".to_string(), Some(run)),
+            Step::Check {
+                role, run, repeat, ..
+            } => {
+                let by = match (run, role) {
+                    (Some(_), _) => "command".to_string(),
+                    (None, Some(role)) => agent(role),
+                    (None, None) => "nothing to run".to_string(),
+                };
+                let again = repeat.as_ref().map(|repeat| {
+                    format!(
+                        ", repeats from {} up to {} attempts",
+                        code(&repeat.from),
+                        repeat.max_attempts
+                    )
+                });
+                let what = format!("check by {by}{}", again.unwrap_or_default());
+                (what, run.as_ref())
+            }
+            Step::Approval { message } => ("asks you to approve".to_string(), Some(message)),
+        };
+        let end = if text.is_some() { ":" } else { "" };
+        let _ = writeln!(out, "Step {}, {what}{end}\n", code(id));
+        if let Some(text) = text {
+            let _ = writeln!(out, "{}", block(text));
+        }
+    }
+    out
+}
+
+/// The warnings of a workflow that can run, or nothing.
+#[must_use]
+pub fn warnings(loaded: &LoadedWorkflow) -> String {
+    if loaded.warnings.is_empty() {
+        return String::new();
+    }
+    format!("Warnings:\n\n{}\n", issues(&loaded.warnings))
+}
+
+/// Validation errors and warnings, one per line.
+#[must_use]
+pub fn issues(issues: &[Issue]) -> String {
+    let lines: Vec<String> = issues
+        .iter()
+        .map(|issue| {
+            let severity = match issue.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+            };
+            let step = issue.step.as_ref().map(|step| format!("step {step}: "));
+            let line = format!("{severity}: {}{}", step.unwrap_or_default(), issue.message);
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    block(&lines.join("\n"))
+}
+
+/// Why a request failed.
+#[must_use]
+pub fn error(error: &WorkflowError) -> String {
+    match error {
+        WorkflowError::Invalid(found) => {
+            format!("The workflow has errors:\n\n{}", issues(found))
+        }
+        WorkflowError::Internal(cause) => {
+            format!("Something went wrong:\n\n{}", block(&format!("{cause:#}")))
+        }
+        WorkflowError::NotFound(_)
+        | WorkflowError::InvalidName(_)
+        | WorkflowError::Io { .. }
+        | WorkflowError::Parse { .. }
+        | WorkflowError::Input(_)
+        | WorkflowError::UnknownRun(_)
+        | WorkflowError::AmbiguousRun(_)
+        | WorkflowError::Refused(_) => {
+            format!("This cannot be done:\n\n{}", block(&error.to_string()))
+        }
+    }
+}
+
+/// An approval that waits for a person, with the commands that answer it.
+///
+/// # Arguments
+///
+/// * `run_id` - the whole id of the run.
+/// * `message` - the text of the approval, with its templates filled in.
+/// * `prefix` - the command to type, such as `/workflow`.
+#[must_use]
+pub fn approval(workflow: &str, run_id: &str, step: &str, message: &str, prefix: &str) -> String {
+    let run = short_run_id(run_id);
+    format!(
+        "Workflow {} (run `{run}`) waits for your decision on {}:\n\n{}\n\
+         Approve with `{prefix} approve {run} {step} [note]`, or reject with \
+         `{prefix} reject {run} {step} [note]`.\n",
+        code(workflow),
+        code(step),
+        block(message)
+    )
+}
+
+/// The runs of `reports`, one per line.
+///
+/// # Arguments
+///
+/// * `prefix` - the command to type, such as `/workflow`.
+#[must_use]
+pub fn runs(reports: &[RunReport], prefix: &str) -> String {
+    if reports.is_empty() {
+        return "No workflow has been started yet.\n".to_string();
+    }
+    let mut out = String::from("Runs, newest first:\n\n");
+    for report in reports {
+        let _ = write!(
+            out,
+            "- `{}` {}: {}, started {}",
+            short_run_id(&report.run.id),
+            code(&report.run.name),
+            report.status.as_str(),
+            time(report.run.started_ms)
+        );
+        if !report.waiting.is_empty() {
+            let steps: Vec<String> = report.waiting.iter().map(|w| code(&w.step)).collect();
+            let _ = write!(out, ", asks for {}", steps.join(", "));
+        }
+        out.push('\n');
+    }
+    let _ = writeln!(out, "\nSee one with `{prefix} status <run>`.");
+    out
+}
+
+/// Everything known about one run: its state, its steps, and what a person
+/// can do now.
+///
+/// # Arguments
+///
+/// * `prefix` - the command to type, such as `/workflow`.
+#[must_use]
+pub fn status(report: &RunReport, prefix: &str) -> String {
+    let run = &report.run;
+    let id = short_run_id(&run.id);
+    let mut out = format!(
+        "Workflow {}, run `{}`: **{}**, started {}.\n\n",
+        code(&run.name),
+        run.id,
+        report.status.as_str(),
+        time(run.started_ms)
+    );
+    if run.cancel_requested && !run.status.is_final() {
+        out.push_str("It was asked to cancel.\n\n");
+    }
+    if let Some(reason) = &run.reason {
+        let _ = writeln!(out, "Reason:\n\n{}", block(reason));
+    }
+    let interrupted = report.status == DisplayStatus::Interrupted;
+    if !report.steps.is_empty() {
+        out.push_str("Steps:\n\n");
+        for step in &report.steps {
+            out.push_str(&step_line(step, interrupted));
+        }
+        out.push('\n');
+    }
+    if interrupted {
+        let unfinished: Vec<String> = report
+            .steps
+            .iter()
+            .filter(|step| step.status == WorkflowStepStatus::Running)
+            .map(|step| code(&step.step))
+            .collect();
+        if !unfinished.is_empty() {
+            let _ = writeln!(
+                out,
+                "Interrupted steps may already have changed files: {}. A resume runs them \
+                 again.\n",
+                unfinished.join(", ")
+            );
+        }
+        let _ = writeln!(out, "Continue the run with `{prefix} resume {id}`.\n");
+    }
+    for waiting in &report.waiting {
+        let text = approval(&run.name, &run.id, &waiting.step, &waiting.message, prefix);
+        let _ = writeln!(out, "{text}");
+    }
+    out
+}
+
+/// One attempt of a step as a list item.
+fn step_line(step: &WorkflowStepRow, interrupted: bool) -> String {
+    let state = match step.status {
+        WorkflowStepStatus::Running if interrupted => "interrupted",
+        WorkflowStepStatus::Finished => step.exit.as_deref().unwrap_or("finished"),
+        WorkflowStepStatus::Running
+        | WorkflowStepStatus::Waiting
+        | WorkflowStepStatus::Interrupted
+        | WorkflowStepStatus::Cancelled => step.status.as_str(),
+    };
+    let mut out = format!("- {} attempt {}: {state}", code(&step.step), step.attempt);
+    // Nobody knows how long an interrupted step ran.
+    let until = step
+        .ended_ms
+        .or_else(|| (step.status == WorkflowStepStatus::Running && !interrupted).then(now_ms));
+    if let Some(until) = until {
+        let seconds = until.saturating_sub(step.started_ms) / 1000;
+        let _ = write!(out, ", {}", format_duration_compact(seconds));
+    }
+    if let Some(session) = &step.session_id {
+        let _ = write!(out, ", session `{session}`");
+    }
+    if let Some(reason) = &step.reason {
+        let _ = write!(out, ", {}", code(reason));
+    }
+    out.push('\n');
+    out
+}
+
+/// A stored time, in UTC.
+fn time(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms).map_or_else(
+        || "at an unknown time".to_string(),
+        |time| time.format("%Y-%m-%d %H:%M UTC").to_string(),
+    )
+}

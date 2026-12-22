@@ -877,6 +877,8 @@ mod test_wait_agents_suspended;
 
 #[path = "test_watchdog_status_branches.rs"]
 mod test_watchdog_status_branches;
+#[path = "test_workflow_hooks.rs"]
+mod test_workflow_hooks;
 
 #[path = "test_team_watchdog_timeout.rs"]
 mod test_team_watchdog_timeout;
@@ -980,3 +982,11 @@ mod test_team_create_leader_gate;
 mod test_team_idle_give_up;
 #[path = "test_team_write_cancellation.rs"]
 mod test_team_write_cancellation;
+#[path = "test_workflow_discovery.rs"]
+mod test_workflow_discovery;
+#[path = "test_workflow_render.rs"]
+mod test_workflow_render;
+#[path = "test_workflow_runner.rs"]
+mod test_workflow_runner;
+#[path = "test_workflow_steps.rs"]
+mod test_workflow_steps;
