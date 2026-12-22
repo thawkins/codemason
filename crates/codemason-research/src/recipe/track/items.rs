@@ -61,8 +61,8 @@ pub struct TrackItem {
     pub overruled_endings: Vec<String>,
     /// Pages that report it as live, in the order they were first found, one
     /// entry for each URL. At most 8 are kept, always with one of the earliest
-    /// day and one of the latest: a page whose day another one has goes first. Empty for an item that had already
-    /// ended when it was first found.
+    /// day and one of the latest: a page whose day another one has goes first.
+    /// Empty for an item that had already ended when it was first found.
     #[serde(default)]
     pub evidence: Vec<Evidence>,
     /// The edition that added it.

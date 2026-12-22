@@ -1307,6 +1307,23 @@ fn test_replaced_values_are_kept_for_the_latest_pages() {
 }
 
 #[test]
+fn test_page_that_changes_itself_pushes_no_replaced_page_out() {
+    let days: Vec<String> = (1..10).map(|day| format!("2026-12-{day:02}")).collect();
+    let expected: Vec<String> = (1..9).map(|n| format!("${} to ${n}", n - 1)).collect();
+    let mut editions = vec![(days[0].as_str(), vec![price_at("u0", "$0", "")], "added")];
+    for (at, expected) in expected.iter().enumerate() {
+        let n = at + 1;
+        let report = price_at(&format!("u{n}"), &format!("${n}"), "");
+        editions.push((&days[n], vec![report], expected));
+    }
+    // The list is full now: u0 to u7.
+    editions.push(("2026-12-10", vec![price_at("u8", "$50", "")], "$8 to $50"));
+    editions.push(("2026-12-11", vec![price_at("u0", "$0", "")], "unchanged"));
+    let last = play(editions);
+    assert_eq!(last.items[0].replaced_values["price"].len(), 8);
+}
+
+#[test]
 fn test_taking_back_restores_the_replaced_values() {
     let previous = play(vec![
         (

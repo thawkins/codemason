@@ -385,15 +385,16 @@ fn update_details(run: &Run<'_>, item: &mut TrackItem, pages: &[Found]) -> Vec<D
                 before: before.clone(),
                 after: value.clone(),
             });
-            if dates.page(before).is_none() {
-                let before = ReplacedValue {
-                    url: before.url.clone(),
-                    value: before.value.clone(),
-                };
+            let before_is_dated = dates.page(before).is_some();
+            let before = ReplacedValue {
+                url: before.url.clone(),
+                value: before.value.clone(),
+            };
+            // Not when that page changed itself: it is up to date. Adding it to
+            // take it out again could push another page off a full list.
+            if !before_is_dated && only_repeats(&before, all_given, dates) {
                 let replaced = item.replaced_values.entry(name.clone()).or_default();
                 remember(replaced, [before]);
-                // Not when that page changed itself: it is up to date.
-                forget_replaced(item, name, all_given, dates);
             }
         }
         item.details.insert(name.clone(), value.clone());
@@ -427,13 +428,21 @@ fn forget_replaced<'a>(
     let Some(replaced) = item.replaced_values.get_mut(name) else {
         return;
     };
-    replaced.retain(|old| {
-        let mut now = given.clone().filter(|value| value.url == old.url);
-        now.all(|value| dates.page(value).is_none() && is_same(&value.value, &old.value))
-    });
+    replaced.retain(|old| only_repeats(old, given.clone(), dates));
     if replaced.is_empty() {
         item.replaced_values.remove(name);
     }
+}
+
+/// Whether the page of `old` gives nothing else in `given`: no other value and
+/// no date. Also when it is not among `given`.
+fn only_repeats<'a>(
+    old: &ReplacedValue,
+    given: impl Iterator<Item = &'a Evidence>,
+    dates: Dates,
+) -> bool {
+    let mut now = given.filter(|value| value.url == old.url);
+    now.all(|value| dates.page(value).is_none() && is_same(&value.value, &old.value))
 }
 
 /// The day of the latest page known to give the recorded value of the detail
