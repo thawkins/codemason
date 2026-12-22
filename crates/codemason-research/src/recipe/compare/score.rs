@@ -4,7 +4,7 @@
 //! ([`score_cells`]). Code makes the ranking from that ([`rank`]). The model
 //! then writes the recommendation, the best-for picks and the pros and cons
 //! ([`write_verdict`]). It cannot change the ranking: a recommendation that
-//! does not name the top of it is replaced by a plain sentence.
+//! contradicts it is dropped.
 //!
 //! Scores and cells go together by position: `scores[a][p]` is the score of
 //! `cells[a][p]`, for option `a` of the plan and its property `p`.
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cells::{index, numbers_backed};
-use super::render::{TABLE_OPTIONS, citations, kept_sentences};
-use super::{Cell, REPLY_RULES, fenced, named_in};
+use super::render::{TABLE_OPTIONS, citations, sentences};
+use super::{Cell, REPLY_RULES, fenced, name_key, named_in, names_in};
 use crate::recipe::evidence::{Evidence, clean_name, clean_value};
 use crate::recipe::model::{RecipeError, RecipeModel};
 use crate::recipe::setup::{Alternative, Better, Property, RecipePlan};
@@ -33,6 +33,9 @@ const MAX_SCORE: u8 = 10;
 
 /// Properties that are scored at the same time.
 const ASKS_AT_ONCE: usize = 4;
+
+/// The fewest letters of a word that can stand for an option.
+const NAME_WORD_LETTERS: usize = 3;
 
 /// The most best-for picks.
 const MAX_BEST_FOR: usize = 3;
@@ -151,7 +154,9 @@ impl Comparison {
 /// [`Comparison::sources`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdict {
-    /// Which option to choose, and why.
+    /// Why the option at the top of the ranking is the choice. The report
+    /// states before it which one that is. Without a usable reason it is that
+    /// same statement.
     pub recommendation: String,
     /// Who should pick something else: at most three.
     pub best_for: Vec<BestFor>,
@@ -473,11 +478,13 @@ struct OptionReply {
 
 /// Ask for the recommendation, the best-for picks and the pros and cons.
 ///
-/// The ranking is code's. A sentence of the recommendation that names an
-/// option from below the top is dropped, and when the rest does not name the
-/// top option, or all that tie there, a plain sentence takes its place. The
-/// same happens when the ask fails, and there is no other recommendation when
-/// no option can be recommended.
+/// The ranking is code's, and the report states it before the recommendation.
+/// A sentence of the recommendation that names another option than the top one,
+/// or advises against that one, is dropped with those after it that name no
+/// option: they can be about the same one. When nothing is left, or the rest
+/// names only some of the options of a tie, the recommendation is the plain
+/// sentence of the ranking. The same happens when the ask fails and when no
+/// option can be recommended.
 ///
 /// A sentence is dropped wherever it is when it cites a source that does not
 /// exist, or has a number that is not in a cell of the options it is about: of
@@ -510,9 +517,11 @@ pub async fn write_verdict(
         "Write the recommendation for the comparison at the end. The ranking is final: \
          recommend the option marked top, or all options marked top when several share the \
          place. Use only the values and sources given.\n\
-         - \"recommendation\": two or three sentences that name the top option as it is \
-         written there and say why it is the choice. Name no other option in them, and leave \
-         out scores: the report shows them. Use an empty text when no option is marked top.\n\
+         - \"recommendation\": the report already states which option is at the top and its \
+         score, so do not say that again. Give the reasons for that choice in one or two \
+         sentences, then say in one sentence what kind of buyer should pick something else. \
+         Name no other option there: those go in best_for. Use an empty text when no option \
+         is marked top.\n\
          - \"best_for\": up to three picks for people with another priority, from the options \
          that are not marked as having too little found.\n\
          - \"options\": for every option, up to four short pros and up to four short cons.\n\
@@ -543,10 +552,10 @@ pub async fn write_verdict(
 
     let top: BTreeSet<usize> = leaders(&ranked).iter().map(|l| l.alternative).collect();
     let owners: Vec<usize> = top.iter().copied().collect();
-    let mut kept = facts.supported(&reply.recommendation, &owners);
-    kept.retain(|sentence| facts.named(sentence).is_subset(&top));
+    let kept = Rivals::new(comparison, &top).reasons(&reply.recommendation, &facts, &owners);
     let named: BTreeSet<usize> = kept.iter().flat_map(|s| facts.named(s)).collect();
-    if !top.is_empty() && named == top {
+    // In a tie, naming only some of the options would prefer them.
+    if !kept.is_empty() && (named.is_empty() || named == top) {
         verdict.recommendation = kept.join(" ");
     }
     let eligible = |option: &usize| {
@@ -627,23 +636,30 @@ impl<'a> Facts<'a> {
 
     /// The sentences of `text` that hold up, for text about `owners`.
     fn supported<'t>(&self, text: &'t str, owners: &[usize]) -> Vec<&'t str> {
-        let mut kept = kept_sentences(text, self.sources.len());
-        kept.retain(|sentence| {
-            let (cited, words) = citations(sentence);
-            let mut about = self.named(sentence);
-            about.extend(owners);
-            let mut backing: Vec<&str> = Vec::new();
-            for (property, found) in about.iter().flat_map(|option| self.cells(*option)) {
-                backing.push(&property.name);
-                for found in found {
-                    if cited.is_empty() || cited.contains(&self.number(found)) {
-                        backing.extend([found.value.as_str(), found.quote.as_str()]);
-                    }
+        let mut kept = sentences(text);
+        kept.retain(|sentence| self.holds_up(sentence, owners));
+        kept
+    }
+
+    /// Whether a sentence about `owners` cites only sources that exist and has
+    /// only numbers that are in the cells it can rest on.
+    fn holds_up(&self, sentence: &str, owners: &[usize]) -> bool {
+        let (cited, words) = citations(sentence);
+        if !cited.iter().all(|n| (1..=self.sources.len()).contains(n)) {
+            return false;
+        }
+        let mut about = self.named(sentence);
+        about.extend(owners);
+        let mut backing: Vec<&str> = Vec::new();
+        for (property, found) in about.iter().flat_map(|option| self.cells(*option)) {
+            backing.push(&property.name);
+            for found in found {
+                if cited.is_empty() || cited.contains(&self.number(found)) {
+                    backing.extend([found.value.as_str(), found.quote.as_str()]);
                 }
             }
-            numbers_backed(&words, &backing, &self.names)
-        });
-        kept
+        }
+        numbers_backed(&words, &backing, &self.names)
     }
 
     /// The comparison as the prompt gives it: the ranking, every filled cell
@@ -708,4 +724,140 @@ impl<'a> Facts<'a> {
         }
         lines.join("\n")
     }
+}
+
+/// The options at the top and what sets their names apart from all others,
+/// to find a recommendation that speaks for another option.
+struct Rivals<'a> {
+    /// The names of the options at the top.
+    top: Vec<&'a str>,
+    /// All names: those at the top, then those of every other option, also of
+    /// the ones that were seen or taken off the list.
+    names: Vec<&'a str>,
+    /// Words that only a name at the top has: "Puma".
+    top_words: Vec<&'a str>,
+    /// Words that only the name of another option has: "Niro".
+    other_words: Vec<&'a str>,
+}
+
+impl<'a> Rivals<'a> {
+    fn new(comparison: &'a Comparison, leaders: &BTreeSet<usize>) -> Self {
+        let plan = &comparison.plan;
+        let listed = plan.alternatives.iter().enumerate();
+        let (top, below): (Vec<_>, Vec<_>) = listed.partition(|(at, _)| leaders.contains(at));
+        let top: Vec<&Alternative> = top.into_iter().map(|(_, option)| option).collect();
+        let others: Vec<&Alternative> = below
+            .into_iter()
+            .map(|(_, option)| option)
+            .chain(&plan.also_seen)
+            .chain(&comparison.excluded)
+            // One that was put back on the list is there twice.
+            .filter(|option| {
+                !top.iter()
+                    .any(|t| name_key(&t.name) == name_key(&option.name))
+            })
+            .collect();
+        let words = |of: &[&'a Alternative], against: &[&Alternative]| -> Vec<&'a str> {
+            let common = |option: &Alternative, word: &str| {
+                against.iter().any(|other| names_in(&other.name, word))
+                    || plan.properties.iter().any(|p| names_in(&p.name, word))
+                    // The topic names the user's own options, so a word of
+                    // theirs being there does not make it a common one.
+                    || (!option.yours && names_in(&comparison.topic, word))
+            };
+            of.iter()
+                .flat_map(|option| name_words(&option.name).map(move |word| (option, word)))
+                .filter(|(option, word)| !common(option, word))
+                .map(|(_, word)| word)
+                .collect()
+        };
+        Self {
+            top_words: words(&top, &others),
+            other_words: words(&others, &top),
+            names: top.iter().chain(&others).map(|o| o.name.as_str()).collect(),
+            top: top.iter().map(|option| option.name.as_str()).collect(),
+        }
+    }
+
+    /// The sentences of a recommendation that give reasons for the top
+    /// options.
+    ///
+    /// Those after a dropped sentence are dropped too, up to one that names an
+    /// option. The exception is a sentence that is only about the one option
+    /// at the top and is dropped for a number or source: what follows it is
+    /// about that option as well.
+    fn reasons<'t>(&self, text: &'t str, facts: &Facts<'_>, owners: &[usize]) -> Vec<&'t str> {
+        let mut kept = Vec::new();
+        let mut unclear = false;
+        for sentence in sentences(text) {
+            let about_top = self.names_top(sentence);
+            if self.names_other(sentence) || self.advises_against(sentence) {
+                unclear = true;
+            } else if !facts.holds_up(sentence, owners) {
+                unclear = !(about_top && self.top.len() == 1);
+            } else if about_top || !unclear {
+                unclear = false;
+                kept.push(sentence);
+            }
+        }
+        kept
+    }
+
+    /// Whether `sentence` names an option that is not at the top, in full or
+    /// by a word that only such a name has.
+    fn names_other(&self, sentence: &str) -> bool {
+        let named = named_in(sentence, &self.names);
+        named.iter().any(|at| *at >= self.top.len())
+            || self.other_words.iter().any(|word| names_in(sentence, word))
+    }
+
+    /// Whether `sentence` names an option at the top, in full or by a word that
+    /// only such a name has.
+    fn names_top(&self, sentence: &str) -> bool {
+        let mut names = self.top.iter().chain(&self.top_words);
+        names.any(|name| names_in(sentence, name))
+    }
+
+    /// Whether `sentence` tells the reader not to choose a top option: "do
+    /// not", "avoid" or "never" within a few words of its name, or "instead
+    /// of" or "rather than" before it.
+    ///
+    /// It knows these phrases only: "is not the one to buy" and "skip it" pass.
+    fn advises_against(&self, sentence: &str) -> bool {
+        /// The most words from the phrase to the name.
+        const NEAR: usize = 6;
+        let written: Vec<&str> = sentence.split_whitespace().collect();
+        let words: Vec<String> = written
+            .iter()
+            .map(|word| word.to_lowercase().replace('\u{2019}', "'"))
+            .map(|word| {
+                word.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_string()
+            })
+            .collect();
+        (0..words.len()).any(|at| {
+            let next = words.get(at + 1).map_or("", String::as_str);
+            let both_sides = matches!(
+                (words[at].as_str(), next),
+                ("do", "not") | ("don't" | "avoid" | "avoided" | "avoiding" | "never", _)
+            );
+            let before_name = matches!(
+                (words[at].as_str(), next),
+                ("instead", "of") | ("rather", "than")
+            );
+            let from = if both_sides {
+                at.saturating_sub(NEAR)
+            } else {
+                at
+            };
+            let to = words.len().min(at + NEAR + 1);
+            (both_sides || before_name) && self.names_top(&written[from..to].join(" "))
+        })
+    }
+}
+
+/// The words of a name that can stand for it.
+fn name_words(name: &str) -> impl Iterator<Item = &str> {
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= NAME_WORD_LETTERS)
 }

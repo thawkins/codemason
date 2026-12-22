@@ -488,6 +488,36 @@ fn test_no_eligible_option_says_there_is_no_recommendation() {
 }
 
 #[test]
+fn test_the_summary_starts_with_what_the_ranking_says() {
+    let first = "Ford Puma scores highest, with 8.3 out of 10.";
+    // (the stored text, the first paragraph of the summary)
+    let rows = [
+        (
+            "It is the cheaper one [1].",
+            format!("{first} It is the cheaper one [#1]."),
+        ),
+        (
+            "The Niro is better.",
+            format!("{first} The Niro is better."),
+        ),
+        ("An award [99].", first.to_string()),
+        (first, first.to_string()),
+        ("", first.to_string()),
+    ];
+    let mut failures = Vec::new();
+    for (text, expected) in rows {
+        let mut comparison = sample();
+        comparison.verdict.recommendation = text.into();
+        let report = render_report(&comparison);
+        let summary = section(&report, "Executive Summary").trim();
+        if summary.split("\n\n").next() != Some(&expected) {
+            failures.push(format!("{text:?}: {summary}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n---\n"));
+}
+
+#[test]
 fn test_coverage_just_under_half_does_not_read_as_half() {
     let mut comparison = sample();
     comparison.plan.properties = vec![property("Price", 100), property("Boot", 101)];
@@ -633,6 +663,39 @@ fn test_the_sources_tab_uses_the_reports_numbers() {
             (3, "web-13.md"),
             (4, "web-12.md"),
             (5, "web-11.md")
+        ]
+    );
+}
+
+#[test]
+fn test_pages_outside_a_comparisons_index_have_numbers_of_their_own() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let name = ResearchName::try_new("suvs").expect("name");
+    let sources = dir.path().join("suvs/sources");
+    std::fs::create_dir_all(&sources).expect("dirs");
+    // The index has a, c, b, e and d.com, as 1 to 5; x and y are not in it.
+    let read = ["x", "e", "a", "y", "d", "b", "c"];
+    for (at, site) in read.iter().enumerate() {
+        let file = sources.join(format!("web-{:02}.md", at + 1));
+        std::fs::write(file, format!("- URL: https://{site}.com/1\n- Title: T\n")).expect("source");
+    }
+    std::fs::write(
+        dir.path().join("suvs/RESEARCH-2026-12-23.md"),
+        format!("---\nname: suvs\n---\n\n{}", render_report(&sample())),
+    )
+    .expect("report");
+    let metas = codemason_research::cluster::load_cited_web_sources(dir.path(), &name).unwrap();
+    let got: Vec<(usize, &str)> = metas.iter().map(|m| (m.index, &*m.url)).collect();
+    assert_eq!(
+        got,
+        [
+            (1, "https://a.com/1"),
+            (2, "https://c.com/1"),
+            (3, "https://b.com/1"),
+            (4, "https://e.com/1"),
+            (5, "https://d.com/1"),
+            (6, "https://x.com/1"),
+            (7, "https://y.com/1"),
         ]
     );
 }
