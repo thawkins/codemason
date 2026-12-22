@@ -157,6 +157,8 @@ pub enum WorkflowPaneAction {
     Approve {
         /// Id of the step.
         step: String,
+        /// The attempt whose question was shown. Refused when another one waits.
+        attempt: u32,
         /// What later steps read as its output; can be empty.
         note: String,
     },
@@ -164,6 +166,8 @@ pub enum WorkflowPaneAction {
     Reject {
         /// Id of the step.
         step: String,
+        /// The attempt whose question was shown. Refused when another one waits.
+        attempt: u32,
         /// What later steps read as its output; can be empty.
         note: String,
     },

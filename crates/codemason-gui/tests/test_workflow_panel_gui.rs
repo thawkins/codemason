@@ -275,7 +275,7 @@ impl Rig {
     /// waits until the pane shows it.
     fn approve_elsewhere(&mut self, step: &'static str) {
         let storage = &self.app().storage;
-        let done = storage.decide_workflow_step("run-a", step, "approved", "", 3);
+        let done = storage.decide_workflow_step("run-a", step, None, "approved", "", 3);
         assert_eq!(done.expect("decide"), DecideOutcome::Recorded);
         self.harness.state_mut().app_mut().workflow_pane.read_at = None;
         self.step_until("the decision is shown", |app| {
@@ -562,6 +562,28 @@ fn note_typing_stays_in_the_note() {
     let accept = steps.iter().find(|s| s.step == "accept").expect("accept");
     assert_eq!(accept.exit.as_deref(), Some("rejected"));
     assert_eq!(accept.output.as_deref(), Some("looks good"));
+}
+
+#[test]
+fn a_decision_is_about_the_question_on_screen() {
+    let mut rig = rig();
+    rig.tab_to(Role::Button, APPROVE);
+    // The step is asked again, and the pane has not read that yet.
+    rig.harness.state_mut().app_mut().workflow_pane.read_at = Some(Instant::now());
+    let storage = &rig.app().storage;
+    let decided = storage.decide_workflow_step("run-a", "accept", None, "rejected", "", 3);
+    assert_eq!(decided.expect("decide"), DecideOutcome::Recorded);
+    let waiting = WorkflowStepStatus::Waiting;
+    let again = storage.start_workflow_step("run-a", OWNER, "accept", waiting, false, 4);
+    assert_eq!(again.expect("step"), Some(2));
+    rig.press(Key::Enter);
+    rig.finish_action();
+
+    let steps = rig.app().storage.workflow_steps("run-a").expect("steps");
+    let asked_again = steps.iter().find(|s| s.step == "accept" && s.attempt == 2);
+    assert_eq!(asked_again.expect("attempt 2").exit, None);
+    let error = rig.app().workflow_pane.action_error.as_deref();
+    assert!(error.is_some_and(|e| e.contains("attempt 1")), "{error:?}");
 }
 
 #[test]

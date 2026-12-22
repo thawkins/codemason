@@ -257,7 +257,7 @@ fn claim_returns_the_last_finish_order_of_its_run() {
 
     assert_eq!(claimed.unwrap(), Some(2));
     storage
-        .decide_workflow_step("r", "accept", "approved", "", START)
+        .decide_workflow_step("r", "accept", None, "approved", "", START)
         .unwrap();
     let news = storage.finished_workflow_steps("r", 2).unwrap();
     assert_eq!(news.len(), 1);
@@ -374,7 +374,7 @@ fn a_step_with_a_waiting_attempt_cannot_start_again() {
     assert_eq!(stored(&storage), before);
     // Once decided, a later round may ask again.
     storage
-        .decide_workflow_step("r", "accept", "rejected", "", 1_500)
+        .decide_workflow_step("r", "accept", None, "rejected", "", 1_500)
         .unwrap();
     assert_eq!(start(&storage, "accept", WorkflowStepStatus::Waiting), 2);
 }
@@ -411,7 +411,7 @@ fn decision_before_parking_blocks_the_park() {
     start(&storage, "accept", WorkflowStepStatus::Waiting);
     assert_eq!(
         storage
-            .decide_workflow_step("r", "accept", "approved", "ok", 1_500)
+            .decide_workflow_step("r", "accept", None, "approved", "ok", 1_500)
             .unwrap(),
         DecideOutcome::Recorded
     );
@@ -442,7 +442,7 @@ fn decision_after_parking_is_claimable_once() {
     assert_eq!(run(&storage).owner, None);
     assert_eq!(
         storage
-            .decide_workflow_step("r", "accept", "approved", "", 1_500)
+            .decide_workflow_step("r", "accept", None, "approved", "", 1_500)
             .unwrap(),
         DecideOutcome::Recorded
     );
@@ -492,7 +492,7 @@ fn decision_and_finish_at_once_get_distinct_finish_orders() {
                 barrier.wait();
                 assert_eq!(
                     person
-                        .decide_workflow_step("r", "accept", "approved", "", 1_500)
+                        .decide_workflow_step("r", "accept", None, "approved", "", 1_500)
                         .unwrap(),
                     DecideOutcome::Recorded
                 );
@@ -510,13 +510,34 @@ fn decision_and_finish_at_once_get_distinct_finish_orders() {
 }
 
 #[test]
+fn decision_on_an_attempt_reaches_only_that_one() {
+    let storage = live_run();
+    let decide = |attempt, exit| {
+        storage
+            .decide_workflow_step("r", "accept", attempt, exit, "", 1_500)
+            .unwrap()
+    };
+    assert_eq!(start(&storage, "accept", WorkflowStepStatus::Waiting), 1);
+    assert_eq!(decide(Some(1), "rejected"), DecideOutcome::Recorded);
+    assert_eq!(start(&storage, "accept", WorkflowStepStatus::Waiting), 2);
+
+    let before = stored(&storage);
+    for other in [1, 3] {
+        assert_eq!(decide(Some(other), "approved"), DecideOutcome::NotWaiting);
+        assert_eq!(stored(&storage), before);
+    }
+    // Without an attempt, the one that waits.
+    assert_eq!(decide(None, "approved"), DecideOutcome::Recorded);
+}
+
+#[test]
 fn second_decision_is_not_waiting() {
     let storage = live_run();
     start(&storage, "accept", WorkflowStepStatus::Waiting);
     start(&storage, "build", WorkflowStepStatus::Running);
     let decide = |step, exit, note| {
         storage
-            .decide_workflow_step("r", step, exit, note, 1_500)
+            .decide_workflow_step("r", step, None, exit, note, 1_500)
             .unwrap()
     };
     assert_eq!(
@@ -574,7 +595,7 @@ fn ending_a_run_cancels_leftover_steps_and_is_final() {
     let before = stored(&storage);
     assert_eq!(
         storage
-            .decide_workflow_step("r", "accept", "approved", "", 6_000)
+            .decide_workflow_step("r", "accept", None, "approved", "", 6_000)
             .unwrap(),
         DecideOutcome::RunEnded
     );
@@ -645,7 +666,7 @@ fn cancel_live_parked_and_ended_runs() {
 #[test]
 fn decide_and_cancel_report_a_missing_run() {
     let storage = live_run();
-    let decided = storage.decide_workflow_step("ghost", "accept", "approved", "", START);
+    let decided = storage.decide_workflow_step("ghost", "accept", None, "approved", "", START);
     assert!(decided.unwrap_err().to_string().contains("ghost"));
     let cancelled = storage.request_workflow_cancel("ghost", START, 0);
     assert!(cancelled.unwrap_err().to_string().contains("ghost"));
@@ -699,7 +720,7 @@ fn run_heads_filter_by_folder_and_count() {
             .unwrap();
     }
     storage
-        .decide_workflow_step("a2", "ask", "approved", "", START)
+        .decide_workflow_step("a2", "ask", None, "approved", "", START)
         .unwrap();
 
     let heads = storage.workflow_run_heads(None, 3).unwrap();

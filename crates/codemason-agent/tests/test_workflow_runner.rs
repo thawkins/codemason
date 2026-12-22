@@ -327,7 +327,7 @@ impl World {
 
     async fn approve(&self, run: &str, step: Option<&str>) -> Result<Decided, WorkflowError> {
         self.service
-            .decide(run, step, true, "fine", PromptMode::Never)
+            .decide(run, step, None, true, "fine", PromptMode::Never)
             .await
     }
 
@@ -599,10 +599,18 @@ async fn continues_only_from_the_folder_it_started_in() {
     let elsewhere = folder();
     let other = service(&w.processor, elsewhere.path());
     refused(other.status(None).await);
-    let why = refused(other.decide(&run, None, true, "", PromptMode::Never).await);
+    let why = refused(
+        other
+            .decide(&run, None, None, true, "", PromptMode::Never)
+            .await,
+    );
     assert!(why.contains("belongs to"), "{why}");
     assert!(why.contains("Run this command there"), "{why}");
-    let why = refused(other.decide(&run, None, false, "", PromptMode::Never).await);
+    let why = refused(
+        other
+            .decide(&run, None, None, false, "", PromptMode::Never)
+            .await,
+    );
     assert!(why.contains("belongs to"), "{why}");
     assert_eq!(
         w.status(&run).await,
@@ -663,7 +671,7 @@ async fn run_heads_show_the_same_status_as_reports() {
         assert!(w.storage.park_workflow_run(id, "o", 0).unwrap());
     }
     w.storage
-        .decide_workflow_step("decided", "ask", "approved", "", now())
+        .decide_workflow_step("decided", "ask", None, "approved", "", now())
         .unwrap();
 
     let heads = w.service.run_heads(10).await.unwrap();
@@ -823,7 +831,7 @@ async fn resume_continues_a_run_whose_decision_was_only_stored() {
     assert_eq!(handle.wait().await, RunEnd::Waiting);
     let stored = w
         .storage
-        .decide_workflow_step(&run, "ask", "approved", "", now())
+        .decide_workflow_step(&run, "ask", None, "approved", "", now())
         .unwrap();
     assert_eq!(stored, DecideOutcome::Recorded);
     assert_eq!(w.status(&run).await, DisplayStatus::Interrupted);
@@ -1369,7 +1377,7 @@ async fn decision_needs_a_step_when_several_wait() {
     assert_eq!(handle.wait().await, RunEnd::Waiting, "two still waits");
     let decided = w
         .service
-        .decide(&run, None, false, "no", PromptMode::Never)
+        .decide(&run, None, None, false, "no", PromptMode::Never)
         .await;
     let ended = continued(decided).wait().await;
     assert!(matches!(ended, RunEnd::Failed { .. }), "{ended:?}");
@@ -1457,7 +1465,7 @@ async fn decision_that_came_too_late_is_refused() {
 
         let decided = w
             .service
-            .decide(&run, Some("ask"), approve, "", PromptMode::Never)
+            .decide(&run, Some("ask"), None, approve, "", PromptMode::Never)
             .await;
 
         if used {
@@ -1708,7 +1716,7 @@ async fn continuing_without_the_folder_is_refused() {
     assert_eq!(ask[0].status, WorkflowStepStatus::Waiting, "undecided");
 
     w.storage
-        .decide_workflow_step(&run, "ask", "approved", "", now())
+        .decide_workflow_step(&run, "ask", None, "approved", "", now())
         .unwrap();
     let why = refused(w.resume(&run).await);
     assert!(why.contains("does not exist"), "{why}");
@@ -1752,7 +1760,7 @@ async fn approving_a_decided_but_unclaimed_run_points_to_resume() {
     let run = handle.run_id.clone();
     assert_eq!(handle.wait().await, RunEnd::Waiting);
     w.storage
-        .decide_workflow_step(&run, "ask", "approved", "", now())
+        .decide_workflow_step(&run, "ask", None, "approved", "", now())
         .unwrap();
 
     let why = refused(w.approve(&run, None).await);
@@ -1773,7 +1781,7 @@ fn announcements_do_not_depend_on_the_clock() {
         w.reaches(&run, "ask", WorkflowStepStatus::Waiting).await;
         let mut events = w.events();
         w.storage
-            .decide_workflow_step(&run, "ask", "approved", "", an_hour_ago())
+            .decide_workflow_step(&run, "ask", None, "approved", "", an_hour_ago())
             .unwrap();
         w.create("go");
         assert_eq!(handle.wait().await, RunEnd::Completed);
@@ -1788,7 +1796,7 @@ fn announcements_do_not_depend_on_the_clock() {
         let run = handle.run_id.clone();
         assert_eq!(handle.wait().await, RunEnd::Waiting);
         w.storage
-            .decide_workflow_step(&run, "ask", "approved", "", now() + 3_600_000)
+            .decide_workflow_step(&run, "ask", None, "approved", "", now() + 3_600_000)
             .unwrap();
         let mut events = w.events();
         let handle = w.resume(&run).await.unwrap();

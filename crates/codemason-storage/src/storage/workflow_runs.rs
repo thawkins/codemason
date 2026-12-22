@@ -437,7 +437,7 @@ impl Storage {
             params![id, step],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        // A decision names only the step, so two waiting attempts would leave
+        // A decision can name only the step, so two waiting attempts would leave
         // it unclear which one was approved.
         ensure!(
             !waiting,
@@ -514,6 +514,10 @@ impl Storage {
     /// Records a person's decision on a waiting approval, with `note` as its
     /// output. Needs no owner token: it may come from any process.
     ///
+    /// `attempt` is the attempt whose question the person saw. When another one
+    /// waits by now, nothing changes and the result is
+    /// [`DecideOutcome::NotWaiting`]. `None` decides whichever attempt waits.
+    ///
     /// # Errors
     ///
     /// Returns an error if the run does not exist or the transaction fails.
@@ -521,6 +525,7 @@ impl Storage {
         &self,
         id: &str,
         step: &str,
+        attempt: Option<u32>,
         exit: &str,
         note: &str,
         now_ms: i64,
@@ -544,8 +549,9 @@ impl Storage {
             "UPDATE workflow_steps SET status = 'finished', exit = ?3, output = ?4, \
              ended_ms = ?5, finish_order = \
               (SELECT COALESCE(MAX(finish_order), 0) + 1 FROM workflow_steps WHERE run_id = ?1) \
-             WHERE run_id = ?1 AND step = ?2 AND status = 'waiting'",
-            params![id, step, exit, note, now_ms],
+             WHERE run_id = ?1 AND step = ?2 AND status = 'waiting' \
+             AND attempt = COALESCE(?6, attempt)",
+            params![id, step, exit, note, now_ms, attempt],
         )?;
         tx.commit()?;
         Ok(if changed > 0 {

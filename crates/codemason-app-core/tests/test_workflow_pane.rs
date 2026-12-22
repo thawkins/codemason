@@ -20,7 +20,8 @@ use codemason_app_core::workflow_pane::{
     RunView, StepState, StepView, WorkflowPaneAction, shown_text,
 };
 use codemason_storage::{
-    NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    DecideOutcome, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
+    WorkflowStepStatus,
 };
 use codemason_workflow::Exit;
 use serde_json::{Value, json};
@@ -568,6 +569,7 @@ async fn a_shown_pane_wakes_for_its_next_read() {
 fn approve(step: &str, note: &str) -> WorkflowPaneAction {
     WorkflowPaneAction::Approve {
         step: step.to_string(),
+        attempt: 1,
         note: note.to_string(),
     }
 }
@@ -575,6 +577,7 @@ fn approve(step: &str, note: &str) -> WorkflowPaneAction {
 fn reject(step: &str, note: &str) -> WorkflowPaneAction {
     WorkflowPaneAction::Reject {
         step: step.to_string(),
+        attempt: 1,
         note: note.to_string(),
     }
 }
@@ -800,6 +803,26 @@ async fn refused_action_is_shown() {
 
     f.app.select_workflow_run(id);
     assert_eq!(f.app.workflow_pane.action_error, None);
+}
+
+#[tokio::test]
+async fn decision_on_an_attempt_that_waits_no_more_is_refused() {
+    let mut f = Fixture::new();
+    f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
+    f.start_step("run", "accept", WorkflowStepStatus::Waiting);
+    f.show("run").await;
+    // The step is asked again before the pane reads the run again.
+    let storage = &f.app.storage;
+    let decided = storage.decide_workflow_step("run", "accept", None, "rejected", "", 2);
+    assert_eq!(decided.expect("decide"), DecideOutcome::Recorded);
+    let waiting = WorkflowStepStatus::Waiting;
+    let again = storage.start_workflow_step("run", "other", "accept", waiting, false, 3);
+    assert_eq!(again.expect("step"), Some(2));
+
+    f.act(approve("accept", "fine")).await;
+    let error = f.action_error();
+    assert!(error.contains("attempt 1 of step `accept`"), "{error}");
+    assert_eq!(f.stored("run", "accept"), STILL_WAITING);
 }
 
 #[tokio::test]

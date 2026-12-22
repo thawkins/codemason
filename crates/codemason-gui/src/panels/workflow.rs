@@ -684,8 +684,11 @@ fn decision(
         step.state,
         StepState::Finished(Exit::Approved | Exit::Rejected)
     );
+    // A step that waits has an attempt.
+    let attempt = step.attempts.last().map_or(0, |latest| latest.attempt);
     let approve = WorkflowPaneAction::Approve {
         step: step.id.clone(),
+        attempt,
         note: String::new(),
     };
     let waits = run.allows(&approve);
@@ -714,9 +717,17 @@ fn decision(
         let reject = pane_button(ui, palette, ButtonKind::Outlined, None, REJECT);
         let (step, text) = (step.id.clone(), note.clone());
         let action = if approve.clicked() {
-            WorkflowPaneAction::Approve { step, note: text }
+            WorkflowPaneAction::Approve {
+                step,
+                attempt,
+                note: text,
+            }
         } else if reject.clicked() {
-            WorkflowPaneAction::Reject { step, note: text }
+            WorkflowPaneAction::Reject {
+                step,
+                attempt,
+                note: text,
+            }
         } else {
             return;
         };

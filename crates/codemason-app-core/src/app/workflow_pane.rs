@@ -109,7 +109,8 @@ impl App {
     ///
     /// # Arguments
     ///
-    /// * `action` - what to do; a decision names its step.
+    /// * `action` - what to do; a decision names its step and the attempt that
+    ///   was shown.
     pub fn request_workflow_action(&mut self, action: WorkflowPaneAction) {
         if self.workflow_actions_blocked() {
             return;
@@ -254,9 +255,17 @@ async fn act(
             "This run belongs to {run_folder}. Here it can only be viewed."
         )));
     }
-    let (step, approve, note) = match action {
-        WorkflowPaneAction::Approve { step, note } => (step, true, note),
-        WorkflowPaneAction::Reject { step, note } => (step, false, note),
+    let (step, attempt, approve, note) = match action {
+        WorkflowPaneAction::Approve {
+            step,
+            attempt,
+            note,
+        } => (step, attempt, true, note),
+        WorkflowPaneAction::Reject {
+            step,
+            attempt,
+            note,
+        } => (step, attempt, false, note),
         WorkflowPaneAction::Cancel => return cancel(&service, &id).await,
         WorkflowPaneAction::Resume => {
             let handle = service.resume(&id, PromptMode::Ask).await?;
@@ -265,7 +274,14 @@ async fn act(
         }
     };
     let decided = service
-        .decide(&id, Some(&step), approve, &note, PromptMode::Ask)
+        .decide(
+            &id,
+            Some(&step),
+            Some(attempt),
+            approve,
+            &note,
+            PromptMode::Ask,
+        )
         .await?;
     let done = if approve { "approved" } else { "rejected" };
     let text = format!("{done} step `{step}` of run `{id}`");

@@ -279,6 +279,9 @@ impl WorkflowService {
     ///
     /// * `run` - the run's id, or enough of its start to be unique.
     /// * `step` - the approval; needed only when several wait.
+    /// * `attempt` - the attempt of `step` whose question the person saw. The
+    ///   decision is refused when another one waits by now. `None` decides
+    ///   whichever attempt waits.
     /// * `approve` - `false` rejects.
     /// * `note` - what later steps read as the output of the approval.
     /// * `prompts` - as in [`Self::start`], for the steps that run here.
@@ -293,6 +296,7 @@ impl WorkflowService {
         &self,
         run: &str,
         step: Option<&str>,
+        attempt: Option<u32>,
         approve: bool,
         note: &str,
         prompts: PromptMode,
@@ -332,14 +336,20 @@ impl WorkflowService {
             let (id, step, note) = (id.clone(), step.clone(), note.to_string());
             self.processor
                 .storage_op(move |s| {
-                    s.decide_workflow_step(&id, &step, exit.as_str(), &note, now_ms())
+                    s.decide_workflow_step(&id, &step, attempt, exit.as_str(), &note, now_ms())
                 })
                 .await?
         };
         match outcome {
             DecideOutcome::Recorded => {}
             DecideOutcome::NotWaiting => {
-                let why = format!("step `{step}` is not waiting for a decision");
+                let why = match attempt {
+                    Some(attempt) => format!(
+                        "the question you saw (attempt {attempt} of step `{step}`) is not \
+                         waiting for a decision any more; look at the run again"
+                    ),
+                    None => format!("step `{step}` is not waiting for a decision"),
+                };
                 return Err(WorkflowError::Refused(why));
             }
             DecideOutcome::RunEnded => return Err(already_ended(&self.reread(&id).await?)),

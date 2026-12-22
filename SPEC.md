@@ -7948,11 +7948,13 @@ The graph is drawn from the copy of the workflow stored with the run. If that
 copy cannot be read, the pane shows the list of the steps that have started,
 without a graph.
 
-The buttons use the same service calls and rules as the commands, with two
-differences: `Cancel run` asks first, and a run of another folder can only be
-viewed, so it cannot be cancelled there either (`/workflow cancel` can). A
-decision on an interrupted run is stored, and the run goes on only after
-`Resume`. Only a click or key press of a person decides; no tool can.
+The buttons use the same service calls and rules as the commands, with three
+differences: `Cancel run` asks first; a run of another folder can only be
+viewed, so it cannot be cancelled there either (`/workflow cancel` can); and a
+decision counts only for the attempt on screen, so it is refused when the step
+has been asked again since. A decision on an interrupted run is stored, and the
+run goes on only after `Resume`. Only a click or key press of a person decides;
+no tool can.
 
 The pane follows the events of runs in this process. While it is visible it also
 reads the stored run every 3 seconds, which is how it follows a run that

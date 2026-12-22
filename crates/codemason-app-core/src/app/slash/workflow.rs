@@ -211,7 +211,7 @@ impl App {
         let waiting: Vec<String> = before.waiting.into_iter().map(|w| w.step).collect();
         let (step, note) = split_note(&waiting, words);
         let decided = service
-            .decide(&id, step, approve, note, PromptMode::Ask)
+            .decide(&id, step, None, approve, note, PromptMode::Ask)
             .await?;
         // Without a step, the only one that waited was decided.
         let step = render::code(
