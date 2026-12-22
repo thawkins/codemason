@@ -690,6 +690,129 @@ async fn test_a_short_name_stands_for_its_option_and_a_common_word_does_not() {
 }
 
 #[tokio::test]
+async fn test_a_rival_named_by_its_first_words_or_its_last_is_found() {
+    // (the top option, another option, the reason, it is kept)
+    let rows = [
+        // The rival opens the sentence, and the top option comes after it.
+        (
+            "Ford Puma",
+            "Kia Niro",
+            "Niro is a better buy than the Ford Puma.",
+            false,
+        ),
+        ("Ford Puma", "Kia Niro", "Niro beats the Puma.", false),
+        (
+            "Ford Puma",
+            "Kia Niro",
+            "Kia offers a longer warranty than Ford.",
+            false,
+        ),
+        (
+            "Slack",
+            "Microsoft Teams",
+            "Teams is a better choice than Slack.",
+            false,
+        ),
+        (
+            "Google Pixel 9a",
+            "Samsung Galaxy A56 5G",
+            "Samsung offers longer support than Google.",
+            false,
+        ),
+        // The end of its name, in words and numbers that mean little alone.
+        (
+            "Tesla Model Y",
+            "Tesla Model 3",
+            "The Model 3 is a better buy than the Model Y.",
+            false,
+        ),
+        (
+            "Tesla Model Y",
+            "Tesla Model 3",
+            "The Model 3 is cheaper.",
+            false,
+        ),
+        (
+            "Tesla Model Y",
+            "Tesla Model 3",
+            "Model 3 is cheaper.",
+            false,
+        ),
+        (
+            "Ford Puma",
+            "Motorola Edge 60",
+            "The Edge 60 is lighter.",
+            false,
+        ),
+        (
+            "Tesla Model Y",
+            "Tesla Model 3",
+            "Covered for 3 years.",
+            true,
+        ),
+        (
+            "Tesla Model Y",
+            "Tesla Model 3",
+            "The Model Y is quiet.",
+            true,
+        ),
+        ("Ford Puma", "Motorola Edge 60", "Does 60 mpg.", true),
+        // An end that the top option has too.
+        (
+            "Tesla Model 3 Performance",
+            "Tesla Model 3",
+            "The Model 3 is quiet.",
+            true,
+        ),
+        // A common word opens the sentence, and the top option is not in it.
+        ("Ford Puma", "Range Rover Evoque", "Range is long.", true),
+        ("Ford Puma", "Smart #1", "Smart money buys it.", true),
+        ("Ford Puma", "Visual Basic", "Basic controls.", true),
+        (
+            "Ford Puma",
+            "Microsoft Defender for Business",
+            "Defender is better.",
+            true,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (top, other, text, kept) in rows {
+        let mut comparison = against(other);
+        comparison.plan.alternatives[0].name = top.into();
+        comparison.cells[0][0] = settle(vec![ev("3 years", "https://a.com/1")]);
+        comparison.cells[0][1] = settle(vec![ev("60 mpg", "https://a.com/2")]);
+        if judged(&comparison, 0, &[text]).await != [(text, kept)] {
+            failures.push(format!("{top}, {other}: {text:?} is kept: {}", !kept));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[tokio::test]
+async fn test_a_word_in_a_value_of_the_option_stands_for_no_other() {
+    // (the value, its quote, the option it is of, the reason, it is kept)
+    let rows = [
+        ("5G", "It has 5G.", 0, "Supports 5G.", true),
+        ("LTE and 5G", "LTE and 5G", 0, "Supports 5G.", true),
+        ("5G", "It has 5G.", 0, "The A56 is lighter.", false),
+        // Only the quote has it, or another option.
+        ("yes", "It has 5G.", 0, "Supports 5G.", false),
+        ("5G", "It has 5G.", 1, "Supports 5G.", false),
+    ];
+    let mut failures = Vec::new();
+    for (value, quote, of, text, kept) in rows {
+        let mut comparison = against("Samsung Galaxy A56 5G");
+        let mut found = ev(value, "https://a.com/9");
+        found.quote = quote.into();
+        comparison.cells[of][0] = settle(vec![found]);
+        if judged(&comparison, 0, &[text]).await != [(text, kept)] {
+            failures.push(format!("{value:?} of {of}: {text:?} is kept: {}", !kept));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[tokio::test]
 async fn test_a_word_of_the_topic_or_a_property_stands_for_no_option() {
     // (topic, the second option, the user named it, the reason, it is kept)
     let rows = [

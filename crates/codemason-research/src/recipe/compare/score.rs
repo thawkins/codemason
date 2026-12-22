@@ -585,7 +585,7 @@ pub async fn write_verdict(
             let text = given.reason.trim();
             let holds_up = !text.is_empty()
                 && facts.holds_up(text, &[alternative])
-                && Subject::new(comparison, alternative).is_supported_by(text);
+                && Subject::new(&facts, alternative).is_supported_by(text);
             holds_up.then(|| Reason {
                 alternative,
                 text: text.to_string(),
@@ -783,11 +783,14 @@ struct Subject<'a> {
     names: Vec<&'a str>,
     /// Words that stand for another option: "Niro", "ZS", "CX-30".
     other_words: Vec<&'a str>,
+    /// Ends of the names of other options, of more than one word: "Model 3".
+    other_ends: Vec<&'a str>,
 }
 
 impl<'a> Subject<'a> {
     /// The option at `alternative` of the plan, which must be there.
-    fn new(comparison: &'a Comparison, alternative: usize) -> Self {
+    fn new(facts: &Facts<'a>, alternative: usize) -> Self {
+        let comparison = facts.comparison;
         let plan = &comparison.plan;
         let name = comparison.name(alternative);
         let others: Vec<&Alternative> = plan
@@ -798,8 +801,15 @@ impl<'a> Subject<'a> {
             // One that was put back on the list is there twice.
             .filter(|other| name_key(&other.name) != name_key(name))
             .collect();
+        // Values only: a quote can be about another option as well.
+        let values: Vec<&str> = facts
+            .cells(alternative)
+            .flat_map(|(_, found)| found)
+            .map(|found| found.value.as_str())
+            .collect();
         let common = |option: &Alternative, word: &str| {
             names_in(name, word)
+                || values.iter().any(|value| !written_spans(value, word).is_empty())
                 || plan.properties.iter().any(|p| names_in(&p.name, word))
                 // The topic names the user's own options, so a word of theirs
                 // being there does not make it a common one.
@@ -816,6 +826,11 @@ impl<'a> Subject<'a> {
                 .filter(|(other, word)| !common(other, word))
                 .map(|(_, word)| word)
                 .collect(),
+            other_ends: others
+                .iter()
+                .flat_map(|other| name_ends(&other.name))
+                .filter(|end| end.contains(char::is_whitespace) && !names_in(name, end))
+                .collect(),
         }
     }
 
@@ -825,21 +840,35 @@ impl<'a> Subject<'a> {
         !self.names_other(reason) && !self.advises_against(reason)
     }
 
-    /// Whether `text` names another option, in full or by a word of its name.
+    /// Whether `text` names another option, in full, by the end of its name or
+    /// by a word of it.
     fn names_other(&self, text: &str) -> bool {
         named_in(text, &self.names).iter().any(|at| *at > 0)
+            || self
+                .other_ends
+                .iter()
+                .any(|end| !written_spans(text, end).is_empty())
             || sentences(text).iter().any(|sentence| {
                 let mut words = self.other_words.iter();
                 words.any(|word| {
                     written_spans(sentence, word).iter().any(|span| {
                         // The first word of a sentence has a capital anyway,
-                        // so only what follows it tells: "ZS", "EV6", "iPhone".
+                        // so only what follows it tells: "ZS", "EV6", "iPhone",
+                        // or this option after it: "Niro beats the Puma".
                         let marked = |c: char| c.is_uppercase() || c.is_ascii_digit();
                         !opens(sentence, span.start)
                             || sentence[span.clone()].chars().skip(1).any(marked)
+                            || !self.own_spans(&sentence[span.end..]).is_empty()
                     })
                 })
             })
+    }
+
+    /// Where `text` names this option, in full or by a word of its name.
+    fn own_spans(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        let mut spans = name_spans(text, self.name);
+        spans.extend(name_words(self.name).flat_map(|word| written_spans(text, word)));
+        spans
     }
 
     /// Whether `text` tells the reader not to choose this option: "do not",
@@ -868,12 +897,8 @@ impl<'a> Subject<'a> {
         let this_option = |at: usize| {
             let at = at + usize::from(matches!(word(at), "the" | "a" | "an"));
             let rest = written.get(at..).unwrap_or_default().join(" ");
-            let named = name_spans(&rest, self.name);
-            let by_word = name_words(self.name).flat_map(|word| written_spans(&rest, word));
-            named
-                .into_iter()
-                .chain(by_word)
-                .any(|span| opens(&rest, span.start))
+            let mut named = self.own_spans(&rest).into_iter();
+            named.any(|span| opens(&rest, span.start))
         };
         (0..words.len()).any(|at| match (word(at), word(at + 1)) {
             ("do", "not") => to_choose(at + 2),
