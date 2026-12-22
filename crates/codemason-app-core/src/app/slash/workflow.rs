@@ -301,13 +301,28 @@ impl App {
         self.workflow_runs.insert(run.run_session_id.clone(), link);
         let event_bus = Arc::clone(&self.event_bus);
         tokio::spawn(async move {
-            match handle.wait().await {
-                RunEnd::LostOwnership => {}
+            let end = handle.wait().await;
+            match end {
+                RunEnd::LostOwnership | RunEnd::Panicked => {}
                 RunEnd::Completed | RunEnd::Failed { .. } | RunEnd::Cancelled | RunEnd::Waiting => {
                     return;
                 }
             }
             lost.store(true, Ordering::Relaxed);
+            if end == RunEnd::Panicked {
+                // The runner recorded and said nothing, so nobody else tells.
+                event_bus.publish(Event::WorkflowRunUpdated {
+                    session_id: starter,
+                    run_id: run.id,
+                    run_session_id: run.run_session_id,
+                    workflow: run.name,
+                    step_id: None,
+                    step_session_id: None,
+                    status: DisplayStatus::Interrupted.as_str().to_string(),
+                    message: Some("The runner of this run stopped unexpectedly.".to_string()),
+                });
+                return;
+            }
             let (status, message) = match service.status(Some(&run.id)).await {
                 Ok(report) => match report.status {
                     // Still owned by the runner that stopped: storage failed
@@ -484,7 +499,8 @@ impl App {
                 }
                 if step.is_none() && status == DisplayStatus::Interrupted.as_str() {
                     text.push_str(&format!(
-                        "\nContinue it in about a minute with `{COMMAND} resume {run}`."
+                        "\nOnce a minute has passed since the run last reported, continue it \
+                         with `{COMMAND} resume {run}`."
                     ));
                 }
                 text

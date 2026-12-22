@@ -87,6 +87,10 @@ pub enum RunEnd {
     /// over, or storage kept failing. It stopped its steps and did not end the
     /// run, which another runner is advancing or which can be resumed.
     LostOwnership,
+    /// The runner panicked. Nothing was recorded or said, so the run stays
+    /// stored as running with a heartbeat that grows old, and can be resumed
+    /// once it counts as interrupted.
+    Panicked,
 }
 
 /// Milliseconds since the epoch, the time format of the run records.

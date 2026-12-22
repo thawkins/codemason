@@ -907,7 +907,7 @@ async fn run_that_storage_failed_is_shown_as_interrupted_only() {
     let shown = all_messages(&f.app);
     assert!(!shown.contains("**running**"), "{shown}");
     assert_eq!(shown.matches("**interrupted**").count(), 1, "{shown}");
-    assert!(shown.contains("in about a minute"), "{shown}");
+    assert!(shown.contains("Once a minute has passed"), "{shown}");
     assert!(f.app.workflow_runs.is_empty());
 }
 
