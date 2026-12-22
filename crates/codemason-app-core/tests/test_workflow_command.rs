@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use codemason_agent::event::{Event, FinishReason};
-use codemason_app_core::app::{App, WorkflowRunLink};
+use codemason_agent::permission::PermissionDecision;
+use codemason_app_core::app::{App, PERMISSION_ANSWER_DELAY, WorkflowRunLink};
 use codemason_storage::WorkflowRunStatus;
 use codemason_types::message::{Message, Role};
 use pulldown_cmark::{Event as Markdown, Parser, Tag, TagEnd};
@@ -25,6 +26,7 @@ mod workflow_support;
 #[path = "../../codemason-agent/tests/support/scripted_llm.rs"]
 mod scripted_llm;
 
+use crate::term_events::{KeyCode, KeyEvent, KeyModifiers, handle_key};
 use scripted_llm::{ScriptedProvider, ScriptedReply};
 use workflow_support::slash_support::{all_messages, last_message};
 use workflow_support::{ASKS, Fixture, SESSION, approvals, flow, support};
@@ -336,6 +338,43 @@ async fn agent_step_prompt_reaches_the_starting_session() {
             "[workflow flow / build (run run-1234), sub-agent general] Bash: echo hi"
         ]
     );
+}
+
+#[tokio::test]
+async fn answered_step_prompt_leaves_an_idle_session_ready() {
+    // Answered with a key press here, or elsewhere.
+    for here in [true, false] {
+        for (busy, status) in [(false, "ready"), (true, "processing")] {
+            let mut f = Fixture::new();
+            f.app.session.is_processing = busy;
+            for event in [
+                update(SESSION, None, "running"),
+                update(SESSION, Some(("test", Some("step"))), "running"),
+                permission("step"),
+            ] {
+                f.app.handle_event(event).await;
+            }
+            assert_eq!(f.app.status, "awaiting permission");
+            if here {
+                f.app.note_permission_front();
+                f.app
+                    .advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
+                let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+                handle_key(&mut f.app, y).await;
+            } else {
+                let replied = Event::PermissionReplied {
+                    session_id: "step".to_string(),
+                    request_id: "ask-step".to_string(),
+                    allowed: true,
+                    decision: PermissionDecision::Once,
+                };
+                f.app.handle_event(replied).await;
+            }
+            assert!(f.app.session.permission_queue.is_empty());
+            // No turn of this session ends later, so nothing would clear it.
+            assert!(f.app.status.contains(status), "{here}: {}", f.app.status);
+        }
+    }
 }
 
 #[tokio::test]

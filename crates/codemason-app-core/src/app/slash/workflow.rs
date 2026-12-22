@@ -443,11 +443,7 @@ impl App {
         }
         self.note_permission_front();
         if self.session.permission_queue.is_empty() {
-            if self.session.is_processing {
-                self.set_status_working("processing");
-            } else {
-                self.status = "ready".to_string();
-            }
+            self.status_after_permissions(false);
         }
     }
 

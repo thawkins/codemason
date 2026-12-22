@@ -1805,14 +1805,31 @@ impl App {
         );
         self.event_bus
             .publish(codemason_agent::event::Event::PermissionReplied {
-                session_id: req.session_id,
+                session_id: req.session_id.clone(),
                 request_id: req.id,
                 allowed,
                 decision,
             });
         self.note_permission_front();
         if self.session.permission_queue.is_empty() {
-            self.set_status_working("processing");
+            self.status_after_permissions(self.is_current_session(&req.session_id));
+        }
+    }
+
+    /// Say on the status line what this session does once no permission
+    /// request is left.
+    ///
+    /// A workflow step or a background sub-agent can ask here while the
+    /// session is idle. No turn of the session ends after such an answer, so
+    /// `processing` would stay for good.
+    ///
+    /// # Arguments
+    ///
+    /// * `goes_on` - whether the session itself asked, and now works on.
+    pub(super) fn status_after_permissions(&mut self, goes_on: bool) {
+        self.set_status_working("processing");
+        if !goes_on {
+            self.refresh_progress_status();
         }
     }
 
