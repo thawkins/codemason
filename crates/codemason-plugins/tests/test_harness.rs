@@ -476,3 +476,26 @@ fn sample_for_schema_recurses_into_objects_and_arrays() {
     // A schema with no type defaults to an object placeholder.
     assert_eq!(sample_for_schema(&json!({})), json!({}));
 }
+
+// -- FR-004: plugin-scoped config ---------------------------------------------
+
+/// `/plugins test` runs the entry with the settings a real load would see.
+#[test]
+fn harness_gives_the_plugin_its_config_section() {
+    let tree = TempTree::new("harness-config");
+    write_plugin(
+        &tree,
+        "codex-weather",
+        r#"codemason.message.info(JSON.parse(codemason.config.get("default_city")));"#,
+    );
+    let config: codemason_config::PluginsConfig = serde_json::from_value(json!({
+        "config": { "codex-weather": { "default_city": "Paris" } }
+    }))
+    .expect("plugins block parses");
+
+    let report = test_plugin(tree.dirs(), &config, "codex-weather");
+
+    assert!(report.passed(), "steps: {:?}", report.steps);
+    assert_eq!(report.messages.len(), 1);
+    assert_eq!(report.messages[0].text, "Paris");
+}

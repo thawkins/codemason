@@ -411,3 +411,40 @@ try { codemason.log("info", "gated out"); } catch (e) { /* gated out */ }
     assert_eq!(messages[0].text, "granted capability works");
     assert!(tracked.calls.logs().is_empty(), "log capability gated out");
 }
+
+// -- FR-004: plugin-scoped config --------------------------------------------
+
+/// The entry reads its own `plugins.config.<id>` section, never another
+/// plugin's, and an unset key stays `undefined`.
+#[test]
+fn enable_gives_a_plugin_its_own_config_section() {
+    let tree = TempTree::new("plugin-config");
+    write_plugin(
+        &tree,
+        "codex-weather",
+        GOOD_MANIFEST,
+        r#"
+codemason.message.info(JSON.parse(codemason.config.get("default_city")));
+codemason.message.info(String(codemason.config.get("todo_only")));
+"#,
+    );
+    let config: codemason_config::PluginsConfig = serde_json::from_value(serde_json::json!({
+        "config": {
+            "codex-weather": { "default_city": "Paris" },
+            "claude-todo": { "todo_only": true }
+        }
+    }))
+    .expect("plugins block parses");
+
+    let mut manager = PluginManager::new(tree.dirs(), config);
+    let report = manager.enable("codex-weather").expect("enable succeeds");
+
+    assert_eq!(report.error, None);
+    let messages = manager
+        .get("codex-weather")
+        .expect("tracked")
+        .calls
+        .messages();
+    let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["Paris", "undefined"]);
+}

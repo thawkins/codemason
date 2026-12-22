@@ -392,6 +392,9 @@ The top-level `Config` struct gains an optional `plugins` object:
     "store_dir": null,                // optional override of the plugin store path
     "permissions": {                  // optional per-plugin permission grants
       "codex-weather": ["network.outbound"]
+    },
+    "config": {                       // optional per-plugin settings
+      "codex-weather": { "default_city": "Paris" }
     }
   }
 }
@@ -409,7 +412,7 @@ codemason.api_version                          -> 1
 codemason.plugin_id                            -> string
 codemason.register_tool(def)                   -> { name, description, parameters(JSON schema), handler(fn) }
 codemason.register_command(def)                -> { name, description, usage, handler(fn) }
-codemason.config.get(key)                      -> JSON value from plugin-scoped config, or undefined
+codemason.config.get(key)                      -> JSON text from plugin-scoped config, or undefined
 codemason.message.info(text) / .warn(text) / .error(text)
 codemason.log(level, text)
 codemason.plugin.read_text_file(relative_path) -> string (restricted to the plugin directory)
@@ -541,4 +544,5 @@ Out of scope:
    session" and adjust FR-011/FR-012.
 5. **Plugin-scoped configuration storage** — should `codemason.config.get` read from a
    per-plugin section of `codemason.json` (default assumption) or from a per-plugin
-   `config.json` inside the plugin directory?
+   `config.json` inside the plugin directory? Resolved 2026-12-22: from
+   `plugins.config.<pluginid>` in `codemason.json`.

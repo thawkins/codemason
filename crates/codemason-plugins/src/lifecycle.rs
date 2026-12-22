@@ -509,8 +509,15 @@ impl PluginManager {
 
         // FR-004 + FR-020: gated host API surface.
         let calls = HostCalls::new();
-        let install =
-            HostApiInstall::new(&descriptor.id, descriptor.root.clone()).with_calls(calls.clone());
+        let install = HostApiInstall::new(&descriptor.id, descriptor.root.clone())
+            .with_calls(calls.clone())
+            .with_config(
+                self.config
+                    .config
+                    .get(&descriptor.id)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
         let install = match build_gate(&descriptor, &self.config) {
             Some(gate) => install.with_gate(gate),
             None => install,
