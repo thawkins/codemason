@@ -7789,7 +7789,7 @@ file stem must equal `name`. A project file hides a user file of the same name.
 | --- | --- |
 | `agent` | `done`: the agent completed. `failed`: error, timeout, a reply cut off by the provider, or the agent was cancelled on its own |
 | `command` | `done`: exit code 0. `failed`: any other code, timeout, refused or could not start |
-| `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. A reply that does not parse, or an agent that errors, is `uncertain` |
+| `check` with `role` | From the agent's reply (`{"verdict": "...", "reason": "..."}`): `confirmed`, `contradicted` or `uncertain`. Only the agent's completion summary is read or, without one, the text after its last tool call. A reply that does not parse, or an agent that errors, is `uncertain` |
 | `check` with `run` | Exit 0 is `confirmed`; any other code, including 128 plus a signal number, is `contradicted`; timeout, refused or could not start is `uncertain` |
 | `approval` | `approved`, `rejected` |
 

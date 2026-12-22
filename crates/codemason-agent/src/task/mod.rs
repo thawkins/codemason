@@ -538,6 +538,9 @@ pub struct TaskResult {
     pub entry: TaskEntry,
     /// Full response text from the sub-agent.
     pub response: String,
+    /// What the sub-agent said last: its completion summary, or else only the
+    /// text after its last tool call. Empty when there is neither.
+    pub final_text: String,
 }
 
 /// Manages sub-agent task lifecycle, tracking, and background execution.
@@ -1049,7 +1052,9 @@ impl AgentManager {
 
         // Update task entry and publish completion
         match result {
-            Ok(response) => {
+            Ok(message) => {
+                let response = subagent_deliverable_text(&message);
+                let final_text = subagent_final_text(&message);
                 let summary = truncate_str(&response, 2000).into_owned();
                 // The loop returns `Ok` for a cancelled turn too; the recorded
                 // terminal reason is what tells a cancel from a real finish.
@@ -1104,6 +1109,7 @@ impl AgentManager {
                 Ok(TaskResult {
                     entry: snapshot,
                     response,
+                    final_text,
                 })
             }
             Err(e) => {
@@ -2522,7 +2528,7 @@ impl AgentManager {
         cancel_flag: Arc<AtomicBool>,
         working_dir: &std::path::Path,
         allowed_tools: Option<&[&str]>,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<Message> {
         let config = self.processor.load_config_cached();
         let agent = crate::agent::resolve_agent_with_customs_and_model(
             agent_name,
@@ -2538,12 +2544,9 @@ impl AgentManager {
 
         apply_model_override(&mut agent, model_override, &self.processor, "sub-agent");
 
-        let response_msg = self
-            .processor
+        self.processor
             .process_message(child_session_id, task_prompt, &agent, cancel_flag)
-            .await?;
-
-        Ok(subagent_deliverable_text(&response_msg))
+            .await
     }
 
     /// Test-only helper: open an inbox for `child_session_id` as a running
@@ -2581,7 +2584,38 @@ impl AgentManager {
 /// ordinary assistant text for agents that answered directly without calling
 /// the completion tool.
 fn subagent_deliverable_text(message: &Message) -> String {
-    let summary = message.parts.iter().rev().find_map(|part| match part {
+    completion_summary(message).map_or_else(|| message.text_content(), str::to_string)
+}
+
+/// What a sub-agent said last: its completion summary, or else only the text
+/// after its last tool call.
+///
+/// The message holds every step of the run in order, and each step's text
+/// comes before its tool calls. Text before the last call was therefore written
+/// without that call's result.
+fn subagent_final_text(message: &Message) -> String {
+    if let Some(summary) = completion_summary(message) {
+        return summary.to_string();
+    }
+    let after_last_call = message
+        .parts
+        .iter()
+        .rposition(|part| matches!(part, MessagePart::ToolCall { .. }))
+        .map_or(0, |last_call| last_call + 1);
+    message.parts[after_last_call..]
+        .iter()
+        .filter_map(|part| match part {
+            MessagePart::Text { text } => Some(text.as_str()),
+            MessagePart::ToolCall { .. }
+            | MessagePart::Reasoning { .. }
+            | MessagePart::Image(_) => None,
+        })
+        .collect()
+}
+
+/// The non-empty summary of a completed `agent_complete` call.
+fn completion_summary(message: &Message) -> Option<&str> {
+    message.parts.iter().rev().find_map(|part| match part {
         MessagePart::ToolCall { tool, state, .. }
             if tool == "agent_complete" && state.status == ToolCallStatus::Completed =>
         {
@@ -2593,8 +2627,7 @@ fn subagent_deliverable_text(message: &Message) -> String {
                 .filter(|summary| !summary.is_empty())
         }
         _ => None,
-    });
-    summary.map_or_else(|| message.text_content(), str::to_string)
+    })
 }
 
 /// Parse a `provider/model` or `provider:model` string into a [`ModelRef`].

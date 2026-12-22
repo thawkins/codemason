@@ -421,6 +421,98 @@ async fn unparseable_verdict_is_uncertain() {
     assert!(result.reason.is_some());
 }
 
+const CONFIRMED: &str = r#"{"verdict":"confirmed","reason":"it is there"}"#;
+
+/// A step environment whose model writes `before` and reads a file in one
+/// reply, then answers `after`.
+fn text_read_text(before: &'static str, after: &'static str) -> Fixture {
+    let read = ScriptedReply::TextThenToolCall {
+        text: before,
+        name: "Read",
+        args: json!({ "path": "note.txt" }).to_string(),
+    };
+    let f = Setup::replies(vec![read, ScriptedReply::TextOnly(after)]).build(PromptMode::Never);
+    std::fs::write(f.dir.path().join("note.txt"), "The kettle is blue.\n").unwrap();
+    f
+}
+
+#[tokio::test]
+async fn check_reads_the_text_after_its_last_tool_use() {
+    let f = text_read_text("I'll check the file.", CONFIRMED);
+
+    let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+    assert_eq!(result.reason.as_deref(), Some("it is there"));
+    assert_eq!(result.exit, Exit::Confirmed);
+    assert_eq!(result.output, "it is there");
+    let requests = f.requests.lock().unwrap();
+    let seen = format!("{:?}", requests.last().unwrap().messages);
+    assert!(seen.contains("The kettle is blue."), "{seen}");
+}
+
+#[tokio::test]
+async fn check_without_a_clean_final_verdict_is_uncertain() {
+    for (before, after) in [
+        (
+            "I'll check the file.",
+            r#"Looks wrong to me. {"verdict":"confirmed","reason":"it is there"}"#,
+        ),
+        (CONFIRMED, "The file does not say that."),
+        (CONFIRMED, ""),
+    ] {
+        let f = text_read_text(before, after);
+
+        let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+        assert_eq!(result.exit, Exit::Uncertain, "{before:?}, then {after:?}");
+        assert_eq!(
+            result.reason.as_deref(),
+            Some("the agent did not reply with a verdict"),
+            "{before:?}, then {after:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn check_ignores_a_verdict_before_its_last_tool_use() {
+    let f = text_read_text(
+        CONFIRMED,
+        r#"{"verdict":"contradicted","reason":"it is not there"}"#,
+    );
+
+    let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+    assert_eq!(result.reason.as_deref(), Some("it is not there"));
+    assert_eq!(result.exit, Exit::Contradicted);
+}
+
+#[tokio::test]
+async fn check_prefers_its_completion_summary() {
+    let complete = ScriptedReply::TextThenToolCall {
+        text: "I'll check the file.",
+        name: "agent_complete",
+        args: json!({ "summary": CONFIRMED }).to_string(),
+    };
+    let f = Setup::replies(vec![complete]).build(PromptMode::Never);
+
+    let result = run_role_check(&f.env, &role(), "Is it there?", None, |_| {}).await;
+
+    assert_eq!(result.reason.as_deref(), Some("it is there"));
+    assert_eq!(result.exit, Exit::Confirmed);
+}
+
+#[tokio::test]
+async fn agent_step_keeps_its_whole_reply() {
+    // As JSON, the short final text is not taken for narration and nudged.
+    let f = text_read_text("I'll check the file.", r#"{"kettle":"blue"}"#);
+
+    let result = run_agent(&f.env, &role(), "Read it", None, |_| {}).await;
+
+    assert_eq!(result.reason, None);
+    assert_eq!(result.exit, Exit::Done);
+    assert_eq!(result.output, r#"I'll check the file.{"kettle":"blue"}"#);
+}
+
 #[tokio::test]
 async fn role_check_error_is_uncertain() {
     let f = Setup::replies(vec![ScriptedReply::EmptyTruncated]).build(PromptMode::Never);

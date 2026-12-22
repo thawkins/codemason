@@ -281,8 +281,12 @@ User documentation: SPEC.md section 19H and QUICKSTART.md.
 
 A real-model run on 2026-12-22 stopped at the approval with exit code 3, and
 approving it from a new process completed it. In that run the reviewing agent gave
-no verdict, so the check was `uncertain`. The cause is not known; look at it before
-phase 2, because a check that is often uncertain makes a poor demonstration.
+no verdict, so the check was `uncertain`. On 2026-12-23, 8 of 8 real checks were read
+correctly, so that result was not reproduced. They led to a fault in the code: when the
+agent did not give its verdict in `agent_complete`, all the text of its run was
+joined, so a sentence before a tool call spoiled a correct verdict after it. A check
+now reads only the text after the agent's last tool call. This is a likely cause of
+the original `uncertain`, not a proven one.
 
 Known problems are filed as GitHub issues
 [299](https://github.com/thawkins/codemason/issues/299),
