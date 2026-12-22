@@ -373,7 +373,7 @@ codemason.api_version                          -> 1
 codemason.plugin_id                            -> string
 codemason.register_tool(def)                   -> { name, description, parameters, handler }
 codemason.register_command(def)                -> { name, description, usage, handler }
-codemason.config.get(key)                      -> JSON value from plugin-scoped config, or undefined
+codemason.config.get(key)                      -> JSON text from plugin-scoped config, or undefined
 codemason.message.info(text) / .warn(text) / .error(text)
 codemason.log(level, text)
 codemason.plugin.read_text_file(rel_path)      -> string (restricted to the plugin directory)
@@ -723,11 +723,29 @@ codemason.register_command({
 
 ### 8.3 Reading plugin-scoped config
 
-Grant the `config` capability, then read keys the host provides:
+Put the plugin's settings under its id in `plugins.config`, in the user-global
+`~/.config/codemason/codemason.json` (a project file cannot set `plugins`):
+
+```jsonc
+{
+  "plugins": {
+    "config": {
+      "codex-weather": { "default_city": "Paris" }
+    }
+  }
+}
+```
+
+`get` returns the value as JSON text, so parse it. An unset key is `undefined`:
 
 ```js
-var city = codemason.config.get("default_city");   // undefined when absent
+var raw = codemason.config.get("default_city");
+var city = raw === undefined ? "London" : JSON.parse(raw);
 ```
+
+A plugin sees only its own section, fixed when it loads. If the plugin has a
+`plugins.permissions` entry, that entry must include `config`. `/plugins test`
+passes the same settings.
 
 ### 8.4 Emitting messages and logs
 
@@ -1077,7 +1095,10 @@ The optional `plugins` block in `codemason.json`:
     "max_memory_mb": 64,             // per-JS-context memory ceiling
     "store_dir": null,               // optional override of the plugin store path
     "permissions": {                 // optional per-plugin permission grants
-      "codex-weather": ["tools", "commands", "message", "log"]
+      "codex-weather": ["tools", "commands", "config", "message", "log"]
+    },
+    "config": {                      // optional per-plugin settings
+      "codex-weather": { "default_city": "Paris" }
     }
   }
 }
@@ -1091,6 +1112,7 @@ The optional `plugins` block in `codemason.json`:
 | `max_memory_mb` | u64 | `64` | Per-JavaScript-context memory ceiling, MiB. |
 | `store_dir` | string? | `null` | Override of the plugin store directory. When `null`, the store is `.codemason/plugins/` (project) falling back to `~/.config/codemason/plugins/` (user-global). |
 | `permissions` | map<string, string[]> | `{}` | Per-plugin capability grants keyed by plugin id. Use `["*"]` to grant everything. |
+| `config` | map<string, object> | `{}` | Per-plugin settings keyed by plugin id, read with `codemason.config.get(key)` (see 8.3). |
 
 The section merges **overlay-wins**: a project-level `plugins` block is not
 discarded by an absent user-global block. With `plugins.enabled: false`, every
@@ -1231,6 +1253,7 @@ plugins.max_entry_ms
 plugins.max_memory_mb
 plugins.store_dir
 plugins.permissions.<pluginid>
+plugins.config.<pluginid>
 ```
 
 ### 15.4 Fixture plugins (acceptance examples)

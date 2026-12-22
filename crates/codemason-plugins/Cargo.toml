@@ -23,7 +23,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 reqwest = { workspace = true, features = ["blocking"] }
-rquickjs = "0.14"
+rquickjs = "0.15"
 sha2 = { workspace = true }
 hex = { workspace = true }
 
