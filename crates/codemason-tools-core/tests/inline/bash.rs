@@ -323,6 +323,157 @@ fn test_powershell_wrapper_contains_invoke() {
     assert!(wrapper.contains("CODEMASON_PWD"));
 }
 
+/// Runs commands the way the `Bash` tool does when it falls back to Windows
+/// PowerShell: a script file, the generated wrapper and one shared state file.
+#[cfg(windows)]
+struct PowerShellSession {
+    dir: tempfile::TempDir,
+}
+
+#[cfg(windows)]
+impl PowerShellSession {
+    fn new() -> Self {
+        Self {
+            dir: target_temp::test_temp_dir().expect("tempdir"),
+        }
+    }
+
+    fn state_file(&self) -> PathBuf {
+        self.dir.path().join("session.state")
+    }
+
+    /// Run `command` in a new process started in the session's own folder.
+    /// Returns the exit code, stdout and stderr.
+    async fn run(&self, command: &str) -> (Option<i32>, String, String) {
+        let script = self.dir.path().join("command.ps1");
+        std::fs::write(&script, command).expect("write script");
+        let wrapper = build_powershell_wrapper(
+            self.state_file().to_str().expect("state path"),
+            script.to_str().expect("script path"),
+        );
+        let shell = ShellType::PowerShell(PathBuf::from("powershell.exe"));
+        let output = build_shell_command(&shell, &wrapper, self.dir.path())
+            .output()
+            .await
+            .expect("powershell.exe runs");
+        assert!(!script.exists(), "wrapper removes the script file");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).trim().to_string(),
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        )
+    }
+
+    /// `cd` into a new folder called `name`, then check that the next command
+    /// starts there and that the `ShellCwdChanged` parser reads the same folder.
+    async fn assert_folder_is_restored(&self, name: &str) {
+        let folder = self.dir.path().join(name);
+        std::fs::create_dir(&folder).expect("create folder");
+        let folder = folder.canonicalize().expect("canonical folder");
+
+        let cd = format!("Set-Location -LiteralPath {}", ps_quote_single(name));
+        assert_eq!(self.run(&cd).await, (Some(0), String::new(), String::new()));
+
+        let state = std::fs::read_to_string(self.state_file()).expect("state file");
+        let saved = parse_cwd_from_state(&state).expect("saved folder");
+        assert_eq!(Path::new(&saved).canonicalize().expect("saved"), folder);
+
+        // Relative, so the file lands in whichever folder the command runs in.
+        let (code, _, stderr) = self.run("cmd /c 'echo x>here.txt'").await;
+        assert_eq!((code, stderr.as_str()), (Some(0), ""));
+        assert!(folder.join("here.txt").exists(), "ran outside {folder:?}");
+        assert!(!self.dir.path().join("ran").exists(), "folder name ran");
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn test_powershell_wrapper_runs_command() {
+    let session = PowerShellSession::new();
+    assert_eq!(
+        session.run("Write-Output 'hello there'").await,
+        (Some(0), "hello there".to_string(), String::new())
+    );
+}
+
+/// Run each command and check the exit code the wrapper ends with.
+#[cfg(windows)]
+async fn assert_powershell_exit_codes(cases: &[(&str, i32)]) {
+    let session = PowerShellSession::new();
+    for (command, expected) in cases {
+        let (code, stdout, stderr) = session.run(command).await;
+        assert_eq!(
+            code,
+            Some(*expected),
+            "{command}\nstdout: {stdout}\nstderr: {stderr}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn test_powershell_wrapper_keeps_exit_code() {
+    assert_powershell_exit_codes(&[
+        ("cmd /c exit 3", 3),
+        ("exit 4", 4),
+        ("cmd /c exit 3; Write-Output recovered", 0),
+        // Windows PowerShell reports redirected stderr as an error although
+        // the program succeeded.
+        ("cmd /c 'echo note 1>&2' 2>&1", 0),
+    ])
+    .await;
+}
+
+/// `$LASTEXITCODE` is empty when no native program ran.
+#[cfg(windows)]
+#[tokio::test]
+async fn test_powershell_wrapper_exits_zero_without_native_program() {
+    assert_powershell_exit_codes(&[("Write-Output fine # comment", 0), ("return", 0)]).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn test_powershell_wrapper_exits_one_on_powershell_error() {
+    assert_powershell_exit_codes(&[
+        ("Get-Item no-such-item", 1),
+        ("throw 'stop'", 1),
+        ("if (", 1),
+    ])
+    .await;
+}
+
+/// `exit` leaves the wrapper early; the session's state must still be saved.
+#[cfg(windows)]
+#[tokio::test]
+async fn test_powershell_wrapper_restores_environment_variable() {
+    let session = PowerShellSession::new();
+    let set = "$env:CODEMASON_TEST_VALUE = \"it's `\"two`\"`nlines = \" + [char]0x2019; exit 0";
+    assert_eq!(session.run(set).await.0, Some(0));
+
+    let check = "$env:CODEMASON_TEST_VALUE -ceq (\"it's `\"two`\"`nlines = \" + [char]0x2019)";
+    assert_eq!(
+        session.run(check).await,
+        (Some(0), "True".to_string(), String::new())
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn test_powershell_wrapper_restores_folder_with_space_and_quote() {
+    PowerShellSession::new()
+        .assert_folder_is_restored("it's a folder")
+        .await;
+}
+
+/// The name holds PowerShell syntax, a wildcard and non-ASCII letters.
+#[cfg(windows)]
+#[tokio::test]
+async fn test_powershell_wrapper_restores_folder_with_special_characters() {
+    PowerShellSession::new()
+        .assert_folder_is_restored("a; New-Item ran; $(New-Item ran) [b] \u{e9}\u{4e2d}")
+        .await;
+}
+
 #[test]
 fn test_posix_wrapper_structure() {
     let wrapper = build_posix_wrapper("/tmp/codemason_shell_test.state", "/tmp/cmd.sh");

@@ -57,6 +57,11 @@
 
 ### Fixed
 
+- On Windows without Git Bash, every `Bash` tool command failed because
+  PowerShell could not parse the script CodeMason ran it with. Commands now run,
+  return their exit code (1 when a PowerShell command fails without starting a
+  program), and the folder and environment variables carry over to the session's
+  next command.
 - A `git status` that CodeMason ran in the background could leave an empty
   `index.lock` in the repository, after which `git add` and `git commit` failed
   with "Unable to create ... index.lock: File exists". The project context

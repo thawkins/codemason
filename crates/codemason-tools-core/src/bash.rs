@@ -1065,39 +1065,68 @@ pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
 /// Build the wrapper script for PowerShell.
 ///
 /// The wrapper:
-/// 1. Dot-sources the state script if it exists (restoring `$env:` variables and `CODEMASON_PWD`).
-/// 2. Changes to the saved directory.
-/// 3. Executes the user command via `Invoke-Expression`.
-/// 4. Persists user-set environment variables to the state script.
-/// 5. Appends the `CODEMASON_PWD` marker.
-/// 6. Cleans up the temporary script file.
+/// 1. Reads the state file if it exists, restoring environment variables and
+///    the saved directory.
+/// 2. Executes the user command via `Invoke-Expression`.
+/// 3. Saves all environment variables to the state file, one
+///    `<base64 value> <name>` line each.
+/// 4. Appends `CODEMASON_PWD=<cwd>`, the line [`parse_cwd_from_state`] reads.
+/// 5. Cleans up the temporary script file.
+/// 6. Exits with the user command's exit code.
+///
+/// The state file is read as data, never run: PowerShell does not dot-source a
+/// `.state` file, the default execution policy blocks script files, and a folder
+/// name such as `a; b` would run as a command. Values are base64 because they may
+/// hold newlines. .NET reads and writes the file because Windows PowerShell's
+/// own cmdlets do not default to UTF-8, which the parser needs.
+///
+/// The wrapper holds no double quotes, so passing it as a `-Command` argument
+/// needs no escaping.
 pub fn build_powershell_wrapper(state_file: &str, script_file: &str) -> String {
     // Escape the file paths so malicious characters in session IDs or temp
     // directories cannot break out of the generated wrapper script.
     let state_quoted = ps_quote_single(state_file);
     let script_quoted = ps_quote_single(script_file);
 
+    // - `exit` in the user command ends the wrapper with that code once `finally`
+    //   has run, so `finally` must not call `exit` itself.
+    // - `$LASTEXITCODE` is empty when no native program ran, so the success of the
+    //   last statement (`$?`) decides first. `Invoke-Expression` hides `$?`, hence
+    //   the line added to the user command. It is skipped by `return` (a success)
+    //   and by a syntax error (`$UserOk` stays empty, a failure).
     format!(
         "$ErrorActionPreference = 'Continue'\n\
          $StateFile = {state_quoted}\n\
-         if (Test-Path $StateFile) {{ . $StateFile }}\n\
-         if ($env:CODEMASON_PWD) {{ Set-Location $env:CODEMASON_PWD }}\n\
-         $UserCmd = Get-Content -Raw {script_quoted}\n\
-         try {{\n\
-           Invoke-Expression $UserCmd\n\
-         }} finally {{\n\
-           $exitCode = $LASTEXITCODE\n\
-           # Persist environment variables set during the session\n\
-           $envLines = @()\n\
-           Get-ChildItem Env: | ForEach-Object {{\n\
-             $envLines += \"Set-Item -Path 'Env:\\`\" + $_.Key + \"\\`' -Value '\\`\" + $_.Value.Replace(\"'\", \"''\") + \"\\`'\"\n\
+         if (Test-Path -LiteralPath $StateFile) {{\n\
+           foreach ($Line in [IO.File]::ReadAllLines($StateFile)) {{\n\
+             if ($Line.StartsWith('CODEMASON_PWD=')) {{\n\
+               Set-Location -LiteralPath $Line.Substring(14) -ErrorAction SilentlyContinue\n\
+             }} else {{\n\
+               try {{\n\
+                 $Value, $Name = $Line -split ' ', 2\n\
+                 $Value = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Value))\n\
+                 [Environment]::SetEnvironmentVariable($Name, $Value)\n\
+               }} catch {{ }}\n\
+             }}\n\
            }}\n\
-           $envLines += \"Set-Location -Path '\\`\" + (Get-Location).Path + \"\\`'\"\n\
-           $envLines += 'CODEMASON_PWD=' + (Get-Location).Path\n\
-           Set-Content -Path $StateFile -Value $envLines\n\
+         }}\n\
+         $UserCmd = Get-Content -Raw {script_quoted} -Encoding UTF8\n\
+         $UserOk = $null\n\
+         $global:LASTEXITCODE = $null\n\
+         try {{\n\
+           Invoke-Expression ($UserCmd + [Environment]::NewLine + '$UserOk = $?')\n\
+           if ($null -eq $UserOk) {{ $UserOk = $true }}\n\
+         }} finally {{\n\
+           $StateLines = @(Get-ChildItem Env: | ForEach-Object {{\n\
+             [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.Value)) + ' ' + $_.Key\n\
+           }})\n\
+           $StateLines += 'CODEMASON_PWD=' + (Get-Location -PSProvider FileSystem).ProviderPath\n\
+           [IO.File]::WriteAllLines($StateFile, [string[]]$StateLines)\n\
            Remove-Item -Force {script_quoted} -ErrorAction SilentlyContinue\n\
-           exit $exitCode\n\
-         }}\n"
+         }}\n\
+         if ($UserOk) {{ exit 0 }}\n\
+         if ($null -eq $LASTEXITCODE) {{ exit 1 }}\n\
+         exit $LASTEXITCODE\n"
     )
 }
 
