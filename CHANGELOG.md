@@ -21,6 +21,11 @@
 
 ### Fixed
 
+- Sessions sidebar: a pull/merge request opened from a session is counted on
+  its row as soon as it is bound, instead of after the next forge poll (#78).
+- `/codeindex`: the `graph`, `godnodes`, `explain`, `path` and `communities`
+  sub-commands are methods of their own; their guard tests now run the
+  commands instead of searching `slash.rs` (#67). No behaviour change.
 - GUI left column: tab names were cut (`Sess...`, `Cont...`) while the strip had
   room. The tabs use the whole strip, and when it is too narrow for every title
   on one line each count is centred under its name instead. Below about 380 points

@@ -2891,7 +2891,11 @@ on first use. Design and tasks: `specs/projects/PLAN.md`.
   At most 1,000 requests are read per refresh; for a larger repository the
   result is partial, so it only raises counts for the branches it saw and
   leaves every other branch's last known count alone. The last known count is stored in
-  `sessions.pr_count`; a failure leaves it unchanged. A GitLab token is only
+  `sessions.pr_count`; a failure leaves it unchanged. Binding a request to a
+  session (the agent opened it, or `autofix_add`) raises the stored count for
+  that branch at once to the number of requests bound to the session from it,
+  never lowering a larger polled count, so a new request shows before the
+  next fetch. A GitLab token is only
   sent to the configured GitLab instance.
 - **Surfaces.** `/project`, `cdmn project list|show|add|remove`,
   `cdmn session list [--project <name>] [--json]` (grouped by project),

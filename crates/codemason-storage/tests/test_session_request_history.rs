@@ -648,3 +648,49 @@ fn test_session_request_history_conditional_clear_leaves_a_replacement_bound() {
         "the removed binding's dedup history goes with it"
     );
 }
+
+/// Issue #78: a request opened from a session must show in that session's
+/// sidebar count at once, not only after the next forge poll. Binding it
+/// raises the branch's `pr_count` to the number of requests bound to the
+/// session from that branch; it never lowers a larger polled count.
+#[test]
+fn test_session_request_history_bind_raises_branch_pr_count() {
+    use codemason_storage::SessionCheckout;
+
+    let storage = Storage::open_in_memory().expect("storage");
+    let project = storage
+        .ensure_project("/nonexistent/prcount")
+        .expect("project");
+    let checkout = SessionCheckout {
+        branch: Some("b1".to_string()),
+        worktree: None,
+        pr_count: None,
+    };
+    for id in ["s", "t"] {
+        storage
+            .create_session_in_project(id, &project.id, "/nonexistent/prcount", &checkout)
+            .expect("session");
+    }
+    let count = |id: &str| storage.session_checkouts().expect("all")[id].pr_count;
+
+    storage
+        .bind_session_request(&request("s", 1, "open"), false)
+        .expect("bind");
+    assert_eq!(count("s"), Some(1), "the binding session counts it");
+    assert_eq!(count("t"), Some(1), "a session on the same branch too");
+
+    // A request from another branch is not this branch's request.
+    storage
+        .bind_session_request(&request("s", 2, "open"), false)
+        .expect("bind 2");
+    assert_eq!(count("s"), Some(1));
+
+    // A larger polled count is kept.
+    storage
+        .set_branch_pr_count(&project.id, "b1", Some(5))
+        .expect("poll");
+    storage
+        .bind_session_request(&request("s", 1, "merged"), false)
+        .expect("rebind");
+    assert_eq!(count("s"), Some(5));
+}

@@ -3244,6 +3244,23 @@ impl Storage {
                 Utc::now().to_rfc3339()
             ],
         )?;
+        // The sidebar's per-branch request count (`pr_count`) is otherwise
+        // only written by the forge poll, so a request just opened from this
+        // session stayed uncounted until the next poll (issue #78). The
+        // requests bound to this session from its branch are a lower bound
+        // (the poll counts every state), so raise the count to it for every
+        // session of the project on that branch, never lowering it.
+        tx.execute(
+            "UPDATE sessions SET pr_count = ( \
+                 SELECT COUNT(*) FROM session_request_history \
+                 WHERE session_id = ?1 AND head_branch = ?2) \
+             WHERE branch = ?2 \
+               AND (id = ?1 OR project_id = (SELECT project_id FROM sessions WHERE id = ?1)) \
+               AND COALESCE(pr_count, 0) < ( \
+                 SELECT COUNT(*) FROM session_request_history \
+                 WHERE session_id = ?1 AND head_branch = ?2)",
+            params![request.session_id, request.head_branch],
+        )?;
         tx.commit()?;
         Ok(())
     }
