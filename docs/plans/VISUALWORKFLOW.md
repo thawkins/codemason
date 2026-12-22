@@ -3,7 +3,9 @@
 Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
 `/workflow` and `cdmn workflow`) is built on branch `claude/visual-workflow-management-17747f`
 and documented in SPEC.md section 19H; a run with a real model completed on
-2026-12-22. Phase 2 has an approved design; phases 3 to 5 are planned in section 6.
+2026-12-22. Phase 2 (live view) is built on branch `claude/workflow-live-view`, not
+merged, and documented in SPEC.md section 19H.7; a look at it in a real window is
+still to be done. Phases 3 to 5 are planned in section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -261,7 +263,7 @@ and treat its published performance figures as unverified.
 | Phase | Delivers | Done when | Status |
 | --- | --- | --- | --- |
 | 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
-| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Design approved 2026-12-22 |
+| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Built 2026-12-23, not merged; look in a real window still to be done |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Not started |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
@@ -293,7 +295,24 @@ Known problems are filed as GitHub issues
 [307](https://github.com/thawkins/codemason/issues/307) and
 [308](https://github.com/thawkins/codemason/issues/308).
 
-### 6.2 Phase 2: live view
+### 6.2 Phase 2: live view (built, not merged)
+
+Design: [2026-12-22-workflow-live-view-design.md](../superpowers/specs/2026-12-22-workflow-live-view-design.md).
+User documentation: SPEC.md section 19H.7 and QUICKSTART.md.
+
+On 2026-12-23 the application was driven in the window test harness with real
+storage, a real runner and a real model, in 6 runs: running, failed, repeated and
+waiting steps, a decision from the pane, a run of another process, a run of another
+folder, and interrupt and resume. That harness has no real window, so window
+focus, a real mouse or trackpad and dragging the pane are still to be looked at.
+
+Known limits: in a graph of about seven columns `Fit` makes the text on the cards
+very small, and unreadable in a narrow pane; zoom in or use the step list. The run
+picker does not say which folder a run belongs to.
+
+Both problems under "Fix first" are fixed.
+
+What was planned:
 
 **Goal:** see a run as a graph while it happens, without being able to change the
 file.
