@@ -626,8 +626,15 @@ async fn test_timeout_after_the_shell_ended_kills_nothing() {
 
     let tmp = target_temp::test_temp_dir().expect("tempdir");
     std::fs::write(tmp.path().join("go"), "").expect("go");
+    // A session of this run's own: the shell starts in the folder its session
+    // was last in, and this test is built into two binaries. With a fixed id
+    // the second run could start in the first one's leftover folder, where
+    // `go` is gone, so the background program ended at once.
+    let folder = tmp.path().file_name().expect("name").to_string_lossy();
+    let session_id = format!("test-timeout-drain-{folder}");
+    let state_file = state_file_path(&session_id);
     let ctx = ToolContext {
-        session_id: "test-timeout-drain-session".to_string(),
+        session_id,
         working_dir: tmp.path().to_path_buf(),
         event_bus: Arc::new(EventBus::new(128)),
         read_timestamps: Arc::new(RwLock::new(std::collections::HashMap::new())),
@@ -637,6 +644,7 @@ async fn test_timeout_after_the_shell_ended_kills_nothing() {
     let input = serde_json::json!({ "command": format!("({BEAT}) &"), "timeout": 2 });
 
     let result = BashTool.execute(input, &ctx).await;
+    std::fs::remove_file(state_file).expect("the shell saved its state");
 
     let error = result.expect_err("the output was still open").to_string();
     assert!(error.contains("timed out after 2 seconds"), "{error}");

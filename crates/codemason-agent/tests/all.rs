@@ -253,6 +253,9 @@ mod test_gcf_raw_consumers;
 
 #[path = "test_git_context_sync.rs"]
 mod test_git_context_sync;
+
+#[path = "test_git_status_index_lock.rs"]
+mod test_git_status_index_lock;
 #[path = "test_goal_engine.rs"]
 mod test_goal_engine;
 

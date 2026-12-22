@@ -57,6 +57,13 @@
 
 ### Fixed
 
+- A `git status` that CodeMason ran in the background could leave an empty
+  `index.lock` in the repository, after which `git add` and `git commit` failed
+  with "Unable to create ... index.lock: File exists". The project context
+  kills git after one second, and in a large or slow repository that could
+  happen while `git status` was refreshing the index. Every `git status`
+  CodeMason runs itself (project context, worktree clean check, `autofix_add`,
+  the `git_status` tool) now leaves the index alone and takes no lock.
 - A headless run such as `cdmn workflow run` no longer prints an "Event dropped
   (no active subscribers)" warning for every event. With no UI listening, these
   drops are expected; they are now logged at trace level.

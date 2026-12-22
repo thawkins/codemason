@@ -236,10 +236,14 @@ async fn run_command_with_timeout(
 /// recent commits, top authors. One list, so the agent loop's asynchronous
 /// collector and the synchronous [`read_git_status`] cannot drift apart again
 /// (audit AG3-04).
+///
+/// `status` runs without optional locks: it otherwise refreshes the index
+/// through `index.lock`, and a kill at [`GIT_CONTEXT_TIMEOUT`] left that lock in
+/// the user's repository, where it blocked every later `git add` and commit.
 const GIT_CONTEXT_COMMANDS: [&[&str]; 5] = [
     &["branch", "--show-current"],
     &["symbolic-ref", "refs/remotes/origin/HEAD"],
-    &["status", "--short"],
+    &["--no-optional-locks", "status", "--short"],
     &["log", "--oneline", "-n5"],
     &["shortlog", "-sn", "--all", "--no-merges"],
 ];
