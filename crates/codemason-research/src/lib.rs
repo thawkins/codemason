@@ -86,6 +86,7 @@ pub mod planner;
 mod polarity;
 pub mod provider_stats;
 pub mod readability;
+pub mod recipe;
 pub mod reconcile;
 pub mod research_name;
 pub mod run_claim;
@@ -201,6 +202,10 @@ pub use planner::{HeuristicPlanner, LlmPlanner, Planner};
 pub use provider_stats::ProviderCallStats;
 pub use readability::{
     PolishChange, PolishResult, ReadabilityAudit, audit_readability, polish_analysis,
+};
+pub use recipe::{
+    Bounds, ComparePlan, MAX_ALTERNATIVES, RecipeOptions, ReportPlan, ResearchKind, TrackPlan,
+    compare_plan, cost_line, report_plan, stated_count, track_plan,
 };
 pub use reconcile::{
     CrossLocusReconcile, ReconcilePair, SourceTensions, TensionKind, TensionRecord,
