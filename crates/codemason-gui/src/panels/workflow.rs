@@ -2,7 +2,7 @@
 //! live.
 //!
 //! From top to bottom: the run picker with the run's status and what can be
-//! done with the run, the graph ([`graph`]), the list of steps, and the details
+//! done with the run, the graph (`graph`), the list of steps, and the details
 //! of the selected step with the decision an approval waits for. The list shows
 //! what the graph shows and is the way to a step by keyboard: it is one Tab
 //! stop, and the arrow keys move its selection.
