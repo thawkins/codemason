@@ -73,11 +73,13 @@ pub enum RecipeError {
     /// The run was stopped.
     #[error("research run cancelled")]
     Cancelled,
-    /// A tracker's earlier snapshot could not be read.
-    #[error("could not read {file}")]
+    /// A `SNAPSHOT-<edition>.json` could not be used.
+    #[error("could not use {file}: {reason}")]
     Snapshot {
-        /// The snapshot file.
+        /// The file's name.
         file: String,
+        /// What is wrong with it.
+        reason: String,
     },
     /// The item's `plan.json` could not be used.
     #[error("could not use {file}: {reason}")]

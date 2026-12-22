@@ -7,6 +7,7 @@
 //! - [`model`] - asking the model for JSON, and the recipe errors.
 //! - [`evidence`] - page text for prompts, and quote-checked values from it.
 //! - [`compare`] - the comparison: its options, cells, scores and report.
+//! - [`track`] - the tracker: its items, snapshots and differences.
 //! - [`run`] - what a run is given, and how it ends.
 //! - [`stages`] - closes the stages of a run that ended early.
 //! - [`setup`] - the saved `plan.json` and its review.
@@ -24,6 +25,7 @@ pub mod report;
 pub mod run;
 pub mod setup;
 pub mod stages;
+pub mod track;
 
 pub use depth_plan::{
     Bounds, ComparePlan, MAX_ALTERNATIVES, ReportPlan, TrackPlan, compare_plan, cost_line,

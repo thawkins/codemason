@@ -164,6 +164,10 @@ mod test_recipe_report_depth;
 mod test_recipe_score;
 #[path = "test_recipe_setup.rs"]
 mod test_recipe_setup;
+#[path = "test_recipe_snapshot.rs"]
+mod test_recipe_snapshot;
+#[path = "test_recipe_track_diff.rs"]
+mod test_recipe_track_diff;
 #[path = "test_reconcile.rs"]
 mod test_reconcile;
 #[path = "test_research_ask.rs"]

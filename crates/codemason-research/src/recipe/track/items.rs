@@ -1,0 +1,208 @@
+//! What a tracker follows, and which found item is which earlier one.
+//!
+//! Depends on [`crate::recipe::evidence`] for the values and their comparison.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::page_day;
+use super::snapshot::Edition;
+use crate::recipe::evidence::{Evidence, same_value};
+
+/// The most pages kept in [`TrackItem::evidence`].
+const MAX_PAGES: usize = 8;
+
+/// One tracked item: a release, a price, a rule.
+///
+/// Read from a file, only the id, the title and the editions `first_seen` and
+/// `last_confirmed` must be there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackItem {
+    /// Its id, made by code from its first title. It is unique in the
+    /// snapshot and never used as a file name.
+    pub id: String,
+    /// The title it was first found under. A later wording does not replace it.
+    pub title: String,
+    /// The recorded details by name, each with the page that first gave the
+    /// value.
+    #[serde(default)]
+    pub details: BTreeMap<String, Evidence>,
+    /// For a detail, the date (`YYYY-MM-DD`) of the latest page that gave the
+    /// recorded value again, when that is later than the recorded page. The
+    /// recorded evidence stays as it was, but an older page must not undo what
+    /// a later one confirmed.
+    #[serde(default)]
+    pub detail_dates: BTreeMap<String, String>,
+    /// It ended, was withdrawn or was replaced. An ended item stays in every
+    /// later snapshot, so that it cannot come back as a new one.
+    #[serde(default)]
+    pub ended: bool,
+    /// What says that it ended. `None` for a live item.
+    #[serde(default)]
+    pub ending: Option<Ending>,
+    /// Pages that report it as live, in the order they were first found, one
+    /// entry for each URL. At most 8 are kept, always with the
+    /// earliest and the latest dated one. Empty for an item that had already
+    /// ended when it was first found.
+    #[serde(default)]
+    pub evidence: Vec<Evidence>,
+    /// The edition that added it.
+    pub first_seen: Edition,
+    /// The last edition in which a page reported it as live, or, for an item
+    /// that had already ended when it was first found, the edition that added
+    /// it.
+    pub last_confirmed: Edition,
+    /// The last edition in which a page about it counted or it was looked up
+    /// again, whatever came of it. `None` when the file does not say.
+    #[serde(default)]
+    pub last_checked: Option<Edition>,
+    /// How many times in a row it was looked up again and not confirmed.
+    #[serde(default)]
+    pub misses: u32,
+}
+
+/// The end of an item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ending {
+    /// The page that says so. A later page that says it too replaces it.
+    pub evidence: Evidence,
+    /// The edition that recorded the end.
+    pub edition: Edition,
+}
+
+/// An item as one page reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The page's name for it, cleaned with
+    /// [`clean_name`](crate::recipe::evidence::clean_name).
+    pub title: String,
+    /// The id of the earlier item the model says it is. Not checked yet.
+    pub matches: Option<String>,
+    /// The details the page gives, by the name the plan has for them.
+    pub details: BTreeMap<String, Evidence>,
+    /// The page says that it ended, was withdrawn or was replaced.
+    pub ended: bool,
+    /// The words that report it, or its end.
+    pub evidence: Evidence,
+}
+
+/// The found items, told apart by [`match_items`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Matched {
+    /// Earlier items by id, in the snapshot's order, each with the pages that
+    /// report it in the order they were found.
+    pub known: Vec<(String, Vec<Found>)>,
+    /// Reports that match no earlier item, in the order they were found. Those
+    /// with the same title are one new item to [`compare`](super::compare).
+    pub new: Vec<Found>,
+}
+
+/// Which earlier item each of `found` is.
+///
+/// Ended items are matched as live ones are. Titles are the same when they
+/// differ at most in case, spacing and end punctuation. The rules, in order:
+///
+/// 1. A title that is the same as an earlier item's is that item, whatever the
+///    model says. Several pages may do this.
+/// 2. Any other title is the earlier item the model names, when there is one
+///    with that id. An earlier item is given to one title this way, the first
+///    that claims it. A match by rule 1 does not use this up.
+/// 3. Everything else is new. An unknown id counts as none.
+///
+/// Rule 2 is about titles, not pages: once a title is given to an item, every
+/// page with that title goes with it, also one for which the model named no
+/// item or another one.
+///
+/// A title with nothing to compare, blank or only punctuation, is left out.
+///
+/// # Arguments
+/// * `earlier` - the items of the last snapshot.
+/// * `found` - what the pages of this run report, in the order found.
+#[must_use]
+pub fn match_items(earlier: &[TrackItem], mut found: Vec<Found>) -> Matched {
+    // A title with nothing to compare is not even the same as itself.
+    found.retain(|report| same_value(&report.title, &report.title));
+    let by_title = |title: &str| earlier.iter().find(|item| same_value(&item.title, title));
+
+    // The titles given to an item because the model named it, with its id.
+    let mut claims: Vec<(&str, &str)> = Vec::new();
+    for report in &found {
+        let title = report.title.as_str();
+        if by_title(title).is_some() || claims.iter().any(|(t, _)| same_value(t, title)) {
+            continue;
+        }
+        if let Some(id) = report.matches.as_deref()
+            && earlier.iter().any(|item| item.id == id)
+            && !claims.iter().any(|(_, taken)| *taken == id)
+        {
+            claims.push((title, id));
+        }
+    }
+    let targets: Vec<Option<String>> = found
+        .iter()
+        .map(|report| {
+            let claim = claims.iter().find(|(t, _)| same_value(t, &report.title));
+            by_title(&report.title)
+                .map(|item| item.id.clone())
+                .or_else(|| claim.map(|(_, id)| (*id).to_string()))
+        })
+        .collect();
+
+    let mut known: BTreeMap<String, Vec<Found>> = BTreeMap::new();
+    let mut new = Vec::new();
+    for (report, target) in found.into_iter().zip(targets) {
+        match target {
+            Some(id) => known.entry(id).or_default().push(report),
+            None => new.push(report),
+        }
+    }
+    let known = earlier
+        .iter()
+        .filter_map(|item| known.remove_entry(&item.id))
+        .collect();
+    Matched { known, new }
+}
+
+/// Add `pages` to an item's evidence, as [`TrackItem::evidence`] says.
+pub(super) fn add_pages<'a>(kept: &mut Vec<Evidence>, pages: impl Iterator<Item = &'a Evidence>) {
+    for page in pages {
+        match kept.iter_mut().find(|k| k.url == page.url) {
+            // The same page read again: a later date must not be lost.
+            Some(k) if page_day(page) >= page_day(k) => *k = page.clone(),
+            Some(_) => {}
+            None => kept.push(page.clone()),
+        }
+    }
+    while kept.len() > MAX_PAGES {
+        let days: Vec<_> = kept.iter().filter_map(page_day).collect();
+        let (earliest, latest) = (days.iter().min(), days.iter().max());
+        let needed = |page: &Evidence| {
+            let day = page_day(page);
+            day.is_some() && (day.as_ref() == earliest || day.as_ref() == latest)
+        };
+        // When every page has one of those two days, any may go.
+        let oldest = kept.iter().position(|page| !needed(page)).unwrap_or(1);
+        kept.remove(oldest);
+    }
+}
+
+/// An id for `title` that is not in `taken`: its ASCII letters and digits in
+/// lower case, each other run of characters a `-`, then `-2`, `-3` and so on
+/// when that is taken. A title without any is `item`.
+pub(super) fn new_id(title: &str, taken: &BTreeSet<String>) -> String {
+    let slug = title
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug = if slug.is_empty() { "item" } else { &slug };
+    let mut id = slug.to_string();
+    let mut number = 1;
+    while taken.contains(&id) {
+        number += 1;
+        id = format!("{slug}-{number}");
+    }
+    id
+}

@@ -1,0 +1,303 @@
+//! An edition of a tracker, and `SNAPSHOT-<edition>.json`.
+//!
+//! A snapshot holds every item with its own quotes and links, so a later run
+//! that rewrites `sources/` changes nothing in it. It is never overwritten.
+//!
+//! Depends on [`crate::io`] for the item's folder.
+
+use std::fmt;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use super::items::TrackItem;
+use super::parse_day;
+use crate::io::{ResearchIo, ResearchIoError};
+use crate::manager::ResearchError;
+use crate::recipe::model::RecipeError;
+use crate::research_name::ResearchName;
+
+/// The version written into [`Snapshot::version`]. Raise it when an older
+/// build would misread the file.
+pub const SNAPSHOT_VERSION: u32 = 1;
+
+/// One run of a tracker: a day, and which run of that day.
+///
+/// It is written `2026-12-22` for the first run of the day and `2026-12-22-2`
+/// for the second. Editions are ordered by day and then by number, so `-10`
+/// follows `-9`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Edition {
+    /// The day, as `YYYY-MM-DD`.
+    pub date: String,
+    /// Which run of the day it is, from 1.
+    pub run: u32,
+}
+
+/// A text that is not an [`Edition`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not an edition, such as 2026-12-22 or 2026-12-22-2")]
+pub struct InvalidEdition(pub String);
+
+impl fmt::Display for Edition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.date)?;
+        if self.run > 1 {
+            write!(f, "-{}", self.run)?;
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for Edition {
+    type Err = InvalidEdition;
+
+    /// Read an edition in exactly the form it is written in: `-0`, `-1`, `-02`
+    /// and a day that does not exist are refused.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let invalid = || InvalidEdition(text.to_string());
+        let (date, rest) = text.split_at_checked(10).ok_or_else(invalid)?;
+        let run = match rest.strip_prefix('-') {
+            None if rest.is_empty() => 1,
+            None => return Err(invalid()),
+            Some(run) => run.parse().map_err(|_| invalid())?,
+        };
+        let edition = Self {
+            date: date.to_string(),
+            run,
+        };
+        // Written back it must be the same text, which rules out "-0", "-1",
+        // "-02" and "-+2".
+        if !is_day(date) || edition.to_string() != text {
+            return Err(invalid());
+        }
+        Ok(edition)
+    }
+}
+
+/// Whether `text` is a day that exists, written as `YYYY-MM-DD`.
+fn is_day(text: &str) -> bool {
+    // chrono also reads "2026-1-2" and " 2026-01-02".
+    parse_day(text).is_some_and(|day| day.format("%Y-%m-%d").to_string() == text)
+}
+
+impl TryFrom<String> for Edition {
+    type Error = InvalidEdition;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<Edition> for String {
+    fn from(edition: Edition) -> Self {
+        edition.to_string()
+    }
+}
+
+/// Every item a tracker knows, as of one edition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// [`SNAPSHOT_VERSION`] when it was written.
+    #[serde(default)]
+    pub version: u32,
+    /// The edition.
+    pub edition: Edition,
+    /// The tracker's topic.
+    #[serde(default)]
+    pub topic: String,
+    /// The items, live and ended, in the order they were first added.
+    pub items: Vec<TrackItem>,
+}
+
+/// Where the snapshot of item `name` for `edition` is.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+/// * `edition` - the edition.
+#[must_use]
+pub fn snapshot_path(root: &Path, name: &ResearchName, edition: &Edition) -> PathBuf {
+    ResearchIo::item_dir(root, name).join(format!("SNAPSHOT-{edition}.json"))
+}
+
+/// The part of the file that says which build can read the rest.
+#[derive(Deserialize)]
+struct Header {
+    #[serde(default)]
+    version: u64,
+}
+
+/// The error for the snapshot file of `edition`.
+fn unusable(edition: &Edition, reason: String) -> RecipeError {
+    RecipeError::Snapshot {
+        file: format!("SNAPSHOT-{edition}.json"),
+        reason,
+    }
+}
+
+/// The names of the files in the item's folder; none when it has no folder.
+async fn item_files(root: &Path, name: &ResearchName) -> Result<Vec<String>, RecipeError> {
+    let failed = |e: std::io::Error| ResearchError::from(ResearchIoError::Io(e));
+    let mut entries = match tokio::fs::read_dir(ResearchIo::item_dir(root, name)).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed(e).into()),
+    };
+    let mut files = Vec::new();
+    while let Some(entry) = entries.next_entry().await.map_err(failed)? {
+        files.extend(entry.file_name().into_string());
+    }
+    Ok(files)
+}
+
+/// The edition in a file name, when it is `prefix`, an edition and `suffix`.
+fn edition_in(file: &str, prefix: &str, suffix: &str) -> Option<Edition> {
+    let edition = file.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    edition.parse().ok()
+}
+
+/// The newest snapshot of item `name`, or `None` when it has none.
+///
+/// The file name says which edition it is: it decides the order, and replaces
+/// an edition inside the file that differs. A file whose name is not of the
+/// form `SNAPSHOT-<edition>.json` is ignored. A file edited by hand is
+/// accepted as long as the parts [`TrackItem`] needs are there. Its texts are
+/// as they are in the file, so a renderer must not take them as cleaned.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+///
+/// # Errors
+/// [`RecipeError::Snapshot`], which names the file, when the newest one cannot
+/// be read, is not a snapshot, or was written by a newer version. An older one
+/// is never returned instead: the run would report old news as new.
+/// [`RecipeError::Io`] when the folder cannot be read.
+pub async fn newest_snapshot(
+    root: &Path,
+    name: &ResearchName,
+) -> Result<Option<Snapshot>, RecipeError> {
+    let newest = item_files(root, name)
+        .await?
+        .iter()
+        .filter_map(|file| edition_in(file, "SNAPSHOT-", ".json"))
+        .max();
+    let Some(edition) = newest else {
+        return Ok(None);
+    };
+    let unusable = |reason: String| unusable(&edition, reason);
+    let text = ResearchIo::read_file(snapshot_path(root, name, &edition))
+        .await
+        .map_err(|e| unusable(e.to_string()))?;
+    // The version first: a newer file need not have this build's fields.
+    let header: Header = serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))?;
+    if header.version > u64::from(SNAPSHOT_VERSION) {
+        return Err(unusable(format!(
+            "it was written by a newer codemason (snapshot version {}; this one reads up to \
+             {SNAPSHOT_VERSION})",
+            header.version
+        )));
+    }
+    let snapshot: Snapshot = serde_json::from_str(&text).map_err(|e| unusable(e.to_string()))?;
+    Ok(Some(Snapshot {
+        edition,
+        ..snapshot
+    }))
+}
+
+/// The edition for a run on the day `date`: one after the last of that day.
+///
+/// Newsletters (`UPDATE-<edition>.md`) count as well as snapshots. A run that
+/// stopped between writing the two has used its edition, because neither file
+/// is ever rewritten.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+/// * `date` - the day, as `YYYY-MM-DD`.
+///
+/// # Errors
+/// [`RecipeError::Snapshot`] when `date` is not a day, [`RecipeError::Io`]
+/// when the item's folder cannot be read.
+pub async fn next_edition(
+    root: &Path,
+    name: &ResearchName,
+    date: &str,
+) -> Result<Edition, RecipeError> {
+    let first = Edition {
+        date: date.to_string(),
+        run: 1,
+    };
+    if !is_day(date) {
+        return Err(unusable(&first, "its date is not a day".to_string()));
+    }
+    let last = item_files(root, name)
+        .await?
+        .iter()
+        .filter_map(|file| {
+            edition_in(file, "SNAPSHOT-", ".json").or_else(|| edition_in(file, "UPDATE-", ".md"))
+        })
+        .filter(|edition| edition.date == date)
+        .max();
+    Ok(last.map_or(first, |last| Edition {
+        run: last.run.saturating_add(1),
+        ..last
+    }))
+}
+
+/// Save `snapshot` for item `name` in one step, and return where it is.
+///
+/// # Arguments
+/// * `root` - the `research/` folder.
+/// * `name` - the item.
+/// * `snapshot` - the snapshot, whose edition names the file.
+///
+/// # Errors
+/// [`RecipeError::Snapshot`] when that edition has a file already, which is
+/// left as it is; [`RecipeError::Io`] when the file cannot be written.
+pub async fn save_snapshot(
+    root: &Path,
+    name: &ResearchName,
+    snapshot: &Snapshot,
+) -> Result<PathBuf, RecipeError> {
+    let edition = &snapshot.edition;
+    let path = snapshot_path(root, name, edition);
+    let text =
+        serde_json::to_string_pretty(snapshot).map_err(|e| unusable(edition, e.to_string()))?;
+    // Written in full under a name of its own first, so that a crash cannot
+    // leave half a snapshot as the newest one.
+    let staged = path.with_file_name(format!(".SNAPSHOT-{}.tmp", uuid::Uuid::new_v4()));
+    ResearchIo::atomic_write(&staged, &text)
+        .await
+        .map_err(ResearchError::from)?;
+    let placed = place_new(&staged, &path).await;
+    // INTENTIONAL: best-effort cleanup, and a moved file is gone already
+    let _ = tokio::fs::remove_file(&staged).await;
+    match placed {
+        Ok(()) => Ok(path),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(unusable(
+            edition,
+            "it exists already, and a snapshot is never overwritten".to_string(),
+        )),
+        Err(e) => Err(ResearchError::from(ResearchIoError::Io(e)).into()),
+    }
+}
+
+/// Give the file `staged` the name `path`, unless that is taken.
+async fn place_new(staged: &Path, path: &Path) -> std::io::Result<()> {
+    // Unlike a rename, a link never replaces a file.
+    match tokio::fs::hard_link(staged, path).await {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => {
+            // Some file systems have no links.
+            if tokio::fs::try_exists(path).await? {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            tokio::fs::rename(staged, path).await
+        }
+        placed => placed,
+    }
+}
