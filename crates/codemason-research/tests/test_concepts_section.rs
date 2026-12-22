@@ -109,6 +109,7 @@ fn sample_doc_with_concepts(concepts: Option<&str>) -> ResearchDocument {
     let mut item = ResearchItem::new(name, "Concepts Placement", "topic");
     item.set_queries(vec!["q1".to_string()]);
     ResearchDocument {
+        time_span: None,
         item,
         summary: "Summary text.".to_string(),
         findings: vec!["Finding one.".to_string()],

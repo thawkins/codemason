@@ -228,7 +228,7 @@ pub use session::{
     SupervisorConfig, SynthesisEvent, SynthesizeOutcome, WebConfig, parse_model_ref,
 };
 pub use source::{LocalSourceKind, Source};
-pub use source_age::{AgeSpan, AgeSpanError, AgeUnit};
+pub use source_age::{AgeSpan, AgeSpanError, AgeUnit, AgeWindow};
 pub use source_vault::{NewVaultSource, SourceVault, SourceVaultError, VaultSource};
 pub use state::{
     EvidenceGap, ResearchPlan, ResearchState, StateCounts, SubQuestion, SubQuestionStatus,

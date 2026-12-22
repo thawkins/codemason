@@ -301,6 +301,7 @@ async fn test_research_resume_ignores_a_checkpoint_of_another_kind() {
         .unwrap();
     let name = codemason_research::ResearchName::try_new("kind").unwrap();
     let checkpoint = GatherCheckpoint {
+        outside_window: 0,
         supervisor: Some(Vec::new()),
         ..GatherCheckpoint::new("Rust async", Vec::new())
     };

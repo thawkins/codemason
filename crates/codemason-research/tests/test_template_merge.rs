@@ -27,6 +27,7 @@ fn doc_with_template(template_body: Option<&str>) -> ResearchDocument {
          **Implication:** templates augment, they do not replace."
         .to_string();
     ResearchDocument {
+        time_span: None,
         item,
         summary: "Template-merge summary.".to_string(),
         findings: vec![finding],

@@ -1885,6 +1885,7 @@ pub fn render_document_for(
         item.add_source(s.clone());
     }
     let doc = ResearchDocument {
+        time_span: None,
         item,
         summary: summary.to_string(),
         findings: Vec::new(),

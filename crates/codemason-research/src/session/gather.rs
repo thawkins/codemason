@@ -14,6 +14,7 @@ use crate::manager::{ResearchError, Result};
 use crate::run_config::Depth;
 use crate::run_manifest::RunStep;
 use crate::source::Source;
+use crate::source_age::AgeWindow;
 use crate::tier_router::{TierRouter, TierRouterToSessionObserver};
 use crate::web_gatherer::WebGatherer;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ const BODY_PREVIEW_CHARS: usize = 200;
 /// # Arguments
 /// * `web` - the gatherer to configure.
 /// * `config` - the run configuration.
+/// * `age_window` - the run's one `--age` window.
 /// * `allow_pdf_web_sources` - whether web PDF sources are gathered.
 ///
 /// # Returns
@@ -46,6 +48,7 @@ const BODY_PREVIEW_CHARS: usize = 200;
 pub(super) fn apply_run_web_settings(
     web: WebGatherer,
     config: &SessionConfig,
+    age_window: Option<AgeWindow>,
     allow_pdf_web_sources: bool,
 ) -> WebGatherer {
     web.with_fetch_concurrency(config.web.fetch_concurrency)
@@ -54,7 +57,8 @@ pub(super) fn apply_run_web_settings(
         ))
         .with_keep_low_relevance(config.web.use_low_relevance)
         .with_disable_scholarly(config.web.disable_scholarly)
-        .with_max_age(config.web.max_age)
+        .with_age_window(age_window)
+        .with_volume_cap(config.web.pages_per_query)
         .with_domain_filter(config.web.domain_filter.clone())
         .with_allow_pdf_web_sources(allow_pdf_web_sources)
         .with_search_max_retries(config.resilience.search_max_retries)
@@ -64,6 +68,26 @@ pub(super) fn apply_run_web_settings(
             config.resilience.contact_email.clone(),
         )
         .with_oa_min_full_text_chars(config.resilience.oa_min_full_text_chars)
+}
+
+/// How many more searches a follow-up pass may run: a run with a page cap
+/// per search (a shallow report) also holds every pass to `max_queries`
+/// searches in total (`0` means unbounded).
+fn queries_left(config: &SessionConfig, searched: usize) -> usize {
+    match config.web.pages_per_query {
+        Some(_) if config.web.max_queries > 0 => config.web.max_queries.saturating_sub(searched),
+        Some(_) | None => usize::MAX,
+    }
+}
+
+/// Pages per query for a follow-up pass that keeps at most `budget` sources,
+/// never more than the run's own cap.
+fn pages_each(config: &SessionConfig, budget: usize, queries: usize) -> usize {
+    let share = budget.div_ceil(queries.max(1)).max(1);
+    config
+        .web
+        .pages_per_query
+        .map_or(share, |cap| share.min(cap))
 }
 
 impl ResearchSession {
@@ -194,13 +218,15 @@ impl ResearchSession {
                 &state.topic,
                 config,
                 observer.clone(),
+                state.age_window,
                 web_deadline,
                 search_budget,
             )
             .instrument(tracing::info_span!("research_phase", phase = "web"))
             .await
         {
-            Ok((iter_sources, iter_queries, iterations, iter_excluded)) => {
+            Ok((iter_sources, iter_queries, iterations, iter_excluded, iter_outside)) => {
+                state.outside_window += iter_outside;
                 state.web_queries.extend(iter_queries);
                 state.excluded_count += iter_excluded;
                 state.sources.extend(iter_sources);
@@ -248,6 +274,7 @@ impl ResearchSession {
                 config,
                 allow_pdf_web_sources,
                 observer,
+                state.age_window,
                 web_deadline,
                 state.approved_queries.as_deref(),
                 search_budget,
@@ -256,6 +283,7 @@ impl ResearchSession {
         if let Ok(result) = web_r {
             state.web_queries.extend(result.queries);
             state.excluded_count += result.excluded_count;
+            state.outside_window += result.outside_window;
             state.pdf_count += result.pdf_count;
             state.youtube_count += result.youtube_count;
             state.sources.extend(result.sources);
@@ -320,13 +348,14 @@ impl ResearchSession {
         search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
     ) {
         tracing::info!(chapters = ?plan.titles(), "research: dissertation chapter plan");
-        let queries: Vec<String> = plan
+        let mut queries: Vec<String> = plan
             .queries_by_chapter()
             .into_iter()
             .flatten()
             .filter(|q| !state.web_queries.contains(q))
             .collect();
         let Some(web) = &self.web else { return };
+        queries.truncate(queries_left(config, state.web_queries.len()));
         if queries.is_empty() {
             return;
         }
@@ -336,14 +365,19 @@ impl ResearchSession {
             opens_web_phase: false,
         };
         let mut web = gap_fill_gatherer(
-            apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
+            apply_run_web_settings(
+                web.clone(),
+                config,
+                state.age_window,
+                config.allow_pdf_web_sources(),
+            ),
             &queries,
         )
         // Fetch no more pages than the pass may keep: uncapped, the gatherer
         // fetches every candidate and spends the shared web deadline on
         // pages `new_gap_sources` then drops. The cap is per query (the fetch
         // budget is cap x queries), so split `budget` across the queries.
-        .with_volume_cap(Some(budget.div_ceil(queries.len()).max(1)))
+        .with_volume_cap(Some(pages_each(config, budget, queries.len())))
         .with_phase_deadline(web_deadline);
         if let Some(budget) = search_budget {
             web = web.with_search_budget(budget.clone());
@@ -354,6 +388,7 @@ impl ResearchSession {
         {
             Ok(result) => {
                 state.excluded_count += result.excluded_count;
+                state.outside_window += result.outside_window;
                 // The queries as searched: `--age` appends `after:` to each.
                 state.web_queries.extend(result.queries);
                 let found = Self::new_gap_sources(&state.sources, result.sources, budget);
@@ -391,8 +426,14 @@ impl ResearchSession {
             && step == RunStep::GapFetch
         {
             router.start_step(RunStep::GapFetch, router_observer);
-            let gap_queries =
+            let mut gap_queries =
                 derive_gap_queries(&artifacts.corpus_critic, &artifacts.loci, &state.topic);
+            let wanted = gap_queries.len();
+            gap_queries.truncate(queries_left(config, state.web_queries.len()));
+            if wanted > 0 && gap_queries.is_empty() {
+                gap_fetch.note =
+                    "the run's search limit is reached; gap-fill fetch skipped".to_string();
+            }
             if !gap_queries.is_empty() {
                 if let Some(web) = &self.web {
                     let budget = config.effective_web_budget().clamp(3, 10);
@@ -408,12 +449,17 @@ impl ResearchSession {
                     // run's one web deadline, so a run whose web time is
                     // spent searches and fetches nothing more here.
                     let mut web = gap_fill_gatherer(
-                        apply_run_web_settings(web.clone(), config, config.allow_pdf_web_sources()),
+                        apply_run_web_settings(
+                            web.clone(),
+                            config,
+                            state.age_window,
+                            config.allow_pdf_web_sources(),
+                        ),
                         &gap_queries,
                     )
                     // As for the chapter pass: fetch no more pages than
                     // gap-fill may keep, split across its queries.
-                    .with_volume_cap(Some(budget.div_ceil(gap_queries.len()).max(1)))
+                    .with_volume_cap(Some(pages_each(config, budget, gap_queries.len())))
                     .with_phase_deadline(state.web_deadline(config));
                     if let Some(search_budget) = state.search_budget(config) {
                         web = web.with_search_budget(search_budget);
@@ -430,6 +476,7 @@ impl ResearchSession {
                             // the synthesis cap has already been applied.
                             // Appending keeps earlier source indices valid.
                             state.excluded_count += result.excluded_count;
+                            state.outside_window += result.outside_window;
                             let before = state.sources.len();
                             state.sources.extend(Self::new_gap_sources(
                                 &state.sources,
@@ -784,6 +831,7 @@ impl ResearchSession {
         config: &SessionConfig,
         allow_pdf_web_sources: bool,
         observer: &Arc<dyn SessionObserver>,
+        age_window: Option<AgeWindow>,
         web_deadline: Option<Instant>,
         approved_queries: Option<&[String]>,
         search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
@@ -813,9 +861,10 @@ impl ResearchSession {
                                 as Arc<dyn crate::page_summarizer::PageSummarizer>,
                         )
                     });
-                let mut web = apply_run_web_settings(web.clone(), config, allow_pdf_web_sources)
-                    .with_sufficient_sources(config.engine.tier.sufficient_sources())
-                    .with_phase_deadline(web_deadline);
+                let mut web =
+                    apply_run_web_settings(web.clone(), config, age_window, allow_pdf_web_sources)
+                        .with_sufficient_sources(config.engine.tier.sufficient_sources())
+                        .with_phase_deadline(web_deadline);
                 // A reviewed plan is searched as approved (gap G5).
                 if let Some(queries) = approved_queries {
                     web = web.with_decomposer(Arc::new(crate::web_gatherer::FixedQueries::new(
@@ -913,15 +962,16 @@ impl ResearchSession {
         topic: &str,
         config: &SessionConfig,
         observer: Arc<dyn SessionObserver>,
+        age_window: Option<AgeWindow>,
         web_deadline: Option<Instant>,
         search_budget: Option<&Arc<crate::search_budget::SearchBudget>>,
-    ) -> Result<(Vec<Source>, Vec<String>, u32, usize)> {
+    ) -> Result<(Vec<Source>, Vec<String>, u32, usize, usize)> {
         let planner = self.planner_or_default();
         let critic = self.critic_or_default();
         // Run-scoped search budget (`--max-search-calls`): every engine
         // iteration draws from the same per-run pool.
         let engine_web = self.web.clone().map(|w| {
-            let w = apply_run_web_settings(w, config, config.allow_pdf_web_sources());
+            let w = apply_run_web_settings(w, config, age_window, config.allow_pdf_web_sources());
             let w = match search_budget {
                 Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,
@@ -953,6 +1003,12 @@ impl ResearchSession {
             .iter()
             .map(|s| s.question.clone())
             .collect();
-        Ok((state.sources, queries, state.iteration_count, 0))
+        Ok((
+            state.sources,
+            queries,
+            state.iteration_count,
+            0,
+            state.outside_window,
+        ))
     }
 }

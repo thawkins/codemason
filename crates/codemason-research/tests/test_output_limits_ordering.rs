@@ -45,6 +45,7 @@ fn sample_doc(findings: Vec<String>, concepts: Option<String>) -> ResearchDocume
     let mut item = ResearchItem::new(name, "Output Limits", "topic");
     item.set_queries(vec!["q1".to_string()]);
     ResearchDocument {
+        time_span: None,
         item,
         summary: "Summary text.".to_string(),
         findings,

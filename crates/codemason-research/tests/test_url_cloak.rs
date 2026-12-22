@@ -45,6 +45,7 @@ fn doc_with(sources: Vec<Source>, findings: Vec<String>, cloak: bool) -> Researc
     }
     item.url_cloak = cloak;
     ResearchDocument {
+        time_span: None,
         item,
         summary: "Summary text.".to_string(),
         findings,

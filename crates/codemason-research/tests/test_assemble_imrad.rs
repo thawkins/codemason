@@ -18,6 +18,7 @@ fn sample_item() -> ResearchItem {
 /// Build a [`ResearchDocument`] with controlled fields.
 const fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
+        time_span: None,
         item,
         summary: String::new(),
         findings: Vec::new(),

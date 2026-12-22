@@ -90,6 +90,7 @@ async fn write_document_persists_supports_files_and_index() {
         body: "fn main() {}".into(),
     });
     let doc = codemason_research::ResearchDocument {
+        time_span: None,
         item,
         summary: "Captured one web source and one local cross-reference.".into(),
         findings: vec!["Finding 1".into()],

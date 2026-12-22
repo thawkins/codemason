@@ -295,6 +295,7 @@ async fn g001_cache_contains_one_line_summary() {
         author: None,
     });
     let doc = ResearchDocument {
+        time_span: None,
         item,
         summary: "Tokio is the dominant async runtime for Rust.".into(),
         findings: vec!["Finding A".into()],
@@ -679,6 +680,7 @@ async fn write_document_persists_body_and_supports_files() {
         author: None,
     });
     let doc = ResearchDocument {
+        time_span: None,
         item,
         summary: "Found one good link".into(),
         findings: vec!["Finding A".into()],

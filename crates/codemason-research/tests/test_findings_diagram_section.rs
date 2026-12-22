@@ -44,6 +44,7 @@ fn doc_with_findings() -> ResearchDocument {
             .to_string(),
     ];
     ResearchDocument {
+        time_span: None,
         item,
         summary: "Three findings with a dependency graph.".to_string(),
         findings,

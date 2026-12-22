@@ -46,6 +46,7 @@ fn sample_item() -> ResearchItem {
 
 fn base_document() -> ResearchDocument {
     ResearchDocument {
+        time_span: None,
         item: sample_item(),
         summary: "Summary text.".into(),
         findings: Vec::new(),
@@ -310,6 +311,7 @@ fn manual_case_6_open_access_recovery_is_disclosed() {
     });
 
     let doc = ResearchDocument {
+        time_span: None,
         item,
         ..base_document()
     };

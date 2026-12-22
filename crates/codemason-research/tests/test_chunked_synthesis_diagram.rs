@@ -100,6 +100,7 @@ fn merged_chunk_results_produce_valid_diagram_and_cross_references() {
     let name = ResearchName::new("e004-diagram-check").expect("valid name");
     let item = ResearchItem::new(name, "E-004 Diagram Check", "Milestone E-004");
     let doc = ResearchDocument {
+        time_span: None,
         item,
         summary: if merged.summary.is_empty() {
             "Merged summary.".to_string()

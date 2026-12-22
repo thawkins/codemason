@@ -146,6 +146,8 @@ mod test_provider_stats;
 mod test_recipe_cli;
 #[path = "test_recipe_depth_plan.rs"]
 mod test_recipe_depth_plan;
+#[path = "test_recipe_report_depth.rs"]
+mod test_recipe_report_depth;
 #[path = "test_reconcile.rs"]
 mod test_reconcile;
 #[path = "test_research_ask.rs"]

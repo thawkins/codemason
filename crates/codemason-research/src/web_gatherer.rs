@@ -476,6 +476,9 @@ pub struct GatherResult {
     /// Number of candidate web sources that were fetched but excluded because
     /// their relevance score was too low.
     pub excluded_count: usize,
+    /// Number of fetched pages left out by `--age`, undated ones included.
+    /// Also counted in `excluded_count`.
+    pub outside_window: usize,
     /// Number of unique candidate URLs that passed the title/snippet pre-filter
     /// and were considered for fetching during the width sweep.
     pub considered_count: usize,
@@ -494,6 +497,7 @@ impl GatherResult {
             pdf_count: 0,
             youtube_count: 0,
             excluded_count: 0,
+            outside_window: 0,
             considered_count: 0,
             engines: Vec::new(),
         }
@@ -1289,11 +1293,7 @@ pub struct WebGatherer {
     /// publication date is within the span. An undated page is rejected too,
     /// because the caller asked for recent material only. `None` (the
     /// default) does not filter on publication age.
-    max_age: Option<crate::source_age::AgeSpan>,
-    /// The instant `max_age` is measured from. Fixed once per gather pass (see
-    /// [`WebGatherer::with_max_age`]) so the date hint appended to every
-    /// decomposed query and the post-fetch rejection test share one cut-off.
-    age_reference: DateTime<Utc>,
+    age_window: Option<crate::source_age::AgeWindow>,
     /// `--site` / `--exclude-site` / `--prefer-sites`: the run's site filter.
     /// The default (empty) filter admits every hit.
     domain_filter: crate::domain_filter::DomainFilter,
@@ -1307,7 +1307,7 @@ impl std::fmt::Debug for WebGatherer {
             .field("fetch_timeout_ms", &self.fetch_timeout.as_millis())
             .field("keep_low_relevance", &self.keep_low_relevance)
             .field("disable_scholarly", &self.disable_scholarly)
-            .field("max_age", &self.max_age)
+            .field("age_window", &self.age_window)
             .field("domain_filter", &self.domain_filter)
             .field("allow_pdf_web_sources", &self.allow_pdf_web_sources)
             .field("search_max_retries", &self.search_max_retries)
@@ -1353,8 +1353,7 @@ impl WebGatherer {
             query_cache: None,
             provider_stats: None,
             volume_cap: None,
-            max_age: None,
-            age_reference: Utc::now(),
+            age_window: None,
             domain_filter: crate::domain_filter::DomainFilter::default(),
         }
     }
@@ -1578,14 +1577,24 @@ impl WebGatherer {
     /// at all is rejected too. `None` (the default) does not filter on
     /// publication age.
     ///
-    /// The window is measured from the instant this method is called, and that
-    /// instant is kept for the whole gather pass: the same cut-off also dates
-    /// the hint appended to every decomposed search query (see
+    /// The window is measured from the instant this method is called. A
+    /// session, which makes several gatherers for one run, passes its one
+    /// window to [`Self::with_age_window`] instead.
+    #[must_use]
+    pub fn with_max_age(self, span: Option<crate::source_age::AgeSpan>) -> Self {
+        self.with_age_window(span.map(|span| crate::source_age::AgeWindow {
+            span,
+            now: Utc::now(),
+        }))
+    }
+
+    /// Filter on publication age as [`Self::with_max_age`] does, counting the
+    /// span back from `window.now`. The same cut-off dates the hint appended
+    /// to every decomposed search query (see
     /// [`crate::search_query_age_hint`]).
     #[must_use]
-    pub fn with_max_age(mut self, span: Option<crate::source_age::AgeSpan>) -> Self {
-        self.max_age = span;
-        self.age_reference = Utc::now();
+    pub fn with_age_window(mut self, window: Option<crate::source_age::AgeWindow>) -> Self {
+        self.age_window = window;
         self
     }
 
@@ -1856,7 +1865,7 @@ impl WebGatherer {
         // `--age` needs each source's publication date, which the vault does
         // not keep: nothing in it can be shown to satisfy the window, so the
         // run searches instead.
-        if self.max_age.is_some() {
+        if self.age_window.is_some() {
             return Ok(None);
         }
         // A source captured long ago may be out of date; only recent captures
@@ -1973,6 +1982,7 @@ impl WebGatherer {
             pdf_count,
             youtube_count,
             excluded_count: 0,
+            outside_window: 0,
             considered_count,
             engines,
         }))
@@ -2194,9 +2204,7 @@ impl WebGatherer {
                     exclude: Arc::clone(&exclude_engines),
                     // `--age`: the exact window start, as an ISO date, handed to
                     // the search tool as a structured bound. `None` without a span.
-                    published_after: self
-                        .max_age
-                        .map(|span| span.oldest_allowed_date(self.age_reference)),
+                    published_after: self.age_window.map(|window| window.cutoff_date()),
                     per_query_allowance,
                     max_retries,
                     base_delay_ms,
@@ -2634,6 +2642,10 @@ impl WebGatherer {
         let cancelled_count =
             considered_count.saturating_sub(sources.len() + excluded_count + capped_count);
         let per_engine_stats: Vec<EngineSweepStat> = per_engine.into_values().collect();
+        let outside_window = excluded_by_reason
+            .get(&ExclusionReason::TooOld)
+            .copied()
+            .unwrap_or(0);
         if let Some(log) = &self.gather_log
             && let Err(e) =
                 log.lock()
@@ -2682,6 +2694,7 @@ impl WebGatherer {
             pdf_count,
             youtube_count,
             excluded_count,
+            outside_window,
             considered_count,
             engines,
         }
@@ -2816,10 +2829,10 @@ impl WebGatherer {
         // wholesale, yielding an empty report. The rewrite happens *before* the
         // `QueriesDecomposed` event so the progress panel and `RESEARCH.md`
         // report the queries that are actually sent to the search backend.
-        let queries: Vec<String> = match self.max_age {
-            Some(span) => queries
+        let queries: Vec<String> = match self.age_window {
+            Some(window) => queries
                 .iter()
-                .map(|q| crate::search_query_age_hint(q, span, self.age_reference))
+                .map(|q| crate::search_query_age_hint(q, window.span, window.now))
                 .collect(),
             None => queries,
         };
@@ -3094,6 +3107,8 @@ impl WebGatherer {
             pdf_count: 0,
             youtube_count: 0,
             excluded_count,
+            // No hits, so no page was read.
+            outside_window: 0,
             considered_count,
             engines: Vec::new(),
         }
@@ -3195,8 +3210,8 @@ impl WebGatherer {
         // been fetched, so this runs post-fetch. An undated page is
         // rejected as well: the caller asked for recent sources, and
         // an undated page cannot be shown to satisfy that.
-        if let Some(span) = self.max_age
-            && let Some(reason) = span.rejection_reason(page.published_at, self.age_reference)
+        if let Some(window) = self.age_window
+            && let Some(reason) = window.span.rejection_reason(page.published_at, window.now)
         {
             lock_unpoisoned(tally).exclude(&hit.search_engine, ExclusionReason::TooOld);
             tracing::info!(
@@ -3219,7 +3234,7 @@ impl WebGatherer {
                 &hit.search_engine,
                 &reason,
                 Some(&serde_json::json!({
-                    "max_age": span.to_string(),
+                    "max_age": window.span.to_string(),
                     "published_at": page
                         .published_at
                         .map(|dt| dt.to_rfc3339()),

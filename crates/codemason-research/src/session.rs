@@ -27,11 +27,13 @@ use crate::research_name::ResearchName;
 use crate::run_config::{Depth, OutputFormat, ResearchMode};
 use crate::run_manifest::RunStep;
 use crate::source::Source;
+use crate::source_age::AgeWindow;
 use crate::source_vault::SourceVault;
 use crate::tier_router::{TierRouter, TierRouterObserver, TierRouterToSessionObserver};
 use crate::web_gatherer::{
     ExclusionReason, FetchFailureKind, GatherEvent, GatherObserver, WebGatherer,
 };
+use chrono::{DateTime, Utc};
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
@@ -424,6 +426,8 @@ pub struct ResearchSession {
     cancel: Option<crate::cancel::RunCancel>,
     /// Reviews the search plan of a `--review-plan` run (gap G5).
     plan_gate: Option<Arc<dyn crate::plan_review::PlanGate>>,
+    /// The start time every run takes instead of the clock's.
+    run_start: Option<DateTime<Utc>>,
 }
 
 /// Split a model reference into `(provider_id, model_id)`.
@@ -518,7 +522,17 @@ impl ResearchSession {
             engine_factory: None,
             cancel: None,
             plan_gate: None,
+            run_start: None,
         }
+    }
+
+    /// Count `--age` back from `now` rather than from the clock, so a test
+    /// does not depend on the day it runs.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_run_start(mut self, now: DateTime<Utc>) -> Self {
+        self.run_start = Some(now);
+        self
     }
 
     /// Let `gate` review the search plan of a run whose configuration sets
@@ -665,6 +679,8 @@ pub(crate) struct AssembleInput<'a> {
     pub brief: Option<&'a str>,
     /// Decomposed web queries.
     pub queries: Vec<String>,
+    /// The run's `--age` window, stated in the report.
+    pub time_span: Option<AgeWindow>,
     /// Output format for the assembled document.
     pub output_format: OutputFormat,
     /// Optional pre-rendered comparison table.
@@ -844,6 +860,7 @@ impl ResearchSession {
             max_findings,
             observer,
             model_label,
+            time_span,
         } = input;
         let llm_produced = synth_outcome == SynthesizeOutcome::Llm;
         if analysis.summary.is_empty() {
@@ -933,6 +950,7 @@ impl ResearchSession {
             comparison_table,
             evaluation_scorecard,
             provider_stats: None,
+            time_span: time_span.map(|window| window.describe()),
         };
 
         let final_title = if llm_produced && !doc.summary.trim().is_empty() {
@@ -983,6 +1001,7 @@ impl ResearchSession {
             pdf_count: counts.pdf,
             youtube_count: counts.youtube,
             excluded_count: 0,
+            outside_window: 0,
             provider_tool_calls,
         })
     }
@@ -1064,6 +1083,10 @@ struct RunState {
     tags: Vec<String>,
     /// Sources excluded by the gather filters.
     excluded_count: usize,
+    /// Pages left out by `--age`, undated ones included.
+    outside_window: usize,
+    /// The run's one `--age` window, fixed when the run starts.
+    age_window: Option<AgeWindow>,
     /// PDF sources counted by the gather phase.
     pdf_count: usize,
     /// YouTube sources counted by the gather phase.
@@ -1325,7 +1348,8 @@ impl ResearchSession {
         Self::emit_setup_events(config, &observer);
         self.note_ignored_settings(config, &observer);
         ensure_type_available(config.recipe.kind)?;
-        let mut state = Self::new_run_state(name, title, config);
+        let now = self.run_start.unwrap_or_else(Utc::now);
+        let mut state = Self::new_run_state(name, title, config, now);
         self.ensure_provider_available()?;
         self.collect_seed_inputs(config, &observer, &mut state)
             .await?;
@@ -1356,6 +1380,7 @@ impl ResearchSession {
                     template_body,
                     state.sources,
                     state.web_queries,
+                    state.age_window,
                     observer.clone(),
                     &mut router,
                     &router_observer,
@@ -1511,6 +1536,7 @@ impl ResearchSession {
         state.sources = checkpoint.sources;
         state.web_queries = checkpoint.web_queries;
         state.excluded_count = checkpoint.excluded_count;
+        state.outside_window = checkpoint.outside_window;
         state.pdf_count = checkpoint.pdf_count;
         state.youtube_count = checkpoint.youtube_count;
         true
@@ -1522,6 +1548,7 @@ impl ResearchSession {
         let checkpoint = crate::checkpoint::GatherCheckpoint {
             web_queries: state.web_queries.clone(),
             excluded_count: state.excluded_count,
+            outside_window: state.outside_window,
             pdf_count: state.pdf_count,
             youtube_count: state.youtube_count,
             ..crate::checkpoint::GatherCheckpoint::new(&state.topic, state.sources.clone())
@@ -1570,7 +1597,12 @@ impl ResearchSession {
     ///
     /// # Returns
     /// A state with empty sources, queries and counters.
-    fn new_run_state(name: ResearchName, title: &str, config: &SessionConfig) -> RunState {
+    fn new_run_state(
+        name: ResearchName,
+        title: &str,
+        config: &SessionConfig,
+        now: DateTime<Utc>,
+    ) -> RunState {
         let topic = config.input.topic.clone();
         // -- Resolve effective research brief (FR-004 / T-004) -------------
         // Use an explicit brief when supplied; otherwise auto-generate one for
@@ -1597,6 +1629,8 @@ impl ResearchSession {
             collection: None,
             tags: Vec::new(),
             excluded_count: 0,
+            outside_window: 0,
+            age_window: config.web.max_age.map(|span| AgeWindow { span, now }),
             pdf_count: 0,
             youtube_count: 0,
             web_deadline: None,
@@ -1930,6 +1964,7 @@ impl ResearchSession {
         let pdf_count = state.pdf_count.max(finalize_counts.pdf);
         let youtube_count = state.youtube_count.max(finalize_counts.youtube);
         let excluded_count = state.excluded_count;
+        let outside_window = state.outside_window;
         observer.on_event(SessionEvent::Done {
             total_sources,
             pdf_count,
@@ -1954,6 +1989,7 @@ impl ResearchSession {
             pdf_count,
             youtube_count,
             excluded_count,
+            outside_window,
             provider_tool_calls,
         })
     }
@@ -2011,6 +2047,9 @@ pub struct RunOutcome {
     pub youtube_count: usize,
     /// Number of web sources fetched but excluded for low relevance.
     pub excluded_count: usize,
+    /// Number of fetched pages left out by `--age`, undated ones included,
+    /// over every web pass. Supervisor and competitive runs report `0`.
+    pub outside_window: usize,
     /// Per-provider search-request totals for the run as
     /// `(search tool, call count)` pairs, sorted by tool name. Empty when the
     /// run gathered no sources via the web pipeline or no provider-stats
@@ -2037,8 +2076,12 @@ fn ensure_type_available(kind: ResearchKind) -> Result<()> {
 /// The tier's vault threshold is set here as on the tiered path: without it
 /// the gatherer's default of one source let a single weak vault match stand
 /// in for a sub-question's whole search (R-17).
-fn researcher_web_settings(web: WebGatherer, config: &SessionConfig) -> WebGatherer {
-    apply_run_web_settings(web, config, config.allow_pdf_web_sources())
+fn researcher_web_settings(
+    web: WebGatherer,
+    config: &SessionConfig,
+    age_window: Option<AgeWindow>,
+) -> WebGatherer {
+    apply_run_web_settings(web, config, age_window, config.allow_pdf_web_sources())
         .with_sufficient_sources(config.engine.tier.sufficient_sources())
 }
 

@@ -15,6 +15,7 @@ fn sample_item() -> ResearchItem {
 
 fn sample_doc(item: ResearchItem) -> ResearchDocument {
     ResearchDocument {
+        time_span: None,
         item,
         summary: String::new(),
         findings: Vec::new(),

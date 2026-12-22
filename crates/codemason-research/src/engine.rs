@@ -555,7 +555,8 @@ impl IterativeEngine {
             });
 
             match gather_result {
-                Ok(sources) => {
+                Ok((sources, outside_window)) => {
+                    state.outside_window += outside_window;
                     if sources.is_empty() {
                         state.record_failed_source(Some(&question), "no web sources captured");
                         observer.on_event(SessionEvent::SourceFailed {
@@ -630,15 +631,15 @@ impl IterativeEngine {
         max_sources: usize,
         forwarder: &StateGatherForwarder,
         phase_deadline: Option<std::time::Instant>,
-    ) -> Result<Vec<Source>, WebGatherError> {
+    ) -> Result<(Vec<Source>, usize), WebGatherError> {
         if let Some(web) = &self.web {
             web.clone()
                 .with_phase_deadline(phase_deadline)
                 .gather_with_observer(question, max_sources, Some(forwarder))
                 .await
-                .map(|r| r.sources)
+                .map(|r| (r.sources, r.outside_window))
         } else {
-            Ok(Vec::new())
+            Ok((Vec::new(), 0))
         }
     }
 

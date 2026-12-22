@@ -168,6 +168,9 @@ pub struct WebConfig {
     /// decomposer's hard upper bound). Consumed by the adapter when it builds
     /// the query decomposer; a value of `0` resolves to `None`.
     pub max_queries: usize,
+    /// Most pages read per search query; `None` reads every relevant hit.
+    /// Set by a shallow report (see [`crate::recipe::report_plan`]).
+    pub pages_per_query: Option<usize>,
     /// `--age <span>`: reject web sources published longer ago than this span
     /// (`30d`, `6m`, `2y`). When `Some`, a web source with no publication date
     /// is rejected as well. When `None` (the default) publication age is not
@@ -441,6 +444,7 @@ impl Default for WebConfig {
             web_phase_timeout_secs: Some(DEFAULT_WEB_PHASE_TIMEOUT_SECS),
             max_search_calls: None,
             max_queries: crate::web_gatherer::DEFAULT_MAX_QUERIES,
+            pages_per_query: None,
             max_age: None,
             domain_filter: crate::domain_filter::DomainFilter::default(),
         }

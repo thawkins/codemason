@@ -906,6 +906,7 @@ impl ResearchSession {
             comparison_table: None,
             evaluation_scorecard: None,
             provider_stats: None,
+            time_span: state.age_window.map(|window| window.describe()),
         }
     }
 

@@ -40,6 +40,9 @@ pub struct GatherCheckpoint {
     pub web_queries: Vec<String>,
     /// Sources the gather filters excluded.
     pub excluded_count: usize,
+    /// Pages left out by `--age`.
+    #[serde(default)]
+    pub outside_window: usize,
     /// PDF sources counted by the gather.
     pub pdf_count: usize,
     /// YouTube sources counted by the gather.
@@ -72,6 +75,7 @@ impl GatherCheckpoint {
             sources,
             web_queries: Vec::new(),
             excluded_count: 0,
+            outside_window: 0,
             pdf_count: 0,
             youtube_count: 0,
             supervisor: None,

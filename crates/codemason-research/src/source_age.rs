@@ -230,6 +230,37 @@ impl TryFrom<String> for AgeSpan {
     }
 }
 
+/// A span counted back from one instant: the start of the run it limits.
+///
+/// Every pass of a run shares one window, so the run has one cut-off date
+/// however long it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgeWindow {
+    /// The `--age` span.
+    pub span: AgeSpan,
+    /// The instant the span is counted back from: the run's start.
+    pub now: DateTime<Utc>,
+}
+
+impl AgeWindow {
+    /// The oldest admitted publication date, as `YYYY-MM-DD`.
+    #[must_use]
+    pub fn cutoff_date(&self) -> String {
+        self.span.oldest_allowed_date(self.now)
+    }
+
+    /// The sentence a report states its time span with.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        format!(
+            "Sources published from {} to {} (`--age {}`).",
+            self.cutoff_date(),
+            self.now.format("%Y-%m-%d"),
+            self.span
+        )
+    }
+}
+
 /// Why a `--age` span could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgeSpanError {

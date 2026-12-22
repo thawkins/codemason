@@ -34,6 +34,7 @@ impl ResearchSession {
         template_body: Option<String>,
         seed_sources: Vec<Source>,
         seed_queries: Vec<String>,
+        age_window: Option<crate::source_age::AgeWindow>,
         observer: Arc<dyn SessionObserver>,
         router: &mut TierRouter,
         router_observer: &dyn TierRouterObserver,
@@ -64,6 +65,7 @@ impl ResearchSession {
                     .collect_supervisor_research(
                         topic,
                         config,
+                        age_window,
                         brief,
                         &observer,
                         router,
@@ -207,6 +209,7 @@ impl ResearchSession {
                 synth_outcome,
                 brief,
                 queries: seed_queries,
+                time_span: age_window,
                 output_format: config.output.output_format,
                 comparison_table,
                 evaluate: config.evaluate,
@@ -234,6 +237,7 @@ impl ResearchSession {
         &self,
         topic: &str,
         config: &SessionConfig,
+        age_window: Option<crate::source_age::AgeWindow>,
         brief: Option<&str>,
         observer: &Arc<dyn SessionObserver>,
         router: &mut TierRouter,
@@ -331,7 +335,7 @@ impl ResearchSession {
             .provider_stats()
             .unwrap_or_else(|| Arc::new(crate::provider_stats::ProviderCallStats::new()));
         let researcher_web = self.web.clone().map(|w| {
-            let w = researcher_web_settings(w, config);
+            let w = researcher_web_settings(w, config, age_window);
             let w = match &search_budget {
                 Some(budget) => w.with_search_budget(budget.clone()),
                 None => w,

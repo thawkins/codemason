@@ -78,6 +78,9 @@ pub const REQUIRED_SECTIONS: &[&str] = &[
 /// before committing them to disk.
 #[derive(Debug, Clone)]
 pub struct ResearchDocument {
+    /// The sentence stating the run's `--age` time span, printed directly
+    /// under the topic. `None` without `--age`.
+    pub time_span: Option<String>,
     /// The item this document belongs to.
     pub item: ResearchItem,
     /// Rendered under `## Executive Summary` in the report layout. In the
@@ -1543,6 +1546,14 @@ use layout::{
     push_qa_sections, push_references_index, push_search_engine_summary, push_search_queries,
 };
 
+/// The line under the topic stating the run's `--age` time span, if it had one.
+fn push_time_span(body: &mut String, doc: &ResearchDocument) {
+    if let Some(line) = &doc.time_span {
+        body.push_str(line);
+        body.push_str("\n\n");
+    }
+}
+
 /// Build the body of a legacy multi-section `RESEARCH.md` report.
 ///
 /// This preserves the original section order: Topic, Search Queries, Executive
@@ -1562,6 +1573,7 @@ fn assemble_report_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Topic\n\n");
     body.push_str(topic.trim());
     body.push_str("\n\n");
+    push_time_span(&mut body, doc);
 
     // -- Research Brief (FR-004 / T-004) -------------------------------
     if let Some(brief) = doc.brief.as_deref().filter(|b| !b.is_empty()) {
@@ -1683,6 +1695,7 @@ fn assemble_newsletter_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Topic\n\n");
     body.push_str(strip_control_chars(topic).trim());
     body.push_str("\n\n");
+    push_time_span(&mut body, doc);
 
     // -- Executive Summary -------------------------------------------------
     body.push_str("## Executive Summary\n\n");
@@ -1759,9 +1772,11 @@ fn assemble_imrad_body(doc: &ResearchDocument, topic: &str) -> String {
     body.push_str("## Introduction\n\n");
     if topic.trim().is_empty() {
         body.push_str("_(no research topic specified)_\n\n");
+        push_time_span(&mut body, doc);
     } else {
         body.push_str(strip_control_chars(topic).trim());
         body.push_str("\n\n");
+        push_time_span(&mut body, doc);
         // -- Research Brief (FR-004 / T-004) ------------------------------
         if let Some(brief) = doc.brief.as_deref().filter(|b| !b.is_empty()) {
             body.push_str("### Research Brief\n\n");
@@ -1858,6 +1873,7 @@ fn assemble_comparison_table_body(doc: &ResearchDocument, topic: &str) -> String
     body.push_str("## Topic\n\n");
     body.push_str(topic.trim());
     body.push_str("\n\n");
+    push_time_span(&mut body, doc);
 
     if let Some(brief) = doc.brief.as_deref().filter(|b| !b.is_empty()) {
         body.push_str("## Research Brief\n\n");
@@ -1967,6 +1983,7 @@ fn placeholder_document(
         placeholder.output_format = Some(output_format.as_str().to_string());
     }
     ResearchDocument {
+        time_span: None,
         item: placeholder,
         summary: String::new(),
         findings: Vec::new(),

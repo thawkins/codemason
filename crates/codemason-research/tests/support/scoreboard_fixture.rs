@@ -33,6 +33,7 @@ pub fn sample_item() -> ResearchItem {
 /// Build an empty [`ResearchDocument`] in the given output format.
 pub fn empty_doc(item: ResearchItem, output_format: OutputFormat) -> ResearchDocument {
     ResearchDocument {
+        time_span: None,
         item,
         summary: String::new(),
         findings: Vec::new(),

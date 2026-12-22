@@ -35,6 +35,7 @@ fn comparison_doc(table: Option<&str>) -> ResearchDocument {
         author: None,
     });
     ResearchDocument {
+        time_span: None,
         item,
         summary: "A and B were compared.".into(),
         findings: vec!["A is faster than B [#1].".into()],

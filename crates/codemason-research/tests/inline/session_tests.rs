@@ -3192,7 +3192,7 @@ async fn iterative_pass_applies_run_web_settings() {
     cfg.analysis.iterations = Some(2);
 
     session
-        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver), None, None)
+        .run_iterative_pass("rust async", &cfg, Arc::new(NoopObserver), None, None, None)
         .await
         .unwrap();
 
@@ -3226,7 +3226,7 @@ async fn run_analysis_applies_synthesis_cap_before_indexing_sources() {
     cfg.analysis.max_synthesis_sources = Some(2);
 
     let name = ResearchName::try_new("r04").unwrap();
-    let mut state = ResearchSession::new_run_state(name, "R04", &cfg);
+    let mut state = ResearchSession::new_run_state(name, "R04", &cfg, chrono::Utc::now());
     state.sources = ["a", "b", "c"]
         .iter()
         .map(|id| Source::Spec {
@@ -3320,7 +3320,7 @@ async fn researcher_web_settings_requires_the_tier_threshold_from_the_vault() {
     let web = WebGatherer::new(log.clone(), fetch).with_vault(Arc::new(vault));
     let config = SessionConfig::default();
     assert!(config.engine.tier.sufficient_sources() > 1);
-    let web = researcher_web_settings(web, &config);
+    let web = researcher_web_settings(web, &config, None);
     let _ = web
         .gather_with_observer("rust async runtime", 5, None)
         .await;

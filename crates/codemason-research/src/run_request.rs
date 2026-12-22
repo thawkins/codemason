@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-use crate::recipe::RecipeOptions;
+use crate::recipe::{RecipeOptions, ResearchKind, report_plan};
 use crate::run_config::{Depth, OutputFormat, ResearchMode, Tier};
 use crate::session::{
     AnalysisConfig, InputConfig, LocalConfig, ModelConfig, OutputConfig, ResilienceConfig,
@@ -560,7 +560,7 @@ pub fn build_session_config(
         None => OutputFormat::Report,
     };
 
-    SessionConfig {
+    let mut session = SessionConfig {
         input: InputConfig {
             topic: req.topic.clone(),
             from_urls: req.from_urls.clone(),
@@ -599,6 +599,7 @@ pub fn build_session_config(
                 .or(Some(DEFAULT_WEB_PHASE_TIMEOUT_SECS)),
             max_search_calls: req.max_search_calls.or(limits.max_search_calls),
             max_queries,
+            pages_per_query: None,
             max_age: req.max_age,
             domain_filter: req.domain_filter.clone(),
         },
@@ -707,6 +708,56 @@ pub fn build_session_config(
         review_plan_timeout_secs: 0,
         collection: req.collection.clone(),
         tags: req.tags.clone(),
+    };
+    apply_report_plan(&mut session, req, &limits);
+    session
+}
+
+/// Set a report's limits from the depth table ([`report_plan`]).
+///
+/// Each number is the typed flag, else the `research.limits` value, else the
+/// table's. `config` already holds the first two, or today's default. Standard
+/// is that default, and a run without `--depth` is standard, so only shallow
+/// and deep change anything. Supervisor and competitive runs, and the other
+/// research types, do not use the table.
+fn apply_report_plan(
+    config: &mut SessionConfig,
+    req: &ResearchRunRequest,
+    limits: &codemason_config::ResearchLimitsConfig,
+) {
+    if config.recipe.kind != ResearchKind::Report || config.engine.mode != ResearchMode::Tiered {
+        return;
+    }
+    let Some(depth) = config.analysis.depth else {
+        return;
+    };
+    let plan = report_plan(depth);
+    if req.tier.as_deref().and_then(Tier::parse).is_none() {
+        config.engine.tier = plan.tier;
+    }
+    config.web.web_phase_timeout_secs = req
+        .web_phase_timeout_secs
+        .or(limits.web_phase_timeout_secs)
+        .or(Some(plan.web_secs));
+    match depth {
+        Depth::Shallow => {
+            config.web.pages_per_query = plan.pages_per_query;
+            // `research.max_queries` and `research.max_findings` always hold a
+            // value, so the smaller of it and the table applies; 0 (unbounded)
+            // is the larger. A typed flag wins outright.
+            let smaller = |configured: usize, table: usize| match configured {
+                0 => table,
+                n => n.min(table),
+            };
+            if req.max_queries.is_none() {
+                config.web.max_queries = smaller(config.web.max_queries, plan.max_queries);
+            }
+            if req.max_findings.is_none() {
+                config.analysis.max_findings =
+                    smaller(config.analysis.max_findings, plan.max_findings);
+            }
+        }
+        Depth::Standard | Depth::Deep => {}
     }
 }
 

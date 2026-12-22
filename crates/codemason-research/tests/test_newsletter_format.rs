@@ -56,6 +56,7 @@ fn newsletter_doc() -> ResearchDocument {
         author: None,
     });
     ResearchDocument {
+        time_span: None,
         item,
         summary: "The sources agree that A is fast [#1].".into(),
         findings: vec![
