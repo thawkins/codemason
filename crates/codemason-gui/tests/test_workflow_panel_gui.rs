@@ -19,8 +19,8 @@ use codemason_gui::dock::PaneId;
 use codemason_gui::keys::default_keymap;
 use codemason_gui::material::step_card;
 use codemason_gui::panels::workflow::{
-    APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, NO_RUNS, NOTE_LABEL, OPEN_SESSION, REJECT,
-    RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
+    ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, NO_RUNS, NOTE_LABEL,
+    OPEN_SESSION, REJECT, RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
 };
 use codemason_storage::{
     DecideOutcome, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
@@ -398,6 +398,33 @@ fn enter_after_a_focused_button_went_away_does_not_send_the_draft() {
     rig.tab_to(Role::Button, APPROVE);
     rig.approve_elsewhere("accept");
     assert!(rig.harness.query_by_label(APPROVE).is_none());
+    rig.enter_keeps_the_draft();
+}
+
+#[test]
+fn typing_a_note_goes_on_after_someone_else_decided() {
+    let mut rig = rig();
+    rig.type_draft();
+    rig.tab_to(Role::MultilineTextInput, NOTE_LABEL);
+    rig.harness.event(egui::Event::Text("looks ".into()));
+    rig.harness.run_steps(3);
+    rig.approve_elsewhere("accept");
+    rig.harness.get_by_label(ALREADY_DECIDED);
+    for button in [APPROVE, REJECT] {
+        assert!(rig.harness.query_by_label(button).is_none(), "{button}");
+    }
+    rig.harness.event(egui::Event::Text("good".into()));
+    rig.harness.run_steps(3);
+    rig.enter_keeps_the_draft();
+    let steps = rig.app().storage.workflow_steps("run-a").expect("steps");
+    let accept = steps.iter().find(|s| s.step == "accept").expect("accept");
+    assert_eq!(accept.output.as_deref().unwrap_or(""), "");
+
+    // The field goes when the person leaves it, and what was typed with it.
+    rig.press(Key::Escape);
+    assert!(rig.harness.query_by_label(NOTE_LABEL).is_none());
+    assert!(rig.harness.query_by_label(ALREADY_DECIDED).is_none());
+    assert_eq!(rig.app().workflow_pane.note, "");
     rig.enter_keeps_the_draft();
 }
 
@@ -1200,4 +1227,311 @@ fn a_walled_in_step_keeps_its_link() {
     let label = texts.iter().find(|(text, _)| text == "failed");
     let (_, label) = label.expect("the label");
     assert!(cards.iter().all(|(_, card)| !card.intersects(*label)));
+}
+
+/// The id of step `n` of a [`chain`].
+fn nth(n: usize) -> String {
+    format!("s{n:02}")
+}
+
+/// `steps` steps in a row, each leading to the next when done, with these
+/// links on top. With `repeat`, the last but two is a check that repeats from
+/// the second.
+fn chain(steps: usize, more: impl Iterator<Item = (usize, usize)>, repeat: bool) -> Value {
+    let check = steps - 3;
+    let mut all = serde_json::Map::new();
+    for n in 0..steps {
+        let step = if repeat && n == check {
+            json!({
+                "type": "check",
+                "run": "true",
+                "repeat": { "from": nth(1), "max_attempts": 3 },
+            })
+        } else {
+            json!({ "type": "command", "run": "true" })
+        };
+        all.insert(nth(n), step);
+    }
+    let link = |from: usize, on: &str, to: usize| {
+        let on = match on {
+            "done" if repeat && from == check => "confirmed",
+            "failed" if repeat && from == check => "uncertain",
+            _ => on,
+        };
+        json!({ "from": nth(from), "on": on, "to": nth(to) })
+    };
+    let next = (1..steps).map(|to| link(to - 1, "done", to));
+    let more = more.map(|(from, to)| link(from, "failed", to));
+    flow(Value::Object(all), next.chain(more).collect())
+}
+
+/// The pane over `source`, in a window so large that Fit does not shrink it.
+fn whole_graph(source: &Value, columns: usize) -> Harness<'static, App> {
+    pane(
+        egui::vec2(240.0f32.mul_add(columns as f32, 400.0), 5000.0),
+        |app| {
+            let steps = vec![attempt(&nth(0), 1, WorkflowStepStatus::Running, None)];
+            let run = view(&source.to_string(), DisplayStatus::Running, steps, true);
+            assert!(run.graph.is_ok(), "{:?}", run.graph);
+            show(app, run, &nth(0));
+        },
+    )
+}
+
+/// Checks the drawing of `source`: each link is there and crosses no card, its
+/// label is on it, and near its start when others share its line, no label covers a card or another label, and
+/// only links with a common end share a line.
+fn assert_readable(source: &Value, columns: usize) {
+    let harness = whole_graph(source, columns);
+    let mut expected: Vec<(String, String)> = source["links"]
+        .as_array()
+        .expect("links")
+        .iter()
+        .map(|link| {
+            let id = |key: &str| link[key].as_str().expect("an id").to_string();
+            (id("from"), id("to"))
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(clear_links(&harness), expected);
+
+    let cards = cards(&harness);
+    let mut graph = egui::Rect::NOTHING;
+    for (_, card) in &cards {
+        graph = graph.union(*card);
+    }
+    let names = [
+        "done",
+        "failed",
+        "confirmed",
+        "uncertain",
+        "contradicted, max 3",
+    ];
+    let labels: Vec<(String, egui::Rect)> = painted(&harness)
+        .into_iter()
+        .filter(|(text, _)| names.contains(&text.as_str()))
+        .collect();
+    for (n, (text, label)) in labels.iter().enumerate() {
+        for (step, card) in &cards {
+            assert!(!card.intersects(*label), "{text} at {label} covers {step}");
+        }
+        for (other, at) in &labels[..n] {
+            assert!(!at.intersects(*label), "{text} and {other} at {label}");
+        }
+    }
+
+    let links = solid_links(&harness);
+    let step_at = |at: egui::Pos2| {
+        let card = cards.iter().find(|(_, card)| card.expand(0.5).contains(at));
+        card.expect("a card").0.clone()
+    };
+    for points in &links {
+        // A curve has its line to itself, so its label can be anywhere on it. A
+        // link around cards has its label where it turns into its lane.
+        let turn = (points.len() < 12).then(|| points[4]);
+        let named = labels.iter().any(|(_, label)| {
+            let near = turn.is_none_or(|turn| label.distance_to_pos(turn) < 240.0);
+            near && (points.windows(2))
+                .any(|leg| egui::Rect::from_two_pos(leg[0], leg[1]).intersects(*label))
+        });
+        assert!(named, "{} has no label near it", step_at(points[0]));
+    }
+    // Curves have no straight legs along an axis.
+    let legs: Vec<(usize, egui::Rect)> = (links.iter().enumerate())
+        .filter(|(_, points)| points.len() < 12)
+        .flat_map(|(link, points)| {
+            points
+                .windows(2)
+                .map(move |leg| (link, egui::Rect::from_two_pos(leg[0], leg[1])))
+        })
+        .collect();
+    for (n, (a, first)) in legs.iter().enumerate() {
+        for (b, second) in &legs[..n] {
+            let along = |one: egui::Rect, other: egui::Rect| {
+                one.width() < 0.01
+                    && other.width() < 0.01
+                    && (one.left() - other.left()).abs() < 0.4
+                    && one.top().max(other.top()) + 1.0 < one.bottom().min(other.bottom())
+            };
+            let turned = |leg: egui::Rect| {
+                egui::Rect::from_min_max(
+                    leg.min.to_vec2().yx().to_pos2(),
+                    leg.max.to_vec2().yx().to_pos2(),
+                )
+            };
+            if a == b || !(along(*first, *second) || along(turned(*first), turned(*second))) {
+                continue;
+            }
+            let ends = |link: usize| {
+                let points = &links[link];
+                (step_at(points[0]), step_at(points[points.len() - 1]))
+            };
+            let (a, b) = (ends(*a), ends(*b));
+            assert!(a.0 == b.0 || a.1 == b.1, "{a:?} and {b:?} share {first}");
+        }
+    }
+}
+
+#[test]
+fn any_number_of_links_into_one_step_stays_readable() {
+    for steps in [9, 14, 40] {
+        for repeat in [false, true] {
+            let last = steps - 1;
+            let source = chain(steps, (0..last).map(|from| (from, last)), repeat);
+            assert_readable(&source, steps);
+        }
+    }
+}
+
+#[test]
+fn any_number_of_links_out_of_one_step_stays_readable() {
+    for steps in [9, 14, 40] {
+        for repeat in [false, true] {
+            let source = chain(steps, (1..steps).map(|to| (0, to)), repeat);
+            assert_readable(&source, steps);
+        }
+    }
+}
+
+#[test]
+fn links_past_each_other_stay_readable() {
+    // Every step to every later one.
+    let all = (0..12).flat_map(|from| (from + 1..12).map(move |to| (from, to)));
+    assert_readable(&chain(12, all, true), 12);
+}
+
+#[test]
+fn links_between_rows_stay_readable() {
+    // Four rows of five steps from `s00`. Each step but the last of a row fails
+    // to one last step, and `s00` leads to each.
+    let mut steps = serde_json::Map::new();
+    let mut links = Vec::new();
+    let command = json!({ "type": "command", "run": "true" });
+    steps.insert(nth(0), command.clone());
+    steps.insert(nth(99), command.clone());
+    for row in 0..4 {
+        for column in 1..=5 {
+            let n = row * 5 + column;
+            let step = if column == 4 {
+                // Each row repeats from its start.
+                json!({
+                    "type": "check",
+                    "run": "true",
+                    "repeat": { "from": nth(row * 5 + 1), "max_attempts": 3 },
+                })
+            } else {
+                command.clone()
+            };
+            steps.insert(nth(n), step);
+            let from = if column == 1 { 0 } else { n - 1 };
+            let on = if column == 5 { "confirmed" } else { "done" };
+            links.push(json!({ "from": nth(from), "on": on, "to": nth(n) }));
+            let on = if column == 4 { "uncertain" } else { "failed" };
+            links.push(json!({ "from": nth(n), "on": on, "to": nth(99) }));
+            if column > 1 {
+                links.push(json!({ "from": nth(0), "on": "failed", "to": nth(n) }));
+            }
+        }
+    }
+    let source = flow(Value::Object(steps), links.into());
+    assert_readable(&source, 7);
+}
+
+/// The dashed links as painted, as the rects of their dashes.
+fn dashes(harness: &Harness<'_, App>) -> Vec<egui::Rect> {
+    fn collect(shape: &egui::Shape, into: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::LineSegment { points, .. } => {
+                into.push(egui::Rect::from_two_pos(points[0], points[1]));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
+            _ => {}
+        }
+    }
+    let mut all = Vec::new();
+    for clipped in &harness.output().shapes {
+        collect(&clipped.shape, &mut all);
+    }
+    all
+}
+
+#[test]
+fn a_repeat_link_between_rows_crosses_no_card() {
+    // `s00` leads to four rows of three; the check that ends the first row
+    // comes from every row, and repeats from the start of the third.
+    let command = json!({ "type": "command", "run": "true" });
+    let mut steps = serde_json::Map::new();
+    let mut links = Vec::new();
+    steps.insert(nth(0), command.clone());
+    for row in 0..4 {
+        for column in 1..=2 {
+            let n = row * 2 + column;
+            steps.insert(nth(n), command.clone());
+            let from = if column == 1 { 0 } else { n - 1 };
+            links.push(json!({ "from": nth(from), "on": "done", "to": nth(n) }));
+        }
+        let check = json!({
+            "type": "check",
+            "run": "true",
+            "repeat": { "from": nth(5), "max_attempts": 3 },
+        });
+        steps.insert(nth(20 + row), check);
+        links.push(json!({ "from": nth(6), "on": "done", "to": nth(20 + row) }));
+    }
+    let harness = whole_graph(&flow(Value::Object(steps), links.into()), 4);
+    let cards = cards(&harness);
+    let all = cards
+        .iter()
+        .fold(egui::Rect::NOTHING, |all, (_, card)| all.union(*card));
+    let dashes: Vec<_> = dashes(&harness)
+        .into_iter()
+        .filter(|dash| all.expand(200.0).contains_rect(*dash))
+        .collect();
+    assert!(dashes.len() > 40, "{}", dashes.len());
+    for dash in dashes {
+        for (step, card) in &cards {
+            assert!(!card.shrink(1.0).intersects(dash), "{dash} crosses {step}");
+        }
+    }
+}
+
+#[test]
+fn no_line_is_painted_over_a_label() {
+    fn order(shape: &egui::Shape, into: &mut Vec<&'static str>) {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == "failed" => into.push("label"),
+            egui::Shape::Path(path) if !path.closed && path.points.len() == 10 => {
+                into.push("line");
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| order(shape, into)),
+            _ => {}
+        }
+    }
+    let harness = whole_graph(&chain(9, (1..9).map(|to| (0, to)), false), 9);
+    let mut painted = Vec::new();
+    for clipped in &harness.output().shapes {
+        order(&clipped.shape, &mut painted);
+    }
+    let last_line = painted.iter().rposition(|what| *what == "line");
+    let first_label = painted.iter().position(|what| *what == "label");
+    assert!(
+        last_line.expect("lines") < first_label.expect("labels"),
+        "{painted:?}"
+    );
+}
+
+#[test]
+fn many_links_between_two_columns_stay_readable() {
+    // `s00` leads to 40 steps in one column, and each of them to `s99`.
+    let steps: serde_json::Map<String, Value> = (0..=40)
+        .chain([99])
+        .map(|n| (nth(n), json!({ "type": "command", "run": "true" })))
+        .collect();
+    let links = (1..=40).flat_map(|n| {
+        [
+            json!({ "from": nth(0), "on": "failed", "to": nth(n) }),
+            json!({ "from": nth(n), "on": "failed", "to": nth(99) }),
+        ]
+    });
+    assert_readable(&flow(Value::Object(steps), links.collect()), 3);
 }

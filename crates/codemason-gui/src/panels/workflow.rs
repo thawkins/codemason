@@ -91,6 +91,12 @@ pub const STALE: &str = "The run could not be read again. What is shown can be o
 pub const DECISION_NEEDS_RESUME: &str =
     "The run is interrupted. A decision is kept, but the run goes on only after Resume.";
 
+/// Shown at the note of an approval that someone else has decided meanwhile.
+pub const ALREADY_DECIDED: &str = "This step is already decided. The note is not used.";
+
+/// The same when the approval ended without a decision.
+const NO_LONGER_WAITS: &str = "This step no longer waits for a decision. The note is not used.";
+
 /// The most rows of the step list on screen at once.
 const LIST_ROWS: usize = 6;
 
@@ -668,11 +674,12 @@ fn decision(
             rgb(palette.m3.on_surface),
         );
     }
+    let id = ui.scope_id().with("note");
     if !waits {
+        late_note(ui, palette, id, note, answered);
         return;
     }
     ui.add_space(space::XS);
-    let id = ui.scope_id().with("note");
     let field = outlined_text_area(ui, palette, id, NOTE_LABEL, note, 56.0, None, false);
     takes_keyboard(ui, &field);
     ui.horizontal_wrapped(|ui| {
@@ -691,6 +698,31 @@ fn decision(
         };
         *request = Some(Request::Act(action));
     });
+}
+
+/// The note field `id` of an approval that waits no more, for as long as it
+/// keeps the keyboard.
+///
+/// Someone who types a note while another person decides would type on into the
+/// prompt if the field went away. What is typed here is dropped when they leave.
+fn late_note(ui: &mut egui::Ui, palette: &Palette, id: Id, note: &mut String, answered: bool) {
+    let slot = id.with("late");
+    if !ui.memory(|m| m.has_focus(id)) {
+        if ui.data_mut(|d| d.remove_temp::<bool>(slot)).is_some() {
+            note.clear();
+        }
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(slot, true));
+    let why = if answered {
+        ALREADY_DECIDED
+    } else {
+        NO_LONGER_WAITS
+    };
+    paragraph(ui, why, text_size::BODY, rgb(palette.m3.on_surface));
+    ui.add_space(space::XS);
+    let field = outlined_text_area(ui, palette, id, NOTE_LABEL, note, 56.0, None, false);
+    takes_keyboard(ui, &field);
 }
 
 /// An attempt before the latest: a button that opens and closes what it left.
