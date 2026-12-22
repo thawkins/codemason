@@ -569,6 +569,9 @@ fn cancel_asks_first() {
     let mut rig = rig();
     rig.click(CANCEL_RUN);
     rig.harness.get_by_label(CONFIRM_CANCEL_RUN);
+    // Drawn as plain text, so Markdown marks would be seen.
+    rig.harness
+        .get_by_label_contains("Run run-a of \"flow\" stops");
     rig.press(Key::Escape);
     assert!(rig.harness.query_by_label(CONFIRM_CANCEL_RUN).is_none());
     assert!(!rig.app().workflow_action_running());

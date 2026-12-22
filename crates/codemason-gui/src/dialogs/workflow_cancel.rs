@@ -99,7 +99,7 @@ pub fn show(ctx: &egui::Context, app: &mut App, palette: &Palette) {
         return;
     };
     let body = format!(
-        "Run {} of `{}` stops, and so do its running steps. A cancelled run cannot be resumed.",
+        "Run {} of \"{}\" stops, and so do its running steps. A cancelled run cannot be resumed.",
         short_run_id(&run.id),
         one_line(&run.name),
     );
