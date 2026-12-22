@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 /// Default number of days a message is kept once retention is enabled.
 pub const DEFAULT_MESSAGE_DAYS: u32 = 14;
+/// Default number of days an activity-log run is kept once retention is
+/// enabled.
+pub const DEFAULT_ACTIVITY_DAYS: u32 = 30;
 /// Default number of days an Auto-fix event row is kept.
 pub const DEFAULT_AUTOFIX_DAYS: u32 = 30;
 /// Default number of commits per binding whose Auto-fix rows are kept
@@ -58,6 +61,15 @@ pub struct RetentionConfig {
     /// store.
     #[serde(default = "default_message_days")]
     pub message_days: u32,
+    /// Days an activity-log run is retained after its last event before
+    /// expiry (FR-016). Default: 30.
+    ///
+    /// Applied at startup only while [`RetentionConfig::enabled`] is set: a
+    /// run holds the model messages and tool results of a turn, the same
+    /// transcript data message retention guards, so it follows the same
+    /// opt-in. Must be at least 1, for the reason `message_days` must.
+    #[serde(default = "default_activity_days")]
+    pub activity_days: u32,
     /// Days an Auto-fix event row is retained before expiry. Default: 30.
     ///
     /// Auto-fix writes one row per item it acted on, per commit, so a
@@ -82,6 +94,7 @@ impl Default for RetentionConfig {
         Self {
             enabled: false,
             message_days: DEFAULT_MESSAGE_DAYS,
+            activity_days: DEFAULT_ACTIVITY_DAYS,
             autofix_days: DEFAULT_AUTOFIX_DAYS,
             autofix_commits: DEFAULT_AUTOFIX_COMMITS,
         }
@@ -94,30 +107,57 @@ impl RetentionConfig {
     pub fn is_default(&self) -> bool {
         !self.enabled
             && self.message_days == DEFAULT_MESSAGE_DAYS
+            && self.activity_days == DEFAULT_ACTIVITY_DAYS
             && self.autofix_days == DEFAULT_AUTOFIX_DAYS
             && self.autofix_commits == DEFAULT_AUTOFIX_COMMITS
     }
 
+    /// How old an activity-log run's last event may be before startup
+    /// expires the run, or `None` while retention is disabled (FR-016).
+    ///
+    /// Also `None` for a zero-day window: nothing validates this block when
+    /// the config loads, so the window refuses a value that would expire
+    /// every run on every start ([`Self::validate`] reports it).
+    #[must_use]
+    pub fn activity_window(&self) -> Option<chrono::Duration> {
+        if self.enabled && self.activity_days > 0 {
+            Some(chrono::Duration::days(i64::from(self.activity_days)))
+        } else {
+            None
+        }
+    }
+
     /// Validate the retention settings and return a list of any problems.
     ///
-    /// A zero-day window would delete every message on every start, so it is
-    /// rejected rather than silently emptying the store.
+    /// A zero-day message or activity window would empty that store on every
+    /// start, so it is rejected rather than silently emptying the store.
     #[must_use]
     pub fn validate(&self) -> Vec<String> {
+        let mut problems = Vec::new();
         if self.message_days == 0 {
-            vec![
+            problems.push(
                 "storage.retention.message_days must be >= 1 (a zero-day window would \
                  delete every message on every start)"
                     .to_string(),
-            ]
-        } else {
-            Vec::new()
+            );
         }
+        if self.activity_days == 0 {
+            problems.push(
+                "storage.retention.activity_days must be >= 1 (a zero-day window would \
+                 expire every activity run on every start)"
+                    .to_string(),
+            );
+        }
+        problems
     }
 }
 
 fn default_message_days() -> u32 {
     DEFAULT_MESSAGE_DAYS
+}
+
+fn default_activity_days() -> u32 {
+    DEFAULT_ACTIVITY_DAYS
 }
 
 fn default_autofix_days() -> u32 {

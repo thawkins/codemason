@@ -1930,8 +1930,9 @@ so an untouched `codemason.json` round-trips byte-identically.
 
 | Field | Type | Default | Description |
 | ----- | ---- | ------- | ----------- |
-| `retention.enabled` | `bool` | `false` | Run age-based message expiry at startup and permit `/db prune` / `codemason db prune`. |
+| `retention.enabled` | `bool` | `false` | Run age-based message and activity-run expiry at startup and permit `/db prune` / `codemason db prune`. |
 | `retention.message_days` | `u32` | `14` | Days a message is kept. Must be `>= 1`; a zero-day window is rejected because it would empty the store on every start. |
+| `retention.activity_days` | `u32` | `30` | Days an activity-log run is kept after its last event (`/alog list`). Expired at startup while `enabled` is `true`. Must be `>= 1`; a zero-day window is skipped with a warning rather than expiring every run. |
 | `retention.autofix_days` | `u32` | `30` | Days an Auto-fix event row is kept. The commit a binding is currently on is never expired, whatever its age. |
 | `retention.autofix_commits` | `u32` | `50` | Newest commits per session whose Auto-fix rows are kept whatever their age, so a quiet binding does not lose its short history. |
 

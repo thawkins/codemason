@@ -163,8 +163,12 @@ Progress:
   - `ActivityLog::record_permission_decision`: resolved (owner decision
     2026-12-15). The permission stage now records each answered or timed-out
     prompt and each policy refusal; allows without a prompt are not logged.
-  - `ActivityLog::expire_runs_older_than` and `run_last_activity`: activity
-    runs are never expired (FR-016 retention).
+  - `ActivityLog::expire_runs_older_than`: resolved (owner decision
+    2026-12-15). Startup expires runs older than
+    `storage.retention.activity_days` (default 30) while
+    `storage.retention.enabled` is set, the same opt-in as messages.
+    `run_last_activity` is still unused: the expiry finds stale runs in one
+    query and never needed it.
   - `delete_initiative`: initiatives can be created and updated but never
     deleted.
 - `codemason-tools-core`: done. Removed `edit_log_summary` (superseded by

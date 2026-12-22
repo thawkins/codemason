@@ -92,6 +92,10 @@
 
 ### Added
 
+- Activity-log retention: with `storage.retention.enabled` set, startup now
+  expires activity runs with no events in `storage.retention.activity_days`
+  days (default 30), the same opt-in as message retention. Before, runs were
+  never expired and the activity database grew without limit.
 - Status bar: the **Details** popup gains a **LAZY** chip that turns lazy tool
   loading on or off, following the GCF toggle pattern. It reads on while
   `tools.lazy_load.mode` is `on` or `auto` and off when `off`; clicking runs the
