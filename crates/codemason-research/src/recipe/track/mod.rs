@@ -8,10 +8,31 @@
 //! page is about and whether the page says it ended; what follows from that is
 //! decided here.
 //!
-//! **Page dates decide.** Each run searches afresh and finds old pages again,
-//! so of two pages that disagree the later one is believed. A page with a date
-//! is believed before one without, and of two that are equal the first found
-//! is. A page has a date when [`Evidence::published`] holds a valid one.
+//! # Which page to believe
+//!
+//! Each run searches afresh and finds old pages again, so page dates decide,
+//! and the order in which pages were found must not. The rules, in order:
+//!
+//! 1. **Dates that count.** A page has the date in [`Evidence::published`]. One
+//!    more than a day after the run's edition cannot be right and counts as
+//!    none, in new and in recorded evidence; the one day allows for time
+//!    zones. New evidence is recorded without such a date.
+//! 2. **Pages with no say.** A page dated before the recorded value's page, or
+//!    before a later page that confirmed the value, has no say in that value.
+//!    A page that says a live item ended has none when it is dated before the
+//!    item's latest page.
+//! 3. **Rank.** Of the others the latest is believed, for a value as for
+//!    whether the item ended. A page with a date is before one without.
+//! 4. **Ties.** Of pages with the same date, or all without one, a page that
+//!    gives the recorded value or state is believed, so what is recorded
+//!    stays. When there is none, the first found is.
+//! 5. **An end without a date.** Rule 3 does not let a dated page outweigh an
+//!    undated one that says the item ended, unless the dated one reports it as
+//!    live and is from after the previous edition's day. Undated pages that
+//!    disagree about it are a tie by rule 4.
+//! 6. **Back.** An ended item is live again only when the page believed is
+//!    dated after the page that ended it, or after the day of the edition that
+//!    recorded the end when that page has no date.
 //!
 //! Depends on [`crate::recipe::evidence`] for the quote-checked values and
 //! how they are compared.
@@ -38,27 +59,51 @@ fn parse_day(text: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
 }
 
-/// The day the page of `evidence` was published, when it says so.
-fn page_day(evidence: &Evidence) -> Option<NaiveDate> {
-    evidence.published.as_deref().and_then(parse_day)
+/// Reads page dates as the run of one edition does.
+#[derive(Debug, Clone, Copy)]
+struct Dates {
+    /// The last day a page can have been published on.
+    last: Option<NaiveDate>,
 }
 
-/// The one of `pages` to believe: the latest, a dated one before an undated
-/// one, and the first of equals.
-///
-/// # Arguments
-/// * `pages` - in the order they were found.
-/// * `evidence` - the evidence that dates each.
-fn latest<'a, T>(
-    pages: impl IntoIterator<Item = &'a T>,
-    evidence: impl Fn(&T) -> &Evidence,
-) -> Option<&'a T> {
-    pages.into_iter().reduce(|best, page| {
+impl Dates {
+    /// The dates that count in the run of `edition`.
+    fn of_run(edition: &Edition) -> Self {
+        // One day more, for time zones ahead of the edition's.
+        let last = parse_day(&edition.date).and_then(|day| day.succ_opt());
+        Self { last }
+    }
+
+    /// The day `text` states, unless it is not a date or cannot be right.
+    fn day(self, text: &str) -> Option<NaiveDate> {
+        parse_day(text).filter(|day| self.last.is_none_or(|last| *day <= last))
+    }
+
+    /// The day the page of `evidence` was published, when it says so.
+    fn page(self, evidence: &Evidence) -> Option<NaiveDate> {
+        evidence.published.as_deref().and_then(|day| self.day(day))
+    }
+
+    /// The highest of `pages` by rank: the latest, and any dated one before one
+    /// without a date. Of equals the first that `keeps` what is recorded, or
+    /// else the first.
+    ///
+    /// # Arguments
+    /// * `pages` - in the order they were found.
+    /// * `evidence` - the evidence that dates each.
+    /// * `keeps` - whether a page gives what is recorded.
+    fn highest<'a, T>(
+        self,
+        pages: impl IntoIterator<Item = &'a T>,
+        evidence: impl Fn(&T) -> &Evidence,
+        keeps: impl Fn(&T) -> bool,
+    ) -> Option<&'a T> {
         // `None` is less than any day.
-        if page_day(evidence(page)) > page_day(evidence(best)) {
-            page
-        } else {
-            best
-        }
-    })
+        let rank = |page: &T| (self.page(evidence(page)), keeps(page));
+        pages.into_iter().reduce(
+            |best, page| {
+                if rank(page) > rank(best) { page } else { best }
+            },
+        )
+    }
 }

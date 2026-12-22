@@ -385,6 +385,74 @@ fn test_detail_recorded_for_the_first_time_is_not_a_change() {
     assert_eq!(next.items[0].details["price"].value, "$20");
 }
 
+#[test]
+fn test_search_order_cannot_flip_a_value() {
+    for day in ["", "2026-12-12"] {
+        let pages = vec![price("$25", day), price("$30", day), price("20 usd", day)];
+        let reversed: Vec<Found> = pages.iter().rev().cloned().collect();
+        // None gives the recorded value: the first found wins, once.
+        let (second, changes) = run(&priced("$20", "2026-12-10"), pages);
+        assert_eq!(only_change(&changes), ("$20", "$25"), "{day}");
+        // The next run finds the same pages the other way round.
+        let (third, changes) = run(&second, reversed);
+        assert_eq!((changes.changed.len(), changes.unchanged), (0, 1), "{day}");
+        assert_eq!(third.items[0].details, second.items[0].details);
+    }
+}
+
+// Dates that cannot be right. The run is on the 22nd.
+
+#[test]
+fn test_date_after_the_next_day_counts_as_none() {
+    // One day later is another time zone.
+    for (day, wanted) in [("2026-12-23", "$1"), ("2026-12-24", "$2")] {
+        let reports = vec![price("$1", day), price("$2", "2026-12-20")];
+        let (_, changes) = run(&priced("$20", "2026-12-10"), reports);
+        assert_eq!(only_change(&changes), ("$20", wanted), "{day}");
+    }
+    // Nor does it bring an item back, or outweigh an end.
+    let (next, _) = run(&ended("2026-12-10"), vec![found("GPT-X", "2027-01-01")]);
+    assert!(next.items[0].ended);
+}
+
+#[test]
+fn test_date_that_counts_as_none_is_not_recorded() {
+    // Recorded, it would come to count once that day has passed.
+    let later = "2026-12-24";
+    for previous in [snapshot(&[]), priced("$20", "2026-12-10")] {
+        let (next, _) = run(&previous, vec![price("$25", later)]);
+        let gpt = &next.items[0];
+        assert_eq!(gpt.details["price"].value, "$25");
+        assert_eq!(gpt.details["price"].published, None);
+        assert!(gpt.evidence.iter().all(|page| page.published.is_none()));
+    }
+}
+
+#[test]
+fn test_recorded_date_after_the_next_day_counts_as_none() {
+    let (_, changes) = run(
+        &priced("$20", "2027-06-01"),
+        vec![price("$25", "2026-12-20")],
+    );
+    assert_eq!(only_change(&changes), ("$20", "$25"));
+
+    let mut confirmed = priced("$20", "2026-12-01");
+    confirmed.items[0]
+        .detail_dates
+        .insert("price".into(), "2027-06-01".into());
+    let (_, changes) = run(&confirmed, vec![price("$25", "2026-12-20")]);
+    assert_eq!(only_change(&changes), ("$20", "$25"));
+
+    // It does not shield the item from its end, nor hold it there.
+    let previous = priced("$20", "2027-06-01");
+    let matched = match_items(&previous.items, vec![end("2026-12-20")]);
+    assert_eq!(items_to_recheck(&previous, &matched, &edition(2)).len(), 0);
+    let (_, changes) = run(&previous, vec![end("2026-12-20")]);
+    assert_eq!(changes.removed.len(), 1);
+    let (next, _) = run(&ended("2027-06-01"), vec![found("GPT-X", "2026-12-23")]);
+    assert!(!next.items[0].ended);
+}
+
 // Removed.
 
 #[test]
@@ -422,7 +490,7 @@ fn test_old_page_saying_it_ended_does_not_count() {
     let previous = priced("$20", "2026-12-10");
     let matched = match_items(&previous.items, vec![end("2026-12-09")]);
     // It is as if nothing was found: the item is looked up again.
-    assert_eq!(items_to_recheck(&previous, &matched).len(), 1);
+    assert_eq!(items_to_recheck(&previous, &matched, &edition(2)).len(), 1);
     let (next, changes) = compare(&previous, matched, BTreeMap::new(), 30, edition(2));
     assert_eq!(changes.removed.len(), 0);
     assert_eq!(changes.unconfirmed.len(), 1);
@@ -446,9 +514,12 @@ fn test_latest_page_decides_whether_it_ended() {
     for (live_day, end_day, removed) in [
         ("2026-12-11", "2026-12-12", 1),
         ("2026-12-12", "2026-12-11", 0),
-        ("2026-12-11", "", 0),
+        // An end without a date yields only to a page from after the last
+        // edition, which was on the 22nd.
+        ("2026-12-11", "", 1),
+        ("2026-12-22", "", 1),
+        ("2026-12-23", "", 0),
         ("", "2026-12-11", 1),
-        ("", "", 0),
     ] {
         let mut gone = end(end_day);
         gone.details
@@ -478,6 +549,48 @@ fn test_ended_stays_in_the_snapshot() {
         assert_eq!(next.items[0].misses, 0);
         assert_eq!(changes, Changes::default());
     }
+}
+
+#[test]
+fn test_item_keeps_its_state_when_equal_pages_disagree() {
+    for day in ["", "2026-12-12"] {
+        let live = found("GPT-X", day);
+        for reports in [vec![live.clone(), end(day)], vec![end(day), live]] {
+            let (_, changes) = run(&priced("$20", "2026-12-10"), reports.clone());
+            assert_eq!((changes.removed.len(), changes.unchanged), (0, 1), "{day}");
+            let (next, changes) = run(&ended("2026-12-10"), reports);
+            assert!(next.items[0].ended, "{day}");
+            assert_eq!(changes, Changes::default(), "{day}");
+        }
+    }
+}
+
+#[test]
+fn test_undated_end_yields_to_an_undated_page_also_beside_an_older_one() {
+    let reports = vec![found("GPT-X", "2026-12-11"), end(""), found("GPT-X", "")];
+    let (_, changes) = run(&priced("$20", "2026-12-10"), reports);
+    assert_eq!((changes.removed.len(), changes.unchanged), (0, 1));
+}
+
+#[test]
+fn test_new_item_takes_the_state_of_the_first_of_equal_pages() {
+    for (reports, ended) in [
+        (vec![found("GPT-X", ""), end("")], false),
+        (vec![end(""), found("GPT-X", "")], true),
+    ] {
+        let (_, changes) = run(&snapshot(&[]), reports);
+        assert_eq!(changes.added[0].ended, ended);
+    }
+}
+
+#[test]
+fn test_undated_end_keeps_an_ended_item_from_coming_back() {
+    let live = |day| found("GPT-X", day);
+    let previous = ended("2026-12-10");
+    let (next, _) = run(&previous, vec![live("2026-12-15"), end("")]);
+    assert!(next.items[0].ended);
+    let (next, _) = run(&previous, vec![live("2026-12-23"), end("")]);
+    assert!(!next.items[0].ended);
 }
 
 // Back.
@@ -591,7 +704,7 @@ fn test_items_to_recheck_are_live_unmatched_and_in_order() {
     }
     items[4].ended = true;
     let matched = match_items(items, vec![found("F", "")]);
-    let order = items_to_recheck(&previous, &matched);
+    let order = items_to_recheck(&previous, &matched, &edition(2));
     let order: Vec<&str> = order.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(order, ["d", "c", "b", "a"]);
 }
@@ -608,7 +721,7 @@ fn test_pages_of_an_item_are_kept_once_and_not_without_end() {
         report
     };
     // The latest page first, then the earliest, then others twice.
-    for (site, day) in [(1, 28), (2, 1)]
+    for (site, day) in [(1, 22), (2, 1)]
         .into_iter()
         .chain((3..20).chain(3..20).map(|n| (n, n)))
     {

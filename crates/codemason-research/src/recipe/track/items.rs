@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::page_day;
+use super::Dates;
 use super::snapshot::Edition;
 use crate::recipe::evidence::{Evidence, same_value};
 
@@ -165,20 +165,24 @@ pub fn match_items(earlier: &[TrackItem], mut found: Vec<Found>) -> Matched {
 }
 
 /// Add `pages` to an item's evidence, as [`TrackItem::evidence`] says.
-pub(super) fn add_pages<'a>(kept: &mut Vec<Evidence>, pages: impl Iterator<Item = &'a Evidence>) {
+pub(super) fn add_pages<'a>(
+    kept: &mut Vec<Evidence>,
+    pages: impl Iterator<Item = &'a Evidence>,
+    dates: Dates,
+) {
     for page in pages {
         match kept.iter_mut().find(|k| k.url == page.url) {
             // The same page read again: a later date must not be lost.
-            Some(k) if page_day(page) >= page_day(k) => *k = page.clone(),
+            Some(k) if dates.page(page) >= dates.page(k) => *k = page.clone(),
             Some(_) => {}
             None => kept.push(page.clone()),
         }
     }
     while kept.len() > MAX_PAGES {
-        let days: Vec<_> = kept.iter().filter_map(page_day).collect();
+        let days: Vec<_> = kept.iter().filter_map(|page| dates.page(page)).collect();
         let (earliest, latest) = (days.iter().min(), days.iter().max());
         let needed = |page: &Evidence| {
-            let day = page_day(page);
+            let day = dates.page(page);
             day.is_some() && (day.as_ref() == earliest || day.as_ref() == latest)
         };
         // When every page has one of those two days, any may go.
