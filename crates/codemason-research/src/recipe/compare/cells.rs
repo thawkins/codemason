@@ -172,10 +172,12 @@ struct Reading {
 /// A value is kept when it says more than that nothing was found and its quote
 /// supports it:
 ///
-/// - the quote is in the page, somewhere without cutting a number there;
+/// - the quote is in the page, somewhere without cutting a number there or
+///   the word that scales it;
 /// - the quote does not name one of `others` without also naming the option;
 /// - every number of the value is in the quote, with its sign and with any
-///   thousand, million or billion that follows it there;
+///   thousand, million or billion that follows it there, also at the end of a
+///   range;
 /// - every currency sign of the value is in the quote.
 ///
 /// Units are not checked. A page that has no text, or names the option in
@@ -334,13 +336,22 @@ impl<'a> Names<'a> {
     }
 }
 
-/// `text` on one line, as a quote has it: without zero-width spaces and
-/// control characters, each run of whitespace one space.
+/// `text` as a quote has it, but with its line breaks kept: without zero-width
+/// spaces and control characters, each run of whitespace one space, or one
+/// newline where it holds a line break.
 fn flat(text: &str) -> String {
+    let line_break = |c| matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{2028}' | '\u{2029}');
     let text = text.replace('\u{200B}', "");
-    let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    line.retain(|c| !c.is_control());
-    line
+    let lines: Vec<String> = text
+        .split(line_break)
+        .map(|line| {
+            let mut line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            line.retain(|c| !c.is_control());
+            line
+        })
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join("\n")
 }
 
 /// The evidence for a reading, or `None` when it does not hold up.
@@ -382,12 +393,16 @@ fn checked(
 }
 
 /// Whether `quote` is somewhere in `text` without cutting a number at either
-/// end.
+/// end, or stopping before the word that scales its last number. A line break
+/// of `text` is a space of the quote, but groups no digits.
 fn holds_whole(text: &str, quote: &str) -> bool {
+    // As long as `text`, so a place in one is the same place in the other.
+    let searched = text.replace('\n', " ");
     let mut from = 0;
-    while let Some(found) = text[from..].find(quote) {
+    while let Some(found) = searched[from..].find(quote) {
         let start = from + found;
-        if !cuts_number(text, start) && !cuts_number(text, start + quote.len()) {
+        let end = start + quote.len();
+        if !cuts_number(text, start) && !cuts_number(text, end) && !stops_before_scale(text, end) {
             return true;
         }
         let Some(first) = text[start..].chars().next() else {
@@ -416,6 +431,15 @@ fn cuts_number(text: &str, at: usize) -> bool {
         || sign
         || (digit(last) && next == Some(' ') && digit(next_but_one) && groups(text, at))
         || (digit(last_but_one) && last == Some(' ') && digit(next) && groups(text, at - 1))
+}
+
+/// Whether `text` has a number before the byte `at` and, after it, a word that
+/// scales that number. A bare "m" is not one: it can be metres.
+fn stops_before_scale(text: &str, at: usize) -> bool {
+    // Longer than any scale with the range before it.
+    let after: Vec<char> = text[at..].chars().take(40).collect();
+    text[..at].ends_with(|c: char| c.is_ascii_digit())
+        && scale_after(&after).is_some_and(|scale| scale != Scale::M)
 }
 
 /// Whether the space at the byte `space` of `text` groups thousands, as
@@ -527,15 +551,56 @@ fn numbers(text: &str) -> Vec<Number> {
             digits.push(chars[at]);
             at += 1;
         }
-        let scale = scale(&chars[at..]);
+        let scale = scale_after(&chars[at..]);
         numbers.push(Number { digits, scale });
     }
     numbers
 }
 
+/// The scale of the number that `after` follows: its own word, or that of the
+/// number that ends a range it starts, as in "26-30k" and "26 to 30 thousand".
+fn scale_after(after: &[char]) -> Option<Scale> {
+    scale(after).or_else(|| scale(after_range_end(after)?))
+}
+
+/// `text` without the one space it may start with.
+fn unspaced(text: &[char]) -> &[char] {
+    match text {
+        [first, rest @ ..] if first.is_whitespace() => rest,
+        _ => text,
+    }
+}
+
+/// What follows the number that ends the range `after` goes on with; `None`
+/// when it goes on with no range.
+fn after_range_end(after: &[char]) -> Option<&[char]> {
+    let rest = match unspaced(after) {
+        [dash, rest @ ..] if is_minus(*dash) || *dash == '\u{2013}' => rest,
+        ['t' | 'T', 'o' | 'O', space, rest @ ..] if space.is_whitespace() => rest,
+        _ => return None,
+    };
+    let mut rest = unspaced(rest);
+    if let [sign, after_sign @ ..] = rest
+        && is_currency(*sign)
+    {
+        rest = unspaced(after_sign);
+    }
+    let digits = rest
+        .iter()
+        .enumerate()
+        .take_while(|&(at, c)| {
+            c.is_ascii_digit()
+                || (at > 0
+                    && matches!(c, '.' | ',')
+                    && rest.get(at + 1).is_some_and(char::is_ascii_digit))
+        })
+        .count();
+    (digits > 0).then(|| &rest[digits..])
+}
+
 /// The scale word that `after`, the text after a number, starts with.
 fn scale(after: &[char]) -> Option<Scale> {
-    let after = after.strip_prefix(&[' ']).unwrap_or(after);
+    let after = unspaced(after);
     let word: String = after
         .iter()
         .take_while(|c| c.is_alphanumeric())

@@ -788,3 +788,90 @@ async fn test_an_unusable_choice_costs_only_its_entry() {
         [Some(0), Some(0), Some(1)]
     );
 }
+
+#[tokio::test]
+async fn test_a_scale_word_after_the_quote_is_not_cut_off() {
+    let rows = [
+        ("It costs 26k new", "26", "costs 26", false),
+        ("It costs 26 k new", "26", "costs 26", false),
+        ("It costs 26bn now", "26", "costs 26", false),
+        ("It costs 26 thousand new", "26", "costs 26", false),
+        ("It costs 26 million new", "26", "costs 26", false),
+        ("It costs 26 Billion now", "26", "costs 26", false),
+        ("It costs 26 kg", "26", "costs 26", true),
+        ("It costs 26 km", "26", "costs 26", true),
+        ("It costs 26 m", "26", "costs 26", true),
+        ("It costs 26 thousandths", "26", "costs 26", true),
+        // Whole in another place.
+        (
+            "It costs 26k new. It costs 26 used.",
+            "26",
+            "costs 26",
+            true,
+        ),
+    ];
+    assert_eq!(
+        wrongly_read("Ford Puma", &[], &rows).await,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn test_a_scale_after_a_range_belongs_to_both_ends() {
+    let rows = [
+        ("It costs 26-30k", "26", "costs 26-30k", false),
+        ("It costs 26 to 30k", "26", "costs 26 to 30k", false),
+        (
+            "It costs 26-30 thousand",
+            "26",
+            "costs 26-30 thousand",
+            false,
+        ),
+        (
+            "It costs \u{a3}26\u{2013}\u{a3}30k",
+            "26",
+            "costs \u{a3}26",
+            false,
+        ),
+        ("It costs 26-30k", "26", "costs 26", false),
+        ("It costs 26 to 30k", "26", "costs 26", false),
+        ("It costs 26-30 thousand", "26", "costs 26", false),
+        ("It costs 26-30k", "26-30k", "costs 26-30k", true),
+        ("It costs 26 to 30k", "26k to 30k", "costs 26 to 30k", true),
+        ("It lasts 10-15 years", "10", "lasts 10-15 years", true),
+        ("It lasts 10-15 years", "10", "lasts 10", true),
+        (
+            "It lasts 10 to 15 years",
+            "10-15 years",
+            "lasts 10 to 15 years",
+            true,
+        ),
+    ];
+    assert_eq!(
+        wrongly_read("Ford Puma", &[], &rows).await,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn test_a_line_break_in_the_page_does_not_group_digits() {
+    let one = "Seats: 5\n456 litre boot";
+    let blank = "Seats: 5\n\n150 hp engine";
+    let windows = "Seats: 5\r\n456 litre boot";
+    let rows = [
+        (one, "5", "Seats: 5", true),
+        (one, "456 litre", "456 litre boot", true),
+        (blank, "5", "Seats: 5", true),
+        (blank, "150 hp", "150 hp engine", true),
+        (windows, "456 litre", "456 litre boot", true),
+        // A quote across the break reads as the model wrote it.
+        ("It costs \u{a3}26\n995", "26995", "\u{a3}26 995", true),
+        ("It costs \u{a3}26\n995", "26,995", "\u{a3}26\n995", true),
+        // On one line the space still groups.
+        ("Seats: 5 456 litre boot", "5", "Seats: 5", false),
+    ];
+    assert_eq!(
+        wrongly_read("Ford Puma", &[], &rows).await,
+        Vec::<String>::new()
+    );
+}
