@@ -27,6 +27,9 @@ pub const NAME_CHARS: usize = 80;
 /// have the same limit.
 pub const VALUE_CHARS: usize = 200;
 
+/// What `document::neutralise_fenced_body` breaks a run of backticks with.
+const ZERO_WIDTH_SPACE: char = '\u{200B}';
+
 /// A value and the words on a page that support it.
 ///
 /// Build one with [`Evidence::from_page`] only: it is what checks the quote.
@@ -38,8 +41,9 @@ pub struct Evidence {
     /// The value, cleaned with [`clean_value`]: render it as it is.
     pub value: String,
     /// The supporting words as they are in the page, on one line and cut to
-    /// [`VALUE_CHARS`]. Not escaped: write [`Evidence::quote_inline`] into
-    /// Markdown.
+    /// [`VALUE_CHARS`]. It has no zero-width spaces, which a captured body has
+    /// after each backtick: leave them out of the body to find it there again.
+    /// Not escaped: write [`Evidence::quote_inline`] into Markdown.
     pub quote: String,
     /// The page's URL, exactly as captured.
     pub url: String,
@@ -66,13 +70,10 @@ impl Evidence {
     pub fn from_page(source: &Source, value: &str, quote: &str) -> Option<Self> {
         let body = source.body()?;
         let value = clean_value(value);
-        // `fenced_page` put a zero-width space after each backtick, and a
-        // quote copied from it brings them along.
-        let unfenced = quote.replace('\u{200B}', "");
-        let quote = [quote, unfenced.as_str()]
-            .into_iter()
-            .find(|quote| quote_found(quote, body))?;
-        if value.is_empty() {
+        // The gatherer and `fenced_page` each put a zero-width space after a
+        // backtick. The model may copy them or not, so neither side counts them.
+        let quote = quote.replace(ZERO_WIDTH_SPACE, "");
+        if value.is_empty() || !quote_found(&quote, &body.replace(ZERO_WIDTH_SPACE, "")) {
             return None;
         }
         let quote = one_line(quote.trim_matches(|c: char| c == '"' || c.is_whitespace()));

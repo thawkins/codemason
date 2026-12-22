@@ -293,6 +293,22 @@ fn test_evidence_accepts_a_quote_copied_from_the_fenced_page() {
     assert_eq!(found.quote_inline(), "Run 'cargo test' first.");
 }
 
+/// The gatherer has already neutralised the body it hands on, so the prompt
+/// shows it neutralised twice. However the model copies it, the quote is real.
+#[test]
+fn test_evidence_accepts_a_quote_from_a_gathered_page_with_backticks() {
+    let source = page(&codemason_research::document::fence_source_body(
+        "Run `cargo test` first.",
+    ));
+    let shown = fenced_page(&source).unwrap();
+    let copied = shown.lines().find(|l| l.contains("cargo")).unwrap();
+    for quote in [copied, "Run `cargo test` first."] {
+        let found = Evidence::from_page(&source, "cargo test", quote).expect("found");
+        assert_eq!(found.quote, "Run `cargo test` first.");
+    }
+    assert_eq!(Evidence::from_page(&source, "x", "Run `cargo fix`"), None);
+}
+
 #[test]
 fn test_names_and_values_are_one_capped_table_cell() {
     assert_eq!(
