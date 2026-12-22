@@ -77,7 +77,7 @@ pub struct Alternative {
 /// The settled list a run works from.
 ///
 /// Names from pages or a model are cleaned with
-/// [`clean_name`](crate::recipe::evidence::clean_name) before they go in.
+/// [`clean_name`] before they go in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecipePlan {
     /// The research type the plan is for.

@@ -1,7 +1,7 @@
 //! The comparison: which options, compared on what.
 //!
-//! - [`understand`] - reads the prompt and proposes the properties.
-//! - [`discover`] - finds the options on the web and picks the list.
+//! - [`understand`](mod@understand) - reads the prompt and proposes the properties.
+//! - [`discover`](mod@discover) - finds the options on the web and picks the list.
 //! - [`cells`] - reads each option's values and settles them into cells.
 //! - [`score`] - scores the cells, ranks the options and gets the verdict.
 //! - [`render`] - writes the report body.
