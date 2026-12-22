@@ -208,7 +208,10 @@ pub fn load_web_source_metadata(
 /// extraction tables and the viewer's Sources tab cite by the report's
 /// numbers, so they read sources through this. Each source is matched to a
 /// `web` row of the References Index by its URL (as written there, cloaked or
-/// not); a source the report does not list keeps its file number.
+/// not). A source the report does not list gets a number above the highest one
+/// of the index, in the order of the files, so that no two sources share one.
+/// Without a report, or without a number in its index, every source keeps its
+/// file number.
 ///
 /// Use it only once a run has written its report: during a run the newest
 /// report is the previous run's.
@@ -221,32 +224,50 @@ pub fn load_cited_web_sources(
     name: &ResearchName,
 ) -> Result<Vec<WebSourceMeta>, ResearchIoError> {
     let mut metas = load_web_source_metadata(research_root, name)?;
-    let numbers = report_web_numbers(research_root, name);
-    if numbers.is_empty() {
+    let mut rows = report_index_rows(research_root, name);
+    let Some(mut highest) = rows.iter().map(|row| row.number).max() else {
         return Ok(metas);
-    }
+    };
     for meta in &mut metas {
+        let plain = crate::io::sanitize_inline(&meta.url);
         let written = [
-            crate::io::sanitize_inline(&meta.url),
+            // What is left of an address that could not be made a link whole.
+            crate::document::linkify_urls(&plain),
+            plain,
             crate::io::cloak_url(&meta.url),
             // As a comparison's report writes it.
             crate::recipe::compare::web_address(&meta.url).unwrap_or_default(),
         ];
-        if let Some(n) = written.iter().find_map(|url| numbers.get(url)) {
-            meta.index = *n;
-        }
+        let listed = rows.iter().position(|row| {
+            row.web && (written.contains(&row.address) || written.contains(&row.cell))
+        });
+        meta.index = match listed {
+            // Taken out: the same page saved twice must not have it twice.
+            Some(row) => rows.remove(row).number,
+            None => {
+                highest += 1;
+                highest
+            }
+        };
     }
     metas.sort_by_key(|m| m.index);
     Ok(metas)
 }
 
-/// The References Index number of each `web` row of the item's newest
-/// report, by the URL cell as written, or by the address in it when the report
-/// has made it a link; empty when there is no readable report.
-fn report_web_numbers(
-    research_root: &Path,
-    name: &ResearchName,
-) -> std::collections::HashMap<String, usize> {
+/// A numbered row of a report's References Index.
+struct IndexRow {
+    number: usize,
+    /// It is a web page.
+    web: bool,
+    /// The URL cell as written.
+    cell: String,
+    /// The address in it when the report has made it a link, else the cell.
+    address: String,
+}
+
+/// The rows of the References Index of the item's newest report; empty when
+/// there is no readable report or it has no sources.
+fn report_index_rows(research_root: &Path, name: &ResearchName) -> Vec<IndexRow> {
     let dir = ResearchIo::item_dir(research_root, name);
     let names: Vec<String> = std::fs::read_dir(&dir)
         .map(|entries| {
@@ -258,11 +279,11 @@ fn report_web_numbers(
     let Some(report) = crate::io::pick_research_file_name(&names)
         .and_then(|file| std::fs::read_to_string(dir.join(file)).ok())
     else {
-        return std::collections::HashMap::new();
+        return Vec::new();
     };
     // The last one: a page's text can hold the same words earlier on.
     let Some((_, index)) = report.rsplit_once("\n## References Index") else {
-        return std::collections::HashMap::new();
+        return Vec::new();
     };
     // ["", "#", "Type", "Media", "Language", "Path/URL", ...], and fewer
     // columns in a comparison's report.
@@ -281,8 +302,9 @@ fn report_web_numbers(
                 url_column = column;
                 return None;
             }
-            let n = cells.get(1)?.parse::<usize>().ok()?;
-            if cells.get(2)?.as_str() != "web" {
+            let number = cells.get(1)?.parse::<usize>().ok()?;
+            // The one row of a report without sources.
+            if cells.iter().any(|cell| cell == "No sources captured") {
                 return None;
             }
             let cell = cells.get(url_column)?;
@@ -291,7 +313,12 @@ fn report_web_numbers(
                 .strip_suffix(')')
                 .and_then(|cell| cell.split_once("]("))
                 .map(|(_, url)| url);
-            Some((linked.unwrap_or(cell).to_string(), n))
+            Some(IndexRow {
+                number,
+                web: cells.get(2)? == "web",
+                address: linked.unwrap_or(cell).to_string(),
+                cell: cell.clone(),
+            })
         })
         .collect()
 }
