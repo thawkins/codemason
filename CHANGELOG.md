@@ -136,6 +136,12 @@
   short-name table from `codemason-llm`. Nothing applied the names, so model
   selection is unchanged.
 
+### Security
+
+- The JavaScript engine that runs plugins (`rquickjs`) is upgraded from 0.14 to
+  0.15. The bundled quickjs-ng had memory bugs, among them a use-after-free that
+  a small plugin script could trigger (RUSTSEC-2026-0709).
+
 ## [1.0.196] - 2026-12-20
 
 ### Fixed
