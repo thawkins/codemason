@@ -1471,3 +1471,55 @@ async fn test_research_table_routes() {
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     delete_test_item(&root, &name).await;
 }
+
+/// A comparison cannot be continued: 400, naming `update`, and nothing on disk
+/// changes.
+#[tokio::test]
+async fn test_research_continue_on_a_compare_item_is_refused() {
+    let _guard = FS_LOCK.lock().await;
+    let root = crate::research_sandbox::isolated_research_root();
+    let name = test_name();
+    create_test_item(&root, &name, "topic").await;
+    let research_name = codemason_research::ResearchName::try_new(&name).unwrap();
+    let report = codemason_research::ResearchIo::find_research_md(&root, &research_name)
+        .await
+        .unwrap();
+    let typed =
+        std::fs::read_to_string(&report)
+            .unwrap()
+            .replacen("\n---\n", "\ntype: compare\n---\n", 1);
+    codemason_research::ResearchIo::atomic_write(&report, &typed)
+        .await
+        .unwrap();
+    let files = || {
+        let item_dir = codemason_research::ResearchIo::item_dir(&root, &research_name);
+        let mut files: Vec<(std::path::PathBuf, Option<Vec<u8>>)> = std::fs::read_dir(item_dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let body = std::fs::read(&path).ok();
+                (path, body)
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let before = files();
+
+    let app = router(research_state("tok", &root));
+    let resp = app
+        .oneshot(auth_post(
+            "tok",
+            &format!("/research/{name}/continue"),
+            "{}",
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = body_string(resp).await;
+    assert!(body.contains(&format!("/research update {name}")), "{body}");
+    assert_eq!(files(), before);
+
+    delete_test_item(&root, &name).await;
+}

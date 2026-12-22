@@ -1907,6 +1907,38 @@ pub fn quote_recorded_value(value: &str) -> String {
     out
 }
 
+/// The `/research` line to record for a typed command, so that replaying it
+/// gives the values the typed line gave.
+///
+/// Typed input has no escapes, but the replay tokenizer reads `\"` and `\\`
+/// as escapes. A line holding neither a quote nor a backslash reads the same
+/// both ways and is recorded as typed; any other is rewritten from its
+/// tokens.
+///
+/// # Arguments
+/// * `args` - what was typed after `/research`.
+///
+/// # Returns
+/// The line, with its `/research ` prefix.
+#[must_use]
+pub fn recorded_slash_invocation(args: &str) -> String {
+    if !args.contains(['"', '\\']) {
+        return format!("/research {args}");
+    }
+    let (tokens, _) = split_args(args);
+    let words: Vec<String> = tokens
+        .into_iter()
+        .map(|token| {
+            if token.contains(|c: char| c.is_whitespace() || c == '"' || c == '\\') {
+                quote_recorded_value(&token)
+            } else {
+                token
+            }
+        })
+        .collect();
+    format!("/research {}", words.join(" "))
+}
+
 /// Split `input` into tokens and quoted flags.
 ///
 /// # Arguments

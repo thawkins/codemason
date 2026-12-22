@@ -2020,11 +2020,6 @@ pub struct RunOutcome {
 
 // -- Free helpers ---------------------------------------------------------
 
-/// The run settings every supervisor researcher's gatherer starts from.
-///
-/// The tier's vault threshold is set here as on the tiered path: without it
-/// the gatherer's default of one source let a single weak vault match stand
-/// in for a sub-question's whole search (R-17).
 /// Refuse a run of a type that has no pipeline, before it searches or makes
 /// an item, so that it cannot silently run as a report.
 ///
@@ -2037,6 +2032,11 @@ fn ensure_type_available(kind: ResearchKind) -> Result<()> {
     }
 }
 
+/// The run settings every supervisor researcher's gatherer starts from.
+///
+/// The tier's vault threshold is set here as on the tiered path: without it
+/// the gatherer's default of one source let a single weak vault match stand
+/// in for a sub-question's whole search (R-17).
 fn researcher_web_settings(web: WebGatherer, config: &SessionConfig) -> WebGatherer {
     apply_run_web_settings(web, config, config.allow_pdf_web_sources())
         .with_sufficient_sources(config.engine.tier.sufficient_sources())

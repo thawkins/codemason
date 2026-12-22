@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use codemason_research::cli::ResearchCliCommand;
+use codemason_research::cli::{ResearchCliCommand, recorded_slash_invocation};
 use codemason_research::collection::{Collection, CollectionDefaults, apply_to_request};
 use codemason_research::recipe::{ResearchKind, continue_refusal};
 use codemason_research::{
@@ -303,4 +303,50 @@ fn test_help_starts_with_types_and_keeps_old_flags_under_expert_options() {
     }
     assert!(expert.contains("--tier") && expert.contains("--mode"));
     assert!(expert.contains("(see --type compare)"));
+}
+
+/// Record the typed `/research <args>` line as the app does, store it in an
+/// item's frontmatter, and replay what comes back.
+fn replay_of_typed(args: &str) -> ResearchRunRequest {
+    let mut item = ResearchItem::new(ResearchName::try_new("suvs").unwrap(), "t", "t");
+    item.invocation = Some(recorded_slash_invocation(args));
+    let stored = ResearchItem::from_frontmatter(&item.render_frontmatter())
+        .unwrap()
+        .invocation
+        .unwrap();
+    ResearchRunRequest::from_invocation(&stored).unwrap_or_else(|e| panic!("{stored}: {e}"))
+}
+
+#[test]
+fn test_typed_quotes_and_backslashes_replay_to_the_same_options() {
+    for args in [
+        r#"create s topic --type compare --property "a\" --alternative "b --tier full""#,
+        r#"create s topic --type compare --property "a\" --no-review --alternative "b""#,
+        r"create s topic --type compare --alternative \\srv\share",
+    ] {
+        let typed = ResearchCliCommand::parse(args);
+        let expected = typed.recipe_options().unwrap();
+        assert!(matches!(typed, ResearchCliCommand::Create { .. }), "{args}");
+
+        let replayed = replay_of_typed(args);
+
+        assert_eq!(replayed.recipe, expected, "{args}");
+        assert_eq!(replayed.tier, None, "{args}");
+        assert_eq!(replayed.topic, "topic", "{args}");
+    }
+}
+
+#[test]
+fn test_an_ordinary_typed_line_is_recorded_as_typed() {
+    for args in [
+        "create s  small SUVs --type compare --depth deep",
+        "create s topic --tag a,b --age 6m",
+    ] {
+        assert_eq!(recorded_slash_invocation(args), format!("/research {args}"));
+    }
+    let quoted = r#"create s "small SUVs" --type compare --alternative "Ford Puma""#;
+    assert_eq!(
+        recorded_slash_invocation(quoted),
+        format!("/research {quoted}")
+    );
 }

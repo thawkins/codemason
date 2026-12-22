@@ -581,9 +581,10 @@ impl App {
         use codemason_research::cli::ResearchCliCommand;
 
         let cmd = ResearchCliCommand::parse(args);
-        // Record the verbatim slash command for frontmatter replay.
-        let invocation = format!("/research {args}");
-        self.dispatch_research_command(cmd, invocation);
+        // The card keeps the line as typed, which Retry parses as typed; the
+        // frontmatter gets the form that replays to the same values.
+        let recorded = codemason_research::cli::recorded_slash_invocation(args);
+        self.dispatch_recorded_research_command(cmd, format!("/research {args}"), recorded);
     }
 
     /// Run an already-parsed `/research` command.
@@ -601,6 +602,24 @@ impl App {
         &mut self,
         cmd: codemason_research::cli::ResearchCliCommand,
         invocation: String,
+    ) {
+        let recorded = invocation.clone();
+        self.dispatch_recorded_research_command(cmd, invocation, recorded);
+    }
+
+    /// [`Self::dispatch_research_command`] for a line whose replayable form
+    /// differs from the one the run's card shows.
+    ///
+    /// # Arguments
+    ///
+    /// * `cmd` - the parsed command.
+    /// * `invocation` - the line the run's card shows and Retry runs again.
+    /// * `recorded` - the line stored in the item's frontmatter for replay.
+    fn dispatch_recorded_research_command(
+        &mut self,
+        cmd: codemason_research::cli::ResearchCliCommand,
+        invocation: String,
+        recorded: String,
     ) {
         use codemason_research::cli::ResearchCliCommand;
         use codemason_research::{ResearchIo, ResearchManager, ResearchName};
@@ -863,7 +882,7 @@ impl App {
                     url_cloak,
                     max_age,
                     domain_filter,
-                    invocation: Some(invocation.clone()),
+                    invocation: Some(recorded),
                     recipe,
                     ignored_settings: Vec::new(),
                 };
@@ -1893,7 +1912,8 @@ impl App {
             return;
         }
         let cmd = codemason_research::cli::ResearchCliCommand::parse(args);
-        self.dispatch_research_command(cmd, invocation.trim().to_string());
+        let recorded = codemason_research::cli::recorded_slash_invocation(args);
+        self.dispatch_recorded_research_command(cmd, invocation.trim().to_string(), recorded);
     }
 
     /// Refuse a Research menu action that would start work while a turn is

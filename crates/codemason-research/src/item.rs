@@ -289,6 +289,9 @@ impl ResearchItem {
                 "invocation: \"{}\"\n",
                 strip_control_chars(inv)
                     .replace(['\n', '\r'], " ")
+                    // Backslashes first: the reader unescapes both, and a
+                    // line holding `\\` would otherwise lose one.
+                    .replace('\\', "\\\\")
                     .replace('"', "\\\"")
             ));
         }
