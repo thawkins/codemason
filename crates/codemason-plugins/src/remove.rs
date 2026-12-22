@@ -83,9 +83,9 @@ pub fn remove(dirs: &StoreDirs, plugin_id: &str) -> Result<RemoveOutcome, Remove
     // Drop the ledger row so a re-add starts clean; only rewrite the ledger
     // when the row was actually present so an absent `_state.json` is not
     // created as a side effect of a removal.
-    let mut ledger = StoreLedger::load(&found.store);
-    if ledger.plugins.remove(plugin_id).is_some()
-        && let Err(e) = ledger.save(&found.store)
+    let recorded = StoreLedger::load(&found.store).state(plugin_id).is_some();
+    if recorded
+        && let Err(e) = StoreLedger::update(&found.store, |ledger| ledger.plugins.remove(plugin_id))
     {
         tracing::warn!(
             plugin = plugin_id,

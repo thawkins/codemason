@@ -148,7 +148,8 @@ impl SessionProcessor {
             compaction_agent.max_steps = Some(1);
             compaction_agent.temperature = Some(0.2);
             compaction_agent.model = Some(model_ref.clone());
-            self.prepare_client(session_id, "compaction", &compaction_agent)
+            let never = std::sync::atomic::AtomicBool::new(false);
+            self.prepare_client(session_id, "compaction", &compaction_agent, &never)
                 .await?
                 .client
         };

@@ -183,9 +183,11 @@ Progress:
   - `HostApiInstall::with_config`: wired (owner decision 2026-12-22). The
     loader and `/plugins test` attach the plugin's own
     `plugins.config.<pluginid>` section of `codemason.json`; before,
-    `codemason.config.get` always returned `undefined`. Plugin JavaScript
-    itself still runs only inside `/plugins` commands: no live session starts
-    a lasting `PluginSession`, so plugin tools are not offered to the agent.
+    `codemason.config.get` always returned `undefined`.
+  - `PluginSession` in live sessions: wired (owner decision 2026-12-22, one
+    host per project). `codemason_agent::plugin_host` keeps a session per open
+    project and offers its tools to the agent. JavaScript slash commands still
+    only report that they need the plugin host.
 - `codemason-surface`, `codemason-tools-vcs`, `codemason-server`: done.
   Removed `store_entry_is_dir` (its own doc pointed callers to
   `store_entry_dir`, which avoids the SEC-025 check-then-use race) and

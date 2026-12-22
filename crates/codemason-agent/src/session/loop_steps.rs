@@ -56,6 +56,13 @@ use crate::session::prompt_builders::{
 use crate::session::stream_buffer::StreamBuffer;
 use crate::tool::TeamContext;
 
+/// Returns once `flag` is set.
+async fn cancelled(flag: &std::sync::atomic::AtomicBool) {
+    while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Immutable per-turn context created by [`SessionProcessor::prepare_client`].
 pub(crate) struct TurnClient {
     /// The agent's model reference (provider id + model id).
@@ -68,6 +75,8 @@ pub(crate) struct TurnClient {
     pub parsed_hook_configs: Vec<crate::hooks::HookConfig>,
     /// The session's working directory.
     pub working_dir: PathBuf,
+    /// Keeps the project's plugins open until the turn ends.
+    pub _plugin_lease: Option<crate::plugin_host::PluginLease>,
     /// Team context for this session, if it participates in a team.
     pub team_context: Option<Arc<TeamContext>>,
     /// The declarative tool-name alias table for this turn (spec
@@ -205,6 +214,7 @@ impl SessionProcessor {
         session_id: &str,
         user_msg_id: &str,
         agent: &AgentInfo,
+        cancel_flag: &std::sync::atomic::AtomicBool,
     ) -> Result<TurnClient> {
         let publish_error = |bus: &EventBus, sid: &str, msg_id: &str, err: &str| {
             bus.publish(Event::AgentError {
@@ -502,6 +512,11 @@ impl SessionProcessor {
         // instead.
         let alias_table =
             crate::tool::alias_table::AliasTable::from_tools_config(&session_config.tools);
+        // A cancelled turn stops waiting; the loop's first check then ends it.
+        let plugin_lease = tokio::select! {
+            lease = self.plugins_ready(session_id, &working_dir) => Some(lease),
+            () = cancelled(cancel_flag) => None,
+        };
         let tool_registry = self.tool_registry_for(&working_dir);
         alias_table.report_unresolved_targets_once(&tool_registry);
 
@@ -521,6 +536,7 @@ impl SessionProcessor {
             team_context,
             alias_table,
             tool_registry,
+            _plugin_lease: plugin_lease,
         })
     }
 
