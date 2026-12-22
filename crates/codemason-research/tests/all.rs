@@ -146,6 +146,8 @@ mod test_provider_stats;
 mod test_recipe_cli;
 #[path = "test_recipe_depth_plan.rs"]
 mod test_recipe_depth_plan;
+#[path = "test_recipe_discover.rs"]
+mod test_recipe_discover;
 #[path = "test_recipe_events.rs"]
 mod test_recipe_events;
 #[path = "test_recipe_model.rs"]

@@ -52,6 +52,12 @@ pub enum RecipeError {
         /// The first day of the time span.
         since: String,
     },
+    /// Pages were read, but none names an option to compare.
+    #[error("{}", no_options(.since.as_deref()))]
+    NoOptions {
+        /// The first day of the `--age` time span, when the run has one.
+        since: Option<String>,
+    },
     /// The run was stopped.
     #[error("research run cancelled")]
     Cancelled,
@@ -72,6 +78,16 @@ pub enum RecipeError {
     /// Reading or writing the item failed.
     #[error("{0}")]
     Io(#[from] ResearchError),
+}
+
+/// The message of [`RecipeError::NoOptions`].
+fn no_options(since: Option<&str>) -> String {
+    match since {
+        Some(since) => {
+            format!("No page published since {since} names an option. Try a longer time span.")
+        }
+        None => "No page names an option to compare. Name some in the topic.".to_string(),
+    }
 }
 
 /// The asks that are open, oldest first, as `(id, what it waits for)`.

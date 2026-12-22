@@ -1598,6 +1598,12 @@ impl WebGatherer {
         self
     }
 
+    /// The `--age` window this gatherer filters on, if any.
+    #[must_use]
+    pub const fn age_window(&self) -> Option<crate::source_age::AgeWindow> {
+        self.age_window
+    }
+
     /// Apply a site filter to every search hit (`--site`, `--exclude-site`,
     /// `--prefer-sites`).
     ///
