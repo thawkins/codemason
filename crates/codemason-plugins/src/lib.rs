@@ -16,9 +16,10 @@
 //! | [`store_fetch`]    | T-003 | store-index fetch: HTTPS, timeout, byte cap, JSON parse (FR-003, FR-013, FR-016, FR-024, FR-025) |
 //! | [`mod@add`]        | T-006 | `/plugins add` source handling (FR-007, FR-010)    |
 //! | [`mod@remove`]     | T-011 | `/plugins remove` store operation (FR-010)         |
-//! | [`mod@report`]     | T-011 | `/plugins add|remove` report rendering (FR-007, FR-010) |
-//! | [`mod@commands`]   | T-011 | `/plugins add|remove` parse + dispatch glue (FR-007, FR-010) |
-//! | [`mod@control`]    | T-013 | `/plugins list|enable|disable` (FR-009, FR-011, FR-012, FR-016, FR-022, FR-025) |
+//! | [`mod@report`]     | T-011 | `/plugins add\|remove` report rendering (FR-007, FR-010) |
+//! | [`mod@commands`]   | T-011 | `/plugins add\|remove` parse + dispatch glue (FR-007, FR-010) |
+//! | [`mod@control`]    | T-013 | `/plugins list\|enable\|disable` (FR-009, FR-011, FR-012, FR-016,
+//! FR-022, FR-025) |
 //! | [`runtime`]        | T-004/T-007 | sandboxed JavaScript runtime                          |
 //! | [`host_api`]       | T-008 | versioned `codemason` host-API bridge                    |
 //! | [`lifecycle`]      | T-009 | enable/disable/load/unload/errored lifecycle          |

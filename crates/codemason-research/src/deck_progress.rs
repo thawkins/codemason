@@ -15,7 +15,7 @@
 //!
 //! Three properties keep the channel additive:
 //!
-//! - a run with no sink at all ([`DeckProgress::none`]) is a complete run, and
+//! - a run with no sink at all (`DeckProgress::none`) is a complete run, and
 //!   every call site reports through an `Option`-free `()` so no stage has to
 //!   special-case the absence;
 //! - reporting never fails a run: an implementation must swallow its own
@@ -28,7 +28,7 @@
 /// The order is the FR-001 stage list: select the pair, read both reports,
 /// diff them, resolve and check the destination, enrich, render and publish,
 /// then export the presentation. A stage that is skipped (no model, no sink)
-/// reports [`DeckEvent::Skipped`] rather than going silent, so a reader can tell
+/// reports `DeckEvent::Skipped` rather than going silent, so a reader can tell
 /// "not applicable" apart from "still running".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DeckStage {

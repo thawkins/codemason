@@ -157,6 +157,24 @@ jobs:
       - name: Verify every relative link and anchor in tracked Markdown resolves
         run: python3 scripts/check-doc-links.py
 
+  rustdoc:
+    name: Rustdoc (zero warnings)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build docs with warnings denied
+        # Broken intra-doc links, links from public docs to private items and
+        # malformed doc markdown fail the build, so stale links cannot come
+        # back after a rename (issue #69).
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
   poison-lock-guard:
     name: Poison-lock guard (FUNC-080)
     runs-on: ubuntu-latest

@@ -11,13 +11,18 @@
 //! - [`AcpClient::prompt`] relays one turn (`session/prompt`), renders each
 //!   streamed `session/update` notification through a callback, and returns the
 //!   turn's stop reason and accumulated text.
-//! - [`relay_turn`] is the one-shot convenience the session processor uses.
+//! - `relay_turn` is the one-shot convenience the session processor uses.
 //!
 //! Failure handling is a first-class concern (FR-036): a non-zero subprocess
 //! exit, a malformed (non-JSON) frame on stdout, a JSON-RPC error reply, or a
 //! silent subprocess that outlives its turn budget all **fail the turn** - the
 //! relay never blocks indefinitely waiting for more output. The child is started
 //! with `kill_on_drop`, so a failed or dropped client tears the process down.
+//!
+//! [`AcpClient::prompt`]: crate::acp::AcpClient::prompt
+//! [`AcpClient::create_session`]: crate::acp::AcpClient::create_session
+//! [`AcpClient::initialize`]: crate::acp::AcpClient::initialize
+//! [`AcpClient::spawn`]: crate::acp::AcpClient::spawn
 
 use std::path::Path;
 use std::process::Stdio;
@@ -500,7 +505,7 @@ impl AcpClient {
     /// Fails with [`AcpErrorKind::Protocol`] on a JSON-RPC error reply,
     /// [`AcpErrorKind::Exited`] when the agent exits first, and
     /// [`AcpErrorKind::Timeout`] when the handshake does not complete within
-    /// [`HANDSHAKE_TIMEOUT`].
+    /// `HANDSHAKE_TIMEOUT`.
     pub async fn initialize(&self) -> Result<Value, AcpError> {
         let params = json!({
             "protocolVersion": ACP_PROTOCOL_VERSION,

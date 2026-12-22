@@ -34,6 +34,8 @@
 //!
 //! Writing is best effort: a trace that cannot be written logs a warning and the
 //! turn proceeds. The trace observes the request; it never gates it.
+//!
+//! [`AtomicBool`]: std::sync::atomic::AtomicBool
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -96,7 +98,7 @@ pub fn set_root(root: impl Into<PathBuf>) {
     let _ = root_cell().set(root.into());
 }
 
-/// The directory trace files are written to ([`DEFAULT_ROOT`] unless overridden).
+/// The directory trace files are written to (`DEFAULT_ROOT` unless overridden).
 #[must_use]
 pub fn root() -> PathBuf {
     root_cell()

@@ -271,6 +271,8 @@ impl ConnectorCommandEnv for CliConnectorEnv {
 
 /// Build a [`ConnectorEnv`] over `connect` with this surface's null credentials,
 /// process environment, and always-enabled server ledger (FR-008, FR-018).
+///
+/// [`ConnectorEnv`]: codemason_connectors::lifecycle::ConnectorEnv
 fn connector_env(connect: &mut CliMcpConnect) -> codemason_connectors::ConnectorEnv<'_> {
     codemason_connectors::ConnectorEnv {
         connect,

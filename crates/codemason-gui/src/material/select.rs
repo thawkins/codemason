@@ -8,8 +8,8 @@
 //! and must read as one control family. What it carries is the chosen option
 //! rather than an editor, with a trailing chevron saying that pressing it offers
 //! choices. Pressing it (or `Enter`/`Space` while it holds the keyboard) opens a
-//! [`menu_frame`](super::menu::menu_frame) of
-//! [`menu_item`](super::menu::menu_item)s with the current one drawn selected; a
+//! [`menu_frame`] of
+//! [`menu_item`]s with the current one drawn selected; a
 //! click on an option is the choice and closes the menu.
 //!
 //! The menu is an egui popup, so the dialog that holds the field keeps its own

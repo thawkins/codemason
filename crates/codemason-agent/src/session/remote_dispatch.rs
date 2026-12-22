@@ -9,7 +9,7 @@
 //! turn is executed on this host, and a failed relay never re-runs it locally
 //! (FR-031, FR-034).
 //!
-//! The transport and stream decoder live in [`crate::backend::remote`](crate::backend::remote);
+//! The transport and stream decoder live in [`crate::backend::remote`];
 //! this module owns detection and the bridge from a
 //! [`RemoteUpdate`](crate::backend::RemoteUpdate) onto the local bus.
 

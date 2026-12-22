@@ -70,7 +70,7 @@
 //!   disbanded and removed anyway. What still drives it is stopped first - its
 //!   swarm auto-complete job, its leader sub-agent and its manager's runtime -
 //!   so nothing is left writing into a folder that is gone, and this process
-//!   forgets the team ([`App::forget_removed_team`]), because the person asked
+//!   forgets the team (`App::forget_removed_team`), because the person asked
 //!   for the folder to go rather than for it to be kept until the team finishes.
 //!
 //! Force drops guards, not validation: an unreadable team config is refused with
@@ -81,6 +81,10 @@
 //!
 //! `codemason-agent` (the worktree and team stores), `codemason-storage` (the
 //! worktree queries) and `codemason-types` (the event bus).
+//!
+//! [`Storage::session_worktrees_all`]: codemason_storage::storage::Storage::session_worktrees_all
+//! [`Storage::prunable_session_worktrees`]:
+//! codemason_storage::storage::Storage::prunable_session_worktrees
 
 use std::path::{Path, PathBuf};
 
@@ -886,6 +890,9 @@ impl App {
     /// # Returns
     ///
     /// What was removed and what was kept, with the reason for each keep.
+    ///
+    /// [`Storage::forget_removed_worktree`]:
+    /// codemason_storage::storage::Storage::forget_removed_worktree
     pub async fn cleanup_selected_with(
         &mut self,
         entries: &[CleanupEntry],

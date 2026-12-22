@@ -53,7 +53,7 @@
 //!
 //! Times are the reader's own. A stored instant is UTC and stays UTC, but the
 //! cards write it at the local zone
-//! ([`card_zone`](codemason_app_core::cron_panel::card_zone)) and the form reads
+//! ([`card_zone`]) and the form reads
 //! a start time that names no zone as local
 //! ([`local_start`](codemason_app_core::cron_panel::local_start)), so the run is
 //! created for the wall-clock time that was meant and fires when the writer's own
@@ -71,8 +71,8 @@
 //! themselves close the dialog, so a stray click cannot drop a half-typed form.
 //!
 //! While it is open the dialog also keeps itself current on its own: it wakes
-//! the window once a second ([`COUNTER_TICK`]) and re-reads the rows on the same
-//! beat ([`State::refresh_if_due`]), so the wait under each card counts down and
+//! the window once a second (`COUNTER_TICK`) and re-reads the rows on the same
+//! beat (`State::refresh_if_due`), so the wait under each card counts down and
 //! a run the scheduler fired behind the dialog shows up without the pointer
 //! being moved to force a redraw.
 //!

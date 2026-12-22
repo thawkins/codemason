@@ -47,6 +47,11 @@
 //! ASCII-identifier shape, both columns unique, ascending by `after` - do not
 //! change across that flip, and neither flipped assertion may be relaxed to
 //! make the flip easy.
+//!
+//! [`Rename::after`]: crate::tool_rename::Rename::after
+//! [`Rename::is_retired`]: crate::tool_rename::Rename::is_retired
+//! [`Rename::after_of`]: crate::tool_rename::Rename::after_of
+//! [`Rename::before_of`]: crate::tool_rename::Rename::before_of
 
 /// One row of the FR-023 rename table.
 ///

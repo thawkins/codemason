@@ -610,7 +610,7 @@ impl Storage {
     ///
     /// This is the set the Cleanup dialog compares git's own worktree list
     /// against: a checkout git reports that is absent here is on disk with no
-    /// session on record ([`codemason_agent::project::worktree::list_worktrees`]
+    /// session on record (`codemason_agent::project::worktree::list_worktrees`
     /// supplies the other side). [`Self::session_worktrees`] is the same rows for
     /// one project.
     ///

@@ -19,7 +19,7 @@ use super::flags::{AppType, Language};
 ///
 /// Paths and contents are static template text; `{name}` placeholders are
 /// substituted with the project slug at render time via
-/// [`LanguageRecipe::render_source_path`] / [`render_source_content`].
+/// [`LanguageRecipe::render_source_path`] / `render_source_content`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceFile {
     /// Path template relative to the scaffold root (forward slashes).
@@ -78,7 +78,7 @@ impl LanguageRecipe {
     /// other app type needs one, so the crate library is rendered from its
     /// own template rather than through the single-source registry slot. Only
     /// [`Language::Rust`] defines one; other languages render an empty string,
-    /// which [`super::crate_workspace::crate_recipe`] prevents from being
+    /// which `super::crate_workspace::crate_recipe` prevents from being
     /// reached.
     pub fn render_crate_lib_content(&self, project_name: &str) -> String {
         match self.language {

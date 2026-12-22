@@ -28,7 +28,7 @@ pub struct SharedChatRequest {
 impl SharedChatRequest {
     /// Construct a new shared request body from a message list and tool
     /// list.  Both arguments are moved into freshly-allocated `Arc`s;
-    /// callers that already own an `Arc` should use [`from_arc`].
+    /// callers that already own an `Arc` should use [`from_arc`](Self::from_arc).
     pub fn new(messages: Vec<ChatMessage>, tools: Vec<ToolDefinition>) -> Self {
         Self {
             messages: Arc::new(messages),

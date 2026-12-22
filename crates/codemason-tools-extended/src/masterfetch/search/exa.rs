@@ -308,6 +308,8 @@ pub fn truncate_query(query: &str) -> String {
 /// This is the Exa equivalent of a "date range" helper - Exa only supports
 /// `startPublishedDate` (not an explicit end date), so the range is
 /// implicitly `[startPublishedDate, now]`.
+///
+/// [`Freshness`]: crate::masterfetch::search::engine::Freshness
 #[must_use]
 pub fn freshness_to_start_date(freshness: super::engine::Freshness) -> Option<String> {
     use super::engine::Freshness;

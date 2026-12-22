@@ -5,7 +5,7 @@
 //! [`ToolWireProfile`] fields, produced without contacting a provider and
 //! without executing a tool. This module is the renderer; the `--wire-matrix`
 //! flag in the `codemason` binary is the caller that supplies the registered
-//! provider ids (see [`render`]).
+//! provider ids (see `render`).
 //!
 //! Two properties make the table worth printing rather than cosmetic:
 //!
@@ -22,6 +22,8 @@
 //! The renderer is pure: it takes provider ids and reads the `const` table. No
 //! registry is built here, no environment is read, no I/O happens, so a test can
 //! assert the exact bytes.
+//!
+//! [`profile_for`]: crate::providers::wire::profile_table::profile_for
 
 use std::fmt;
 

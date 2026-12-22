@@ -151,7 +151,7 @@ const INLINE_CONTENT_SECTIONS: &[&str] = &["lspServers", "lsp_servers", "monitor
 /// inline.
 ///
 /// Returns `Some(json)` when the entry named `name` carries a hosting-config
-/// section ([`INLINE_CONTENT_SECTIONS`], e.g. `lspServers`), with the
+/// section (`INLINE_CONTENT_SECTIONS`, e.g. `lspServers`), with the
 /// listing-only fields stripped. Returns `None` for a name the document does
 /// not list, an entry with no inline content, or a document that cannot be
 /// parsed - the install then proceeds without materialisation, so a plain

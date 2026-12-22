@@ -734,7 +734,7 @@ pub const ROUTES: &[Operation] = &[
 /// Build the OpenAPI 3.1 document for this server.
 ///
 /// The document is rendered from [`ROUTES`] and the static schema table in
-/// [`schemas`]; it carries no runtime configuration and therefore cannot leak a
+/// `schemas`; it carries no runtime configuration and therefore cannot leak a
 /// credential (FR-035).
 #[must_use]
 pub fn document() -> Value {

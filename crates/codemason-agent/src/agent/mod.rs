@@ -357,7 +357,7 @@ fn read_readme_preview(path: &Path) -> Option<String> {
 
 /// Collect git, README, and agents-md context snippets for prompt injection.
 ///
-/// The result is cached in [`PROMPT_CONTEXT_CACHE`] for 30 seconds keyed by
+/// The result is cached in `PROMPT_CONTEXT_CACHE` for 30 seconds keyed by
 /// the working directory.  This is the default path called from
 /// `process_user_message`; the `AgentPerf` specification (FR-012) requires
 /// that the agent loop consults this cache before touching the filesystem.

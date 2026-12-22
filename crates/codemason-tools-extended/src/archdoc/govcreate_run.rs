@@ -319,7 +319,7 @@ impl std::error::Error for GovCreateRunError {}
 /// own future is consequently `Send` (clippy::future_not_send is a CI gate).
 /// When that is not wanted (the CLI parity path runs on a current-thread
 /// runtime and can hold a non-`Send` implementation), the crate provides the
-/// private blanket wrapper [`LocalStages`].
+/// private blanket wrapper `LocalStages`.
 #[allow(async_fn_in_trait)]
 pub trait GovCreateStages: Send + Sync {
     /// Acquire the content reference into a normalised corpus.
@@ -406,7 +406,7 @@ pub async fn run_govcreate<S: GovCreateStages>(
 
 /// FR-015 progress sink: anything the runner can push a [`GovCreateProgress`]
 /// event into. Implemented for every `FnMut(GovCreateProgress)` closure and
-/// for the internal [`NullProgress`] no-op used by the bare
+/// for the internal `NullProgress` no-op used by the bare
 /// [`run_govcreate`] driver.
 pub trait ProgressSink {
     /// Receive one staged event. Called synchronously from the runner, so

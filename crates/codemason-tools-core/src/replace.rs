@@ -75,6 +75,8 @@ pub enum FindError {
 ///
 /// - [`FindError::NotFound`] if `needle` does not occur in `content`.
 /// - [`FindError::MultipleMatches(n)`] if `needle` occurs more than once.
+///
+/// [`FindError::MultipleMatches(n)`]: crate::replace::FindError::MultipleMatches
 pub fn find_exact_replacement_range(
     content: &str,
     needle: &str,
@@ -161,6 +163,8 @@ pub fn decode_escapes(raw: &str) -> String {
 ///
 /// - [`FindError::NotFound`] if the needle cannot be found under either lane.
 /// - [`FindError::MultipleMatches(n)`] if the match is ambiguous.
+///
+/// [`FindError::MultipleMatches(n)`]: crate::replace::FindError::MultipleMatches
 pub fn find_flexible_replacement_range(
     content: &str,
     needle: &str,

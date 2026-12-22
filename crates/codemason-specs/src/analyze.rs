@@ -9,7 +9,7 @@
 //! writes, so it is safe to run at any point, including before `/spec impl`.
 //!
 //! Depends on [`crate::plan_parser`] for the task table,
-//! [`crate::validate`] for requirements, markers and constitution checks.
+//! [`crate::validate()`] for requirements, markers and constitution checks.
 
 use std::collections::BTreeSet;
 use std::fmt;

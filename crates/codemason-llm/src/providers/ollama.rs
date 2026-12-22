@@ -192,7 +192,7 @@ impl Provider for OllamaProvider {
     ///
     /// Ollama model availability depends entirely on the running server, so
     /// codemason does not ship a hard-coded default list. Use
-    /// [`OllamaProvider::discover_models`] or the `codemason models` CLI to query
+    /// `OllamaProvider::discover_models` or the `codemason models` CLI to query
     /// available models at runtime.
     fn default_models(&self) -> Vec<ModelInfo> {
         Vec::new()
@@ -206,7 +206,7 @@ impl Provider for OllamaProvider {
         Ok(models)
     }
 
-    /// Creates an [`OllamaClient`] configured with the given base URL.
+    /// Creates an `OllamaClient` configured with the given base URL.
     ///
     /// The `api_key` parameter is accepted but ignored for local Ollama servers.
     /// For remote servers behind authentication, it will be sent as a Bearer token.

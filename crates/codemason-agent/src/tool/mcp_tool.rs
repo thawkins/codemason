@@ -176,7 +176,7 @@ pub struct BridgedServerTools {
 /// the session stays usable. Refusals are logged the first time this server offers
 /// them and silently afterwards.
 ///
-/// [`set_mcp_client`]: crate::session::SessionProcessor::set_mcp_client
+/// [`set_mcp_client`]: crate::session::processor::SessionProcessor::set_mcp_client
 pub fn bridge_server_tools(
     server_id: &str,
     tools: &[McpToolDef],

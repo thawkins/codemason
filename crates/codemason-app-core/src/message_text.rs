@@ -136,6 +136,8 @@ pub fn capitalize_tool_name(name: &str) -> String {
 /// a session resumed from saved history - FR-028 replays a stored
 /// [`MessagePart::ToolCall`] verbatim, unrewritten - keeps its rich rendering
 /// instead of falling through to the generic argument dump.
+///
+/// [`MessagePart::ToolCall`]: codemason_types::message::MessagePart::ToolCall
 pub fn canonical_tool_name(tool: &str) -> &str {
     match tool {
         "update_file" => "Write",

@@ -749,7 +749,7 @@ impl GitHubClient {
     /// Validate a user-supplied repository identifier, returning either the
     /// parsed `(owner, repo)` pair or a human-readable usage message.
     ///
-    /// This wraps [`parse_repo_url`] for the user-facing rejection path
+    /// This wraps [`parse_repo_url`](Self::parse_repo_url) for the user-facing rejection path
     /// (FR-016): when the input does not resolve to exactly two non-empty
     /// path segments (empty string, single word, three-segment path, etc.),
     /// a usage message is returned instead of a silent `None`, and no API
@@ -854,7 +854,7 @@ impl GitHubClient {
     /// (FR-027, FR-028).
     ///
     /// At depth 1, only the root-level entries are returned (equivalent to
-    /// [`fetch_root_tree`]). At depth N > 1, directories are recursively
+    /// [`fetch_root_tree`](Self::fetch_root_tree)). At depth N > 1, directories are recursively
     /// expanded by calling `GET /repos/{owner}/{repo}/contents/{path}` for
     /// each subdirectory discovered, stopping when the requested depth is
     /// reached or no more directories exist.

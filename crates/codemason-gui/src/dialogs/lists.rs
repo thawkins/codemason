@@ -9,7 +9,7 @@
 //!   highlighted backend, Esc closes.
 //!
 //! The keys reach the App through the router, as in the TUI. These dialogs
-//! draw the rows as Material list items ([`super::pickers::entry_list_with`],
+//! draw the rows as Material list items (`super::pickers::entry_list_with`,
 //! shared with the pickers); a click moves the highlight (the state the
 //! arrows move), and the action row sends the key that does the same thing:
 //! Toggle sends Space, Switch sends Enter, and the headline's close ("X")

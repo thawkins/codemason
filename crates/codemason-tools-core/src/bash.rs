@@ -1296,7 +1296,7 @@ pub(crate) fn start_kill_tree(child: &mut tokio::process::Child) {
 
 /// Kill a blocking (`std`) child and every process it started.
 ///
-/// The synchronous twin of [`start_kill_tree`], for callers that spawn with
+/// The synchronous twin of `start_kill_tree`, for callers that spawn with
 /// [`std::process::Command`]. On Unix the child must have been spawned as the
 /// leader of its own process group (`CommandExt::process_group(0)`); otherwise
 /// only the direct child is killed. Best effort: the caller still waits for

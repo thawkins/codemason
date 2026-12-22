@@ -647,7 +647,7 @@ pub fn probe_version_args(program: &str, args: &[&str]) -> VersionResult {
 /// [`supported_language_rows`] (FR-004 - no second hard-coded language
 /// list). Application languages probe each runtime command in FR-006 order
 /// via [`probe_installed`] (FR-007 PATH resolution, no spawn) and - for
-/// commands found - [`probe_command_version`] with the resolved binary path
+/// commands found - `probe_command_version` with the resolved binary path
 /// and the per-tool flag from [`version_flag_for`] (FR-008, bounded by
 /// [`VERSION_PROBE_TIMEOUT`] FR-012). Data-format rows carry empty probes
 /// and render the FR-005 marker. A missing runtime reports `not installed`

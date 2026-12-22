@@ -31,9 +31,17 @@
 - GUI Context panel: every category has a colour of its own, from the theme's
   categorical set. System prompt and Skills were the same blue in both default
   themes.
+- CI: a new `Rustdoc (zero warnings)` job runs
+  `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`, so a broken
+  intra-doc link or a public doc linking to a private item fails the build
+  (#69).
 
 ### Fixed
 
+- `cargo doc --workspace --no-deps` builds with zero warnings (464 before).
+  Stale intra-doc links point at the item's current path, and links to items
+  that are private on purpose or gone are plain code text. Doc comments only
+  (#69).
 - Sessions sidebar: a pull/merge request opened from a session is counted on
   its row as soon as it is bound, instead of after the next forge poll (#78).
 - `/codeindex`: the `graph`, `godnodes`, `explain`, `path` and `communities`

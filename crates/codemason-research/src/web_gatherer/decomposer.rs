@@ -73,7 +73,7 @@ impl QueryDecomposer for FixedQueries {
 /// for the LLM-backed decomposer and for callers that intentionally want
 /// heuristic splitting.
 ///
-/// The number of queries it yields is capped by [`Self::max_queries`], which
+/// The number of queries it yields is capped by `Self::max_queries`, which
 /// mirrors the per-run `--max-queries` flag (default
 /// [`DEFAULT_MAX_QUERIES`]; `0` = no cap).
 #[derive(Debug, Clone, Copy)]

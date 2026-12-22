@@ -213,18 +213,18 @@ impl SkillInfo {
         }
     }
 
-    /// Returns the skill body, loading it from [`source_path`] on demand if it
+    /// Returns the skill body, loading it from `source_path` on demand if it
     /// has not been loaded yet.
     ///
     /// For skills constructed with an in-memory body (e.g. bundled skills or
     /// [`SkillInfo::new`]), the stored body is returned directly. For skills
     /// loaded from disk with an empty body field, this method reads the
-    /// `SKILL.md` file from [`source_path`], caches it, and returns the
+    /// `SKILL.md` file from `source_path`, caches it, and returns the
     /// content. Subsequent calls return the cached copy without touching disk.
     ///
     /// # Errors
     ///
-    /// Returns an error if the body is not present, [`source_path`] is empty,
+    /// Returns an error if the body is not present, `source_path` is empty,
     /// or the file cannot be read.
     pub async fn body_or_load(&self) -> anyhow::Result<String> {
         if !self.body.is_empty() {
@@ -296,7 +296,7 @@ impl SkillInfo {
         self.context.as_ref() == Some(&SkillContext::Fork)
     }
 
-    /// Drops the cached skill body, forcing the next [`body_or_load`] call to
+    /// Drops the cached skill body, forcing the next [`body_or_load`](Self::body_or_load) call to
     /// re-read the `SKILL.md` file from disk.
     ///
     /// Used by the `Skill reload` action (jcodeport spec M8) so skills

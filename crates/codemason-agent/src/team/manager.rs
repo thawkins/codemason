@@ -917,7 +917,10 @@ pub struct TeamManager {
     /// construction (FR-013) and left `pub` so a caller can tighten it after
     /// construction - the tests rely on that to exercise the watchdog without
     /// waiting minutes. A change here also changes the watchdog's tick interval,
-    /// because [`Self::watchdog_check_interval`] derives both from it.
+    /// because `Self::watchdog_check_interval` derives both from it.
+    ///
+    /// [`TeamSettings::effective_watchdog_timeout_secs`]:
+    /// crate::team::config::TeamSettings::effective_watchdog_timeout_secs
     pub watchdog_timeout: Duration,
     /// M6-T1: cancel flag for the watchdog task (set on shutdown_all).
     watchdog_cancel: Arc<AtomicBool>,
@@ -1328,7 +1331,7 @@ impl TeamManager {
 
     /// Create a manager together with the self handle its spawn loop needs.
     ///
-    /// This is [`Self::new`] plus [`Self::install_self_handle`], returning the
+    /// This is [`Self::new`] plus `Self::install_self_handle`, returning the
     /// `Arc` so no caller can hold a manager that would refuse to spawn.
     #[must_use]
     pub fn new_in_arc(
@@ -2983,7 +2986,7 @@ impl TeamManager {
     /// ([`Self::set_member_status`]) and pauses the mailbox poll loop so the
     /// teammate stops receiving new messages. The agent loop continues running
     /// but will not be woken for new mailbox messages.
-    /// Use [`resume_teammate`] to restore the teammate to active status.
+    /// Use `resume_teammate` to restore the teammate to active status.
     ///
     /// Re-asserting `Suspended` on a member that is already suspended is not a
     /// transition: nothing is written and no event is published. A member that
@@ -3321,14 +3324,14 @@ impl TeamManager {
     /// (`Stopped`, `Failed`).
     ///
     /// Each tick reads `config.json` once through the mtime-keyed
-    /// [`Self::cached_config`] and classifies **every** status explicitly - live,
+    /// `Self::cached_config` and classifies **every** status explicitly - live,
     /// parked, or terminal - so no status reaches the failure verdict by
     /// fall-through (FR-012, F-08). A member missing from the config, or a tick
     /// whose config cannot be read, is treated as not live.
     ///
     /// "Progress" is recorded via [`Self::record_progress`]. The runtime feeds it
     /// from the teammate's own session event stream for as long as its turn runs
-    /// ([`Self::watch_teammate_progress`]); a UI may feed it from the coarse
+    /// (`Self::watch_teammate_progress`); a UI may feed it from the coarse
     /// team events it observes (`TeammateIdle`, `TeamTaskClaimed`,
     /// `TeamTaskCompleted`, `TeammateFailed`), but a headless team must not
     /// depend on one existing.
@@ -3856,6 +3859,7 @@ impl TeamManager {
     /// [`Event::TeamTaskCompletionRejected`]: crate::event::Event::TeamTaskCompletionRejected
     /// [`TaskStore::complete`]: crate::team::task::TaskStore::complete
     /// [`TeamContext`]: crate::tool::TeamContext
+    /// [`complete_task_in_list`]: crate::team::task::complete_task_in_list
     pub async fn complete_task(
         &self,
         task_id: &str,
@@ -4031,7 +4035,7 @@ impl TeamManager {
 
     /// M6-T1: Record progress for `agent_id` (called when an event indicates
     /// the teammate did something). Resets the watchdog timer. Supplied by
-    /// [`Self::watch_teammate_progress`] for the life of each turn.
+    /// `Self::watch_teammate_progress` for the life of each turn.
     pub fn record_progress(&self, agent_id: &str) {
         // PERF-025: DashMap - `.get()` returns a short-lived shard guard; no
         // async read lock, so this method remains sync (matching its
@@ -4158,7 +4162,7 @@ impl TeamManager {
     /// default) so the session processor's per-tool-call gate does not hit
     /// disk on every invocation. The cache is invalidated explicitly by
     /// `team_submit_plan` / `team_approve_plan` via
-    /// [`invalidate_plan_pending_cache`].
+    /// [`invalidate_plan_pending_cache`](Self::invalidate_plan_pending_cache).
     #[must_use]
     pub fn is_plan_pending(&self, agent_id: &str) -> bool {
         self.cached_plan_query(agent_id, |m| m.plan_status == PlanStatus::Pending)

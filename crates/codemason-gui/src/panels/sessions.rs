@@ -23,7 +23,7 @@
 //! terminal icon and a `shell:` label.
 //!
 //! Every agent row (and shell task row) ends in two controls
-//! ([`row_controls`], [`painted_icon_button`]): a run/pause toggle (two bars
+//! (`row_controls`, [`painted_icon_button`]): a run/pause toggle (two bars
 //! while the agent runs, a play arrow otherwise, disabled where neither
 //! applies) and a trash can. A click on either opens app-core's yes/no
 //! confirmation (`agent_rows::request`); nothing acts before `Yes`. A
@@ -596,7 +596,7 @@ fn merged_colour(palette: &Palette) -> Color32 {
 
 /// The colour of a pull-request badge: muted with no request, accent for
 /// past ones, success while one is bound, warning while Auto-fix waits, the
-/// tertiary role once the newest request is merged ([`merged_colour`], the same
+/// tertiary role once the newest request is merged (`merged_colour`, the same
 /// role the card's merged badge fills with), error when it cannot land, and the
 /// informational colour when the state could not be read - unknown is neither a
 /// failure nor a clean bill (E-15).
@@ -1583,7 +1583,7 @@ pub const MERGED_STATE: &str = "merged";
 ///
 /// A merged request's tone is [`BadgeTone::TertiarySolid`] rather than
 /// [`BadgeTone::Tertiary`], because its colour is the one the session row's
-/// icon is stroked in ([`merged_colour`] reads it from here): the icon and the
+/// icon is stroked in (`merged_colour` reads it from here): the icon and the
 /// card's badge must be the same Material role, and a container role is a
 /// shade of the role, not the role.
 ///

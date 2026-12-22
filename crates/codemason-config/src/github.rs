@@ -42,7 +42,7 @@ static GH_CLI_TOKEN_CACHE: Mutex<Option<String>> = Mutex::new(None);
 
 /// Read the `GITHUB_TOKEN` environment variable, ignoring a blank value.
 ///
-/// Uses [`crate::config::read_env`] so the blank-filter policy matches the
+/// Uses `crate::config::read_env` so the blank-filter policy matches the
 /// `CODEMASON_CONFIG` / `CODEMASON_CONFIG_CONTENT` reads (ANTIPAT L-9).
 #[must_use]
 pub fn env_token() -> Option<String> {

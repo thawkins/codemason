@@ -165,7 +165,7 @@ pub fn compose_review(
 /// the review is posted once more with every finding in the body and no
 /// `comments` at all. Each inline comment keeps its `path:line` heading and its
 /// text (a suggestion block included, as text), placed before the model/commit
-/// footer [`compose_body`] appends. Every finding now sits in the body, so the
+/// footer `compose_body` appends. Every finding now sits in the body, so the
 /// result reports all of them as body findings: Auto-fix wakes the session for a
 /// recorded review's body holding findings (FR-029), which is the only way the
 /// findings reach it when they are not inline comments.

@@ -11,7 +11,7 @@
 //!
 //! ## Why this is data and not a tool
 //!
-//! [`super::aliases`] holds *alias tools*: whole [`Tool`](super::Tool)
+//! [`super::aliases`](crate::tool::aliases) holds *alias tools*: whole [`Tool`]
 //! implementations registered under a second name (`update_file`, `run_code`).
 //! Each one is a real registry entry, so it is advertised to the model, counted
 //! by `tool_info`, listed by `/tools` and dispatched like any other. A table
@@ -45,6 +45,10 @@
 //!   and leaves `read` under its own name; the case-insensitive hint in the
 //!   unknown-tool error already suggests `read` for a call to `Read`, so an entry
 //!   would add a second spelling of one tool for no gain.
+//!
+//! [`BUILTIN_PROVIDER_ALIASES`]: crate::tool::alias_table::BUILTIN_PROVIDER_ALIASES
+//! [`resolve_inbound_tool_name`]: crate::tool::alias_table::resolve_inbound_tool_name
+//! [`AliasTable`]: crate::tool::alias_table::AliasTable
 
 use std::sync::Arc;
 

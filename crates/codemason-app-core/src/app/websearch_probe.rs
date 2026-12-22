@@ -5,7 +5,7 @@
 //! answered with.
 //!
 //! This is the same probe `/websearch test` runs ([`MfSearchTool::engine_test`]
-//! over the same detached [`ToolContext`](super::slash::websearch_diag_ctx)), so
+//! over the same detached `ToolContext`), so
 //! the dialog and the command never disagree about an engine. The difference is
 //! the shape: the command renders a table of the engines that were probed, while
 //! a row here is built for every engine in

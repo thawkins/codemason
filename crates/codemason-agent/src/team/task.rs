@@ -225,6 +225,8 @@ impl Task {
     /// `depends_on` lookup is O(1), giving O(D) per claim check (D =
     /// dependency count) instead of the previous O(T * D) when
     /// `completed_ids` was a `Vec<String>`.
+    ///
+    /// [`TeamManager::claim_next_task`]: crate::team::manager::TeamManager::claim_next_task
     #[must_use]
     pub fn is_claimable(&self, completed_ids: &std::collections::HashSet<String>) -> bool {
         self.status == TaskStatus::Pending
@@ -276,7 +278,7 @@ impl TaskList {
     /// Validate the whole list, not just each task (M5-T3; spec `teamssetup`
     /// FR-038, FR-039).
     ///
-    /// This is the invariant a write must satisfy, and [`TaskStore::write_locked`]
+    /// This is the invariant a write must satisfy, and `TaskStore::write_locked`
     /// enforces it after every write, so a list that fails here is never
     /// persisted. Three properties are checked, each against the list as a
     /// whole rather than against one task in isolation:
@@ -582,7 +584,7 @@ fn transition_refusal(task_id: &str, from: TaskStatus, to: TaskStatus) -> String
 ///
 /// The helper mutates `list` in memory only. It never touches the disk, so a
 /// refused transition leaves `tasks.json` byte-identical (FR-004) by
-/// construction: the caller has not reached [`TaskStore::write_locked`] yet.
+/// construction: the caller has not reached `TaskStore::write_locked` yet.
 ///
 /// Order of checks:
 ///
@@ -948,6 +950,8 @@ pub fn record_task_result(list: &mut TaskList, mut task: Task, result: Option<&s
 /// `TeamTaskCompletionRejected` with the same facts and the same words the
 /// caller saw. A task that does not exist is still a plain error: there is no
 /// owner to name and the previous release refused it too.
+///
+/// [`TeamManager::complete_task`]: crate::team::manager::TeamManager::complete_task
 pub fn complete_task_in_list(
     list: &mut TaskList,
     task_id: &str,
@@ -1109,7 +1113,7 @@ fn claim_status_refusal(task_id: &str, status: TaskStatus) -> String {
 ///
 /// The helper mutates `list` in memory only. It never touches the disk, so a
 /// refused claim leaves `tasks.json` byte-identical by construction: the caller
-/// has not reached [`TaskStore::write_locked`] yet.
+/// has not reached `TaskStore::write_locked` yet.
 ///
 /// # Claim rule
 ///
@@ -1143,6 +1147,8 @@ fn claim_status_refusal(task_id: &str, status: TaskStatus) -> String {
 /// non-pending status (`cancelled` and `completed` both name their own status),
 /// an unsatisfied dependency, or a different task already in progress for this
 /// agent.
+///
+/// [`TeamManager::claim_next_task`]: crate::team::manager::TeamManager::claim_next_task
 pub fn claim_task_in_list(
     list: &mut TaskList,
     target: Option<&str>,
@@ -1272,12 +1278,12 @@ fn cancel_status_refusal(task_id: &str, status: TaskStatus) -> String {
 ///
 /// The helper mutates `list` in memory only. It never touches the disk, so a
 /// refused cancellation leaves `tasks.json` byte-identical by construction
-/// (FR-004): the caller has not reached [`TaskStore::write_locked`] yet.
+/// (FR-004): the caller has not reached `TaskStore::write_locked` yet.
 ///
 /// # Cancellation rule
 ///
 /// * **Which statuses may be cancelled.** Only `Pending` and `InProgress`
-///   (FR-005). Both terminal statuses are refused by [`cancel_status_refusal`],
+///   (FR-005). Both terminal statuses are refused by `cancel_status_refusal`,
 ///   naming the status the task holds, so cancelling a completed task reports
 ///   `completed` and re-cancelling a cancelled one reports `cancelled` rather
 ///   than pretending it was pending (FR-006).
@@ -1312,6 +1318,8 @@ fn cancel_status_refusal(task_id: &str, status: TaskStatus) -> String {
 /// # Errors
 ///
 /// The refusal for an unknown task ID or a task in a terminal status.
+///
+/// [`TeamManager::cancel_task`]: crate::team::manager::TeamManager::cancel_task
 pub fn cancel_task_in_list(
     list: &mut TaskList,
     task_id: &str,
@@ -1698,7 +1706,7 @@ impl TaskStore {
     }
 
     /// PERF-023: write-through persistence entry point used by
-    /// [`TeamManager`]'s in-memory `TaskList` cache.
+    /// [`TeamManager`](crate::team::manager::TeamManager)'s in-memory `TaskList` cache.
     ///
     /// Acquires an exclusive `flock`, re-reads the on-disk list, applies
     /// `f` to it, and writes the result back atomically. The re-read +
@@ -1753,6 +1761,8 @@ impl TaskStore {
     /// Return the path to the `tasks.json` file (PERF-023: exposed so the
     /// in-memory cache on [`TeamManager`] can stat it for mtime-based
     /// invalidation without re-opening a `TaskStore`).
+    ///
+    /// [`TeamManager`]: crate::team::manager::TeamManager
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path

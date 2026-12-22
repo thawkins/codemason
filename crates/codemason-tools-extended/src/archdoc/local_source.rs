@@ -19,9 +19,9 @@
 //!
 //! A file whose extension is not a supported document type
 //! ([`detect_document_format`]) is skipped and recorded as
-//! [`ExclusionReason::UnsupportedFormat`]; a supported file whose extraction
+//! `ExclusionReason::UnsupportedFormat`; a supported file whose extraction
 //! fails or yields no usable text is recorded as
-//! [`ExclusionReason::ReadFailed`] / [`ExclusionReason::NoContent`]. None of
+//! `ExclusionReason::ReadFailed` / [`ExclusionReason::NoContent`]. None of
 //! these aborts the walk: one unreadable file never blocks the rest of a
 //! directory tree.
 //!
@@ -42,6 +42,8 @@
 //! failures the walk cannot even start for (e.g. the root became unreadable
 //! between validation and acquisition), surfaced as zero sources plus
 //! excluded entries rather than a hard error wherever possible.
+//!
+//! [`ExclusionReason::NoContent`]: crate::archdoc::url_source::ExclusionReason::NoContent
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -205,6 +207,8 @@ impl LocalExclusionReason {
     /// `UnsupportedFormat` has no URL-path equivalent; it maps to
     /// `NoContent` because the corpus-level distinction that matters to the
     /// report is "this source contributed no text".
+    ///
+    /// [`ExclusionReason`]: crate::archdoc::url_source::ExclusionReason
     #[must_use]
     pub const fn as_corpus_reason(self) -> super::url_source::ExclusionReason {
         match self {
@@ -267,7 +271,7 @@ pub fn is_supported_document(path: &Path) -> bool {
 /// Extraction runs on the calling thread; callers in an async context should
 /// wrap the call in `tokio::task::spawn_blocking` (matching the document
 /// extraction convention in
-/// [`extract_file_as_markdown`](crate::document_extract::extract_file_as_markdown)).
+/// [`extract_file_as_markdown`]).
 #[must_use]
 pub fn acquire_local(path: &Path, budget: &LocalAcquisitionBudget) -> GatheredCorpus {
     let started = Instant::now();

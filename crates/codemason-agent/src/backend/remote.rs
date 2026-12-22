@@ -31,7 +31,7 @@
 //! with no local execution (FR-031). A stream that drops **part-way through** a
 //! turn is reported as [`RemoteErrorKind::Protocol`] and likewise never
 //! re-runs the turn's tools locally (FR-034). The relay is bounded by
-//! [`TURN_TIMEOUT`] and polls a cancellation flag, so an unresponsive server
+//! `TURN_TIMEOUT` and polls a cancellation flag, so an unresponsive server
 //! cannot hang the session.
 
 use std::collections::HashMap;
@@ -135,7 +135,7 @@ pub enum RemoteErrorKind {
     /// dropped stream part-way through the turn, or a JSON-RPC-shaped error
     /// body (FR-034).
     Protocol,
-    /// The turn exceeded [`TURN_TIMEOUT`] without completing (FR-034).
+    /// The turn exceeded `TURN_TIMEOUT` without completing (FR-034).
     Timeout,
     /// The user cancelled the turn.
     Cancelled,
@@ -637,7 +637,7 @@ impl RemoteBackend {
 
     /// Open the SSE turn stream for `remote_session` and return the response.
     ///
-    /// The response headers are bounded by [`REQUEST_TIMEOUT`], so a server
+    /// The response headers are bounded by `REQUEST_TIMEOUT`, so a server
     /// that never answers cannot hang the turn before the stream even starts;
     /// the stream itself is bounded by [`relay_turn`]'s deadline loop, which
     /// also observes a cancellation request.

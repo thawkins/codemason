@@ -1,7 +1,7 @@
 //! The one ordered tool-dispatch pipeline (spec `uniformtools` FR-012, FR-021).
 //!
 //! Every tool call the agent loop executes - whether the step's calls run
-//! sequentially or concurrently - goes through [`ToolDispatchPipeline::run`].
+//! sequentially or concurrently - goes through `ToolDispatchPipeline::run`.
 //! The stages are fixed and run in this order, once each:
 //!
 //! 1. **arguments decoded** - [`codemason_types::tool_args::decode_tool_arguments`],
@@ -45,10 +45,10 @@
 //! skip handling. A change to the order of two stages could therefore reach one
 //! shape and not the other.
 //!
-//! [`ToolDispatchPipeline::run`] is now the only place the stages exist. The loop
+//! `ToolDispatchPipeline::run` is now the only place the stages exist. The loop
 //! decides *when* to await a call (`await` or `join_all`); it cannot skip,
-//! reorder, or repeat a stage. [`ToolDispatchPipeline::denial`],
-//! [`ToolDispatchPipeline::refusal`] and [`ToolDispatchPipeline::synthesised`]
+//! reorder, or repeat a stage. `ToolDispatchPipeline::denial`,
+//! `ToolDispatchPipeline::refusal` and `ToolDispatchPipeline::synthesised`
 //! build the same nine-field outcome from the three ways a call stops without a
 //! tool result (a guard's denial, a pre-dispatch refusal, a join or watchdog
 //! failure), so every terminal path returns the identical tuple.
@@ -69,6 +69,9 @@
 //!   must reset the consecutive counter, which only works before dispatch.
 //! * The permission layer last, because everything before it is a refusal the
 //!   user should never be asked to approve.
+//!
+//! [`LoopSpec`]: crate::session::loop_state::LoopSpec
+//! [`ToolInputError::unknown_tool`]: crate::session::tool_input_error::ToolInputError::unknown_tool
 
 use std::sync::Arc;
 
@@ -836,8 +839,8 @@ fn is_permission_denial(err_msg: &str) -> bool {
 /// The result of the pipeline's first three stages for one call.
 ///
 /// `tool` is the resolved tool or the refusal that stopped the call. It is
-/// computed by [`resolve_tool_call`] and then consumed by
-/// [`ToolDispatchPipeline::run`], so the decode and the resolve happen exactly
+/// computed by `resolve_tool_call` and then consumed by
+/// `ToolDispatchPipeline::run`, so the decode and the resolve happen exactly
 /// once per call and every later stage sees the same value.
 pub struct ResolvedToolCall {
     /// The decoded arguments.
@@ -874,7 +877,7 @@ pub(crate) fn resolve_tool_call(
 
 /// Runs stages 1-3 for one call named by `name` with accumulated `args_json`.
 ///
-/// This is the body [`resolve_tool_call`] wraps: taking the name and the raw
+/// This is the body `resolve_tool_call` wraps: taking the name and the raw
 /// argument text keeps the pipeline's first three stages callable from an
 /// integration test and from any other caller that has a name and a payload but
 /// no loop record.

@@ -220,7 +220,7 @@ impl App {
     /// A turn already running takes the instruction onto the input queue rather
     /// than overlapping it, as every other app-dispatched turn does; the
     /// instruction is checked again as it leaves that queue
-    /// ([`App::dispatch_queued_input`]), because the turn it waited behind can
+    /// (`App::dispatch_queued_input`), because the turn it waited behind can
     /// switch the checkout to a shared branch first.
     pub fn wrap_it(&mut self) {
         let Some(session_id) = self.session.session_id.clone() else {

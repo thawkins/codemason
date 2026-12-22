@@ -428,7 +428,7 @@ where
 /// declared `file:write` and reached the prompt on every call, which is why
 /// memories were almost never written. Deleting across projects is not covered
 /// by that reasoning: it needs the operator switch and an explicit
-/// `cross_project: true` in the call itself (see [`MEMORY_TOOLS`]).
+/// `cross_project: true` in the call itself (see `MEMORY_TOOLS`).
 pub fn is_hardwired_auto_approved_tool(tool_name: &str) -> bool {
     is_hardwired_codeindex_tool(tool_name)
         || tool_name.starts_with("team_")
@@ -632,7 +632,7 @@ pub const BASH_DESTRUCTIVE_COMMANDS: &[&str] = &[
 /// branch.
 ///
 /// Do not "tidy up" this to answer `true` for an unknown name, and do not merge
-/// it with [`is_destructive_git_invocation`]'s `_ => true` arm: the inner
+/// it with `is_destructive_git_invocation`'s `_ => true` arm: the inner
 /// wildcard is reachable only for a name already in [`DESTRUCTIVE_GIT_TOOLS`],
 /// where defaulting to destructive is the safe direction for a checkpoint. The
 /// outer answer must be `false`, or every unknown stored name becomes
@@ -1221,6 +1221,8 @@ pub const TOOL_REPEAT_LIMIT: u32 = 5;
 /// A call whose `(tool_name, hash(args))` key matches the previous recorded
 /// call bumps `repeat_count`; any different call resets the tracker. State is
 /// shared per session id behind a lock on [`SessionProcessor`].
+///
+/// [`SessionProcessor`]: crate::session::processor::SessionProcessor
 #[derive(Debug, Default)]
 pub struct RepeatTracker {
     /// Hash of the last call's `(tool_name, canonical args)` pair.

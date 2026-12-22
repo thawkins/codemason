@@ -584,6 +584,9 @@ pub struct ToolContext {
     /// directory never moves, so the first resolution is cached here and
     /// reused by [`find_team_dir_cached`]. The cache is keyed by team name
     /// so switching teams (rare) simply overwrites the entry.
+    ///
+    /// [`find_team_dir_cached`]: crate::team::store::find_team_dir_cached
+    /// [`find_team_dir`]: crate::team::store::find_team_dir
     pub cached_team_dir: Arc<std::sync::Mutex<Option<(String, PathBuf)>>>,
     /// Permission checker of the owning session.
     ///
@@ -1658,7 +1661,7 @@ const REPO_INDEPENDENT_FORGE_TOOLS: [&str; 2] =
 ///
 /// The GitHub tools are offered only on a GitHub checkout and the GitLab tools
 /// only on a GitLab one; a tool that names no forge passes, as do the
-/// repository-independent forge tools ([`REPO_INDEPENDENT_FORGE_TOOLS`]). An
+/// repository-independent forge tools (`REPO_INDEPENDENT_FORGE_TOOLS`). An
 /// alias spelling is judged by the tool it resolves to.
 ///
 /// This is the one forge predicate [`filter_forge_tools`] and `load_tools`'
@@ -1710,7 +1713,7 @@ pub fn session_may_advertise<S: ::std::hash::BuildHasher>(
 /// only when it has a GitLab one. When `kind` is `None` (not a git checkout,
 /// no `origin` remote, or a host that is neither) neither family is offered,
 /// except the repository-independent review-thread tools
-/// ([`REPO_INDEPENDENT_FORGE_TOOLS`]). Every other tool passes through
+/// (`REPO_INDEPENDENT_FORGE_TOOLS`). Every other tool passes through
 /// unchanged, and the input list is shared when nothing needs removing.
 ///
 /// # Arguments

@@ -433,6 +433,8 @@ impl OpenRouterClient {
     /// # Errors
     ///
     /// This function is infallible.
+    ///
+    /// [`OpenAiCompat`]: crate::providers::openai_compat::OpenAiCompat
     #[must_use]
     pub fn build_request_body(&self, request: &ChatRequest) -> Value {
         let mut compat = super::openai_compat::OpenAiCompat::base_body(

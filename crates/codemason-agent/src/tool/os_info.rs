@@ -23,9 +23,11 @@
 //! only a live diagnostic can report (OpenGL, OpenGL ES, Mesa) are described
 //! too (FR-020, FR-021). It is the single source of truth for the
 //! `os_info` tool and the `/osinfo show` slash command (spec `osinfo`): the
-//! collector ([`OsInfo::collect`]) and text renderer ([`render_text`]) are
+//! collector ([`OsInfo::collect`]) and text renderer (`render_text`) are
 //! `pub` so the TUI renders the identical report without a second copy
 //! (FR-016, FR-018).
+//!
+//! [`OsInfo::collect`]: crate::tool::os_info::OsInfo::collect
 
 use std::path::Path;
 use std::process::Command;

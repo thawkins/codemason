@@ -30,7 +30,7 @@ const MAX_RESULTS: usize = 500;
 ///
 /// Uses the ripgrep library crates for correct `.gitignore` handling, fast
 /// line-oriented searching, automatic binary-file skipping, and real regex
-/// support. Results are capped at [`MAX_RESULTS`] matches.
+/// support. Results are capped at `MAX_RESULTS` matches.
 pub struct GrepTool;
 
 #[async_trait::async_trait]

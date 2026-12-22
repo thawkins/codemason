@@ -6,7 +6,7 @@
 //! `tool_search` is the discovery half of that mode: given a free-text `query`
 //! it ranks the session's *deferrable* tools - the catalogue's tools this
 //! session may advertise, whether already adopted or not - and returns the best
-//! [`limit`](ToolsLazyLoadConfig::search_results) candidates with their name,
+//! [`limit`] candidates with their name,
 //! bundle, a one-line summary and whether the tool is already advertised.
 //!
 //! It never returns a parameter schema: loading (`load_tools`, FR-006) is what
@@ -22,6 +22,8 @@
 //! `ctx.tool_registry.adopted_sets()`, the store the agent loop builds its
 //! outbound array from, so the `loaded` flag and the candidate pool can never
 //! disagree with what the request carries.
+//!
+//! [`limit`]: codemason_config::tools_lazy_load::ToolsLazyLoadConfig::search_results
 
 use std::collections::BTreeMap;
 

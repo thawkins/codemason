@@ -5,6 +5,8 @@
 //! approach prevents hangs when the broadcast event is dropped, lagged, or races
 //! with the initial snapshot.  Returns the full results of all awaited tasks once
 //! they finish, or a timeout error if the deadline is exceeded.
+//!
+//! [`AgentManager`]: crate::task::AgentManager
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

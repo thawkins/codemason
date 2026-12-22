@@ -455,7 +455,7 @@ impl ControlFocus {
 ///
 /// `Tab`, `Shift+Tab`, `Enter` and `Space` belong to a focused control (FR-023):
 /// the first two walk the widget's controls, the last two activate the focused
-/// one. The prompt turns this into [`crate::keys::Focus::QuestionWidget`] so the
+/// one. The prompt turns this into `crate::keys::Focus::QuestionWidget` so the
 /// key router keeps those presses in egui's input instead of forwarding them,
 /// which would also cycle agents (the window-wide `Tab`) or send the prompt's
 /// draft (the window-wide `Enter`) - both forbidden by FR-023 and TC-012.

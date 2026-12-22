@@ -20,7 +20,7 @@
 //!
 //! A title or a fact too wide for the pane is cut with an ellipsis and gives
 //! its whole text back on hover. The cards are drawn by
-//! [`item_card`](super::item_card), so the pane and the Memory pane style their
+//! [`item_card`], so the pane and the Memory pane style their
 //! rows the same way.
 //!
 //! The list opens at its top, where the active task is, and follows app-core's

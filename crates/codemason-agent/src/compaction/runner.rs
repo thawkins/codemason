@@ -285,11 +285,11 @@ pub fn select(
 /// [`StreamEvent::TextDelta`] into a single summary string.
 ///
 /// Returns `Err` if the provider emits an [`StreamEvent::Error`], the stream
-/// stalls for longer than [`COMPACTION_STALL_TIMEOUT_SECS`] between chunks, the
+/// stalls for longer than `COMPACTION_STALL_TIMEOUT_SECS` between chunks, the
 /// cooperative cancel flag fires between chunks, or the overall
-/// [`COMPACTION_OVERALL_TIMEOUT_SECS`] cap is hit.
+/// `COMPACTION_OVERALL_TIMEOUT_SECS` cap is hit.
 ///
-/// Publishes an incremental progress heartbeat every [`SUMMARY_HEARTBEAT_SECS`]
+/// Publishes an incremental progress heartbeat every `SUMMARY_HEARTBEAT_SECS`
 /// seconds carrying the elapsed time and accumulated character count so the UI
 /// shows real progress instead of a static spinner message.
 ///

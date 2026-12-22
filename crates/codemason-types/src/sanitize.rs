@@ -1,6 +1,6 @@
 //! Secret redaction and sanitization primitives.
 //!
-//! Provides the shared [`Regex`] patterns and helpers the workspace uses to
+//! Provides the shared [`Regex`](regex::Regex) patterns and helpers the workspace uses to
 //! mask credential-shaped substrings before they reach logs, events, or the
 //! UI.
 
@@ -86,7 +86,7 @@ const fn entry(prefix: &'static str, min_tail: usize) -> CredentialPrefix {
 /// Telemetry flags an attribute value that starts with one of these
 /// (case-insensitively, `min_tail` characters or more after it), and
 /// [`redact_secrets`] masks every one of them followed by a token: a test
-/// checks each entry against [`SECRET_PATTERN`], so the two cannot drift
+/// checks each entry against `SECRET_PATTERN`, so the two cannot drift
 /// apart again. `min_tail` is `0` for the prefixes telemetry has always
 /// flagged on sight.
 pub const CREDENTIAL_PREFIXES: &[CredentialPrefix] = &[

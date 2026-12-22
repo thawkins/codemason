@@ -10,7 +10,7 @@
 //! There has to be an open request before anything is injected. A session that
 //! is not bound to one, a binding that cannot be read, and a request that is not
 //! open are each refused with the single-button notice dialog
-//! ([`App::open_notice`]) naming what is missing, and no turn is started: a press
+//! (`App::open_notice`) naming what is missing, and no turn is started: a press
 //! that went ahead anyway would have the model guessing at a request that is not
 //! open, and the report would read as a check that found nothing wrong.
 //!
@@ -18,7 +18,7 @@
 //! session is bound and refreshed only by the Auto-fix poll, so a request merged
 //! or closed a moment ago still reads `open` there. That gate therefore answers
 //! "this is known to be closed" quickly and asks the forge about the rest
-//! ([`verify_and_check`]), off the UI thread the press runs on - the same split
+//! (`verify_and_check`), off the UI thread the press runs on - the same split
 //! [`App::merge_it`] makes for the same reason. The verdict lands in
 //! [`App::check_it_check`] and [`App::poll_check_it_result`] applies it.
 //!
@@ -29,9 +29,9 @@
 //! it can be a screen away by the time the check reports back, and a click that
 //! only closed the ribbon looks ignored.
 //!
-//! Dependencies: the session binding ([`App::session_request_of`]), the request's
-//! forge ([`App::request_source_for`]), the fixed turn dispatch
-//! (`App::dispatch_fixed_turn`) and the notice dialog ([`App::open_notice`]).
+//! Dependencies: the session binding (`App::session_request_of`), the request's
+//! forge (`App::request_source_for`), the fixed turn dispatch
+//! (`App::dispatch_fixed_turn`) and the notice dialog (`App::open_notice`).
 
 use std::sync::Arc;
 

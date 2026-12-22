@@ -32,6 +32,8 @@
 //! Ordering note: this module decides what a refusal says, not when it is
 //! reached. Placing the schema check before the pre-tool hooks is the ordered
 //! pipeline's job (FR-012, T-014).
+//!
+//! [`ToolInputError`]: crate::session::tool_input_error::ToolInputError
 
 use codemason_types::ToolArgDecodeError;
 use codemason_types::message::ToolCallStatus;

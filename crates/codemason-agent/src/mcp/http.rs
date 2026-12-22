@@ -304,7 +304,7 @@ impl HttpMcpClient {
 
     /// Attach an already-negotiated `mcp-session-id`, so this client joins a
     /// session opened elsewhere (see [`Self::initialize`] and
-    /// [`McpClient::adopt_connected`](super::McpClient::adopt_connected)).
+    /// `McpClient::adopt_connected`).
     #[must_use]
     pub fn with_session_id(mut self, session_id: Option<String>) -> Self {
         self.session_id = session_id;
@@ -323,7 +323,7 @@ impl HttpMcpClient {
     ///
     /// A server that issues a session refuses every request other than
     /// `initialize` unless it carries the id, so a client that only speaks the
-    /// plain JSON-RPC subset ([`Self::post_once`]) must replay the session the
+    /// plain JSON-RPC subset (`Self::post_once`) must replay the session the
     /// [`initialize`](Self::initialize) call negotiated.
     #[must_use]
     pub fn session_id(&self) -> Option<&str> {

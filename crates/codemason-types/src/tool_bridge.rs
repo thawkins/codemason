@@ -61,6 +61,8 @@
 //! from a skill calls [`check_dynamic_bridge`] with its own prefix, which is all
 //! that bridge needs; declaring a constant nothing reads would be a claim the tree
 //! cannot back.
+//!
+//! [`check_dynamic_bridge`]: crate::tool_bridge::check_dynamic_bridge
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock, PoisonError};

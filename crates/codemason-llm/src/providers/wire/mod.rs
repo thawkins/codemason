@@ -8,23 +8,23 @@
 //! (FR-004) or its own result carrier (FR-006).
 //!
 //! A profile is a `const` per wire family
-//! ([`OPENAI_CHAT`](wire::profile_table::OPENAI_CHAT),
-//! [`ANTHROPIC_MESSAGES`](wire::profile_table::ANTHROPIC_MESSAGES),
-//! [`GEMINI`](wire::profile_table::GEMINI),
-//! [`BEDROCK_CONVERSE`](wire::profile_table::BEDROCK_CONVERSE),
-//! [`OPENAI_RESPONSES`](wire::profile_table::OPENAI_RESPONSES),
-//! [`OLLAMA_NATIVE`](wire::profile_table::OLLAMA_NATIVE)), the `FAMILIES` list
+//! ([`OPENAI_CHAT`](crate::providers::wire::profile_table::OPENAI_CHAT),
+//! [`ANTHROPIC_MESSAGES`](crate::providers::wire::profile_table::ANTHROPIC_MESSAGES),
+//! [`GEMINI`](crate::providers::wire::profile_table::GEMINI),
+//! [`BEDROCK_CONVERSE`](crate::providers::wire::profile_table::BEDROCK_CONVERSE),
+//! [`OPENAI_RESPONSES`](crate::providers::wire::profile_table::OPENAI_RESPONSES),
+//! [`OLLAMA_NATIVE`](crate::providers::wire::profile_table::OLLAMA_NATIVE)), the `FAMILIES` list
 //! names every one of them, and every registered provider id names the contract
 //! it encodes its requests with in the
-//! [`PROVIDER_WIRE`](wire::profile_table::PROVIDER_WIRE) table, looked up
-//! by [`profile_for`](wire::profile_table::profile_for). The constants and the
-//! two tables live in the [`profile_table`](wire::profile_table) submodule; this
+//! [`PROVIDER_WIRE`](crate::providers::wire::profile_table::PROVIDER_WIRE) table, looked up
+//! by [`profile_for`](crate::providers::wire::profile_table::profile_for). The constants and the
+//! two tables live in the [`profile_table`] submodule; this
 //! module holds the shape of the contract itself. An id that is absent from the
 //! table has no declared contract, and the coverage assertion in
 //! `tests/test_wire_profile_table.rs` fails the build, so a provider cannot be
 //! registered without stating its tool-calling terms (FR-002). There is
 //! deliberately no `Default` impl for
-//! [`ToolWireProfile`](wire::ToolWireProfile) - a defaulted profile would be a
+//! [`ToolWireProfile`] - a defaulted profile would be a
 //! silent, wrong contract for every provider that forgot to declare one.
 //!
 //! Those links carry an explicit `wire::` target because rustdoc attributes this
@@ -195,7 +195,7 @@ impl StreamKeying {
 /// no optional field**: a client constructed without a profile fails to compile,
 /// and there is no fallback contract one could be silently built with. That is
 /// what makes the coverage assertion on
-/// [`PROVIDER_WIRE`](wire::profile_table::PROVIDER_WIRE) a build-time guarantee
+/// [`PROVIDER_WIRE`](crate::providers::wire::profile_table::PROVIDER_WIRE) a build-time guarantee
 /// rather than a convention.
 ///
 /// The nine decisions, and the one place each is read (or the task that will

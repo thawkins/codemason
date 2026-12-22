@@ -6,8 +6,10 @@
 //! An optional `timeout_secs` applies a per-call wall-clock bound to the
 //! spawned task. The bound **tightens** the configured stall timeout and can
 //! never extend it (FR-017); an exceeded bound terminates the task with
-//! [`TaskStatus::TimedOut`], and the bound is reported in the task's detail
+//! `TaskStatus::TimedOut`, and the bound is reported in the task's detail
 //! view (FR-034).
+//!
+//! [`Event::SubagentComplete`]: codemason_types::event::Event::SubagentComplete
 
 use anyhow::Result;
 use serde_json::{Value, json};

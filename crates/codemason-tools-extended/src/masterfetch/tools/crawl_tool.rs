@@ -23,6 +23,9 @@
 //! individual pages fail to fetch, they are skipped (not stored in the
 //! result). If the crawl is truncated by a cap, `truncated` and `truncated_by`
 //! are set in the metadata.
+//!
+//! [`classify::classify_and_extract`]: crate::masterfetch::crawl::classify::classify_and_extract
+//! [`security::validate_url`]: crate::masterfetch::security::validate_url
 
 use anyhow::Result;
 use serde_json::{Value, json};

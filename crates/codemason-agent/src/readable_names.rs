@@ -294,7 +294,7 @@ const MAX_MEMBER_NAME_DRAWS: usize = 1000;
 ///
 /// The agent type is lower-cased and every character that is not an ASCII
 /// letter or digit becomes `-`, so the name stays a plain slug. After
-/// [`MAX_MEMBER_NAME_DRAWS`] taken draws, a `-<n>` suffix is added to the
+/// `MAX_MEMBER_NAME_DRAWS` taken draws, a `-<n>` suffix is added to the
 /// last draw until the name is free.
 ///
 /// # Arguments

@@ -226,6 +226,8 @@ pub trait Provider: Send + Sync + 'static {
     /// provider-specific lifecycle events (e.g. model download progress).
     ///
     /// The default implementation does nothing.
+    ///
+    /// [`EventBus`]: codemason_types::event::EventBus
     fn set_event_bus(&self, _event_bus: Option<Arc<codemason_types::event::EventBus>>) {}
 
     /// Discover available models from the provider's live API, if possible.
@@ -329,6 +331,8 @@ impl ProviderRegistry {
     ///
     /// Providers that do not publish lifecycle events ignore this call.
     /// Returns `true` if the provider was found and updated.
+    ///
+    /// [`EventBus`]: codemason_types::event::EventBus
     pub fn set_event_bus(
         &self,
         provider_id: &str,
@@ -341,7 +345,7 @@ impl ProviderRegistry {
         false
     }
 
-    /// Attaches an [`EventBus`] to every registered provider.
+    /// Attaches an [`EventBus`](codemason_types::event::EventBus) to every registered provider.
     ///
     /// Providers that do not publish lifecycle events ignore this call.
     pub fn set_event_bus_all(&self, event_bus: Option<Arc<codemason_types::event::EventBus>>) {
@@ -447,6 +451,8 @@ impl ProviderRegistry {
     /// Discovery results are cached per provider, so repeated lookups do not
     /// hammer the provider's `/models` endpoint. Failed discoveries are also
     /// cached as an empty list to avoid retry storms.
+    ///
+    /// [`resolve_model`]: Self::resolve_model
     pub async fn resolve_model_async(
         &self,
         provider_id: &str,

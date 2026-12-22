@@ -110,7 +110,7 @@ pub fn store_and_config(workdir: &Path) -> (StoreDirs, codemason_config::Plugins
 /// Parse-and-run the management subcommands of `/plugins <sub> <rest>` on the
 /// shared surface.
 ///
-/// This is the one dispatch ladder both front ends ([`crate::run_cli`] for
+/// This is the one dispatch ladder both front ends (`crate::run_cli` for
 /// `codemason plugins` and the TUI `/plugins` family) drive, so the store / test /
 /// control fall-through can never drift between them. `existing_tools` and
 /// `existing_commands` seed the collision surface (FR-024). `mcp_tool_counts`

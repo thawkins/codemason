@@ -1,7 +1,7 @@
 //! Process resource limits - bounded concurrency for child process spawns
 //! and tool execution.
 //!
-//! Provides global [`Semaphore`](tokio::sync::Semaphore) instances that gate:
+//! Provides global [`Semaphore`] instances that gate:
 //!
 //! 1. **Process spawning** - how many child processes may be in flight at once.
 //!    All process-spawning call sites (`BashTool`, dynamic context commands, MCP

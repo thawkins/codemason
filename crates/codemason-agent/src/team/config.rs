@@ -853,7 +853,7 @@ impl TeamConfig {
         }
     }
 
-    /// Return the member with the given `agent_id`, if found.    #[must_use]
+    /// Return the member with the given `agent_id`, if found.    #`must_use`
     pub fn member_by_id(&self, agent_id: &str) -> Option<&TeamMember> {
         self.members.iter().find(|m| m.agent_id == agent_id)
     }

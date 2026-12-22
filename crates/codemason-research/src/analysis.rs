@@ -832,7 +832,7 @@ impl LlmAnalysisEngine {
     ///
     /// The provider client is built once per engine and reused. A transient
     /// provider error (rate limit, overload, timeout, dropped connection) is
-    /// retried up to [`LLM_MAX_ATTEMPTS`] times with doubling backoff, so one
+    /// retried up to `LLM_MAX_ATTEMPTS` times with doubling backoff, so one
     /// blip does not turn a whole report into the mechanical fallback. Token
     /// usage the provider reports is added to [`Self::usage`].
     ///

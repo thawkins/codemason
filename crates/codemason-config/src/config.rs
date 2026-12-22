@@ -248,6 +248,8 @@ pub struct Config {
     /// [`RetentionConfig::message_days`] are deleted from the session store;
     /// session rows are kept so an old conversation remains resumable with an
     /// empty transcript.
+    ///
+    /// [`RetentionConfig::message_days`]: crate::retention::RetentionConfig::message_days
     #[serde(default, skip_serializing_if = "StorageConfig::is_default")]
     pub storage: StorageConfig,
     /// GitLab integration configuration.
@@ -2267,7 +2269,7 @@ impl Config {
     /// Refuses every `tools.aliases` entry that names a retired codemason tool
     /// spelling, naming the configuration source it came from (FR-031).
     ///
-    /// Shared by [`Config::parse_file`] - which serves the global file, the
+    /// Shared by `Config::parse_file` - which serves the global file, the
     /// project file and `CODEMASON_CONFIG` - and the `CODEMASON_CONFIG_CONTENT`
     /// route, so both configuration paths give the same answer. `label` names
     /// that source (`config file '<path>'`, or the environment variable), which
@@ -2549,7 +2551,7 @@ impl Config {
     /// # Arguments
     ///
     /// * `config_dir` - the global config directory (e.g. `~/.config/codemason`).
-    ///   When `None`, resolved via [`global_config_dir`].
+    ///   When `None`, resolved via `global_config_dir`.
     /// * `backup` - backup file name or full path inside the `saves/` subfolder.
     ///
     /// # Errors
@@ -2712,7 +2714,7 @@ impl Config {
     /// Atomically edit the **user-global** config file as raw JSON, preserving
     /// every key the editor does not touch.
     ///
-    /// [`Config::set_global_bool_key`] is the single-key case of this; general
+    /// `Config::set_global_bool_key` is the single-key case of this; general
     /// callers (for example `/mcp remove`, which deletes one entry from the
     /// `mcp` object) need to read, mutate, and write back a nested structure
     /// without serialising the *merged* config, which would drop keys this
@@ -4019,7 +4021,7 @@ pub struct RetrievalConfig {
     /// the system prompt.
     ///
     /// This is a safety cap on how many rows are fetched from SQLite. Within
-    /// that set, rows are included until [`max_memory_tokens`] is reached.
+    /// that set, rows are included until `max_memory_tokens` is reached.
     #[serde(default = "default_max_memories_per_prompt")]
     pub max_memories_per_prompt: usize,
     /// Approximate token budget for the memory section injected into the
@@ -4315,7 +4317,7 @@ pub struct VcsConfig {
 /// }
 /// ```
 ///
-/// Both fields are optional so that [`Config::merge_vcs`] can apply the
+/// Both fields are optional so that `Config::merge_vcs` can apply the
 /// overlay-wins-when-present rule with `override_some` and
 /// [`VcsConfig::is_default`] still reports an untouched section. The section is
 /// read and written only in the user-global file (or the `--config` file):

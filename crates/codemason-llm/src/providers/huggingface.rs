@@ -77,7 +77,7 @@ impl Provider for HuggingFaceProvider {
     /// The `/v1/models` endpoint on HuggingFace's router is public and does not
     /// require authentication for listing models, so this method attempts
     /// discovery even when no API token is configured.  A token is still required
-    /// to actually perform chat completions via [`create_client`].
+    /// to actually perform chat completions via `create_client`.
     async fn discover_models(&self) -> Result<Vec<ModelInfo>> {
         let api_key = codemason_config::credential_env::provider_credential_env("huggingface")
             .unwrap_or_default();
@@ -87,7 +87,7 @@ impl Provider for HuggingFaceProvider {
         Ok(models)
     }
 
-    /// Creates an authenticated [`HuggingFaceClient`] for chat completions.
+    /// Creates an authenticated `HuggingFaceClient` for chat completions.
     ///
     /// # Arguments
     ///

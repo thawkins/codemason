@@ -37,6 +37,9 @@
 //!    - **Auth wall / Paywall** -> wrap in an honest access-restricted report.
 //! 4. Compute a one-line summary appropriate to the page type.
 //! 5. Return a [`ClassifyResult`] carrying all signals.
+//!
+//! [`envelope::detect_page_type`]: crate::masterfetch::envelope::detect_page_type
+//! [`extractor`]: crate::masterfetch::extractor
 
 use url::Url;
 
@@ -73,9 +76,11 @@ const MAX_SUMMARY_LEN: usize = 120;
 #[derive(Debug, Clone)]
 pub struct ClassifyOptions {
     /// Extraction options passed through to [`extractor::extract`].
+    ///
+    /// [`extractor::extract`]: crate::masterfetch::extractor::extract
     pub extract: ExtractOptions,
     /// Maximum number of links to render in a list-page link list.
-    /// Defaults to [`MAX_LIST_LINKS`]. Set to `0` to suppress link listing
+    /// Defaults to `MAX_LIST_LINKS`. Set to `0` to suppress link listing
     /// (only a count is reported).
     pub max_links: usize,
 }

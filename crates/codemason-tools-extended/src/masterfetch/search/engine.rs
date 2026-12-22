@@ -426,7 +426,7 @@ impl EngineReport {
 
 /// Error type for search-engine operations.
 ///
-/// Used primarily by [`Freshness::from_str`] and as the error variant for
+/// Used primarily by `Freshness::from_str` and as the error variant for
 /// the [`SearchEngine`] trait's internal operations. Network errors are
 /// captured in [`EngineReport::error`] rather than propagated as `Err`,
 /// matching Hound's catch-and-return-text pattern (FR-024).
