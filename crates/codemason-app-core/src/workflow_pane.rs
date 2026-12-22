@@ -3,20 +3,22 @@
 //!
 //! Everything a frontend draws is computed here, in [`RunView::new`], so that
 //! it can happen off the draw thread. `App::refresh_workflow_pane` reads the
-//! run and keeps the [`WorkflowPane`] current.
+//! run and keeps the [`WorkflowPane`] current. What a person can do with the
+//! run is a [`WorkflowPaneAction`], which `App::request_workflow_action` does.
 //!
 //! Dependencies: `codemason-agent` (run reports), `codemason-storage` (step
 //! records), `codemason-workflow` (the file format and step positions).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use codemason_agent::workflow::{DisplayStatus, RunHead, RunReport};
-use codemason_storage::{WorkflowStepRow, WorkflowStepStatus};
+use codemason_agent::workflow::{DisplayStatus, RunHandle, RunHead, RunReport, WorkflowError};
+use codemason_storage::{WorkflowRunRow, WorkflowStepRow, WorkflowStepStatus};
 use codemason_types::strutil::floor_char_boundary;
 use codemason_workflow::{Exit, Step, Workflow, layout};
+use tokio::task::JoinHandle;
 
 /// How often a shown pane reads its run again. A run that another process
 /// advances sends no events.
@@ -147,6 +149,29 @@ impl Graph {
     }
 }
 
+/// What a person can do with the shown run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkflowPaneAction {
+    /// Approve a waiting step.
+    Approve {
+        /// Id of the step.
+        step: String,
+        /// What later steps read as its output; can be empty.
+        note: String,
+    },
+    /// Reject a waiting step.
+    Reject {
+        /// Id of the step.
+        step: String,
+        /// What later steps read as its output; can be empty.
+        note: String,
+    },
+    /// Stop the run.
+    Cancel,
+    /// Continue an interrupted run. Its unfinished steps run again.
+    Resume,
+}
+
 /// A run, ready to be drawn.
 #[derive(Debug, Clone)]
 pub struct RunView {
@@ -207,6 +232,27 @@ impl RunView {
         }
     }
 
+    /// Whether `action` can be done with the run as it was read. A run of
+    /// another folder can only be looked at.
+    #[must_use]
+    pub fn allows(&self, action: &WorkflowPaneAction) -> bool {
+        let status = self.report.status;
+        let unfinished = match status {
+            DisplayStatus::Running | DisplayStatus::Waiting | DisplayStatus::Interrupted => true,
+            DisplayStatus::Completed | DisplayStatus::Failed | DisplayStatus::Cancelled => false,
+        };
+        let possible = match action {
+            WorkflowPaneAction::Approve { step, .. } | WorkflowPaneAction::Reject { step, .. } => {
+                self.steps
+                    .iter()
+                    .any(|shown| shown.id == *step && shown.state == StepState::Waiting)
+            }
+            WorkflowPaneAction::Cancel => true,
+            WorkflowPaneAction::Resume => status == DisplayStatus::Interrupted,
+        };
+        self.own_folder && unfinished && possible
+    }
+
     /// The step to show first: the first that waits, else the first that
     /// runs, else the first.
     fn step_to_select(&self) -> Option<&StepView> {
@@ -253,6 +299,36 @@ pub(crate) struct PaneRead {
     pub(crate) run: Result<Option<RunView>, String>,
 }
 
+/// What the app has to do once an action has succeeded.
+#[derive(Debug)]
+pub(crate) enum ActionResult {
+    /// Nothing: the run's events tell the rest.
+    Done,
+    /// This process advances the run now, so the run must be followed.
+    Continued(RunHandle, Box<WorkflowRunRow>),
+    /// Nobody advances the run any more, and no event has to tell so.
+    Stopped,
+}
+
+/// An action that runs, or whose result is not adopted yet.
+#[derive(Debug)]
+pub(crate) struct RunningAction {
+    /// Id of the run it was requested for.
+    pub(crate) run_id: String,
+    /// The session of that run.
+    pub(crate) run_session: String,
+    /// The session that was focused.
+    pub(crate) viewer: String,
+    /// Whether it can make this process continue the run.
+    pub(crate) continues: bool,
+    /// Whether the run was seen to end since.
+    pub(crate) run_ended: bool,
+    /// The note of a decision.
+    pub(crate) note: Option<String>,
+    /// Does it. Gives a line about what was done.
+    pub(crate) task: JoinHandle<Result<(String, ActionResult), WorkflowError>>,
+}
+
 /// The state of the workflow pane.
 #[derive(Debug, Default)]
 pub struct WorkflowPane {
@@ -269,16 +345,23 @@ pub struct WorkflowPane {
     pub selected_step: Option<String>,
     /// The note typed for a decision.
     pub note: String,
-    /// Why the last read or action failed.
+    /// Why the last read failed. The next successful read clears it.
     pub error: Option<String>,
+    /// Why the last action failed. Kept through reads, until the next action
+    /// or until another run is selected.
+    pub action_error: Option<String>,
     /// When the last read started. Public so that a test can move it back
     /// instead of waiting for the next read.
     #[doc(hidden)]
     pub read_at: Option<Instant>,
+    /// The folder the last read was made for.
+    pub(crate) read_folder: PathBuf,
     /// Something changed since the last read started.
     pub(crate) read_again: bool,
     /// Where a read leaves its result. The read holds a clone until then.
     pub(crate) slot: Arc<Mutex<Option<PaneRead>>>,
+    /// The action in flight. There is one at a time.
+    pub(crate) action: Option<RunningAction>,
 }
 
 impl WorkflowPane {
@@ -294,13 +377,43 @@ impl WorkflowPane {
                 .is_some()
     }
 
-    /// When a shown pane reads next; `None` while it is hidden.
-    pub(crate) fn next_read(&self) -> Option<Instant> {
+    /// Kill the action in flight, as a panic would, for a test.
+    #[doc(hidden)]
+    pub fn fail_action(&self) {
+        if let Some(action) = &self.action {
+            action.task.abort();
+        }
+    }
+
+    /// The session that shows the run in `run_session` while an action may be
+    /// continuing it. The run can report and ask before its handle is adopted.
+    pub(crate) fn continuing_viewer(&self, run_session: &str) -> Option<&str> {
+        self.action
+            .as_ref()
+            .filter(|action| action.continues && action.run_session == run_session)
+            .map(|action| action.viewer.as_str())
+    }
+
+    /// Remember that the run in `run_session` has ended, so that a handle of
+    /// it that is adopted later is not followed.
+    pub(crate) fn note_run_end(&mut self, run_session: &str) {
+        if let Some(action) = &mut self.action
+            && action.run_session == run_session
+        {
+            action.run_ended = true;
+        }
+    }
+
+    /// When a shown pane reads next, with a session of `folder` focused;
+    /// `None` while it is hidden.
+    pub(crate) fn next_read(&self, folder: &Path) -> Option<Instant> {
         if !self.shown {
             return None;
         }
         Some(match self.read_at {
-            Some(at) if !self.read_again => at + WORKFLOW_PANE_REFRESH,
+            Some(at) if !self.read_again && self.read_folder == folder => {
+                at + WORKFLOW_PANE_REFRESH
+            }
             Some(_) | None => Instant::now(),
         })
     }
@@ -312,12 +425,13 @@ impl WorkflowPane {
         self.selected_step = None;
         self.note.clear();
         self.error = None;
+        self.action_error = None;
         self.read_again = true;
     }
 
     /// Show what `read` found, unless something else was selected since it
     /// started or a session of another `folder` is focused now.
-    pub(crate) fn adopt(&mut self, read: PaneRead, folder: &std::path::Path) {
+    pub(crate) fn adopt(&mut self, read: PaneRead, folder: &Path) {
         if read.asked != self.selected_run || read.folder != folder {
             self.read_again = true;
             return;

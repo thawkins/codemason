@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use codemason_agent::event::{Event, FinishReason};
 use codemason_app_core::app::{App, WorkflowRunLink};
-use codemason_storage::{NewWorkflowRun, SessionKind, WorkflowRunStatus, WorkflowStepStatus};
+use codemason_storage::WorkflowRunStatus;
 use codemason_types::message::{Message, Role};
 use pulldown_cmark::{Event as Markdown, Parser, Tag, TagEnd};
 use serde_json::{Value, json};
@@ -27,10 +27,7 @@ mod scripted_llm;
 
 use scripted_llm::{ScriptedProvider, ScriptedReply};
 use workflow_support::slash_support::{all_messages, last_message};
-use workflow_support::{Fixture, SESSION, approvals, flow, support};
-
-/// A command that needs permission.
-const ASKS: &str = "test -d . && touch made-by-the-step";
+use workflow_support::{ASKS, Fixture, SESSION, approvals, flow, support};
 
 impl Fixture {
     /// An app whose agents get `replies` from their model.
@@ -44,29 +41,6 @@ impl Fixture {
             support::attach_leader_runtime(&mut app);
             app
         })
-    }
-
-    /// Gives the app the published events until `done`.
-    async fn pump(&mut self, what: &str, done: impl Fn(&App) -> bool) {
-        while !done(&self.app) {
-            let event = tokio::time::timeout(Duration::from_secs(60), self.events.recv())
-                .await
-                .unwrap_or_else(|_| panic!("never: {what}: {}", all_messages(&self.app)))
-                .expect("event");
-            self.app.handle_event(event).await;
-        }
-    }
-
-    /// Starts `workflow` and waits until it has parked. Returns its id.
-    async fn start_and_park(&mut self, workflow: &Value) -> String {
-        self.save(workflow);
-        let name = workflow["name"].as_str().expect("name");
-        self.run(&format!("/workflow run {name}")).await;
-        self.pump("the run waits", |app| {
-            all_messages(app).contains("**waiting**")
-        })
-        .await;
-        self.newest_run()
     }
 
     /// Gives the app what is published until nothing comes for two seconds.
@@ -116,38 +90,6 @@ impl Fixture {
         let messages = &self.app.session.messages;
         let prompt = messages.iter().rfind(|m| m.role == Role::User);
         prompt.map(Message::text_content)
-    }
-
-    /// Stores an interrupted run whose step `build` never finished.
-    fn interrupted_run(&self) -> String {
-        let storage = &self.app.storage;
-        let session = self
-            .app
-            .session_processor
-            .session_manager
-            .create_session_of_kind(self.temp.path().to_path_buf(), SessionKind::Workflow)
-            .expect("run session");
-        let run = NewWorkflowRun {
-            id: "11112222-dead".to_string(),
-            name: "flow".to_string(),
-            source: approvals(&["accept"]).to_string(),
-            inputs_json: "{}".to_string(),
-            working_dir: self.temp.path().display().to_string(),
-            run_session_id: session.id,
-            starter_session_id: Some(SESSION.to_string()),
-        };
-        storage.insert_workflow_run(&run, "gone", 1).expect("run");
-        storage
-            .start_workflow_step(
-                &run.id,
-                "gone",
-                "build",
-                WorkflowStepStatus::Running,
-                true,
-                1,
-            )
-            .expect("step");
-        run.id
     }
 }
 
@@ -710,6 +652,64 @@ fn no_tool_can_approve() {
         !names.iter().any(|name| name.contains("workflow")),
         "{names:?}"
     );
+}
+
+#[tokio::test]
+async fn view_command_opens_the_pane() {
+    let mut f = Fixture::new();
+    let reply = f.run("/workflow view nope").await;
+    assert!(
+        reply.contains("no workflow run `nope` was found"),
+        "{reply}"
+    );
+    assert_eq!(f.app.status, "workflow: error");
+    assert!(!f.app.workflow_pane.shown);
+
+    let first = f.start_and_park(&approvals(&["accept"])).await;
+    f.run("/workflow run flow").await;
+    let second = f.newest_run();
+    assert_ne!(first, second);
+
+    let shown = |app: &App| {
+        let run = app.workflow_pane.run.as_ref();
+        run.map(|run| run.report.run.id.clone())
+    };
+    f.run("/workflow view").await;
+    assert!(f.app.workflow_pane.shown);
+    f.finish_reads().await;
+    assert_eq!(shown(&f.app), Some(second.clone()), "the newest run");
+
+    f.run(&format!("/workflow view {}", &first[..8])).await;
+    f.finish_reads().await;
+    assert_eq!(shown(&f.app), Some(first.clone()));
+
+    // A mistyped id does not take away what is on screen.
+    f.run("/workflow view nope").await;
+    assert_eq!(shown(&f.app), Some(first));
+
+    // The palette does the same as the command without a run.
+    f.app.workflow_pane.shown = false;
+    assert!(f.app.run_action("workflow.view").await);
+    assert!(f.app.workflow_pane.shown);
+    f.finish_reads().await;
+    assert_eq!(shown(&f.app), Some(second));
+}
+
+#[tokio::test]
+async fn view_command_does_not_wait_for_a_turn() {
+    let mut f = Fixture::new();
+    f.app.session.is_processing = true;
+    let command = "/workflow view".to_string();
+    f.app.run_or_queue_slash_command(command).await;
+    assert!(f.app.session.input_queue.is_empty(), "it must not wait");
+    assert!(f.app.workflow_pane.shown);
+}
+
+#[tokio::test]
+async fn starting_a_run_does_not_open_the_pane() {
+    let mut f = Fixture::new();
+    f.start_and_park(&approvals(&["accept"])).await;
+    assert!(!f.app.workflow_pane.shown);
 }
 
 #[tokio::test]

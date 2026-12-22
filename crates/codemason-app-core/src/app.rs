@@ -111,9 +111,10 @@ pub fn add_to_history_for_tests(app: &mut App, text: &str) {
 /// executing (UI-01, owner decision O-04). `/quit`, `/exit` and `/cancel`
 /// end or leave the turn, and `/drift off` stops drift checks in it (spec
 /// `driftwatch` FR-022). `/workflow cancel` stops a run whose steps change
-/// files meanwhile. Queueing these behind the turn would defeat them; every
-/// other command, the other `/drift` and `/workflow` forms included, queues for
-/// the next turn boundary.
+/// files meanwhile, and `/workflow view` is for watching a run meanwhile.
+/// Queueing these behind the turn would defeat them; every other command, the
+/// other `/drift` and `/workflow` forms included, queues for the next turn
+/// boundary.
 ///
 /// # Arguments
 /// * `line` - the command text, with or without its leading `/`.
@@ -125,9 +126,11 @@ pub fn slash_runs_mid_turn(line: &str) -> bool {
         "drift" => words
             .next()
             .is_some_and(|sub| sub.eq_ignore_ascii_case("off")),
-        "workflow" => words
-            .next()
-            .is_some_and(|sub| sub.eq_ignore_ascii_case("cancel")),
+        "workflow" => words.next().is_some_and(|sub| {
+            ["cancel", "view"]
+                .iter()
+                .any(|s| sub.eq_ignore_ascii_case(s))
+        }),
         _ => false,
     }
 }

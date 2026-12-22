@@ -104,8 +104,8 @@ const I18N_SUBS: &[&str] = &["on", "off", "status", "list", "help"];
 const SECURITY_SUBS: &[&str] = &["on", "off", "status", "revert", "help"];
 const DRIFT_SUBS: &[&str] = &["on", "off", "label", "export", "help"];
 const WORKFLOW_SUBS: &[&str] = &[
-    "list", "show", "validate", "run", "runs", "status", "approve", "reject", "cancel", "resume",
-    "help",
+    "list", "show", "validate", "run", "runs", "status", "view", "approve", "reject", "cancel",
+    "resume", "help",
 ];
 const TOOLCHAIN_SUBS: &[&str] = &["list", "help"];
 const PROMPT_SUBS: &[&str] = &["help", "primary", "subagent", "list"];
@@ -724,7 +724,7 @@ pub const COMMAND_CATALOG: &[CommandCatalogEntry] = &[
     },
     CommandCatalogEntry {
         trigger: "workflow",
-        description: "Multi-agent workflows: /workflow [list] | show|validate|run <name> | runs | status|approve|reject|cancel|resume <run> | help",
+        description: "Multi-agent workflows: /workflow [list] | show|validate|run <name> | runs | status|view|approve|reject|cancel|resume <run> | help",
         subcommands: WORKFLOW_SUBS,
         flags: EMPTY,
     },

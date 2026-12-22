@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use codemason_agent::event::Event;
 use codemason_agent::workflow::{DisplayStatus, RunReport};
 use codemason_app_core::app::{App, HOUSEKEEPING_INTERVAL};
-use codemason_app_core::workflow_pane::{RunView, StepState, StepView, shown_text};
+use codemason_app_core::workflow_pane::{
+    RunView, StepState, StepView, WorkflowPaneAction, shown_text,
+};
 use codemason_storage::{
     NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
@@ -26,7 +28,8 @@ use serde_json::{Value, json};
 #[path = "workflow_support/mod.rs"]
 mod workflow_support;
 
-use workflow_support::{Fixture, approvals, flow};
+use workflow_support::slash_support::all_messages;
+use workflow_support::{ASKS, Fixture, SESSION, approvals, flow};
 
 /// The time between two reads of a shown pane.
 const REFRESH: Duration = Duration::from_secs(3);
@@ -113,19 +116,6 @@ fn shown_state(app: &App, step: &str) -> Option<StepState> {
 fn shown_run(app: &App) -> Option<&str> {
     let run = app.workflow_pane.run.as_ref()?;
     Some(run.report.run.id.as_str())
-}
-
-/// Refreshes until no read is on its way. Does not wait for the next one.
-async fn finish_reads(app: &mut App) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        app.refresh_workflow_pane();
-        if !app.workflow_pane.is_reading() {
-            return;
-        }
-        assert!(Instant::now() < deadline, "the read never landed");
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
 }
 
 /// Makes the last read look as old as the time between two reads.
@@ -289,7 +279,7 @@ fn long_output_is_cut() {
 async fn event_refreshes_the_pane() {
     let mut f = Fixture::new();
     f.app.open_workflow_pane(None);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     f.save(&approvals(&["accept"]));
     f.run("/workflow run flow").await;
 
@@ -320,7 +310,7 @@ async fn an_event_during_a_read_starts_another() {
     assert!(f.app.workflow_pane.is_reading());
     f.app.handle_event(run_updated()).await;
     let first = f.app.workflow_pane.read_at;
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_ne!(f.app.workflow_pane.read_at, first, "it was read again");
 }
 
@@ -332,23 +322,23 @@ async fn the_step_to_act_on_is_selected_and_a_choice_is_kept() {
     let selected = |app: &App| app.workflow_pane.selected_step.clone();
 
     f.app.open_workflow_pane(None);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(selected(&f.app).as_deref(), Some("a"), "the first step");
 
     f.start_step("run", "b", WorkflowStepStatus::Running);
     f.app.select_workflow_run("run".to_string());
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(selected(&f.app).as_deref(), Some("b"), "the running step");
 
     f.start_step("run", "c", WorkflowStepStatus::Waiting);
     let_refresh_time_pass(&mut f.app);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(shown_state(&f.app, "c"), Some(StepState::Waiting));
     assert_eq!(selected(&f.app).as_deref(), Some("b"), "the choice is kept");
 
     f.app.workflow_pane.selected_step = Some("gone".to_string());
     let_refresh_time_pass(&mut f.app);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(selected(&f.app).as_deref(), Some("c"), "the waiting step");
 }
 
@@ -357,7 +347,7 @@ async fn other_process_changes_are_seen_without_events() {
     let mut f = Fixture::new();
     f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
     f.app.open_workflow_pane(None);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(shown_state(&f.app, "accept"), Some(StepState::NotStarted));
 
     f.start_step("run", "accept", WorkflowStepStatus::Waiting);
@@ -365,7 +355,7 @@ async fn other_process_changes_are_seen_without_events() {
     assert!(!f.app.workflow_pane.is_reading(), "it is not due yet");
 
     let_refresh_time_pass(&mut f.app);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(shown_state(&f.app, "accept"), Some(StepState::Waiting));
 }
 
@@ -404,7 +394,7 @@ async fn an_answer_for_another_folder_is_dropped() {
     assert!(f.app.workflow_pane.is_reading());
 
     f.app.session.directory = other;
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(shown_run(&f.app), Some("theirs"));
 }
 
@@ -413,7 +403,7 @@ async fn failed_read_keeps_the_last_view() {
     let mut f = Fixture::new();
     f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
     f.app.open_workflow_pane(None);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(f.app.workflow_pane.error, None);
 
     let sql = |app: &App, sql: &str| {
@@ -422,7 +412,7 @@ async fn failed_read_keeps_the_last_view() {
     };
     sql(&f.app, "ALTER TABLE workflow_steps RENAME TO hidden_steps;");
     let_refresh_time_pass(&mut f.app);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     let error = f.app.workflow_pane.error.clone().expect("an error");
     assert!(error.contains("workflow_steps"), "{error}");
     assert_eq!(shown_run(&f.app), Some("run"));
@@ -430,7 +420,7 @@ async fn failed_read_keeps_the_last_view() {
 
     sql(&f.app, "ALTER TABLE hidden_steps RENAME TO workflow_steps;");
     let_refresh_time_pass(&mut f.app);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(f.app.workflow_pane.error, None);
 }
 
@@ -439,7 +429,7 @@ async fn unknown_run_is_an_error_and_the_list_is_still_read() {
     let mut f = Fixture::new();
     f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
     f.app.open_workflow_pane(Some("nope".to_string()));
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     let pane = &f.app.workflow_pane;
     assert!(pane.error.as_ref().is_some_and(|e| e.contains("nope")));
     assert!(pane.run.is_none());
@@ -453,7 +443,7 @@ async fn the_newest_run_of_this_folder_is_shown_first() {
     std::fs::create_dir(&other).expect("folder");
     f.store_run("other-0", &other, &approvals(&["accept"]), 100);
     f.app.open_workflow_pane(None);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     let pane = &f.app.workflow_pane;
     assert!(pane.run.is_none(), "no run of this folder");
     assert_eq!((pane.error.as_ref(), pane.runs.len()), (None, 1));
@@ -463,7 +453,7 @@ async fn the_newest_run_of_this_folder_is_shown_first() {
     f.store_run("mine-old", &f.folder(), &approvals(&["accept"]), 1);
     f.store_run("mine-new", &spelled, &approvals(&["accept"]), 2);
     let_refresh_time_pass(&mut f.app);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(shown_run(&f.app), Some("mine-new"));
 
     // Behind more newer runs of other folders than the list holds.
@@ -471,7 +461,7 @@ async fn the_newest_run_of_this_folder_is_shown_first() {
         f.store_run(&format!("other-{i}"), &other, &approvals(&["accept"]), 100);
     }
     f.app.open_workflow_pane(None);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert_eq!(f.app.workflow_pane.runs.len(), 20);
     let run = f.app.workflow_pane.run.as_ref();
     assert!(run.is_some_and(|run| run.own_folder), "still found");
@@ -484,7 +474,7 @@ async fn a_run_is_opened_by_the_start_of_its_id() {
     std::fs::create_dir(&other).expect("folder");
     f.store_run("1234-5678", &other, &approvals(&["accept"]), 1);
     f.app.open_workflow_pane(Some("1234".to_string()));
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     let pane = &f.app.workflow_pane;
     assert_eq!(pane.selected_run.as_deref(), Some("1234-5678"));
     assert!(pane.run.as_ref().is_some_and(|run| !run.own_folder));
@@ -504,7 +494,7 @@ async fn hidden_pane_reads_nothing() {
     assert!(f.app.has_pending_work(), "a pass has to adopt the read");
     f.app.workflow_pane.shown = false;
     assert!(!f.app.has_pending_work(), "nobody sees the read");
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert!(!f.app.has_pending_work());
     let_refresh_time_pass(&mut f.app);
     f.app.refresh_workflow_pane();
@@ -517,7 +507,7 @@ async fn a_shown_pane_wakes_for_its_next_read() {
     let mut f = Fixture::new();
     f.app.sidebar.visible = false;
     f.app.open_workflow_pane(None);
-    finish_reads(&mut f.app).await;
+    f.finish_reads().await;
     assert!(!f.app.has_pending_work(), "it sleeps between two reads");
     let read = f.app.workflow_pane.read_at.expect("it has read");
     assert_eq!(f.app.next_periodic_due(), Some(read + REFRESH));
@@ -531,4 +521,424 @@ async fn a_shown_pane_wakes_for_its_next_read() {
     f.app.handle_event(run_updated()).await;
     let due = f.app.next_periodic_due().expect("a read is due");
     assert!(due <= Instant::now() + HOUSEKEEPING_INTERVAL, "at once");
+}
+
+fn approve(step: &str, note: &str) -> WorkflowPaneAction {
+    WorkflowPaneAction::Approve {
+        step: step.to_string(),
+        note: note.to_string(),
+    }
+}
+
+fn reject(step: &str, note: &str) -> WorkflowPaneAction {
+    WorkflowPaneAction::Reject {
+        step: step.to_string(),
+        note: note.to_string(),
+    }
+}
+
+/// All four actions, the decisions on `step`.
+fn every_action(step: &str) -> [WorkflowPaneAction; 4] {
+    [
+        approve(step, ""),
+        reject(step, ""),
+        WorkflowPaneAction::Cancel,
+        WorkflowPaneAction::Resume,
+    ]
+}
+
+/// Which of [`every_action`] the shown run allows.
+fn allowed(app: &App, step: &str) -> [bool; 4] {
+    let run = app.workflow_pane.run.as_ref().expect("a run is shown");
+    every_action(step).map(|action| run.allows(&action))
+}
+
+/// Accept, then a command that asks for permission.
+fn approval_then_command() -> Value {
+    flow(
+        json!({
+            "accept": { "type": "approval", "message": "Go on?" },
+            "test": { "type": "command", "run": ASKS },
+        }),
+        json!([{ "from": "accept", "on": "approved", "to": "test" }]),
+    )
+}
+
+impl Fixture {
+    /// Shows `run` in the pane and waits for it.
+    async fn show(&mut self, run: &str) {
+        self.app.open_workflow_pane(Some(run.to_string()));
+        self.finish_reads().await;
+        assert_eq!(shown_run(&self.app), Some(run));
+    }
+
+    /// Runs housekeeping passes until no action is left. Gives the app no
+    /// events.
+    async fn finish_action(&mut self) {
+        let processor = std::sync::Arc::clone(&self.app.session_processor);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.app.workflow_action_running() {
+            assert!(Instant::now() < deadline, "the action never ended");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            self.app.housekeeping(&processor).await;
+        }
+    }
+
+    /// Makes the app do `action` on the shown run and waits for its result.
+    async fn act(&mut self, action: WorkflowPaneAction) {
+        self.app.request_workflow_action(action);
+        assert!(self.app.workflow_action_running(), "it did not start");
+        self.finish_action().await;
+    }
+
+    /// The latest attempt of `step` as stored: its status, exit and output.
+    fn stored(&self, run: &str, step: &str) -> (WorkflowStepStatus, String, String) {
+        let steps = self.app.storage.workflow_steps(run).expect("steps");
+        let row = steps.into_iter().rfind(|row| row.step == step);
+        let row = row.expect("the step has started");
+        (
+            row.status,
+            row.exit.unwrap_or_default(),
+            row.output.unwrap_or_default(),
+        )
+    }
+
+    fn run_status(&self, run: &str) -> WorkflowRunStatus {
+        let row = self.app.storage.workflow_run(run).expect("read");
+        row.expect("the run").status
+    }
+
+    /// Focuses a folder that has no part in any run.
+    fn focus_another_folder(&mut self) {
+        let other = self.folder().join("other");
+        std::fs::create_dir_all(&other).expect("folder");
+        self.app.session.directory = other;
+    }
+
+    fn action_error(&self) -> &str {
+        let error = self.app.workflow_pane.action_error.as_deref();
+        error.unwrap_or_default()
+    }
+}
+
+const STILL_WAITING: (WorkflowStepStatus, String, String) =
+    (WorkflowStepStatus::Waiting, String::new(), String::new());
+
+#[test]
+fn allowed_actions_follow_the_state_of_the_run() {
+    let source = approvals(&["a", "b"]).to_string();
+    let allows = |status, own_folder| {
+        let steps = vec![attempt("a", 1, WorkflowStepStatus::Waiting, None)];
+        let view = RunView::new(report(&source, status, steps), own_folder);
+        // `b` has not started, so it has nothing to decide.
+        assert!(!view.allows(&approve("b", "")) && !view.allows(&reject("b", "")));
+        assert!(!view.allows(&approve("no-step", "")));
+        every_action("a").map(|action| view.allows(&action))
+    };
+    let expected = [
+        (DisplayStatus::Running, [true, true, true, false]),
+        (DisplayStatus::Waiting, [true, true, true, false]),
+        (DisplayStatus::Interrupted, [true; 4]),
+        (DisplayStatus::Completed, [false; 4]),
+        (DisplayStatus::Failed, [false; 4]),
+        (DisplayStatus::Cancelled, [false; 4]),
+    ];
+    for (status, actions) in expected {
+        assert_eq!(allows(status, true), actions, "{status:?}");
+        assert_eq!(allows(status, false), [false; 4], "{status:?} elsewhere");
+    }
+}
+
+#[tokio::test]
+async fn approve_decides_the_selected_step() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["a", "b"])).await;
+    f.show(&id).await;
+    assert_eq!(f.app.workflow_pane.selected_step.as_deref(), Some("a"));
+    f.app.workflow_pane.selected_step = Some("b".to_string());
+    f.app.workflow_pane.note = "looks good".to_string();
+
+    f.act(approve("b", "looks good")).await;
+    let decided = (
+        WorkflowStepStatus::Finished,
+        "approved".to_string(),
+        "looks good".to_string(),
+    );
+    assert_eq!(f.stored(&id, "b"), decided);
+    assert_eq!(f.stored(&id, "a"), STILL_WAITING);
+    assert_eq!(f.app.workflow_pane.note, "", "the note is used");
+    assert_eq!(f.app.workflow_pane.action_error, None);
+
+    // The pane shows it without waiting for the next read.
+    f.finish_reads().await;
+    let state = StepState::Finished(Exit::Approved);
+    assert_eq!(shown_state(&f.app, "b"), Some(state));
+
+    f.act(reject("a", "no")).await;
+    assert_eq!(f.stored(&id, "a").1, "rejected");
+}
+
+#[tokio::test]
+async fn approved_run_continues_here_and_is_followed() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.run("/session new").await;
+    let focused = f.app.session.session_id.clone().expect("a session");
+    f.show(&id).await;
+    f.act(approve("accept", "")).await;
+    let viewers: Vec<_> = f.app.workflow_runs.values().map(|r| &r.viewer).collect();
+    assert_eq!(viewers, [&focused]);
+    f.pump("the run completes here", |app| {
+        all_messages(app).contains("**completed**")
+    })
+    .await;
+    assert_eq!(f.run_status(&id), WorkflowRunStatus::Completed);
+    assert!(f.app.workflow_runs.is_empty());
+}
+
+/// The continued run works while its handle still waits for a pass.
+#[tokio::test]
+async fn prompt_before_the_handle_is_adopted_is_kept() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approval_then_command()).await;
+    f.run("/session new").await;
+    f.show(&id).await;
+    f.app.request_workflow_action(approve("accept", ""));
+    f.pump("the command asks here", |app| {
+        !app.session.permission_queue.is_empty()
+    })
+    .await;
+    assert!(f.app.workflow_action_running(), "no pass has run");
+    f.finish_action().await;
+    assert_eq!(f.app.session.permission_queue.len(), 1);
+    let focused = f.app.session.session_id.clone().expect("a session");
+    let viewers: Vec<_> = f.app.workflow_runs.values().map(|r| &r.viewer).collect();
+    assert_eq!(viewers, [&focused]);
+}
+
+#[tokio::test]
+async fn run_that_ended_before_the_handle_is_adopted_is_not_followed() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.show(&id).await;
+    f.app.request_workflow_action(approve("accept", ""));
+    f.pump("the run completes", |app| {
+        all_messages(app).contains("**completed**")
+    })
+    .await;
+    assert!(f.app.workflow_action_running(), "no pass has run");
+    f.finish_action().await;
+    assert!(f.app.workflow_runs.is_empty(), "nothing would remove it");
+}
+
+#[tokio::test]
+async fn refused_action_is_shown() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.show(&id).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let cancelled = f.app.storage.request_workflow_cancel(&id, now, i64::MAX);
+    cancelled.expect("cancel");
+    let before = f.stored(&id, "accept");
+
+    f.app.workflow_pane.note = "fine".to_string();
+    f.act(approve("accept", "fine")).await;
+    let refusal = format!("run `{id}` has already ended: cancelled");
+    assert_eq!(f.action_error(), refusal);
+    assert_eq!(f.stored(&id, "accept"), before);
+    assert_eq!(f.app.workflow_pane.note, "fine", "it was not used");
+
+    // Reads that succeed do not take the message away.
+    f.finish_reads().await;
+    let_refresh_time_pass(&mut f.app);
+    f.finish_reads().await;
+    assert_eq!(allowed(&f.app, "accept"), [false; 4]);
+    assert_eq!(f.app.workflow_pane.error, None);
+    assert_eq!(f.action_error(), refusal);
+
+    f.app.select_workflow_run(id);
+    assert_eq!(f.app.workflow_pane.action_error, None);
+}
+
+#[tokio::test]
+async fn next_action_clears_the_refusal() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.show(&id).await;
+    f.app.workflow_pane.action_error = Some("refused".to_string());
+    f.app.request_workflow_action(WorkflowPaneAction::Cancel);
+    assert_eq!(f.app.workflow_pane.action_error, None);
+}
+
+#[tokio::test]
+async fn run_of_another_folder_is_view_only() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.show(&id).await;
+    assert_eq!(allowed(&f.app, "accept"), [true, true, true, false]);
+
+    f.focus_another_folder();
+    // Due at once, although the last read has just started.
+    f.app.workflow_pane.read_at = Some(Instant::now());
+    let due = f.app.next_periodic_due().expect("a read is due");
+    assert!(due <= Instant::now() + HOUSEKEEPING_INTERVAL);
+    f.finish_reads().await;
+    assert_eq!(shown_run(&f.app), Some(id.as_str()), "it stays shown");
+    let run = f.app.workflow_pane.run.as_ref();
+    assert!(run.is_some_and(|run| !run.own_folder));
+    assert_eq!(allowed(&f.app, "accept"), [false; 4]);
+    for action in every_action("accept") {
+        f.app.request_workflow_action(action);
+        assert!(!f.app.workflow_action_running());
+    }
+    assert_eq!(f.stored(&id, "accept"), STILL_WAITING);
+}
+
+/// What is drawn can be older than the switch to another folder.
+#[tokio::test]
+async fn folder_is_checked_when_the_action_runs() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.show(&id).await;
+    f.focus_another_folder();
+    for action in [
+        approve("accept", ""),
+        reject("accept", ""),
+        WorkflowPaneAction::Cancel,
+    ] {
+        // As drawn before the switch.
+        f.app.workflow_pane.run.as_mut().expect("a run").own_folder = true;
+        f.act(action).await;
+        assert!(
+            f.action_error().contains("belongs to"),
+            "{:?}",
+            f.app.workflow_pane
+        );
+        f.finish_reads().await;
+    }
+    assert_eq!(f.stored(&id, "accept"), STILL_WAITING);
+    assert_eq!(f.run_status(&id), WorkflowRunStatus::Waiting);
+}
+
+#[tokio::test]
+async fn one_action_at_a_time() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["a", "b"])).await;
+    f.show(&id).await;
+    f.app.request_workflow_action(approve("a", ""));
+    f.app.request_workflow_action(approve("b", ""));
+    f.finish_action().await;
+    assert_eq!(f.stored(&id, "a").1, "approved");
+    assert_eq!(f.stored(&id, "b"), STILL_WAITING);
+}
+
+#[tokio::test]
+async fn action_keeps_the_run_and_step_it_was_requested_for() {
+    let mut f = Fixture::new();
+    let first = f.start_and_park(&approvals(&["a", "b"])).await;
+    let other = approvals(&["a", "b"]);
+    f.store_run("other", &f.folder(), &other, 1);
+    f.start_step("other", "a", WorkflowStepStatus::Waiting);
+    f.show(&first).await;
+    f.app.request_workflow_action(approve("a", ""));
+    f.app.workflow_pane.selected_step = Some("b".to_string());
+    f.app.select_workflow_run("other".to_string());
+    f.app.workflow_pane.note = "for the other run".to_string();
+    f.finish_action().await;
+    assert_eq!(f.stored(&first, "a").1, "approved");
+    assert_eq!(f.stored(&first, "b"), STILL_WAITING);
+    assert_eq!(f.stored("other", "a"), STILL_WAITING);
+    assert_eq!(f.app.workflow_pane.note, "for the other run");
+
+    // Nor is a refusal shown with a run it is not about.
+    f.show(&first).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let cancelled = f.app.storage.request_workflow_cancel(&first, now, i64::MAX);
+    cancelled.expect("cancel");
+    f.app.request_workflow_action(approve("b", ""));
+    f.app.select_workflow_run("other".to_string());
+    f.finish_action().await;
+    assert_eq!(f.app.workflow_pane.action_error, None);
+}
+
+#[tokio::test]
+async fn cancel_and_resume_from_the_pane() {
+    let mut f = Fixture::new();
+    let id = f.interrupted_run();
+    f.show(&id).await;
+    f.act(WorkflowPaneAction::Resume).await;
+    assert_eq!(f.app.workflow_pane.action_error, None);
+    f.pump("the run waits here", |app| {
+        all_messages(app).contains("**waiting**")
+    })
+    .await;
+    let viewers: Vec<_> = f.app.workflow_runs.values().map(|r| &r.viewer).collect();
+    assert_eq!(viewers, [SESSION]);
+
+    f.app.workflow_pane.read_at = None;
+    f.finish_reads().await;
+    f.app.workflow_pane.note = "a draft".to_string();
+    f.act(WorkflowPaneAction::Cancel).await;
+    assert_eq!(f.app.workflow_pane.action_error, None);
+    assert_eq!(f.run_status(&id), WorkflowRunStatus::Cancelled);
+    assert!(f.app.workflow_runs.is_empty());
+    assert_eq!(f.app.workflow_pane.note, "a draft", "nothing was decided");
+}
+
+#[tokio::test]
+async fn cancel_of_an_ended_run_is_refused() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.show(&id).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    let cancelled = f.app.storage.request_workflow_cancel(&id, now, i64::MAX);
+    cancelled.expect("cancel");
+    f.act(WorkflowPaneAction::Cancel).await;
+    assert!(f.action_error().contains("already ended"));
+}
+
+#[tokio::test]
+async fn hidden_pane_still_adopts_its_action() {
+    let mut f = Fixture::new();
+    f.app.sidebar.visible = false;
+    f.store_run("run", &f.folder(), &approvals(&["accept"]), 1);
+    f.show("run").await;
+    f.app.workflow_pane.shown = false;
+    assert!(!f.app.has_pending_work());
+    f.app.request_workflow_action(WorkflowPaneAction::Cancel);
+    assert!(f.app.workflow_action_running());
+    assert!(f.app.has_pending_work(), "a pass has to adopt the result");
+    f.finish_action().await;
+    let row = f.app.storage.workflow_run("run").expect("read");
+    assert!(row.expect("the run").cancel_requested);
+}
+
+#[tokio::test]
+async fn action_that_dies_does_not_block_the_next() {
+    let mut f = Fixture::new();
+    let id = f.start_and_park(&approvals(&["accept"])).await;
+    f.show(&id).await;
+    f.app.request_workflow_action(approve("accept", ""));
+    f.app.workflow_pane.fail_action();
+    f.finish_action().await;
+    assert!(f.action_error().contains("unexpectedly"));
+    assert_eq!(f.stored(&id, "accept"), STILL_WAITING);
+    f.act(approve("accept", "")).await;
+    assert_eq!(f.stored(&id, "accept").1, "approved");
+}
+
+#[tokio::test]
+async fn step_session_opens_or_says_why_not() {
+    let mut f = Fixture::new();
+    let id = f.interrupted_run();
+    f.show(&id).await;
+    f.app.open_workflow_step_session("no-such-session");
+    assert!(f.action_error().contains("no-such-session"));
+    assert_eq!(f.app.session.session_id.as_deref(), Some(SESSION));
+
+    let row = f.app.storage.workflow_run(&id).expect("read").expect("run");
+    f.app.open_workflow_step_session(&row.run_session_id);
+    assert_eq!(f.app.workflow_pane.action_error, None);
+    assert_eq!(f.app.session.session_id, Some(row.run_session_id));
+    assert!(f.app.workflow_pane.shown);
 }

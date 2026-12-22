@@ -140,6 +140,8 @@ impl App {
             // its table.
             || self.research_list_scan_outstanding()
             || self.autofix_panel_reading()
+            // A run that an action continued is followed only once adopted.
+            || self.workflow_action_running()
             // Nobody sees the read of a hidden workflow pane.
             || (self.workflow_pane.shown && self.workflow_pane.is_reading());
         let sessions = std::iter::once(&self.session)
@@ -182,7 +184,8 @@ impl App {
             })
         });
         // The step runs inside a pass, which runs no sooner than its gate.
-        [sweep, self.workflow_pane.next_read()]
+        let pane_read = self.workflow_pane.next_read(&self.branch_directory());
+        [sweep, pane_read]
             .into_iter()
             .flatten()
             .min()

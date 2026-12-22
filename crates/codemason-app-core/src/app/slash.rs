@@ -1014,8 +1014,8 @@ impl App {
             "review" => &["on", "off", "model", "status", "help"],
             "drift" => &["on", "off", "label", "export", "help"],
             "workflow" => &[
-                "list", "show", "validate", "run", "runs", "status", "approve", "reject", "cancel",
-                "resume", "help",
+                "list", "show", "validate", "run", "runs", "status", "view", "approve", "reject",
+                "cancel", "resume", "help",
             ],
             "skill" => &["list", "help"],
             "backend" => &["show", "local", "docker", "podman", "remote", "help"],
