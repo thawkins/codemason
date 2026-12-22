@@ -143,6 +143,8 @@ async fn test_ask_json_refuses_half_a_reply() {
         r#"{"options": [{"name": "a"}, {"name": "b""#,
         r#"{"options": [{"name": "a"}], broken}"#,
         r#"[{"name": "a"}, {"name": "#,
+        r#"{options: [{"name": "a"}]}"#,
+        r#"Draft {this}: [{"name": "a"}] then [{"name": "b"}, {"na"#,
     ] {
         let model = Scripted::new([half, half]);
         let got = recipe_model(&model).ask_json::<Loose>("s", "s", "p").await;
@@ -334,4 +336,101 @@ fn test_site_of_drops_www() {
     assert_eq!(site_of("https://www.Which.co.uk/a?b"), "which.co.uk");
     assert_eq!(site_of("https://news.example.com"), "news.example.com");
     assert_eq!(site_of("src/main.rs"), "");
+}
+
+#[derive(Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+struct Items {
+    items: Vec<Item>,
+}
+
+#[derive(Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+struct Item {
+    name: String,
+}
+
+fn items(names: &[&str]) -> Vec<Item> {
+    names
+        .iter()
+        .map(|name| Item {
+            name: (*name).to_string(),
+        })
+        .collect()
+}
+
+/// Ask for a `T` with `first` as the first reply and nothing usable after it.
+/// `None` means the reply was refused and asked for again.
+async fn first_reply<T: serde::de::DeserializeOwned>(first: &str) -> Option<T> {
+    let model = Scripted::new([first, "no"]);
+    let got = recipe_model(&model).ask_json("listing", "s", "p").await;
+    match got {
+        Ok(value) => {
+            assert_eq!(model.calls(), 1);
+            Some(value)
+        }
+        Err(RecipeError::BadReply { .. }) => {
+            assert_eq!(model.calls(), 2);
+            None
+        }
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
+/// With two values that fit, nothing says which is the answer.
+#[tokio::test]
+async fn test_ask_json_asks_again_when_several_values_fit() {
+    for reply in [
+        r#"Page 1 had none: []. Page 2: [{"name":"a"}]"#,
+        "- [ ] checked\n[{\"name\":\"a\"}]",
+        "Draft: [{\"name\":\"x\"}]\nFinal: [{\"name\":\"a\"}, {\"name\":\"b\"}]",
+        "```json\n[{\"name\":\"x\"}]\n```\n```json\n[{\"name\":\"a\"}]\n```",
+    ] {
+        assert_eq!(first_reply::<Vec<Item>>(reply).await, None, "{reply}");
+    }
+    let reply = r#"{"note":1} {"items":[{"name":"a"}]}"#;
+    assert_eq!(first_reply::<Items>(reply).await, None);
+}
+
+#[tokio::test]
+async fn test_ask_json_never_reads_an_object_from_a_list() {
+    let reply = r#"Nothing in [] so {"items":[{"name":"a"}]}"#;
+    assert_eq!(
+        first_reply::<Items>(reply).await.expect("one fits").items,
+        items(&["a"])
+    );
+    assert_eq!(first_reply::<Items>("[]").await, None);
+    assert_eq!(first_reply::<Vec<Item>>("[[]]").await, None);
+    assert_eq!(first_reply::<Items>(r#"{"items":[["a"]]}"#).await, None);
+}
+
+#[tokio::test]
+async fn test_ask_json_prefers_the_only_json_fence() {
+    let reply = "Draft: [{\"name\":\"x\"}]\n```sh\nls\n```\n\
+                 ```json\n[{\"name\":\"a\"}]\n```\nNone were in [].";
+    assert_eq!(first_reply::<Vec<Item>>(reply).await, Some(items(&["a"])));
+}
+
+#[test]
+fn test_a_cleaned_text_never_ends_in_a_backslash() {
+    assert_eq!(clean_value(r"C:\dir\"), r"C:\dir");
+    assert_eq!(clean_name(r"a \ \"), "a");
+    assert_eq!(clean_value(r"a|"), r"a\|");
+    let edge = format!("{}\\tail", "x".repeat(VALUE_CHARS - 1));
+    assert_eq!(clean_value(&edge), "x".repeat(VALUE_CHARS - 1));
+}
+
+#[test]
+fn test_site_of_names_one_site_one_way() {
+    for (url, site) in [
+        ("https://example.com./a", "example.com"),
+        ("https://www.example.com.", "example.com"),
+        ("https://www.com/a", "www.com"),
+        ("https://www.example.com:8443/a", "example.com"),
+        ("https://user:pw@www.example.com/a", "example.com"),
+        ("https://www.b\u{fc}cher.example/a", "xn--bcher-kva.example"),
+        ("www.example.com/a", ""),
+    ] {
+        assert_eq!(site_of(url), site, "{url}");
+    }
 }

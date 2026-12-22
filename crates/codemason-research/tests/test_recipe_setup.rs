@@ -118,3 +118,27 @@ async fn test_a_plan_without_named_by_still_loads() {
     let plan = load_plan(tmp.path(), &name()).await.unwrap().unwrap();
     assert_eq!(plan.alternatives[0].named_by, Vec::<String>::new());
 }
+
+/// What a run scores with is what the next run loads.
+#[tokio::test]
+async fn test_save_plan_writes_the_valid_form() {
+    let mut edited = plan();
+    edited.properties[0].weight = 9;
+    edited.properties[0].name = "Boot | space".into();
+    edited.alternatives[0].name = " Ford\nPuma ".into();
+    edited.also_seen[0].name = " \n".into();
+    let valid = edited.clone().normalised();
+    assert_eq!(valid.properties[0].weight, 5);
+    assert_eq!(valid.properties[0].name, r"Boot \| space");
+    assert_eq!(valid.alternatives[0].name, "Ford Puma");
+    assert_eq!(valid.also_seen, [], "a blank name is no option");
+    assert_eq!(valid.clone().normalised(), valid);
+
+    let tmp = crate::test_temp_dir().unwrap();
+    save_plan(tmp.path(), &name(), &edited).await.unwrap();
+    let path = tmp.path().join("small-suvs").join(PLAN_FILE);
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(json["properties"][0]["weight"], 5);
+    assert_eq!(load_plan(tmp.path(), &name()).await.unwrap(), Some(valid));
+}

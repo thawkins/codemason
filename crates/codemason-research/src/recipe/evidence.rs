@@ -30,7 +30,9 @@ pub const VALUE_CHARS: usize = 200;
 /// A value and the words on a page that support it.
 ///
 /// Build one with [`Evidence::from_page`] only: it is what checks the quote.
-/// The fields are public for reading and for loading saved evidence.
+/// The fields are public for reading and for loading saved evidence. Never ask
+/// a model for it (`ask_json::<Evidence>`): the reply would be taken as checked.
+/// Ask for the value and the quote, and give those to `from_page`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evidence {
     /// The value, cleaned with [`clean_value`]: render it as it is.
@@ -138,19 +140,30 @@ fn clean(text: &str, max: usize) -> String {
         }
         out.push_str(&escaped);
     }
-    out.truncate(out.trim_end().len());
+    // A backslash at the end would escape the delimiter that follows the cell.
+    let end = out.trim_end_matches(|c: char| c == '\\' || c.is_whitespace());
+    out.truncate(end.len());
     out
 }
 
 /// The site a URL is on: its host without a leading `www.`, or an empty text
 /// when it has none (a local file).
+///
+/// A URL without a scheme (`example.com/a`) has no host either. A caller that
+/// counts sites must not count the empty text as one.
 #[must_use]
 pub fn site_of(url: &str) -> String {
     url::Url::parse(url)
         .ok()
         .and_then(|url| {
-            let host = url.host_str()?;
-            Some(host.strip_prefix("www.").unwrap_or(host).to_string())
+            // `example.com.` is the same host as `example.com`.
+            let host = url.host_str()?.trim_end_matches('.');
+            let site = host
+                .strip_prefix("www.")
+                // `www.com` is a site of its own.
+                .filter(|site| site.contains('.'))
+                .unwrap_or(host);
+            Some(site.to_string())
         })
         .unwrap_or_default()
 }

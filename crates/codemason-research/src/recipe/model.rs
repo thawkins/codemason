@@ -8,7 +8,10 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::de::DeserializeOwned;
+use serde::Deserializer;
+use serde::de::value::{MapDeserializer, SeqDeserializer};
+use serde::de::{DeserializeOwned, IntoDeserializer, Unexpected, Visitor};
+use serde_json::Value;
 
 use crate::ask::AskModel;
 use crate::cancel::RunCancel;
@@ -122,8 +125,8 @@ impl RecipeModel {
     /// Ask for a `T` as JSON.
     ///
     /// The reply may be bare JSON, JSON in a code fence, or JSON with text
-    /// around it. A reply that is cut off, malformed or of another shape is
-    /// asked for once more. An empty list is a valid reply: whether it is
+    /// around it. A reply that is cut off, malformed or of another shape, or
+    /// that holds several values of the shape, is asked for once more. An empty list is a valid reply: whether it is
     /// acceptable is for the caller to say.
     ///
     /// `T` must be an object or a list. Give its fields `#[serde(default)]`
@@ -214,35 +217,166 @@ impl Drop for ShownAsk<'_> {
     }
 }
 
-/// The first `T` among the JSON objects and lists in `reply`.
+/// The one `T` in `reply`, or `None` when there is none or no telling which.
 ///
-/// Only whole, outermost values count. When one is cut off or malformed the
-/// reply is refused: a complete piece inside it ("the first of the options")
-/// must not pass for the answer. A `[` that opens ordinary text, such as
-/// `[see below]`, is passed over.
+/// A reply that is JSON as a whole is the answer, and so is the only code
+/// fence that holds JSON. Otherwise the text is searched for whole, outermost
+/// values, and exactly one of them may fit `T`: a draft before the final list,
+/// or a `[]` in a remark, must not pass for the answer.
+///
+/// When a value in the text is cut off or malformed the reply is refused, so
+/// that a complete piece inside it is not taken for the whole. A `[` that
+/// opens ordinary text, such as `[see below]`, is passed over.
 fn read_json<T: DeserializeOwned>(reply: &str) -> Option<T> {
+    if let Some(value) = json_value(reply) {
+        return fit(value);
+    }
+    let mut fenced = fences(reply)
+        .into_iter()
+        .filter_map(|text| json_value(&text));
+    if let (Some(value), None) = (fenced.next(), fenced.next()) {
+        return fit(value);
+    }
+    let mut found = None;
     let mut rest = reply;
     while let Some(start) = rest.find(['{', '[']) {
         rest = &rest[start..];
-        let mut values =
-            serde_json::Deserializer::from_str(rest).into_iter::<serde::de::IgnoredAny>();
+        let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
         match values.next() {
-            Some(Ok(_)) => {
-                let (value, after) = rest.split_at(values.byte_offset());
-                if let Ok(value) = serde_json::from_str(value) {
-                    return Some(value);
+            Some(Ok(value)) => {
+                rest = &rest[values.byte_offset()..];
+                if let Some(value) = fit(value)
+                    && found.replace(value).is_some()
+                {
+                    return None;
                 }
-                rest = after;
             }
             Some(Err(_)) if opens_json(rest) => return None,
             Some(Err(_)) | None => rest = &rest[1..],
         }
     }
-    None
+    found
 }
 
-/// Whether `text`, which starts with a bracket, was meant as JSON: an object,
-/// or a list of texts, objects or lists.
+/// `text` as one JSON object or list, with nothing else around it.
+fn json_value(text: &str) -> Option<Value> {
+    serde_json::from_str(text)
+        .ok()
+        .filter(|value: &Value| value.is_object() || value.is_array())
+}
+
+/// The content of each closed code fence in `reply`.
+fn fences(reply: &str) -> Vec<String> {
+    let mut closed = Vec::new();
+    let mut open: Option<String> = None;
+    for line in reply.lines() {
+        if line.trim_start().starts_with("```") {
+            match open.take() {
+                Some(content) => closed.push(content),
+                None => open = Some(String::new()),
+            }
+        } else if let Some(content) = &mut open {
+            content.push_str(line);
+            content.push('\n');
+        }
+    }
+    closed
+}
+
+/// `value` as a `T`, or `None` when it has another shape.
+fn fit<T: DeserializeOwned>(value: Value) -> Option<T> {
+    T::deserialize(ByName(value)).ok()
+}
+
+/// A JSON value that gives a struct its fields by name only.
+///
+/// `serde_json` also reads a struct from a list, by position. With defaulted
+/// fields every `[]` in a reply would then be a valid, empty struct.
+struct ByName(Value);
+
+impl IntoDeserializer<'_, serde_json::Error> for ByName {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
+impl<'de> Deserializer<'de> for ByName {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        // Lists and objects hand on `ByName`, so the rule holds at any depth.
+        match self.0 {
+            Value::Array(list) => {
+                let mut list = SeqDeserializer::new(list.into_iter().map(Self));
+                let value = visitor.visit_seq(&mut list)?;
+                list.end()?;
+                Ok(value)
+            }
+            Value::Object(fields) => {
+                let mut fields =
+                    MapDeserializer::new(fields.into_iter().map(|(k, v)| (k, Self(v))));
+                let value = visitor.visit_map(&mut fields)?;
+                fields.end()?;
+                Ok(value)
+            }
+            scalar => scalar.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if self.0.is_array() {
+            return Err(serde::de::Error::invalid_type(Unexpected::Seq, &visitor));
+        }
+        self.deserialize_any(visitor)
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        if self.0.is_null() {
+            visitor.visit_none()
+        } else {
+            visitor.visit_some(self)
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_enum(name, variants, visitor)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf unit unit_struct seq tuple tuple_struct map identifier
+        ignored_any
+    }
+}
+
+/// Whether `text`, which starts with a bracket and did not parse, was meant as
+/// JSON: a list of texts, objects or lists, or any `{` but one round plain
+/// words, such as `{this}`.
 fn opens_json(text: &str) -> bool {
-    text.starts_with('{') || text[1..].trim_start().starts_with(['"', '{', '['])
+    match text.strip_prefix('{') {
+        Some(inside) => inside
+            .split_once('}')
+            .is_none_or(|(words, _)| words.contains(['{', '[', '"'])),
+        None => text[1..].trim_start().starts_with(['"', '{', '[']),
+    }
 }

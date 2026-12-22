@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::io::{ResearchIo, ResearchIoError};
 use crate::manager::ResearchError;
+use crate::recipe::evidence::{clean_name, clean_value};
 use crate::recipe::kind::ResearchKind;
 use crate::recipe::model::RecipeError;
 use crate::research_name::ResearchName;
@@ -93,10 +94,39 @@ pub struct RecipePlan {
     pub properties: Vec<Property>,
 }
 
+impl RecipePlan {
+    /// The plan in its valid form: weights within 1 to 5, texts that came from
+    /// a page, a model or an edit cleaned, and entries whose name is then
+    /// blank left out. Doing it twice changes nothing.
+    ///
+    /// Call it on the plan a [`RecipeGate`] returns, before working from it.
+    /// [`save_plan`] writes this form, so a run that skipped it would work
+    /// from another plan than the next run loads. `look_for` is left as it is:
+    /// it goes into prompts, not into a table.
+    #[must_use]
+    pub fn normalised(mut self) -> Self {
+        self.ranked_by = clean_value(&self.ranked_by);
+        self.item_kind = clean_name(&self.item_kind);
+        for list in [&mut self.alternatives, &mut self.also_seen] {
+            for alternative in list.iter_mut() {
+                alternative.name = clean_name(&alternative.name);
+            }
+            list.retain(|alternative| !alternative.name.is_empty());
+        }
+        for property in &mut self.properties {
+            property.name = clean_name(&property.name);
+            property.weight = property.weight.clamp(1, 5);
+        }
+        self.properties.retain(|property| !property.name.is_empty());
+        self
+    }
+}
+
 /// The answer to a plan review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewDecision {
-    /// Run with this plan, which the reviewer may have edited.
+    /// Run with this plan, which the reviewer may have edited: the caller
+    /// puts it through [`RecipePlan::normalised`] first.
     Approve(RecipePlan),
     /// Stop the run.
     Cancel,
@@ -129,10 +159,10 @@ struct PlanHeader {
 
 /// The file as written.
 #[derive(Serialize)]
-struct PlanFile<'a> {
+struct PlanFile {
     version: u64,
     #[serde(flatten)]
-    plan: &'a RecipePlan,
+    plan: RecipePlan,
 }
 
 /// The plan saved for item `name`, or `None` when it has none.
@@ -172,7 +202,8 @@ pub async fn load_plan(
         .map_err(|e| unusable(e.to_string()))
 }
 
-/// Save `plan` for item `name`, replacing any earlier one in one step.
+/// Save `plan` for item `name`, in its [`RecipePlan::normalised`] form,
+/// replacing any earlier one in one step.
 ///
 /// # Arguments
 /// * `root` - the `research/` folder.
@@ -188,7 +219,7 @@ pub async fn save_plan(
 ) -> Result<(), RecipeError> {
     let file = PlanFile {
         version: PLAN_VERSION,
-        plan,
+        plan: plan.clone().normalised(),
     };
     let text = serde_json::to_string_pretty(&file).map_err(|e| RecipeError::Plan {
         file: format!("{name}/{PLAN_FILE}"),
