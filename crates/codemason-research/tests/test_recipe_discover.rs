@@ -773,10 +773,7 @@ async fn test_every_prompt_guards_against_page_text() {
             "Score each numbered option",
             ok(json!([{"option": 0, "score": 5}])),
         ),
-        (
-            "Write the recommendation",
-            ok(json!({"recommendation": ""})),
-        ),
+        ("Write the conclusion", ok(json!({"reasons": []}))),
         (
             "properties that matter",
             ok(json!([

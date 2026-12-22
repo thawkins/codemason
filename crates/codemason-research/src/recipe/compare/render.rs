@@ -87,14 +87,33 @@ impl Report<'_> {
 
     fn summary(&self) -> String {
         let verdict = &self.comparison.verdict;
-        let standing = standing(self.comparison, &self.ranked);
-        let written = self.cited(&verdict.recommendation);
-        let mut out = match leaders(&self.ranked).len() {
-            // Nothing the model says can recommend an option here.
-            0 => plain(&standing),
-            _ if written.is_empty() || verdict.recommendation == standing => plain(&standing),
-            _ => format!("{} {written}", plain(&standing)),
-        };
+        let mut out = plain(&standing(self.comparison, &self.ranked));
+        let leaders = leaders(&self.ranked);
+        let reasons: Vec<String> = verdict
+            .reasons
+            .iter()
+            // Nothing the model says can recommend another option.
+            .filter(|reason| {
+                let mut top = leaders.iter();
+                top.any(|leader| leader.alternative == reason.alternative)
+            })
+            .filter_map(|reason| {
+                // A reason stands or falls whole.
+                let whole =
+                    kept_sentences(&reason.text, self.sources.len()) == sentences(&reason.text);
+                let text = cited(&reason.text);
+                (whole && !text.is_empty()).then(|| match leaders.len() {
+                    1 => format!("- {text}"),
+                    _ => format!(
+                        "- {}: {text}",
+                        plain(self.comparison.name(reason.alternative))
+                    ),
+                })
+            })
+            .collect();
+        if !reasons.is_empty() {
+            put(&mut out, format_args!("\n\n{}", reasons.join("\n")));
+        }
         let picks: Vec<String> = verdict
             .best_for
             .iter()

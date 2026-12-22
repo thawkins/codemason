@@ -5,7 +5,7 @@ use codemason_research::ResearchName;
 use codemason_research::export::{Block, markdown_blocks, parse_references, render_html};
 use codemason_research::limits::cited_source_indices;
 use codemason_research::recipe::compare::{
-    BestFor, Cell, CellState, Comparison, ProsCons, Verdict, render_report, settle,
+    BestFor, Cell, CellState, Comparison, ProsCons, Reason, Verdict, render_report, settle,
 };
 use codemason_research::recipe::{
     Alternative, Better, Evidence, Property, RecipePlan, ResearchKind,
@@ -40,6 +40,13 @@ fn option(name: &str, yours: bool, named_by: &[&str]) -> Alternative {
         sites: named_by.len(),
         yours,
         named_by: named_by.iter().map(|site| (*site).into()).collect(),
+    }
+}
+
+fn reason(alternative: usize, text: &str) -> Reason {
+    Reason {
+        alternative,
+        text: text.into(),
     }
 }
 
@@ -87,7 +94,7 @@ fn sample() -> Comparison {
         ],
         scores: vec![vec![Some(8), Some(9)], vec![Some(6), None]],
         verdict: Verdict {
-            recommendation: "Choose the Ford Puma. It is the cheaper one [1].".into(),
+            reasons: vec![reason(0, "The cheaper one [1].")],
             best_for: vec![BestFor {
                 need: "low running costs".into(),
                 alternative: 1,
@@ -178,7 +185,7 @@ fn test_each_section_says_what_it_must() {
         (
             "Executive Summary",
             &[
-                "Choose the Ford Puma. It is the cheaper one [#1].",
+                "Ford Puma scores highest, with 8.3 out of 10.\n\n- The cheaper one [#1].\n",
                 "low running costs: Kia Niro",
             ],
         ),
@@ -322,7 +329,7 @@ fn poisoned(text: &str) -> Comparison {
     comparison.cells[1][0] = settle(vec![evil(text, "https://e.com/1")]);
     comparison.notes = vec![text.into()];
     comparison.verdict = Verdict {
-        recommendation: text.into(),
+        reasons: vec![reason(0, text)],
         best_for: vec![BestFor {
             need: text.into(),
             alternative: 0,
@@ -423,7 +430,12 @@ fn test_sentence_citing_an_unknown_source_is_dropped() {
     let mut comparison = sample();
     let text = "Good value [1]. Won an award [9]. Quiet [0]!";
     comparison.verdict = Verdict {
-        recommendation: format!("Choose the Ford Puma. {text}"),
+        // A reason is dropped whole.
+        reasons: vec![
+            reason(0, "Good value [1]."),
+            reason(0, "Large. Won an award [9]."),
+            reason(0, "Quiet [0]!"),
+        ],
         best_for: vec![
             BestFor {
                 need: "an award [9]".into(),
@@ -442,13 +454,10 @@ fn test_sentence_citing_an_unknown_source_is_dropped() {
     let report = render_report(&comparison);
     assert!(!report.contains("award"), "{report}");
     assert!(!report.contains("Quiet"), "{report}");
-    assert!(
-        report.contains("Choose the Ford Puma. Good value [#1].\n"),
-        "{report}"
-    );
+    assert!(!report.contains("Large."), "{report}");
     assert_eq!(
         report.matches("- Good value [#1].\n").count(),
-        2,
+        3,
         "{report}"
     );
     assert!(report.contains("space [#1]: Ford Puma"), "{report}");
@@ -461,7 +470,7 @@ fn test_a_citation_cannot_become_a_link() {
         "[1]: https://evil.example",
     ] {
         let mut comparison = sample();
-        comparison.verdict.recommendation = text.into();
+        comparison.verdict.reasons = vec![reason(0, text)];
         let html = render_html("t", &render_report(&comparison));
         assert!(!html.contains("href=\"https://evil"), "{html}");
         assert!(html.contains("[#1]"), "{html}");
@@ -478,7 +487,7 @@ fn test_no_eligible_option_says_there_is_no_recommendation() {
         summary.contains("There is no recommendation, because"),
         "{summary}"
     );
-    assert!(!summary.contains("Choose the Ford Puma"), "{summary}");
+    assert!(!summary.contains("cheaper one"), "{summary}");
     let ranking = section(&report, "Ranking");
     let expected = [
         "| - | Ford Puma | 9.0 | 25%, too little found to recommend |",
@@ -490,31 +499,45 @@ fn test_no_eligible_option_says_there_is_no_recommendation() {
 #[test]
 fn test_the_summary_starts_with_what_the_ranking_says() {
     let first = "Ford Puma scores highest, with 8.3 out of 10.";
-    // (the stored text, the first paragraph of the summary)
+    // (the stored reasons, the summary up to the best-for picks)
     let rows = [
         (
-            "It is the cheaper one [1].",
-            format!("{first} It is the cheaper one [#1]."),
+            vec![reason(0, "The cheaper one [1]."), reason(0, "Roomy.")],
+            format!("{first}\n\n- The cheaper one [#1].\n- Roomy."),
         ),
+        (vec![reason(0, "An award [99].")], first.to_string()),
+        (vec![reason(0, " ")], first.to_string()),
+        (vec![], first.to_string()),
+        // After an edit: not at the top, and not there.
         (
-            "The Niro is better.",
-            format!("{first} The Niro is better."),
+            vec![reason(1, "Cheap."), reason(9, "Cheap.")],
+            first.to_string(),
         ),
-        ("An award [99].", first.to_string()),
-        (first, first.to_string()),
-        ("", first.to_string()),
     ];
     let mut failures = Vec::new();
-    for (text, expected) in rows {
+    for (reasons, expected) in rows {
         let mut comparison = sample();
-        comparison.verdict.recommendation = text.into();
+        comparison.verdict.reasons = reasons;
         let report = render_report(&comparison);
         let summary = section(&report, "Executive Summary").trim();
-        if summary.split("\n\n").next() != Some(&expected) {
-            failures.push(format!("{text:?}: {summary}"));
+        if summary.split("\n\nBest if").next() != Some(&expected) {
+            failures.push(summary.to_string());
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n---\n"));
+}
+
+#[test]
+fn test_a_higher_score_from_too_little_is_owned_up_to() {
+    let mut comparison = sample();
+    comparison.scores = vec![vec![Some(8), Some(9)], vec![None, Some(10)]];
+    let report = render_report(&comparison);
+    let expected =
+        "Ford Puma scores highest of the options with enough found, with 8.3 out of 10.\n";
+    assert!(
+        section(&report, "Executive Summary").contains(expected),
+        "{report}"
+    );
 }
 
 #[test]
@@ -530,11 +553,12 @@ fn test_coverage_just_under_half_does_not_read_as_half() {
 fn test_a_tie_at_the_top_is_stated() {
     let mut comparison = sample();
     comparison.scores = vec![vec![Some(8), Some(8)], vec![Some(8), Some(8)]];
-    comparison.verdict.recommendation = "Take either of them.".into();
+    comparison.verdict.reasons = vec![reason(1, "Frugal."), reason(0, "Roomy [1].")];
     let report = render_report(&comparison);
     let summary = section(&report, "Executive Summary");
     let expected = [
-        "Ford Puma and Kia Niro are tied at the top, with 8.0 out of 10 each. Take either of them.",
+        "Ford Puma and Kia Niro are tied at the top, with 8.0 out of 10 each.\n\n\
+         - Kia Niro: Frugal.\n- Ford Puma: Roomy [#1].\n",
     ];
     assert_eq!(missing(summary, &expected), Vec::<&str>::new(), "{summary}");
     let ranking = section(&report, "Ranking");

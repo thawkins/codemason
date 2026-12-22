@@ -144,8 +144,11 @@ pub fn format_concepts_md(raw: &str) -> String {
 /// `**WebSources:**` block by [`format_concepts_md_with_sources`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WebSourceMeta {
-    /// 1-based source index parsed from the `web-NN.md` filename. This is the
-    /// same number used by `[#N]` citations in `RESEARCH.md`.
+    /// The number of the source, from 1. From [`load_web_source_metadata`] it
+    /// is that of the `web-NN.md` filename, which counts web sources only.
+    /// [`load_cited_web_sources`] puts the number of the report's `[#N]`
+    /// citations in its place, or one above the report's index for a source
+    /// the report does not list.
     pub index: usize,
     /// Supporting-file basename (e.g. `web-01.md`).
     pub file: String,

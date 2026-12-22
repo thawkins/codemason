@@ -1774,7 +1774,7 @@ fn linkify_urls_leaves_a_comparison_body_alone() {
             "title": evil, "site": "a.com", "published": null
         }]}]],
         "scores": [[5]],
-        "verdict": {"recommendation": evil, "best_for": [], "pros_cons": []},
+        "verdict": {"reasons": [{"alternative": 0, "text": evil}], "best_for": [], "pros_cons": []},
         "excluded": [],
     }))
     .expect("a comparison");

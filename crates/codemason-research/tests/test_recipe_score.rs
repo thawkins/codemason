@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use codemason_research::recipe::compare::{
-    BestFor, Cell, CellState, Comparison, Ranked, Verdict, is_tie, rank, score_cells, settle,
-    write_verdict,
+    BestFor, Cell, CellState, Comparison, Ranked, Reason, Verdict, is_tie, rank, score_cells,
+    settle, write_verdict,
 };
 use codemason_research::recipe::{
     Alternative, Better, Evidence, Property, RecipePlan, ResearchKind,
@@ -383,8 +383,7 @@ async fn test_scoring_stops_when_every_property_fails_or_the_run_does() {
 
 // --- write_verdict ---------------------------------------------------------
 
-const VERDICT: &str = "Write the recommendation";
-const PLAIN: &str = "Ford Puma scores highest, with 8.3 out of 10.";
+const VERDICT: &str = "Write the conclusion";
 
 async fn verdict_of(comparison: &Comparison, reply: Value) -> Verdict {
     let model = Rulebook::new(vec![(VERDICT, Ok(reply))]);
@@ -393,12 +392,51 @@ async fn verdict_of(comparison: &Comparison, reply: Value) -> Verdict {
     verdict
 }
 
+/// The texts kept of these reasons for the option at `alternative`, each asked
+/// about on its own, as `(text, it is kept)`.
+async fn judged(
+    comparison: &Comparison,
+    alternative: usize,
+    texts: &[&'static str],
+) -> Vec<(&'static str, bool)> {
+    let mut judged = Vec::new();
+    for text in texts {
+        let reply = json!({"reasons": [{"alternative": alternative, "reason": text}]});
+        let model = Rulebook::new(vec![(VERDICT, Ok(reply))]);
+        let (verdict, notes) = write_verdict(&model.recipe(), comparison).await.unwrap();
+        let kept = verdict.reasons == [reason(alternative, text)];
+        assert!(kept || verdict.reasons.is_empty(), "{:?}", verdict.reasons);
+        // A loss of everything is always owned up to.
+        assert_eq!(notes.len(), usize::from(!kept), "{text}: {notes:?}");
+        judged.push((*text, kept));
+    }
+    judged
+}
+
+fn reason(alternative: usize, text: &str) -> Reason {
+    Reason {
+        alternative,
+        text: text.into(),
+    }
+}
+
+/// The names of `scored`, with `name` in place of the second option.
+fn against(name: &str) -> Comparison {
+    let mut comparison = scored();
+    comparison.plan.alternatives[1].name = name.into();
+    comparison.plan.alternatives[1].yours = false;
+    comparison
+}
+
 #[tokio::test]
 async fn test_the_verdict_is_kept_and_its_prompt_has_the_facts() {
     let model = Rulebook::new(vec![(
         VERDICT,
         Ok(json!({
-            "recommendation": "Choose the Ford Puma. It holds 456 l [1].",
+            "reasons": [
+                {"alternative": 0, "reason": "The boot holds 456 l [1]."},
+                {"alternative": "0", "reason": "The Puma does 41 mpg."}
+            ],
             "best_for": [{"need": "economy", "option": 1}],
             "options": [
                 {"option": 1, "pros": ["60 mpg [5]"], "cons": ["Smaller than the Ford Puma's 456 l"]},
@@ -410,8 +448,11 @@ async fn test_the_verdict_is_kept_and_its_prompt_has_the_facts() {
     let (verdict, notes) = write_verdict(&model.recipe(), &scored()).await.unwrap();
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(
-        verdict.recommendation,
-        "Choose the Ford Puma. It holds 456 l [1]."
+        verdict.reasons,
+        [
+            reason(0, "The boot holds 456 l [1]."),
+            reason(0, "The Puma does 41 mpg.")
+        ]
     );
     assert_eq!(
         verdict.best_for,
@@ -438,33 +479,11 @@ async fn test_the_verdict_is_kept_and_its_prompt_has_the_facts() {
         "451 l [2]",
         "60 mpg [5]",
         "[5] Review",
+        "already states which option is at the top",
+        "Do not start it with \"It\", and do not mention other options",
     ] {
         assert!(prompt.contains(fact), "{fact} is missing: {prompt}");
     }
-}
-
-#[tokio::test]
-async fn test_the_ranking_is_not_the_models_to_change() {
-    let rows = [
-        // (the model's text, what is kept)
-        ("Buy the Kia Niro.", PLAIN),
-        ("The Ford Puma is behind the Kia Niro, which wins.", PLAIN),
-        // The report states the winner before it, so it need not be named.
-        ("It is the best of them.", "It is the best of them."),
-        ("", PLAIN),
-        (
-            "The Ford Puma is the one to buy. The Kia Niro is better, though.",
-            "The Ford Puma is the one to buy.",
-        ),
-    ];
-    let mut failures = Vec::new();
-    for (text, kept) in rows {
-        let got = verdict_of(&scored(), json!({"recommendation": text})).await;
-        if got.recommendation != kept {
-            failures.push(format!("{text:?}: {:?}", got.recommendation));
-        }
-    }
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// [`scored`], with an option seen but not picked and one taken off the list.
@@ -478,83 +497,226 @@ fn scored_with_others() -> Comparison {
 }
 
 #[tokio::test]
-async fn test_the_recommendation_cannot_contradict_the_ranking() {
-    let rows = [
-        // (the model's text, what is kept of it; "" for nothing)
-        ("The Niro is a better buy than the Ford Puma.", ""),
-        ("The NIRO's range is better.", ""),
-        ("Choose the MG ZS over the Ford Puma.", ""),
-        ("Choose the Kamiq.", ""),
-        ("The Kuga is larger.", ""),
-        ("Do not buy the Ford Puma.", ""),
-        ("Don't choose the Puma.", ""),
-        ("Don\u{2019}t choose the Puma.", ""),
-        ("Avoid the Ford Puma.", ""),
-        ("Never buy a Ford Puma.", ""),
-        ("The Ford Puma is one to avoid.", ""),
-        ("Take a larger car instead of the Ford Puma.", ""),
-        ("Take a larger car rather than the Puma.", ""),
+async fn test_a_reason_must_be_for_the_top_option() {
+    let reply = json!({"reasons": [
+        {"alternative": 1, "reason": "Cheap to run."},
+        {"alternative": 9, "reason": "No such option."},
+        {"alternative": null, "reason": "For no option."},
+        {"reason": "Also for none."},
+        {"alternative": 0},
+        {"alternative": 0, "reason": "  "},
+        {"alternative": 0, "reason": " Roomy. "},
+    ]});
+    let got = verdict_of(&scored(), reply).await;
+    assert_eq!(got.reasons, [reason(0, "Roomy.")]);
+}
+
+#[tokio::test]
+async fn test_at_most_four_reasons_are_kept_and_each_is_judged_alone() {
+    let texts = [
+        "Cheap.",
+        "The Kia Niro tows more.",
+        "Roomy.",
+        "Holds 500 l.",
+        "Quiet.",
+        "Solid.",
+        "A fifth.",
+    ];
+    let reasons: Vec<Value> = texts
+        .iter()
+        .map(|text| json!({"alternative": 0, "reason": text}))
+        .collect();
+    let got = verdict_of(&scored(), json!({"reasons": reasons})).await;
+    let kept: Vec<&str> = got.reasons.iter().map(|r| &*r.text).collect();
+    assert_eq!(kept, ["Cheap.", "Roomy.", "Quiet.", "Solid."]);
+}
+
+#[tokio::test]
+async fn test_a_reason_that_does_not_hold_up_is_dropped() {
+    let dropped = [
+        // The full name of another option, listed, seen or taken off the list.
+        "Buy the Kia Niro.",
+        "The Ford Puma is behind the Kia Niro, which wins.",
+        "Choose the MG ZS over the Ford Puma.",
+        // A word of one.
+        "The Niro is a better buy than the Ford Puma.",
+        "The NIRO's range is better.",
+        "Choose the Kamiq.",
+        "The Kuga is larger.",
+        "The ZS is a better buy than the Ford Puma.",
+        // Advice against the option.
+        "Do not buy the Ford Puma.",
+        "Don't choose the Puma.",
+        "Don\u{2019}t pick this one.",
+        "Never buy a Ford Puma.",
+        "You should avoid buying it.",
+        "Never consider it.",
+        "Do not get one.",
+        "Avoid the Ford Puma.",
+        "Avoid the Puma.",
+        "Take a larger car instead of the Ford Puma.",
+        "Take a larger car rather than the Puma.",
+        // Sources and numbers.
+        "Won an award [99].",
+        "Holds 500 l.",
+        "Holds 456 l [4].",
+        "At 8.3 out of 10, the Ford Puma leads.",
+        // Whole, also when only a part is wrong.
+        "The boot is large. The Kia Niro tows more.",
+        "The boot is large. Won an award [99].",
+    ];
+    let kept = [
+        "It is the best of them.",
+        "It is roomier than most rivals.",
+        "Its boot is the largest here.",
+        "Take the Ford Puma rather than a larger car.",
+        "The Ford Puma is the one to buy.",
+        "The Puma never feels cramped.",
+        "You avoid the usual parking trouble.",
+        "Parts do not cost much.",
+        "Holds 456 l [1].",
+        "A real Ford.",
+    ];
+    let comparison = scored_with_others();
+    let mut failures = judged(&comparison, 0, &dropped).await;
+    failures.retain(|(_, kept)| *kept);
+    let mut lost = judged(&comparison, 0, &kept).await;
+    lost.retain(|(_, kept)| !*kept);
+    failures.extend(lost);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[tokio::test]
+async fn test_a_short_name_stands_for_its_option_and_a_common_word_does_not() {
+    // (another option, reasons that name it, reasons that do not)
+    type Row = (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    );
+    let rows: &[Row] = &[
         (
-            "It is roomier than most rivals.",
-            "It is roomier than most rivals.",
+            "MG ZS",
+            &[
+                "The ZS is a better buy than the Ford Puma.",
+                "ZS buyers get more.",
+            ],
+            &["Nothing else here lasts as long."],
         ),
         (
-            "Its boot is the largest here.",
-            "Its boot is the largest here.",
+            "Mazda CX-30",
+            &[
+                "The CX-30 beats the Ford Puma.",
+                "The CX 30's boot is larger.",
+                "CX-30 wins.",
+            ],
+            &["The boot is the largest."],
         ),
         (
-            "Take the Ford Puma rather than a larger car.",
-            "Take the Ford Puma rather than a larger car.",
-        ),
-        // What follows a dropped sentence can be about its option.
-        (
-            "The Kia Niro tows more. It is the better car for towing.",
-            "",
+            "Peugeot 3008",
+            &["The 3008 has the larger boot."],
+            &["Roomy."],
         ),
         (
-            "The Kia Niro tows more. It is better. Cheap too. The Puma is roomy. It is quiet.",
-            "The Puma is roomy. It is quiet.",
+            "Kia EV6",
+            &["The EV6 is faster.", "EV6 owners pay less."],
+            &["Fast."],
         ),
-        ("Roomy. It won an award [99]. It is quiet.", "Roomy."),
-        ("Do not buy the Ford Puma. It is noisy.", ""),
-        // About the winner alone, and only its number is not backed.
         (
-            "At 8.3 out of 10, the Ford Puma leads. Its boot is the largest here.",
-            "Its boot is the largest here.",
+            "Apple iPhone",
+            &["iPhone owners pay less."],
+            &["Any phone fits."],
+        ),
+        (
+            "Microsoft Defender for Business",
+            &["Defender is better.", "The Defender is better."],
+            &["Good for a small business, and a defender for each device."],
+        ),
+        (
+            "Tesla Model Y",
+            &["The Model Y is faster.", "The Tesla is faster."],
+            &["The model with the largest boot."],
+        ),
+        (
+            "The Economist",
+            &["The Economist is better."],
+            &["The largest boot of The Seven, says one economist."],
+        ),
+        (
+            "Range Rover Evoque",
+            &["The Evoque is larger."],
+            &["Range is better than average.", "The range is long."],
+        ),
+        (
+            "Smart #1",
+            &["The Smart #1 is smaller.", "The Smart is smaller."],
+            &["Smart money goes on this boot.", "A smart choice in town."],
+        ),
+        (
+            "Motorola Edge 60",
+            &["The Edge 60 is lighter."],
+            &["This one has the edge on space.", "Does 60 mpg."],
+        ),
+        (
+            "Visual Basic",
+            &["The Visual editor is better."],
+            &["Basic controls, with a clear visual layout."],
         ),
     ];
     let mut failures = Vec::new();
-    for (text, kept) in rows {
-        let got = verdict_of(&scored_with_others(), json!({"recommendation": text})).await;
-        let kept = if kept.is_empty() { PLAIN } else { kept };
-        if got.recommendation != kept {
-            failures.push(format!("{text:?}: {:?}", got.recommendation));
+    for (name, naming, ordinary) in rows {
+        let mut listed = against(name);
+        listed.cells[0][1] = settle(vec![ev("60 mpg", "https://a.com/2")]);
+        // The same when it was only seen.
+        let mut seen = listed.clone();
+        seen.plan.also_seen = vec![seen.plan.alternatives[1].clone()];
+        seen.plan.alternatives[1].name = "Other".into();
+        for comparison in [&listed, &seen] {
+            for (text, kept) in judged(comparison, 0, naming).await {
+                // It opens the sentence, as any word could.
+                let opens = text.starts_with("Defender");
+                if kept != opens {
+                    failures.push(format!("{name}: {text:?} is kept: {kept}"));
+                }
+            }
+            for (text, kept) in judged(comparison, 0, ordinary).await {
+                if !kept {
+                    failures.push(format!("{name}: {text:?} is lost"));
+                }
+            }
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[tokio::test]
-async fn test_only_a_distinctive_word_stands_for_an_option() {
-    // (topic, the second option, the user named it, the text, it is kept)
+async fn test_a_word_of_the_topic_or_a_property_stands_for_no_option() {
+    // (topic, the second option, the user named it, the reason, it is kept)
     let rows = [
         (
-            "electric cars",
+            "Electric cars",
             "Kia Electric",
             false,
-            "The best electric car.",
+            "A good Electric car.",
             true,
         ),
         (
-            "small SUVs",
-            "Kia Boot",
-            false,
-            "It has the largest boot.",
+            "Electric cars",
+            "Kia Electric",
             true,
+            "The Electric is better.",
+            false,
         ),
+        ("small SUVs", "Kia Boot", false, "The largest Boot.", true),
         ("small SUVs", "Ford Kuga", false, "A real Ford.", true),
-        ("small SUVs", "Kia EV 6", false, "A good EV is quiet.", true),
-        // The topic names it, so its word there is no common word.
+        // A short word counts too, although this one is also a kind of car.
+        (
+            "small SUVs",
+            "Kia EV 6",
+            false,
+            "A good EV is quiet.",
+            false,
+        ),
         (
             "Ford Puma or Kia Niro",
             "Kia Niro",
@@ -572,45 +734,36 @@ async fn test_only_a_distinctive_word_stands_for_an_option() {
     ];
     let mut failures = Vec::new();
     for (topic, name, yours, text, kept) in rows {
-        let mut comparison = scored();
+        let mut comparison = against(name);
         comparison.topic = topic.into();
-        comparison.plan.alternatives[1].name = name.into();
         comparison.plan.alternatives[1].yours = yours;
-        let got = verdict_of(&comparison, json!({"recommendation": text})).await;
-        if (got.recommendation == text) != kept {
-            failures.push(format!("{topic:?}, {name:?}: {:?}", got.recommendation));
+        if judged(&comparison, 0, &[text]).await != [(text, kept)] {
+            failures.push(format!("{topic:?}, {name:?}: {text:?} is kept: {}", !kept));
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[tokio::test]
-async fn test_a_shared_or_short_top_name_is_read_with_care() {
+async fn test_the_top_options_own_name_is_read_with_care() {
     let rows = [
-        // (the top option, the text, what is kept of it; "" for nothing)
-        (
-            "Kia Ceed",
-            "The Kia Niro tows more. The Kia is quiet too.",
-            "",
-        ),
-        (
-            "Kia Ceed",
-            "The Kia Niro tows more. The Ceed is quiet.",
-            "The Ceed is quiet.",
-        ),
-        ("Go", "Do not use Go for this.", ""),
-        ("C++", "Avoid C++ here.", ""),
-        ("C++", "It is fast.", "It is fast."),
+        // (the top option, the reason, it is kept)
+        ("Go", "Do not choose Go for this.", false),
+        ("Go", "Avoid Go here.", false),
+        ("C++", "Avoid C++ here.", false),
+        ("C++", "Fast.", true),
+        ("Kia Ceed", "The Kia is quiet.", true),
+        // The number is part of its own name, also of a short form.
+        ("Kia EV6", "The EV6 is quiet.", true),
+        ("Motorola Edge 60", "The Edge 60 is light.", true),
+        ("Motorola Edge 60", "Lasts 60 hours.", false),
     ];
     let mut failures = Vec::new();
     for (name, text, kept) in rows {
         let mut comparison = scored();
         comparison.plan.alternatives[0].name = name.into();
-        let got = verdict_of(&comparison, json!({"recommendation": text})).await;
-        let standing = format!("{name} scores highest, with 8.3 out of 10.");
-        let kept = if kept.is_empty() { &standing } else { kept };
-        if got.recommendation != kept {
-            failures.push(format!("{name}, {text:?}: {:?}", got.recommendation));
+        if judged(&comparison, 0, &[text]).await != [(text, kept)] {
+            failures.push(format!("{name}: {text:?} is kept: {}", !kept));
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
@@ -621,8 +774,7 @@ async fn test_an_option_put_back_on_the_list_is_no_rival_of_itself() {
     let mut comparison = scored();
     comparison.excluded = plan(&["ford puma"], &[]).alternatives;
     let text = "The Ford Puma is roomy.";
-    let got = verdict_of(&comparison, json!({"recommendation": text})).await;
-    assert_eq!(got.recommendation, text);
+    assert_eq!(judged(&comparison, 0, &[text]).await, [(text, true)]);
 }
 
 #[tokio::test]
@@ -630,53 +782,83 @@ async fn test_a_name_inside_a_longer_one_is_not_the_shorter_option() {
     let mut comparison = scored();
     comparison.plan.alternatives[0].name = "Golf".into();
     comparison.plan.alternatives[1].name = "Golf GTI".into();
-    let got = verdict_of(&comparison, json!({"recommendation": "Buy the Golf GTI."})).await;
-    assert!(
-        got.recommendation.starts_with("Golf scores highest"),
-        "{got:?}"
-    );
+    let text = "Buy the Golf GTI.";
+    assert_eq!(judged(&comparison, 0, &[text]).await, [(text, false)]);
     comparison.plan.alternatives.swap(0, 1);
-    let got = verdict_of(&comparison, json!({"recommendation": "Buy the Golf GTI."})).await;
-    assert_eq!(got.recommendation, "Buy the Golf GTI.");
+    assert_eq!(judged(&comparison, 0, &[text]).await, [(text, true)]);
 }
 
 #[tokio::test]
-async fn test_a_tie_must_name_all_that_share_the_top() {
+async fn test_a_tie_has_reasons_for_each_option_at_the_top() {
     let tied = comparison(vec![
         vec![Some(8), Some(8)],
         vec![Some(8), Some(8)],
         vec![Some(5), None],
     ]);
-    let both = "Take the Ford Puma for space or the Kia Niro for economy.";
-    let got = verdict_of(&tied, json!({"recommendation": both})).await;
-    assert_eq!(got.recommendation, both);
-    let got = verdict_of(&tied, json!({"recommendation": "Take the Ford Puma."})).await;
+    let reply = json!({"reasons": [
+        {"alternative": 1, "reason": "The Niro does 60 mpg [5]."},
+        {"alternative": 0, "reason": "The Puma holds 456 l."},
+        // About the other one, in full and in short.
+        {"alternative": 0, "reason": "Not as frugal as the Kia Niro."},
+        {"alternative": 1, "reason": "The Puma is cheaper."},
+        // The number of the other one.
+        {"alternative": 0, "reason": "Does 60 mpg."},
+        {"alternative": 2, "reason": "Cheap."},
+    ]});
+    let got = verdict_of(&tied, reply).await;
     assert_eq!(
-        got.recommendation,
-        "Ford Puma and Kia Niro are tied at the top, with 8.0 out of 10 each."
+        got.reasons,
+        [
+            reason(1, "The Niro does 60 mpg [5]."),
+            reason(0, "The Puma holds 456 l.")
+        ]
     );
-    // Naming none of them prefers none. After a dropped sentence it is not
-    // clear which of the two is meant.
-    let got = verdict_of(&tied, json!({"recommendation": "Both are roomy."})).await;
-    assert_eq!(got.recommendation, "Both are roomy.");
-    let text = "Both are roomy. The Kia Niro does 99 mpg. It is quiet.";
-    let got = verdict_of(&tied, json!({"recommendation": text})).await;
-    assert_eq!(got.recommendation, "Both are roomy.");
+}
+
+#[tokio::test]
+async fn test_only_a_loss_of_all_reasons_is_noted() {
+    let of = |alternative: usize, text: &str| json!({"alternative": alternative, "reason": text});
+    // (the reasons, how many notes)
+    let rows = [
+        (json!([]), 0),
+        (json!([of(0, " ")]), 0),
+        (json!([of(0, "Roomy."), of(0, "Holds 500 l.")]), 0),
+        (json!([of(0, "Holds 500 l.")]), 1),
+        (json!([of(1, "Cheap."), of(0, "The Niro is better.")]), 1),
+    ];
+    let mut failures = Vec::new();
+    for (reasons, expected) in rows {
+        let reply = json!({"reasons": reasons});
+        let model = Rulebook::new(vec![(VERDICT, Ok(reply))]);
+        let (_, notes) = write_verdict(&model.recipe(), &scored()).await.unwrap();
+        if notes.len() != expected {
+            failures.push(format!("{reasons}: {notes:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[tokio::test]
+async fn test_a_reply_in_the_old_shape_gives_no_reasons() {
+    let old = json!({"recommendation": "Buy the Kia Niro.", "best_for": [], "options": []});
+    let model = Rulebook::new(vec![(VERDICT, Ok(old))]);
+    let (verdict, notes) = write_verdict(&model.recipe(), &scored()).await.unwrap();
+    assert_eq!(verdict.reasons, []);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    // It was asked for once more.
+    assert_eq!(model.prompts().len(), 2);
 }
 
 #[tokio::test]
 async fn test_without_an_eligible_option_the_model_recommends_nothing() {
     let nothing = comparison(vec![vec![Some(9), None], vec![Some(9), None], vec![]]);
     let reply = json!({
-        "recommendation": "Buy the Ford Puma.",
+        "reasons": [{"alternative": 0, "reason": "Roomy."}],
         "best_for": [{"need": "space", "option": 0}],
         "options": [{"option": 0, "pros": ["A large boot"], "cons": []}],
     });
     let got = verdict_of(&nothing, reply).await;
-    assert!(
-        got.recommendation.starts_with("There is no recommendation"),
-        "{got:?}"
-    );
+    assert!(got.reasons.is_empty(), "{got:?}");
     assert!(got.best_for.is_empty(), "{got:?}");
     assert_eq!(got.pros_cons[0].pros, ["A large boot"]);
 }
@@ -685,7 +867,7 @@ async fn test_without_an_eligible_option_the_model_recommends_nothing() {
 async fn test_best_for_keeps_three_usable_picks() {
     let pick = |need: &str, option: Value| json!({"need": need, "option": option});
     let reply = json!({
-        "recommendation": "Buy the Ford Puma.",
+        "reasons": [],
         "best_for": [
             pick("no such option", json!(3)), pick("too little found", json!(2)),
             pick("", json!(1)), pick("a wrong source [99]", json!(1)),
@@ -731,7 +913,7 @@ async fn test_unsupported_sentences_are_dropped() {
     let mut failures = Vec::new();
     for (pro, kept) in rows {
         let reply = json!({
-            "recommendation": "Buy the Ford Puma.",
+            "reasons": [],
             "options": [{"option": 0, "pros": [pro], "cons": [pro]}],
         });
         let got = verdict_of(&scored(), reply).await;
@@ -747,24 +929,13 @@ async fn test_unsupported_sentences_are_dropped() {
 }
 
 #[tokio::test]
-async fn test_a_failed_verdict_is_a_plain_sentence_and_a_note() {
+async fn test_a_failed_verdict_has_no_reasons_and_a_note() {
     let model = Rulebook::new(vec![(VERDICT, Err("the provider is down"))]);
     let (verdict, notes) = write_verdict(&model.recipe(), &scored()).await.unwrap();
-    assert_eq!(verdict.recommendation, PLAIN);
+    assert_eq!(verdict.reasons, []);
     assert_eq!(verdict.best_for, []);
     assert_eq!(verdict.pros_cons.len(), 3);
     assert_eq!(notes.len(), 1, "{notes:?}");
-}
-
-#[tokio::test]
-async fn test_a_higher_score_from_too_little_is_owned_up_to() {
-    let mut comparison = scored();
-    comparison.scores[2][0] = Some(10);
-    let got = verdict_of(&comparison, json!({"recommendation": ""})).await;
-    assert_eq!(
-        got.recommendation,
-        "Ford Puma scores highest of the options with enough found, with 8.3 out of 10."
-    );
 }
 
 #[tokio::test]
@@ -779,6 +950,10 @@ async fn test_a_misshapen_comparison_gets_a_verdict_without_a_panic() {
     };
     odd.scores.push(vec![Some(10), Some(10), Some(10)]);
     odd.scores[1].clear();
-    let got = verdict_of(&odd, json!({"recommendation": "Buy the Ford Puma."})).await;
-    assert_eq!(got.recommendation, "Buy the Ford Puma.");
+    let got = verdict_of(
+        &odd,
+        json!({"reasons": [{"alternative": 0, "reason": "Roomy."}]}),
+    )
+    .await;
+    assert_eq!(got.reasons, [reason(0, "Roomy.")]);
 }

@@ -33,8 +33,8 @@ pub use discover::{
 pub use render::render_report;
 pub(crate) use render::web_address;
 pub use score::{
-    BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Verdict, is_tie, rank, score_cells,
-    write_verdict,
+    BestFor, COMPARISON_VERSION, Comparison, ProsCons, Ranked, Reason, Verdict, is_tie, rank,
+    score_cells, write_verdict,
 };
 pub use understand::{Brief, propose_properties, understand};
 
