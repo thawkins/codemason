@@ -703,6 +703,82 @@ async fn test_dropped_command_ends_its_grandchildren() {
     assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
 }
 
+/// Start a shell whose grandchild, a program of the system, writes to `beat`
+/// for a minute. Returns once it has written something.
+#[cfg(windows)]
+async fn shell_with_grandchild(dir: &std::path::Path) -> tokio::process::Child {
+    let child = shell_in(dir, "ping -n 60 127.0.0.1 >> beat; true")
+        .spawn()
+        .expect("the shell starts");
+    while std::fs::metadata(dir.join("beat")).map_or(0, |m| m.len()) == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    child
+}
+
+/// Whether `beat` stops growing well before its writer would end by itself.
+#[cfg(windows)]
+async fn grandchild_ends(dir: &std::path::Path) -> bool {
+    for _ in 0..10 {
+        if !still_beats(dir).await {
+            return true;
+        }
+    }
+    false
+}
+
+/// `taskkill` can need longer than a kill may block. A limit of zero stands for
+/// that: it always runs out. The grandchild must end all the same.
+#[cfg(windows)]
+#[tokio::test]
+async fn test_slow_taskkill_ends_tree_of_dropped_command() {
+    let dir = target_temp::test_temp_dir().expect("scratch folder");
+    let running = KillTreeOnDrop {
+        child: Some(shell_with_grandchild(dir.path()).await),
+        limit: std::time::Duration::ZERO,
+    };
+
+    let dropping = std::time::Instant::now();
+    drop(running);
+    let took = dropping.elapsed();
+
+    assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+    assert!(grandchild_ends(dir.path()).await, "a grandchild lives on");
+}
+
+/// The way a background command is cancelled: its owner keeps the child.
+#[cfg(windows)]
+#[tokio::test]
+async fn test_slow_taskkill_ends_tree_of_kept_child() {
+    let dir = target_temp::test_temp_dir().expect("scratch folder");
+    let mut child = shell_with_grandchild(dir.path()).await;
+
+    assert!(!start_kill_tree(&mut child, std::time::Duration::ZERO));
+
+    let exit = tokio::time::timeout(TASKKILL_GRACE, child.wait()).await;
+    assert!(exit.is_ok(), "taskkill ends the shell too");
+    assert!(grandchild_ends(dir.path()).await, "a grandchild lives on");
+}
+
+/// The way a `git` run that takes too long is ended.
+#[cfg(windows)]
+#[tokio::test]
+async fn test_slow_taskkill_ends_tree_of_std_child() {
+    let dir = target_temp::test_temp_dir().expect("scratch folder");
+    let mut child = shell_in(dir.path(), "ping -n 60 127.0.0.1 >> beat; true")
+        .into_std()
+        .spawn()
+        .expect("the shell starts");
+    while std::fs::metadata(dir.path().join("beat")).map_or(0, |m| m.len()) == 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    kill_std_child_tree_within(&mut child, std::time::Duration::ZERO);
+
+    child.wait().expect("the shell ended");
+    assert!(grandchild_ends(dir.path()).await, "a grandchild lives on");
+}
+
 /// What a command that ended left running in the background goes on.
 #[tokio::test]
 async fn test_finished_command_keeps_its_background_program() {
