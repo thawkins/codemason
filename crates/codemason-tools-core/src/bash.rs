@@ -1070,7 +1070,7 @@ pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
 /// 2. Executes the user command via `Invoke-Expression`.
 /// 3. Saves all environment variables to the state file, one
 ///    `<base64 value> <name>` line each.
-/// 4. Appends `CODEMASON_PWD=<cwd>`, the line [`parse_cwd_from_state`] reads.
+/// 4. Appends `CODEMASON_PWD=<cwd>`, the line `parse_cwd_from_state` reads.
 /// 5. Cleans up the temporary script file.
 /// 6. Exits with the user command's exit code.
 ///
@@ -1341,7 +1341,7 @@ pub(crate) fn start_kill_tree(
 /// leader of its own process group (`CommandExt::process_group(0)`); otherwise
 /// only the direct child is killed. Best effort: the caller still waits for
 /// the child. If `taskkill` is slow on Windows, this blocks until it has ended
-/// the child, for at most [`TASKKILL_GRACE`] longer.
+/// the child, for at most `TASKKILL_GRACE` longer.
 ///
 /// # Arguments
 ///
