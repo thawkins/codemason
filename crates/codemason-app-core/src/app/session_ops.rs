@@ -1827,8 +1827,11 @@ impl App {
     ///
     /// * `goes_on` - whether the session itself asked, and now works on.
     pub(super) fn status_after_permissions(&mut self, goes_on: bool) {
-        self.set_status_working("processing");
-        if !goes_on {
+        if goes_on {
+            self.set_status_working("processing");
+        } else {
+            // A progress line, which a turn or compaction replaces.
+            self.status = "ready".to_string();
             self.refresh_progress_status();
         }
     }

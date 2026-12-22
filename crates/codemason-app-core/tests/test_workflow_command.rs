@@ -87,6 +87,25 @@ impl Fixture {
         self.app.handle_event(delta).await;
     }
 
+    /// Allows the prompt of `session`, with a key press `here` or elsewhere.
+    async fn answer_prompt(&mut self, session: &str, here: bool) {
+        if here {
+            self.app.note_permission_front();
+            self.app
+                .advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
+            let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+            handle_key(&mut self.app, y).await;
+        } else {
+            let replied = Event::PermissionReplied {
+                session_id: session.to_string(),
+                request_id: format!("ask-{session}"),
+                allowed: true,
+                decision: PermissionDecision::Once,
+            };
+            self.app.handle_event(replied).await;
+        }
+    }
+
     /// The last prompt sent to the model by a command.
     fn last_prompt(&self) -> Option<String> {
         let messages = &self.app.session.messages;
@@ -355,25 +374,30 @@ async fn answered_step_prompt_leaves_an_idle_session_ready() {
                 f.app.handle_event(event).await;
             }
             assert_eq!(f.app.status, "awaiting permission");
-            if here {
-                f.app.note_permission_front();
-                f.app
-                    .advance_permission_clock_for_tests(PERMISSION_ANSWER_DELAY);
-                let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
-                handle_key(&mut f.app, y).await;
-            } else {
-                let replied = Event::PermissionReplied {
-                    session_id: "step".to_string(),
-                    request_id: "ask-step".to_string(),
-                    allowed: true,
-                    decision: PermissionDecision::Once,
-                };
-                f.app.handle_event(replied).await;
-            }
+            f.answer_prompt("step", here).await;
             assert!(f.app.session.permission_queue.is_empty());
             // No turn of this session ends later, so nothing would clear it.
             assert!(f.app.status.contains(status), "{here}: {}", f.app.status);
+            // Nor did an idle session process anything.
+            let history = f.app.status_history.recent(9);
+            let worked = history.iter().any(|m| m.message.contains("processing"));
+            assert!(busy || !worked, "{here}: {history:?}");
         }
+    }
+}
+
+#[tokio::test]
+async fn answered_own_prompt_leaves_the_session_processing() {
+    // The turn goes on, also when it is not marked as running.
+    for here in [true, false] {
+        let mut f = Fixture::new();
+        f.app.session.is_processing = false;
+        f.app.handle_event(permission(SESSION)).await;
+        assert_eq!(f.app.status, "awaiting permission");
+        f.answer_prompt(SESSION, here).await;
+        assert!(f.app.session.permission_queue.is_empty());
+        let status = &f.app.status;
+        assert!(status.contains("processing"), "{here}: {status}");
     }
 }
 
