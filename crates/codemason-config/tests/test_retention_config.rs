@@ -141,3 +141,32 @@ fn retention_activity_window_is_none_for_a_zero_day_window() {
     };
     assert_eq!(cfg.activity_window(), None);
 }
+
+/// With retention off, startup never prunes messages.
+#[test]
+fn retention_message_window_is_none_while_disabled() {
+    assert_eq!(RetentionConfig::default().message_window(), None);
+}
+
+/// With retention on, the window is `message_days` days.
+#[test]
+fn retention_message_window_is_the_configured_days_when_enabled() {
+    let cfg = RetentionConfig {
+        enabled: true,
+        message_days: 3,
+        ..RetentionConfig::default()
+    };
+    assert_eq!(cfg.message_window(), Some(chrono::Duration::days(3)));
+}
+
+/// Nothing validates the retention block at load, so the window itself must
+/// refuse a zero-day value rather than delete every message on start.
+#[test]
+fn retention_message_window_is_none_for_a_zero_day_window() {
+    let cfg = RetentionConfig {
+        enabled: true,
+        message_days: 0,
+        ..RetentionConfig::default()
+    };
+    assert_eq!(cfg.message_window(), None);
+}

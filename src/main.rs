@@ -1633,26 +1633,26 @@ fn load_startup_config(cli: &Cli) -> Result<Config> {
 fn spawn_message_retention(config: &Config, storage: &Arc<Storage>) {
     {
         let retention = config.storage.retention;
-        if retention.enabled {
+        let days = retention.message_days;
+        if let Some(window) = retention.message_window() {
             let storage = Arc::clone(&storage);
-            tokio::task::spawn_blocking(move || {
-                let days = i64::from(retention.message_days);
-                match chrono::Duration::try_days(days)
-                    .ok_or_else(|| anyhow::anyhow!("retention window out of range: {days} days"))
-                    .and_then(|window| storage.prune_messages_older_than(window))
-                {
-                    Ok(0) => tracing::debug!(
-                        days,
-                        "Message retention: no messages older than the window"
-                    ),
-                    Ok(deleted) => {
-                        tracing::info!(deleted, days, "Expired messages past the retention window");
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, days, "Message retention failed");
-                    }
+            tokio::task::spawn_blocking(move || match storage.prune_messages_older_than(window) {
+                Ok(0) => {
+                    tracing::debug!(days, "Message retention: no messages older than the window")
+                }
+                Ok(deleted) => {
+                    tracing::info!(deleted, days, "Expired messages past the retention window");
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, days, "Message retention failed");
                 }
             });
+        } else if retention.enabled {
+            // A zero-day window would delete every message on every start.
+            tracing::warn!(
+                days,
+                "Message retention skipped: storage.retention.message_days must be >= 1"
+            );
         }
         // Auto-fix bookkeeping is pruned whether or not message retention is
         // on: it is machine-written dedup and history, never a transcript, so

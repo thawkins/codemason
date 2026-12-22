@@ -112,6 +112,21 @@ impl RetentionConfig {
             && self.autofix_commits == DEFAULT_AUTOFIX_COMMITS
     }
 
+    /// How old a message may be before startup deletes it, or `None` while
+    /// retention is disabled.
+    ///
+    /// Also `None` for a zero-day window: nothing validates this block when
+    /// the config loads, so the window refuses a value that would delete
+    /// every message on every start ([`Self::validate`] reports it).
+    #[must_use]
+    pub fn message_window(&self) -> Option<chrono::Duration> {
+        if self.enabled && self.message_days > 0 {
+            Some(chrono::Duration::days(i64::from(self.message_days)))
+        } else {
+            None
+        }
+    }
+
     /// How old an activity-log run's last event may be before startup
     /// expires the run, or `None` while retention is disabled (FR-016).
     ///

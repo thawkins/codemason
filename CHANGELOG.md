@@ -38,6 +38,10 @@
 
 ### Fixed
 
+- `storage.retention.message_days: 0` with retention enabled deleted every
+  message at startup: the config was never validated on load, though the docs
+  said a zero-day window is rejected. Startup now skips the prune and logs a
+  warning.
 - `cargo doc --workspace --no-deps` builds with zero warnings (464 before).
   Stale intra-doc links point at the item's current path, and links to items
   that are private on purpose or gone are plain code text. Doc comments only
