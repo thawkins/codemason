@@ -715,7 +715,10 @@ async fn test_compare_create_is_unavailable_and_continue_points_to_update() {
     let report = std::fs::read_dir(dir.path().join("research").join("cars"))
         .expect("item dir")
         .map(|e| e.expect("entry").path())
-        .find(|p| p.extension().is_some_and(|e| e == "md"))
+        .find(|p| {
+            let name = p.file_name().expect("file name").to_string_lossy();
+            name.starts_with("RESEARCH-") && name.ends_with(".md")
+        })
         .expect("report");
     let text = std::fs::read_to_string(&report).expect("read");
     std::fs::write(&report, text.replacen("---\n", "---\ntype: compare\n", 1)).expect("write");
