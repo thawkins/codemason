@@ -375,7 +375,8 @@ impl Routes {
                 Path::Curve(_) | Path::Lane(_) => true,
             };
             let label_rect = shown.then(|| {
-                let size = label_galley(ui, &link.label, Color32::PLACEHOLDER).size();
+                // Only measured here, so it needs no colour.
+                let size = label_galley(ui, &link.label, Color32::TRANSPARENT).size();
                 let solid: Vec<Rect> = cards.values().chain(&labels).copied().collect();
                 let lines = lanes.others(&path);
                 place_label(&path, size + Vec2::new(space::XS, 0.0), &solid, &lines)
