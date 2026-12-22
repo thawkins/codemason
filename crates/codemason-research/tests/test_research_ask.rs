@@ -259,3 +259,27 @@ fn test_research_ask_passages_use_the_report_numbers() {
         "{by_url:?}"
     );
 }
+
+/// A saved report has its URLs made into links, and a local file before the
+/// web page moves its number away from that of `web-01.md`.
+#[test]
+fn test_web_sources_take_the_numbers_of_a_report_with_linked_urls() {
+    let dir = crate::test_temp_dir().expect("tempdir");
+    let name = ResearchName::try_new("numbered").expect("name");
+    let item = dir.path().join("numbered");
+    std::fs::create_dir_all(item.join("sources")).expect("dirs");
+    std::fs::write(
+        item.join("sources/web-01.md"),
+        "- URL: https://a.com/x\n- Title: X\n",
+    )
+    .expect("source");
+    let report = "## Topic\n\nabout the ## References Index\n\n## References Index\n\n\
+        | # | Type | Media | Language | Path/URL | Title |\n\
+        |---|------|-------|----------|----------|-------|\n\
+        | 1 | local | - | - | notes.md | Notes |\n\
+        | 2 | web | page | - | [https://a.com/x](https://a.com/x) | X |\n";
+    std::fs::write(item.join("RESEARCH-2026-12-01.md"), report).expect("report");
+    let sources =
+        codemason_research::cluster::load_cited_web_sources(dir.path(), &name).expect("sources");
+    assert_eq!(sources[0].index, 2);
+}

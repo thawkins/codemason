@@ -239,8 +239,8 @@ pub fn load_cited_web_sources(
 }
 
 /// The References Index number of each `web` row of the item's newest
-/// report, by the URL cell as written; empty when there is no readable
-/// report.
+/// report, by the URL cell as written, or by the address in it when the report
+/// has made it a link; empty when there is no readable report.
 fn report_web_numbers(
     research_root: &Path,
     name: &ResearchName,
@@ -258,7 +258,8 @@ fn report_web_numbers(
     else {
         return std::collections::HashMap::new();
     };
-    let Some(index) = report.split("## References Index").nth(1) else {
+    // The last one: a page's text can hold the same words earlier on.
+    let Some((_, index)) = report.rsplit_once("\n## References Index") else {
         return std::collections::HashMap::new();
     };
     index
@@ -276,7 +277,13 @@ fn report_web_numbers(
             if cells.get(2)?.as_str() != "web" {
                 return None;
             }
-            Some((cells.get(5)?.clone(), n))
+            let cell = cells.get(5)?;
+            // `[url](url)`, as `linkify_urls` writes it.
+            let linked = cell
+                .strip_suffix(')')
+                .and_then(|cell| cell.split_once("]("))
+                .map(|(_, url)| url);
+            Some((linked.unwrap_or(cell).to_string(), n))
         })
         .collect()
 }
