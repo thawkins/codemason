@@ -253,7 +253,7 @@ fn answer(property: usize, value: &str, quote: &str) -> Value {
 async fn extract(reply: Value, properties: &[&str]) -> Vec<Option<String>> {
     let model = Scripted::replying(reply);
     let properties: Vec<Property> = properties.iter().map(|name| property(name)).collect();
-    extract_page(&model.recipe(), "Ford Puma", &properties, &page(BODY))
+    extract_page(&model.recipe(), "Ford Puma", &[], &properties, &page(BODY))
         .await
         .unwrap()
         .into_iter()
@@ -369,6 +369,7 @@ async fn test_the_prompt_asks_for_this_option_only() {
     let found = extract_page(
         &model.recipe(),
         "Ford Puma",
+        &[],
         &[property("Boot"), property("Price")],
         &page(BODY),
     )
@@ -396,9 +397,15 @@ async fn test_a_page_that_names_the_option_only_in_its_title_is_read() {
         "Ford Puma review",
         "Its boot holds 456 litres.",
     );
-    let found = extract_page(&model.recipe(), "Ford Puma", &[property("Boot")], &source)
-        .await
-        .unwrap();
+    let found = extract_page(
+        &model.recipe(),
+        "Ford Puma",
+        &[],
+        &[property("Boot")],
+        &source,
+    )
+    .await
+    .unwrap();
     assert!(found[0].is_some());
 }
 
@@ -408,12 +415,12 @@ async fn test_no_ask_when_there_is_nothing_to_read() {
     let recipe = model.recipe();
     let properties = [property("Boot"), property("Price")];
     for body in ["The Nissan Juke boot holds 422 litres.", "  "] {
-        let found = extract_page(&recipe, "Ford Puma", &properties, &page(body))
+        let found = extract_page(&recipe, "Ford Puma", &[], &properties, &page(body))
             .await
             .unwrap();
         assert_eq!(found, [None, None], "{body:?}");
     }
-    let found = extract_page(&recipe, "Ford Puma", &[], &page(BODY))
+    let found = extract_page(&recipe, "Ford Puma", &[], &[], &page(BODY))
         .await
         .unwrap();
     assert_eq!(found, []);
@@ -426,6 +433,7 @@ async fn test_a_model_error_from_a_page_is_returned() {
     let result = extract_page(
         &model.recipe(),
         "Ford Puma",
+        &[],
         &[property("Boot")],
         &page(BODY),
     )
@@ -575,12 +583,208 @@ async fn test_a_grouped_number_in_the_quote_supports_the_value() {
     for (value, quote, kept) in rows {
         let model = Scripted::replying(json!([answer(0, value, quote)]));
         let source = page(&format!("Ford Puma. {quote}."));
-        let found = extract_page(&model.recipe(), "Ford Puma", &[property("Price")], &source)
-            .await
-            .unwrap();
+        let found = extract_page(
+            &model.recipe(),
+            "Ford Puma",
+            &[],
+            &[property("Price")],
+            &source,
+        )
+        .await
+        .unwrap();
         if found[0].is_some() != kept {
             wrong.push(format!("{value:?} from {quote:?}"));
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
+}
+
+// --- what a quote supports -------------------------------------------------
+
+/// The rows whose value is kept or dropped against expectation. Each row is
+/// the page's text, the value, the quote and whether the value is kept.
+async fn wrongly_read(
+    alternative: &str,
+    others: &[&str],
+    rows: &[(&str, &str, &str, bool)],
+) -> Vec<String> {
+    let others: Vec<String> = others.iter().map(|name| name.to_string()).collect();
+    let mut wrong = Vec::new();
+    for &(text, value, quote, kept) in rows {
+        let model = Scripted::replying(json!([answer(0, value, quote)]));
+        let source = page_at("https://a.com/1", alternative, text);
+        let found = extract_page(
+            &model.recipe(),
+            alternative,
+            &others,
+            &[property("Boot")],
+            &source,
+        )
+        .await
+        .unwrap();
+        if found[0].is_some() != kept {
+            wrong.push(format!(
+                "{value:?} quoted {quote:?} on {text:?}: kept is {}",
+                !kept
+            ));
+        }
+    }
+    wrong
+}
+
+#[tokio::test]
+async fn test_a_quote_does_not_cut_a_number_of_the_page() {
+    const PAGE: &str = "The boot holds 456 litres. It costs from 26,995 pounds. \
+        A 1.25 litre engine. It weighs 1 216 kg. It works at -20 C. A .5 mm gap.";
+    let rows = [
+        (PAGE, "6 litres", "6 litres", false),
+        (PAGE, "45", "boot holds 45", false),
+        (PAGE, "26", "costs from 26", false),
+        (PAGE, "995", "995 pounds", false),
+        (PAGE, "25 litre", "25 litre engine", false),
+        (PAGE, "1", "It weighs 1", false),
+        (PAGE, "216 kg", "216 kg", false),
+        (PAGE, "20 C", "20 C", false),
+        (PAGE, "5 mm", "5 mm gap", false),
+        (
+            "The boot holds 456. It is big.",
+            "456",
+            "boot holds 456.",
+            true,
+        ),
+        (PAGE, "456 litres", "boot holds 456 litres", true),
+        (PAGE, "-20 C", "-20 C", true),
+        // Cut in one place and whole in another.
+        ("Range 1456 km. Range 456 km.", "456 km", "456 km", true),
+    ];
+    assert_eq!(
+        wrongly_read("Ford Puma", &[], &rows).await,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn test_sign_currency_point_and_scale_must_match() {
+    let rows = [
+        ("-20 C", "20 C", false),
+        ("20 C", "-20 C", false),
+        ("\u{2212}20 C", "20 C", false),
+        ("\u{2212}20 C", "-20 C", true),
+        ("(-20 C)", "-20", true),
+        ("from 20-30 mm", "20", true),
+        ("from 20-30 mm", "30", true),
+        ("from 20-30 mm", "-30", false),
+        ("\u{a3}26,995", "$26,995", false),
+        ("\u{a3}26,995", "\u{a3}26,995", true),
+        ("\u{a3}26,995", "26,995", true),
+        ("26 euros", "\u{20ac}26", false),
+        (".5 mm", "5 mm", false),
+        (".5 mm", "0.5 mm", true),
+        ("0.5 mm", ".5 mm", true),
+        ("costs 26k", "26", false),
+        ("costs 26 thousand", "26", false),
+        ("costs 26 million", "26", false),
+        ("costs 26bn", "26", false),
+        ("costs 26 billion", "26", false),
+        ("costs 26k", "26 million", false),
+        ("costs 26k", "26k", true),
+        ("costs 26k", "26 thousand", true),
+        ("costs 26 million", "26m", true),
+        ("costs 26bn", "26 billion", true),
+        ("5 m long", "5", true),
+        ("26 km away", "26", true),
+    ];
+    // The page is the quote, with the option in its title.
+    let rows = rows.map(|(quote, value, kept)| (quote, value, quote, kept));
+    assert_eq!(
+        wrongly_read("Ford Puma", &[], &rows).await,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn test_a_quote_that_names_another_option_is_dropped() {
+    let row = |quote: &'static str, value: &'static str, kept| (quote, value, quote, kept);
+    let mut wrong = wrongly_read(
+        "Ford Puma",
+        &["Nissan Juke", "Ford Puma"],
+        &[
+            row("The Nissan Juke boot holds 422 litres", "422 litres", false),
+            row("The boot holds 456 litres", "456 litres", true),
+            row(
+                "The Ford Puma beats the Nissan Juke: 456 litres",
+                "456",
+                true,
+            ),
+        ],
+    )
+    .await;
+    let pro = row("The iPhone 15 Pro weighs 187 g", "187 g", false);
+    let plain = row("The iPhone 15 weighs 171 g", "171 g", true);
+    wrong.extend(wrongly_read("iPhone 15", &["iPhone 15 Pro"], &[pro, plain]).await);
+    let pro = (pro.0, pro.1, pro.2, true);
+    let plain = (plain.0, plain.1, plain.2, false);
+    wrong.extend(wrongly_read("iPhone 15 Pro", &["iPhone 15"], &[pro, plain]).await);
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn test_a_listed_name_does_not_join_the_number_after_it() {
+    let page = "The iPhone 15 256 GB costs more.";
+    let rows = [
+        (page, "256 GB", "iPhone 15 256 GB", true),
+        (page, "256 GB", "256 GB", true),
+    ];
+    assert_eq!(
+        wrongly_read("iPhone 15", &[], &rows).await,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn test_an_option_named_only_past_what_the_model_sees_is_not_asked_about() {
+    let model = Scripted::failing();
+    let body = format!("{} The Ford Puma.", "More about cars. ".repeat(2_000));
+    let found = extract_page(
+        &model.recipe(),
+        "Ford Puma",
+        &[],
+        &[property("Boot")],
+        &page(&body),
+    )
+    .await;
+    assert_eq!(found.ok(), Some(vec![None]));
+    assert_eq!(model.asks(), 0);
+}
+
+#[tokio::test]
+async fn test_an_unusable_property_number_costs_only_its_entry() {
+    let got = extract(
+        json!([
+            {"property": -1, "value": "456 litres", "quote": "boot holds 456 litres"},
+            {"property": "x", "value": "456 litres", "quote": "boot holds 456 litres"},
+            {"value": "456 litres", "quote": "boot holds 456 litres"},
+            {"property": "1", "value": "Manual", "quote": "a manual gearbox"},
+        ]),
+        &["Boot", "Gearbox"],
+    )
+    .await;
+    assert_eq!(got, [None, some("Manual")]);
+}
+
+#[tokio::test]
+async fn test_an_unusable_choice_costs_only_its_entry() {
+    let model = Scripted::replying(json!([
+        {"property": -1, "choice": 1},
+        {"property": 0, "choice": -1},
+        {"property": 0, "choice": null},
+        {"property": "2", "choice": "1"},
+    ]));
+    let (properties, mut cells) = mixed_cells();
+    let result = resolve_conflicts(&model.recipe(), "Ford Puma", &properties, &mut cells).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        cells.each_ref().map(|c| c.chosen),
+        [Some(0), Some(0), Some(1)]
+    );
 }

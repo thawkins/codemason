@@ -65,8 +65,16 @@ pub fn names_in(text: &str, name: &str) -> bool {
 
 /// Where `text` first holds `name`, as [`names_in`] says, in bytes.
 fn find_name(text: &str, name: &str) -> Option<usize> {
+    name_spans(text, name).first().map(|span| span.start)
+}
+
+/// Every place where `text` holds `name`, as [`names_in`] says, in bytes. A
+/// plural "s" is not part of the place.
+fn name_spans(text: &str, name: &str) -> Vec<std::ops::Range<usize>> {
     let name: Vec<KeyChar> = key_chars(name).collect();
-    let (first, last) = (name.first()?, name.last()?);
+    let (Some(first), Some(last)) = (name.first(), name.last()) else {
+        return Vec::new();
+    };
     // Scripts without spaces have no word starts to go by.
     let (spaced_start, spaced_end) = (first.key.is_ascii(), last.key.is_ascii());
     let short = name.len() <= 2 && name.iter().all(|c| c.key.is_ascii());
@@ -76,19 +84,26 @@ fn find_name(text: &str, name: &str) -> Option<usize> {
 
     let chars: Vec<KeyChar> = key_chars(text).collect();
     let word_starts_at = |at: usize| chars.get(at).is_none_or(|c| c.starts);
-    let found = chars.windows(name.len()).enumerate().find(|(at, window)| {
-        let end = at + name.len();
-        window
-            .iter()
-            .zip(&name)
-            .all(|(c, wanted)| c.key == wanted.key && (!short || c.written == wanted.written))
-            && (!spaced_start || word_starts_at(*at))
-            && (!spaced_end
-                || word_starts_at(end)
-                || (has_plural && chars[end].key == 's' && word_starts_at(end + 1)))
-            && (!short || stands_alone(text, window))
-    })?;
-    Some(found.1[0].at)
+    let found =
+        chars
+            .windows(name.len())
+            .enumerate()
+            .filter(|(at, window)| {
+                let end = at + name.len();
+                window.iter().zip(&name).all(|(c, wanted)| {
+                    c.key == wanted.key && (!short || c.written == wanted.written)
+                }) && (!spaced_start || word_starts_at(*at))
+                    && (!spaced_end
+                        || word_starts_at(end)
+                        || (has_plural && chars[end].key == 's' && word_starts_at(end + 1)))
+                    && (!short || stands_alone(text, window))
+            });
+    found
+        .filter_map(|(_, window)| {
+            let (first, last) = (window.first()?, window.last()?);
+            Some(first.at..last.at + last.written.len_utf8())
+        })
+        .collect()
 }
 
 /// Whether `found`, a part of `text`, is not joined to a letter or digit by a

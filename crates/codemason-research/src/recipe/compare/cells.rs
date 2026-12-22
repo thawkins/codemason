@@ -1,9 +1,10 @@
 //! The cells of the comparison table: one option's value for one property.
 //!
 //! [`extract_page`] reads a page for an option's values and keeps only those
-//! with a quote that is in the page. [`settle`] turns the values of several
-//! pages into a [`Cell`], and [`resolve_conflicts`] lets the model choose among
-//! values that disagree. It chooses by index, so it cannot write a value.
+//! with a quote that is in the page and holds what the value says. [`settle`]
+//! turns the values of several pages into a [`Cell`], and
+//! [`resolve_conflicts`] lets the model choose among values that disagree. It
+//! chooses by index, so it cannot write a value.
 //!
 //! Cells and properties go together by position: `cells[i]` is the cell of
 //! `properties[i]`.
@@ -12,12 +13,14 @@
 //! [`crate::recipe::evidence`] for the quote check.
 
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::discover::page_label;
-use super::{REPLY_RULES, fenced, names_in};
+use super::{REPLY_RULES, fenced, name_key, name_spans, names_in};
+use crate::extract::SOURCE_CHARS;
 use crate::recipe::evidence::{
     Evidence, clean_name, clean_value, fenced_page, join_thousands, same_value,
 };
@@ -69,9 +72,10 @@ pub struct Cell {
 /// The cell that `values` make.
 ///
 /// Values are the same when they differ in case, spacing, end punctuation or
-/// the grouping of thousands only. All the same from two or more sites is [`CellState::Agreed`], from one
-/// site [`CellState::Single`]; a page without a site counts for none. Any two
-/// different values are a [`CellState::Conflict`], also from one site.
+/// the grouping of thousands only. All the same from two or more sites is
+/// [`CellState::Agreed`], from one site [`CellState::Single`]; a page without
+/// a site counts for none. Any two different values are a
+/// [`CellState::Conflict`], also from one site.
 ///
 /// The chosen value is the first one. In a conflict it is the first of the
 /// values that the most sites give, so the cell is usable without
@@ -154,7 +158,8 @@ pub fn empty_properties<'a>(cells: &[Cell], properties: &'a [Property]) -> Vec<&
 /// loose, so that a number or a null does not cost the whole page.
 #[derive(Deserialize)]
 struct Reading {
-    property: usize,
+    #[serde(default)]
+    property: Value,
     #[serde(default)]
     value: Value,
     #[serde(default)]
@@ -164,14 +169,23 @@ struct Reading {
 /// The values `page` states for `alternative`: one entry for each property, in
 /// the order of `properties`, `None` where the page gives no checked value.
 ///
-/// A value is kept when its quote is in the page, it says more than that
-/// nothing was found, and every number in it is in the quote. A page that has
-/// no text, or names the option in neither its title nor its text, is not
-/// shown to the model.
+/// A value is kept when it says more than that nothing was found and its quote
+/// supports it:
+///
+/// - the quote is in the page, somewhere without cutting a number there;
+/// - the quote does not name one of `others` without also naming the option;
+/// - every number of the value is in the quote, with its sign and with any
+///   thousand, million or billion that follows it there;
+/// - every currency sign of the value is in the quote.
+///
+/// Units are not checked. A page that has no text, or names the option in
+/// neither its title nor the part of its text the model is shown, is not asked
+/// about.
 ///
 /// # Arguments
 /// * `model` - the run's model.
 /// * `alternative` - the option's name.
+/// * `others` - the names of the other options of the comparison.
 /// * `properties` - what to read.
 /// * `page` - a captured page.
 ///
@@ -180,6 +194,7 @@ struct Reading {
 pub async fn extract_page(
     model: &RecipeModel,
     alternative: &str,
+    others: &[String],
     properties: &[Property],
     page: &Source,
 ) -> Result<Vec<Option<Evidence>>, RecipeError> {
@@ -187,10 +202,19 @@ pub async fn extract_page(
     let (Some(text), Some(body)) = (fenced_page(page), page.body()) else {
         return Ok(found);
     };
-    let named = names_in(page.title(), alternative) || names_in(body, alternative);
+    // What `fenced_page` shows of the body.
+    let shown: String = body.trim().chars().take(SOURCE_CHARS).collect();
+    let named = names_in(page.title(), alternative) || names_in(&shown, alternative);
     if properties.is_empty() || !named {
         return Ok(found);
     }
+    let names = Names::new(alternative, others);
+    // The page as quotes are looked for in it: as it is, and without the names.
+    let flat = flat(body);
+    let texts = [
+        flat.to_lowercase(),
+        names.taken_out_of(&flat).to_lowercase(),
+    ];
     let alternative = clean_name(alternative);
     let wanted: Vec<String> = properties
         .iter()
@@ -203,11 +227,18 @@ pub async fn extract_page(
             )
         })
         .collect();
-    let asked = format!(
+    let mut asked = format!(
         "Option: {alternative}\nPage title: {}\nProperties:\n{}",
         clean_value(page.title()),
         wanted.join("\n")
     );
+    if !names.others.is_empty() {
+        let others: Vec<String> = names.others.iter().map(|name| clean_name(name)).collect();
+        asked.push_str(&format!(
+            "\nOther products, whose values must not be given:\n{}",
+            others.join("\n")
+        ));
+    }
     let system = format!("You read web pages for a comparison. {REPLY_RULES}");
     let prompt = format!(
         "Read the page at the end for the option named below, and give its value for each \
@@ -228,15 +259,101 @@ pub async fn extract_page(
     );
     let readings: Vec<Reading> = model.ask_json(&waiting_for, &system, &prompt).await?;
     for reading in readings {
-        if let Some(entry @ None) = found.get_mut(reading.property) {
-            *entry = checked(page, &reading);
+        let entry = index(&reading.property).and_then(|property| found.get_mut(property));
+        if let Some(entry @ None) = entry {
+            *entry = checked(page, &texts, &names, &reading);
         }
     }
     Ok(found)
 }
 
+/// A number or a text holding one, as an index; `None` for anything else.
+fn index(value: &Value) -> Option<usize> {
+    match value {
+        Value::Number(number) => usize::try_from(number.as_u64()?).ok(), // INTENTIONAL: unusable
+        Value::String(text) => text.trim().parse().ok(),                 // INTENTIONAL: unusable
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+/// The option a page is read for, and the others it is compared with.
+struct Names<'a> {
+    own: &'a str,
+    /// Without blank names and other spellings of `own`.
+    others: Vec<&'a str>,
+}
+
+impl<'a> Names<'a> {
+    fn new(own: &'a str, others: &'a [String]) -> Self {
+        let key = name_key(own);
+        let others = others
+            .iter()
+            .map(String::as_str)
+            .filter(|other| !name_key(other).is_empty() && name_key(other) != key)
+            .collect();
+        Self { own, others }
+    }
+
+    /// `text` with a `|` where it names any of them, so that the numbers of a
+    /// name do not join those after it: "iPhone 15 256 GB".
+    fn taken_out_of(&self, text: &str) -> String {
+        let mut spans: Vec<Range<usize>> = std::iter::once(self.own)
+            .chain(self.others.iter().copied())
+            .flat_map(|name| name_spans(text, name))
+            .collect();
+        spans.sort_by_key(|span| span.start);
+        let mut out = String::with_capacity(text.len());
+        // Where the last name ends.
+        let mut end = 0;
+        for span in spans {
+            if span.start >= end {
+                out.push_str(&text[end..span.start]);
+                out.push('|');
+            }
+            end = end.max(span.end);
+        }
+        out.push_str(&text[end..]);
+        out
+    }
+
+    /// Whether `text` names one of the others and not the option itself. A
+    /// mention inside a longer listed name is one of the longer name only.
+    fn only_others_in(&self, text: &str) -> bool {
+        let own = name_spans(text, self.own);
+        let others: Vec<Range<usize>> = self
+            .others
+            .iter()
+            .flat_map(|name| name_spans(text, name))
+            .collect();
+        let counts = |span: &Range<usize>| {
+            !own.iter().chain(&others).any(|longer| {
+                longer.start <= span.start && span.end <= longer.end && longer.len() > span.len()
+            })
+        };
+        others.iter().any(counts) && !own.iter().any(counts)
+    }
+}
+
+/// `text` on one line, as a quote has it: without zero-width spaces and
+/// control characters, each run of whitespace one space.
+fn flat(text: &str) -> String {
+    let text = text.replace('\u{200B}', "");
+    let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.retain(|c| !c.is_control());
+    line
+}
+
 /// The evidence for a reading, or `None` when it does not hold up.
-fn checked(page: &Source, reading: &Reading) -> Option<Evidence> {
+///
+/// # Arguments
+/// * `texts` - the page's body [`flat`] and in lower case, with and without
+///   the names.
+fn checked(
+    page: &Source,
+    texts: &[String; 2],
+    names: &Names<'_>,
+    reading: &Reading,
+) -> Option<Evidence> {
     let value = match &reading.value {
         Value::String(value) => value.clone(),
         Value::Number(value) => value.to_string(),
@@ -246,11 +363,102 @@ fn checked(page: &Source, reading: &Reading) -> Option<Evidence> {
         return None;
     }
     let evidence = Evidence::from_page(page, &value, reading.quote.as_str()?)?;
-    let quoted = numbers(&evidence.quote);
-    numbers(&evidence.value)
+    let quote = evidence.quote.to_lowercase();
+    if !texts.iter().any(|text| holds_whole(text, &quote)) || names.only_others_in(&evidence.quote)
+    {
+        return None;
+    }
+    let mut quoted = numbers(&evidence.quote);
+    quoted.extend(numbers(&names.taken_out_of(&evidence.quote)));
+    let numbers_quoted = numbers(&evidence.value)
         .iter()
-        .all(|number| quoted.contains(number))
-        .then_some(evidence)
+        .all(|number| quoted.iter().any(|found| found.supports(number)));
+    let currencies_quoted = evidence
+        .value
+        .chars()
+        .filter(|&c| is_currency(c))
+        .all(|c| evidence.quote.contains(c));
+    (numbers_quoted && currencies_quoted).then_some(evidence)
+}
+
+/// Whether `quote` is somewhere in `text` without cutting a number at either
+/// end.
+fn holds_whole(text: &str, quote: &str) -> bool {
+    let mut from = 0;
+    while let Some(found) = text[from..].find(quote) {
+        let start = from + found;
+        if !cuts_number(text, start) && !cuts_number(text, start + quote.len()) {
+            return true;
+        }
+        let Some(first) = text[start..].chars().next() else {
+            break;
+        };
+        from = start + first.len_utf8();
+    }
+    false
+}
+
+/// Whether a cut of `text` at the byte `at` goes through a number: between its
+/// digits, at a decimal point or a thousands separator, or after its minus.
+fn cuts_number(text: &str, at: usize) -> bool {
+    let mut before = text[..at].chars().rev();
+    let mut after = text[at..].chars();
+    let (last, last_but_one) = (before.next(), before.next());
+    let (next, next_but_one) = (after.next(), after.next());
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let point = |c: Option<char>| matches!(c, Some('.' | ','));
+    let sign = last.is_some_and(|c| is_minus(c) || c == '.')
+        && last_but_one.is_none_or(|c| opens(c) || is_minus(c))
+        && (digit(next) || (next == Some('.') && digit(next_but_one)));
+    (digit(last) && digit(next))
+        || (digit(last) && point(next) && digit(next_but_one))
+        || (digit(last_but_one) && point(last) && digit(next))
+        || sign
+        || (digit(last) && next == Some(' ') && digit(next_but_one) && groups(text, at))
+        || (digit(last_but_one) && last == Some(' ') && digit(next) && groups(text, at - 1))
+}
+
+/// Whether the space at the byte `space` of `text` groups thousands, as
+/// [`join_thousands`] reads the digits around it.
+fn groups(text: &str, space: usize) -> bool {
+    let numeric = |c: char| c.is_ascii_digit() || matches!(c, ' ' | ',' | '.');
+    let start = text[..space].trim_end_matches(numeric).len();
+    let rest = &text[space + 1..];
+    let end = space + 1 + (rest.len() - rest.trim_start_matches(numeric).len());
+    let apart = format!(
+        "{} {}",
+        join_thousands(&text[start..space]),
+        join_thousands(&text[space + 1..end])
+    );
+    join_thousands(&text[start..end]) != apart
+}
+
+/// A hyphen or a minus sign.
+const fn is_minus(c: char) -> bool {
+    matches!(c, '-' | '\u{2212}')
+}
+
+/// Whether a sign or a point after `c` belongs to the number that follows.
+fn opens(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '(' | '[')
+}
+
+/// A currency sign.
+const fn is_currency(c: char) -> bool {
+    matches!(
+        c,
+        '$' | '\u{a2}'..='\u{a5}'
+            | '\u{58f}'
+            | '\u{60b}'
+            | '\u{e3f}'
+            | '\u{17db}'
+            | '\u{20a0}'..='\u{20c0}'
+            | '\u{fdfc}'
+            | '\u{ff04}'
+            | '\u{ffe1}'
+            | '\u{ffe5}'
+            | '\u{ffe6}'
+    )
 }
 
 /// Whether `value` is blank, a dash or the like, or says nothing was found.
@@ -259,31 +467,96 @@ fn says_nothing(value: &str) -> bool {
     !value.chars().any(char::is_alphanumeric) || NOTHING_FOUND.contains(&value.as_str())
 }
 
+/// A word after a number that multiplies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scale {
+    Thousand,
+    Million,
+    Billion,
+    /// A bare "m": million, or metres.
+    M,
+}
+
+/// A number of a text.
+struct Number {
+    /// Its digits, with "-" for a minus and "0" before a leading point.
+    digits: String,
+    scale: Option<Scale>,
+}
+
+impl Number {
+    /// Whether this number of a quote backs `value`, a number of a value.
+    fn supports(&self, value: &Self) -> bool {
+        self.digits == value.digits
+            && match self.scale {
+                None | Some(Scale::M) => true,
+                Some(Scale::Million) => matches!(value.scale, Some(Scale::Million | Scale::M)),
+                Some(scale @ (Scale::Thousand | Scale::Billion)) => value.scale == Some(scale),
+            }
+    }
+}
+
 /// The numbers in `text`, with their thousands joined: "1,216.5" and
 /// "1 216.5" are both the number "1216.5". See [`join_thousands`].
-fn numbers(text: &str) -> Vec<String> {
+///
+/// A minus belongs to a number when it follows the start, a space or a
+/// bracket: "20-30" is a range.
+fn numbers(text: &str) -> Vec<Number> {
     let chars: Vec<char> = join_thousands(text).chars().collect();
     let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
+    // Whether what is at `at` starts a word, so a sign or point there counts.
+    let opened = |at: usize| at == 0 || opens(chars[at - 1]);
     let mut numbers = Vec::new();
-    let mut number = String::new();
-    for (at, &c) in chars.iter().enumerate() {
-        if c.is_ascii_digit() || (!number.is_empty() && matches!(c, '.' | ',') && digit(at + 1)) {
-            number.push(c);
-        } else if !number.is_empty() {
-            numbers.push(std::mem::take(&mut number));
+    let mut at = 0;
+    while at < chars.len() {
+        if !digit(at) {
+            at += 1;
+            continue;
         }
-    }
-    if !number.is_empty() {
-        numbers.push(number);
+        let mut start = at;
+        let mut digits = String::new();
+        if start > 0 && chars[start - 1] == '.' && (opened(start - 1) || is_minus(chars[start - 2]))
+        {
+            start -= 1;
+            digits.push_str("0.");
+        }
+        if start > 0 && is_minus(chars[start - 1]) && opened(start - 1) {
+            digits.insert(0, '-');
+        }
+        while digit(at) || (matches!(chars.get(at), Some('.' | ',')) && digit(at + 1)) {
+            digits.push(chars[at]);
+            at += 1;
+        }
+        let scale = scale(&chars[at..]);
+        numbers.push(Number { digits, scale });
     }
     numbers
+}
+
+/// The scale word that `after`, the text after a number, starts with.
+fn scale(after: &[char]) -> Option<Scale> {
+    let after = after.strip_prefix(&[' ']).unwrap_or(after);
+    let word: String = after
+        .iter()
+        .take_while(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    match word.as_str() {
+        "k" | "thousand" => Some(Scale::Thousand),
+        "m" => Some(Scale::M),
+        "million" => Some(Scale::Million),
+        "bn" | "billion" => Some(Scale::Billion),
+        _ => None,
+    }
 }
 
 /// The model's choice in one conflict.
 #[derive(Deserialize)]
 struct Choice {
-    property: usize,
-    choice: usize,
+    #[serde(default)]
+    property: Value,
+    #[serde(default)]
+    choice: Value,
 }
 
 /// Let the model choose the value of each of an option's conflicts, in one ask.
@@ -351,6 +624,9 @@ pub async fn resolve_conflicts(
     let choices: Vec<Choice> = model.ask_json(&waiting_for, &system, &prompt).await?;
     let mut settled = HashSet::new();
     for Choice { property, choice } in choices {
+        let (Some(property), Some(choice)) = (index(&property), index(&choice)) else {
+            continue;
+        };
         let conflict = cells
             .get_mut(property)
             .filter(|cell| cell.state == CellState::Conflict);
