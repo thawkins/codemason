@@ -929,7 +929,7 @@ per-project state lives in `.codemason/`. Start with
   `Enter` installs, typing searches, `Esc` clears the search, then closes;
   `/plugins add` also accepts a
   `git+<https-url>#<ref>[:<subpath>]` git source; a freshly installed plugin is
-  recorded enabled and loads at the next session start (no JavaScript runs during
+  recorded enabled and loads in every open project (no JavaScript runs during
   the install); managed through
   `/plugins list|add|remove|enable|disable|test|stores|marketplace|help` in the GUI
   (`/plugins list [--verbose]` opens an interactive table panel with the capability

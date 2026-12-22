@@ -445,6 +445,36 @@ impl PluginSession {
         (result, unloaded)
     }
 
+    /// Call a plugin's slash command. When the call trips the auto-unload
+    /// threshold, the plugin's tools and commands are taken off `surface`.
+    ///
+    /// # Arguments
+    ///
+    /// * `plugin_id` - the plugin that contributes the command.
+    /// * `command_name` - the command's own name.
+    /// * `args` - the text typed after the trigger.
+    /// * `surface` - the surface this session registered into.
+    ///
+    /// # Returns
+    ///
+    /// The command's text, and whether this call unloaded the plugin; see
+    /// [`PluginManager::execute_plugin_command`].
+    pub fn execute_command(
+        &mut self,
+        plugin_id: &str,
+        command_name: &str,
+        args: &str,
+        surface: &mut impl PluginSurface,
+    ) -> (Result<String, PluginError>, bool) {
+        let (result, unloaded) = self
+            .manager
+            .execute_plugin_command(plugin_id, command_name, args);
+        if unloaded {
+            self.deregister(plugin_id, surface);
+        }
+        (result, unloaded)
+    }
+
     /// Take everything this session registered for `plugin_id` off `surface`.
     fn deregister(&mut self, plugin_id: &str, surface: &mut impl PluginSurface) {
         let (own, kept) = std::mem::take(&mut self.registrations)

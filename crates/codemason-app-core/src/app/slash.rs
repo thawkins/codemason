@@ -169,6 +169,10 @@ impl codemason_tools_extended::archdoc::GovCreateStages for TuiGovCreateStages {
     }
 }
 
+/// The longest text of a plugin command that is shown, in bytes. The sandbox
+/// lets a handler return tens of megabytes, which would stall the window.
+const MAX_PLUGIN_COMMAND_OUTPUT: usize = 64 * 1024;
+
 impl App {
     /// Execute one validated `SpecCommand::GovCreate` through the T-012
     /// orchestration runner (FR-006, FR-011, FR-012, FR-013, FR-014, FR-019),
@@ -1141,6 +1145,8 @@ impl App {
                 return;
             }
 
+            let filter = filter.to_string();
+            self.adopt_running_plugin_commands();
             let needle = filter.to_lowercase();
 
             // Collect builtin command matches
@@ -5134,6 +5140,7 @@ Be concise but comprehensive. This will be injected into future agent sessions a
 
     /// Run the `/help` slash command.
     pub(crate) fn slash_help(&mut self) {
+        self.adopt_running_plugin_commands();
         let mut help_lines = String::new();
         help_lines.push_str(&codemason_config::i18n::t(
             codemason_config::i18n::MessageKey::HelpHeader,
@@ -10053,10 +10060,10 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
     ///
     /// A prompt command (`prompt: Some(body)`) has its body rendered with the
     /// typed arguments substituted and injected into the agent as an ordinary
-    /// user turn. An inline command (`prompt: None`) needs the live plugin
-    /// sandbox, which the TUI does not hold across the async loop, so it reports
-    /// that it can only run via the plugin host and does not act.
+    /// user turn. An inline command (`prompt: None`) runs in the project's plugin
+    /// host.
     fn try_plugin_command(&mut self, cmd: &str, args: &str) -> bool {
+        self.adopt_running_plugin_commands();
         let Some(plugin_cmd) = self
             .plugin_commands
             .iter()
@@ -10067,13 +10074,7 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
         };
 
         let Some(body) = plugin_cmd.prompt.clone() else {
-            self.status = format!("plugin command /{cmd} requires the plugin host");
-            self.append_assistant_text(&format!(
-                "From: /{cmd}\n\n\u{26a0} `/{cmd}` is an inline plugin command \
-                 (JavaScript handler). It is registered by plugin `{}` and must be \
-                 invoked through the plugin host.",
-                plugin_cmd.plugin_id
-            ));
+            self.run_inline_plugin_command(cmd, args, plugin_cmd);
             return true;
         };
 
@@ -10116,6 +10117,61 @@ edges, creates an ephemeral team, and orchestrates parallel execution.\n";
             "plugin command",
         ));
         true
+    }
+
+    /// Runs a plugin command that has a JavaScript handler, in the background:
+    /// its result arrives as a report in the session that ran it, and no turn is
+    /// started. Reports instead of acting when the project has no plugin host.
+    fn run_inline_plugin_command(
+        &mut self,
+        cmd: &str,
+        args: &str,
+        command: codemason_agent::plugin::PluginCommand,
+    ) {
+        if !self.session_processor.has_plugin_host(&self.cwd_path) {
+            self.status = format!("plugin command /{cmd} requires the plugin host");
+            self.append_assistant_text(&format!(
+                "From: /{cmd}\n\n\u{26a0} `/{cmd}` is an inline plugin command \
+                 (JavaScript handler). It is registered by plugin `{}` and must be \
+                 invoked through the plugin host.",
+                command.plugin_id
+            ));
+            return;
+        }
+        self.status = format!("plugin command /{cmd}");
+        let heading = format!("From: /{cmd} {args}").trim_end().to_string();
+        let session_id = self.session.session_id.clone().unwrap_or_default();
+        let working_dir = self.cwd_path.clone();
+        let args = args.to_string();
+        let processor = self.session_processor.clone();
+        let event_bus = self.event_bus.clone();
+        tokio::spawn(async move {
+            let result = processor
+                .run_plugin_command(
+                    &session_id,
+                    &working_dir,
+                    &command.plugin_id,
+                    &command.name,
+                    &args,
+                )
+                .await;
+            let mut text = match result {
+                Ok(text) if text.trim().is_empty() => "(no output)".to_string(),
+                Ok(text) => text,
+                Err(error) => format!("[err] {error}"),
+            };
+            if text.len() > MAX_PLUGIN_COMMAND_OUTPUT {
+                text.truncate(codemason_types::strutil::floor_char_boundary(
+                    &text,
+                    MAX_PLUGIN_COMMAND_OUTPUT,
+                ));
+                text.push_str("\n\n[output cut at 64 KiB]");
+            }
+            event_bus.publish(codemason_agent::event::Event::ReportBlock {
+                session_id,
+                text: format!("{heading}\n\n{text}"),
+            });
+        });
     }
 
     /// Load and invoke a skill pack by name, exactly as the bare `/<name>`

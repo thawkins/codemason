@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 use codemason_plugins::{
-    LoadReport, PluginCommandAdapter, PluginSession, PluginSurface, PluginToolAdapter, StoreDirs,
+    LoadReport, PluginCommandAdapter, PluginCommandDef, PluginSession, PluginSurface,
+    PluginToolAdapter, StoreDirs,
 };
 use codemason_tools_core::Tool as _;
 use parking_lot::Mutex;
@@ -37,6 +38,13 @@ enum Request {
         tool: String,
         args: Value,
         reply: oneshot::Sender<anyhow::Result<ToolOutput>>,
+    },
+    /// Call a slash command by its plugin and its own name.
+    Command {
+        plugin_id: String,
+        name: String,
+        args: String,
+        reply: oneshot::Sender<anyhow::Result<String>>,
     },
     /// Follow the enable ledger; see [`PluginSession::sync`].
     Sync,
@@ -56,6 +64,8 @@ struct Published {
     tools: Vec<Arc<PluginToolAdapter>>,
     /// Raised whenever `tools` changes.
     version: u64,
+    /// The slash commands with a JavaScript handler, each with its plugin's id.
+    commands: Vec<(String, PluginCommandDef)>,
     /// Plugin messages no session has been shown yet.
     messages: Vec<String>,
 }
@@ -76,6 +86,7 @@ impl Drop for EndOfThread {
     fn drop(&mut self) {
         let mut published = self.0.published.lock();
         published.tools.clear();
+        published.commands.clear();
         published.version += 1;
         drop(published);
         self.0.loading.send_replace(0);
@@ -186,6 +197,23 @@ fn run_host(
                 publish(&session, &surface, shared);
                 let _ = reply.send(result); // INTENTIONAL: the turn may have been cancelled
             }
+            Request::Command {
+                plugin_id,
+                name,
+                args,
+                reply,
+            } => {
+                let (result, unloaded) =
+                    session.execute_command(&plugin_id, &name, &args, &mut surface);
+                if unloaded {
+                    tracing::warn!(plugin_id, name, "plugin unloaded after repeated failures");
+                    shared.published.lock().messages.push(format!(
+                        "Plugin command '/{name}' failed too often, so its plugin was unloaded."
+                    ));
+                }
+                publish(&session, &surface, shared);
+                let _ = reply.send(result.map_err(anyhow::Error::new)); // INTENTIONAL: the app may be closing
+            }
             Request::Sync => {
                 log_failures(&session.sync(&mut surface));
                 publish(&session, &surface, shared);
@@ -204,7 +232,7 @@ fn log_failures(reports: &[LoadReport]) {
     }
 }
 
-/// Publishes the callable tools, and forwards what the plugins said.
+/// Publishes the callable tools and commands, and forwards what the plugins said.
 fn publish(session: &PluginSession, surface: &HostSurface, shared: &Shared) {
     let manager = session.manager();
     // A tool declared by a plugin without JavaScript has no handler to run.
@@ -218,7 +246,19 @@ fn publish(session: &PluginSession, surface: &HostSurface, shared: &Shared) {
         })
         .cloned()
         .collect();
+    let commands = manager
+        .tracked_plugins()
+        .filter(|plugin| plugin.context().is_some())
+        .flat_map(|plugin| {
+            plugin
+                .commands
+                .iter()
+                .filter(|command| command.prompt().is_none())
+                .map(|command| (plugin.descriptor.id.clone(), command.clone()))
+        })
+        .collect();
     let mut published = shared.published.lock();
+    published.commands = commands;
     let unchanged = published.tools.len() == tools.len()
         && published
             .tools
@@ -281,7 +321,10 @@ impl PluginSurface for HostSurface {
     }
 
     fn register_command(&mut self, adapter: Arc<PluginCommandAdapter>) {
-        self.commands.insert(adapter.name().to_string());
+        // A prompt command runs without the host, so its name is not taken here.
+        if adapter.prompt().is_none() {
+            self.commands.insert(adapter.name().to_string());
+        }
     }
 
     fn deregister_tool(&mut self, registry_name: &str) {
@@ -464,19 +507,64 @@ impl PluginHosts {
     /// Waits for the plugins of `working_dir`'s project, then shows `session_id`
     /// what they said while loading.
     pub(crate) async fn loaded(&self, working_dir: &Path, session_id: &str, event_bus: &EventBus) {
-        let root = codemason_plugins::project_store_root(working_dir);
-        let current = || {
-            let projects = self.projects.lock();
-            projects.get(&root).and_then(|project| project.host.clone())
-        };
-        while let Some(host) = current() {
+        while let Some(host) = self.host(working_dir) {
             host.loaded().await;
             host.show_messages(session_id, event_bus);
             // Changed settings replace the host; then wait for the new one.
-            if current().is_none_or(|now| Arc::ptr_eq(&now, &host)) {
+            if self
+                .host(working_dir)
+                .is_none_or(|now| Arc::ptr_eq(&now, &host))
+            {
                 return;
             }
         }
+    }
+
+    /// Whether `working_dir`'s project has a host.
+    pub(crate) fn has_host(&self, working_dir: &Path) -> bool {
+        self.host(working_dir).is_some()
+    }
+
+    /// The host of `working_dir`'s project.
+    fn host(&self, working_dir: &Path) -> Option<Arc<PluginHost>> {
+        let root = codemason_plugins::project_store_root(working_dir);
+        let projects = self.projects.lock();
+        projects.get(&root).and_then(|project| project.host.clone())
+    }
+
+    /// The JavaScript slash commands of `working_dir`'s project, each with its
+    /// plugin's id; empty while the plugins are still loading.
+    pub(crate) fn commands(&self, working_dir: &Path) -> Vec<(String, PluginCommandDef)> {
+        self.host(working_dir)
+            .map(|host| host.shared.published.lock().commands.clone())
+            .unwrap_or_default()
+    }
+
+    /// Calls a slash command on the host of `working_dir`'s project, then shows
+    /// `session_id` what the plugin said meanwhile.
+    pub(crate) async fn run_command(
+        &self,
+        working_dir: &Path,
+        plugin_id: &str,
+        name: &str,
+        args: &str,
+        session_id: &str,
+        event_bus: &EventBus,
+    ) -> anyhow::Result<String> {
+        let stopped = || anyhow::anyhow!("plugin '{plugin_id}' is not running");
+        let host = self.host(working_dir).ok_or_else(stopped)?;
+        let (reply, result) = oneshot::channel();
+        host.requests
+            .send(Request::Command {
+                plugin_id: plugin_id.to_string(),
+                name: name.to_string(),
+                args: args.to_string(),
+                reply,
+            })
+            .map_err(|_| stopped())?;
+        let result = result.await.map_err(|_| stopped())?;
+        host.show_messages(session_id, event_bus);
+        result
     }
 
     /// Makes every open project follow the enable ledger.

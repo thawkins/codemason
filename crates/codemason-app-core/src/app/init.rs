@@ -184,6 +184,7 @@ impl App {
             model_download_state: None,
             cwd,
             plugin_commands: crate::app::state::plugin_commands_for_surface(&cwd_path),
+            running_plugin_commands: Vec::new(),
             user_commands: crate::app::state::user_commands_for_surface(&cwd_path),
             cwd_path: cwd_path.clone(),
             launch_root,

@@ -355,8 +355,11 @@ free registers under that bare name, and a colliding name registers under the na
 `plugin:<plugin-id>:<name>` trigger so a plugin can never shadow a built-in slash command, a
 skill, or another plugin. The commands appear in the `/` autocomplete menu and in `/help`. A
 disabled plugin contributes nothing (FR-016); a plugin whose manifest cannot be parsed
-contributes nothing. An inline command requires the live plugin sandbox, so a surface without
-one reports that it must be invoked through the plugin host rather than acting.
+contributes nothing. A command that only `codemason.register_command` declares joins the
+surface once its plugin has loaded, and leaves when it unloads. An inline command runs in the
+project's plugin host (FR-008) without holding up the app: its text, or its failure, is shown
+as a report in the session that ran it, and no agent turn starts. In a project without a
+plugin host it reports that it must be invoked through the plugin host rather than acting.
 
 **FR-032** — The system shall bridge a plugin's `agents` section into the session's agent
 discovery. Each declared agent profile (a string, or a list of strings, resolved relative to

@@ -64,10 +64,10 @@ pub use add::{
     parse_git_source,
 };
 pub use bridge::{
-    PluginMcpContribution, plugin_agent_files, plugin_mcp_servers, plugin_skill_dirs,
-    plugin_skill_names, scanned_plugin_agent_files, scanned_plugin_commands, scanned_plugin_hooks,
-    scanned_plugin_mcp_contributions, scanned_plugin_mcp_servers, scanned_plugin_skill_dirs,
-    skills_of,
+    PluginMcpContribution, enabled_plugin_ids, plugin_agent_files, plugin_mcp_servers,
+    plugin_skill_dirs, plugin_skill_names, scanned_plugin_agent_files, scanned_plugin_commands,
+    scanned_plugin_hooks, scanned_plugin_mcp_contributions, scanned_plugin_mcp_servers,
+    scanned_plugin_skill_dirs, skills_of,
 };
 pub use command_adapter::{
     PluginCommandAdapter, dispatch_command_sandbox, substitute_command_args,

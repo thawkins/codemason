@@ -18,6 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use codemason_config::McpServerConfig;
+use codemason_plugins::PluginCommandDef;
 
 use crate::skill::plugin_store_dirs;
 
@@ -79,11 +80,51 @@ pub struct PluginCommand {
 /// plugin can never shadow an existing command. The list is sorted by trigger.
 #[must_use]
 pub fn plugin_commands(working_dir: &Path, existing: &BTreeSet<String>) -> Vec<PluginCommand> {
+    plugin_commands_with_running(working_dir, existing, &[])
+}
+
+/// [`plugin_commands`] plus the commands a plugin registered only while its
+/// JavaScript ran, which no manifest shows.
+///
+/// # Arguments
+///
+/// * `working_dir` - the session's directory, which names the plugin stores.
+/// * `existing` - the triggers already taken.
+/// * `running` - the commands of the running plugins, each with its plugin's id
+///   ([`SessionProcessor::running_plugin_commands`]). A declared command among
+///   them is listed once; one that could not be typed is left out.
+///
+/// # Returns
+///
+/// The commands, sorted by trigger.
+///
+/// [`SessionProcessor::running_plugin_commands`]: crate::session::processor::SessionProcessor::running_plugin_commands
+#[must_use]
+pub fn plugin_commands_with_running(
+    working_dir: &Path,
+    existing: &BTreeSet<String>,
+    running: &[(String, PluginCommandDef)],
+) -> Vec<PluginCommand> {
     let mut taken = existing.clone();
     let mut out: Vec<PluginCommand> = Vec::new();
-    for (plugin_id, def) in
-        codemason_plugins::scanned_plugin_commands(&plugin_store_dirs(working_dir))
-    {
+    let dirs = plugin_store_dirs(working_dir);
+    let mut found = codemason_plugins::scanned_plugin_commands(&dirs);
+    // A plugin that was just disabled runs until its host has followed.
+    let enabled = if running.is_empty() {
+        BTreeSet::new()
+    } else {
+        codemason_plugins::enabled_plugin_ids(&dirs)
+    };
+    for (plugin_id, def) in running.iter().filter(|(id, _)| enabled.contains(id)) {
+        let name = &def.decl.name;
+        let listed = found
+            .iter()
+            .any(|(id, listed)| id == plugin_id && listed.decl.name == *name);
+        if !listed && !name.is_empty() && !name.contains(char::is_whitespace) {
+            found.push((plugin_id.clone(), def.clone()));
+        }
+    }
+    for (plugin_id, def) in found {
         let name = def.decl.name.clone();
         let trigger = if taken.contains(&name) {
             format!("plugin:{plugin_id}:{name}")

@@ -5886,8 +5886,13 @@ impl App {
         // consumers (`cwd_path`, e.g. the research manager root) follow the
         // resumed session's directory.
         if !session.directory.is_empty() {
-            self.cwd_path = Self::expand_home_path(std::path::Path::new(&session.directory));
+            let directory = Self::expand_home_path(std::path::Path::new(&session.directory));
+            let moved = directory != self.cwd_path;
+            self.cwd_path = directory;
             self.cwd = Self::collapse_home_path(&self.cwd_path);
+            if moved {
+                self.follow_plugin_directory();
+            }
         }
         self.session.directory = self.cwd_path.clone();
 

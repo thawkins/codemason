@@ -2848,7 +2848,9 @@ registry (user-global and plugin servers, stdio servers started in the
 project root; a project's own config still cannot add servers). The
 JavaScript of a project's enabled plugins runs in one host thread per
 project (`codemason_agent::plugin_host`); its tools are added to that
-project's registry only, and a turn waits for them to load. A
+project's registry only, and a turn waits for them to load. A plugin's
+JavaScript slash command runs in the same host and reports its text to the
+session that ran it (`SessionProcessor::run_plugin_command`). A
 project's services are released when its last open session closes. Design
 and milestones: `docs/plans/MULTISESSION.md`.
 

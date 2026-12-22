@@ -1192,8 +1192,10 @@ Plugins are discovered under `.codemason/plugins/` (project) or
 `~/.config/codemason/plugins/` (user-global). Set `plugins.enabled: false` to make
 the whole subsystem inert.
 
-An enabled plugin's slash commands appear in the `/` menu and in `/help`. Besides
-the inline commands a plugin registers through the host API, codemason reads the
+An enabled plugin's slash commands appear in the `/` menu and in `/help`. An
+inline command, which a plugin registers through the host API, runs the plugin's
+JavaScript and prints the result in the session without starting an agent turn.
+Besides those, codemason reads the
 Claude-dialect `commands/*.md` prompt files (for example the official
 `commit-commands` plugin's `/commit`, `/clean_gone`, and `/commit-push-pr`): each
 command's markdown body is injected into the session as a user turn, with its
