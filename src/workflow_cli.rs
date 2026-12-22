@@ -13,6 +13,7 @@
 //! Dependencies: [`codemason_agent::workflow`], whose `render` makes text from
 //! workflow files and models safe to print.
 
+use std::collections::BTreeMap;
 use std::io::IsTerminal as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,11 +23,12 @@ use anyhow::Result;
 use clap::Subcommand;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::workflow::{
-    CancelOutcome, Decided, DisplayStatus, PromptMode, RunEnd, RunHandle, WorkflowError,
-    WorkflowService, render, split_inputs, split_note,
+    CancelOutcome, Decided, DisplayStatus, InputError, PromptMode, RunEnd, RunHandle,
+    WorkflowError, WorkflowService, render, split_note,
 };
 use codemason_app_core::app::quit::MCP_SHUTDOWN_TIMEOUT;
 use codemason_types::sanitize_terminal::sanitize_terminal;
+
 use tokio::sync::Notify;
 
 use crate::cli::CliExit;
@@ -206,6 +208,47 @@ async fn execute(
     Ok(None)
 }
 
+/// The inputs typed after the workflow name, one `name=value` per argument.
+///
+/// An argument that starts with a declared `name=` begins an input, and its
+/// whole text after the `=` is the value: the shell's quoting is kept, so
+/// `"goal=compare x=1"` is one input. An argument that does not begin an input
+/// continues the value before it, for `goal=add a page` typed without quotes.
+///
+/// # Errors
+///
+/// [`InputError::LeadingText`] for text before the first input, or
+/// [`InputError::Repeated`] for an input given twice.
+fn inputs_from_args(
+    args: &[String],
+    declared: &[&str],
+) -> Result<BTreeMap<String, String>, InputError> {
+    let mut values: Vec<(&str, String)> = Vec::new();
+    for arg in args {
+        let named = arg
+            .split_once('=')
+            .and_then(|(name, value)| declared.iter().find(|d| **d == name).map(|d| (*d, value)));
+        match (named, values.last_mut()) {
+            (Some((name, value)), _) => values.push((name, value.to_string())),
+            (None, Some((_, value))) => {
+                value.push(' ');
+                value.push_str(arg);
+            }
+            (None, None) => return Err(InputError::LeadingText(arg.clone())),
+        }
+    }
+    let mut inputs = BTreeMap::new();
+    for (name, value) in values {
+        if inputs
+            .insert(name.to_string(), value.trim().to_string())
+            .is_some()
+        {
+            return Err(InputError::Repeated(name.to_string()));
+        }
+    }
+    Ok(inputs)
+}
+
 async fn start(
     service: &WorkflowService,
     name: &str,
@@ -213,7 +256,7 @@ async fn start(
 ) -> Result<Option<CliExit>, WorkflowError> {
     let loaded = service.load(name)?;
     let declared: Vec<&str> = loaded.workflow.inputs.keys().map(String::as_str).collect();
-    let inputs = split_inputs(&inputs.join(" "), &declared)?;
+    let inputs = inputs_from_args(inputs, &declared)?;
     // Starting is the consent, so what is agreed to comes first.
     cliprintln!(
         "Workflow {} uses:\n\n{}{}",
@@ -365,6 +408,14 @@ async fn follow(
             cliprint_err!("{}", lost_run(service, &id, owner).await);
             return Some(CliExit::failure());
         }
+        RunEnd::Panicked => {
+            let short = render::short_run_id(&id);
+            cliprintln_err!(
+                "Run `{short}` is interrupted: its runner stopped unexpectedly. Once about a \
+                 minute has passed, continue it with `{COMMAND} resume {short}`."
+            );
+            return Some(CliExit::failure());
+        }
     };
     match service.status(Some(&id)).await {
         Ok(report) => cliprint!("{}", render::status(&report, COMMAND)),
@@ -381,8 +432,8 @@ async fn interrupt(service: &WorkflowService, handle: &mut RunHandle) -> Option<
     // and the runner would record how they end.
     match service.interrupt(handle).await {
         Ok(true) => cliprintln_err!(
-            "Run `{id}` is interrupted. Continue it with `{COMMAND} resume {id}`, which runs its \
-             unfinished steps again."
+            "Run `{id}` is interrupted. Once this command has exited, continue it with `{COMMAND} \
+             resume {id}`, which runs its unfinished steps again."
         ),
         Ok(false) => return Some(handle.ended().await),
         Err(e) => cliprintln_err!(

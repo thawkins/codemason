@@ -108,13 +108,18 @@ impl Fixture {
     /// Start `cdmn workflow` with `args`. Its output goes to files: a program
     /// that outlives a stopped step can keep a pipe open.
     fn start(&self, args: &[&str]) -> Running {
+        self.start_in(&self.project(), args)
+    }
+
+    /// Like [`Self::start`], in the folder `dir`.
+    fn start_in(&self, dir: &Path, args: &[&str]) -> Running {
         let root = self.root.path();
         let output = tempfile::tempdir_in(root).expect("output folder").keep();
         let (stdout, stderr) = (output.join("stdout"), output.join("stderr"));
         let child = Command::new(env!("CARGO_BIN_EXE_cdmn"))
             .arg("workflow")
             .args(args)
-            .current_dir(self.project())
+            .current_dir(dir)
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("HOME", root.join("home"))
@@ -326,6 +331,28 @@ fn approval_exits_3_and_prints_the_command() {
 }
 
 #[test]
+fn quoted_input_keeps_its_spaces_and_equals_signs() {
+    let f = Fixture::new();
+    f.save_file(
+        "ship",
+        &json!({
+            "version": 1,
+            "name": "ship",
+            "inputs": { "goal": { "default": "nothing" }, "x": { "default": "none" } },
+            "steps": { "accept": approval("Accept {{inputs.goal}} with {{inputs.x}}?") },
+        }),
+    );
+
+    // One argument is one input: the `x=1` inside it is part of the goal,
+    // not the start of the input `x`.
+    let text = f
+        .cdmn(&["run", "ship", "goal=compare x=1", "x=2", "--yes"])
+        .expect(3);
+
+    assert!(text.contains("Accept compare x=1 with 2?"), "{text}");
+}
+
+#[test]
 fn approve_without_a_terminal_is_refused() {
     let f = Fixture::new();
     f.save(
@@ -460,6 +487,36 @@ fn resume_continues_a_run_whose_process_was_killed() {
     assert!(status.contains("**interrupted**"), "{status}");
     assert!(status.contains("cdmn workflow resume"), "{status}");
 
+    let text = f.cdmn(&["resume", &run.id, "--yes"]).expect(0);
+    assert!(text.contains("**completed**"), "{text}");
+    assert!(f.marker().exists());
+}
+
+#[test]
+fn resume_from_another_folder_is_refused() {
+    let f = Fixture::new();
+    let once = "test -e began && touch marker || { touch began; sleep 45; }";
+    f.save("ship", &[("build", command(once))]);
+    let mut running = f.start(&["run", "ship", "--yes"]);
+    f.wait_for("began");
+    running.child.kill().expect("stop cdmn");
+    running.child.wait().expect("cdmn stopped");
+    let run = f.storage().workflow_runs(1).expect("runs").remove(0);
+    let owner = run.owner.expect("an owner");
+    f.storage()
+        .heartbeat_workflow_run(&run.id, &owner, now_ms() - 300_000, 0)
+        .expect("heartbeat")
+        .expect("still the owner");
+
+    let elsewhere = f.root.path().join("home");
+    let why = f
+        .start_in(&elsewhere, &["resume", &run.id, "--yes"])
+        .wait()
+        .expect_error(2);
+
+    assert!(why.contains("This run belongs to"), "{why}");
+    assert!(why.contains("Run this command there"), "{why}");
+    assert!(!f.marker().exists());
     let text = f.cdmn(&["resume", &run.id, "--yes"]).expect(0);
     assert!(text.contains("**completed**"), "{text}");
     assert!(f.marker().exists());
