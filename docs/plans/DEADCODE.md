@@ -205,12 +205,12 @@ Progress:
   an empty flush; Gemini never called it). Kept the nine per-dimension
   `score_*` entry points (test seams over the `*_lower` scorers that
   `score_all_dimensions` uses), `AzureResourceProvider::with_path` and
-  `trace::next_path` (test seams). Owner decision open:
-  - `resolve_xai_model_id` and `XAI_MODEL_ALIASES`: nothing applies them,
-    so a short alias such as `grok3` is never expanded to a real xAI model
-    id. (A vendor suffix such as `grok-3@xai` already resolves: the registry's
-    `find_model_in_list` strips it.) Wire the aliases into xAI model
-    resolution or delete them.
+  `trace::next_path` (test seams). Owner decision resolved:
+  - `resolve_xai_model_id` and `XAI_MODEL_ALIASES`: deleted (owner decision
+    2026-12-22). Nothing applied them, the six aliases named only Grok 2 and
+    Grok 3 models, and the xAI catalog is discovered at runtime. A vendor
+    suffix such as `grok-3@xai` still resolves: the registry's
+    `find_model_in_list` strips it.
 - `codemason-codeindex`: done. Removed `list_communities` (production runs
   `detect_communities`; export and traverse read the table directly),
   `SymbolGraph::build_for_language` with the `derive_and_store_for_language`

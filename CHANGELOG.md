@@ -123,6 +123,12 @@
 - Swarm: the end of a swarm no longer marks the open subtask of a failed
   teammate as completed, and its tally counts each subtask once.
 
+### Removed
+
+- Removed the unused `resolve_xai_model_id` and its Grok 2 and Grok 3
+  short-name table from `codemason-llm`. Nothing applied the names, so model
+  selection is unchanged.
+
 ## [1.0.196] - 2026-12-20
 
 ### Fixed

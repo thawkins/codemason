@@ -32,17 +32,6 @@ const XAI_API_BASE: &str = "https://api.x.ai";
 /// Environment variable for overriding the xAI API base URL.
 const XAI_API_BASE_ENV: &str = "XAI_API_BASE";
 
-/// Short aliases for xAI model names, mapping simplified names to canonical
-/// model IDs.
-const XAI_MODEL_ALIASES: &[(&str, &str)] = &[
-    ("grok2", "grok-2"),
-    ("grok2mini", "grok-2-mini"),
-    ("grok2vision", "grok-2-vision-1212"),
-    ("grok3", "grok-3"),
-    ("grok3mini", "grok-3-mini"),
-    ("grok3minifast", "grok-3-mini-fast"),
-];
-
 /// Returns the default xAI Grok model catalog with `provider_id` attached.
 ///
 /// This catalog is only used by tests; the `XaiProvider` itself no longer ships
@@ -106,38 +95,6 @@ pub fn xai_default_models(provider_id: &str) -> Vec<ModelInfo> {
             streaming_caps(false, true, true, Vec::new()),
         ),
     ]
-}
-
-/// Resolves a model ID or alias to its canonical xAI model ID.
-///
-/// Handles:
-/// - Vendor suffix stripping (`grok-3@xai` -> `grok-3`)
-/// - Short alias expansion (`grok3` -> `grok-3`)
-///
-/// Returns the resolved model ID unchanged if no alias or suffix applies.
-#[must_use]
-pub fn resolve_xai_model_id(model_id: &str) -> String {
-    // Strip @xai vendor suffix
-    let without_suffix = model_id
-        .split_once('@')
-        .map(|(base, suffix)| {
-            if suffix.eq_ignore_ascii_case("xai") {
-                base.to_string()
-            } else {
-                model_id.to_string()
-            }
-        })
-        .unwrap_or_else(|| model_id.to_string());
-
-    // Resolve short aliases (case-insensitive)
-    let lower = without_suffix.to_ascii_lowercase();
-    for (alias, canonical) in XAI_MODEL_ALIASES {
-        if lower == *alias {
-            return canonical.to_string();
-        }
-    }
-
-    without_suffix
 }
 
 /// Provider implementation for the xAI Grok Chat Completions API.
