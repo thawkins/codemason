@@ -1775,10 +1775,11 @@ impl EventBus {
         self.sender.subscribe()
     }
 
-    /// Broadcasts an event to all current subscribers.
-    ///
-    /// Silently drops the event if there are no active subscribers.
     /// Publishes an event to all active subscribers.
+    ///
+    /// With no active subscribers the event is dropped and logged only at
+    /// `trace` level: a headless run (`cdmn workflow run`, `cdmn run`) has no
+    /// UI listening, so a drop there is normal, not a fault.
     ///
     /// The underlying broadcast channel has a fixed-size buffer (1024 by default).
     /// When the buffer is full, the oldest events are dropped and slow subscribers
@@ -1804,7 +1805,7 @@ impl EventBus {
         // type name. When the count is zero we skip the clone/send and only
         // log once we have a concrete event to inspect.
         if self.sender.receiver_count() == 0 {
-            self.warn_no_subscribers(&event);
+            self.trace_no_subscribers(&event);
             return;
         }
 
@@ -1827,10 +1828,14 @@ impl EventBus {
         }
     }
 
-    /// Log a dropped-event warning for an event that had no active
-    /// subscribers. The optional `[short-id:step]` tag is resolved from the
-    /// event's session id when a step counter is active for it.
-    fn warn_no_subscribers(&self, event: &Event) {
+    /// Log, at `trace` level, an event that had no active subscribers. The
+    /// optional `[short-id:step]` tag is resolved from the event's session id
+    /// when a step counter is active for it.
+    ///
+    /// Trace, not warn: events published before a UI subscribes, or in a
+    /// headless run with no UI at all, are expected. As a warning they
+    /// printed one line per event to the terminal of every CLI run.
+    fn trace_no_subscribers(&self, event: &Event) {
         let tag = event.session_id().and_then(|sid| {
             let step = self.current_step(sid);
             if step > 0 {
@@ -1856,13 +1861,13 @@ impl EventBus {
             }
         });
         if let Some(tag) = tag {
-            tracing::warn!(
+            tracing::trace!(
                 "Event dropped (no active subscribers) {}: {}",
                 tag,
                 event.type_name()
             );
         } else {
-            tracing::warn!(
+            tracing::trace!(
                 "Event dropped (no active subscribers): {}",
                 event.type_name()
             );

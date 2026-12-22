@@ -60,7 +60,7 @@ fn test_publish_with_multibyte_session_id_does_not_panic() {
     let bus = EventBus::new(4);
     let id = "😀aaaaaaa";
     bus.set_step(id, 1);
-    // No subscribers: `publish` takes the `warn_no_subscribers` path.
+    // No subscribers: `publish` takes the `trace_no_subscribers` path.
     bus.publish(Event::AgentNotice {
         session_id: id.to_string(),
         message: "dropped".to_string(),
@@ -80,4 +80,59 @@ fn test_publish_with_short_multibyte_session_id_does_not_panic() {
         message: "dropped".to_string(),
     });
     assert_eq!(bus.current_step(id), 2);
+}
+
+/// A [`tracing_subscriber::fmt::MakeWriter`] that appends every log line to a
+/// shared buffer, so a test can read back what was logged.
+#[derive(Clone, Default)]
+struct CapturedLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLog {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log buffer").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+#[test]
+fn test_publish_with_no_subscribers_logs_nothing_at_warn() {
+    // A headless run (`cdmn workflow run`) publishes events that no UI is
+    // listening for. That is normal, so it must not fill the terminal with a
+    // WARN line per event.
+    use codemason_types::event::Event;
+
+    let log = CapturedLog::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let bus = EventBus::new(4);
+        bus.set_step("sess-quiet", 1);
+        bus.publish(Event::SessionCreated {
+            session_id: "sess-quiet".to_string(),
+        });
+        bus.publish(Event::SessionCreated {
+            session_id: "sess-other".to_string(),
+        });
+    });
+
+    let text = String::from_utf8(log.0.lock().expect("log buffer").clone()).expect("utf8");
+    assert!(
+        !text.contains("Event dropped"),
+        "no-subscriber drops were logged at WARN: {text}"
+    );
 }
