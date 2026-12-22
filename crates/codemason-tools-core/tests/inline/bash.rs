@@ -679,7 +679,9 @@ async fn test_dropped_command_ends_its_grandchildren() {
     let cmd = shell_in(dir.path(), &script);
     let mut running = Box::pin(run_with_output(cmd, SharedCapture::new()));
     let started = async {
-        while !dir.path().join("beat").exists() {
+        // The shell creates `beat` before it starts the program that writes to it.
+        let written = || std::fs::metadata(dir.path().join("beat")).map_or(0, |m| m.len());
+        while written() == 0 {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     };
@@ -694,7 +696,10 @@ async fn test_dropped_command_ends_its_grandchildren() {
 
     let survived = still_beats(dir.path()).await;
     std::fs::remove_file(dir.path().join("go")).expect("go");
-    assert!(!survived, "a grandchild outlived the dropped command");
+    assert!(
+        !survived,
+        "a grandchild outlived the dropped command, drop took {took:?}"
+    );
     assert!(took < std::time::Duration::from_secs(5), "took {took:?}");
 }
 

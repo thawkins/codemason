@@ -115,3 +115,14 @@ test-group = 'test-group-sandbox'
 [[profile.ci.overrides]]
 filter = '(test(/^test_sandbox_secrets::/) | test(/^test_container_backend::/))'
 test-group = 'test-group-sandbox'
+
+# On Windows a dropped command's tree is ended by `taskkill`, which gets three
+# seconds before the root is killed and the rest can no longer be found. Beside a
+# full set of other tests it can need longer, so this test runs alone.
+[[profile.default.overrides]]
+filter = 'test(/::test_dropped_command_ends_its_grandchildren$/)'
+threads-required = "num-test-threads"
+
+[[profile.ci.overrides]]
+filter = 'test(/::test_dropped_command_ends_its_grandchildren$/)'
+threads-required = "num-test-threads"
