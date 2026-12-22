@@ -110,19 +110,26 @@ impl Tool for TeamMessageTool {
             }
         }
 
-        let mailbox = Mailbox::open(&team_dir, &recipient_id)?;
-        // SEC-codemason-team-003 (SECTASKS T-018): record the authenticated
-        // session id alongside the derived `from`, so the recipient can tell a
-        // genuine lead message from a forged one.
-        mailbox.push(
-            MailboxMessage::new(
+        // Issue #70: the delivery runs as one blocking job spawned before any
+        // await, off the async worker; a cancel can lose only the output.
+        {
+            let team_dir = team_dir.clone();
+            let message = MailboxMessage::new(
                 from.clone(),
                 recipient_id.clone(),
                 MessageType::Message,
                 content,
             )
-            .with_sender_session(&ctx.session_id),
-        )?;
+            // SEC-codemason-team-003 (SECTASKS T-018): record the authenticated
+            // session id alongside the derived `from`, so the recipient can tell
+            // a genuine lead message from a forged one.
+            .with_sender_session(&ctx.session_id);
+            let recipient_id = recipient_id.clone();
+            super::team_write_job::run_blocking(move || {
+                Mailbox::open(&team_dir, &recipient_id)?.push(message)
+            })
+            .await?;
+        }
 
         Ok(ToolOutput {
             content: format!("Message sent to '{to}' in team '{team_name}'."),
