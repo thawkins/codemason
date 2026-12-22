@@ -84,19 +84,32 @@ fn short_version_prints_version_and_exits_zero() {
 /// A version query must not leave the impression of an unclean exit. Like
 /// `--help`, the process writes a `clean exit` crash marker on its normal
 /// return; that marker must never be `running`, which the next start would
-/// report as a phantom crash.
+/// report as a phantom crash. The marker lives in the private state root, so
+/// the project folder gets no `log/` folder.
 #[test]
 fn version_flag_leaves_no_unclean_marker() {
     let (dir, out) = codemason_in_empty_cwd(&["-V"]);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
-    let marker = dir.join("log").join("panics").join("last-crash.json");
-    if marker.exists() {
-        let text = std::fs::read_to_string(&marker).expect("read marker");
-        assert!(
-            !text.contains("\"status\": \"running\""),
-            "version query left an unclean marker: {text}"
-        );
-    }
+    assert!(
+        !dir.join("log").exists(),
+        "a run with no panic created log/ in the project"
+    );
+    let panics = dir
+        .with_file_name("state")
+        .join("config")
+        .join("codemason")
+        .join("logs")
+        .join("panics");
+    let markers: Vec<_> = std::fs::read_dir(&panics)
+        .expect("the crash marker folder exists in the state root")
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    assert_eq!(markers.len(), 1, "{markers:?}");
+    let text = std::fs::read_to_string(&markers[0]).expect("read marker");
+    assert!(
+        !text.contains("\"status\": \"running\""),
+        "version query left an unclean marker: {text}"
+    );
 }
 
 /// A second version query must not warn about a phantom previous crash.

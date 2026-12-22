@@ -23,6 +23,15 @@
 
 ### Fixed
 
+- A headless run such as `cdmn workflow run` no longer prints an "Event dropped
+  (no active subscribers)" warning for every event. With no UI listening, these
+  drops are expected; they are now logged at trace level.
+- codemason no longer creates `log/panics/` in your project on every start. The
+  crash marker that detects a killed or aborted session moved to codemason's
+  state folder (`~/.config/codemason/logs/panics/` on Linux,
+  `~/Library/Application Support/codemason/logs/panics/` on macOS,
+  `%APPDATA%\codemason\logs\panics\` on Windows), one per project. `log/panics/`
+  appears only when a panic report is written.
 - The shared Bash tool now ends the whole process tree of a command that is
   cancelled or dropped, not only the shell. Before, programs the command had
   started could keep running after Ctrl+C, a cancel or a timeout.

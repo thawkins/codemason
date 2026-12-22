@@ -7,7 +7,7 @@
 //! trapped is outside the process.
 //!
 //! This module records the information needed to find and read that crash
-//! after the fact. At startup it stamps `log/panics/last-crash.json` with the
+//! after the fact. At startup it stamps a marker file with the
 //! session identity (pid, executable, args, working directory, thread name) and
 //! marks the session as *running*; a clean shutdown overwrites the marker with
 //! a `clean exit` record. If the next codemason start finds a session still marked
@@ -17,6 +17,12 @@
 //! The record also carries the platform's core-dump *retrieval command* so the
 //! crash can be inspected without the operator having to remember whether this
 //! host uses `coredumpctl`, a `core_pattern` file, or a macOS `cores/` directory.
+//!
+//! The marker lives in codemason's own state folder
+//! (`<state>/logs/panics/last-crash-<hash>.json`, where `<hash>` identifies the
+//! working directory), not in the project: it is written on every start, and
+//! a project should only get a `log/panics/` folder when something actually
+//! panics there.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -84,7 +90,7 @@ pub fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
     }
 }
 
-/// Session marker written to `log/panics/last-crash.json`.
+/// Session marker written to [`record_path`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CrashRecord {
     /// Process id of the codemason run.
@@ -113,13 +119,33 @@ impl CrashRecord {
     }
 }
 
-/// Build the crash-marker path (`<working_dir>/log/panics/last-crash.json`).
+/// Build the crash-marker path for `working_dir`:
+/// `<state_dir>/logs/panics/last-crash-<hash>.json`.
+///
+/// # Arguments
+/// * `state_dir` - codemason's global state folder (`~/.config/codemason` on
+///   Linux, `%APPDATA%\codemason` on Windows).
+/// * `working_dir` - the session's working directory. Each one gets its own
+///   marker, so two projects do not overwrite each other's record.
 #[must_use]
-pub fn record_path(working_dir: &Path) -> PathBuf {
-    working_dir
-        .join("log")
+pub fn record_path(state_dir: &Path, working_dir: &Path) -> PathBuf {
+    state_dir
+        .join("logs")
         .join("panics")
-        .join("last-crash.json")
+        .join(format!("last-crash-{:016x}.json", fnv1a(working_dir)))
+}
+
+/// 64-bit FNV-1a hash of a path's text.
+///
+/// Only needs to be stable across runs and spread distinct folders apart; it
+/// is not a security boundary (the marker also stores the full `cwd`), so a
+/// few lines here beat a hashing dependency in the binary crate.
+fn fnv1a(path: &Path) -> u64 {
+    path.to_string_lossy()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
 }
 
 /// Platform-specific instructions for locating a core dump from this host.
@@ -157,10 +183,14 @@ pub fn core_dump_hint() -> String {
 ///
 /// # Errors
 ///
-/// Returns an error when the `log/panics/` directory cannot be created or the
+/// Returns an error when the marker directory cannot be created or the
 /// marker file cannot be written.
-pub fn write_record(working_dir: &Path, status: &str) -> std::io::Result<PathBuf> {
-    let path = record_path(working_dir);
+pub fn write_record(
+    state_dir: &Path,
+    working_dir: &Path,
+    status: &str,
+) -> std::io::Result<PathBuf> {
+    let path = record_path(state_dir, working_dir);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -215,15 +245,18 @@ pub fn write_record(working_dir: &Path, status: &str) -> std::io::Result<PathBuf
 
 /// Report whether a previous, unfinished codemason session is on record.
 ///
-/// Reads `<working_dir>/log/panics/last-crash.json`; when it still says
+/// Reads the marker at [`record_path`]; when it still says
 /// `running` and its pid is no longer alive, returns the record so the caller
 /// can point the operator at the stale crash and the core-dump command.
 ///
 /// # Errors
 ///
 /// Returns an error when the marker exists but cannot be read or parsed.
-pub fn previous_unclean_exit(working_dir: &Path) -> std::io::Result<Option<CrashRecord>> {
-    let path = record_path(working_dir);
+pub fn previous_unclean_exit(
+    state_dir: &Path,
+    working_dir: &Path,
+) -> std::io::Result<Option<CrashRecord>> {
+    let path = record_path(state_dir, working_dir);
     // SEC-076: treat a symlinked marker as absent (do not follow the link),
     // and refuse to slurp an arbitrarily large file.
     let Ok(meta) = std::fs::symlink_metadata(&path) else {

@@ -822,7 +822,8 @@ fn start_agent_services(
 /// stamp.
 ///
 /// # Arguments
-/// * `working_dir` - directory holding the crash marker.
+/// * `working_dir` - the session's working directory, which names its crash
+///   marker.
 fn install_crash_handling(working_dir: &std::path::Path) {
     // Install the panic hook first so panics during startup are also captured.
     panic_hook::install();
@@ -1444,7 +1445,7 @@ async fn run_research_command(
 /// Stamp the crash marker as `forced exit` (not reported as unclean): run by
 /// the quit safety net just before it calls `process::exit`.
 fn stamp_forced_exit() {
-    let _ = crash_dump::write_record(&crate::working_dir(), "forced exit"); // INTENTIONAL: best-effort crash-marker stamp; the process is about to exit
+    let _ = crash_dump::write_record(&data_dir(), &crate::working_dir(), "forced exit"); // INTENTIONAL: best-effort crash-marker stamp; the process is about to exit
 }
 
 /// Report a previous unclean exit, then stamp this process's crash marker.
@@ -1453,13 +1454,15 @@ fn check_and_stamp_crash_marker(working_dir: &std::path::Path) {
     // marker with this process's pid, so checking afterwards could never see the
     // stale record (its pid would always be this live process) and the warning
     // below was unreachable (ANTIPAT A-01).
-    match crash_dump::previous_unclean_exit(&working_dir) {
+    let state_dir = data_dir();
+    match crash_dump::previous_unclean_exit(&state_dir, working_dir) {
         Ok(Some(prev)) => {
             cliprintln_err!(
                 "warning: previous codemason session (pid {}, started {}) exited without unwinding \
-                 - check log/panics/last-crash.json and other panic reports",
+                 - check {} and any panic reports in log/panics/",
                 prev.pid,
-                prev.updated_at
+                prev.updated_at,
+                crash_dump::record_path(&state_dir, working_dir).display()
             );
             cliprintln_err!("         {}", prev.core_dump_hint);
         }
@@ -1470,7 +1473,7 @@ fn check_and_stamp_crash_marker(working_dir: &std::path::Path) {
     // Stamp the crash marker before anything else can die: an abort (stack
     // overflow) or SIGKILL leaves the marker as "running", which the next
     // start reports. A clean return overwrites it with "clean exit".
-    if let Err(e) = crash_dump::write_record(&working_dir, "running") {
+    if let Err(e) = crash_dump::write_record(&state_dir, working_dir, "running") {
         cliprintln_err!("warning: failed to write crash marker: {e}");
     }
 }
@@ -3047,7 +3050,7 @@ fn main_body(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     // A normal return (including an error propagated out of `async_main`)
     // clears the crash marker so the next start does not report a phantom
     // abort. Process-wide state only; failure to mark is not worth failing on.
-    let _ = crate::crash_dump::write_record(&working_dir, "clean exit"); // INTENTIONAL: best-effort crash-marker cleanup on a normal exit
+    let _ = crate::crash_dump::write_record(&data_dir(), &working_dir, "clean exit"); // INTENTIONAL: best-effort crash-marker cleanup on a normal exit
     // Give leftover blocking tasks 2 seconds, then abandon (not abort) them
     // and return: outstanding blocking tasks finish in the background while
     // the process exits normally.

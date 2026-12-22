@@ -1109,12 +1109,17 @@ Two complementary mechanisms cover the two ways a codemason process can die.
 | Failure | Captured by | Where the evidence lands |
 |---------|-------------|--------------------------|
 | Unwinding panic (in-process) | `panic_hook::install` — writes the payload, location, environment, and a forced backtrace, then chains to the default hook | `log/panics/panic-<timestamp>.log` |
-| Abort — stack overflow, `SIGKILL`, `std::process::abort` | OS core dump (no in-process hook can run) | `coredumpctl` entry / `core_pattern` file; detection marker at `log/panics/last-crash.json` |
+| Abort — stack overflow, `SIGKILL`, `std::process::abort` | OS core dump (no in-process hook can run) | `coredumpctl` entry / `core_pattern` file; detection marker at `<state>/logs/panics/last-crash-<hash>.json` |
 
 **Stack overflows cannot be trapped in-process.** The Rust runtime prints
 `thread '...' has overflowed its stack` and calls `abort()`; nothing after that
 point runs. codemason therefore does not try. Instead, `src/crash_dump.rs` stamps
-`log/panics/last-crash.json` at startup (pid, exe, args, cwd, thread,
+a marker at startup in codemason's state folder,
+`<state>/logs/panics/last-crash-<hash>.json` (`~/.config/codemason` on Linux,
+`~/Library/Application Support/codemason` on macOS, `%APPDATA%\codemason` on
+Windows; `<hash>` names the working directory, so each project has its own
+marker). Keeping it out of the project means a project gets a `log/panics/`
+folder only when a panic report is written there. The marker holds (pid, exe, args, cwd, thread,
 `status: running`, and a platform-specific core-dump retrieval hint), overwrites
 it with `clean exit` on a normal return (or `forced exit` when the GUI's quit
 safety net ends a slow teardown with `process::exit`, through the hook
