@@ -2577,6 +2577,10 @@ is sent to the model for review and error resolution.
 ! git status
 ```
 
+`cd` and `export` carry over to the next command in the session, whether you or
+the model runs it. `cd ..` is refused; the `bash_reset` tool returns to the
+working directory.
+
 This also works in headless `cdmn run` mode:
 
 ```bash
