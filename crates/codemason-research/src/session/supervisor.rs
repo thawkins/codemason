@@ -3,7 +3,8 @@
 use super::{
     AssembleInput, ResearchSession, RunOutcome, SessionConfig, SessionEvent, SessionObserver,
     SessionPhase, SynthesisEvent, SynthesizeOutcome, map_analysis_outcome, open_project_vault,
-    project_root_for, researcher_web_settings, truncation_detail, web_phase_deadline,
+    project_root_for, researcher_web_settings, resumed_window, truncation_detail,
+    web_phase_deadline,
 };
 use crate::analysis::AnalysisResult;
 use crate::item::ResearchItem;
@@ -14,6 +15,7 @@ use crate::run_manifest::RunStep;
 use crate::source::Source;
 use crate::tier_router::{TierRouter, TierRouterObserver};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 impl ResearchSession {
     /// Run the supervisor/researcher graph for `--mode supervisor|competitive`.
@@ -43,41 +45,49 @@ impl ResearchSession {
 
         // A resumed run skips planning and research (R-21): the checkpoint
         // holds the researchers' merged sources and summaries.
-        let (state, competitive_extraction, mut merged_sources) = match self
-            .resume_supervisor_from_checkpoint(config, &observer, &name, topic)
-            .await
-        {
-            Some(resumed) => {
-                // The resumed run skips planning and research, so the router's
-                // skipped steps are marked here; otherwise `next_step()` stays
-                // on SupervisorPlan and synthesis/finalize never run.
-                for step in [RunStep::SupervisorPlan, RunStep::SupervisorDelegate] {
-                    router.skip_step(
-                        step,
-                        Some("resumed from checkpoint".to_string()),
-                        router_observer,
-                    );
+        let (state, competitive_extraction, mut merged_sources, age_window, outside_window) =
+            match self
+                .resume_supervisor_from_checkpoint(config, &observer, &name, topic)
+                .await
+            {
+                Some(resumed) => {
+                    // The resumed run skips planning and research, so the router's
+                    // skipped steps are marked here; otherwise `next_step()` stays
+                    // on SupervisorPlan and synthesis/finalize never run.
+                    for step in [RunStep::SupervisorPlan, RunStep::SupervisorDelegate] {
+                        router.skip_step(
+                            step,
+                            Some("resumed from checkpoint".to_string()),
+                            router_observer,
+                        );
+                    }
+                    resumed
                 }
-                resumed
-            }
-            None => {
-                let (state, extraction) = self
-                    .collect_supervisor_research(
+                None => {
+                    let (state, extraction, outside_window) = self
+                        .collect_supervisor_research(
+                            topic,
+                            config,
+                            age_window,
+                            brief,
+                            &observer,
+                            router,
+                            router_observer,
+                        )
+                        .await?;
+                    let merged = state.merged_sources();
+                    self.write_supervisor_checkpoint(
+                        &name,
                         topic,
-                        config,
+                        &state,
+                        &merged,
                         age_window,
-                        brief,
-                        &observer,
-                        router,
-                        router_observer,
+                        outside_window,
                     )
-                    .await?;
-                let merged = state.merged_sources();
-                self.write_supervisor_checkpoint(&name, topic, &state, &merged)
                     .await;
-                (state, extraction, merged)
-            }
-        };
+                    (state, extraction, merged, age_window, outside_window)
+                }
+            };
 
         // Build the deterministic comparison table from the per-entity
         // researcher summaries so the artifact always ships with explicit
@@ -227,12 +237,16 @@ impl ResearchSession {
 
         router.complete_run(router_observer);
 
-        Ok(outcome)
+        Ok(RunOutcome {
+            outside_window,
+            ..outcome
+        })
     }
 
     /// Plan, delegate and collect a supervisor or competitive run: the part a
     /// resume skips. Returns the researchers' state and, for a competitive
-    /// run, its extracted entities and criteria.
+    /// run, its extracted entities and criteria, and how many pages `--age`
+    /// left out.
     async fn collect_supervisor_research(
         &self,
         topic: &str,
@@ -245,6 +259,7 @@ impl ResearchSession {
     ) -> Result<(
         crate::supervisor::SupervisorState,
         Option<crate::entities::EntityExtractionResult>,
+        usize,
     )> {
         use crate::supervisor::{IterativeResearcherNode, SupervisorNode};
 
@@ -360,6 +375,7 @@ impl ResearchSession {
             self.phase_engine(config.models.research_model.as_deref(), &self.analysis);
         let compression_engine =
             self.phase_engine(config.models.compression_model.as_deref(), &research_engine);
+        let outside_window = Arc::new(AtomicUsize::new(0));
         let node = IterativeResearcherNode::new(researcher_web, research_engine)
             .with_compression_engine(compression_engine)
             .with_planner(self.planner_or_default())
@@ -371,6 +387,7 @@ impl ResearchSession {
             // summaries; elsewhere the final synthesis re-reads the sources.
             .with_llm_compression(config.engine.mode == ResearchMode::Competitive)
             .with_vault(vault)
+            .with_outside_window_counter(Arc::clone(&outside_window))
             // The researchers are the run's web phase: one deadline, fixed as
             // they start, bounds all of them (`--web-time`).
             .with_web_deadline(web_phase_deadline(config));
@@ -423,7 +440,11 @@ impl ResearchSession {
             findings_count: state.completed().len(),
         });
 
-        Ok((state, competitive_extraction))
+        Ok((
+            state,
+            competitive_extraction,
+            outside_window.load(Ordering::Relaxed),
+        ))
     }
 
     /// Restore a supervisor run's collected research from a fresh checkpoint
@@ -438,6 +459,8 @@ impl ResearchSession {
         crate::supervisor::SupervisorState,
         Option<crate::entities::EntityExtractionResult>,
         Vec<Source>,
+        Option<crate::source_age::AgeWindow>,
+        usize,
     )> {
         if !config.resume {
             return None;
@@ -467,7 +490,13 @@ impl ResearchSession {
         // competitive resume recomputes it rather than storing it.
         let extraction = (config.engine.mode == ResearchMode::Competitive)
             .then(|| crate::entities::extract_entities_for_competitive_analysis(topic));
-        Some((state, extraction, checkpoint.sources))
+        Some((
+            state,
+            extraction,
+            checkpoint.sources,
+            resumed_window(config, checkpoint.window_now),
+            checkpoint.outside_window,
+        ))
     }
 
     /// Record a supervisor run's collected research so a stopped run can
@@ -479,6 +508,8 @@ impl ResearchSession {
         topic: &str,
         state: &crate::supervisor::SupervisorState,
         merged: &[Source],
+        age_window: Option<crate::source_age::AgeWindow>,
+        outside_window: usize,
     ) {
         let summaries = state
             .completed()
@@ -490,6 +521,8 @@ impl ResearchSession {
             .collect();
         let checkpoint = crate::checkpoint::GatherCheckpoint {
             supervisor: Some(summaries),
+            window_now: age_window.map(|window| window.now),
+            outside_window,
             ..crate::checkpoint::GatherCheckpoint::new(topic, merged.to_vec())
         };
         if let Err(e) =

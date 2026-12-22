@@ -72,12 +72,18 @@ pub(super) fn apply_run_web_settings(
 
 /// How many more searches a follow-up pass may run: a run with a page cap
 /// per search (a shallow report) also holds every pass to `max_queries`
-/// searches in total (`0` means unbounded).
+/// searches in total (`0` means unbounded). A typed `--iterations` is not held
+/// to that limit: the iterative engine searches as its rounds ask.
 fn queries_left(config: &SessionConfig, searched: usize) -> usize {
     match config.web.pages_per_query {
         Some(_) if config.web.max_queries > 0 => config.web.max_queries.saturating_sub(searched),
         Some(_) | None => usize::MAX,
     }
+}
+
+/// The searches the run has made: its recorded queries without the seeds.
+fn searches_made(state: &RunState) -> usize {
+    state.web_queries.len().saturating_sub(state.seed_entries)
 }
 
 /// Pages per query for a follow-up pass that keeps at most `budget` sources,
@@ -355,7 +361,7 @@ impl ResearchSession {
             .filter(|q| !state.web_queries.contains(q))
             .collect();
         let Some(web) = &self.web else { return };
-        queries.truncate(queries_left(config, state.web_queries.len()));
+        queries.truncate(queries_left(config, searches_made(state)));
         if queries.is_empty() {
             return;
         }
@@ -429,7 +435,7 @@ impl ResearchSession {
             let mut gap_queries =
                 derive_gap_queries(&artifacts.corpus_critic, &artifacts.loci, &state.topic);
             let wanted = gap_queries.len();
-            gap_queries.truncate(queries_left(config, state.web_queries.len()));
+            gap_queries.truncate(queries_left(config, searches_made(state)));
             if wanted > 0 && gap_queries.is_empty() {
                 gap_fetch.note =
                     "the run's search limit is reached; gap-fill fetch skipped".to_string();

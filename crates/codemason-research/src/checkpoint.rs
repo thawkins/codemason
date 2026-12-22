@@ -43,6 +43,11 @@ pub struct GatherCheckpoint {
     /// Pages left out by `--age`.
     #[serde(default)]
     pub outside_window: usize,
+    /// The instant the run's `--age` span was counted back from, so that a
+    /// resumed run states the span its sources were gathered under. `None`
+    /// without `--age`, and in a checkpoint written before this was kept.
+    #[serde(default)]
+    pub window_now: Option<DateTime<Utc>>,
     /// PDF sources counted by the gather.
     pub pdf_count: usize,
     /// YouTube sources counted by the gather.
@@ -76,6 +81,7 @@ impl GatherCheckpoint {
             web_queries: Vec::new(),
             excluded_count: 0,
             outside_window: 0,
+            window_now: None,
             pdf_count: 0,
             youtube_count: 0,
             supervisor: None,

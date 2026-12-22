@@ -1085,8 +1085,12 @@ struct RunState {
     excluded_count: usize,
     /// Pages left out by `--age`, undated ones included.
     outside_window: usize,
-    /// The run's one `--age` window, fixed when the run starts.
+    /// The run's one `--age` window, fixed when the run starts; a resumed
+    /// run takes its checkpoint's.
     age_window: Option<AgeWindow>,
+    /// How many of `web_queries` are `--from-url` / `--from-file` seeds
+    /// rather than searches.
+    seed_entries: usize,
     /// PDF sources counted by the gather phase.
     pdf_count: usize,
     /// YouTube sources counted by the gather phase.
@@ -1353,6 +1357,7 @@ impl ResearchSession {
         self.ensure_provider_available()?;
         self.collect_seed_inputs(config, &observer, &mut state)
             .await?;
+        state.seed_entries = state.web_queries.len();
         let (item, stored_invocation) = self.open_research_item(name_str, config, &state).await?;
         state.collection.clone_from(&item.collection);
         state.tags.clone_from(&item.tags);
@@ -1537,6 +1542,7 @@ impl ResearchSession {
         state.web_queries = checkpoint.web_queries;
         state.excluded_count = checkpoint.excluded_count;
         state.outside_window = checkpoint.outside_window;
+        state.age_window = resumed_window(config, checkpoint.window_now);
         state.pdf_count = checkpoint.pdf_count;
         state.youtube_count = checkpoint.youtube_count;
         true
@@ -1549,6 +1555,7 @@ impl ResearchSession {
             web_queries: state.web_queries.clone(),
             excluded_count: state.excluded_count,
             outside_window: state.outside_window,
+            window_now: state.age_window.map(|window| window.now),
             pdf_count: state.pdf_count,
             youtube_count: state.youtube_count,
             ..crate::checkpoint::GatherCheckpoint::new(&state.topic, state.sources.clone())
@@ -1631,6 +1638,7 @@ impl ResearchSession {
             excluded_count: 0,
             outside_window: 0,
             age_window: config.web.max_age.map(|span| AgeWindow { span, now }),
+            seed_entries: 0,
             pdf_count: 0,
             youtube_count: 0,
             web_deadline: None,
@@ -2048,7 +2056,7 @@ pub struct RunOutcome {
     /// Number of web sources fetched but excluded for low relevance.
     pub excluded_count: usize,
     /// Number of fetched pages left out by `--age`, undated ones included,
-    /// over every web pass. Supervisor and competitive runs report `0`.
+    /// over every web pass.
     pub outside_window: usize,
     /// Per-provider search-request totals for the run as
     /// `(search tool, call count)` pairs, sorted by tool name. Empty when the
@@ -2069,6 +2077,14 @@ fn ensure_type_available(kind: ResearchKind) -> Result<()> {
         ResearchKind::Report => Ok(()),
         ResearchKind::Compare | ResearchKind::Track => Err(ResearchError::TypeNotAvailable(kind)),
     }
+}
+
+/// The window a resumed run states: its `--age` span counted back from when
+/// the checkpoint's run started. `None` when the checkpoint kept no start, as
+/// the sources' span is then unknown.
+fn resumed_window(config: &SessionConfig, gathered: Option<DateTime<Utc>>) -> Option<AgeWindow> {
+    let span = config.web.max_age?;
+    gathered.map(|now| AgeWindow { span, now })
 }
 
 /// The run settings every supervisor researcher's gatherer starts from.

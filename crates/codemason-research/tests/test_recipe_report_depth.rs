@@ -233,23 +233,62 @@ async fn test_every_pass_of_a_run_uses_one_cutoff() {
     }
 }
 
+/// Every page read is outside the window, so the count must equal the pages
+/// read over every pass. The named query is one only a later pass makes.
 #[tokio::test]
 async fn test_pages_outside_the_window_are_counted() {
     let mut dissertation = aged_request(None);
     dissertation.tier = Some("dissertation".into());
-    for req in [dissertation, aged_request(Some("deep"))] {
+    let mut supervisor = aged_request(None);
+    supervisor.mode = Some("supervisor".into());
+    let mut competitive = aged_request(None);
+    competitive.mode = Some("competitive".into());
+    let cases = [
+        // The chapter pass.
+        (dissertation, "overview and background"),
+        // A follow-up round, asked because the first one kept nothing.
+        (aged_request(Some("deep")), "No direct source found"),
+        (supervisor, ""),
+        (competitive, ""),
+    ];
+    for (req, later) in cases {
         for published_at in [None, Some(start() - chrono::Duration::days(400))] {
             let setup = Setup {
-                queries: Some(2),
                 published_at,
                 now: Some(start()),
+                ..Setup::default()
             };
             let ran = run_request(&req, setup).await;
-            // More pages than one pass of two queries of ten hits reads once.
+            assert!(
+                ran.searched.iter().any(|q| q.contains(later)),
+                "no later pass: {:?}",
+                ran.searched
+            );
             assert_ne!(ran.fetched, Vec::<String>::new());
-            assert_eq!(ran.outcome.outside_window, ran.fetched.len());
+            assert_eq!(ran.outcome.outside_window, ran.fetched.len(), "{later}");
         }
     }
+}
+
+/// `--from-url` seeds are pages the user named, not searches, so they leave
+/// the search allowance to the follow-up passes.
+#[tokio::test]
+async fn test_seeds_do_not_use_up_the_shallow_search_limit() {
+    let mut req = request(Some("shallow"));
+    req.tier = Some("full".into());
+    req.from_urls = (0..5)
+        .map(|i| format!("https://example.com/seed/{i}"))
+        .collect();
+    let setup = Setup {
+        queries: Some(2),
+        ..Setup::default()
+    };
+    let ran = run_request(&req, setup).await;
+    assert!(
+        ran.searched.len() > 2 && ran.searched.len() <= 5,
+        "gap-fill did not search: {:?}",
+        ran.searched
+    );
 }
 
 #[tokio::test]

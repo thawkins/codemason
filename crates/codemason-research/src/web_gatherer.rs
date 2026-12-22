@@ -157,8 +157,8 @@ const UNCAPTED_FETCH_BUDGET: usize = usize::MAX;
 /// `(per_query_search_allowance, fetch_budget)`.
 ///
 /// Uncapped runs (the default - tiered/supervisor) ask each search for
-/// engine-max results and fetch every retained candidate. Capped (competitive)
-/// runs restrict each sub-query to `cap` hits and scale the fetch budget by the
+/// engine-max results and fetch every retained candidate. Capped runs
+/// (competitive, shallow reports and follow-up passes) restrict each sub-query to `cap` hits and scale the fetch budget by the
 /// sub-query count, so the cap bounds per-query volume rather than the whole
 /// sweep. Keeping both allowances in one place stops them from drifting apart.
 fn volume_policy(volume_cap: Option<usize>, sub_query_count: usize) -> (usize, usize) {
@@ -2379,8 +2379,8 @@ impl WebGatherer {
         // each page and `fetch_concurrency` bounds parallelism, so a separate
         // fetch cap would only discard candidates the search already paid for
         // (observed: 42 retained / 35 capped / 7 captured on a 7-query
-        // sweep). Capped (competitive) runs scale the per-query allowance by
-        // the sub-query count so the cap bounds per-query volume, not the
+        // sweep). Capped runs (competitive, shallow reports and follow-up
+        // passes) scale the per-query allowance by the sub-query count so the cap bounds per-query volume, not the
         // whole sweep. `fetch_budget` is resolved once alongside the search
         // allowance above.
         let candidate_total = hits_by_url.len();
