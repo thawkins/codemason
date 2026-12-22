@@ -68,6 +68,9 @@ pub struct LoadedPlugin {
     pub calls: HostCalls,
     /// Store directory this plugin was discovered in (ledger location).
     pub store: PathBuf,
+    /// The installed content's digest when the plugin loaded, so a reinstall
+    /// under the same id is noticed (see [`PluginManager::unload_stale`]).
+    content_digest: Option<String>,
     /// Live sandbox context; `Some` only while `state == Loaded` and the
     /// plugin contributed JavaScript (a non-JS plugin loads inertly with no
     /// context).
@@ -298,7 +301,12 @@ impl PluginManager {
     /// start). Disabled plugins stay inert; plugins whose manifests failed to
     /// parse at discovery are marked `errored` only when enabled.
     pub fn load_all_enabled(&mut self) -> Vec<LoadReport> {
-        let scanned = self.discover();
+        self.load_enabled(self.discover(), false)
+    }
+
+    /// Load the enabled plugins of `scanned`, leaving out the ones already
+    /// loaded when `skip_loaded` is set.
+    fn load_enabled(&mut self, scanned: Vec<ScannedPlugin>, skip_loaded: bool) -> Vec<LoadReport> {
         let mut reports = Vec::new();
         for plugin in scanned {
             if !plugin.enabled {
@@ -306,6 +314,9 @@ impl PluginManager {
             }
             let store = plugin.store.clone();
             let id = scan_id(&plugin);
+            if skip_loaded && self.state_of(&id) == LifecycleState::Loaded {
+                continue;
+            }
             let report = match plugin.outcome {
                 Ok(parsed) => self.load(parsed, &store),
                 Err(failure) => {
@@ -315,6 +326,41 @@ impl PluginManager {
             reports.push(report);
         }
         reports
+    }
+
+    /// Load every enabled plugin that is not loaded: newly enabled ones, and
+    /// ones that failed earlier in this session.
+    pub fn load_missing(&mut self) -> Vec<LoadReport> {
+        self.load_enabled(self.discover(), true)
+    }
+
+    /// Drop every tracked plugin the stores no longer enable, or whose installed
+    /// content was replaced since it loaded.
+    ///
+    /// # Returns
+    ///
+    /// The ids dropped; the caller deregisters what they contributed.
+    pub fn unload_stale(&mut self) -> Vec<String> {
+        let enabled: BTreeMap<String, PathBuf> = self
+            .discover()
+            .into_iter()
+            .filter(|plugin| plugin.enabled)
+            .map(|plugin| (scan_id(&plugin), plugin.store))
+            .collect();
+        let stale: Vec<String> = self
+            .tracked
+            .iter()
+            .filter(|(id, tracked)| {
+                enabled.get(*id).is_none_or(|store| {
+                    *store != tracked.store || installed_digest(store, id) != tracked.content_digest
+                })
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &stale {
+            self.tracked.remove(id);
+        }
+        stale
     }
 
     /// Unload every tracked plugin at session end (T-016; FR-008): drop the
@@ -374,24 +420,27 @@ impl PluginManager {
             return false;
         };
         let store = tracked.store.clone();
-        let mut ledger = StoreLedger::load(&store);
-        let state = ledger.state_mut(plugin_id);
-        state.counters.tool_invocations += 1;
-        if ok {
-            state.counters.consecutive_failures = 0;
-        } else {
-            state.counters.tool_failures += 1;
-            state.counters.consecutive_failures += 1;
-        }
-        let trips = !ok && state.counters.consecutive_failures >= self.auto_unload_threshold;
-        if let Err(e) = ledger.save(&store) {
+        // Read back outside the update, so a ledger that cannot be written still
+        // trips the threshold.
+        let mut consecutive_failures = 0;
+        if let Err(e) = StoreLedger::update(&store, |ledger| {
+            let counters = &mut ledger.state_mut(plugin_id).counters;
+            counters.tool_invocations += 1;
+            if ok {
+                counters.consecutive_failures = 0;
+            } else {
+                counters.tool_failures += 1;
+                counters.consecutive_failures += 1;
+            }
+            consecutive_failures = counters.consecutive_failures;
+        }) {
             tracing::warn!(
                 plugin = plugin_id,
                 error = %e,
                 "plugin telemetry counters could not be persisted"
             );
         }
-        if !trips {
+        if ok || consecutive_failures < self.auto_unload_threshold {
             return false;
         }
         let reason = format!(
@@ -451,15 +500,15 @@ impl PluginManager {
             });
 
         // Telemetry: persist load outcome (FR-022).
-        let mut ledger = StoreLedger::load(store);
-        let counters = &mut ledger.state_mut(&report.id).counters;
-        if report.state == LifecycleState::Loaded {
-            counters.loads_ok += 1;
-            counters.consecutive_failures = 0;
-        } else {
-            counters.load_failures += 1;
-        }
-        if let Err(e) = ledger.save(store) {
+        if let Err(e) = StoreLedger::update(store, |ledger| {
+            let counters = &mut ledger.state_mut(&report.id).counters;
+            if report.state == LifecycleState::Loaded {
+                counters.loads_ok += 1;
+                counters.consecutive_failures = 0;
+            } else {
+                counters.load_failures += 1;
+            }
+        }) {
             tracing::warn!(
                 plugin = %report.id,
                 error = %e,
@@ -477,6 +526,7 @@ impl PluginManager {
         store: &std::path::Path,
     ) -> Result<LoadedPlugin, String> {
         let descriptor = parsed.descriptor;
+        let content_digest = installed_digest(store, &descriptor.id);
 
         // FR-019: refuse a newer declared host-API version.
         check_api_version(descriptor.api_version, HOST_API_VERSION)
@@ -494,6 +544,7 @@ impl PluginManager {
                 commands: parsed.commands,
                 calls: HostCalls::new(),
                 store: store.to_path_buf(),
+                content_digest,
                 context: None,
             });
         };
@@ -551,6 +602,7 @@ impl PluginManager {
             commands,
             calls,
             store: store.to_path_buf(),
+            content_digest,
             context: Some(context),
         })
     }
@@ -588,6 +640,7 @@ impl PluginManager {
                     commands: Vec::new(),
                     calls: HostCalls::new(),
                     store: store.to_path_buf(),
+                    content_digest: None,
                     context: None,
                 }
             });
@@ -680,6 +733,13 @@ pub(crate) fn scan_id(plugin: &ScannedPlugin) -> String {
     }
 }
 
+/// The content digest recorded when `plugin_id` was installed into `store`.
+fn installed_digest(store: &std::path::Path, plugin_id: &str) -> Option<String> {
+    StoreLedger::load(store)
+        .state(plugin_id)
+        .and_then(|state| state.content_digest.clone())
+}
+
 /// Persist the enable flag for one plugin in its store ledger, binding it to
 /// the plugin's own directory (SEC-007) so a same-id plugin elsewhere cannot
 /// inherit the flag by id alone.
@@ -689,10 +749,11 @@ fn set_enabled(
     plugin_dir: &std::path::Path,
     enabled: bool,
 ) -> Result<(), PluginError> {
-    let mut ledger = StoreLedger::load(store);
-    let state = ledger.state_mut(plugin_id);
-    state.enabled = enabled;
-    state.plugin_root =
-        Some(std::fs::canonicalize(plugin_dir).unwrap_or_else(|_| plugin_dir.to_path_buf()));
-    ledger.save(store)
+    let plugin_root =
+        std::fs::canonicalize(plugin_dir).unwrap_or_else(|_| plugin_dir.to_path_buf());
+    StoreLedger::update(store, |ledger| {
+        let state = ledger.state_mut(plugin_id);
+        state.enabled = enabled;
+        state.plugin_root = Some(plugin_root);
+    })
 }

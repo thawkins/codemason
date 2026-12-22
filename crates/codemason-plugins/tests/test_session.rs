@@ -437,3 +437,111 @@ fn record_registration_error_marks_errored_and_drops_context() {
     manager.record_registration_error("ghost", "ignored".to_string());
     assert!(manager.get("ghost").is_none());
 }
+
+/// Set the ledger's enable flag for `id`, as another session or `/plugins` does.
+fn set_ledger_enabled(tree: &TempTree, id: &str, enabled: bool) {
+    let mut ledger = StoreLedger::load(&tree.store());
+    ledger.state_mut(id).enabled = enabled;
+    ledger.save(&tree.store()).expect("ledger save");
+}
+
+fn start(tree: &TempTree, surface: &mut TestSurface) -> PluginSession {
+    PluginSession::start(
+        tree.dirs(),
+        codemason_config::PluginsConfig::default(),
+        surface,
+    )
+}
+
+/// `sync` adopts a change made to the ledger elsewhere, in both directions.
+#[test]
+fn session_sync_follows_the_ledger() {
+    let tree = TempTree::new("sync");
+    write_plugin(&tree, "weather", WEATHER_ENTRY);
+    write_plugin(&tree, "todo", TODO_ENTRY);
+    set_ledger_enabled(&tree, "weather", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    set_ledger_enabled(&tree, "weather", false);
+    set_ledger_enabled(&tree, "todo", true);
+    let reports = session.sync(&mut surface);
+
+    assert_eq!(reports.len(), 1, "only the newly enabled plugin loads");
+    assert_eq!(reports[0].id, "todo");
+    assert_eq!(
+        surface.tools.iter().collect::<Vec<_>>(),
+        ["plugin_todo_add_todo"]
+    );
+    assert_eq!(surface.commands.iter().collect::<Vec<_>>(), ["todo-add"]);
+    assert!(session.sync(&mut surface).is_empty(), "nothing left to do");
+}
+
+/// A plugin replaced by a new install runs its new code after `sync`.
+#[test]
+fn session_sync_reloads_a_reinstalled_plugin() {
+    let tree = TempTree::new("sync-reinstall");
+    write_plugin(&tree, "weather", WEATHER_ENTRY);
+    set_ledger_enabled(&tree, "weather", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    write_plugin(
+        &tree,
+        "weather",
+        &WEATHER_ENTRY.replace("\"sunny\"", "\"rain\""),
+    );
+    let mut ledger = StoreLedger::load(&tree.store());
+    ledger.state_mut("weather").content_digest = Some("new-content".to_string());
+    ledger.save(&tree.store()).expect("ledger save");
+    session.sync(&mut surface);
+
+    let output = session
+        .execute_tool(
+            "plugin_weather_get_weather",
+            serde_json::json!({}),
+            &mut surface,
+        )
+        .expect("call");
+    assert_eq!(output.content, "rain");
+}
+
+/// Repeated failures unload the plugin and take its tools off the surface, and
+/// a later `sync` can load it again without colliding with its old names.
+#[test]
+fn session_execute_tool_deregisters_an_auto_unloaded_plugin() {
+    let tree = TempTree::new("auto-unload");
+    write_plugin(
+        &tree,
+        "broken",
+        r#"codemason.register_tool({ name: "boom", description: "d", handler: function(){ throw new Error("boom"); } });"#,
+    );
+    set_ledger_enabled(&tree, "broken", true);
+    let mut surface = TestSurface::default();
+    let mut session = start(&tree, &mut surface);
+
+    for _ in 0..codemason_plugins::DEFAULT_AUTO_UNLOAD_THRESHOLD {
+        assert!(surface.tools.contains("plugin_broken_boom"));
+        session
+            .execute_tool("plugin_broken_boom", serde_json::json!({}), &mut surface)
+            .expect_err("handler throws");
+    }
+    assert!(surface.tools.is_empty(), "auto-unload removes the tool");
+
+    let reports = session.sync(&mut surface);
+    assert_eq!(reports[0].state, LifecycleState::Loaded);
+    assert!(surface.tools.contains("plugin_broken_boom"));
+}
+
+/// Draining a plugin's output returns each entry once.
+#[test]
+fn host_calls_are_drained_once() {
+    let calls = codemason_plugins::HostCalls::new();
+    calls.push_message("info", "hello".to_string());
+    calls.push_log("warn", "careful".to_string());
+
+    assert_eq!(calls.take_messages()[0].text, "hello");
+    assert_eq!(calls.take_logs()[0].text, "careful");
+    assert!(calls.take_messages().is_empty());
+    assert!(calls.take_logs().is_empty());
+}

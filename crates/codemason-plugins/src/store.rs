@@ -216,6 +216,35 @@ impl StoreLedger {
             .map_err(PluginError::io)
     }
 
+    /// Load the ledger for `store_dir`, apply `change` and save the result.
+    ///
+    /// Every writer goes through here: each open project has its own plugin
+    /// host thread, they share the user-global ledger, and two unguarded
+    /// load-change-save sequences would drop one of the changes (an enable flag
+    /// included). The lock covers this process only.
+    ///
+    /// # Arguments
+    ///
+    /// * `store_dir` - the store whose ledger is changed.
+    /// * `change` - the change; its return value is passed back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PluginError::Io`] when the file cannot be written.
+    pub fn update<R>(
+        store_dir: &Path,
+        change: impl FnOnce(&mut Self) -> R,
+    ) -> Result<R, PluginError> {
+        static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writer = WRITER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut ledger = Self::load(store_dir);
+        let result = change(&mut ledger);
+        ledger.save(store_dir)?;
+        Ok(result)
+    }
+
     /// Mutable access to one plugin's state, inserting the default when absent.
     pub fn state_mut(&mut self, plugin_id: &str) -> &mut PluginState {
         self.plugins.entry(plugin_id.to_string()).or_default()
