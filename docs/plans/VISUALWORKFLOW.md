@@ -3,7 +3,7 @@
 Status: direction agreed 2026-12-21 (section 7). Phase 1 (file format, runner,
 `/workflow` and `cdmn workflow`) is built on branch `claude/visual-workflow-management-17747f`
 and documented in SPEC.md section 19H; a run with a real model completed on
-2026-12-22. Phases 2 to 5 are planned in section 6 and not started.
+2026-12-22. Phase 2 has an approved design; phases 3 to 5 are planned in section 6.
 Reviewed: [DeskDive](https://github.com/lymvista/DeskDive) v0.4.1 on 2026-12-21
 (README, architecture and CLI docs, `SKILL.md`, and parts of `src/control`,
 `src/daemon`, `src/models` and `src/mcp.rs`). It was read, not installed or run.
@@ -260,8 +260,8 @@ and treat its published performance figures as unverified.
 
 | Phase | Delivers | Done when | Status |
 | --- | --- | --- | --- |
-| 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built 2026-12-22, not merged |
-| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Not started |
+| 1. Model and runner | File format, validation, Agent, Command, Check and Approval steps, `/workflow` and `cdmn workflow` | The example runs headless; tests cover branch, join, repeat, cancel and resume | Built and merged 2026-12-22 |
+| 2. Live view | Read-only canvas showing a run | A user can see which step is running, waiting or failed, and open its session | Design approved 2026-12-22 |
 | 3. Editor | Create, link, configure and save on the canvas; an agent can draft a workflow | Opening and saving an unchanged file leaves it identical | Not started |
 | 4. Wider orchestration | Team and For each steps, triggers, "save this swarm as a workflow" | A finished swarm can be saved, edited and run again | Not started |
 | 5. Desktop | MCP image support, DeskDive step | A workflow checks a real application window and stops cleanly | Not started |
