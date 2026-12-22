@@ -542,6 +542,36 @@ fn host_calls_are_drained_once() {
 
     assert_eq!(calls.take_messages()[0].text, "hello");
     assert_eq!(calls.take_logs()[0].text, "careful");
-    assert!(calls.take_messages().is_empty());
-    assert!(calls.take_logs().is_empty());
+    assert_eq!(calls.take_messages().len(), 0);
+    assert_eq!(calls.take_logs().len(), 0);
+}
+
+/// FR-017: a tool call is bounded by `max_execution_ms`, not by the longer
+/// `max_entry_ms` its plugin was loaded under.
+#[test]
+fn session_tool_call_uses_the_execution_limit() {
+    let tree = TempTree::new("execution-limit");
+    write_plugin(
+        &tree,
+        "slow",
+        r#"codemason.register_tool({ name: "spin", description: "d", handler: function(){ while(true){} } });"#,
+    );
+    set_ledger_enabled(&tree, "slow", true);
+    let config = codemason_config::PluginsConfig {
+        max_execution_ms: 100,
+        max_entry_ms: 6_000,
+        ..codemason_config::PluginsConfig::default()
+    };
+    let mut surface = TestSurface::default();
+    let mut session = PluginSession::start(tree.dirs(), config, &mut surface);
+
+    let started = std::time::Instant::now();
+    session
+        .execute_tool("plugin_slow_spin", serde_json::json!({}), &mut surface)
+        .expect_err("the call must time out");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "stopped after {:?}",
+        started.elapsed()
+    );
 }

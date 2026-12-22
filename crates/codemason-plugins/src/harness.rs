@@ -174,7 +174,7 @@ pub fn test_plugin(
     };
     // A non-JS plugin (skill-only / MCP-only) has no entry point to execute:
     // the step passes with a note and there are no tools to sample-invoke.
-    let Some(context) = context else {
+    let Some(mut context) = context else {
         report.steps.push(step(
             "entry execution",
             StepOutcome::Pass,
@@ -190,6 +190,8 @@ pub fn test_plugin(
         started.elapsed(),
         None,
     ));
+
+    context.set_execution_budget(SandboxBudget::from_config(config).deadline);
 
     // One sample invocation per contributed tool (manifest + register_tool),
     // merged so a manifest-declared tool that also registers a handler is not

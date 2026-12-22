@@ -553,7 +553,7 @@ impl PluginManager {
         let budget = SandboxBudget::from_config(&self.config).with_deadline(
             std::time::Duration::from_millis(self.config.max_entry_ms.max(1)),
         );
-        let context = self
+        let mut context = self
             .pool
             .checkout(budget)
             .map_err(|e| format!("entry: engine checkout failed: {e}"))?;
@@ -585,6 +585,7 @@ impl PluginManager {
             .map_err(|e| format!("entry: {}: {e}", entry.display()))?;
         context.reset_interrupt();
         context.eval(&source).map_err(|e| entry_cause(&e))?;
+        context.set_execution_budget(SandboxBudget::from_config(&self.config).deadline);
 
         // A manifest-declared tool/command paired with a matching
         // `register_tool`/`register_command` call is one contribution (the
