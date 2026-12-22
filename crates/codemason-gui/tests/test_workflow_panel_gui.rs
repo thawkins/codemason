@@ -428,6 +428,60 @@ fn typing_a_note_goes_on_after_someone_else_decided() {
     rig.enter_keeps_the_draft();
 }
 
+/// Whether a divider between two panes has the focus.
+fn on_a_divider(rig: &Rig) -> bool {
+    let mut dividers = rig.harness.query_all_by_role(Role::Splitter);
+    dividers.any(|divider| divider.is_focused())
+}
+
+#[test]
+fn enter_on_the_divider_after_the_pane_does_not_send_the_draft() {
+    // From the last button, and from the note field of a decided approval.
+    for decided in [false, true] {
+        let mut rig = rig();
+        rig.type_draft();
+        if decided {
+            rig.tab_to(Role::MultilineTextInput, NOTE_LABEL);
+            rig.approve_elsewhere("accept");
+            rig.harness.get_by_label(ALREADY_DECIDED);
+        } else {
+            rig.tab_to(Role::Button, REJECT);
+        }
+        rig.press(Key::Tab);
+        assert!(on_a_divider(&rig), "the divider is the next stop");
+        rig.enter_keeps_the_draft();
+        assert!(on_a_divider(&rig), "it keeps the focus");
+    }
+}
+
+#[test]
+fn a_divider_keeps_its_arrows_and_leaves_typing_to_the_prompt() {
+    let mut rig = rig();
+    rig.type_draft();
+    rig.tab_to(Role::Button, REJECT);
+    rig.press(Key::Tab);
+    assert!(on_a_divider(&rig));
+    let width = |rig: &Rig| {
+        let picker = rig.harness.get_by_role_and_label(Role::ComboBox, RUN_LABEL);
+        picker.rect().width()
+    };
+    let before = width(&rig);
+    rig.press(Key::ArrowLeft);
+    rig.harness.run_steps(20);
+    assert_ne!(width(&rig), before, "the pane is resized");
+    assert!(on_a_divider(&rig));
+
+    // A space is typing too: a divider has nothing to press.
+    for (key, text) in [(Key::Space, " "), (Key::X, "x")] {
+        rig.harness.key_down(key);
+        rig.harness.event(egui::Event::Text(text.to_string()));
+        rig.harness.key_up(key);
+        rig.harness.run_steps(3);
+    }
+    let input = &rig.app().session.input;
+    assert!(input.contains(' ') && input.contains('x'), "{input:?}");
+}
+
 #[test]
 fn a_note_goes_with_no_other_approval() {
     let mut rig = rig();

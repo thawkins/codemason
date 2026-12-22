@@ -1049,6 +1049,31 @@ fn test_autofix_panel_check_now_is_reachable_from_the_keyboard() {
 }
 
 #[test]
+fn test_autofix_panel_enter_on_a_divider_keeps_the_draft() {
+    let mut rig = rig();
+    rig.harness.state_mut().app_mut().session.input = "/help".to_string();
+    rig.harness.run();
+    rig.harness.get_by_label(CHECK_NOW).focus();
+    rig.harness.run();
+    let on_a_divider = |rig: &Rig| {
+        let mut dividers = rig.harness.query_all_by_role(Role::Splitter);
+        dividers.any(|divider| divider.is_focused())
+    };
+    for _ in 0..50 {
+        if on_a_divider(&rig) {
+            break;
+        }
+        press(&mut rig, egui::Key::Tab, egui::Modifiers::NONE);
+    }
+    assert!(on_a_divider(&rig), "Tab reaches a divider");
+
+    press(&mut rig, egui::Key::Enter, egui::Modifiers::NONE);
+    let session = &rig.harness.state().app().session;
+    assert!(session.messages.is_empty(), "{:?}", session.messages);
+    assert_eq!(session.input, "/help");
+}
+
+#[test]
 fn test_autofix_panel_check_now_says_when_a_scan_is_running() {
     // A click while a poll runs is folded into the running tick or dropped, so
     // a button that still reads **Check now** and still takes a press looks

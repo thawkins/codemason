@@ -360,8 +360,8 @@ impl PromptInput {
     /// [`Focus::Modal`] while an app-core modal locks it or the sessions
     /// sidebar has the keyboard, `Focus::QuestionWidget` while one of an
     /// inline question widget's controls has the keyboard (FR-023),
-    /// [`Focus::Widget`] while another text field has the keyboard, else
-    /// [`Focus::Elsewhere`].
+    /// [`Focus::Widget`] while another text field, a panel's own control or a
+    /// divider between two panes has the keyboard, else [`Focus::Elsewhere`].
     pub fn prepare(&mut self, ctx: &egui::Context, app: &mut App) -> Focus {
         if !self.deferred.is_empty() {
             let deferred = std::mem::take(&mut self.deferred);
@@ -481,7 +481,14 @@ impl PromptInput {
             // draft (spec `userquestion` FR-023, TC-012). Anywhere else in the
             // widget the prompt still takes typed text, as it does from a
             // focused button (see `types_into_prompt` above).
-            if other_focused || widget_owns_keys {
+            //
+            // So is a divider between two panes. It is not part of
+            // `widget_owns_keys`, because it has nothing to press: a `Space`
+            // on it still goes to the prompt.
+            if other_focused
+                || widget_owns_keys
+                || crate::panels::keyboard_owner::drag_only_focused(ctx)
+            {
                 return Focus::Widget {
                     has_selection: focused_has_selection(ctx),
                 };
