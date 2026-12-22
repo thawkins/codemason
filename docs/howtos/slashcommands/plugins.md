@@ -151,7 +151,7 @@ and ends by confirming the harness was unloaded with the live session untouched.
 
 The `plugins` block in `codemason.json` controls the subsystem (`enabled`,
 `max_execution_ms`, `max_entry_ms`, `max_memory_mb`, `store_dir`, and
-per-plugin `permissions`). With `plugins.enabled: false`, every subcommand
+per-plugin `permissions` and `config`). With `plugins.enabled: false`, every subcommand
 other than `help` reports the subsystem is disabled and no plugin code executes.
 Plugins are discovered under `.codemason/plugins/` (project), falling back to
 `~/.config/codemason/plugins/` (user-global).

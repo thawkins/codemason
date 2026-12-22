@@ -66,6 +66,11 @@
   return their exit code (1 when a PowerShell command fails without starting a
   program), and the folder and environment variables carry over to the session's
   next command.
+- Plugins can read their settings. `codemason.config.get(key)` always returned
+  `undefined` because nothing supplied a value; it now reads the plugin's own
+  section of the new `plugins.config` block in the user-global
+  `codemason.json`, on `/plugins enable` and `/plugins test` alike. The plugin
+  guide now says the call returns JSON text to parse, not a JSON value.
 - A `git status` that CodeMason ran in the background could leave an empty
   `index.lock` in the repository, after which `git add` and `git commit` failed
   with "Unable to create ... index.lock: File exists". The project context
@@ -144,6 +149,12 @@
 - Removed the unused `resolve_xai_model_id` and its Grok 2 and Grok 3
   short-name table from `codemason-llm`. Nothing applied the names, so model
   selection is unchanged.
+
+### Security
+
+- Upgraded `rquickjs`, the plugin JavaScript engine, from 0.14 to 0.15. The
+  older release bundles a QuickJS snapshot with known use-after-free bugs
+  (RUSTSEC-2026-0709).
 
 ## [1.0.196] - 2026-12-20
 

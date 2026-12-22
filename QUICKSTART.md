@@ -460,6 +460,7 @@ the user-global `~/.config/codemason/codemason.json`. Rejected keys are logged a
     "max_memory_mb": 64         // per-JS-context memory ceiling
     // "store_dir": "/path/to/plugins"          // override the plugin store path
     // "permissions": { "my-plugin": ["network.outbound"] }
+    // "config": { "my-plugin": { "key": "value" } }  // read by codemason.config.get
   },
 
   // Connector subsystem (optional; defaults shown). A connector is a named

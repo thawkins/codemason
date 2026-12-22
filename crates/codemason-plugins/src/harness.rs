@@ -159,7 +159,7 @@ pub fn test_plugin(
     let calls = HostCalls::new();
 
     let started = Instant::now();
-    let context = match run_entry(parsed, budget, &calls) {
+    let context = match run_entry(parsed, config, budget, &calls) {
         Ok(context) => context,
         Err(cause) => {
             report.steps.push(step(
@@ -224,6 +224,7 @@ pub fn test_plugin(
 /// execute, and the caller reports the step as a pass with a note.
 fn run_entry(
     parsed: &ParsedManifest,
+    config: &codemason_config::PluginsConfig,
     budget: SandboxBudget,
     calls: &HostCalls,
 ) -> Result<Option<SandboxContext>, String> {
@@ -235,7 +236,14 @@ fn run_entry(
         .checkout(budget)
         .map_err(|e| format!("entry: engine checkout failed: {e}"))?;
     let install = HostApiInstall::new(&parsed.descriptor.id, parsed.descriptor.root.clone())
-        .with_calls(calls.clone());
+        .with_calls(calls.clone())
+        .with_config(
+            config
+                .config
+                .get(&parsed.descriptor.id)
+                .cloned()
+                .unwrap_or_default(),
+        );
     context
         .install_host_api(&install)
         .map_err(|e| format!("entry: host API install failed: {e}"))?;

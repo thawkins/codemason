@@ -1459,7 +1459,8 @@ Toggle at runtime with `/alog on|off`.
 ### 7.31 `plugins`
 
 Plugin subsystem configuration (spec `plugins`). Controls the master switch,
-the sandbox budgets, the store location, and per-plugin permission grants.
+the sandbox budgets, the store location, and per-plugin permission grants and
+settings.
 
 ```jsonc
 {
@@ -1471,6 +1472,9 @@ the sandbox budgets, the store location, and per-plugin permission grants.
     "store_dir": null,               // optional override of the plugin store path
     "permissions": {                 // optional per-plugin permission grants
       "codex-weather": ["network.outbound"]
+    },
+    "config": {                      // optional per-plugin settings
+      "codex-weather": { "default_city": "Paris" }
     }
   }
 }
@@ -1484,6 +1488,7 @@ the sandbox budgets, the store location, and per-plugin permission grants.
 | `max_memory_mb` | `u64` | `64` | Per-JavaScript-context memory ceiling in mebibytes. |
 | `store_dir` | `string?` | `null` | Optional override of the plugin store directory. When `null`, the store is discovered at `.codemason/plugins/` (project), falling back to `~/.config/codemason/plugins/` (user-global). |
 | `permissions` | `map<string, string[]>` | `{}` | Per-plugin permission grants keyed by plugin id. |
+| `config` | `map<string, object>` | `{}` | Per-plugin settings keyed by plugin id. A plugin reads its own section with `codemason.config.get(key)`, which returns the value as JSON text. |
 
 The section merges with overlay-wins precedence (project config overrides
 user-global). Manage plugins with `/plugins list|add|remove|enable|disable|test|help`
@@ -2260,6 +2265,7 @@ need all of these — every section has defaults, so an empty `{}` is valid.
     "max_memory_mb": 64,
     "store_dir": null,
     "permissions": {},
+    "config": {},
     "stores": {
       "codex":  { "url": null },
       "claude": { "url": null },

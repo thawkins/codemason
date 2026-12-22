@@ -179,10 +179,13 @@ Progress:
 - `codemason-plugins`: done. Removed `IoError::message_str` (its `Display`
   prints the same text; tests use `to_string()`). Kept `time_remaining`
   (reads back the deadline `rearm_deadline` arms) and
-  `FixtureStoreFetcher::with_index` (test fixture). Owner decision open:
-  - `HostApiInstall::with_config`: production never attaches plugin
-    config, so the `codemason.config.get` host call always returns
-    `undefined`. Wire plugin config through or drop the host call.
+  `FixtureStoreFetcher::with_index` (test fixture). Owner decision resolved:
+  - `HostApiInstall::with_config`: wired (owner decision 2026-12-22). The
+    loader and `/plugins test` attach the plugin's own
+    `plugins.config.<pluginid>` section of `codemason.json`; before,
+    `codemason.config.get` always returned `undefined`. Plugin JavaScript
+    itself still runs only inside `/plugins` commands: no live session starts
+    a lasting `PluginSession`, so plugin tools are not offered to the agent.
 - `codemason-surface`, `codemason-tools-vcs`, `codemason-server`: done.
   Removed `store_entry_is_dir` (its own doc pointed callers to
   `store_entry_dir`, which avoids the SEC-025 check-then-use race) and
