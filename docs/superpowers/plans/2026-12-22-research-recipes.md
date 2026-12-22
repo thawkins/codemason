@@ -42,7 +42,8 @@ Each stage leaves `main` working and can be its own pull request.
 2. **The prompt names 20 options, one option, or the same option twice.** 20 keeps the first 12 and says so; one named option is kept and others are found; duplicates merge. (Task 6)
 3. **The second tracker run happens the same day, or after a failed run.** A new `-2` edition; a failed run leaves the last snapshot current. (Tasks 10, 11)
 4. **Nobody answers, or the app closes, while a run waits for review.** Continues after 5 minutes unless edited; a closed app leaves an item that can be updated. (Task 13)
-5. **An item name or value holds `|`, a newline, Markdown or an instruction to the model.** It renders as plain text in one table cell and changes nothing else. (Tasks 8, 11)
+5. **`--age` leaves few or no pages.** Dates are often missing. The run says how many pages it left out, never widens the span, and a tracker does not lose its earlier items. (Tasks 9, 11)
+6. **An item name or value holds `|`, a newline, Markdown or an instruction to the model.** It renders as plain text in one table cell and changes nothing else. (Tasks 8, 11)
 
 ## File Map
 
@@ -209,15 +210,26 @@ Also: `test_every_report_only_flag_is_refused` (loop over the refused list in sp
 - [ ] **Step 4: Run to pass**, with `-E 'test(test_recipe_cli::) + test(test_research_invocation_replay::) + test(cli_tests::)'`
 - [ ] **Step 5: Commit** - `feat(research): --type, --alternative, --property and --no-review`
 
-### Task 4: Report uses the depth table
+### Task 4: Report uses the depth table, and one time window per run
 
 **Files:**
-- Modify: `run_request.rs` (`build_session_config`), `session/config.rs` (`WebConfig.pages_per_query: Option<usize>`), `session/gather.rs` (`apply_run_web_settings`)
+- Modify: `source_age.rs`, `web_gatherer.rs`, `run_request.rs` (`build_session_config`), `session/config.rs` (`WebConfig.pages_per_query: Option<usize>`), `session/gather.rs` (`apply_run_web_settings`)
 - Test: `tests/test_recipe_report_depth.rs` (uses `support/recording_web.rs`)
 
 **Interfaces:**
 - Consumes: `report_plan`
 - Produces: `fn apply_report_plan(config: &mut SessionConfig, req: &ResearchRunRequest, limits: &ResearchLimitsConfig)`; skipped when `--mode` is supervisor or competitive
+- Produces, for every later task that searches (spec section 5, Time span):
+
+```rust
+// source_age.rs
+pub struct AgeWindow { pub span: AgeSpan, pub now: DateTime<Utc> }   // `now` is the run's start
+impl AgeWindow { pub fn cutoff_date(&self) -> String; pub fn describe(&self) -> String; }
+// describe: "Sources published from 2026-06-25 to 2026-12-22 (`--age 6m`)."
+// web_gatherer.rs; replaces `with_max_age` inside a session, which reads the clock on each pass
+pub fn with_age_window(self, window: Option<AgeWindow>) -> Self;
+// GatherResult gains: pub outside_window: usize
+```
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -233,6 +245,8 @@ async fn test_shallow_fetches_fewer_pages_than_standard() {
 ```
 
 `run_at(depth)` builds the config through `build_session_config`, not by hand. Also: `test_no_depth_equals_standard_equals_the_old_default` (every changed field compared with literal values); `test_typed_flag_beats_config_beats_table` for `--web-time`; `test_shallow_takes_the_smaller_query_and_finding_cap`; `test_explicit_tier_survives_shallow`; `test_supervisor_mode_ignores_the_table`; `test_deep_runs_more_than_one_search_round`.
+
+For the window: `test_window_describes_its_dates`; `test_every_pass_of_a_run_uses_one_cutoff`; `test_pages_outside_the_window_are_counted`; `test_report_states_its_time_span`; `test_no_age_writes_no_time_span_line`.
 
 - [ ] **Step 2: Run to fail.** Expected: shallow and standard fetch the same number of pages.
 - [ ] **Step 3: Implement.** `pages_per_query` feeds `with_volume_cap`.
@@ -268,7 +282,7 @@ pub fn report_stage_events(event: &SessionEvent) -> Vec<RecipeEvent>;
 // model.rs
 pub struct RecipeModel { /* Arc<dyn AskModel>, observer, cancel */ }
 impl RecipeModel { pub async fn ask_json<T: DeserializeOwned>(&self, waiting_for: &str, system: &str, prompt: &str) -> Result<T, RecipeError>; }
-pub enum RecipeError { NoModel, BadReply { stage: String }, NoPages, Cancelled, Snapshot { file: String }, Io(ResearchError) }
+pub enum RecipeError { NoModel, BadReply { stage: String }, NoPages, NothingInWindow { since: String }, Cancelled, Snapshot { file: String }, Io(ResearchError) }
 // evidence.rs
 pub struct Evidence { pub value: String, pub quote: String, pub url: String, pub title: String, pub site: String, pub published: Option<String> }
 pub fn site_of(url: &str) -> String;                    // host without "www."
@@ -455,6 +469,9 @@ Also: `test_no_scores_gives_no_rank_and_no_panic`; `test_equal_to_one_decimal_is
   - `test_every_filled_cell_has_a_quote_in_a_captured_page`
   - `test_review_edits_are_what_is_researched` - the gate removes one option and adds "MG ZS"; searches name MG ZS and never the removed one
   - `test_no_gate_does_not_pause`
+  - `test_age_limits_discovery_cells_and_gap_searches` - an old and an undated page back no option and no cell, and every search carries the same `after:` date
+  - `test_named_option_outside_the_window_is_kept_with_empty_cells`
+  - `test_no_option_in_the_window_stops_and_names_the_date`
   - `test_plan_json_is_written_without_a_review`
   - `test_update_reuses_plan_json_and_skips_discovery`
   - `test_one_alternative_failing_does_not_stop_the_run`
@@ -537,7 +554,7 @@ Also: `test_new_value_is_changed_with_before_and_after`; `test_ended_stays_in_th
   - `pub const TRACK_STAGES: &[&str] = &["Prepare", "Search", "Items", "Re-check", "Compare", "Write"]`; a first run inserts "Your check" after "Prepare" and shows Re-check and Compare as `Skipped`
   - `pub async fn recheck(ctx: &RecipeContext<'_>, item: &TrackItem, plan: &TrackPlan) -> Result<Recheck, RecipeError>`
   - `pub struct Newsletter { pub title: String, pub opening: String, pub highlights: Vec<String> }`
-  - `pub fn render_update(topic: &str, from: &Edition, to: &Edition, words: &Newsletter, changes: &Changes) -> String`
+  - `pub fn render_update(topic: &str, from: &Edition, to: &Edition, words: &Newsletter, changes: &Changes, window: Option<&AgeWindow>) -> String`
   - `pub fn render_current(snapshot: &Snapshot) -> String`
   - `pub fn counts_line(changes: &Changes) -> String` -> `"4 added, 2 changed, 1 removed, 3 not confirmed"`, also written to the newsletter's frontmatter as `counts:`
 
@@ -548,6 +565,9 @@ Also: `test_new_value_is_changed_with_before_and_after`; `test_ended_stays_in_th
   - `test_page_gone_is_not_confirmed`; `test_withdrawn_with_a_quote_is_removed`
   - `test_ended_without_a_quote_in_the_page_is_not_confirmed`
   - `test_deadline_during_rechecks_leaves_the_rest_not_confirmed`
+  - `test_recheck_reads_an_items_own_page_even_when_it_is_older_than_the_span`; `test_recheck_searches_keep_to_the_span`
+  - `test_nothing_in_the_span_is_a_quiet_edition`; `test_first_run_with_nothing_in_the_span_stops`
+  - `test_update_counts_the_span_from_its_own_start`; `test_unsearched_days_between_editions_are_stated`
   - `test_no_pages_fails_and_keeps_the_last_snapshot`; `test_stop_writes_nothing`
   - `test_second_run_the_same_day_keeps_both_editions`
   - `test_meaning_check_can_only_remove_changes`
@@ -556,20 +576,20 @@ Also: `test_new_value_is_changed_with_before_and_after`; `test_ended_stays_in_th
   - `test_watched_details_are_reused_on_the_next_run`; `test_pages_grow_with_depth`
 
 - [ ] **Step 2: Run to fail**
-- [ ] **Step 3: Implement.** A third of `web_secs` is held back for re-checks. Items longest without confirmation are re-checked first. Write the newsletter, then the report, then the snapshot last: a crash before the snapshot means the next run compares with the older edition and nothing is lost.
+- [ ] **Step 3: Implement.** A third of `web_secs` is held back for re-checks. An item's own page is read with `fetch_url_as_source`, which applies no age filter; re-check searches use the run's gatherer, which does. Items longest without confirmation are re-checked first. Write the newsletter, then the report, then the snapshot last: a crash before the snapshot means the next run compares with the older edition and nothing is lost.
 - [ ] **Step 4: Run to pass**, then the whole research crate once.
 - [ ] **Step 5: Commit** - `feat(research): run trackers with --type track`
 
 ### Task 12: Schedules, export and the list's counts
 
 **Files:**
-- Modify: app-core `app/research_schedule.rs`; research `export.rs`, `cli.rs`; `src/cli.rs`
+- Modify: app-core `app/research_schedule.rs`; research `export.rs`, `cli.rs`; `src/cli.rs`; gui `src/dialogs/research_list.rs` (Schedule form warning)
 - Test: app-core `tests/test_research_schedule.rs`; research `tests/test_recipe_export.rs`
 
 **Interfaces:**
 - Produces: `export_item(manager, name, format, which: ExportWhich)`, `enum ExportWhich { Report, Update }`; `Export { .., update: bool }`; `ResearchAlert.summary: Option<String>` with `#[serde(default)]`; `pub fn newest_update(root: &Path, name: &ResearchName) -> Option<PathBuf>`
 
-- [ ] **Step 1: Write the failing tests**: `test_tracker_schedule_alerts_with_newsletter_counts` (path ends `UPDATE-<edition>.md`, no `CHANGES-*` written); `test_quiet_tracker_run_alerts_only_with_notify_always`; `test_report_schedule_still_writes_changes`; `test_export_update_uses_the_newest_edition` (`-10` over `-9`); `test_export_update_on_a_report_says_it_has_no_newsletter`
+- [ ] **Step 1: Write the failing tests**: `test_tracker_schedule_alerts_with_newsletter_counts` (path ends `UPDATE-<edition>.md`, no `CHANGES-*` written); `test_quiet_tracker_run_alerts_only_with_notify_always`; `test_schedule_longer_than_the_span_warns` (app-core returns the text; the gui form shows it); `test_report_schedule_still_writes_changes`; `test_export_update_uses_the_newest_edition` (`-10` over `-9`); `test_export_update_on_a_report_says_it_has_no_newsletter`
 - [ ] **Step 2: Run to fail**
 - [ ] **Step 3: Implement**
 - [ ] **Step 4: Run to pass**
@@ -623,7 +643,7 @@ pub fn research_review_decide(&mut self, name: &str, decision: ReviewDecision);
   - `test_research_menu_gui.rs`: `test_research_create_offers_every_create_option_on_its_group_tab`, `..._enumerated_options_open_on_the_value_the_run_uses`, `..._competitive_mode_shows_the_format_the_run_will_produce`, `..._competitive_mode_keeps_an_explicit_report`
   - `..._opens_with_topic_then_name_and_advanced`, `..._marks_an_option_the_command_would_refuse`, `..._long_option_error_keeps_the_actions_in_view` and `..._tags_and_sites_are_chips` are rewritten for the new fields, keeping what they check: field order, the refused value, buttons in view, chips
 
-- [ ] **Step 1: Write the failing tests**: `test_choice_card_is_one_radio_group_by_keyboard`; `test_depth_shows_for_every_type`; `test_cost_line_follows_type_depth_and_topic`; `test_suggestion_never_switches_the_type`; `test_tracker_hides_alternatives_and_renames_properties`; `test_switching_type_keeps_topic_name_and_depth`; `test_start_sends_the_typed_command` (invocation is `/research create small-suvs-uk "..." --type compare --depth deep --alternative "Ford Puma"`); `test_everything_fits_the_smallest_window`; `test_suggest_kind_words`
+- [ ] **Step 1: Write the failing tests**: `test_choice_card_is_one_radio_group_by_keyboard`; `test_depth_shows_for_every_type`; `test_cost_line_follows_type_depth_and_topic`; `test_published_shows_for_every_type_and_starts_at_any_time`; `test_published_choice_sends_age` (Last 6 months sends `--age 6m`); `test_custom_span_shows_its_cutoff_or_the_parsers_error`; `test_suggestion_never_switches_the_type`; `test_tracker_hides_alternatives_and_renames_properties`; `test_switching_type_keeps_topic_name_and_depth`; `test_start_sends_the_typed_command` (invocation is `/research create small-suvs-uk "..." --type compare --depth deep --alternative "Ford Puma"`); `test_everything_fits_the_smallest_window`; `test_suggest_kind_words`
 - [ ] **Step 2: Run to fail**
 - [ ] **Step 3: Implement** the layout of spec 9.1. `CREATE_OPTIONS` stays: typed commands, replay and help use it.
 - [ ] **Step 4: Run to pass**
@@ -699,7 +719,7 @@ pub fn research_review_decide(&mut self, name: &str, decision: ReviewDecision);
 - Modify: server `src/routes/research.rs`; `SPEC.md` section 11, `QUICKSTART.md`, `GUI-QUICKSTART.md`, `CHANGELOG.md`, `docs/howtos/research.md`
 - Test: server `tests/test_research_routes.rs`
 
-- [ ] **Step 1: Write the failing tests**: `test_create_accepts_type_alternatives_and_properties`; `test_create_refuses_a_report_only_field_with_400`; `test_recipe_events_reach_the_stream`
+- [ ] **Step 1: Write the failing tests**: `test_create_accepts_type_alternatives_and_properties`; `test_max_age_applies_to_every_type`; `test_create_refuses_a_report_only_field_with_400`; `test_recipe_events_reach_the_stream`
 - [ ] **Step 2: Run to fail**
 - [ ] **Step 3: Implement** through `recipe_options` (Task 3), then update the documents. The changelog states the two changes to old items: a recorded `--depth shallow` does a smaller run, and a recorded `--depth deep` may search for 10 minutes.
 - [ ] **Step 4: Run to pass**, and `python3 scripts/check-doc-links.py`

@@ -45,6 +45,7 @@ cron schedules, export, the Ask tab, collections and the run card.
 - Back every comparison cell and every tracked change with a quote and a link.
 - Show what a run is doing now, how far it has got and what it is waiting for.
 - Make depth mean something for all three types.
+- Limit any of the three types to sources published within a time span (`--age`).
 - Keep every saved item, recorded command and schedule working.
 
 **Non-goals**
@@ -81,7 +82,7 @@ Decided by the user on 2026-12-22:
 - "Removed" needs evidence.
 - Depth applies to all three types.
 
-## 5. Depth
+## 5. Depth and time span
 
 One table in code, `recipe/depth_plan.rs`, holds these numbers. The screen, the
 commands and the engine all read it, so the hint cannot disagree with the run.
@@ -135,6 +136,47 @@ says how many were left out.
 `codemason.json`, then this table. `research.max_queries` and `research.max_findings`
 apply to Report only. They always have a value (20 by default), so a shallow report
 takes the smaller of that and the table.
+
+### Time span (`--age`)
+
+`--age <span>` limits a run to pages published within the span: `7d`, `6m` (30-day
+months) or `2y` (365-day years). It works for all three types at every depth. With no
+`--age` there is no limit, as now. The flag, its spelling and its page filter exist
+already; this section fixes what they mean for each type.
+
+**Rules for every type**
+
+- The span is counted back from the moment the run starts. One cut-off date is set then
+  and used by every stage. A later `/research update` or scheduled run keeps the span and
+  counts back from its own start, so `--age 30d` always means the last 30 days.
+- Each search carries the cut-off (`after:YYYY-MM-DD`), and each page's own date is
+  checked after it is read.
+- A page with no date is left out, because it cannot be shown to be recent.
+- The report and the newsletter state the span under the topic: "Sources published from
+  2026-06-25 to 2026-12-22 (`--age 6m`)."
+- The card counts what was left out: "14 outside the time span".
+- It applies to web pages. A Report's project files are not filtered, as now.
+
+**What it means for each type**
+
+| Type | Effect |
+|---|---|
+| Report | As today. |
+| Comparison | Limits the pages used to find options, fill cells and go back for empty cells. Options you name are kept even when no page in the span mentions them; their cells show "Not found". The span is never relaxed to fill a cell. |
+| Tracker | Limits the search for new and changed items, and the extra searches in a re-check. It does not limit reading an earlier item's own page again. Otherwise every item would turn "Not confirmed" once its page grew older than the span. |
+
+**Tracker: gaps between editions.** If the last edition is older than the span, some days
+were never searched. The newsletter says so: "Nothing published from 1 to 14 December was
+searched." The span is not widened.
+
+**When nothing falls inside the span**
+
+- Report: as today.
+- Comparison: if no option is found, the run stops and says "No page published since
+  2026-12-15 names an option. Try a longer time span."
+- Tracker, first run: it stops with the same advice.
+- Tracker, later runs: this is a quiet period, not a failure. Re-checks run, and the
+  edition is written.
 
 ## 6. Report
 
@@ -292,7 +334,8 @@ extra model call. The Report tab, Ask and export work on it.
 
 | Case | Result |
 |---|---|
-| No page could be read | The run fails. No snapshot, and the last edition stays current. |
+| No page could be read, because searches or pages failed | The run fails. No snapshot, and the last edition stays current. |
+| Pages were found, but none inside the `--age` span | A quiet edition (section 5, Time span). |
 | Time or the re-check limit runs out | The remaining items are "Not confirmed", never "Removed". They do not count as a miss, and are first in line next time. |
 | Stopped by you | Nothing is written. |
 | The newest snapshot cannot be read | The run stops and names the file. It does not start over as a first edition. |
@@ -321,10 +364,12 @@ All built from `codemason_gui::material`. The new parts are a choice card
 | Depth    [ Shallow |  Standard  | Deep ]                     |
 | Up to 23 searches and 52 pages. Web search stops at 5 min.   |
 |                                                              |
+| Published [ Last 6 months         v ]                        |
+| Since 25 June 2026. Pages without a date are left out.       |
+|                                                              |
 | v Options                                                    |
 |   Alternatives   [Ford Puma x] [add...]                      |
 |   Properties     [boot size x] [add...]                      |
-|   Published      [ Any time            v ]                   |
 |   [ ] Also search this project's files      (Report only)    |
 |   Name           [ small-suvs-uk ]                           |
 |                                                              |
@@ -336,6 +381,11 @@ All built from `codemason_gui::material`. The new parts are a choice card
   "top 5", "best"; "what's new", "track", "changes"). It never switches by itself.
 - For a tracker, Alternatives is hidden and Properties reads "Details to record".
 - The line under Depth comes from the depth table, plus any number in the topic.
+- Published shows for every type and starts at "Any time". The choices are the last 7 days,
+  30 days, 3 months, 6 months, 1 year, and Custom, which takes a span such as `45d`. The
+  line under it shows the cut-off date, and is hidden for "Any time".
+- For a tracker with a schedule longer than the span, the Schedule form warns: "This runs
+  monthly but reads only the last 7 days."
 - The Advanced tabs go. Section 12 covers the typed options.
 
 ### 9.2 Check the list
@@ -467,14 +517,14 @@ Everything stays in `research/<name>/`.
 
 ```
 /research create <name> <topic> [--type report|compare|track]
-                 [--depth shallow|standard|deep]
+                 [--depth shallow|standard|deep] [--age <span>]
                  [--alternative <name>]... [--property <text>]... [--no-review]
 /research update <name>
 /research export <name> [--format pdf|docx|html] [--update]
 ```
 
 - `cdmn research create` takes the same flags. `POST /research` takes `type`,
-  `alternatives` and `properties`.
+  `alternatives` and `properties`, next to the `max_age` it already has.
 - `--alternative` needs `--type compare`. `--property` needs compare or track.
 - Comparison and Tracker honour the flags that steer searching and reading: `--age`, the
   site filters, `--papers`, `--use-pdf`, `--web-time`, `--max-search-calls`, the fetch and
@@ -545,7 +595,10 @@ model reply is used as a file name, URL or command.
 7. During a run the card is never silent for more than 20 seconds without saying
    what it is waiting for.
 
-Checks 2 to 7 are automated tests. Check 1 also needs one live run with a real model
+8. With `--age`, no page outside the span backs a finding, cell or new item, for all three
+   types. The one exception is an earlier tracker item's own page.
+
+Checks 2 to 8 are automated tests. Check 1 also needs one live run with a real model
 and search key, because a stub cannot show that real pages give good options.
 
 ## 15. Calls made in this design
@@ -557,6 +610,8 @@ These were not discussed. Change any of them at approval.
 - `/research update` keeps a comparison's approved list.
 - The first tracker run produces no newsletter.
 - A tracker watches at most five details per item, and never drops an earlier item.
+- `--age` is a span counted back from each run, not a pair of fixed dates. A tracker still
+  re-reads its earlier items' own pages when they are older than the span.
 - `/research continue` does not apply to Comparison or Tracker.
 - Report-only flags are refused when typed, and ignored when a collection supplies them.
 - Expert options leave the dialog completely. There is no Advanced section.
