@@ -31,8 +31,8 @@ pub use storage::{
     PrReviewState, ProjectSessions, RequestKey, RequestProblem, RunCostSummaryRow, SCHEMA_VERSION,
     SESSION_NOTICES_MAX, SessionKind, SessionRequest, SessionRow, SessionSearchParams,
     SidebarSection, Storage, TaskDerived, TaskRow, TaskUpdateParams, TaskView, TriggerRuleRow,
-    WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus, compute_task_dag,
-    decrypt_key, detect_cycle, encrypt_key,
+    WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    compute_task_dag, decrypt_key, detect_cycle, encrypt_key,
 };
 
 // Automation run-history types (spec `openhands` T-016; FR-018). Re-exported

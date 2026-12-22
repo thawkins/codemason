@@ -132,6 +132,21 @@ pub struct RunReport {
     pub waiting: Vec<WaitingApproval>,
 }
 
+/// A run as shown in a list of runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunHead {
+    /// The run's id.
+    pub id: String,
+    /// Workflow name.
+    pub name: String,
+    /// Folder the steps run in.
+    pub working_dir: String,
+    /// Where it stands.
+    pub status: DisplayStatus,
+    /// When the run was created, in epoch milliseconds.
+    pub started_ms: i64,
+}
+
 /// An approval that waits for a decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingApproval {
@@ -509,6 +524,34 @@ impl WorkflowService {
         Ok(reports)
     }
 
+    /// Like [`Self::runs`], but with only what a list shows, so that it can
+    /// be asked often.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkflowError::Internal`] when storage fails.
+    pub async fn run_heads(&self, limit: usize) -> Result<Vec<RunHead>, WorkflowError> {
+        let stale_before = self.stale_before();
+        let heads = self
+            .processor
+            .storage_op(move |s| s.workflow_run_heads(None, limit))
+            .await?;
+        Ok(heads
+            .into_iter()
+            .map(|head| RunHead {
+                status: display_status(
+                    head.status,
+                    is_live(head.owner.as_deref(), head.heartbeat_ms, stale_before),
+                    head.has_waiting_step,
+                ),
+                id: head.id,
+                name: head.name,
+                working_dir: head.working_dir,
+                started_ms: head.started_ms,
+            })
+            .collect())
+    }
+
     /// One run, by its id or enough of its start to be unique; `None` for the
     /// newest run that was started in this service's folder.
     ///
@@ -523,10 +566,12 @@ impl WorkflowService {
             None => {
                 let folder = self.working_dir.display().to_string();
                 self.processor
-                    .storage_op(move |s| {
-                        let mut runs = s.workflow_runs(usize::MAX)?.into_iter();
-                        Ok(runs.find(|row| row.working_dir == folder))
-                    })
+                    .storage_op(
+                        move |s| match s.workflow_run_heads(Some(&folder), 1)?.first() {
+                            Some(head) => s.workflow_run(&head.id),
+                            None => Ok(None),
+                        },
+                    )
                     .await?
                     .ok_or_else(|| {
                         let why = "no workflow has been started in this folder";
@@ -613,7 +658,20 @@ impl WorkflowService {
     }
 
     fn is_live(&self, row: &WorkflowRunRow) -> bool {
-        is_live(row, self.stale_before())
+        is_live(row.owner.as_deref(), row.heartbeat_ms, self.stale_before())
+    }
+
+    /// Whether `folder`, as stored with a run, is the folder of this service:
+    /// only then can the run be continued here.
+    #[must_use]
+    pub fn owns_folder(&self, folder: &str) -> bool {
+        // Canonical paths, so that links and a Windows `\\?\` prefix do not
+        // make one folder look like two. A folder that cannot be resolved is
+        // compared as stored.
+        let canonical = |path: &std::path::Path| {
+            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        canonical(std::path::Path::new(folder)) == canonical(&self.working_dir)
     }
 
     /// Refuse a request that would continue `row` from another folder. The
@@ -621,14 +679,7 @@ impl WorkflowService {
     /// the folder of the process that advances them, so a run advanced from a
     /// folder other than its own would run under another project's rules.
     fn ensure_own_folder(&self, row: &WorkflowRunRow) -> Result<(), WorkflowError> {
-        // Canonical paths, so that links and a Windows `\\?\` prefix do not
-        // make one folder look like two. A folder that cannot be resolved is
-        // compared as stored.
-        let canonical = |path: &std::path::Path| {
-            std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-        };
-        let own = std::path::Path::new(&row.working_dir);
-        if canonical(own) == canonical(&self.working_dir) {
+        if self.owns_folder(&row.working_dir) {
             return Ok(());
         }
         Err(WorkflowError::Refused(format!(
@@ -672,8 +723,23 @@ fn already_ended(row: &WorkflowRunRow) -> WorkflowError {
 
 /// Whether a runner owns the run and was heard of since `stale_before`, the
 /// same test as storage makes for a claim.
-fn is_live(row: &WorkflowRunRow, stale_before: i64) -> bool {
-    row.owner.is_some() && row.heartbeat_ms >= stale_before
+fn is_live(owner: Option<&str>, heartbeat_ms: i64, stale_before: i64) -> bool {
+    owner.is_some() && heartbeat_ms >= stale_before
+}
+
+/// Where a run stored as `status` stands. `live` is what [`is_live`] says and
+/// `has_waiting_step` whether an approval waits.
+fn display_status(status: WorkflowRunStatus, live: bool, has_waiting_step: bool) -> DisplayStatus {
+    match status {
+        WorkflowRunStatus::Running if live => DisplayStatus::Running,
+        WorkflowRunStatus::Running => DisplayStatus::Interrupted,
+        // Every decision is made, but nobody went on with the run.
+        WorkflowRunStatus::Waiting if !has_waiting_step => DisplayStatus::Interrupted,
+        WorkflowRunStatus::Waiting => DisplayStatus::Waiting,
+        WorkflowRunStatus::Completed => DisplayStatus::Completed,
+        WorkflowRunStatus::Failed => DisplayStatus::Failed,
+        WorkflowRunStatus::Cancelled => DisplayStatus::Cancelled,
+    }
 }
 
 /// Read what the run `row` needs to continue.
@@ -700,16 +766,11 @@ fn read_report(
 ) -> anyhow::Result<RunReport> {
     let steps = storage.workflow_steps(&row.id)?;
     let waiting = waiting_approvals(&row, &steps);
-    let status = match row.status {
-        WorkflowRunStatus::Running if is_live(&row, stale_before) => DisplayStatus::Running,
-        WorkflowRunStatus::Running => DisplayStatus::Interrupted,
-        // Every decision is made, but nobody went on with the run.
-        WorkflowRunStatus::Waiting if waiting.is_empty() => DisplayStatus::Interrupted,
-        WorkflowRunStatus::Waiting => DisplayStatus::Waiting,
-        WorkflowRunStatus::Completed => DisplayStatus::Completed,
-        WorkflowRunStatus::Failed => DisplayStatus::Failed,
-        WorkflowRunStatus::Cancelled => DisplayStatus::Cancelled,
-    };
+    let status = display_status(
+        row.status,
+        is_live(row.owner.as_deref(), row.heartbeat_ms, stale_before),
+        !waiting.is_empty(),
+    );
     Ok(RunReport {
         run: row,
         status,

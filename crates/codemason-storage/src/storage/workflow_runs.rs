@@ -71,6 +71,27 @@ pub struct WorkflowRunRow {
     pub ended_ms: Option<i64>,
 }
 
+/// What a list of runs needs of one run, without the stored texts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowRunHead {
+    /// Unique run id.
+    pub id: String,
+    /// Workflow name.
+    pub name: String,
+    /// Folder the steps run in.
+    pub working_dir: String,
+    /// Where the run stands.
+    pub status: WorkflowRunStatus,
+    /// Token of the runner that owns the run; `None` when parked or ended.
+    pub owner: Option<String>,
+    /// When the owner last reported being alive.
+    pub heartbeat_ms: i64,
+    /// When the run was created.
+    pub started_ms: i64,
+    /// Whether an approval still waits for a decision.
+    pub has_waiting_step: bool,
+}
+
 /// Where a workflow run stands.
 ///
 /// A run whose owner died still reads [`Self::Running`]; its old heartbeat is
@@ -690,6 +711,36 @@ impl Storage {
         Ok(rows)
     }
 
+    /// The `limit` most recently started runs, newest first, of `folder`
+    /// only when one is given. The folder is compared as stored.
+    ///
+    /// Leaves out the stored texts and step outputs, which can be large, for
+    /// callers that list runs often.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the query fails.
+    pub fn workflow_run_heads(
+        &self,
+        folder: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<WorkflowRunHead>> {
+        let conn = lock_conn_read!(self)?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, name, working_dir, status, owner, heartbeat_ms, started_ms, \
+             EXISTS (SELECT 1 FROM workflow_steps \
+                     WHERE run_id = workflow_runs.id AND status = 'waiting') \
+             AS has_waiting_step \
+             FROM workflow_runs WHERE ?1 IS NULL OR working_dir = ?1 \
+             ORDER BY started_ms DESC, rowid DESC LIMIT ?2",
+        )?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = stmt
+            .query_map(params![folder, limit], head_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     /// The runs whose id starts with exactly `prefix`, newest first.
     ///
     /// # Errors
@@ -781,6 +832,20 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<WorkflowRunRow> {
         agent_starts: row.get("agent_starts")?,
         started_ms: row.get("started_ms")?,
         ended_ms: row.get("ended_ms")?,
+    })
+}
+
+/// Maps a row of [`Storage::workflow_run_heads`].
+fn head_from_row(row: &Row<'_>) -> rusqlite::Result<WorkflowRunHead> {
+    Ok(WorkflowRunHead {
+        id: row.get("id")?,
+        name: row.get("name")?,
+        working_dir: row.get("working_dir")?,
+        status: row.get("status")?,
+        owner: row.get("owner")?,
+        heartbeat_ms: row.get("heartbeat_ms")?,
+        started_ms: row.get("started_ms")?,
+        has_waiting_step: row.get("has_waiting_step")?,
     })
 }
 

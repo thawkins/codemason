@@ -27,8 +27,8 @@ use codemason_agent::workflow::{
     WorkflowService, split_note,
 };
 use codemason_storage::{
-    CancelOutcome, DecideOutcome, SessionKind, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
-    WorkflowStepStatus,
+    CancelOutcome, DecideOutcome, NewWorkflowRun, SessionKind, WorkflowRunRow, WorkflowRunStatus,
+    WorkflowStepRow, WorkflowStepStatus,
 };
 use codemason_tools_core::bash::{safe_session_id, state_file_path};
 use codemason_types::message::Message;
@@ -254,6 +254,19 @@ fn waits(step: &str, message: &str) -> WaitingApproval {
     WaitingApproval {
         step: step.to_string(),
         message: message.to_string(),
+    }
+}
+
+/// A run record written straight to storage, with no runner behind it.
+fn stored_run(id: &str, working_dir: &str) -> NewWorkflowRun {
+    NewWorkflowRun {
+        id: id.into(),
+        name: "flow".into(),
+        source: "{}".into(),
+        inputs_json: "{}".into(),
+        working_dir: working_dir.into(),
+        run_session_id: "run-session".into(),
+        starter_session_id: None,
     }
 }
 
@@ -601,6 +614,80 @@ async fn continues_only_from_the_folder_it_started_in() {
     assert_eq!(handle.wait().await, RunEnd::Completed);
     assert!(w.path("marker").exists());
     assert!(!elsewhere.path().join("marker").exists());
+}
+
+/// A run of another folder that cannot be read must not stand in the way.
+#[tokio::test]
+async fn latest_status_reads_only_its_own_folder() {
+    let w = world_on_file(&folder(), vec![]);
+    let handle = w
+        .start(&flow(json!({ "ask": approval() }), json!([])))
+        .await;
+    let run = handle.run_id.clone();
+    assert_eq!(handle.wait().await, RunEnd::Waiting);
+    w.storage
+        .insert_workflow_run(&stored_run("other", "/elsewhere"), "o", now() + 1_000)
+        .unwrap();
+    w.sql("UPDATE workflow_runs SET status = 'bogus' WHERE id = 'other'");
+
+    let report = w.service.status(None).await.unwrap();
+
+    assert_eq!(report.run.id, run);
+    assert_eq!(report.status, DisplayStatus::Waiting);
+}
+
+/// The list and the report of one run never disagree on where it stands.
+#[tokio::test]
+async fn run_heads_show_the_same_status_as_reports() {
+    use DisplayStatus::{Completed, Interrupted, Running, Waiting};
+
+    let w = world(vec![]);
+    let working_dir = w.dir.path().display().to_string();
+    let insert = |id: &str, heartbeat_ms: i64| {
+        w.storage
+            .insert_workflow_run(&stored_run(id, &working_dir), "o", heartbeat_ms)
+            .unwrap();
+    };
+    insert("live", now());
+    insert("stale", an_hour_ago());
+    insert("completed", now());
+    w.storage
+        .end_workflow_run("completed", "o", WorkflowRunStatus::Completed, None, now())
+        .unwrap();
+    for id in ["waiting", "decided"] {
+        insert(id, now());
+        w.storage
+            .start_workflow_step(id, "o", "ask", WorkflowStepStatus::Waiting, false, now())
+            .unwrap()
+            .unwrap();
+        assert!(w.storage.park_workflow_run(id, "o", 0).unwrap());
+    }
+    w.storage
+        .decide_workflow_step("decided", "ask", "approved", "", now())
+        .unwrap();
+
+    let heads = w.service.run_heads(10).await.unwrap();
+
+    let mut shown = BTreeMap::new();
+    for head in &heads {
+        let report = w.service.status(Some(&head.id)).await.unwrap();
+        assert_eq!(head.status, report.status, "{}", head.id);
+        assert_eq!(head.name, report.run.name);
+        assert_eq!(head.working_dir, report.run.working_dir);
+        assert_eq!(head.started_ms, report.run.started_ms);
+        assert!(w.service.owns_folder(&head.working_dir));
+        shown.insert(head.id.as_str(), head.status.as_str());
+    }
+    let expected = [
+        ("completed", Completed),
+        ("decided", Interrupted),
+        ("live", Running),
+        ("stale", Interrupted),
+        ("waiting", Waiting),
+    ];
+    let expected: BTreeMap<_, _> = expected.map(|(id, s)| (id, s.as_str())).into();
+    assert_eq!(shown, expected);
+    assert!(!w.service.owns_folder("/elsewhere"));
 }
 
 #[tokio::test]

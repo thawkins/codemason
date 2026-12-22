@@ -9,7 +9,7 @@ use std::sync::Barrier;
 
 use codemason_storage::{
     CancelOutcome, DecideOutcome, Heartbeat, NewWorkflowRun, SCHEMA_VERSION, SessionKind, Storage,
-    WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
+    WorkflowRunHead, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow, WorkflowStepStatus,
 };
 
 const START: i64 = 1_000;
@@ -663,6 +663,61 @@ fn runs_are_listed_newest_first() {
     };
     assert_eq!(ids(10), ["new", "mid", "old"]);
     assert_eq!(ids(2), ["new", "mid"]);
+}
+
+#[test]
+fn run_heads_filter_by_folder_and_count() {
+    let storage = Storage::open_in_memory().unwrap();
+    for (id, folder, started) in [("a1", "a", 1), ("b1", "b", 2), ("a2", "a", 3)] {
+        let run = NewWorkflowRun {
+            working_dir: folder.into(),
+            ..new_run(id)
+        };
+        storage.insert_workflow_run(&run, "o", started).unwrap();
+    }
+    let ids = |folder, limit| {
+        storage
+            .workflow_run_heads(folder, limit)
+            .unwrap()
+            .into_iter()
+            .map(|head| head.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(Some("a"), 1), ["a2"]);
+    assert_eq!(ids(Some("a"), 5), ["a2", "a1"]);
+    assert_eq!(ids(None, 2), ["a2", "b1"]);
+
+    // Only an approval that still waits counts.
+    for (run, status) in [
+        ("a1", WorkflowStepStatus::Waiting),
+        ("b1", WorkflowStepStatus::Running),
+        ("a2", WorkflowStepStatus::Waiting),
+    ] {
+        storage
+            .start_workflow_step(run, "o", "ask", status, false, START)
+            .unwrap()
+            .unwrap();
+    }
+    storage
+        .decide_workflow_step("a2", "ask", "approved", "", START)
+        .unwrap();
+
+    let heads = storage.workflow_run_heads(None, 3).unwrap();
+    let waiting: Vec<_> = heads.iter().map(|head| head.has_waiting_step).collect();
+    assert_eq!(waiting, [false, false, true]);
+    assert_eq!(
+        heads[2],
+        WorkflowRunHead {
+            id: "a1".into(),
+            name: "release".into(),
+            working_dir: "a".into(),
+            status: WorkflowRunStatus::Running,
+            owner: Some("o".into()),
+            heartbeat_ms: 1,
+            started_ms: 1,
+            has_waiting_step: true,
+        }
+    );
 }
 
 #[test]
