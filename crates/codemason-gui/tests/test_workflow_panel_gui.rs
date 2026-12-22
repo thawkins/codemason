@@ -678,6 +678,26 @@ fn opening_the_pane_again_brings_it_to_the_front() {
 }
 
 #[test]
+fn a_pane_shown_again_does_not_take_the_keyboard() {
+    let mut rig = rig();
+    rig.type_draft();
+    rig.tab_to(Role::Button, APPROVE);
+    // Another pane covers it, and its button goes away meanwhile.
+    rig.harness.state_mut().app_mut().diff_pane.shown = true;
+    rig.harness.run_steps(3);
+    let front = |rig: &Rig| rig.harness.state().layout().panel_state(&PaneId::Workflow);
+    assert_eq!(front(&rig), craft_ui::docking::PanelState::Open, "covered");
+    rig.approve_elsewhere("accept");
+    let focused = |rig: &Rig| rig.harness.ctx.memory(|m| m.focused());
+    assert_eq!(focused(&rig), None);
+
+    rig.harness.state_mut().app_mut().workflow_pane.raise = true;
+    rig.harness.run_steps(3);
+    assert_eq!(front(&rig), craft_ui::docking::PanelState::Front);
+    assert_eq!(focused(&rig), None, "nobody gave it the keyboard");
+}
+
+#[test]
 fn closing_the_pane_clears_its_flag() {
     let mut app = support::make_app();
     app.workflow_pane.shown = true;

@@ -135,6 +135,7 @@ enum Request {
 /// * `app` - the App whose `workflow_pane` is shown.
 /// * `palette` - the colours.
 pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
+    forget_keyboard_while_hidden(ui.ctx());
     let blocked = app.workflow_actions_blocked();
     let pane = &mut app.workflow_pane;
     let mut request = None;
@@ -260,6 +261,24 @@ fn keyboard_slot() -> Id {
 /// The egui memory slot that says that [`take_keyboard`] was called.
 fn taken_slot() -> Id {
     Id::unique("codemason_workflow_keyboard_taken")
+}
+
+/// Forget which control had the keyboard when the pane was not drawn in the
+/// frame before this one, for example behind another tab. The person has left
+/// it, so [`keep_keyboard`] must not claim the keyboard when it is shown again.
+/// Call it before the pane is drawn.
+fn forget_keyboard_while_hidden(ctx: &egui::Context) {
+    let frame = ctx.cumulative_frame_nr();
+    let slot = Id::unique("codemason_workflow_drawn");
+    ctx.data_mut(|d| {
+        let drawn: Option<u64> = d.get_temp(slot);
+        // A frame can have more than one pass.
+        if !drawn.is_some_and(|drawn| drawn == frame || drawn + 1 == frame) {
+            d.remove::<Id>(keyboard_slot());
+            d.remove::<bool>(taken_slot());
+        }
+        d.insert_temp(slot, frame);
+    });
 }
 
 /// Give the keyboard to the step list, or to what the pane has instead of it
