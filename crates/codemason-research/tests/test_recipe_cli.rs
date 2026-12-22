@@ -185,7 +185,10 @@ async fn test_continue_is_refused_and_points_to_update() {
     let report = std::fs::read_dir(&path)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|p| p.extension().is_some_and(|e| e == "md"))
+        .find(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name.starts_with("RESEARCH-") && name.ends_with(".md")
+        })
         .unwrap();
     let text = std::fs::read_to_string(&report).unwrap();
     let typed = text.replacen("---\n", "---\ntype: track\n", 1);
