@@ -423,15 +423,16 @@ impl PluginSession {
     /// * `args` - the call's arguments.
     /// * `surface` - the surface this session registered into.
     ///
-    /// # Errors
+    /// # Returns
     ///
-    /// Returns the plugin's failure; see [`PluginManager::execute_tool`].
+    /// The tool's result, and whether this call unloaded the plugin; see
+    /// [`PluginManager::execute_tool`].
     pub fn execute_tool(
         &mut self,
         registry_name: &str,
         args: serde_json::Value,
         surface: &mut impl PluginSurface,
-    ) -> Result<codemason_tools_core::ToolOutput, PluginError> {
+    ) -> (Result<codemason_tools_core::ToolOutput, PluginError>, bool) {
         let owner = self
             .registrations
             .iter()
@@ -441,7 +442,7 @@ impl PluginSession {
         if unloaded && let Some(plugin_id) = owner {
             self.deregister(&plugin_id, surface);
         }
-        result
+        (result, unloaded)
     }
 
     /// Take everything this session registered for `plugin_id` off `surface`.

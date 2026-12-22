@@ -209,8 +209,10 @@ allocating a fresh script context from the sandbox pool, injecting the host API,
 executing its entry point, and shall record the plugin's lifecycle state as `loaded` or
 `errored` with the cause. Plugins run in one host per open project: the first turn (or
 the app opening the project) starts it, each turn waits for its loads before the tool
-list is built, and it ends when no open session uses the project. Its tools are offered
-only to that project's sessions.
+list is built, and in the app it ends when no open session or running turn uses the
+project (`cdmn serve` keeps it until the server stops). A change of the `plugins`
+settings restarts it at the next turn. Its tools are offered only to that project's
+sessions. The project is the directory whose store the session's `/plugins` commands use.
 
 **FR-009** — When `/plugins list` is invoked, the system shall print one row per
 discovered plugin showing id, name, version, dialect, state (`disabled`, `enabled`,

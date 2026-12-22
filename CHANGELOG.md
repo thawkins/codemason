@@ -24,7 +24,8 @@
   run only inside `/plugins` commands, so the agent never saw the tools. Each
   open project now runs its plugins in a host of its own, in the app,
   `cdmn run` and `cdmn serve`: the tools are offered as `plugin_<id>_<tool>`,
-  ask for permission by default, and stay in the project the plugin belongs to.
+  ask for permission by default (sub-agents that run without prompts excepted),
+  and stay in the project the plugin belongs to.
   Adding, removing, enabling or disabling a plugin applies to every open
   project without a restart. A plugin that comes with a cloned repository still
   does nothing until you enable it. Slash commands that a plugin defines in
@@ -74,6 +75,9 @@
 - A plugin tool call is limited by `plugins.max_execution_ms` (5 seconds) as
   documented. It used to get the entry point's `max_entry_ms` (10 seconds), and
   changing `max_execution_ms` had no effect.
+- Three failed calls in a row unload a plugin only in the session host where they
+  happened. The count was shared, so failures in one project could unload the
+  working copy in another.
 - `/tools list`, the Context panel and the prompt preview show the tools of the
   focused project. They showed the launch project's, so another project's MCP
   tools were missing.

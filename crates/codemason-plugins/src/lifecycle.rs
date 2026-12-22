@@ -71,6 +71,9 @@ pub struct LoadedPlugin {
     /// The installed content's digest when the plugin loaded, so a reinstall
     /// under the same id is noticed (see [`PluginManager::unload_stale`]).
     content_digest: Option<String>,
+    /// Failed calls in a row since this copy loaded. The ledger's count is shared
+    /// by every session that runs the plugin, so it cannot decide for one of them.
+    consecutive_failures: u32,
     /// Live sandbox context; `Some` only while `state == Loaded` and the
     /// plugin contributed JavaScript (a non-JS plugin loads inertly with no
     /// context).
@@ -420,9 +423,12 @@ impl PluginManager {
             return false;
         };
         let store = tracked.store.clone();
-        // Read back outside the update, so a ledger that cannot be written still
-        // trips the threshold.
-        let mut consecutive_failures = 0;
+        tracked.consecutive_failures = if ok {
+            0
+        } else {
+            tracked.consecutive_failures.saturating_add(1)
+        };
+        let consecutive_failures = u64::from(tracked.consecutive_failures);
         if let Err(e) = StoreLedger::update(&store, |ledger| {
             let counters = &mut ledger.state_mut(plugin_id).counters;
             counters.tool_invocations += 1;
@@ -432,7 +438,6 @@ impl PluginManager {
                 counters.tool_failures += 1;
                 counters.consecutive_failures += 1;
             }
-            consecutive_failures = counters.consecutive_failures;
         }) {
             tracing::warn!(
                 plugin = plugin_id,
@@ -545,6 +550,7 @@ impl PluginManager {
                 calls: HostCalls::new(),
                 store: store.to_path_buf(),
                 content_digest,
+                consecutive_failures: 0,
                 context: None,
             });
         };
@@ -604,6 +610,7 @@ impl PluginManager {
             calls,
             store: store.to_path_buf(),
             content_digest,
+            consecutive_failures: 0,
             context: Some(context),
         })
     }
@@ -642,6 +649,7 @@ impl PluginManager {
                     calls: HostCalls::new(),
                     store: store.to_path_buf(),
                     content_digest: None,
+                    consecutive_failures: 0,
                     context: None,
                 }
             });

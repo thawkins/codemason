@@ -1961,7 +1961,7 @@ impl SessionProcessor {
     /// exits. A no-op when no MCP client was ever published. Idempotent and
     /// best-effort: teardown must never fail on a wedged server.
     pub async fn shutdown_mcp(&self) {
-        self.retain_plugin_hosts(|_| false);
+        self.plugin_hosts.close_all();
         // Other projects' servers (spec MULTISESSION M8) first.
         let projects: Vec<ProjectToolRegistry> = self
             .project_tool_registries
@@ -2607,7 +2607,7 @@ impl SessionProcessor {
                 None => Arc::clone(&self.tool_registry),
             }
         };
-        self.plugin_hosts.layer(&root, registry)
+        self.plugin_hosts.layer(working_dir, registry)
     }
 
     /// The tool registry of a stored session's project; the base registry for a
@@ -2624,9 +2624,17 @@ impl SessionProcessor {
     }
 
     /// Starts loading the enabled plugins of the project `working_dir` is in,
-    /// unless its host is open already (spec `plugins` FR-008). Returns at once;
-    /// a turn waits for the result through [`Self::plugins_ready`].
-    pub fn open_plugin_host(&self, working_dir: &std::path::Path) {
+    /// unless its host is open already (spec `plugins` FR-008). Changed plugin
+    /// settings restart it. Returns at once; a turn waits for the result through
+    /// [`Self::plugins_ready`].
+    ///
+    /// # Returns
+    ///
+    /// A lease that keeps the project open for as long as it is held.
+    pub fn open_plugin_host(
+        &self,
+        working_dir: &std::path::Path,
+    ) -> crate::plugin_host::PluginLease {
         let root = PathBuf::from(codemason_storage::project_root(
             &working_dir.display().to_string(),
         ));
@@ -2635,7 +2643,8 @@ impl SessionProcessor {
             .plugins
             .clone()
             .unwrap_or_default();
-        self.plugin_hosts.open(&root, &config, &self.tool_registry);
+        self.plugin_hosts
+            .open(working_dir, &config, &self.tool_registry)
     }
 
     /// Opens the plugin host of `working_dir`'s project when needed and waits
@@ -2646,28 +2655,39 @@ impl SessionProcessor {
     ///
     /// * `session_id` - the session that is shown what the plugins report.
     /// * `working_dir` - that session's working directory.
-    pub async fn plugins_ready(&self, session_id: &str, working_dir: &std::path::Path) {
-        self.open_plugin_host(working_dir);
-        let root = PathBuf::from(codemason_storage::project_root(
-            &working_dir.display().to_string(),
-        ));
+    ///
+    /// # Returns
+    ///
+    /// A lease that keeps the project open for as long as it is held.
+    pub async fn plugins_ready(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+    ) -> crate::plugin_host::PluginLease {
+        let lease = self.open_plugin_host(working_dir);
         self.plugin_hosts
-            .loaded(&root, session_id, &self.event_bus)
+            .loaded(working_dir, session_id, &self.event_bus)
             .await;
-        // A lazy-load epoch keeps the catalogue it started with, so a plugin
-        // tool that appeared since would stay unreachable until a compaction.
+        // A lazy-load epoch keeps the definitions it started with, so a plugin
+        // tool that appeared or changed its parameters since would stay
+        // unreachable or outdated until a compaction.
         let adopted = self.adopted_sets();
         let outdated = adopted.get(session_id).is_some_and(|set| {
             self.tool_registry_for(working_dir)
-                .list()
+                .definitions()
                 .iter()
-                .any(|name| {
-                    name.starts_with("plugin_") && set.catalogue().bundle_of(name).is_none()
+                .filter(|tool| tool.name.starts_with("plugin_"))
+                .any(|tool| {
+                    set.catalogue().bundle_of(&tool.name).is_none()
+                        || set
+                            .definition(&tool.name)
+                            .is_some_and(|held| held.parameters != tool.parameters)
                 })
         });
         if outdated {
             adopted.remove_set(session_id);
         }
+        lease
     }
 
     /// Makes every open project adopt a change to the installed or enabled
@@ -2679,10 +2699,14 @@ impl SessionProcessor {
         }
     }
 
-    /// Closes the plugin host of every project whose root `keep` rejects. A turn
-    /// that is still running keeps its plugins until it ends.
-    pub fn retain_plugin_hosts(&self, keep: impl Fn(&std::path::Path) -> bool) {
-        self.plugin_hosts.retain(keep);
+    /// Closes the plugin host of every project that no session uses any more. A
+    /// project with a running turn stays open.
+    ///
+    /// # Arguments
+    ///
+    /// * `open_dirs` - the working directories of the open sessions.
+    pub fn close_unused_plugin_hosts(&self, open_dirs: &[PathBuf]) {
+        self.plugin_hosts.close_unused(open_dirs);
     }
 
     /// Connects a project's own MCP servers and gives its sessions a tool
@@ -3100,7 +3124,10 @@ impl SessionProcessor {
         // model/provider, unusable key, client construction failure) is an
         // unrecoverable provider-stage error - terminate an active loop with
         // status `error` and surface the reason; no retry of the stage.
-        let turn = match self.prepare_client(session_id, &user_msg.id, agent).await {
+        let turn = match self
+            .prepare_client(session_id, &user_msg.id, agent, &cancel_flag)
+            .await
+        {
             Ok(turn) => turn,
             Err(e) => {
                 self.terminate_loop_on_fatal_error(session_id, &e, None)

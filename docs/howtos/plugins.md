@@ -524,12 +524,15 @@ enable or disable tries it again.
 
 Each open project with an enabled JavaScript plugin has one plugin host: a
 background thread that loads the plugins once and keeps them, with their
-variables, until no open session uses the project. A user-global plugin
-therefore has separate state in each project.
+variables. In the app that lasts until no open session uses the project and no
+turn is running in it; `cdmn serve` keeps it until the server stops. A
+user-global plugin therefore has separate state in each project, and starts
+afresh when the `plugins` settings in `codemason.json` change.
 
 - A turn waits for its project's plugins to finish loading, then offers their
   tools as `plugin_<id>_<tool>` under the permission `plugin:<id>`, which asks
-  by default.
+  by default. Sub-agents that run without prompts are not asked for these tools
+  either; add a deny rule to stop them.
 - Calls in one project run one at a time.
 - `codemason.message.*` text appears in the session as a notice, and
   `codemason.log` text goes to the application log.

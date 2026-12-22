@@ -6,9 +6,11 @@
 //! and the rest of the program talks to it over a channel. Calls run one at a
 //! time; the sandbox time limit bounds each of them.
 //!
-//! [`PluginHosts`] keeps the hosts by project root and adds a project's plugin
-//! tools to the registry its sessions use. The shared base registry never holds
-//! them, so a plugin stored in one project is not offered in another.
+//! [`PluginHosts`] keeps the hosts by project and adds a project's plugin tools
+//! to the registry its sessions use. The shared base registry never holds them,
+//! so a plugin stored in one project is not offered in another. A project here
+//! is the directory whose `.codemason/plugins` a session's `/plugins` commands
+//! use ([`codemason_plugins::project_store_root`]), so the two always agree.
 //!
 //! A host stops when nothing refers to it any more: the tools handed to a turn
 //! keep it alive, so closing a project does not break a running turn.
@@ -102,7 +104,7 @@ impl PluginHost {
         let thread_shared = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("plugin-host".to_string())
-            .spawn(move || run_host(dirs, config, reserved, &inbox, thread_shared))?;
+            .spawn(move || run_host(dirs, config, reserved, inbox, thread_shared))?;
         Ok(Self { requests, shared })
     }
 
@@ -140,11 +142,14 @@ fn run_host(
     dirs: StoreDirs,
     config: codemason_config::PluginsConfig,
     reserved: ReservedNames,
-    inbox: &mpsc::Receiver<Request>,
+    inbox: mpsc::Receiver<Request>,
     shared: Arc<Shared>,
 ) {
     let end = EndOfThread(shared);
     let shared = &end.0;
+    // Dropped before `end`, so that a sync sent while the thread ends either
+    // fails or is counted down by `end`; no turn waits for it forever.
+    let inbox = inbox;
     let mut surface = HostSurface {
         reserved,
         tools: BTreeMap::new(),
@@ -165,14 +170,14 @@ fn run_host(
                 if reply.is_closed() {
                     continue;
                 }
-                let result = session
-                    .execute_tool(&tool, args, &mut surface)
+                let (result, unloaded) = session.execute_tool(&tool, args, &mut surface);
+                let result = result
                     .map(|output| ToolOutput {
                         content: output.content,
                         metadata: output.metadata,
                     })
                     .map_err(anyhow::Error::new);
-                if result.is_err() && !surface.tools.contains_key(&tool) {
+                if unloaded {
                     tracing::warn!(tool, "plugin unloaded after repeated failures");
                     shared.published.lock().messages.push(format!(
                         "Plugin tool '{tool}' failed too often, so its plugin was unloaded."
@@ -335,11 +340,20 @@ impl Tool for HostedPluginTool {
     }
 }
 
+/// Keeps a project's plugins running between the lookups of one turn, even when
+/// no open session uses the project.
+#[derive(Debug)]
+pub struct PluginLease(#[allow(dead_code, reason = "held, never read")] Arc<()>);
+
 /// One project's entry in [`PluginHosts`].
 #[derive(Debug, Default)]
 struct ProjectPlugins {
+    /// The settings `host` was decided with; `None` when it must be decided again.
+    config: Option<codemason_config::PluginsConfig>,
     /// `None` when the project had no enabled plugin to run.
     host: Option<Arc<PluginHost>>,
+    /// Shared with every [`PluginLease`] on the project.
+    in_use: Arc<()>,
     /// The last registry built by [`PluginHosts::layer`].
     layered: Option<Layered>,
 }
@@ -360,7 +374,7 @@ impl std::fmt::Debug for Layered {
     }
 }
 
-/// The plugin hosts of the open projects, by project root.
+/// The plugin hosts of the open projects, by plugin store root.
 ///
 /// The `Default` value runs no plugins: a processor that was not given
 /// [`PluginHosts::new`] (a test's, say) never executes what the user installed.
@@ -386,31 +400,27 @@ impl PluginHosts {
         }
     }
 
-    /// Opens the host of the project at `root` unless it is open already.
-    /// Returns before the plugins have loaded.
+    /// Opens the host of `working_dir`'s project, unless it is open already with
+    /// the same settings. Returns before the plugins have loaded.
     pub(crate) fn open(
         &self,
-        root: &Path,
+        working_dir: &Path,
         config: &codemason_config::PluginsConfig,
         base: &ToolRegistry,
-    ) {
-        {
-            let mut projects = self.projects.lock();
-            // A removed checkout (a finished sub-agent's worktree) has no one
-            // to close it.
-            projects.retain(|open, _| open.as_path() == root || open.exists());
-            if projects.contains_key(root) {
-                return;
-            }
+    ) -> PluginLease {
+        let root = codemason_plugins::project_store_root(working_dir);
+        // Held while the stores are scanned, so an enable that happens meanwhile
+        // finds the project in the map.
+        let mut projects = self.projects.lock();
+        // A removed checkout has no one to close it.
+        projects.retain(|open, _| *open == root || open.exists());
+        let project = projects.entry(root.clone()).or_default();
+        if project.config.as_ref() != Some(config) {
+            project.host = self.start(&root, config, base);
+            project.layered = None;
+            project.config = Some(config.clone());
         }
-        let host = self.start(root, config, base);
-        self.projects
-            .lock()
-            .entry(root.to_path_buf())
-            .or_insert(ProjectPlugins {
-                host,
-                layered: None,
-            });
+        PluginLease(Arc::clone(&project.in_use))
     }
 
     /// Starts a host when a plugin with JavaScript is enabled for `root`.
@@ -451,17 +461,21 @@ impl PluginHosts {
         }
     }
 
-    /// Waits for the plugins of the project at `root`, then shows `session_id`
+    /// Waits for the plugins of `working_dir`'s project, then shows `session_id`
     /// what they said while loading.
-    pub(crate) async fn loaded(&self, root: &Path, session_id: &str, event_bus: &EventBus) {
-        let host = self
-            .projects
-            .lock()
-            .get(root)
-            .and_then(|project| project.host.clone());
-        if let Some(host) = host {
+    pub(crate) async fn loaded(&self, working_dir: &Path, session_id: &str, event_bus: &EventBus) {
+        let root = codemason_plugins::project_store_root(working_dir);
+        let current = || {
+            let projects = self.projects.lock();
+            projects.get(&root).and_then(|project| project.host.clone())
+        };
+        while let Some(host) = current() {
             host.loaded().await;
             host.show_messages(session_id, event_bus);
+            // Changed settings replace the host; then wait for the new one.
+            if current().is_none_or(|now| Arc::ptr_eq(&now, &host)) {
+                return;
+            }
         }
     }
 
@@ -473,31 +487,43 @@ impl PluginHosts {
     /// they may need one now.
     pub(crate) fn sync(&self) -> Vec<PathBuf> {
         let mut without_host = Vec::new();
-        self.projects
-            .lock()
-            .retain(|root, project| match &project.host {
-                Some(host) => {
-                    host.sync();
-                    true
-                }
+        for (root, project) in self.projects.lock().iter_mut() {
+            match &project.host {
+                Some(host) => host.sync(),
                 None => {
+                    project.config = None;
                     without_host.push(root.clone());
-                    false
                 }
-            });
+            }
+        }
         without_host
     }
 
-    /// Closes the projects whose root `keep` rejects.
-    pub(crate) fn retain(&self, keep: impl Fn(&Path) -> bool) {
-        self.projects.lock().retain(|root, _| keep(root));
+    /// Closes every project that none of `open_dirs` is in and no turn is using.
+    pub(crate) fn close_unused(&self, open_dirs: &[PathBuf]) {
+        let open: BTreeSet<PathBuf> = open_dirs
+            .iter()
+            .map(|dir| codemason_plugins::project_store_root(dir))
+            .collect();
+        self.projects
+            .lock()
+            .retain(|root, project| open.contains(root) || Arc::strong_count(&project.in_use) > 1);
     }
 
-    /// `base` plus the plugin tools of the project at `root`, or `base` itself
+    /// Closes every project.
+    pub(crate) fn close_all(&self) {
+        self.projects.lock().clear();
+    }
+
+    /// `base` plus the plugin tools of `working_dir`'s project, or `base` itself
     /// when there are none.
-    pub(crate) fn layer(&self, root: &Path, base: Arc<ToolRegistry>) -> Arc<ToolRegistry> {
+    pub(crate) fn layer(&self, working_dir: &Path, base: Arc<ToolRegistry>) -> Arc<ToolRegistry> {
         let mut projects = self.projects.lock();
-        let Some(project) = projects.get_mut(root) else {
+        if projects.is_empty() {
+            return base;
+        }
+        let Some(project) = projects.get_mut(&codemason_plugins::project_store_root(working_dir))
+        else {
             return base;
         };
         let Some(host) = &project.host else {

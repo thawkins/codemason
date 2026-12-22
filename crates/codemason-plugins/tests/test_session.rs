@@ -502,6 +502,7 @@ fn session_sync_reloads_a_reinstalled_plugin() {
             serde_json::json!({}),
             &mut surface,
         )
+        .0
         .expect("call");
     assert_eq!(output.content, "rain");
 }
@@ -524,6 +525,7 @@ fn session_execute_tool_deregisters_an_auto_unloaded_plugin() {
         assert!(surface.tools.contains("plugin_broken_boom"));
         session
             .execute_tool("plugin_broken_boom", serde_json::json!({}), &mut surface)
+            .0
             .expect_err("handler throws");
     }
     assert!(surface.tools.is_empty(), "auto-unload removes the tool");
@@ -568,10 +570,43 @@ fn session_tool_call_uses_the_execution_limit() {
     let started = std::time::Instant::now();
     session
         .execute_tool("plugin_slow_spin", serde_json::json!({}), &mut surface)
+        .0
         .expect_err("the call must time out");
     assert!(
         started.elapsed() < std::time::Duration::from_secs(3),
         "stopped after {:?}",
         started.elapsed()
     );
+}
+
+/// The ledger is shared by every session that runs a plugin; the failures of one
+/// must not unload the healthy copy of another.
+#[test]
+fn session_failures_elsewhere_do_not_unload_this_copy() {
+    let tree = TempTree::new("separate-failures");
+    write_plugin(
+        &tree,
+        "flaky",
+        r#"codemason.register_tool({ name: "fail", description: "d", handler: function(){ throw new Error("no"); } });"#,
+    );
+    set_ledger_enabled(&tree, "flaky", true);
+    let start = |surface: &mut TestSurface| {
+        PluginSession::start(
+            tree.dirs(),
+            codemason_config::PluginsConfig::default(),
+            surface,
+        )
+    };
+    let (mut one, mut two) = (TestSurface::default(), TestSurface::default());
+    let mut first = start(&mut one);
+    let mut second = start(&mut two);
+    let call = |session: &mut PluginSession, surface: &mut TestSurface| {
+        session
+            .execute_tool("plugin_flaky_fail", serde_json::json!({}), surface)
+            .1
+    };
+
+    let unloaded: Vec<bool> = (0..3).map(|_| call(&mut first, &mut one)).collect();
+    assert_eq!(unloaded, [false, false, true]);
+    assert!(!call(&mut second, &mut two), "its first failure");
 }

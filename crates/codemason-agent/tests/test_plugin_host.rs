@@ -142,6 +142,29 @@ fn context(dir: &Path) -> ToolContext {
     tool_context::tool_context(storage, "s1", dir.to_path_buf())
 }
 
+fn offers(processor: &SessionProcessor, dir: &Path, name: &str) -> bool {
+    processor.tool_registry_for(dir).get(name).is_some()
+}
+
+/// Replaces the settings, as an edit of `codemason.json` would.
+fn set_plugins_config(processor: &SessionProcessor, plugins: PluginsConfig) {
+    let mut config = Config::default();
+    config.plugins = Some(plugins);
+    let mut cached = processor.cached_config.lock();
+    cached.as_mut().expect("pinned config").config = Arc::new(config);
+}
+
+/// The notices published so far.
+fn notices(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<String> {
+    let mut notices = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let Event::AgentNotice { message, .. } = event {
+            notices.push(message);
+        }
+    }
+    notices
+}
+
 /// Calls tool `name` as a turn in `dir` would.
 async fn call(
     processor: &SessionProcessor,
@@ -216,7 +239,7 @@ async fn test_plugin_host_ignores_a_plugin_only_its_repository_enables() {
     let env = Env::new("untrusted");
     let project = env.project("cloned");
     let store = project_store(&project);
-    write_plugin(&store, "greeter", GREET);
+    let dir = write_plugin(&store, "greeter", GREET);
     StoreLedger::update(&store, |ledger| ledger.state_mut("greeter").enabled = true)
         .expect("repository ledger");
     let processor = processor(None, PluginsConfig::default());
@@ -229,6 +252,12 @@ async fn test_plugin_host_ignores_a_plugin_only_its_repository_enables() {
             .get("plugin_greeter_greet")
             .is_none()
     );
+
+    // Enabling it on this machine is all that was missing.
+    env.set_enabled("greeter", &dir, true);
+    processor.sync_plugin_hosts();
+    processor.plugins_ready("s1", &project).await;
+    assert!(offers(&processor, &project, "plugin_greeter_greet"));
 }
 
 #[tokio::test]
@@ -326,7 +355,7 @@ async fn test_plugin_host_closes_with_its_project() {
     processor.plugins_ready("s1", &project).await;
     let running_turn = processor.tool_registry_for(&project);
 
-    processor.retain_plugin_hosts(|_| false);
+    processor.close_unused_plugin_hosts(&[]);
 
     assert!(
         processor
@@ -382,6 +411,16 @@ async fn test_plugin_host_shows_plugin_messages_in_the_session() {
     );
 }
 
+fn tester() -> AgentInfo {
+    let mut agent = AgentInfo::new("tester", "tests plugin tools");
+    agent.model = Some(ModelRef {
+        provider_id: "ollama".to_string(),
+        model_id: "qwen3:latest".to_string(),
+    });
+    agent.max_steps = Some(5);
+    agent
+}
+
 /// Runs one turn in `project` and returns the tool names each request carried.
 async fn run_turn(
     processor: &SessionProcessor,
@@ -389,12 +428,7 @@ async fn run_turn(
     session_id: &str,
 ) -> Vec<Vec<String>> {
     provider.shared_captured.lock().expect("captured").clear();
-    let mut agent = AgentInfo::new("tester", "tests plugin tools");
-    agent.model = Some(ModelRef {
-        provider_id: "ollama".to_string(),
-        model_id: "qwen3:latest".to_string(),
-    });
-    agent.max_steps = Some(5);
+    let agent = tester();
     processor
         .process_message(
             session_id,
@@ -488,5 +522,247 @@ async fn test_plugin_host_enabled_mid_session_joins_the_lazy_catalogue() {
         after.epoch(),
         later.epoch(),
         "one new epoch, not one per turn"
+    );
+}
+
+/// `/plugins` keeps a project's plugins under the session's working directory,
+/// which need not be the repository root.
+#[tokio::test]
+async fn test_plugin_host_uses_the_store_of_the_working_directory() {
+    let env = Env::new("subdirectory");
+    let project = env.project("a");
+    let sub = project.join("sub");
+    let dir = write_plugin(&project_store(&sub), "greeter", GREET);
+    env.set_enabled("greeter", &dir, true);
+    let processor = processor(None, PluginsConfig::default());
+
+    processor.plugins_ready("s1", &sub).await;
+    processor.plugins_ready("s2", &project).await;
+
+    assert!(offers(&processor, &sub, "plugin_greeter_greet"));
+    assert!(!offers(&processor, &project, "plugin_greeter_greet"));
+}
+
+/// A turn in a project no open session shows (a sub-agent's, an automation's)
+/// keeps its plugins while the app closes unused projects.
+#[tokio::test]
+async fn test_plugin_host_stays_open_while_a_turn_uses_it() {
+    let env = Env::new("lease");
+    let project = env.project("a");
+    let dir = write_plugin(&project_store(&project), "greeter", GREET);
+    env.set_enabled("greeter", &dir, true);
+    let processor = processor(None, PluginsConfig::default());
+    let lease = processor.plugins_ready("s1", &project).await;
+
+    processor.close_unused_plugin_hosts(&[]);
+    assert!(offers(&processor, &project, "plugin_greeter_greet"));
+
+    drop(lease);
+    processor.close_unused_plugin_hosts(&[]);
+    assert!(!offers(&processor, &project, "plugin_greeter_greet"));
+}
+
+/// Only the call that unloads a plugin says so.
+#[tokio::test]
+async fn test_plugin_host_reports_an_unload_once() {
+    let env = Env::new("unload-notice");
+    let project = env.project("a");
+    let greeter = write_plugin(&project_store(&project), "greeter", GREET);
+    let flaky = write_plugin(
+        &project_store(&project),
+        "flaky",
+        r#"codemason.register_tool({ name: "fail", description: "d", handler: function(){ throw new Error("no"); } });"#,
+    );
+    env.set_enabled("greeter", &greeter, true);
+    env.set_enabled("flaky", &flaky, true);
+    let processor = processor(None, PluginsConfig::default());
+    processor.plugins_ready("s1", &project).await;
+    let running_turn = processor.tool_registry_for(&project);
+    let mut events = processor.event_bus.subscribe();
+    let ctx = ToolContext {
+        event_bus: Arc::clone(&processor.event_bus),
+        ..context(&project)
+    };
+
+    let fail = running_turn.get("plugin_flaky_fail").expect("tool");
+    for _ in 0..5 {
+        fail.execute(serde_json::json!({}), &ctx)
+            .await
+            .expect_err("handler throws");
+    }
+    assert_eq!(
+        notices(&mut events),
+        ["Plugin tool 'plugin_flaky_fail' failed too often, so its plugin was unloaded."]
+    );
+
+    env.set_enabled("greeter", &greeter, false);
+    processor.sync_plugin_hosts();
+    processor.plugins_ready("s1", &project).await;
+    notices(&mut events);
+    let greet = running_turn.get("plugin_greeter_greet").expect("tool");
+    greet
+        .execute(serde_json::json!({ "who": "ada" }), &ctx)
+        .await
+        .expect_err("disabled meanwhile");
+    assert_eq!(notices(&mut events), Vec::<String>::new());
+}
+
+/// An open project follows edits of the `plugins` settings, the master switch
+/// included, from its next turn on.
+#[tokio::test]
+async fn test_plugin_host_follows_changed_settings() {
+    let env = Env::new("settings");
+    let project = env.project("a");
+    let dir = write_plugin(&project_store(&project), "greeter", GREET);
+    env.set_enabled("greeter", &dir, true);
+    let processor = processor(None, PluginsConfig::default());
+    processor.plugins_ready("s1", &project).await;
+    assert!(offers(&processor, &project, "plugin_greeter_greet"));
+
+    set_plugins_config(
+        &processor,
+        PluginsConfig {
+            enabled: false,
+            ..PluginsConfig::default()
+        },
+    );
+    processor.plugins_ready("s1", &project).await;
+    assert!(!offers(&processor, &project, "plugin_greeter_greet"));
+
+    set_plugins_config(&processor, PluginsConfig::default());
+    processor.plugins_ready("s1", &project).await;
+    assert!(offers(&processor, &project, "plugin_greeter_greet"));
+}
+
+/// Cancelling a turn that waits for a slow plugin ends it at once.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_plugin_host_cancelled_turn_stops_waiting() {
+    let env = Env::new("cancel");
+    let project = env.project("a");
+    let dir = write_plugin(&project_store(&project), "slow", "while(true){}");
+    env.set_enabled("slow", &dir, true);
+    let processor = processor(
+        Some(ScriptedProvider::default()),
+        PluginsConfig {
+            max_entry_ms: 8_000,
+            ..PluginsConfig::default()
+        },
+    );
+    let session = processor
+        .session_manager
+        .create_session(project)
+        .expect("session");
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let later = Arc::clone(&cancel);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        later.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+
+    let started = std::time::Instant::now();
+    let _ = processor // INTENTIONAL: only the time matters
+        .process_message(&session.id, "go", &tester(), cancel)
+        .await;
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(4),
+        "ended after {:?}",
+        started.elapsed()
+    );
+}
+
+/// A deny rule for `plugin:<id>` stops the call before the plugin runs.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_plugin_host_tool_obeys_a_deny_rule() {
+    use codemason_config::permission::{Permission, PermissionAction, PermissionRule};
+
+    let env = Env::new("denied");
+    let project = env.project("a");
+    let dir = write_plugin(&project_store(&project), "greeter", GREET);
+    env.set_enabled("greeter", &dir, true);
+    let provider = ScriptedProvider::default();
+    *provider.replies.lock().expect("replies") = vec![
+        ScriptedReply::ToolCallNamed {
+            name: "plugin_greeter_greet",
+            args: r#"{"who":"ada"}"#.to_string(),
+        },
+        ScriptedReply::TextOnly("done"),
+    ];
+    let mut processor = processor(Some(provider.clone()), PluginsConfig::default());
+    processor.auto_approve = false;
+    *processor.permission_checker.write() = PermissionChecker::new(vec![PermissionRule {
+        permission: Permission::Custom("plugin:greeter".to_string()),
+        pattern: None,
+        action: PermissionAction::Deny,
+    }]);
+    let session = processor
+        .session_manager
+        .create_session(project)
+        .expect("session");
+
+    let mut events = processor.event_bus.subscribe();
+
+    run_turn(&processor, &provider, &session.id).await;
+
+    // An unanswered prompt ends in a refusal too, so rule it out.
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, Event::PermissionRequested { .. }),
+            "the rule did not match, so the call prompted"
+        );
+    }
+
+    let sent = format!(
+        "{:?}",
+        provider.shared_captured.lock().expect("captured")[1]
+    );
+    assert!(!sent.contains("hello ada"), "the plugin ran: {sent}");
+}
+
+/// With lazy tool loading on, a reinstalled plugin's new parameters replace the
+/// ones the session started with.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_plugin_host_reinstall_updates_the_lazy_definition() {
+    let env = Env::new("lazy-reinstall");
+    let project = env.project("a");
+    let store = project_store(&project);
+    let dir = write_plugin(&store, "greeter", GREET);
+    env.set_enabled("greeter", &dir, true);
+    let provider = ScriptedProvider::default();
+    let processor = processor(Some(provider.clone()), PluginsConfig::default());
+    let session = processor
+        .session_manager
+        .create_session(project)
+        .expect("session");
+    codemason_config::tools_lazy_load::set_mode(LazyLoadMode::On);
+
+    run_turn(&processor, &provider, &session.id).await;
+    write_plugin(
+        &store,
+        "greeter",
+        &GREET.replace(
+            r#"{ type: "object" }"#,
+            r#"{ type: "object", properties: { who: { type: "string" } } }"#,
+        ),
+    );
+    for ledger in [env.global_store(), store] {
+        StoreLedger::update(&ledger, |ledger| {
+            ledger.state_mut("greeter").content_digest = Some("reinstalled".to_string());
+        })
+        .expect("ledger");
+    }
+    processor.sync_plugin_hosts();
+    run_turn(&processor, &provider, &session.id).await;
+    let set = processor.adopted_sets().get(&session.id).expect("set");
+    codemason_config::tools_lazy_load::set_mode(LazyLoadMode::Off);
+
+    let held = set.definition("plugin_greeter_greet").expect("definition");
+    assert!(
+        held.parameters.to_string().contains("who"),
+        "{}",
+        held.parameters
     );
 }

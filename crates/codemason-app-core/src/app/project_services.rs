@@ -174,7 +174,7 @@ impl App {
             Some(services) => services,
             None => self.open_project_services(&new_root),
         };
-        self.session_processor.open_plugin_host(&new_root);
+        self.session_processor.open_plugin_host(&self.cwd_path);
         self.code_index = services.code_index;
         self.code_index_watch_session = services.watch_session;
         self.code_index_enabled = services.code_index_enabled;
@@ -327,8 +327,13 @@ impl App {
             .filter(|root| **root != launch && !in_use.contains(*root))
             .cloned()
             .collect();
-        self.session_processor
-            .retain_plugin_hosts(|root| *root == *launch || in_use.contains(root));
+        let open_dirs: Vec<PathBuf> = std::iter::once(&self.session)
+            .chain(self.background.iter())
+            .map(|view| view.directory.clone())
+            .chain([self.cwd_path.clone()])
+            .chain(std::env::current_dir())
+            .collect();
+        self.session_processor.close_unused_plugin_hosts(&open_dirs);
         for root in unused {
             if let Some(services) = self.project_services.remove(&root) {
                 services.stop();
