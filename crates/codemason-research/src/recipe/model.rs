@@ -58,6 +58,14 @@ pub enum RecipeError {
         /// The first day of the `--age` time span, when the run has one.
         since: Option<String>,
     },
+    /// Only one option is left to compare.
+    #[error(
+        "Only one option was found, {name}, and a comparison needs two. Name more in the topic."
+    )]
+    OneOption {
+        /// The option.
+        name: String,
+    },
     /// The run was stopped.
     #[error("research run cancelled")]
     Cancelled,
@@ -192,6 +200,28 @@ impl RecipeModel {
         })
     }
 
+    /// Do `work` unless the run is stopped, which drops it at its next await
+    /// point. For work that does not watch the cancel handle, such as a search.
+    ///
+    /// # Errors
+    /// [`RecipeError::Cancelled`] as soon as the run is stopped, also when it
+    /// was before the call.
+    pub async fn unless_cancelled<R>(
+        &self,
+        work: impl Future<Output = R>,
+    ) -> Result<R, RecipeError> {
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => Err(RecipeError::Cancelled),
+            // The stop may have come during the last step of the work.
+            result = work => if self.cancel.is_cancelled() {
+                Err(RecipeError::Cancelled)
+            } else {
+                Ok(result)
+            },
+        }
+    }
+
     /// Change the open asks and show the oldest one left, if any.
     fn update_asks<R>(&self, change: impl FnOnce(&mut OpenAsks) -> R) -> R {
         let mut asks = self.asks.lock().unwrap_or_else(PoisonError::into_inner);
@@ -239,8 +269,9 @@ impl Drop for ShownAsk<'_> {
 /// fence that holds JSON. Otherwise the text is searched for whole, outermost
 /// values, and exactly one of them may fit `T`: a draft before the final list,
 /// or a `[]` in a remark, must not pass for the answer. For the same reason a
-/// fence of JSON beside one that opens like JSON but is broken or never closed
-/// is refused.
+/// fence of JSON is refused beside one that may hold the answer but is broken:
+/// one that is never closed, or is tagged `json` or opens like JSON and does
+/// not parse. An empty `json` fence refuses the reply on its own.
 ///
 /// When a value in the text is cut off or malformed the reply is refused, so
 /// that a complete piece inside it is not taken for the whole. A `[` that
@@ -252,13 +283,22 @@ fn read_json<T: DeserializeOwned>(reply: &str) -> Option<T> {
     let mut fenced = Vec::new();
     let mut broken = false;
     for fence in fences(reply) {
+        if fence.json && fence.text.trim().is_empty() {
+            return None;
+        }
         match json_value(&fence.text) {
             Some(value) if fence.closed => fenced.push(value),
-            _ => broken |= fence.text.trim_start().starts_with(['{', '[']),
+            _ => {
+                broken |=
+                    !fence.closed || fence.json || fence.text.trim_start().starts_with(['{', '[']);
+            }
         }
     }
+    if broken && !fenced.is_empty() {
+        return None;
+    }
     if fenced.len() == 1 {
-        return fenced.pop().filter(|_| !broken).and_then(fit);
+        return fenced.pop().and_then(fit);
     }
     let mut found = None;
     let mut rest = reply;
@@ -288,9 +328,12 @@ fn json_value(text: &str) -> Option<Value> {
         .filter(|value: &Value| value.is_object() || value.is_array())
 }
 
-/// The content of one code fence.
+/// One code fence.
 struct Fence {
+    /// Its content, with any JSON on the line that opens it.
     text: String,
+    /// It is tagged `json`.
+    json: bool,
     /// It has an end fence; the last one of a cut-off reply may not.
     closed: bool,
 }
@@ -300,20 +343,36 @@ fn fences(reply: &str) -> Vec<Fence> {
     let mut fences: Vec<Fence> = Vec::new();
     for line in reply.lines() {
         let open = fences.last_mut().filter(|fence| !fence.closed);
-        match (line.trim_start().starts_with("```"), open) {
-            (true, Some(fence)) => fence.closed = true,
-            (true, None) => fences.push(Fence {
-                text: String::new(),
-                closed: false,
-            }),
-            (false, Some(fence)) => {
+        match (line.trim_start().strip_prefix("```"), open) {
+            (Some(_), Some(fence)) => fence.closed = true,
+            (Some(info), None) => fences.push(open_fence(info)),
+            (None, Some(fence)) => {
                 fence.text.push_str(line);
                 fence.text.push('\n');
             }
-            (false, None) => {}
+            (None, None) => {}
         }
     }
     fences
+}
+
+/// The fence opened by a line with `info` after its backticks: a tag, content
+/// that belongs on the next line, or both.
+fn open_fence(info: &str) -> Fence {
+    let (info, closed) = match info.trim_end().strip_suffix("```") {
+        Some(info) => (info, true),
+        None => (info, false),
+    };
+    let (tag, content) = info.split_at(info.find(['{', '[']).unwrap_or(info.len()));
+    let json = tag
+        .split_whitespace()
+        .next()
+        .is_some_and(|tag| tag.eq_ignore_ascii_case("json"));
+    Fence {
+        text: format!("{content}\n"),
+        json,
+        closed,
+    }
 }
 
 /// `value` as a `T`, or `None` when it has another shape.

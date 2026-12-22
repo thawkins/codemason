@@ -436,10 +436,29 @@ async fn test_ask_json_refuses_a_draft_fence_before_a_broken_one() {
         "```json\n[{\"name\":\"a\"}, {\"name\":]\n```",
         "```json\n[{\"name\":\"a\"}, {\"name\":",
         "```\n{\"name\": a}\n```",
+        // Cut off right after the fence was opened.
+        "```json",
+        "```json\n",
+        "```",
+        // JSON on the line that opens the fence.
+        "```json [{\"name\":\"a\"}]\n```",
+        "```json [{\"name\":\"a\"}]```",
+        "```json [{\"name\":\"a\"}, {\"na",
+        "```[{\"name\":\"a\"},\n{\"name\":]\n```",
+        // JSON after other text in the fence.
+        "```json\n// the final list\n[{\"name\":\"a\"}, {\"na",
+        "```\nFinal list:\n[{\"name\":",
+        "```json\n// the final list\n[{\"name\":\"a\"}]\n```",
+        "```JSON\nnone\n```",
     ] {
         let reply = format!("{draft}Final:\n{broken}");
         assert_eq!(first_reply::<Vec<Item>>(&reply).await, None, "{reply}");
     }
+    // The draft need not be in a fence, or be the only one.
+    let bare = "Draft: [{\"name\":\"x\"}]\n```json";
+    assert_eq!(first_reply::<Vec<Item>>(bare).await, None);
+    let two = format!("{draft}```json\n{{\"note\":1}}\n```\n```json");
+    assert_eq!(first_reply::<Vec<Item>>(&two).await, None);
     // Neither a fence of something else nor a missing end fence is a reason
     // to ask again.
     let reply = format!("{draft}```sh\nls\n```");

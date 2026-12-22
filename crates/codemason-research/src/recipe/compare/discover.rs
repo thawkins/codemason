@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use futures::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 
-use super::understand::{DEFAULT_RANKING, described, list_or_none};
-use super::{Brief, REPLY_RULES, name_key, names_in};
+use super::understand::{DEFAULT_RANKING, described};
+use super::{Brief, REPLY_RULES, fenced, name_key, names_in};
 use crate::recipe::depth_plan::{ComparePlan, MAX_ALTERNATIVES};
 use crate::recipe::events::RecipeEvent;
 use crate::recipe::evidence::{Evidence, VALUE_CHARS, clean_name, fenced_page, site_of};
@@ -75,7 +75,8 @@ pub struct Pick {
 /// What [`discover`] found.
 #[derive(Debug, Clone)]
 pub struct Discovery {
-    /// The options to compare: the user's first, then the best picks.
+    /// The options to compare, at least two: the user's first, then the best
+    /// picks.
     pub chosen: Vec<Alternative>,
     /// Options found but not chosen.
     pub also_seen: Vec<Alternative>,
@@ -128,14 +129,15 @@ pub fn needs_search(brief: &Brief) -> bool {
 
 /// How many options the comparison holds: the number in the prompt, else the
 /// depth's, never fewer than the user named and never above
-/// [`MAX_ALTERNATIVES`]. The user's own options are part of the number.
+/// [`MAX_ALTERNATIVES`]. It takes two to compare, so "the top 1" gives 2. The
+/// user's own options are part of the number.
 #[must_use]
 pub fn options_wanted(brief: &Brief, plan: &ComparePlan) -> usize {
     brief
         .count
         .unwrap_or(plan.alternatives)
         .max(brief.named.len())
-        .clamp(1, MAX_ALTERNATIVES)
+        .clamp(2, MAX_ALTERNATIVES)
 }
 
 /// The options to compare, and those seen but not chosen.
@@ -242,14 +244,34 @@ pub fn apply_picks(
 /// * `plan` - the depth's limits.
 /// * `observer` - receives the progress.
 ///
+/// When the web gives no option and the user named at least two, those are the
+/// result, with a note that says why nothing was added.
+///
 /// # Errors
+/// [`RecipeError::Cancelled`] as soon as the run is stopped, whatever was
+/// found, and the errors of [`RecipeModel::ask_json`] for the queries and the
+/// picks. With fewer than two options named by the user also
 /// [`RecipeError::NothingInWindow`] when `--age` left no page,
 /// [`RecipeError::NoPages`] when there is none for another reason,
-/// [`RecipeError::NoOptions`] when the pages name no option and the user none
-/// either, and the errors of [`RecipeModel::ask_json`]. A page whose options
-/// cannot be extracted is skipped with a note; its error is returned only when
-/// every page fails.
+/// [`RecipeError::NoOptions`] when the pages name no option,
+/// [`RecipeError::OneOption`] when there is only one in all, and the error of
+/// the first page when extraction fails on every page. A page that fails
+/// beside others that do not is skipped with a note.
 pub async fn discover(
+    web: &WebGatherer,
+    model: &RecipeModel,
+    brief: &Brief,
+    plan: &ComparePlan,
+    observer: &Arc<dyn SessionObserver>,
+) -> Result<Discovery, RecipeError> {
+    // Also ends a search that is under way, and comes before a result.
+    model
+        .unless_cancelled(find_options(web, model, brief, plan, observer))
+        .await?
+}
+
+/// [`discover`] without its watch on the run's cancel handle.
+async fn find_options(
     web: &WebGatherer,
     model: &RecipeModel,
     brief: &Brief,
@@ -269,25 +291,48 @@ pub async fn discover(
         });
     }
     let queries = plan_queries(model, brief, plan.discovery_queries).await?;
-    let (pages, outside_span) = read_pages(web, brief, plan, &queries, observer).await?;
+    let (read, outside_span) = read_pages(web, brief, plan, &queries, observer).await;
     let mut notes = Vec::new();
-    let tally = tally(extract_all(model, brief, &pages, &mut notes).await?);
+    let mut found = Vec::new();
+    let (pages, nothing) = match read {
+        Err(e) => (Vec::new(), Some(e)),
+        Ok(pages) => match extract_all(model, brief, &pages, &mut notes).await {
+            Err(e @ (RecipeError::Cancelled | RecipeError::NoModel)) => return Err(e),
+            Err(e) => (pages, Some(e)),
+            Ok(options) if options.is_empty() => {
+                let since = web.age_window().map(|window| window.cutoff_date());
+                (pages, Some(RecipeError::NoOptions { since }))
+            }
+            Ok(options) => {
+                found = options;
+                (pages, None)
+            }
+        },
+    };
+    if let Some(e) = nothing {
+        if brief.named.len() < 2 {
+            return Err(e);
+        }
+        tracing::warn!(error = %e, "research: no options added to the user's");
+        notes.push(format!(
+            "No options were added to yours, because {}.",
+            why_nothing(&e)
+        ));
+    }
+    let tally = tally(found);
     let picks = if tally.is_empty() {
         Vec::new()
     } else {
         pick(model, brief, &tally, wanted).await?
     };
     let (chosen, also_seen) = apply_picks(&tally, &picks, brief, wanted);
-    if chosen.is_empty() {
-        return Err(RecipeError::NoOptions {
-            since: web.age_window().map(|window| window.cutoff_date()),
+    if let [only] = chosen.as_slice() {
+        return Err(RecipeError::OneOption {
+            name: only.name.clone(),
         });
     }
     if chosen.len() < wanted {
-        let found = match chosen.len() {
-            1 => "Only 1 option was found".to_string(),
-            found => format!("Only {found} options were found"),
-        };
+        let found = format!("Only {} options were found", chosen.len());
         notes.push(match brief.count {
             Some(_) => format!("{found}; you asked for {wanted}."),
             None => format!("{found}; a comparison at this depth looks for {wanted}."),
@@ -301,6 +346,31 @@ pub async fn discover(
         outside_span,
         notes,
     })
+}
+
+/// Why discovery added nothing, for a note in the report. The model's own
+/// message stays in the log.
+fn why_nothing(error: &RecipeError) -> String {
+    match error {
+        RecipeError::NothingInWindow { since } => {
+            format!("no page published since {since} was found")
+        }
+        RecipeError::NoOptions { since: Some(since) } => {
+            format!("no page published since {since} names one")
+        }
+        RecipeError::NoOptions { since: None } | RecipeError::OneOption { .. } => {
+            "no page names one".to_string()
+        }
+        RecipeError::BadReply { .. } | RecipeError::Model { .. } => {
+            "the model could not list the options of any page".to_string()
+        }
+        RecipeError::NoPages
+        | RecipeError::NoModel
+        | RecipeError::Cancelled
+        | RecipeError::Snapshot { .. }
+        | RecipeError::Plan { .. }
+        | RecipeError::Io(_) => "no page could be read".to_string(),
+    }
 }
 
 /// The searches to run: the model's, at most `limit`, each kept to the
@@ -317,9 +387,8 @@ async fn plan_queries(
          buying guides naming the options for this comparison. Keep every limit in every \
          query, and look for options by what they are ranked by. When the user already named \
          options, look for their competitors.\n\
-         Reply with a JSON list of strings.\n\n{}Already named: {}\n",
-        described(brief),
-        list_or_none(&brief.named),
+         Reply with a JSON list of strings.\n\nThe comparison:\n{}",
+        described(brief, "Already named", &brief.named),
     );
     let replied: Vec<String> = model
         .ask_json("planning the searches", &system, &prompt)
@@ -350,10 +419,13 @@ async fn plan_queries(
 fn within_limits(mut query: String, brief: &Brief) -> String {
     const SMALL_WORDS: &[&str] = &["a", "an", "the", "in", "on", "of", "for", "to", "with"];
     for limit in &brief.limits {
+        // In lower case, because "UK" keeps to "in the uk".
+        let searched = query.to_lowercase();
         let kept = limit
+            .to_lowercase()
             .split_whitespace()
-            .filter(|word| !SMALL_WORDS.contains(&word.to_lowercase().as_str()))
-            .all(|word| names_in(&query, word));
+            .filter(|word| !SMALL_WORDS.contains(word))
+            .all(|word| names_in(&searched, word));
         if !kept {
             query = format!("{query} {limit}");
         }
@@ -361,15 +433,15 @@ fn within_limits(mut query: String, brief: &Brief) -> String {
     query
 }
 
-/// Search `queries` and read the pages. Returns them with the number of pages
-/// left out by `--age`.
+/// Search `queries` and read the pages. Returns them, or why there is none,
+/// with the number of pages left out by `--age`.
 async fn read_pages(
     web: &WebGatherer,
     brief: &Brief,
     plan: &ComparePlan,
     queries: &[String],
     observer: &Arc<dyn SessionObserver>,
-) -> Result<(Vec<Source>, usize), RecipeError> {
+) -> (Result<Vec<Source>, RecipeError>, usize) {
     let per_query = plan.discovery_pages.max(1);
     let web = web
         .clone()
@@ -385,30 +457,34 @@ async fn read_pages(
     progress.now("searching for options".to_string());
     let result = web
         .gather_with_observer(&brief.subject, per_query * queries.len(), Some(&progress))
-        .await
-        .map_err(|e| {
+        .await;
+    let result = match result {
+        Ok(result) => result,
+        Err(e) => {
             tracing::warn!(error = %e, "research: the search for options could not start");
-            RecipeError::NoPages
-        })?;
+            return (Err(RecipeError::NoPages), 0);
+        }
+    };
     if result.outside_window > 0 {
         progress.count(OUTSIDE_SPAN, result.outside_window);
     }
     if !result.sources.is_empty() {
-        return Ok((result.sources, result.outside_window));
+        return (Ok(result.sources), result.outside_window);
     }
     // The search tool is given the cut-off date too, so a complete search with
     // no hit at all also means that nothing is recent enough.
     let nothing_recent = result.considered_count == 0
         && progress.searched.load(Ordering::Relaxed) == queries.len()
         && !progress.search_stopped.load(Ordering::Relaxed);
-    Err(match web.age_window() {
+    let none = match web.age_window() {
         Some(window) if result.outside_window > 0 || nothing_recent => {
             RecipeError::NothingInWindow {
                 since: window.cutoff_date(),
             }
         }
         Some(_) | None => RecipeError::NoPages,
-    })
+    };
+    (Err(none), result.outside_window)
 }
 
 /// Turns the gatherer's events into the card's counts and "now" line.
@@ -551,9 +627,9 @@ async fn extract_options(
          options the page advises against, options outside the limits, and makers or \
          categories that are not themselves an option.\n\
          Reply with a JSON list of objects, or [] when there is none:\n\
-         [{{\"name\": \"the option\", \"quote\": \"the words on the page\"}}]\n\n{}\n\
-         The page:\n{text}",
-        described(brief),
+         [{{\"name\": \"the option\", \"quote\": \"the words on the page\"}}]\n\n\
+         The comparison:\n{}\n\nThe page:\n{text}",
+        described(brief, "The user's own options", &brief.named),
     );
     let waiting_for = format!("finding options on {}", page_label(page.path_or_url()));
     let mentions: Vec<Mention> = model.ask_json(&waiting_for, &system, &prompt).await?;
@@ -599,12 +675,10 @@ async fn pick(
          When candidates are one of the user's own options under another spelling, add a pick \
          with the user's spelling as its name.\n\
          Reply with a JSON list of objects:\n\
-         [{{\"name\": \"the option\", \"merged\": [the numbers of its candidates]}}]\n\n{}\
-         The user's own options: {}\n\n\
-         The candidates:\n```text\n{}\n```",
-        described(brief),
-        list_or_none(&brief.named),
-        crate::document::neutralise_fenced_body(&candidates.join("\n")),
+         [{{\"name\": \"the option\", \"merged\": [the numbers of its candidates]}}]\n\n\
+         The comparison:\n{}\n\nThe candidates:\n{}",
+        described(brief, "The user's own options", &brief.named),
+        fenced(&candidates.join("\n")),
     );
     model
         .ask_json("picking the options", &system, &prompt)

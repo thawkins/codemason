@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
-use super::{REPLY_RULES, distinct_names, name_key, names_in};
+use super::{REPLY_RULES, distinct_names, fenced, find_name, name_key, names_in};
 use crate::recipe::depth_plan::{MAX_ALTERNATIVES, stated_count};
 use crate::recipe::evidence::{clean_name, clean_value};
 use crate::recipe::kind::RecipeOptions;
@@ -58,7 +58,8 @@ struct Reading {
 /// Read `topic` into a [`Brief`].
 ///
 /// Options and properties given as flags come before those in the prompt. An
-/// option the model reads from the prompt counts only when its words are there.
+/// option the model reads from the prompt counts only when its words are there;
+/// one whose words are there in two places is noted.
 ///
 /// # Arguments
 /// * `model` - the run's model.
@@ -86,28 +87,14 @@ pub async fn understand(
          \"open_ended\": true when it wants options beyond the ones it names, such as their \
          competitors; otherwise false}}\n\
          Use [] for a list it says nothing about. Do not add options or properties of your \
-         own.\n\nThe request:\n```text\n{}\n```",
-        crate::document::neutralise_fenced_body(topic)
+         own.\n\nThe request:\n{}",
+        fenced(topic)
     );
     let reading: Reading = model
         .ask_json("understanding the request", &system, &prompt)
         .await?;
 
-    let mut notes = Vec::new();
-    let (in_prompt, invented): (Vec<_>, Vec<_>) = reading
-        .named
-        .into_iter()
-        .partition(|name| named_by_user(topic, name));
-    let mut named = distinct_names(options.alternatives.iter().chain(&in_prompt));
-    let known: HashSet<String> = named.iter().map(|name| name_key(name)).collect();
-    for name in distinct_names(&invented) {
-        if !known.contains(&name_key(&name)) {
-            notes.push(format!(
-                "\"{name}\" was not taken as one of your options, because the topic does not \
-                 name it in those words."
-            ));
-        }
-    }
+    let (mut named, mut notes) = named_options(topic, &options.alternatives, reading.named);
     if named.len() > MAX_ALTERNATIVES {
         notes.push(format!(
             "You named {} options; the first {MAX_ALTERNATIVES} were used.",
@@ -145,11 +132,136 @@ pub async fn understand(
     })
 }
 
-/// Whether the prompt names `name`: as it is, or in separate words, as "Nissan
-/// Juke and Qashqai" names a Nissan Qashqai.
-fn named_by_user(topic: &str, name: &str) -> bool {
-    names_in(topic, name)
-        || (!name.trim().is_empty() && name.split_whitespace().all(|word| names_in(topic, word)))
+/// The user's options, each once, with the notes about how they were read: the
+/// `flagged` ones, then those of `listed` that `topic` names, in its order.
+///
+/// `listed` is the model's reading. Its order changes nothing.
+fn named_options(
+    topic: &str,
+    flagged: &[String],
+    mut listed: Vec<String>,
+) -> (Vec<String>, Vec<String>) {
+    listed.sort();
+    let items = items(topic);
+    let mut in_topic = Vec::new();
+    let mut elsewhere = Vec::new();
+    for name in distinct_names(&listed) {
+        match find_name(topic, &name).or_else(|| find_short(&items, &name)) {
+            Some(at) => in_topic.push((at, name)),
+            None => elsewhere.push(name),
+        }
+    }
+    // Names in one piece settle first which words are already in use.
+    let whole: Vec<&String> = flagged
+        .iter()
+        .chain(in_topic.iter().map(|(_, name)| name))
+        .collect();
+    let mut notes = Vec::new();
+    let mut in_pieces = Vec::new();
+    for name in elsewhere {
+        if whole.iter().any(|other| name_key(other) == name_key(&name)) {
+            continue;
+        }
+        if let Some(at) = find_in_pieces(&items, &name, &whole) {
+            notes.push(format!(
+                "\"{name}\" was taken as one of your options from separate words of the topic."
+            ));
+            in_pieces.push((at, name));
+        } else {
+            notes.push(format!(
+                "\"{name}\" was not taken as one of your options, because the topic does not \
+                 name it in those words."
+            ));
+        }
+    }
+    in_topic.extend(in_pieces);
+    in_topic.sort();
+    let named = distinct_names(flagged.iter().chain(in_topic.iter().map(|(_, name)| name)));
+    (named, notes)
+}
+
+/// The parts of `topic` between commas and joining words such as "and" and
+/// "vs", as words with their place in it. Articles are left out.
+fn items(topic: &str) -> Vec<Vec<(usize, &str)>> {
+    const JOINING: &[&str] = &["and", "or", "v", "vs", "versus", "with", "against", "to"];
+    const ARTICLES: &[&str] = &["a", "an", "the"];
+    const MARKS: &[char] = &[',', ';', '/', '&'];
+    let mut items = vec![Vec::new()];
+    let mut at = 0;
+    for piece in topic.split_inclusive(|c: char| c.is_whitespace() || MARKS.contains(&c)) {
+        let word = piece.trim_end_matches(|c: char| c.is_whitespace() || MARKS.contains(&c));
+        let plain = word.trim_end_matches('.').to_lowercase();
+        if JOINING.contains(&plain.as_str()) {
+            items.push(Vec::new());
+        } else if !word.is_empty() && !ARTICLES.contains(&plain.as_str()) {
+            items.extend(items.is_empty().then(Vec::new));
+            if let Some(item) = items.last_mut() {
+                item.push((at, word));
+            }
+        }
+        if piece.ends_with(MARKS) {
+            items.push(Vec::new());
+        }
+        at += piece.len();
+    }
+    items.retain(|item| !item.is_empty());
+    items
+}
+
+/// Where the topic has a name of one or two characters in another case, as the
+/// first or last word of an item: people type "go vs r".
+fn find_short(items: &[Vec<(usize, &str)>], name: &str) -> Option<usize> {
+    let key = name_key(name);
+    if key.chars().count() > 2 {
+        return None;
+    }
+    items
+        .iter()
+        .flat_map(|item| [item.first(), item.last()])
+        .flatten()
+        .find(|(_, word)| name_key(word) == key)
+        .map(|(at, _)| *at)
+}
+
+/// Where the topic names `name` in two places, as "Nissan Juke and Qashqai"
+/// names a Nissan Qashqai: an item starts with its last words, and the words
+/// before them are in the option that item follows.
+///
+/// The last words must not be part of an option in `whole`, and the first ones
+/// are not looked for beyond another full option: neither "Nissan Juke and
+/// Ford Puma" nor "Nissan Juke, Ford Puma and Kuga" gives a Nissan Puma or a
+/// Nissan Kuga.
+fn find_in_pieces(items: &[Vec<(usize, &str)>], name: &str, whole: &[&String]) -> Option<usize> {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    (1..words.len()).find_map(|split| {
+        let first = words[..split].join(" ").to_lowercase();
+        let last = words[split..].join(" ").to_lowercase();
+        if whole
+            .iter()
+            .any(|other| names_in(&other.to_lowercase(), &last))
+        {
+            return None;
+        }
+        let last = name_key(&last);
+        let at = items.iter().position(|item| {
+            let mut start = String::new();
+            item.iter().any(|(_, word)| {
+                start.push_str(&name_key(word));
+                start == last
+            })
+        })?;
+        for item in items[..at].iter().rev() {
+            let text: Vec<&str> = item.iter().map(|(_, word)| *word).collect();
+            if names_in(&text.join(" ").to_lowercase(), &first) {
+                return Some(items[at][0].0);
+            }
+            // A single word shares its first words with the item before it.
+            if item.len() > 1 {
+                return None;
+            }
+        }
+        None
+    })
 }
 
 /// What to compare the options on: the user's properties first, in their
@@ -179,10 +291,8 @@ pub async fn propose_properties(
          Reply with a JSON list of objects:\n\
          [{{\"name\": \"a short name\", \"look_for\": \"what to look for on a page, with the \
          unit\", \"better\": \"higher\", \"lower\" or \"judgement\" when it is not a number, \
-         \"weight\": how much it matters, from 1 to 5}}]\n\n{}\
-         The user asked for: {}\n",
-        described(brief),
-        list_or_none(&brief.properties),
+         \"weight\": how much it matters, from 1 to 5}}]\n\nThe comparison:\n{}",
+        described(brief, "The user asked for", &brief.properties),
     );
     let proposed: Vec<Property> = model.ask_json(WAITING_FOR, &system, &prompt).await?;
 
@@ -226,18 +336,20 @@ fn look_for(property: &Property, name: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
-/// The lines of a prompt that say what is compared.
-pub(super) fn described(brief: &Brief) -> String {
-    format!(
-        "Compared: {}\nLimits: {}\nRanked by: {}\n",
+/// The fenced lines of a prompt that say what is compared, and last a line of
+/// the user's `items` under `label`.
+pub(super) fn described(brief: &Brief, label: &str, items: &[String]) -> String {
+    fenced(&format!(
+        "Compared: {}\nLimits: {}\nRanked by: {}\n{label}: {}",
         brief.subject,
         list_or_none(&brief.limits),
         brief.ranked_by,
-    )
+        list_or_none(items),
+    ))
 }
 
 /// `items` in one line, or "none".
-pub(super) fn list_or_none(items: &[String]) -> String {
+fn list_or_none(items: &[String]) -> String {
     if items.is_empty() {
         "none".to_string()
     } else {
