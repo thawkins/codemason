@@ -209,7 +209,12 @@ pub async fn newest_snapshot(
     }))
 }
 
-/// The edition for a run on the day `date`: one after the last of that day.
+/// The edition for a run on the day `date`. It is after every edition on disk.
+///
+/// That is the first of `date`, or one more than the last of that day. When the
+/// newest edition is from a later day, because the clock or the time zone went
+/// back, it is the next one of that later day: an edition before the newest
+/// would never be read again.
 ///
 /// Newsletters (`UPDATE-<edition>.md`) count as well as snapshots. A run that
 /// stopped between writing the two has used its edition, because neither file
@@ -221,8 +226,8 @@ pub async fn newest_snapshot(
 /// * `date` - the day, as `YYYY-MM-DD`.
 ///
 /// # Errors
-/// [`RecipeError::Snapshot`] when `date` is not a day, [`RecipeError::Io`]
-/// when the item's folder cannot be read.
+/// [`RecipeError::Snapshot`] when `date` is not a day or no number is left for
+/// it, [`RecipeError::Io`] when the item's folder cannot be read.
 pub async fn next_edition(
     root: &Path,
     name: &ResearchName,
@@ -235,18 +240,21 @@ pub async fn next_edition(
     if !is_day(date) {
         return Err(unusable(&first, "its date is not a day".to_string()));
     }
-    let last = item_files(root, name)
+    let newest = item_files(root, name)
         .await?
         .iter()
         .filter_map(|file| {
             edition_in(file, "SNAPSHOT-", ".json").or_else(|| edition_in(file, "UPDATE-", ".md"))
         })
-        .filter(|edition| edition.date == date)
         .max();
-    Ok(last.map_or(first, |last| Edition {
-        run: last.run.saturating_add(1),
-        ..last
-    }))
+    let Some(newest) = newest.filter(|newest| *newest >= first) else {
+        return Ok(first);
+    };
+    let run = newest.run.checked_add(1).ok_or_else(|| {
+        let reason = "no edition can follow it on that day".to_string();
+        unusable(&newest, reason)
+    })?;
+    Ok(Edition { run, ..newest })
 }
 
 /// Save `snapshot` for item `name` in one step, and return where it is.

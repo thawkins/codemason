@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
 
-use super::items::{Ending, Found, Matched, TrackItem, add_pages, new_id};
+use super::items::{Ending, Found, Matched, TrackItem, add_endings, add_pages, new_id};
 use super::snapshot::{Edition, SNAPSHOT_VERSION, Snapshot};
 use super::{Dates, parse_day};
 use crate::recipe::evidence::{Evidence, same_value};
@@ -170,13 +170,29 @@ impl Run<'_> {
             self.dates.highest(pages, |page| &page.evidence, keeps)
         };
         let best = highest(pages.iter().collect())?;
-        // An end without a date yields only to news from after the last edition.
         let undated = pages.iter().filter(|page| day(page).is_none()).collect();
-        let is_news = |page: &Found| !page.ended && day(page) > self.since;
         match highest(undated) {
-            Some(end) if !best.ended && end.ended && !pages.iter().any(is_news) => Some(end),
+            Some(end) if !best.ended && end.ended && !self.has_news(pages) => Some(end),
             _ => Some(best),
         }
+    }
+
+    /// Whether a page reports the item as live and is from after the last
+    /// edition's day, which is what an end without a date yields to.
+    fn has_news(&self, pages: &[Found]) -> bool {
+        let day = |page: &Found| self.dates.page(&page.evidence);
+        pages
+            .iter()
+            .any(|page| !page.ended && day(page) > self.since)
+    }
+
+    /// The URLs of the pages without a date that say the item ended.
+    fn undated_ends(&self, pages: &[Found]) -> Vec<String> {
+        pages
+            .iter()
+            .filter(|page| page.ended && self.dates.page(&page.evidence).is_none())
+            .map(|page| page.evidence.url.clone())
+            .collect()
     }
 }
 
@@ -241,6 +257,7 @@ fn settle(
         }
         return item;
     };
+    let undated_ends = run.undated_ends(&pages);
     let is_later = dates.page(&believed.evidence) > end_day(&item, dates);
     match (item.ended, believed.ended) {
         (false, true) => {
@@ -249,7 +266,9 @@ fn settle(
             item.ending = Some(Ending {
                 evidence: evidence.clone(),
                 edition: edition.clone(),
+                undated: Vec::new(),
             });
+            note_undated_ends(&mut item, undated_ends);
             changes.removed.push((item.clone(), evidence));
         }
         (true, true) => {
@@ -259,11 +278,20 @@ fn settle(
             {
                 ending.evidence = believed.evidence.clone();
             }
+            note_undated_ends(&mut item, undated_ends);
         }
-        (true, false) if !is_later => {}
+        (true, false) if !is_later => note_undated_ends(&mut item, undated_ends),
         (back, false) => {
             item.ended = false;
-            item.ending = None;
+            if let Some(ending) = item.ending.take() {
+                let undated = dates.page(&ending.evidence).is_none();
+                let last = undated.then_some(ending.evidence.url);
+                let urls = ending.undated.into_iter().chain(last);
+                add_endings(&mut item.overruled_endings, urls);
+            }
+            if run.has_news(&pages) {
+                add_endings(&mut item.overruled_endings, undated_ends);
+            }
             item.misses = 0;
             item.last_confirmed = edition.clone();
             pages.retain(|page| !page.ended);
@@ -272,7 +300,7 @@ fn settle(
                 pages.iter().map(|page| &page.evidence),
                 dates,
             );
-            let details = update_details(&mut item, &pages, dates);
+            let details = update_details(run, &mut item, &pages);
             if back || !details.is_empty() {
                 changes.changed.push(Change {
                     item: item.clone(),
@@ -287,17 +315,30 @@ fn settle(
     item
 }
 
+/// Add `urls` to those that said the ended `item` ended.
+fn note_undated_ends(item: &mut TrackItem, urls: Vec<String>) {
+    if let Some(ending) = &mut item.ending {
+        add_endings(&mut ending.undated, urls);
+    }
+}
+
 /// Whether `page` has a say in what became of `item`: not when it says that
-/// the live item ended and is older than the latest page about it.
+/// the item ended and was overruled before, or that a live item ended and is
+/// older than the latest page about it.
 fn counts(item: &TrackItem, page: &Found, dates: Dates) -> bool {
-    if item.ended || !page.ended {
+    if !page.ended {
+        return true;
+    }
+    let day = dates.page(&page.evidence);
+    if day.is_none() && item.overruled_endings.contains(&page.evidence.url) {
+        return false;
+    }
+    if item.ended {
         return true;
     }
     let known = item.evidence.iter().chain(item.details.values());
     let known = known.filter_map(|page| dates.page(page)).max();
-    dates
-        .page(&page.evidence)
-        .is_none_or(|day| Some(day) >= known)
+    day.is_none() || day >= known
 }
 
 /// The day after which a page can report an ended item as live again.
@@ -312,7 +353,8 @@ fn end_day(item: &TrackItem, dates: Dates) -> Option<NaiveDate> {
 
 /// Bring the details of `item` up to date with `pages`, and return the changes
 /// by name.
-fn update_details(item: &mut TrackItem, pages: &[Found], dates: Dates) -> Vec<DetailChange> {
+fn update_details(run: &Run<'_>, item: &mut TrackItem, pages: &[Found]) -> Vec<DetailChange> {
+    let Run { edition, dates, .. } = *run;
     let names: BTreeSet<&String> = pages.iter().flat_map(|page| page.details.keys()).collect();
     let mut changes = Vec::new();
     for name in names {
@@ -323,7 +365,10 @@ fn update_details(item: &mut TrackItem, pages: &[Found], dates: Dates) -> Vec<De
         };
         let known = confirmed_day(item, name, dates);
         let given = pages.iter().filter_map(|page| page.details.get(name));
-        let given = given.filter(|value| dates.page(value).is_none_or(|day| Some(day) >= known));
+        let floor = item.detail_floors.get(name);
+        let floor = floor.and_then(|day| dates.day(day));
+        let has_say = |day: NaiveDate| Some(day) >= known && Some(day) > floor;
+        let given = given.filter(|value| dates.page(value).is_none_or(has_say));
         let Some(value) = dates.highest(given, |value| value, is_recorded) else {
             continue;
         };
@@ -338,6 +383,13 @@ fn update_details(item: &mut TrackItem, pages: &[Found], dates: Dates) -> Vec<De
         }));
         item.details.insert(name.clone(), value.clone());
         item.detail_dates.remove(name);
+        // Without a date the value would yield to the very page it replaced.
+        if dates.page(value).is_none() {
+            item.detail_floors
+                .insert(name.clone(), edition.date.clone());
+        } else {
+            item.detail_floors.remove(name);
+        }
     }
     changes
 }
@@ -385,10 +437,13 @@ fn new_item(run: &Run<'_>, id: String, title: String, mut pages: Vec<Found>) -> 
         title,
         details: BTreeMap::new(),
         detail_dates: BTreeMap::new(),
+        detail_floors: BTreeMap::new(),
+        overruled_endings: Vec::new(),
         ended: end.is_some(),
         ending: end.map(|page| Ending {
             evidence: page.evidence.clone(),
             edition: edition.clone(),
+            undated: Vec::new(),
         }),
         evidence: Vec::new(),
         first_seen: edition.clone(),
@@ -396,6 +451,12 @@ fn new_item(run: &Run<'_>, id: String, title: String, mut pages: Vec<Found>) -> 
         last_checked: Some(edition.clone()),
         misses: 0,
     };
+    let undated_ends = run.undated_ends(&pages);
+    if item.ended {
+        note_undated_ends(&mut item, undated_ends);
+    } else if run.has_news(&pages) {
+        add_endings(&mut item.overruled_endings, undated_ends);
+    }
     let live: Vec<Found> = pages.iter().filter(|page| !page.ended).cloned().collect();
     add_pages(
         &mut item.evidence,
@@ -404,7 +465,7 @@ fn new_item(run: &Run<'_>, id: String, title: String, mut pages: Vec<Found>) -> 
     );
     // There is no recorded value for what a page about the end says to replace.
     let giving = if item.ended { &pages } else { &live };
-    update_details(&mut item, giving, dates);
+    update_details(run, &mut item, giving);
     item
 }
 
@@ -412,9 +473,10 @@ fn new_item(run: &Run<'_>, id: String, title: String, mut pages: Vec<Found>) -> 
 /// `matched` reports. A page without a say, as the [module above](super)
 /// tells, does not report it.
 ///
-/// Those longest without confirmation come first, then those least recently
-/// checked, then the snapshot's order. Whatever the caller has no time for, it
-/// leaves out of `rechecks`, and it comes earlier next time.
+/// Those least recently checked come first, then those longest without
+/// confirmation, then the snapshot's order. So with a limit on how many are
+/// looked up, each gets its turn. Whatever the caller has no time for, it
+/// leaves out of `rechecks`, and that comes first next time.
 ///
 /// # Arguments
 /// * `previous` - the last snapshot.
@@ -437,21 +499,25 @@ pub fn items_to_recheck<'a>(
         .filter(|item| !item.ended && !reported(item))
         .collect();
     // An edition it was never checked in, `None`, is before any other.
-    items.sort_by_key(|item| (&item.last_confirmed, &item.last_checked));
+    items.sort_by_key(|item| (&item.last_checked, &item.last_confirmed));
     items
 }
 
 /// Take back changes whose two values mean the same.
 ///
-/// The earlier value and its evidence return in `snapshot` and in `changes`.
+/// The earlier value returns in `snapshot` and in `changes`, with its evidence
+/// and dates. The page of the change taken back counts as one that confirmed
+/// it, when it has a date.
 /// An item with no change left is unchanged, unless it is back. Nothing else
 /// can be altered: a pair that is not a change in `changes` does nothing.
 ///
 /// # Arguments
+/// * `previous` - the snapshot that [`compare`] was given.
 /// * `snapshot` - the new snapshot, from [`compare`].
 /// * `changes` - the differences that came with it.
 /// * `same` - the item id and detail name of each change to take back.
 pub fn take_back_changes(
+    previous: &Snapshot,
     snapshot: &mut Snapshot,
     changes: &mut Changes,
     same: &BTreeSet<(String, String)>,
@@ -462,10 +528,13 @@ pub fn take_back_changes(
         change.details.retain(|detail| {
             let taken_back = same.contains(&(id.clone(), detail.name.clone()));
             if taken_back {
+                let earlier = previous.items.iter().find(|item| item.id == id);
                 let recorded = snapshot.items.iter_mut().find(|item| item.id == id);
                 for item in recorded.into_iter().chain([&mut change.item]) {
-                    item.details
-                        .insert(detail.name.clone(), detail.before.clone());
+                    if let Some(earlier) = earlier {
+                        restore_detail(item, earlier, &detail.name);
+                    }
+                    // It is one more page that gives the earlier value.
                     note_date(item, &detail.name, &detail.after, dates);
                 }
             }
@@ -477,4 +546,17 @@ pub fn take_back_changes(
         }
         still_changed
     });
+}
+
+/// Make the detail `name` of `item` what it is in `earlier`.
+fn restore_detail(item: &mut TrackItem, earlier: &TrackItem, name: &str) {
+    fn restore<V: Clone>(to: &mut BTreeMap<String, V>, from: &BTreeMap<String, V>, name: &str) {
+        match from.get(name) {
+            Some(value) => to.insert(name.to_string(), value.clone()),
+            None => to.remove(name),
+        };
+    }
+    restore(&mut item.details, &earlier.details, name);
+    restore(&mut item.detail_dates, &earlier.detail_dates, name);
+    restore(&mut item.detail_floors, &earlier.detail_floors, name);
 }

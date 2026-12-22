@@ -268,6 +268,28 @@ async fn test_second_run_same_day_is_2() {
 }
 
 #[tokio::test]
+async fn test_next_edition_is_after_the_newest_when_the_clock_goes_back() {
+    for (newest, expected) in [
+        ("SNAPSHOT-2026-12-23.json", "2026-12-23-2"),
+        ("UPDATE-2026-12-24-9.md", "2026-12-24-10"),
+    ] {
+        let tmp = crate::test_temp_dir().unwrap();
+        write_raw(tmp.path(), "SNAPSHOT-2026-12-22-5.json", "");
+        write_raw(tmp.path(), newest, "");
+        let next = next_edition(tmp.path(), &name(), DAY).await.unwrap();
+        assert_eq!(next, edition(expected));
+    }
+}
+
+#[tokio::test]
+async fn test_no_edition_after_the_last_possible_one() {
+    let tmp = crate::test_temp_dir().unwrap();
+    write_raw(tmp.path(), "SNAPSHOT-2026-12-22-4294967295.json", "");
+    let error = next_edition(tmp.path(), &name(), DAY).await.unwrap_err();
+    assert!(matches!(error, RecipeError::Snapshot { .. }), "{error:?}");
+}
+
+#[tokio::test]
 async fn test_newsletter_without_a_snapshot_uses_up_its_edition() {
     let tmp = crate::test_temp_dir().unwrap();
     write_raw(tmp.path(), "SNAPSHOT-2026-12-22.json", "");

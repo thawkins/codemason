@@ -4,13 +4,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use super::Dates;
 use super::snapshot::Edition;
 use crate::recipe::evidence::{Evidence, same_value};
 
-/// The most pages kept in [`TrackItem::evidence`].
+/// The most pages kept in [`TrackItem::evidence`], and the most URLs in
+/// [`TrackItem::overruled_endings`] and [`Ending::undated`].
 const MAX_PAGES: usize = 8;
 
 /// One tracked item: a release, a price, a rule.
@@ -34,6 +36,11 @@ pub struct TrackItem {
     /// a later one confirmed.
     #[serde(default)]
     pub detail_dates: BTreeMap<String, String>,
+    /// For a detail recorded from a page without a date, the day
+    /// (`YYYY-MM-DD`) of the edition that recorded it. A page dated on that day
+    /// or before cannot change the value.
+    #[serde(default)]
+    pub detail_floors: BTreeMap<String, String>,
     /// It ended, was withdrawn or was replaced. An ended item stays in every
     /// later snapshot, so that it cannot come back as a new one.
     #[serde(default)]
@@ -41,9 +48,14 @@ pub struct TrackItem {
     /// What says that it ended. `None` for a live item.
     #[serde(default)]
     pub ending: Option<Ending>,
+    /// URLs of pages without a date that said it ended and were overruled by a
+    /// page that reports it as live. Such a page does not count again while it
+    /// has no date. The latest 8 are kept.
+    #[serde(default)]
+    pub overruled_endings: Vec<String>,
     /// Pages that report it as live, in the order they were first found, one
-    /// entry for each URL. At most 8 are kept, always with the
-    /// earliest and the latest dated one. Empty for an item that had already
+    /// entry for each URL. At most 8 are kept, always with one of the earliest
+    /// day and one of the latest: a page whose day another one has goes first. Empty for an item that had already
     /// ended when it was first found.
     #[serde(default)]
     pub evidence: Vec<Evidence>,
@@ -69,6 +81,11 @@ pub struct Ending {
     pub evidence: Evidence,
     /// The edition that recorded the end.
     pub edition: Edition,
+    /// URLs of the pages without a date that said so, up to now. They go to
+    /// [`TrackItem::overruled_endings`] when the item is back. The latest 8 are
+    /// kept.
+    #[serde(default)]
+    pub undated: Vec<String>,
 }
 
 /// An item as one page reports it.
@@ -179,16 +196,36 @@ pub(super) fn add_pages<'a>(
         }
     }
     while kept.len() > MAX_PAGES {
-        let days: Vec<_> = kept.iter().filter_map(|page| dates.page(page)).collect();
-        let (earliest, latest) = (days.iter().min(), days.iter().max());
-        let needed = |page: &Evidence| {
-            let day = dates.page(page);
-            day.is_some() && (day.as_ref() == earliest || day.as_ref() == latest)
+        let days: Vec<_> = kept.iter().map(|page| dates.page(page)).collect();
+        let shared = |day: &Option<NaiveDate>| days.iter().filter(|d| *d == day).count() > 1;
+        let (earliest, latest) = (days.iter().flatten().min(), days.iter().flatten().max());
+        // One whose day another page has as well, then any that is not
+        // the only one of the earliest or the latest day.
+        let spare = days
+            .iter()
+            .position(|day| day.is_some() && shared(day))
+            .or_else(|| {
+                days.iter().position(|day| {
+                    day.is_none() || (day.as_ref() != earliest && day.as_ref() != latest)
+                })
+            });
+        let Some(spare) = spare else {
+            break;
         };
-        // When every page has one of those two days, any may go.
-        let oldest = kept.iter().position(|page| !needed(page)).unwrap_or(1);
-        kept.remove(oldest);
+        kept.remove(spare);
     }
+}
+
+/// Add the URLs of undated pages about an item's end to `kept`, each once. The
+/// latest [`MAX_PAGES`] stay.
+pub(super) fn add_endings(kept: &mut Vec<String>, urls: impl IntoIterator<Item = String>) {
+    for url in urls {
+        if !kept.contains(&url) {
+            kept.push(url);
+        }
+    }
+    let over = kept.len().saturating_sub(MAX_PAGES);
+    kept.drain(..over);
 }
 
 /// An id for `title` that is not in `taken`: its ASCII letters and digits in

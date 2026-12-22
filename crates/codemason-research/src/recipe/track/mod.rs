@@ -17,10 +17,17 @@
 //!    more than a day after the run's edition cannot be right and counts as
 //!    none, in new and in recorded evidence; the one day allows for time
 //!    zones. New evidence is recorded without such a date.
-//! 2. **Pages with no say.** A page dated before the recorded value's page, or
-//!    before a later page that confirmed the value, has no say in that value.
-//!    A page that says a live item ended has none when it is dated before the
-//!    item's latest page.
+//! 2. **Pages with no say.** These are set aside before any other rule:
+//!    - For a value: a page dated before the recorded value's page, or before a
+//!      later page that confirmed the value. When the value was recorded from a
+//!      page without a date, the day of that edition is its floor, and a page
+//!      dated on that day or before has no say either. A page that only
+//!      confirms a value does not move the floor.
+//!    - For the end of a live item: a page that says it ended and is dated
+//!      before the item's latest page.
+//!    - For the end of any item: a page without a date that says it ended and
+//!      was overruled before, by rule 5 or 6. It is known by its URL, and counts
+//!      again once it has a date.
 //! 3. **Rank.** Of the others the latest is believed, for a value as for
 //!    whether the item ended. A page with a date is before one without.
 //! 4. **Ties.** Of pages with the same date, or all without one, a page that
@@ -28,11 +35,16 @@
 //!    stays. When there is none, the first found is.
 //! 5. **An end without a date.** Rule 3 does not let a dated page outweigh an
 //!    undated one that says the item ended, unless the dated one reports it as
-//!    live and is from after the previous edition's day. Undated pages that
-//!    disagree about it are a tie by rule 4.
+//!    live and is from after the previous edition's day. The undated page is
+//!    then overruled. Undated pages that disagree about it are a tie by rule 4,
+//!    which overrules neither.
 //! 6. **Back.** An ended item is live again only when the page believed is
 //!    dated after the page that ended it, or after the day of the edition that
-//!    recorded the end when that page has no date.
+//!    recorded the end when that page has no date. Every page without a date
+//!    that said it ended is then overruled.
+//!
+//! A page with no say in a value can still report the item as live. One with no
+//! say in the end is not used at all.
 //!
 //! Depends on [`crate::recipe::evidence`] for the quote-checked values and
 //! how they are compared.

@@ -34,6 +34,8 @@ fn item(id: &str, title: &str) -> TrackItem {
         title: title.into(),
         details: BTreeMap::new(),
         detail_dates: BTreeMap::new(),
+        detail_floors: BTreeMap::new(),
+        overruled_endings: Vec::new(),
         ended: false,
         ending: None,
         evidence: vec![page(title, "first.example", "")],
@@ -77,6 +79,7 @@ fn ended(day: &str) -> Snapshot {
     gpt.ending = Some(Ending {
         evidence: page("withdrawn", "end.example", day),
         edition: edition(1),
+        undated: Vec::new(),
     });
     snapshot_of(vec![gpt])
 }
@@ -770,7 +773,12 @@ fn test_change_with_the_same_meaning_is_taken_back() {
     let previous = priced("$20", "2026-12-01");
     let (mut next, mut changes) = run(&previous, vec![price("from 20 USD", "2026-12-15")]);
     assert_eq!(changes.changed.len(), 1);
-    take_back_changes(&mut next, &mut changes, &pairs(&[("gpt-x", "price")]));
+    take_back_changes(
+        &previous,
+        &mut next,
+        &mut changes,
+        &pairs(&[("gpt-x", "price")]),
+    );
     assert_eq!((changes.changed.len(), changes.unchanged), (0, 1));
     assert_eq!(next.items[0].details, previous.items[0].details);
     // The later page confirmed the value, so an older one cannot change it.
@@ -789,7 +797,12 @@ fn test_taking_back_one_detail_leaves_the_others() {
         .details
         .insert("status".into(), page("stable", "news.example", ""));
     let (mut next, mut changes) = run(&previous, vec![report]);
-    take_back_changes(&mut next, &mut changes, &pairs(&[("gpt-x", "price")]));
+    take_back_changes(
+        &previous,
+        &mut next,
+        &mut changes,
+        &pairs(&[("gpt-x", "price")]),
+    );
     assert_eq!(only_change(&changes), ("beta", "stable"));
     assert_eq!(changes.unchanged, 0);
     assert_eq!(changes.changed[0].item, next.items[0]);
@@ -804,7 +817,12 @@ fn test_item_that_is_back_stays_changed_when_its_details_are_taken_back() {
         .details
         .insert("price".into(), page("$20", "first.example", ""));
     let (mut next, mut changes) = run(&previous, vec![price("20 USD", "2026-12-11")]);
-    take_back_changes(&mut next, &mut changes, &pairs(&[("gpt-x", "price")]));
+    take_back_changes(
+        &previous,
+        &mut next,
+        &mut changes,
+        &pairs(&[("gpt-x", "price")]),
+    );
     assert_eq!((changes.changed.len(), changes.unchanged), (1, 0));
     assert!(changes.changed[0].back && changes.changed[0].details.is_empty());
     assert_eq!(changes.changed[0].item, next.items[0]);
@@ -816,6 +834,328 @@ fn test_taking_back_only_removes_detail_changes() {
     let (mut next, mut changes) = run(&previous, vec![price("$20", ""), found("New", "")]);
     let before = (next.clone(), changes.clone());
     let same = pairs(&[("gpt-x", "price"), ("other", "price"), ("new", "price")]);
-    take_back_changes(&mut next, &mut changes, &same);
+    take_back_changes(&previous, &mut next, &mut changes, &same);
     assert_eq!((next, changes), before);
+}
+
+// Several editions, each on another day.
+
+/// The first run on `day`.
+fn on(day: &str) -> Edition {
+    day.parse().unwrap()
+}
+
+/// A tracker that has found nothing yet.
+fn start() -> Snapshot {
+    Snapshot {
+        edition: on("2026-11-25"),
+        ..snapshot_of(Vec::new())
+    }
+}
+
+fn run_on(day: &str, previous: &Snapshot, reports: Vec<Found>) -> (Snapshot, Changes) {
+    let matched = match_items(&previous.items, reports);
+    compare(previous, matched, BTreeMap::new(), 30, on(day))
+}
+
+/// A page without a date at `url` that says GPT-X ended.
+fn end_at(url: &str) -> Found {
+    Found {
+        evidence: page("withdrawn", url, ""),
+        ..end("")
+    }
+}
+
+/// What happened to the only item, in a word or two.
+fn outcome(changes: &Changes) -> String {
+    let mut out = Vec::new();
+    out.extend(changes.added.iter().map(|_| "added".to_string()));
+    for change in &changes.changed {
+        out.extend(change.back.then(|| "back".to_string()));
+        let details = change.details.iter();
+        out.extend(details.map(|d| format!("{} to {}", d.before.value, d.after.value)));
+    }
+    out.extend(changes.removed.iter().map(|_| "removed".to_string()));
+    out.extend(
+        changes
+            .unconfirmed
+            .iter()
+            .map(|_| "unconfirmed".to_string()),
+    );
+    out.extend((changes.unchanged > 0).then(|| "unchanged".to_string()));
+    out.join(", ")
+}
+
+/// Run the editions one after the other and check what each reports.
+fn play(editions: Vec<(&str, Vec<Found>, &str)>) -> Snapshot {
+    let mut current = start();
+    for (day, reports, expected) in editions {
+        let (next, changes) = run_on(day, &current, reports);
+        assert_eq!(outcome(&changes), expected, "{day}");
+        current = next;
+    }
+    current
+}
+
+#[test]
+fn test_undated_change_is_not_undone_by_the_page_it_replaced() {
+    let last = play(vec![
+        ("2026-12-02", vec![price("$20", "2026-12-01")], "added"),
+        ("2026-12-09", vec![price("$25", "")], "$20 to $25"),
+        ("2026-12-16", vec![price("$20", "2026-12-01")], "unchanged"),
+        ("2026-12-17", vec![price("$15", "2026-11-15")], "unchanged"),
+        ("2026-12-18", vec![price("$15", "2026-12-09")], "unchanged"),
+        // Confirmed without a date, which does not move the floor.
+        ("2026-12-23", vec![price("$25", "")], "unchanged"),
+        ("2026-12-30", vec![price("$30", "2026-12-10")], "$25 to $30"),
+        // The new value has a date, and that is all that counts now.
+        ("2026-12-31", vec![price("$35", "2026-12-10")], "$30 to $35"),
+    ]);
+    assert_eq!(last.items[0].detail_floors.len(), 0);
+}
+
+#[test]
+fn test_value_first_recorded_without_a_date_has_a_floor() {
+    let reports = |last: &'static str| {
+        vec![
+            ("2026-12-16", vec![price("$15", "2026-12-08")], "unchanged"),
+            ("2026-12-23", vec![price("$30", "2026-12-10")], last),
+        ]
+    };
+    let mut added = vec![("2026-12-09", vec![price("$20", "")], "added")];
+    added.extend(reports("$20 to $30"));
+    play(added);
+    let mut filled = vec![
+        ("2026-12-02", vec![found("GPT-X", "2026-12-01")], "added"),
+        ("2026-12-09", vec![price("$20", "")], "unchanged"),
+    ];
+    filled.extend(reports("$20 to $30"));
+    play(filled);
+}
+
+#[test]
+fn test_taken_back_detail_is_as_it_was() {
+    // A value with a date and a later confirmation, and one with a floor.
+    let dated = play(vec![
+        ("2026-12-02", vec![price("$20", "2026-12-01")], "added"),
+        ("2026-12-16", vec![price("$20", "2026-12-15")], "unchanged"),
+    ]);
+    let undated = play(vec![("2026-12-16", vec![price("$20", "")], "added")]);
+    for previous in [dated, undated] {
+        for day in ["", "2026-12-20"] {
+            let (mut next, mut changes) =
+                run_on("2026-12-23", &previous, vec![price("from 20 USD", day)]);
+            assert_eq!(outcome(&changes), "$20 to from 20 USD");
+            take_back_changes(
+                &previous,
+                &mut next,
+                &mut changes,
+                &pairs(&[("gpt-x", "price")]),
+            );
+            assert_eq!(outcome(&changes), "unchanged");
+            let (was, now) = (&previous.items[0], &next.items[0]);
+            assert_eq!(now.details, was.details);
+            assert_eq!(now.detail_floors, was.detail_floors);
+            if day.is_empty() {
+                assert_eq!(now.detail_dates, was.detail_dates);
+            }
+            // Older than what confirmed the value, then later than all of it.
+            let old = if day.is_empty() {
+                "2026-12-14"
+            } else {
+                "2026-12-19"
+            };
+            let (_, changes) = run_on("2026-12-30", &next, vec![price("$25", old)]);
+            assert_eq!(outcome(&changes), "unchanged", "{day}");
+            let (_, changes) = run_on("2026-12-30", &next, vec![price("$25", "2026-12-21")]);
+            assert_eq!(outcome(&changes), "$20 to $25", "{day}");
+        }
+    }
+}
+
+#[test]
+fn test_rechecks_with_a_limit_reach_every_item() {
+    let mut current = Snapshot {
+        edition: on("2026-12-01"),
+        ..snapshot(&["A", "B", "C", "D", "E"])
+    };
+    for item in &mut current.items {
+        item.last_confirmed = on("2026-12-01");
+        item.last_checked = Some(on("2026-12-01"));
+    }
+    // The first was confirmed longest ago.
+    current.items[4].last_confirmed = on("2026-11-01");
+    let mut order = Vec::new();
+    for day in [
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-05",
+        "2026-12-06",
+        "2026-12-07",
+    ] {
+        let next = items_to_recheck(&current, &Matched::default(), &on(day));
+        let two: Vec<String> = next.iter().take(2).map(|item| item.id.clone()).collect();
+        order.extend(two.clone());
+        let rechecks = two.into_iter().map(|id| (id, Recheck::NotConfirmed));
+        current = compare(
+            &current,
+            Matched::default(),
+            rechecks.collect(),
+            30,
+            on(day),
+        )
+        .0;
+    }
+    // In the fifth run "d" was next after "e", and it is first in the sixth.
+    assert_eq!(
+        order,
+        ["e", "a", "b", "c", "d", "e", "a", "b", "c", "e", "d", "a"]
+    );
+    assert!(current.items.iter().all(|item| item.misses >= 2));
+}
+
+#[test]
+fn test_overruled_undated_end_does_not_count_again() {
+    let live = || found("GPT-X", "2026-12-14");
+    let last = play(vec![
+        ("2026-12-02", vec![found("GPT-X", "2026-12-01")], "added"),
+        ("2026-12-09", vec![end("")], "removed"),
+        ("2026-12-16", vec![end(""), live()], "back"),
+        ("2026-12-23", vec![end(""), live()], "unchanged"),
+        ("2026-12-30", vec![live()], "unchanged"),
+        // Alone it is as if nothing was found.
+        ("2026-12-31", vec![end("")], "unconfirmed"),
+    ]);
+    assert_eq!(last.items[0].overruled_endings, ["https://end.example/"]);
+    let recheck = BTreeMap::from([("gpt-x".to_string(), Recheck::Ended(end("").evidence))]);
+    let next = on("2027-01-02");
+    let (_, changes) = compare(&last, Matched::default(), recheck, 30, next);
+    assert_eq!(outcome(&changes), "unconfirmed");
+    // Another page counts, and so does this one once it has a date.
+    let (_, changes) = run_on("2027-01-02", &last, vec![end_at("other.example")]);
+    assert_eq!(outcome(&changes), "removed");
+    let (_, changes) = run_on("2027-01-02", &last, vec![end("2027-01-01")]);
+    assert_eq!(outcome(&changes), "removed");
+}
+
+#[test]
+fn test_undated_end_overruled_in_its_first_run_does_not_count_again() {
+    play(vec![
+        ("2026-12-02", vec![found("GPT-X", "2026-12-01")], "added"),
+        (
+            "2026-12-09",
+            vec![found("GPT-X", "2026-12-08"), end("")],
+            "unchanged",
+        ),
+        ("2026-12-16", vec![end("")], "unconfirmed"),
+    ]);
+    // Also for an item that is new.
+    play(vec![
+        (
+            "2026-12-09",
+            vec![found("GPT-X", "2026-12-08"), end("")],
+            "added",
+        ),
+        ("2026-12-16", vec![end("")], "unconfirmed"),
+    ]);
+}
+
+#[test]
+fn test_undated_end_that_only_tied_still_counts() {
+    // No page overruled it: the record stayed because the two were equal.
+    play(vec![
+        ("2026-12-09", vec![found("GPT-X", "")], "added"),
+        ("2026-12-16", vec![found("GPT-X", ""), end("")], "unchanged"),
+        ("2026-12-23", vec![end("")], "removed"),
+    ]);
+}
+
+#[test]
+fn test_every_undated_end_of_an_item_is_overruled_when_it_is_back() {
+    // One recorded the end, one came with a dated page, one came later.
+    play(vec![
+        ("2026-12-02", vec![found("GPT-X", "2026-12-01")], "added"),
+        ("2026-12-09", vec![end_at("a.example")], "removed"),
+        (
+            "2026-12-16",
+            vec![end("2026-12-15"), end_at("b.example")],
+            "",
+        ),
+        ("2026-12-17", vec![end_at("c.example")], ""),
+        ("2026-12-23", vec![found("GPT-X", "2026-12-20")], "back"),
+        ("2026-12-30", vec![end_at("a.example")], "unconfirmed"),
+        ("2026-12-31", vec![end_at("b.example")], "unconfirmed"),
+        ("2027-01-01", vec![end_at("c.example")], "unconfirmed"),
+    ]);
+}
+
+#[test]
+fn test_overruled_endings_are_kept_once_and_not_without_end() {
+    let mut reports = vec![found("GPT-X", "2026-12-08")];
+    let sites = ["a", "b", "c", "a", "d", "e", "f", "g", "h", "i"];
+    reports.extend(sites.map(end_at));
+    let last = play(vec![("2026-12-09", reports, "added")]);
+    let urls = &last.items[0].overruled_endings;
+    assert_eq!(urls.len(), 8);
+    assert!(!urls.contains(&"https://a/".to_string()));
+    assert_eq!(urls[7], "https://i/");
+}
+
+#[test]
+fn test_page_limit_keeps_the_only_earliest_and_latest_page() {
+    let at = |site: usize, day: &str| {
+        let mut report = found("GPT-X", day);
+        report.evidence.url = format!("https://{site}.example/");
+        report
+    };
+    for (alone, shared) in [("2026-12-01", "2026-12-20"), ("2026-12-20", "2026-12-01")] {
+        for place in [0, 1, 9] {
+            let mut reports: Vec<Found> = (1..10).map(|site| at(site, shared)).collect();
+            reports.insert(place, at(0, alone));
+            let last = play(vec![("2026-12-21", reports, "added")]);
+            let days = last.items[0].evidence.iter();
+            let days: Vec<&str> = days.filter_map(|p| p.published.as_deref()).collect();
+            assert_eq!(days.len(), 8);
+            assert!(days.contains(&alone) && days.contains(&shared), "{days:?}");
+        }
+    }
+}
+
+#[test]
+fn test_one_item_through_many_editions() {
+    let live = |day| found("GPT-X", day);
+    let last = play(vec![
+        ("2026-12-01", vec![price("$20", "2026-11-28")], "added"),
+        // An older price, and an old story about its end.
+        (
+            "2026-12-03",
+            vec![price("$10", "2026-11-01"), end("2026-11-20")],
+            "unchanged",
+        ),
+        ("2026-12-05", vec![price("$25", "")], "$20 to $25"),
+        // The first page again, beside the one that replaced it.
+        (
+            "2026-12-07",
+            vec![price("$20", "2026-11-28"), price("$25", "")],
+            "unchanged",
+        ),
+        ("2026-12-09", vec![], "unconfirmed"),
+        ("2026-12-11", vec![price("$30", "2026-12-10")], "$25 to $30"),
+        ("2026-12-13", vec![end(""), live("2026-12-10")], "removed"),
+        // Old, undated, and from the day of the end: none brings it back.
+        ("2026-12-15", vec![live("2026-12-13"), live("")], ""),
+        (
+            "2026-12-17",
+            vec![price("$35", "2026-12-16"), end("")],
+            "back, $30 to $35",
+        ),
+        ("2026-12-19", vec![live("2026-12-16"), end("")], "unchanged"),
+        ("2026-12-21", vec![end("2026-12-12")], "unconfirmed"),
+        ("2026-12-23", vec![end("2026-12-22")], "removed"),
+        ("2026-12-25", vec![price("$35", "2026-12-16")], ""),
+    ]);
+    assert_eq!(last.items.len(), 1);
+    assert_eq!(last.items[0].details["price"].value, "$35");
+    assert_eq!(last.items[0].first_seen, on("2026-12-01"));
 }
