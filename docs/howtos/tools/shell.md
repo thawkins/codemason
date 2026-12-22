@@ -31,8 +31,9 @@ from a shell command; those return unnumbered text with no symbol kinds.
 
 ## Bash
 
-Execute a shell command and return its stdout and stderr. Commands run in the
-agent's working directory in a persistent shell.
+Execute a shell command and return its stdout and stderr. The first command runs
+in the agent's working directory; `cd` and `export` carry over to later commands
+until `bash_reset`.
 
 **Arguments**
 

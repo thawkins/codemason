@@ -612,9 +612,9 @@ has a JSON schema, a permission category, and an async `execute` method.
 
 | Tool | Purpose |
 |------|---------|
-| `Bash` | Run a shell command with 7-layer safety |
+| `Bash` | Run a shell command with 7-layer safety; `cd` and `export` carry over to the session's next command |
 | `run_code` | Alias for `Bash`; accepts `code`/`command` |
-| `bash_reset` | Reset persistent shell state |
+| `bash_reset` | Reset persistent shell state: back to the working directory, exported variables forgotten |
 | `calculator` | Evaluate mathematical expressions |
 | `open` | Open/reveal files, folders, or URLs in the desktop environment |
 
