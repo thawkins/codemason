@@ -1040,12 +1040,18 @@ async fn validate_bash_syntax(cmd: &str) -> Result<()> {
 ///
 /// The wrapper:
 /// 1. Sources the state file (restoring env vars and `CODEMASON_PWD`).
-/// 2. Runs the user command from the temporary script file.
+/// 2. Runs the user command by sourcing the temporary script file.
 /// 3. Saves exported variables via `export -p`.
 /// 4. Appends `CODEMASON_PWD='<cwd>'` as an unambiguous marker. The next command
 ///    sources this line, so the folder is quoted: unquoted, a space cut the path
 ///    short and the rest of the name ran as a command.
 /// 5. Cleans up the temporary script file.
+///
+/// Steps 1 to 4 share one subshell: a child `bash` would take the command's `cd`
+/// and `export` with it when it ends. The command may end that subshell itself
+/// (`exit`, `set -e`), so an `EXIT` trap saves as well. Only a command that both
+/// sets its own `EXIT` trap and ends the subshell keeps the earlier state.
+/// The wrapper's names start with `CODEMASON_` because the command sees them.
 pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
     // Use forward slashes even on Windows (Git Bash understands them)
     let state_file_posix = if is_windows() {
@@ -1068,22 +1074,33 @@ pub fn build_posix_wrapper(state_file: &str, script_file: &str) -> String {
     let script_quoted = sh_quote_single(&script_file_posix);
 
     format!(
-        "STATE_FILE={state_quoted}\n\
-         SCRIPT_FILE={script_quoted}\n\
-         if [ -f \"$STATE_FILE\" ]; then\n\
-           . \"$STATE_FILE\" 2>/dev/null\n\
-           cd \"${{CODEMASON_PWD:-}}\" 2>/dev/null || true\n\
+        "CODEMASON_STATE_FILE={state_quoted}\n\
+         CODEMASON_SCRIPT_FILE={script_quoted}\n\
+         (\n\
+         codemason_save_state() {{\n\
+         set +eux\n\
+         [ -z \"$CODEMASON_SAVED\" ] || return 0\n\
+         CODEMASON_SAVED=1\n\
+         export -p >| \"$CODEMASON_STATE_FILE\" || true\n\
+         CODEMASON_DIR=\"$(pwd; printf x)\"\n\
+         CODEMASON_DIR=\"${{CODEMASON_DIR%?x}}\"\n\
+         CODEMASON_QUOTE=\"{quote}\"\n\
+         CODEMASON_DIR=${{CODEMASON_DIR//\\'/$CODEMASON_QUOTE}}\n\
+         printf \"CODEMASON_PWD='%s'\\n\" \"$CODEMASON_DIR\" >> \"$CODEMASON_STATE_FILE\"\n\
+         }}\n\
+         CODEMASON_SAVED=\n\
+         trap '{{ codemason_save_state; }} 2>/dev/null' EXIT\n\
+         if [ -f \"$CODEMASON_STATE_FILE\" ]; then\n\
+         . \"$CODEMASON_STATE_FILE\" 2>/dev/null\n\
+         cd \"${{CODEMASON_PWD:-}}\" 2>/dev/null || true\n\
          fi\n\
-         bash \"$SCRIPT_FILE\"\n\
-         EXIT_CODE=$?\n\
-         export -p 2>/dev/null > \"$STATE_FILE\" || true\n\
-         SAVED_PWD=\"$(pwd; printf x)\"\n\
-         SAVED_PWD=\"${{SAVED_PWD%?x}}\"\n\
-         QUOTE=\"{quote}\"\n\
-         SAVED_PWD=${{SAVED_PWD//\\'/$QUOTE}}\n\
-         printf \"CODEMASON_PWD='%s'\\n\" \"$SAVED_PWD\" >> \"$STATE_FILE\"\n\
-         rm -f \"$SCRIPT_FILE\"\n\
-         exit $EXIT_CODE\n"
+         . \"$CODEMASON_SCRIPT_FILE\"\n\
+         {{ CODEMASON_EXIT_CODE=$?; codemason_save_state; }} 2>/dev/null\n\
+         exit $CODEMASON_EXIT_CODE\n\
+         )\n\
+         CODEMASON_EXIT_CODE=$?\n\
+         rm -f \"$CODEMASON_SCRIPT_FILE\"\n\
+         exit $CODEMASON_EXIT_CODE\n"
     )
 }
 
@@ -1683,8 +1700,10 @@ impl Tool for BashTool {
 
     /// Returns a human-readable description of what the tool does.
     fn description(&self) -> &'static str {
-        "Execute a shell command and return its stdout and stderr. Commands are \
-         run in the agent's working directory. Required parameter: `command` \
+        "Execute a shell command and return its stdout and stderr. The first \
+         command runs in the agent's working directory. `cd` and `export` carry \
+         over to later commands, so do not repeat a `cd`; `bash_reset` returns \
+         to the working directory. Required parameter: `command` \
          (string). Optional: `timeout` in seconds (integer, default 120). The \
          command is validated by a 7-layer security model: safe-command \
          whitelist, banned-command checks, denied patterns, directory-escape \
