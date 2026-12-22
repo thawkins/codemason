@@ -7945,7 +7945,8 @@ From top to bottom:
   `Reject`.
 
 The graph is drawn from the copy of the workflow stored with the run. If that
-copy cannot be read, the pane shows the step list without a graph.
+copy cannot be read, the pane shows the list of the steps that have started,
+without a graph.
 
 The buttons use the same service calls and rules as the commands, with two
 differences: `Cancel run` asks first, and a run of another folder can only be

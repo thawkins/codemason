@@ -69,9 +69,11 @@
 
 ### Fixed
 
-- After you answered a permission question of a workflow step in an idle session,
-  the status line stayed at `processing`, even once the run had ended. It now
-  returns to `ready`.
+- After you answered a permission question of a workflow step or a background
+  sub-agent in an idle session, the status line stayed at `processing`, even once
+  the work had ended. It now returns to `ready`.
+- `Enter` on a focused divider between two panes sent the prompt's draft. It now
+  does nothing; the arrow keys still move the divider.
 - A sub-agent whose caller was stopped or crashed, such as the agent of a
   cancelled workflow step, stayed listed as running until the app was closed. It
   is now listed as cancelled or failed.
