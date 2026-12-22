@@ -414,6 +414,104 @@ async fn test_a_shared_first_word_comes_from_the_option_before() {
     assert_eq!(read_named(topic, &listed).await.named, listed);
 }
 
+/// Every option of a list that shares first words is kept, however long the
+/// shortened names before it are. Reports all rows that fail, not the first.
+#[tokio::test]
+async fn test_a_list_that_shares_first_words_is_kept_whole() {
+    type Row<'a> = (&'a str, &'a [&'a str], &'a [&'a str]);
+    // The topic, the options it names, and names the model may make up.
+    let rows: &[Row] = &[
+        (
+            "Tesla Model 3, Model Y and Model S",
+            &["Tesla Model 3", "Tesla Model Y", "Tesla Model S"],
+            &[],
+        ),
+        (
+            "BMW 3 Series, 5 Series and 7 Series",
+            &["BMW 3 Series", "BMW 5 Series", "BMW 7 Series"],
+            &[],
+        ),
+        (
+            "iPhone 15, 15 Plus and 15 Pro",
+            &["iPhone 15", "iPhone 15 Plus", "iPhone 15 Pro"],
+            &[],
+        ),
+        (
+            "iPhone 16, 16 Pro and 16 Pro Max",
+            &["iPhone 16", "iPhone 16 Pro", "iPhone 16 Pro Max"],
+            &[],
+        ),
+        (
+            "iPhone 16, 16 Pro Max, 16 Pro and 16 Plus",
+            &[
+                "iPhone 16",
+                "iPhone 16 Pro Max",
+                "iPhone 16 Pro",
+                "iPhone 16 Plus",
+            ],
+            &[],
+        ),
+        (
+            "Claude Opus 4, Sonnet 4 and Haiku 3.5",
+            &["Claude Opus 4", "Claude Sonnet 4", "Claude Haiku 3.5"],
+            &[],
+        ),
+        (
+            "Tesla Model 3, Model Y, Model S and Model X",
+            &[
+                "Tesla Model 3",
+                "Tesla Model Y",
+                "Tesla Model S",
+                "Tesla Model X",
+            ],
+            &[],
+        ),
+        (
+            "compare VW T-Roc vs T-Cross",
+            &["VW T-Roc", "VW T-Cross"],
+            &[],
+        ),
+        ("iPhone 15 or 16", &["iPhone 15", "iPhone 16"], &[]),
+        (
+            "Nissan Juke, Ford Puma and Kuga",
+            &["Nissan Juke", "Ford Puma", "Ford Kuga"],
+            &["Nissan Kuga"],
+        ),
+        (
+            "Nissan Juke, Ford Puma and Kuga",
+            &["Nissan Juke", "Ford Puma"],
+            &["Nissan Kuga"],
+        ),
+        (
+            "Tesla Model 3, Model Y, Ford Puma and Kuga",
+            &["Tesla Model 3", "Tesla Model Y", "Ford Puma", "Ford Kuga"],
+            &["Tesla Kuga"],
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (topic, right, wrong) in rows {
+        let listed: Vec<&str> = right.iter().chain(*wrong).copied().collect();
+        let reversed: Vec<&str> = listed.iter().rev().copied().collect();
+        for listed in [listed, reversed] {
+            let got = read(topic, &RecipeOptions::default(), reading(&listed, None)).await;
+            if got.named != *right {
+                failed.push(format!("{topic}, listed as {listed:?}: {:?}", got.named));
+            }
+        }
+    }
+    // An option that a flag names as well is still part of the list.
+    let options = RecipeOptions {
+        alternatives: vec!["Tesla Model Y".into()],
+        ..RecipeOptions::default()
+    };
+    let (topic, listed, _) = rows[0];
+    let got = read(topic, &options, reading(listed, None)).await;
+    if got.named != ["Tesla Model Y", "Tesla Model 3", "Tesla Model S"] {
+        failed.push(format!("{topic}, with a flag: {:?}", got.named));
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// Which twelve are kept follows the topic, not the model's list.
 #[tokio::test]
 async fn test_the_first_twelve_are_the_first_in_the_topic() {

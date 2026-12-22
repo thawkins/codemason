@@ -156,13 +156,14 @@ fn named_options(
         .iter()
         .chain(in_topic.iter().map(|(_, name)| name))
         .collect();
+    let places = find_in_pieces(&items, &elsewhere, &whole);
     let mut notes = Vec::new();
     let mut in_pieces = Vec::new();
-    for name in elsewhere {
+    for (name, place) in elsewhere.into_iter().zip(places) {
         if whole.iter().any(|other| name_key(other) == name_key(&name)) {
             continue;
         }
-        if let Some(at) = find_in_pieces(&items, &name, &whole) {
+        if let Some(at) = place {
             notes.push(format!(
                 "\"{name}\" was taken as one of your options from separate words of the topic."
             ));
@@ -223,40 +224,77 @@ fn find_short(items: &[Vec<(usize, &str)>], name: &str) -> Option<usize> {
         .map(|(at, _)| *at)
 }
 
-/// Where the topic names `name` in two places, as "Nissan Juke and Qashqai"
-/// names a Nissan Qashqai: an item starts with its last words, and the words
-/// before them are in the option that item follows.
+/// Where the topic names each of `names` in two places, as "Nissan Juke and
+/// Qashqai" names a Nissan Qashqai: an item starts with its last words, and the
+/// words before them are in the option that item follows.
 ///
-/// The last words must not be part of an option in `whole`, and the first ones
-/// are not looked for beyond another full option: neither "Nissan Juke and
-/// Ford Puma" nor "Nissan Juke, Ford Puma and Kuga" gives a Nissan Puma or a
-/// Nissan Kuga.
-fn find_in_pieces(items: &[Vec<(usize, &str)>], name: &str, whole: &[&String]) -> Option<usize> {
+/// A name can depend on another: in "Tesla Model 3, Model Y and Model S" the
+/// Model S has its first word from the Model 3 only because "Model Y" is a
+/// shortened name too. So this goes over the names until none is added.
+fn find_in_pieces(
+    items: &[Vec<(usize, &str)>],
+    names: &[String],
+    whole: &[&String],
+) -> Vec<Option<usize>> {
+    // A single word is a shortened name, whatever the model says about it.
+    let mut shortened: Vec<bool> = items.iter().map(|item| item.len() == 1).collect();
+    let mut places = vec![None; names.len()];
+    loop {
+        let mut added = false;
+        for (name, place) in names.iter().zip(&mut places) {
+            if place.is_none()
+                && let Some(item) = shortened_item(items, &shortened, name, whole)
+            {
+                shortened[item] = true;
+                *place = Some(items[item][0].0);
+                added = true;
+            }
+        }
+        if !added {
+            return places;
+        }
+    }
+}
+
+/// The item that is `name` without its first words, when the option it follows
+/// has them.
+///
+/// The last words must not be part of another option in `whole`, and the first
+/// ones are not looked for beyond an item that is not `shortened`: neither
+/// "Nissan Juke and Ford Puma" nor "Nissan Juke, Ford Puma and Kuga" gives a
+/// Nissan Puma or a Nissan Kuga.
+fn shortened_item(
+    items: &[Vec<(usize, &str)>],
+    shortened: &[bool],
+    name: &str,
+    whole: &[&String],
+) -> Option<usize> {
     let words: Vec<&str> = name.split_whitespace().collect();
     (1..words.len()).find_map(|split| {
         let first = words[..split].join(" ").to_lowercase();
         let last = words[split..].join(" ").to_lowercase();
-        if whole
-            .iter()
-            .any(|other| names_in(&other.to_lowercase(), &last))
-        {
+        if whole.iter().any(|other| {
+            name_key(other) != name_key(name) && names_in(&other.to_lowercase(), &last)
+        }) {
             return None;
         }
         let last = name_key(&last);
-        let at = items.iter().position(|item| {
-            let mut start = String::new();
-            item.iter().any(|(_, word)| {
-                start.push_str(&name_key(word));
-                start == last
-            })
+        let is_last = |item: &[(usize, &str)]| {
+            let words: String = item.iter().map(|(_, word)| name_key(word)).collect();
+            words == last
+        };
+        // "16 Pro" is the item "16 Pro" rather than the start of "16 Pro Max".
+        let at = items.iter().position(|item| is_last(item)).or_else(|| {
+            items
+                .iter()
+                .position(|item| (1..item.len()).any(|end| is_last(&item[..end])))
         })?;
-        for item in items[..at].iter().rev() {
+        for (item, shortened) in items[..at].iter().zip(shortened).rev() {
             let text: Vec<&str> = item.iter().map(|(_, word)| *word).collect();
             if names_in(&text.join(" ").to_lowercase(), &first) {
-                return Some(items[at][0].0);
+                return Some(at);
             }
-            // A single word shares its first words with the item before it.
-            if item.len() > 1 {
+            if !shortened {
                 return None;
             }
         }
