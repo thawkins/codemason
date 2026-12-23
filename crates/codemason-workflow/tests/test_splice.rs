@@ -93,6 +93,36 @@ fn an_inserted_member_is_on_one_line_when_its_sibling_is() {
 }
 
 #[test]
+fn an_inserted_array_of_numbers_is_on_one_line() {
+    let text = "{\n  \"steps\": {\n    \"b\": {}\n  }\n}\n";
+    let new = json!({
+        "steps": {"b": {}},
+        "layout": {"build": [240.0, 0.0], "test": [-1.5, 2]},
+        "other": [[], ["x", 1]],
+    });
+    assert_eq!(
+        change(text, new),
+        r#"{
+  "steps": {
+    "b": {}
+  },
+  "layout": {
+    "build": [240, 0],
+    "test": [-1.5, 2]
+  },
+  "other": [
+    [],
+    [
+      "x",
+      1
+    ]
+  ]
+}
+"#
+    );
+}
+
+#[test]
 fn inserts_into_an_empty_object() {
     let new = json!({"a": {"x": 1, "y": 2}});
     for (text, expected) in [
@@ -290,6 +320,17 @@ fn empty_members_the_model_drops_are_kept_or_replaced() {
     assert_eq!(
         splice(text, &json!({"n": 1}), &json!({"n": 2, "model": "m"}), &[]).unwrap(),
         "{\"model\": \"m\", \"links\": [], \"roles\": {}, \"n\": 2}"
+    );
+}
+
+#[test]
+fn an_explicit_empty_member_is_replaced_not_repeated() {
+    let text = "{\n  \"c\": {\n    \"run\": null,\n    \"type\": \"check\"\n  }\n}\n";
+    let old = json!({"c": {"type": "check"}});
+    let new = json!({"c": {"type": "check", "run": "make"}});
+    assert_eq!(
+        splice(text, &old, &new, &[]).unwrap(),
+        "{\n  \"c\": {\n    \"run\": \"make\",\n    \"type\": \"check\"\n  }\n}\n"
     );
 }
 

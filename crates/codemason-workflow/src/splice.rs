@@ -742,8 +742,13 @@ impl Splicer<'_> {
     }
 
     /// `value` as text: over several lines when it is on a line with `indent`,
-    /// otherwise on one line.
+    /// otherwise on one line. An array of numbers, such as a step's position, is
+    /// always on one line, because it is read as one thing.
     fn write(&self, value: &Value, indent: Option<&str>, style: &Style) -> String {
+        let numbers = value
+            .as_array()
+            .is_some_and(|items| items.iter().all(Value::is_number));
+        let indent = indent.filter(|_| !numbers);
         let deeper = indent.map(|indent| format!("{indent}{}", style.unit()));
         let write = |value: &Value| self.write(value, deeper.as_deref(), style);
         let (open, close, pad, items): (_, _, _, Vec<String>) = match value {
