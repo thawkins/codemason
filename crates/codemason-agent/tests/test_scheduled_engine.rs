@@ -108,6 +108,17 @@ impl Fixture {
     }
 }
 
+/// Makes every access to the stored runs fail (`broken`), or work again.
+fn break_runs_table(storage: &Storage, broken: bool) {
+    let sql = if broken {
+        "ALTER TABLE scheduled_runs RENAME TO scheduled_runs_away"
+    } else {
+        "ALTER TABLE scheduled_runs_away RENAME TO scheduled_runs"
+    };
+    let conn = storage.conn_lock_for_test().expect("connection");
+    conn.execute_batch(sql).expect("rename the table");
+}
+
 /// A local endpoint and the notification target that posts to it.
 async fn notification_target() -> (TcpListener, DispatchTarget) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -323,6 +334,60 @@ fn a_home_relative_folder_is_expanded() {
     assert_eq!(job.directory, site.canonicalize().expect("canonical"));
 }
 
+#[tokio::test]
+async fn a_failed_output_write_leaves_no_output_reference() {
+    // A file where the output folder should be.
+    let folder = crate::test_temp_dir().expect("tempdir");
+    let blocker = folder.path().join("blocker");
+    std::fs::write(&blocker, "x").expect("blocker");
+    let mut config = config_with(vec![definition("writer")]);
+    config.output_dir = Some(blocker);
+    let f = fixture(config, Some(&Script::replying()));
+
+    let finished = f.engine.run_to_end("writer", f.path()).await.expect("run");
+
+    let run = f.run(&finished.run.id);
+    assert_eq!(run.outcome, Some(RunOutcome::Success));
+    assert_eq!(run.output_ref, None);
+}
+
+#[tokio::test]
+async fn a_foreground_run_gives_up_on_a_broken_database() {
+    let script = Script::gated();
+    let f = fixture(config_with(vec![definition("job")]), Some(&script));
+    let foreground = {
+        let (engine, folder) = (Arc::clone(&f.engine), f.path().to_path_buf());
+        tokio::spawn(async move { engine.run_to_end("job", &folder).await })
+    };
+    script.wait_for_requests(1).await;
+    break_runs_table(&f.storage, true);
+    script.open_gate();
+
+    let ended = tokio::time::timeout(Duration::from_secs(10), foreground).await;
+    let ended = ended.expect("it does not wait for ever").expect("join");
+    let Err(StartError::Storage(error)) = ended else {
+        panic!("expected Storage, got {ended:?}");
+    };
+    assert!(format!("{error:#}").contains("scheduled_runs"), "{error:#}");
+}
+
+#[tokio::test]
+async fn a_background_run_waits_for_the_database() {
+    let script = Script::gated();
+    let f = fixture(config_with(vec![definition("job")]), Some(&script));
+    let started = f.engine.run_manual("job", f.path()).await.expect("run");
+    script.wait_for_requests(1).await;
+    break_runs_table(&f.storage, true);
+    script.open_gate();
+
+    // Longer than a foreground run waits.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    break_runs_table(&f.storage, false);
+
+    let run = f.ended(&started.id).await;
+    assert_eq!(run.outcome, Some(RunOutcome::Success));
+}
+
 // ---------------------------------------------------------------------------
 // What may start
 // ---------------------------------------------------------------------------
@@ -377,6 +442,49 @@ async fn a_disabled_service_and_an_unknown_id_are_refused() {
         f.engine.list_runs("on", 10).await.expect("list"),
         [] as [ScheduledRun; 0]
     );
+}
+
+#[tokio::test]
+async fn an_engine_answers_from_its_config() {
+    let mut off = definition("off");
+    off.enabled = false;
+    let mut config = config_with(vec![definition("on-issue"), off]);
+    config.run_history_cap = 3;
+    let f = fixture(config, None);
+
+    let config = f.engine.config();
+    assert!(config.is_enabled());
+    assert_eq!(config.automations.len(), 2);
+    assert_eq!(config.run_history_cap, 3);
+    let found = f.engine.definition("on-issue").map(|def| def.id);
+    assert_eq!(found.as_deref(), Some("on-issue"));
+    let jobs = f.engine.jobs().await.expect("jobs");
+    assert_eq!(jobs.len(), 2, "a switched-off job is listed");
+    assert!(jobs.iter().all(|job| !job.running));
+    let missing = f.engine.get_run("no-such-run").await.expect("get");
+    assert_eq!(missing, None);
+}
+
+#[tokio::test]
+async fn a_webhook_run_is_recorded_before_its_agent_ends() {
+    let script = Script::gated();
+    let mut job = definition("on-issue");
+    job.backend = Some("local".to_string());
+    let f = fixture(config_with(vec![job]), Some(&script));
+
+    let payload = r#"{"issue":"42"}"#;
+    let started = f.engine.run_webhook("on-issue", f.path(), payload).await;
+    let started = started.expect("run");
+
+    let stored = f.run(&started.id);
+    for run in [&started, &stored] {
+        assert_eq!(run.job_id, "on-issue");
+        assert_eq!(run.trigger, RunTrigger::Webhook);
+        assert_eq!(run.backend, "local");
+        assert!(!run.is_terminal());
+    }
+    script.open_gate();
+    f.ended(&started.id).await;
 }
 
 #[tokio::test]

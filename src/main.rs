@@ -18,6 +18,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
+use codemason_agent::scheduled::{ConfigSource, JobEngine};
 use codemason_agent::{
     Config, ModelInfo, StartupTimings, agent,
     event::EventBus,
@@ -1165,11 +1166,16 @@ async fn dispatch_command(mut cli: Cli, ctx: CommandContext<'_>) -> Result<After
             connectors::run_cli(&args).await?;
         }
         Some(Commands::Automation { args }) => {
-            // Automation service CLI parity surface (spec `openhands` T-016;
-            // FR-018). Lists automations and their run history, or enqueues a
-            // manual run; the run-history reads are synchronous storage calls.
-            let config = ctx.config.read().await.clone();
-            cli::handle_automation_command(&args, Arc::clone(&ctx.storage), &config)?;
+            // Automation CLI parity surface (spec `openhands` T-016; FR-018):
+            // lists automations and their run history, or runs one to its end.
+            let automation = ctx.config.read().await.automation_config();
+            cli::handle_automation_command(
+                &args,
+                ctx.session_processor,
+                automation,
+                ctx.working_dir,
+            )
+            .await?;
         }
         Some(Commands::Workflow { command }) => {
             workflow_cli::run(command, ctx.session_processor, ctx.working_dir).await?;
@@ -2482,26 +2488,15 @@ async fn serve(
         );
         token
     };
-    // Automation scheduler (spec `openhands` T-016; FR-014): when the
-    // project config enables the subsystem, tick the scheduled
-    // automations for the lifetime of the served process. An
-    // unconfigured project starts no scheduler, so no runs fire. It
-    // shares the session processor, so it is set up before the state
-    // takes ownership of it.
-    let automation_config = {
-        let guard = config.read().await;
-        guard.automation_config()
-    };
-    let _automation_scheduler = if automation_config.is_enabled() {
-        let service = Arc::new(codemason_agent::automation::AutomationService::new(
-            Arc::clone(&session_processor),
-            automation_config,
-            crate::working_dir(),
-        ));
-        Some(service.spawn_scheduler())
-    } else {
-        None
-    };
+    // The scheduled job engine (spec `openhands` T-016; FR-014) starts due jobs
+    // for the lifetime of the served process. It keeps the config the server
+    // was started with, including `--config <file>`.
+    let job_engine = JobEngine::new(
+        Arc::clone(&session_processor),
+        ConfigSource::Fixed(config.read().await.automation_config()),
+        crate::working_dir(),
+    );
+    let _job_engine_handle = job_engine.start();
     let orchestrator_registry = codemason_agent::orchestrator::AgentRegistry::new();
     let coordinator = codemason_agent::orchestrator::Coordinator::new(orchestrator_registry);
     // Auto-fix is a per-process background task, not a window feature: a bound
@@ -2528,6 +2523,7 @@ async fn serve(
         config,
         storage,
         session_processor,
+        job_engine,
         auth_token,
         rate_limiter: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         coordinator: Some(coordinator),

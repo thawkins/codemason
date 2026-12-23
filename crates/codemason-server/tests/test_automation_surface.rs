@@ -12,8 +12,12 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use chrono::{DateTime, TimeDelta, Utc};
 use codemason_agent::Config;
+use codemason_agent::scheduled::Job;
+use codemason_agent::storage::RunOwner;
 use codemason_server::routes::{AppState, router};
+use codemason_types::{JobSource, RunTrigger, ScheduledRun};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -43,20 +47,61 @@ fn config_with_automations() -> Config {
     .expect("parse config")
 }
 
-/// Build a test state whose config has the automation block enabled.
+/// Build a test state whose engine has the jobs of [`config_with_automations`].
 ///
 /// Built on top of the shared [`crate::support::test_state`] fixture so this
 /// file does not carry its own copy of the `AppState`/`SessionProcessor`
 /// constructor.
 fn automation_state(token: &str) -> AppState {
-    let state = crate::support::test_state(token);
-    let mut config = state
-        .config
-        .try_write()
-        .expect("the fixture config lock is uncontended");
-    *config = config_with_automations();
-    drop(config);
+    state_with_jobs(token, &config_with_automations())
+}
+
+/// A test state whose engine was given the jobs of `config`.
+fn state_with_jobs(token: &str, config: &Config) -> AppState {
+    let mut state = crate::support::test_state(token);
+    state.job_engine = crate::support::job_engine(&state.session_processor, config);
     state
+}
+
+/// A request with the bearer token `tok`.
+async fn send(app: &axum::Router, method: &str, uri: &str) -> axum::response::Response {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("Authorization", "Bearer tok")
+        .body(Body::empty())
+        .expect("request");
+    app.clone().oneshot(request).await.expect("oneshot")
+}
+
+/// The entry of job `id` in `GET /automation`.
+async fn listed(app: &axum::Router, id: &str) -> serde_json::Value {
+    let rows = body_json(send(app, "GET", "/automation").await).await;
+    let rows = rows.as_array().expect("array");
+    let row = rows.iter().find(|row| row["id"] == id);
+    row.expect("the job is listed").clone()
+}
+
+/// Records a live manual run of job `id`, launched in `folder`, as another
+/// process would.
+fn seed_live_run(state: &AppState, id: &str, folder: &std::path::Path) {
+    let job = state.job_engine.definition(id).expect("the job is defined");
+    let folder = Job::from_config(&job, folder).directory;
+    let run = ScheduledRun::start(
+        format!("run-of-{id}"),
+        JobSource::Config,
+        id.to_string(),
+        folder.display().to_string(),
+        RunTrigger::Manual,
+        "local".to_string(),
+    );
+    let owner = RunOwner {
+        token: "another-process",
+        now_ms: Utc::now().timestamp_millis(),
+        stale_before_ms: 0,
+    };
+    let started = state.storage.start_scheduled_run(&run, owner);
+    assert!(started.expect("seed the run"));
 }
 
 async fn body_json(response: axum::response::Response) -> serde_json::Value {
@@ -72,7 +117,10 @@ async fn body_json(response: axum::response::Response) -> serde_json::Value {
 #[tokio::test]
 async fn list_automations_requires_auth_and_reports_next_due() {
     // FR-014, FR-018: the authenticated list shows a concrete next-due time.
-    let app = router(automation_state("tok"));
+    let state = automation_state("tok");
+    // The engine of a server has ticked before it serves requests.
+    state.job_engine.tick(Utc::now()).await;
+    let app = router(state);
 
     let unauth = app
         .clone()
@@ -132,6 +180,95 @@ async fn runs_requires_auth_and_is_empty_initially() {
     assert_eq!(resp.status(), StatusCode::OK);
     let runs = body_json(resp).await;
     assert_eq!(runs.as_array().map(Vec::len), Some(0));
+}
+
+#[tokio::test]
+async fn a_second_manual_run_answers_409() {
+    let state = automation_state("tok");
+    let folder = codemason_server::routes::automation::working_dir(&state);
+    seed_live_run(&state, "on-issue", &folder);
+    let app = router(state);
+
+    let refused = send(&app, "POST", "/automation/on-issue/run").await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let body = body_json(refused).await.to_string();
+    assert!(body.contains("on-issue"), "it names the job: {body}");
+    let runs = body_json(send(&app, "GET", "/automation/runs/on-issue").await).await;
+    assert_eq!(runs.as_array().map(Vec::len), Some(1), "nothing started");
+
+    let other = send(&app, "POST", "/automation/nightly/run").await;
+    assert_eq!(other.status(), StatusCode::ACCEPTED);
+    assert_eq!(body_json(other).await["job_id"], "nightly");
+}
+
+#[tokio::test]
+async fn a_manual_run_of_an_unknown_or_switched_off_job_is_refused() {
+    let app = router(automation_state("tok"));
+    let unknown = send(&app, "POST", "/automation/nosuch/run").await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    let mut config = config_with_automations();
+    config.automation.as_mut().expect("automation").enabled = false;
+    let app = router(state_with_jobs("tok", &config));
+    let disabled = send(&app, "POST", "/automation/on-issue/run").await;
+    assert_eq!(disabled.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn the_list_reports_the_stored_due_time_and_a_run_of_another_process() {
+    let state = automation_state("tok");
+    let due = Utc::now() + TimeDelta::days(3);
+    let jobs = state.job_engine.jobs().await.expect("jobs");
+    let folder = jobs[0].directory.as_str();
+    let stored = state
+        .storage
+        .set_scheduled_timer("nightly", folder, "every 2m", due);
+    stored.expect("seed the timer");
+    let app = router(state.clone());
+
+    let nightly = listed(&app, "nightly").await;
+    let shown = nightly["next_due"].as_str().expect("a due time");
+    let shown = DateTime::parse_from_rfc3339(shown).expect("RFC 3339");
+    assert_eq!(shown.timestamp_millis(), due.timestamp_millis());
+    assert_eq!(nightly["running"], false);
+
+    seed_live_run(&state, "nightly", folder.as_ref());
+    assert_eq!(listed(&app, "nightly").await["running"], true);
+    assert_eq!(listed(&app, "on-issue").await["running"], false);
+}
+
+#[tokio::test]
+async fn a_switched_off_job_is_listed_without_a_next_time() {
+    let mut config = config_with_automations();
+    let automation = config.automation.as_mut().expect("automation");
+    for def in &mut automation.automations {
+        def.enabled = false;
+    }
+    let state = state_with_jobs("tok", &config);
+    state.job_engine.tick(Utc::now()).await;
+
+    let nightly = listed(&router(state), "nightly").await;
+    assert_eq!(nightly["enabled"], false);
+    assert!(nightly["next_due"].is_null(), "{nightly}");
+}
+
+/// `cdmn serve --config <file>` runs the jobs of that file, whatever the
+/// config that the other routes read says.
+#[tokio::test]
+async fn a_served_config_is_the_one_it_was_given() {
+    let given: Config = serde_json::from_str(
+        r#"{ "automation": { "automations": [
+            { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
+        ] } }"#,
+    )
+    .expect("parse config");
+    let state = state_with_jobs("tok", &given);
+    assert!(state.config.read().await.automation.is_none());
+
+    let rows = body_json(send(&router(state), "GET", "/automation").await).await;
+    let ids: Vec<_> = rows.as_array().expect("array").iter().collect();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(ids[0]["id"], "in-file");
 }
 
 #[tokio::test]
@@ -217,7 +354,7 @@ async fn webhook_ingress_enqueues_a_run() {
     let resp = post_on_issue(&[("Authorization", bearer.as_str())]).await;
     assert_eq!(resp.status(), StatusCode::ACCEPTED);
     let body = body_json(resp).await;
-    assert_eq!(body["automation_id"], "on-issue");
+    assert_eq!(body["job_id"], "on-issue");
     assert_eq!(body["trigger"], "webhook");
     assert_eq!(body["backend"], "local");
 }
@@ -332,6 +469,27 @@ async fn webhook_ingress_unknown_id_is_indistinguishable_from_a_wrong_secret() {
     let wrong = post_auto(&app, "on-issue", "Bearer not-the-secret").await;
     assert_eq!(unknown.status(), wrong.status());
     assert_eq!(body_json(unknown).await, body_json(wrong).await);
+}
+
+/// RS-07: a switched-off service or job answers like a wrong secret too, even
+/// to a request with the right one.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn webhook_ingress_does_not_tell_that_a_job_is_switched_off() {
+    let _secret = SecretEnv::set(Some(WEBHOOK_SECRET));
+    let bearer = format!("Bearer {WEBHOOK_SECRET}");
+    let mut service_off = config_with_automations();
+    service_off.automation.as_mut().expect("automation").enabled = false;
+    let mut job_off = config_with_automations();
+    job_off.automation.as_mut().expect("automation").automations[0].enabled = false;
+
+    for config in [service_off, job_off] {
+        let app = router(state_with_jobs("tok", &config));
+        let off = post_auto(&app, "on-issue", &bearer).await;
+        let unknown = post_auto(&app, "nosuch", &bearer).await;
+        assert_eq!(off.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(body_json(off).await, body_json(unknown).await);
+    }
 }
 
 /// RS-07: the webhook rate limit is per automation id, so flooding one id does

@@ -98,12 +98,6 @@ mod test_approval_blocks_result;
 #[path = "test_ask_user_default.rs"]
 mod test_ask_user_default;
 
-#[path = "test_automation_runtime.rs"]
-mod test_automation_runtime;
-
-#[path = "test_automation_service.rs"]
-mod test_automation_service;
-
 #[path = "test_backend_misc_more.rs"]
 mod test_backend_misc_more;
 

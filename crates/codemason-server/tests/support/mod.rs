@@ -16,6 +16,9 @@
 //! let mut state = crate::support::test_state("token");
 //! *state.config.write().await = crate::support::config_with_automations();
 //! ```
+//!
+//! The scheduled jobs come from the engine's config, not from `state.config`;
+//! a test that needs jobs replaces `state.job_engine` (see [`job_engine`]).
 
 #![allow(dead_code)]
 
@@ -26,11 +29,23 @@ use codemason_agent::Config;
 use codemason_agent::event::EventBus;
 use codemason_agent::permission::PermissionChecker;
 use codemason_agent::provider::ProviderRegistry;
+use codemason_agent::scheduled::{ConfigSource, JobEngine};
 use codemason_agent::session::SessionManager;
 use codemason_agent::session::processor::SessionProcessor;
 use codemason_agent::storage::Storage;
 use codemason_agent::tool::ToolRegistry;
 use codemason_server::routes::AppState;
+
+/// The engine of a server that was started with `config`, for a state with
+/// `processor`. Its launch folder is the crate's folder.
+#[must_use]
+pub fn job_engine(processor: &Arc<SessionProcessor>, config: &Config) -> Arc<JobEngine> {
+    JobEngine::new(
+        Arc::clone(processor),
+        ConfigSource::Fixed(config.automation_config()),
+        env!("CARGO_MANIFEST_DIR").into(),
+    )
+}
 
 /// Build a minimal [`AppState`] suitable for driving the router in process.
 ///
@@ -106,6 +121,7 @@ pub fn test_state(token: &str) -> AppState {
         event_bus,
         config: Arc::new(tokio::sync::RwLock::new(Config::default())),
         storage,
+        job_engine: job_engine(&processor, &Config::default()),
         session_processor: processor,
         auth_token: token.to_string(),
         rate_limiter: Arc::new(tokio::sync::Mutex::new(HashMap::new())),

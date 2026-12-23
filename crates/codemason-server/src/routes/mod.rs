@@ -37,6 +37,7 @@ use codemason_agent::{
     agent::{self, AgentInfo},
     event::{Event, EventBus},
     sanitize::redact_secrets,
+    scheduled::JobEngine,
     session::processor::SessionProcessor,
     storage::{SessionCheckout, SessionRow, Storage},
     task::AgentManager,
@@ -100,6 +101,8 @@ pub struct AppState {
     pub storage: Arc<Storage>,
     /// Processor responsible for running chat sessions to completion.
     pub session_processor: Arc<SessionProcessor>,
+    /// The one scheduled job engine of this process.
+    pub job_engine: Arc<JobEngine>,
     /// Bearer token required for authenticating incoming API requests.
     pub auth_token: String,
     /// Per-client rate limiter tracking request counts and window timestamps.

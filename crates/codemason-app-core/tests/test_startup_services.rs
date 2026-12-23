@@ -3,7 +3,7 @@
 //!
 //! - the spec manager is installed on the App and the session processor;
 //! - the cron scheduler is running;
-//! - the automation scheduler runs only when the config enables automation;
+//! - the scheduled job engine runs, and starts nothing while the service is off;
 //! - the background code-index startup delivers its result to the App;
 //! - startup removes stale pasted-image temp files from `target/temp`.
 //!
@@ -100,11 +100,20 @@ fn offline_app() -> App {
     app
 }
 
-/// Make the processor's cached config enable or disable automation.
+/// Make the processor's cached config enable or disable automation, with one
+/// job that is due.
 fn set_automation(app: &App, enabled: bool) {
     let mut config = codemason_config::Config::default();
     config.automation = Some(codemason_config::automation::AutomationConfig {
         enabled,
+        scheduler_tick_secs: 1,
+        automations: vec![
+            serde_json::from_str(
+                r#"{ "id": "launch", "prompt": "p",
+                     "trigger": { "kind": "schedule", "schedule": "at 2020-01-01T00:00:00Z" } }"#,
+            )
+            .expect("job"),
+        ],
         ..Default::default()
     });
     *app.session_processor.cached_config.lock() =
@@ -145,34 +154,44 @@ async fn test_startup_services_start_the_cron_scheduler() {
     assert!(app.cron_scheduler.is_some(), "the cron scheduler runs");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
-async fn test_startup_services_skip_automation_when_disabled() {
-    let _env = scratch_env("auto-off");
-    let mut app = offline_app();
-    set_automation(&app, false);
-
-    app.start_background_services();
-
-    assert!(
-        app.automation_scheduler.is_none(),
-        "a project that did not opt in runs no automation scheduler"
-    );
+/// The runs of the job [`set_automation`] configures.
+fn runs(app: &App) -> Vec<codemason_types::ScheduledRun> {
+    let runs = app
+        .storage
+        .list_scheduled_runs(codemason_types::JobSource::Config, "launch", 10);
+    runs.expect("list runs")
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
-async fn test_startup_services_start_automation_when_enabled() {
-    let _env = scratch_env("auto-on");
+async fn the_engine_starts_with_the_app() {
+    let _env = scratch_env("engine");
     let mut app = offline_app();
     set_automation(&app, true);
+    assert!(app.job_engine_handle.is_none(), "not before the services");
 
     app.start_background_services();
 
-    assert!(
-        app.automation_scheduler.is_some(),
-        "the automation scheduler runs"
-    );
+    assert!(app.job_engine_handle.is_some(), "the engine runs");
+    let since = std::time::Instant::now();
+    while runs(&app).is_empty() {
+        assert!(since.elapsed() < Duration::from_secs(10), "no run started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::await_holding_lock)] // the lock pins the cwd for the whole test
+async fn a_switched_off_service_starts_no_run() {
+    let _env = scratch_env("engine-off");
+    let mut app = offline_app();
+    set_automation(&app, false);
+
+    app.start_background_services();
+    assert!(app.job_engine_handle.is_some(), "it waits for a change");
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    assert_eq!(runs(&app), []);
 }
 
 #[tokio::test(flavor = "multi_thread")]

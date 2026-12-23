@@ -227,6 +227,7 @@ fn state_with(replies: Vec<Reply>, token: &str) -> (AppState, Arc<EventBus>) {
         event_bus: event_bus.clone(),
         config: Arc::new(tokio::sync::RwLock::new(Config::default())),
         storage,
+        job_engine: crate::support::job_engine(&processor, &Config::default()),
         session_processor: processor,
         auth_token: token.to_string(),
         rate_limiter: Arc::new(tokio::sync::Mutex::new(HashMap::new())),

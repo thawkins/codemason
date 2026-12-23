@@ -442,6 +442,34 @@ async fn a_paused_job_moves_on_without_a_run() {
     }
 }
 
+#[tokio::test]
+async fn a_switched_off_job_has_no_upcoming_time() {
+    let world = World::new();
+    let due = world.start + hours(1);
+    let jobs = vec![job("report", "every 1h"), job("launch", &once(due))];
+    let on = config_with(jobs);
+    let mut job_off = on.clone();
+    for def in &mut job_off.automations {
+        def.enabled = false;
+    }
+    let mut service_off = on.clone();
+    service_off.enabled = false;
+    let process = world.live(world.a.path(), on);
+    process.engine.tick(world.start).await;
+    for id in ["report", "launch"] {
+        assert_eq!(status(&process, id).await.upcoming(), Some(due), "{id}");
+    }
+
+    for off in [job_off, service_off] {
+        edit_config(&process, off);
+        for id in ["report", "launch"] {
+            let status = status(&process, id).await;
+            assert_eq!(status.next_due, Some(due), "{id}: where its timer stands");
+            assert_eq!(status.upcoming(), None, "{id}");
+        }
+    }
+}
+
 /// Two processes in one folder that differ only in the switch of the jobs.
 struct OffAndOn {
     off: Process,
@@ -757,4 +785,24 @@ async fn the_loop_stops_with_its_handle() {
     edit_config(&process, due_job("fourth"));
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(world.runs("fourth"), [], "stopped by dropping the handle");
+}
+
+#[tokio::test]
+async fn a_stop_during_a_tick_starts_no_further_job() {
+    let world = World::new();
+    let config = config_with(vec![job("launch", &once(world.start))]);
+    let process = world.fixed(world.a.path(), config);
+
+    // The stop comes after the tick has turned to the job.
+    let stopped = || {
+        let timer = world.storage.scheduled_timer("launch", "");
+        timer.expect("read timer").is_some()
+    };
+    process.engine.tick_until(world.start, stopped).await;
+
+    assert_eq!(world.runs("launch"), []);
+    assert!(
+        !world.timer("launch", "").done,
+        "the due time is still open"
+    );
 }

@@ -1,12 +1,12 @@
 //! Tests-only coverage for the notification payloads of scheduled runs and
 //! endpoint/token resolution (`codemason_agent::scheduled::notify`).
 //!
-//! Covers the linear/notion provider payloads, the endpoint inert-detection,
+//! Covers the provider payloads, the token lookup, the endpoint inert-detection,
 //! and `dispatch_all`'s no-target and inert-target branches (no network is
 //! reached for an inert target).
 
 use codemason_agent::scheduled::notify::{
-    DispatchOutcome, dispatch_all, endpoint_for, payload_for,
+    DispatchOutcome, dispatch_all, endpoint_for, payload_for, resolve_token,
 };
 use codemason_config::DispatchTarget;
 use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
@@ -32,6 +32,44 @@ fn finished_run() -> ScheduledRun {
     run.outcome = Some(RunOutcome::Success);
     run.ended_at = Some(run.started_at);
     run
+}
+
+#[test]
+fn dispatch_payloads_are_provider_shaped() {
+    let run = finished_run();
+
+    let slack = payload_for(
+        &DispatchTarget {
+            target: Some("alerts".to_string()),
+            ..target("slack")
+        },
+        &run,
+    );
+    assert_eq!(slack["channel"], "alerts");
+    assert!(slack["text"].as_str().unwrap().contains("auto-1"));
+    assert!(slack["text"].as_str().unwrap().contains("success"));
+
+    let github = payload_for(&target("github"), &run);
+    assert!(github["title"].as_str().unwrap().contains("auto-1"));
+    assert!(github["body"].as_str().unwrap().contains("run-1"));
+
+    let generic = payload_for(&target("webhook"), &run);
+    assert_eq!(generic["job_id"], "auto-1");
+    assert_eq!(generic["run_id"], "run-1");
+    assert_eq!(generic["outcome"], "success");
+    assert_eq!(generic["backend"], "local");
+}
+
+#[test]
+fn resolve_token_reads_only_the_named_env_var() {
+    // FR-035: the token is read from the environment at dispatch time.
+    let unset = DispatchTarget {
+        token_env: Some("CODEMASON_AUTOMATION_TEST_TOKEN_XYZ".to_string()),
+        ..target("slack")
+    };
+    assert!(resolve_token(&unset).is_none());
+    // A target naming no var resolves to nothing.
+    assert!(resolve_token(&target("slack")).is_none());
 }
 
 #[test]

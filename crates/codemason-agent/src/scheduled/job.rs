@@ -5,10 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use codemason_config::{AutomationConfig, AutomationDefinition, DispatchTarget};
 use codemason_types::JobSource;
-use codemason_types::cron::{CronSchedule, parse_schedule};
+use codemason_types::cron::CronSchedule;
 
 /// Where an engine reads the jobs of the user config from.
 #[derive(Debug, Clone)]
@@ -100,13 +99,4 @@ fn canonical(path: PathBuf) -> PathBuf {
 #[must_use]
 pub fn render_prompt(template: &str, payload: &str) -> String {
     template.replace("{{payload}}", payload)
-}
-
-/// Compute the next-due time for a schedule expression (FR-014).
-///
-/// Returns `None` for an unparseable expression. Used by the run-list surfaces
-/// (`/automation`, `codemason automation list`) to show a concrete `next_due`.
-#[must_use]
-pub fn compute_next_due(expr: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    parse_schedule(expr, now).ok().map(|parsed| parsed.next_due)
 }

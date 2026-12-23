@@ -13,7 +13,10 @@
 
 use std::sync::MutexGuard;
 
+use chrono::{TimeDelta, Utc};
+use codemason_agent::storage::RunOwner;
 use codemason_app_core::app::App;
+use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
 
 #[path = "support/mod.rs"]
 mod support;
@@ -93,6 +96,30 @@ fn last_message(app: &App) -> String {
         .unwrap_or_default()
 }
 
+/// Who owns the runs of [`seed_run`].
+const OWNER: &str = "another-process";
+
+/// Records the live run `seed-run` of `job`, as another process would, in the
+/// folder of the test.
+fn seed_run(app: &App, job: &str, trigger: RunTrigger) {
+    let folder = app.cwd_path.canonicalize().expect("canonical");
+    let run = ScheduledRun::start(
+        "seed-run".to_string(),
+        JobSource::Config,
+        job.to_string(),
+        folder.display().to_string(),
+        trigger,
+        "local".to_string(),
+    );
+    let owner = RunOwner {
+        token: OWNER,
+        now_ms: Utc::now().timestamp_millis(),
+        stale_before_ms: 0,
+    };
+    let started = app.storage.start_scheduled_run(&run, owner);
+    assert!(started.expect("seed run"));
+}
+
 const AUTOMATION_PROJECT: &str = r#"
 {
   "defaultAgent": "general",
@@ -162,16 +189,12 @@ async fn runs_lists_persisted_history() {
     app.session.session_id = Some("automation-test".to_string());
 
     // Seed a durable run record directly, then read it back through the command.
-    let run = codemason_types::AutomationRun::start(
-        "seed-run".to_string(),
-        "on-issue".to_string(),
-        codemason_types::AutomationTrigger::Webhook,
-        "local".to_string(),
-    );
-    app.storage.insert_automation_run(&run).expect("seed run");
-    app.storage
-        .finish_automation_run("seed-run", codemason_types::RunOutcome::Error, None)
-        .expect("finish run");
+    seed_run(&app, "on-issue", RunTrigger::Webhook);
+    let detail = Some("cut off | at\nthe limit");
+    let ended =
+        app.storage
+            .finish_scheduled_run("seed-run", OWNER, RunOutcome::Error, detail, None);
+    assert!(ended.expect("finish run"));
 
     app.execute_slash_command("/automation runs on-issue").await;
 
@@ -179,7 +202,79 @@ async fn runs_lists_persisted_history() {
     assert!(text.contains("seed-run"), "run id listed: {text}");
     assert!(text.contains("error"), "outcome listed: {text}");
     assert!(text.contains("local"), "backend listed: {text}");
+    assert!(
+        text.contains("| cut off \\| at the limit |"),
+        "the reason stays in its cell: {text}"
+    );
     assert_eq!(app.status, "automation: 1 run(s)");
+}
+
+#[tokio::test]
+async fn run_refuses_a_job_that_is_running() {
+    let (_guard, _env, _temp) = enter_project(AUTOMATION_PROJECT);
+    let mut app = support::make_app();
+    app.session.session_id = Some("automation-test".to_string());
+    seed_run(&app, "on-issue", RunTrigger::Manual);
+
+    app.execute_slash_command("/automation run on-issue").await;
+
+    let text = last_message(&app);
+    assert!(text.contains("already running"), "refusal: {text}");
+    assert_eq!(app.status, "automation: already running");
+    let runs = app
+        .storage
+        .list_scheduled_runs(JobSource::Config, "on-issue", 10);
+    assert_eq!(runs.expect("list").len(), 1, "nothing started");
+}
+
+#[tokio::test]
+async fn run_starts_a_job_in_the_focused_project() {
+    let (_guard, _env, temp) = enter_project(AUTOMATION_PROJECT);
+    let focused = temp.path().join("focused");
+    std::fs::create_dir(&focused).expect("project folder");
+    let mut app = support::make_app();
+    app.session.session_id = Some("automation-test".to_string());
+    app.cwd_path = focused.clone();
+
+    app.execute_slash_command("/automation run on-issue").await;
+
+    assert_eq!(app.status, "automation: run on-issue");
+    let runs = app
+        .storage
+        .list_scheduled_runs(JobSource::Config, "on-issue", 10);
+    let runs = runs.expect("list");
+    assert_eq!(runs.len(), 1);
+    assert!(last_message(&app).contains(&runs[0].id));
+    let focused = focused.canonicalize().expect("canonical");
+    assert_eq!(std::path::Path::new(&runs[0].directory), focused);
+}
+
+#[tokio::test]
+async fn list_shows_the_stored_due_time() {
+    let (_guard, _env, temp) = enter_project(AUTOMATION_PROJECT);
+    let mut app = support::make_app();
+    app.session.session_id = Some("automation-test".to_string());
+    let due = Utc::now() + TimeDelta::days(3);
+    let folder = temp.path().canonicalize().expect("canonical");
+    let stored =
+        app.storage
+            .set_scheduled_timer("nightly", &folder.display().to_string(), "every 2m", due);
+    stored.expect("seed the timer");
+    let shown = due.format("%Y-%m-%dT%H:%M:%S").to_string();
+
+    app.execute_slash_command("/automation").await;
+    let text = last_message(&app);
+    assert!(text.contains(&shown), "{shown} is shown: {text}");
+
+    // Switched off, it does not run next.
+    let off = AUTOMATION_PROJECT.replacen("\"enabled\": true", "\"enabled\": false", 1);
+    let global = temp.path().join(".config/codemason/codemason.json");
+    std::fs::write(global, off).expect("write global config");
+    *app.session_processor.cached_config.lock() = None;
+    app.execute_slash_command("/automation").await;
+    let text = last_message(&app);
+    assert!(text.contains("service off"), "{text}");
+    assert!(!text.contains(&shown), "no next time: {text}");
 }
 
 #[tokio::test]

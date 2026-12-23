@@ -37,7 +37,12 @@ fn codemason_with_config(root: &Path, json: &str, args: &[&str]) -> Output {
         .args(args)
         .current_dir(root)
         .env("XDG_CONFIG_HOME", &xdg)
+        .env("XDG_DATA_HOME", root.join("data"))
         .env("HOME", &home)
+        .env_remove("CODEMASON_CONFIG")
+        .env_remove("CODEMASON_CONFIG_CONTENT")
+        // Nothing listens there, so the default provider is not usable.
+        .env("OLLAMA_HOST", "http://127.0.0.1:1")
         .output()
         .expect("spawn codemason")
 }
@@ -85,4 +90,61 @@ fn test_cli_config_flag_automation_list_reads_config_file() {
         stdout.contains("from-config-file"),
         "--config automation not applied; stdout: {stdout}"
     );
+}
+
+#[test]
+fn test_cli_config_flag_automation_run_of_an_unknown_id_is_a_usage_error() {
+    let dir = scratch();
+    let out = codemason_with_config(
+        dir.path(),
+        r#"{ "automation": { "automations": [
+            { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
+        ] } }"#,
+        &["automation", "run", "nosuch"],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "stderr: {stderr}");
+    assert!(
+        stderr.contains("no enabled automation `nosuch`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn test_cli_config_flag_automation_run_reports_why_it_failed() {
+    let dir = scratch();
+    // The agent is pinned to the provider that is not usable, whatever keys
+    // the environment has.
+    let user_config = dir.path().join("xdg/codemason");
+    std::fs::create_dir_all(&user_config).expect("user config dir");
+    std::fs::write(
+        user_config.join("codemason.json"),
+        r#"{ "agent": { "general": { "model": "ollama/none" } } }"#,
+    )
+    .expect("user config");
+    let config = r#"{ "automation": { "automations": [
+        { "id": "in-file", "prompt": "p", "trigger": { "kind": "webhook" } }
+    ] } }"#;
+
+    let out = codemason_with_config(dir.path(), config, &["automation", "run", "in-file"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
+    let reason = stderr
+        .lines()
+        .find_map(|line| line.split_once("of `in-file` ended as error: "))
+        .map(|(_, reason)| reason.trim().to_string())
+        .unwrap_or_else(|| panic!("the reason is printed; stderr: {stderr}"));
+    assert_ne!(reason, "");
+    assert!(out.stdout.is_empty(), "stdout is for the reply");
+
+    let out = codemason_with_config(dir.path(), config, &["automation", "runs", "in-file"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0));
+    let row = stdout
+        .lines()
+        .find(|line| line.contains("manual"))
+        .unwrap_or_else(|| panic!("the run is listed: {stdout}"));
+    assert!(row.contains("error"), "{row}");
+    let first_word = reason.split_whitespace().next().expect("a word");
+    assert!(row.contains(first_word), "the reason is shown: {row}");
 }

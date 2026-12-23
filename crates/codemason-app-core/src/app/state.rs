@@ -4384,8 +4384,10 @@ pub struct App {
     pub mcp_notification_runtime: codemason_agent::trigger::TriggerRuntime,
     /// The dynamic trigger rule poller started at launch; stopped on quit.
     pub trigger_poller: Option<super::trigger_poller::TriggerPollerHandle>,
-    /// The automation scheduler, when the config enables automation.
-    pub automation_scheduler: Option<codemason_agent::automation::AutomationSchedulerHandle>,
+    /// The one scheduled job engine of this process, also used by `/webapi`.
+    pub job_engine: Arc<codemason_agent::scheduled::JobEngine>,
+    /// Keeps the engine's loop going from launch on; stopped on quit.
+    pub job_engine_handle: Option<codemason_agent::scheduled::EngineHandle>,
     /// Active MCP discovery dialog, if any.
     pub mcp_discover: Option<McpDiscoverState>,
     /// Active `/plugins list` dialog, if any (spec `plugins` FR-009).

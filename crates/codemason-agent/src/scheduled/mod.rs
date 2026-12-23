@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use codemason_config::{AutomationConfig, AutomationDefinition};
 use codemason_storage::{ClaimOutcome, RunOwner, Storage, TimerClaim};
@@ -106,13 +107,27 @@ pub struct JobStatus {
     pub definition: AutomationDefinition,
     /// The folder a scheduled run of it works in.
     pub directory: String,
-    /// When it is next due; `None` when this engine will not start it by
+    /// Where its timer stands; `None` when this engine will not start it by
     /// itself: it has no valid schedule, was due only once, repeats the id of
     /// an earlier job, or its stored schedule is not the one of this config.
+    ///
+    /// A switched-off job has a timer too. That of a repeating job moves on
+    /// without a run, that of a one-shot can stay in the past. To show when the
+    /// job runs next, use [`Self::upcoming`].
     pub next_due: Option<DateTime<Utc>>,
+    /// Both the job and the service are on in the config.
+    pub switched_on: bool,
     /// A scheduled or manual run of it is live in that folder. Never true for a
     /// job that repeats the id of an earlier one.
     pub running: bool,
+}
+
+impl JobStatus {
+    /// When the job runs next; `None` for a switched-off job, which does not.
+    #[must_use]
+    pub fn upcoming(&self) -> Option<DateTime<Utc>> {
+        self.next_due.filter(|_| self.switched_on)
+    }
 }
 
 /// Keeps the engine's loop going until [`Self::stop`] is called or it is
@@ -124,7 +139,10 @@ pub struct EngineHandle {
 }
 
 impl EngineHandle {
-    /// Stops the loop: it starts no further job.
+    /// Asks the loop to stop and returns at once. The loop looks for this
+    /// before each start, so at most one job, whose start is being recorded at
+    /// this moment, still starts. Runs that have started go on; if the process
+    /// ends before they do, the next engine closes them as interrupted.
     pub fn stop(&self) {
         self.stop.send_replace(());
     }
@@ -224,8 +242,8 @@ impl JobEngine {
         let (stop, mut stopped) = watch::channel(());
         let engine = Arc::clone(self);
         tokio::spawn(async move {
-            // A tick is never aborted, only ended between two jobs: a run it
-            // has just recorded would stay open without an agent.
+            // A tick is never aborted, only ended before a start: a run it has
+            // just recorded would stay open without an agent.
             while !is_stopped(&stopped) {
                 engine.tick_until(Utc::now(), || is_stopped(&stopped)).await;
                 let pause = Duration::from_secs(engine.config().scheduler_tick_secs.max(1));
@@ -253,9 +271,10 @@ impl JobEngine {
     /// Returns an error if a query fails.
     pub async fn jobs(&self) -> anyhow::Result<Vec<JobStatus>> {
         let now = Utc::now();
+        let config = self.config();
+        let service_on = config.is_enabled();
         let mut ids = HashSet::new();
-        let jobs: Vec<_> = self
-            .config()
+        let jobs: Vec<_> = config
             .automations
             .into_iter()
             .map(|def| {
@@ -290,6 +309,7 @@ impl JobEngine {
                         let running = !repeated
                             && s.has_live_scheduled_run(job.source, &job.id, &directory, owner)?;
                         Ok(JobStatus {
+                            switched_on: service_on && definition.enabled,
                             definition,
                             directory,
                             next_due,
@@ -355,6 +375,9 @@ impl JobEngine {
     /// # Errors
     ///
     /// See [`StartError`]. A run that fails is not an error: its record tells.
+    /// When the database stays broken after the agent has ended, this gives up
+    /// after [`EngineTiming::stale`] with [`StartError::Storage`]; the run then
+    /// counts as interrupted.
     pub async fn run_to_end(
         self: &Arc<Self>,
         id: &str,
@@ -363,9 +386,11 @@ impl JobEngine {
         let started = self.start_run(id, folder, RunTrigger::Manual, "").await?;
         // A task of its own: a caller that stops waiting must not take the
         // watch, and with it the backend setting, away from a busy agent.
-        tokio::spawn(run::execute(Arc::clone(self), started))
+        let patience = Some(self.timing.stale);
+        let finished = tokio::spawn(run::execute(Arc::clone(self), started, patience))
             .await
-            .map_err(|e| StartError::Storage(anyhow::anyhow!("the run was dropped: {e}")))
+            .context("the run was dropped")??;
+        Ok(finished)
     }
 
     /// The `limit` newest runs of job `id`, newest first.
@@ -434,8 +459,13 @@ impl JobEngine {
             .await
     }
 
-    /// [`Self::tick`], which ends before the next job once `stopped` is true.
-    async fn tick_until(self: &Arc<Self>, now: DateTime<Utc>, stopped: impl Fn() -> bool) {
+    /// [`Self::tick`], which starts no further job once `stopped` is true.
+    #[doc(hidden)]
+    pub async fn tick_until(
+        self: &Arc<Self>,
+        now: DateTime<Utc>,
+        stopped: impl Fn() -> bool + Send + Sync,
+    ) {
         let (token, stale) = (self.token.clone(), self.timing.stale);
         let closed = self
             .processor
@@ -472,14 +502,15 @@ impl JobEngine {
                     continue;
                 }
             };
-            if let Err(e) = self.tick_job(&config, def, text, &parsed, now).await {
+            let ticked = self.tick_job(&config, def, text, &parsed, now, &stopped);
+            if let Err(e) = ticked.await {
                 tracing::warn!(job = %def.id, error = %e, "scheduled job: retrying at the next tick");
             }
         }
     }
 
-    /// Starts the job `def` if it is due at `now`. Its schedule `text` was
-    /// parsed at `now` as `parsed`.
+    /// Starts the job `def` if it is due at `now`, unless `stopped` is true by
+    /// then. Its schedule `text` was parsed at `now` as `parsed`.
     async fn tick_job(
         self: &Arc<Self>,
         config: &AutomationConfig,
@@ -487,6 +518,7 @@ impl JobEngine {
         text: &str,
         parsed: &ParsedSchedule,
         now: DateTime<Utc>,
+        stopped: impl Fn() -> bool + Send + Sync,
     ) -> anyhow::Result<()> {
         let job = Job::from_config(def, &self.launch_dir);
         let folder = job::timer_folder(&parsed.schedule, &job);
@@ -539,7 +571,7 @@ impl JobEngine {
             self.paused.lock().remove(&key);
             return Ok(());
         }
-        if !switched_on {
+        if !switched_on || stopped() {
             return Ok(());
         }
         let mut started = StartedRun::new(config.clone(), job, RunTrigger::Schedule, "");
@@ -607,7 +639,8 @@ impl JobEngine {
     /// Lets a recorded run go on in a task of its own and returns its record.
     fn run_in_background(self: &Arc<Self>, started: StartedRun) -> ScheduledRun {
         let run = started.run.clone();
-        tokio::spawn(run::execute(Arc::clone(self), started));
+        // Without a limit it goes on until the outcome is stored.
+        tokio::spawn(run::execute(Arc::clone(self), started, None));
         run
     }
 }

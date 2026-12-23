@@ -12,7 +12,7 @@
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use codemason_config::AutomationConfig;
@@ -37,11 +37,22 @@ enum Ending {
     Failed(String),
     /// Another engine has ended the run.
     Lost,
+    /// The database did not answer for as long as the caller waits.
+    Unanswered(anyhow::Error),
 }
 
 /// Runs the agent of a recorded run, then stores the outcome, tells the job's
 /// targets and prunes its history.
-pub(super) async fn execute(engine: Arc<JobEngine>, started: StartedRun) -> FinishedRun {
+///
+/// # Errors
+///
+/// Returns an error when the database fails for longer than `patience` after
+/// the agent has ended. Without `patience` it waits for the database for ever.
+pub(super) async fn execute(
+    engine: Arc<JobEngine>,
+    started: StartedRun,
+    patience: Option<Duration>,
+) -> anyhow::Result<FinishedRun> {
     let StartedRun {
         config,
         job,
@@ -51,9 +62,8 @@ pub(super) async fn execute(engine: Arc<JobEngine>, started: StartedRun) -> Fini
     // Held out here so that a panic in `work` does not remove the setting while
     // the agent still works.
     let mut backend = None;
-    let worked = AssertUnwindSafe(work(&engine, &job, &prompt, &mut run, &mut backend))
-        .catch_unwind()
-        .await;
+    let working = work(&engine, &job, &prompt, patience, &mut run, &mut backend);
+    let worked = AssertUnwindSafe(working).catch_unwind().await;
     let ending = match worked {
         Ok(ending) => ending,
         Err(_) => recover(&engine, &run).await,
@@ -72,29 +82,35 @@ pub(super) async fn execute(engine: Arc<JobEngine>, started: StartedRun) -> Fini
             tracing::warn!(job = %job.id, run = %run.id, %reason, "scheduled run failed");
             (RunOutcome::Error, Some(reason), session, None)
         }
-        Ending::Lost => return lost(&engine, run).await,
+        Ending::Lost => return Ok(lost(&engine, run).await),
+        Ending::Unanswered(e) => return Err(e),
     };
     run.outcome = Some(outcome);
     run.detail = detail;
     run.output_ref = output_ref;
     run.ended_at = Some(Utc::now());
-    if !until_stored(&engine, &run.id, || store_outcome(&engine, &run, outcome)).await {
+    let store = || store_outcome(&engine, &run, outcome);
+    let stored = until_stored(&engine, &run.id, patience, store).await;
+    if !matches!(stored, Ok(true)) {
         if let (Some(_), Some(output)) = (&reply, &run.output_ref) {
             remove_output(&run.id, output).await;
         }
-        return lost(&engine, run).await;
+        stored?;
+        return Ok(lost(&engine, run).await);
     }
     notify(&job.notify, &run).await;
     prune(&engine, &job, config.run_history_cap).await;
-    FinishedRun { run, reply }
+    Ok(FinishedRun { run, reply })
 }
 
 /// Starts the agent of `run` and waits until it has really ended. Puts the
 /// guard of the run's backend setting into `backend`, for the caller to drop.
+/// `patience` is that of [`execute`].
 async fn work(
     engine: &JobEngine,
     job: &Job,
     prompt: &str,
+    patience: Option<Duration>,
     run: &mut ScheduledRun,
     backend: &mut Option<SessionBackendGuard>,
 ) -> Ending {
@@ -143,8 +159,13 @@ async fn work(
     manager.drain_completed(&parent).await;
 
     // Only the owner may go on to write the output.
-    if !owned || !until_stored(engine, &run.id, || beat(engine, &run.id, false)).await {
+    if !owned {
         return Ending::Lost;
+    }
+    match until_stored(engine, &run.id, patience, || beat(engine, &run.id, false)).await {
+        Ok(true) => {}
+        Ok(false) => return Ending::Lost,
+        Err(e) => return Ending::Unanswered(e),
     }
     let Some(entry) = entry else {
         return Ending::Failed("the agent's result is missing".to_string());
@@ -303,14 +324,24 @@ async fn store_outcome(
 }
 
 /// Repeats `write` until the database takes it, and returns its answer. Giving
-/// up would leave a run open that holds back its job until the process ends.
-async fn until_stored<F>(engine: &JobEngine, run_id: &str, write: impl Fn() -> F) -> bool
+/// up leaves a run open that holds back its job until this engine is silent for
+/// long enough, so only a caller with `patience` gets the error, after that time.
+async fn until_stored<F>(
+    engine: &JobEngine,
+    run_id: &str,
+    patience: Option<Duration>,
+    write: impl Fn() -> F,
+) -> anyhow::Result<bool>
 where
     F: Future<Output = anyhow::Result<bool>>,
 {
+    let since = Instant::now();
     loop {
         match write().await {
-            Ok(owned) => return owned,
+            Ok(owned) => return Ok(owned),
+            Err(e) if patience.is_some_and(|limit| since.elapsed() >= limit) => {
+                return Err(e.context("the end of the run could not be stored"));
+            }
             Err(e) => {
                 tracing::warn!(run = %run_id, error = %e, "scheduled run: not stored; retrying");
                 tokio::time::sleep(engine.timing.heartbeat).await;
