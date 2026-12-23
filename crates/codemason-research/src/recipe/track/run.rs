@@ -26,7 +26,7 @@ use super::recheck::{Rechecker, WebClock};
 use super::render::{current_sources, items};
 use super::search::plan_queries;
 use super::setup::{agree_plan, saved_plan};
-use super::snapshot::{StartedFrom, cited_texts, sort_sites};
+use super::snapshot::{StartedFrom, add_copies, sort_sites};
 use super::words::{first_facts, pick_facts, same_meaning};
 use super::write::{Conversion, EditionFiles};
 use super::{
@@ -47,6 +47,7 @@ use crate::recipe::setup::{PLAN_FILE, RecipePlan};
 use crate::recipe::web::{WebLog, WebTotals, corpa_sections, limits_met};
 use crate::session::{RunOutcome, SessionPhase};
 use crate::source::{Source, canonical_url};
+use crate::support::Copies;
 
 /// The stages of a tracker run, in order. A run that agrees what to watch has
 /// one more: see [`track_stages`].
@@ -292,6 +293,7 @@ impl<'a> Tracker<'a> {
             started_from: None,
             items: Vec::new(),
             site_types: BTreeMap::new(),
+            copies: Copies::default(),
         });
         // The new files are about the topic of this run.
         previous.topic.clone_from(&ctx.item.topic);
@@ -341,6 +343,9 @@ impl<'a> Tracker<'a> {
         let edition = report.edition();
         let (first, _) = compare(&self.previous, matched, no_checks, usize::MAX, edition);
         self.previous = first;
+        // Kept with the edition: a run that goes on from it has not got the texts.
+        let pages: Vec<&Source> = self.from_report.pages.iter().collect();
+        add_copies(&ctx.model, &mut self.previous, &pages).await?;
         self.card.done(stage);
         Ok(())
     }
@@ -557,7 +562,8 @@ impl<'a> Tracker<'a> {
         let notes = self.all_notes(&learned, &totals);
         let window = ctx.web.age_window();
         let pages = learned.pages.iter().chain(&self.from_report.pages);
-        let texts = cited_texts(&snapshot, pages.clone()).await;
+        let read: Vec<&Source> = pages.clone().collect();
+        add_copies(&ctx.model, &mut snapshot, &read).await?;
         let item = written_item(ctx, &totals, &snapshot, pages);
 
         // A report that this run writes over is copied first, and the editions
@@ -585,7 +591,7 @@ impl<'a> Tracker<'a> {
             cloak: item.url_cloak,
             origin: origin.as_ref(),
             site_types: Some(&snapshot.site_types),
-            texts: Some(&texts),
+            copies: Some(&snapshot.copies),
         };
         let body = render_current(&snapshot, window.as_ref(), &extras);
         let mut corpa = corpa_sections(&totals, ctx.searches.used(), item.url_cloak);

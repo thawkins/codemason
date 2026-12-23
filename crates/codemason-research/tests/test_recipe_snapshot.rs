@@ -44,6 +44,7 @@ fn snapshot(text: &str) -> Snapshot {
         started_from: None,
         items: Vec::new(),
         site_types: std::collections::BTreeMap::new(),
+        copies: codemason_research::Copies::default(),
     };
     let matched = Matched {
         known: Vec::new(),

@@ -541,6 +541,8 @@ way, with these differences:
   from edition to edition. To change one, edit `site_types` in the newest
   `SNAPSHOT-<edition>.json`. Sites that were left without a type are sorted in
   the next run.
+  Pages found to carry the same text stay known too, so the score does not rise
+  in an edition that does not read them again.
 - A company's own page counts more for a number, such as a price, and for what a
   tracker follows than for a value that is judged.
 - When sites could not be sorted, a comparison says so under How the list was

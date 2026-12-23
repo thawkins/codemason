@@ -122,7 +122,7 @@ fn comparison(scores: Vec<Vec<Option<u8>>>) -> Comparison {
         notes: Vec::new(),
         window: None,
         site_types: std::collections::BTreeMap::new(),
-        copies: Vec::new(),
+        copies: codemason_research::Copies::default(),
     }
 }
 

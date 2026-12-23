@@ -149,6 +149,7 @@ pub fn compare(
         started_from: previous.started_from.clone(),
         items,
         site_types: previous.site_types.clone(),
+        copies: previous.copies.clone(),
     };
     (snapshot, changes)
 }

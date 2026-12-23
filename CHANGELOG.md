@@ -60,7 +60,8 @@
   changes the ranking. A tracker has one for each item, in the newsletter and in
   the current list, and keeps the type of each site between editions. A new
   score alone is no change and no alert. `COMPARISON-<date>.json` and
-  `SNAPSHOT-<edition>.json` store the site types.
+  `SNAPSHOT-<edition>.json` store the site types and which pages carry the same
+  text, so an edition that does not read a page again gives the same score.
 
 ### Changed
 

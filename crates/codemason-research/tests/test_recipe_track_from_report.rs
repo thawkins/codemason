@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -531,6 +532,29 @@ async fn test_the_first_newsletter_of_a_report_shows_support() {
     );
     assert_eq!(item.model.asks("Sort each website").len(), 1);
     assert!(item.snapshot("2026-12-01").site_types.is_empty());
+}
+
+/// Two pages of the report carry one text. The run that finds it reads neither
+/// again, and one that goes on from a killed run has not even got the texts.
+#[tokio::test]
+async fn test_copies_among_the_reports_pages_stay_known() {
+    let release = "Model X is out.\nIt is the best model that the company has made so far.";
+    let pages = [page("x.example", release), page("w.example", release)];
+    let mut item = Item::report(&pages);
+    let before = item.all_files();
+    let later = || vec![page("z.example", "Model Z is out.")];
+    let once = "### Model X\n\n**Source support: 1/10.** 1 independent site: 1 unknown.";
+    item.on(8, later()).convert().await.expect("a tracker");
+    let (_, report) = item.current().await;
+    assert!(report.contains(once), "{report}");
+
+    item.killed(&before, &["SNAPSHOT-2026-12-01.json"]);
+    item.on(9, later()).convert().await.expect("a tracker");
+    let (_, report) = item.current().await;
+    assert!(report.contains(once), "{report}");
+    item.on(10, later()).update().await.unwrap();
+    let (_, report) = item.current().await;
+    assert!(report.contains(once), "{report}");
 }
 
 #[tokio::test]
@@ -1232,6 +1256,47 @@ async fn test_details_that_a_conversion_does_not_use_are_named() {
     }
 }
 
+/// Does `act` on the run's own thread, in the moment that a log line with `text`
+/// is written.
+struct AtLog {
+    text: &'static str,
+    seen: AtomicUsize,
+    act: Box<dyn Fn() + Send + Sync>,
+}
+
+impl tracing::Subscriber for AtLog {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Line(String);
+        impl tracing::field::Visit for Line {
+            fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{value:?} "));
+            }
+        }
+        let mut line = Line(String::new());
+        event.record(&mut line);
+        if line.0.contains(self.text) {
+            self.seen.fetch_add(1, Ordering::SeqCst);
+            (self.act)();
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
 /// Only what the run wrote is taken back.
 #[tokio::test]
 async fn test_a_failed_write_leaves_what_others_wrote() {
@@ -1242,17 +1307,20 @@ async fn test_a_failed_write_leaves_what_others_wrote() {
         writes: Some(taken.clone()),
         ..Model::default()
     });
-    // The last page is there, and the report with its snapshot is still to come.
-    let (last, mine) = (item.path("sources/web-03.md"), item.path("sources/mine.md"));
-    let page = item.path("sources/web-01.md");
-    let others = std::thread::spawn(move || {
-        let give_up = Instant::now() + Duration::from_secs(20);
-        while !last.exists() && Instant::now() < give_up {}
-        std::fs::write(mine, "My notes.").unwrap();
-        std::fs::write(page, "Edited.").unwrap();
+    // The report and its pages are there, and the snapshot is still to come.
+    let (mine, page) = (item.path("sources/mine.md"), item.path("sources/web-01.md"));
+    let others = Arc::new(AtLog {
+        text: "wrote research report",
+        seen: AtomicUsize::new(0),
+        act: Box::new(move || {
+            std::fs::write(&mine, "My notes.").unwrap();
+            std::fs::write(&page, "Edited.").unwrap();
+        }),
     });
+    let logs = tracing::subscriber::set_default(others.clone());
     let error = item.convert().await.unwrap_err();
-    others.join().unwrap();
+    drop(logs);
+    assert_eq!(others.seen.load(Ordering::SeqCst), 1, "they wrote in time");
     assert!(error.contains("exists already"), "{error}");
     std::fs::remove_file(taken).unwrap();
     let mut after = item.all_files();

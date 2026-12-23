@@ -216,6 +216,7 @@ fn test_item_text_with_markup_stays_plain() {
         started_from: None,
         items: vec![marked],
         site_types: std::collections::BTreeMap::new(),
+        copies: codemason_research::Copies::default(),
     };
     for text in [
         render_with(&changes, &words, &extras),
@@ -285,6 +286,7 @@ fn test_current_view_lists_live_items_then_ended_ones() {
         started_from: None,
         items: vec![ended("Gone"), live],
         site_types: std::collections::BTreeMap::new(),
+        copies: codemason_research::Copies::default(),
     };
     let text = render_current(&snapshot, None, &Extras::default());
     let order = positions(
@@ -318,6 +320,7 @@ fn test_a_page_without_a_web_address_is_not_cited() {
         started_from: None,
         items: vec![odd],
         site_types: std::collections::BTreeMap::new(),
+        copies: codemason_research::Copies::default(),
     };
     let text = render_current(&snapshot, None, &Extras::default());
     assert!(!text.contains("[#"), "{text}");

@@ -241,7 +241,7 @@ pub use supervisor::{
     ResearcherNode, ResearcherStatus, SupervisorNode, SupervisorState,
 };
 pub use support::{
-    SitePage, SiteType, Support, SupportInputs, SupportPage, TextPrint, site_type_by_rule,
+    Copies, SitePage, SiteType, Support, SupportInputs, SupportPage, TextPrint, site_type_by_rule,
     site_types, support, support_line, support_text,
 };
 pub use synthesis::{CriticReport, SynthesisAudit, build_synthesis_audit};

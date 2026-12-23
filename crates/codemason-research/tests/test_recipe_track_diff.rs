@@ -55,6 +55,7 @@ fn snapshot_of(items: Vec<TrackItem>) -> Snapshot {
         started_from: None,
         items,
         site_types: std::collections::BTreeMap::new(),
+        copies: codemason_research::Copies::default(),
     }
 }
 

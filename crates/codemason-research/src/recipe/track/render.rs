@@ -26,7 +26,7 @@ use crate::recipe::evidence::Evidence;
 use crate::recipe::markdown::{page_text, put, references_table, web_address};
 use crate::source::canonical_url;
 use crate::source_age::AgeWindow;
-use crate::support::{SiteType, TextPrint, support_line};
+use crate::support::{Copies, SiteType, support_line};
 
 /// What a report says beside its lists, and how.
 #[derive(Debug, Clone, Copy, Default)]
@@ -40,25 +40,17 @@ pub struct Extras<'a> {
     /// The site types of the edition, for [`render_update`]. The current view
     /// takes those of its snapshot.
     pub site_types: Option<&'a BTreeMap<String, SiteType>>,
-    /// The wording of the pages that the run read, by canonical URL, to tell
-    /// copies of one text. A page that is not here is no copy of another.
-    pub texts: Option<&'a BTreeMap<String, TextPrint>>,
+    /// The pages with one text of the edition, as for `site_types`.
+    pub copies: Option<&'a Copies>,
 }
 
-/// For an edition whose site types are not given.
-static NO_TYPES: BTreeMap<String, SiteType> = BTreeMap::new();
-
-impl Extras<'_> {
-    /// The line about how well the pages back `item`, when one does.
-    fn support_of(
-        &self,
-        item: &TrackItem,
-        site_types: &BTreeMap<String, SiteType>,
-    ) -> Option<String> {
-        let no_texts = BTreeMap::new();
-        let texts = self.texts.unwrap_or(&no_texts);
-        item_support(item, site_types, texts).map(|support| support_line(&support))
-    }
+/// The line about how well the pages back `item`, when one does.
+fn support_of(
+    item: &TrackItem,
+    site_types: &BTreeMap<String, SiteType>,
+    copies: &Copies,
+) -> Option<String> {
+    item_support(item, site_types, copies).map(|support| support_line(&support))
 }
 
 /// The report a tracker was started from, as its editions name it.
@@ -284,10 +276,12 @@ pub fn render_update(
     extras: &Extras<'_>,
 ) -> String {
     let mut cited = Cited::new(extras.cloak);
-    let site_types = extras.site_types.unwrap_or(&NO_TYPES);
+    let (no_types, no_copies) = (BTreeMap::new(), Copies::default());
+    let site_types = extras.site_types.unwrap_or(&no_types);
+    let copies = extras.copies.unwrap_or(&no_copies);
     // Below the item in its list.
     let support = |item: &TrackItem| {
-        let line = extras.support_of(item, site_types);
+        let line = support_of(item, site_types, copies);
         line.map_or_else(String::new, |line| format!("\n  - {line}"))
     };
     let counts = counts_line(changes);
@@ -438,7 +432,7 @@ fn current<'a>(
             &mut out,
             format_args!("### {}\n\n", cited.text(&item.title)),
         );
-        if let Some(line) = extras.support_of(item, &snapshot.site_types) {
+        if let Some(line) = support_of(item, &snapshot.site_types, &snapshot.copies) {
             put(&mut out, format_args!("{line}\n\n"));
         }
         let mut lines = cited.details(item);
@@ -454,7 +448,7 @@ fn current<'a>(
             &mut out,
             format_args!("### {}\n\n", cited.text(&item.title)),
         );
-        if let Some(line) = extras.support_of(item, &snapshot.site_types) {
+        if let Some(line) = support_of(item, &snapshot.site_types, &snapshot.copies) {
             put(&mut out, format_args!("{line}\n\n"));
         }
         let mut lines = Vec::new();

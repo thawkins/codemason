@@ -19,7 +19,7 @@
 //! [`crate::contradiction`] for opposing claims.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
@@ -35,7 +35,7 @@ use crate::polarity::cited_indices;
 use crate::recipe::evidence::{Evidence, clean_value, fenced, site_of};
 use crate::recipe::markdown::web_address;
 use crate::recipe::model::{REPLY_RULES, RecipeModel, index};
-use crate::source::Source;
+use crate::source::{Source, canonical_url};
 use crate::verify::KeywordVerifier;
 
 /// What kind of site a page is on.
@@ -120,11 +120,12 @@ impl SiteType {
         }
     }
 
-    /// The type a model's word stands for.
-    fn from_word(word: &Value) -> Self {
-        let word = word.as_str().unwrap_or_default().trim().to_lowercase();
-        // INTENTIONAL: anything but a known word is an unknown type.
-        serde_json::from_value(Value::String(word)).unwrap_or_default()
+    /// The type that `word` names, or `None` when it is no type's word.
+    fn from_word(word: &Value) -> Option<Self> {
+        let word = word.as_str()?.trim().to_lowercase();
+        let kind = serde_json::from_value(Value::String(word.clone())).unwrap_or_default();
+        // Any other word reads as unknown too.
+        (kind != Self::Unknown || word == "unknown").then_some(kind)
     }
 }
 
@@ -254,11 +255,13 @@ pub fn type_of(types: &BTreeMap<String, SiteType>, site: &str) -> SiteType {
 pub(crate) fn lenient_site_types<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, SiteType>, D::Error> {
-    let types = Option::<BTreeMap<String, Value>>::deserialize(deserializer)?;
-    let types = types.unwrap_or_default().into_iter();
-    Ok(types
-        .map(|(site, word)| (site, SiteType::from_word(&word)))
-        .collect())
+    let types = match Value::deserialize(deserializer)? {
+        Value::Object(types) => types,
+        _ => serde_json::Map::new(), // INTENTIONAL: another shape holds no types
+    };
+    let kind = |word: &Value| SiteType::from_word(word).unwrap_or_default();
+    let types = types.iter().map(|(site, word)| (site.clone(), kind(word)));
+    Ok(types.collect())
 }
 
 /// A page as [`site_types`] needs it: nothing of its text.
@@ -363,9 +366,9 @@ pub async fn site_types(
     (types, note)
 }
 
-/// [`site_types`] without the sites that got no answer, because the ask failed
-/// or left them out. A site that is unknown in the result is one that the model
-/// was asked about and could not tell.
+/// [`site_types`] without the sites that got no usable answer: the ask failed or
+/// left them out, the word was no type, or there were two answers. A site that is
+/// unknown in the result is one that the model said it cannot tell.
 pub(crate) async fn settled_site_types(
     model: Option<&RecipeModel>,
     pages: &[SitePage],
@@ -432,7 +435,7 @@ pub(crate) async fn settled_site_types(
         }
     };
     let sites: Vec<&str> = open.into_iter().map(|(site, _)| site).collect();
-    let mut answers: BTreeMap<&str, SiteType> = BTreeMap::new();
+    let mut answers: BTreeMap<&str, Option<SiteType>> = BTreeMap::new();
     for entry in &reply {
         let site = entry.get("site").and_then(index);
         let (Some(site), Some(word)) = (site.and_then(|at| sites.get(at)), entry.get("type"))
@@ -444,14 +447,13 @@ pub(crate) async fn settled_site_types(
             .entry(site)
             .and_modify(|known| {
                 if *known != kind {
-                    *known = SiteType::Unknown;
+                    *known = None;
                 }
             })
             .or_insert(kind);
     }
-    for (site, kind) in answers {
-        types.insert(site.to_string(), kind);
-    }
+    let answers = answers.into_iter();
+    types.extend(answers.filter_map(|(site, kind)| Some((site.to_string(), kind?))));
     let note = (left_out > 0).then(|| {
         let (sites, they) = if left_out == 1 {
             ("site was", "It counts")
@@ -514,19 +516,124 @@ impl TextPrint {
     }
 }
 
-/// The print of each of `texts`, by the same key. It is made on another thread,
-/// because the texts of a run are long.
-pub(crate) async fn text_prints(texts: BTreeMap<String, String>) -> BTreeMap<String, TextPrint> {
-    let prints = move || {
+/// The pairs of pages that carry nearly the same text, by address, as the files of
+/// a comparison and a tracker keep them: a later reader has no longer the texts.
+///
+/// Each pair stands for itself. That A and B are copies, and B and C, does not
+/// make A and C so: they are joined only where all three back the same statement,
+/// as [`support()`] does with the texts at hand.
+///
+/// In a file it is a list of pairs. Whatever else is there is left out, because
+/// the file may have been edited by hand.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Copies(BTreeSet<(String, String)>);
+
+impl Copies {
+    /// Whether the pages at `a` and `b` are known to be copies.
+    #[must_use]
+    pub fn has(&self, a: &str, b: &str) -> bool {
+        self.0.contains(&pair(canonical_url(a), canonical_url(b)))
+    }
+
+    /// Add the pairs of `others`.
+    pub(crate) fn add(&mut self, others: Self) {
+        self.0.extend(others.0);
+    }
+
+    /// Drop every pair with a page that is not in `used`.
+    pub(crate) fn keep_only<'a>(&mut self, used: impl Iterator<Item = &'a Evidence>) {
+        let used: HashSet<String> = used.map(|page| canonical_url(&page.url)).collect();
+        self.0.retain(|(a, b)| used.contains(a) && used.contains(b));
+    }
+}
+
+/// Addresses in their canonical form, in either order.
+fn pair(a: String, b: String) -> (String, String) {
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+impl FromIterator<(String, String)> for Copies {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(pairs: T) -> Self {
+        let pairs = pairs.into_iter();
+        let pairs = pairs.map(|(a, b)| pair(canonical_url(&a), canonical_url(&b)));
+        Self(pairs.collect())
+    }
+}
+
+impl<'de> Deserialize<'de> for Copies {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let pairs = Value::deserialize(deserializer)?;
+        let pairs = pairs.as_array().into_iter().flatten();
+        let pairs = pairs.filter_map(|pair| match pair.as_array()?.as_slice() {
+            [Value::String(a), Value::String(b)] => Some((a.clone(), b.clone())),
+            _ => None,
+        });
+        Ok(pairs.collect())
+    }
+}
+
+/// Find the copies among the pages that back the same statement.
+///
+/// Every two pages are compared once, however many statements they share, and not
+/// at all when `known` has them or they are on one site, which counts once anyway.
+/// The work is done on another thread, because the texts of a run are long: drop
+/// the future to stop waiting for it.
+///
+/// # Arguments
+/// * `statements` - the evidence of each statement.
+/// * `pages` - the pages that the run has the texts of. The first text of an
+///   address counts, and a page that is not there is compared with none.
+/// * `known` - what an earlier edition found.
+pub(crate) async fn find_copies(
+    statements: Vec<Vec<&Evidence>>,
+    pages: &[&Source],
+    known: &Copies,
+) -> Copies {
+    let mut bodies: HashMap<String, &str> = HashMap::new();
+    for page in pages {
+        let body = page.body().unwrap_or_default();
+        bodies
+            .entry(canonical_url(page.path_or_url()))
+            .or_insert(body);
+    }
+    let mut pairs = BTreeSet::new();
+    for statement in statements {
+        let read: BTreeMap<String, &str> = statement
+            .into_iter()
+            .map(|page| (canonical_url(&page.url), page.site.as_str()))
+            .filter(|(url, _)| bodies.contains_key(url))
+            .collect();
+        for (at, (a, a_site)) in read.iter().enumerate() {
+            let others = read.iter().skip(at + 1);
+            let others = others.filter(|(_, b_site)| a_site != *b_site);
+            pairs.extend(others.map(|(b, _)| pair(a.clone(), b.clone())));
+        }
+    }
+    pairs.retain(|pair| !known.0.contains(pair));
+    if pairs.is_empty() {
+        return Copies::default();
+    }
+    let compared: BTreeSet<&String> = pairs.iter().flat_map(|(a, b)| [a, b]).collect();
+    let texts: Vec<(String, String)> = compared
+        .into_iter()
+        .filter_map(|url| Some((url.clone(), (*bodies.get(url)?).to_string())))
+        .collect();
+    let compare = move || {
         let texts = texts.into_iter();
-        texts
-            .map(|(key, text)| (key, TextPrint::of(&text)))
-            .collect()
+        let prints: HashMap<String, TextPrint> = texts
+            .map(|(url, text)| (url, TextPrint::of(&text)))
+            .collect();
+        pairs.retain(|(a, b)| match (prints.get(a), prints.get(b)) {
+            (Some(a), Some(b)) => a.is_copy_of(b),
+            (None, _) | (_, None) => false,
+        });
+        Copies(pairs)
     };
-    let prints = tokio::task::spawn_blocking(prints).await;
-    prints.unwrap_or_else(|e| {
+    let copies = tokio::task::spawn_blocking(compare).await;
+    copies.unwrap_or_else(|e| {
         tracing::warn!(error = %e, "research: copies of one text are not told apart");
-        BTreeMap::new()
+        Copies::default()
     })
 }
 
@@ -570,13 +677,63 @@ pub fn support(
     makers_facts: bool,
     conflict: Option<bool>,
 ) -> Option<Support> {
-    let mut groups: Vec<Vec<SupportPage<'_>>> = Vec::new();
-    for page in pages.iter().filter(|page| !page.site.is_empty()) {
-        let mut group = vec![*page];
+    let same_text = |a: &SupportPage<'_>, b: &SupportPage<'_>| a.text.is_copy_of(b.text);
+    support_by(
+        pages,
+        |page| (page.site, page.site_type),
+        same_text,
+        makers_facts,
+        conflict,
+    )
+}
+
+/// [`support`] of the web pages among `evidence`, whose texts are not at hand.
+///
+/// # Arguments
+/// * `evidence` - the pages that back the statement.
+/// * `site_types` - the types of the sites, as [`type_of`] reads them.
+/// * `copies` - the pages that carry nearly the same text.
+/// * `makers_facts`, `conflict` - as for [`support`].
+pub(crate) fn evidence_support(
+    evidence: &[&Evidence],
+    site_types: &BTreeMap<String, SiteType>,
+    copies: &Copies,
+    makers_facts: bool,
+    conflict: Option<bool>,
+) -> Option<Support> {
+    let pages: Vec<&Evidence> = evidence
+        .iter()
+        .copied()
+        .filter(|page| is_web_page(page))
+        .collect();
+    support_by(
+        &pages,
+        |page| (&page.site, type_of(site_types, &page.site)),
+        |a, b| copies.has(&a.url, &b.url),
+        makers_facts,
+        conflict,
+    )
+}
+
+/// The rule of [`support`] for any kind of page.
+///
+/// # Arguments
+/// * `about` - the site of a page and its type.
+/// * `same_text` - whether two pages carry nearly the same text.
+fn support_by<P>(
+    pages: &[P],
+    about: impl Fn(&P) -> (&str, SiteType),
+    same_text: impl Fn(&P, &P) -> bool,
+    makers_facts: bool,
+    conflict: Option<bool>,
+) -> Option<Support> {
+    let mut groups: Vec<Vec<&P>> = Vec::new();
+    for page in pages.iter().filter(|page| !about(page).0.is_empty()) {
+        let mut group = vec![page];
         groups.retain_mut(|other| {
             let same = other
                 .iter()
-                .any(|known| known.site == page.site || known.text.is_copy_of(page.text));
+                .any(|known| about(known).0 == about(page).0 || same_text(known, page));
             if same {
                 group.append(other);
             }
@@ -590,7 +747,7 @@ pub fn support(
         let weight = |kind: SiteType| kind.weight(makers_facts);
         // Types of one weight: the first in their order, whatever the order of
         // the pages.
-        let best = group.iter().map(|page| page.site_type).reduce(|a, b| {
+        let best = group.iter().map(|page| about(page).1).reduce(|a, b| {
             match weight(a).total_cmp(&weight(b)) {
                 std::cmp::Ordering::Less => b,
                 std::cmp::Ordering::Equal => a.min(b),

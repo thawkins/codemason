@@ -16,9 +16,7 @@ use super::discover::{discover_in, needs_search, within_limits};
 use super::files::{comparison_path, save_comparison};
 use super::render::{render_cloaked_report, render_report};
 use super::research::{Researched, Researcher};
-use super::score::{
-    COMPARISON_VERSION, Comparison, Verdict, copies, score_cells, standing, write_verdict,
-};
+use super::score::{COMPARISON_VERSION, Comparison, Verdict, score_cells, standing, write_verdict};
 use super::understand::{Brief, propose_properties, understand};
 use super::{Cell, name_key, resolve_conflicts};
 use crate::extract::EXTRACT_CONCURRENCY;
@@ -36,7 +34,7 @@ use crate::recipe::setup::{
 use crate::recipe::web::{WebLog, WebTotals, corpa_sections, limits_met};
 use crate::session::{RunOutcome, SessionPhase, web_phase_deadline};
 use crate::source::Source;
-use crate::support::{SitePage, site_types, text_prints};
+use crate::support::{Copies, SitePage, find_copies, site_types};
 
 /// The stages of a comparison, in order.
 pub const COMPARE_STAGES: &[&str] = &[
@@ -296,7 +294,7 @@ async fn score(
         notes,
         window: ctx.web.age_window().map(|window| window.describe()),
         site_types: BTreeMap::new(),
-        copies: Vec::new(),
+        copies: Copies::default(),
     };
     let (verdict, dropped) = write_verdict(&ctx.model, &comparison).await?;
     comparison.verdict = verdict;
@@ -323,14 +321,11 @@ async fn sort_sites(
     comparison.site_types = types;
     comparison.notes.extend(note);
 
-    let behind: HashSet<&String> = comparison.sources().iter().map(|page| &page.url).collect();
-    let texts = pages
-        .iter()
-        .map(|page| (page.path_or_url().to_string(), page.body()))
-        .filter(|(url, _)| behind.contains(url))
-        .map(|(url, body)| (url, body.unwrap_or_default().to_string()));
-    let prints = text_prints(texts.collect()).await;
-    comparison.copies = copies(&comparison.cells, &prints);
+    let filled = comparison.cells.iter().flatten();
+    let cells = filled.map(|cell| cell.values.iter().collect()).collect();
+    let pages: Vec<&Source> = pages.iter().collect();
+    let copies = find_copies(cells, &pages, &comparison.copies);
+    comparison.copies = ctx.model.unless_cancelled(copies).await?;
     Ok(())
 }
 

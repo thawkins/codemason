@@ -27,9 +27,7 @@ use super::{Cell, CellState, name_key, name_spans, named_in, names_in};
 use crate::recipe::evidence::{Evidence, clean_name, clean_value, fenced};
 use crate::recipe::model::{REPLY_RULES, RecipeError, RecipeModel, index};
 use crate::recipe::setup::{Alternative, Better, Property, RecipePlan};
-use crate::support::{
-    SiteType, Support, SupportPage, TextPrint, is_web_page, lenient_site_types, support, type_of,
-};
+use crate::support::{Copies, SiteType, Support, evidence_support, lenient_site_types};
 
 /// The version written into [`Comparison::version`]. Raise it when an older
 /// build would misread the file.
@@ -126,11 +124,10 @@ pub struct Comparison {
     /// type of its rule, or is unknown.
     #[serde(default, deserialize_with = "lenient_site_types")]
     pub site_types: BTreeMap<String, SiteType>,
-    /// The pages of the table that carry nearly the same text, by URL. Those of
-    /// one group count once in [`cell_support`]. They are kept here because a
-    /// later reader of the file has no longer the texts.
+    /// The pages behind one cell that carry nearly the same text, which count once
+    /// in [`cell_support`]. Two pages of different cells are not compared.
     #[serde(default)]
-    pub copies: Vec<BTreeSet<String>>,
+    pub copies: Copies,
 }
 
 /// Read the scores of a file that may have been edited by hand: a number
@@ -199,7 +196,9 @@ impl Comparison {
 /// The pages are those that give the shown value. One that gives another value
 /// makes the cell a conflict, which lowers the score. A maker's own page counts
 /// more for a number, which is a property with a better direction, than for one
-/// that is judged. The score has no part in the ranking.
+/// that is judged. The score follows from these pages and what the comparison
+/// stores, so a reader of the file gets that of the report. It has no part in the
+/// ranking.
 ///
 /// # Arguments
 /// * `comparison` - the comparison, with its site types and copies.
@@ -213,27 +212,10 @@ pub fn cell_support(comparison: &Comparison, option: usize, property: usize) -> 
     };
     let cell = comparison.cell(option, property)?;
     let shown = cell.shown_groups().into_iter().next()?;
-    let shown: Vec<&Evidence> = shown.into_iter().filter(|page| is_web_page(page)).collect();
-    // The texts are gone, so each group of copies has a text of its own here.
-    let print = |url: &String| {
-        let group = comparison
-            .copies
-            .iter()
-            .position(|group| group.contains(url));
-        group.map_or_else(TextPrint::default, |at| TextPrint::of(&at.to_string()))
-    };
-    let prints: Vec<TextPrint> = shown.iter().map(|page| print(&page.url)).collect();
-    let pages: Vec<SupportPage<'_>> = shown
-        .iter()
-        .zip(&prints)
-        .map(|(page, text)| SupportPage {
-            site: &page.site,
-            site_type: type_of(&comparison.site_types, &page.site),
-            text,
-        })
-        .collect();
-    support(
-        &pages,
+    evidence_support(
+        &shown,
+        &comparison.site_types,
+        &comparison.copies,
         makers_facts,
         Some(cell.state == CellState::Conflict),
     )
@@ -254,41 +236,6 @@ pub fn option_support(comparison: &Comparison, option: usize) -> Option<f64> {
         .collect();
     let tenths = f64::from(scores.iter().sum::<u32>() * 10) / scores.len() as f64;
     (!scores.is_empty()).then(|| tenths.round() / 10.0)
-}
-
-/// The groups for [`Comparison::copies`]: the pages that give a value for the
-/// same cell and carry nearly the same text.
-///
-/// # Arguments
-/// * `cells` - the cells of the comparison.
-/// * `prints` - the print of each page by its URL.
-pub(super) fn copies(
-    cells: &[Vec<Cell>],
-    prints: &BTreeMap<String, TextPrint>,
-) -> Vec<BTreeSet<String>> {
-    let mut groups: Vec<BTreeSet<String>> = Vec::new();
-    for cell in cells.iter().flatten() {
-        let urls: BTreeSet<&String> = cell.values.iter().map(|page| &page.url).collect();
-        let pairs = urls.iter().enumerate();
-        let pairs = pairs.flat_map(|(at, a)| urls.iter().skip(at + 1).map(move |b| (*a, *b)));
-        for (a, b) in pairs {
-            let (Some(one), Some(other)) = (prints.get(a), prints.get(b)) else {
-                continue;
-            };
-            if one.is_copy_of(other) {
-                let mut joined = BTreeSet::from([a.clone(), b.clone()]);
-                groups.retain(|group| {
-                    let same = group.contains(a) || group.contains(b);
-                    if same {
-                        joined.extend(group.iter().cloned());
-                    }
-                    !same
-                });
-                groups.push(joined);
-            }
-        }
-    }
-    groups
 }
 
 /// What the model concludes from the ranking.

@@ -6,7 +6,7 @@
 //! Depends on [`crate::io`] for the item's folder and
 //! [`crate::support`](mod@crate::support) for how well its pages back an item.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -21,10 +21,10 @@ use crate::manager::ResearchError;
 use crate::recipe::evidence::Evidence;
 use crate::recipe::model::{RecipeError, RecipeModel};
 use crate::research_name::ResearchName;
-use crate::source::{Source, canonical_url};
+use crate::source::Source;
 use crate::support::{
-    SitePage, SiteType, Support, SupportPage, TextPrint, is_web_page, lenient_site_types,
-    settled_site_types, support, text_prints, type_of,
+    Copies, SitePage, SiteType, Support, evidence_support, find_copies, lenient_site_types,
+    settled_site_types,
 };
 
 /// The version written into [`Snapshot::version`]. Raise it when an older
@@ -124,11 +124,16 @@ pub struct Snapshot {
     pub items: Vec<TrackItem>,
     /// The type of each site that a page of the items is on, or was in an
     /// earlier edition. A site keeps the type that is here. One without a type
-    /// was never sorted, because the ask failed or left it out, so the next run
+    /// got no usable answer, or was left out of the ask, so the next run
     /// asks about it again: [`SiteType::Unknown`] is here only when the model
     /// said that it cannot tell.
     #[serde(default, deserialize_with = "lenient_site_types")]
     pub site_types: BTreeMap<String, SiteType>,
+    /// The pages of one item that carry nearly the same text, found in this
+    /// edition or an earlier one. They stay as long as an item has both pages, so
+    /// that [`item_support`] is the same in an edition that does not read them.
+    #[serde(default)]
+    pub copies: Copies,
 }
 
 /// How well the pages back what a tracker says of `item`, or `None` when no web
@@ -137,35 +142,33 @@ pub struct Snapshot {
 /// For a live item these are the pages that report it or gave one of its
 /// details, and for an ended one the page that says it ended. A maker's own page
 /// counts more than it does for a judgement. Whether another page says otherwise
-/// is not known, because the dates of the pages settle that.
+/// is not known, because the dates of the pages settle that. With the types and
+/// copies of the item's [`Snapshot`] it is the score of that edition's documents.
 ///
 /// # Arguments
 /// * `item` - the item.
 /// * `site_types` - the types of the sites, as in [`Snapshot::site_types`].
-/// * `texts` - the wording of the pages at hand, by canonical URL. A page
-///   that is not there is no copy of another.
+/// * `copies` - the pages with one text, as in [`Snapshot::copies`]. Pages that
+///   were never compared count separately.
 #[must_use]
 pub fn item_support(
     item: &TrackItem,
     site_types: &BTreeMap<String, SiteType>,
-    texts: &BTreeMap<String, TextPrint>,
+    copies: &Copies,
 ) -> Option<Support> {
     let backing: Vec<&Evidence> = if item.ended {
         item.ending.iter().map(|end| &end.evidence).collect()
     } else {
         item.evidence.iter().chain(item.details.values()).collect()
     };
-    let no_text = TextPrint::default();
-    let pages: Vec<SupportPage<'_>> = backing
-        .into_iter()
-        .filter(|page| is_web_page(page))
-        .map(|page| SupportPage {
-            site: &page.site,
-            site_type: type_of(site_types, &page.site),
-            text: texts.get(&canonical_url(&page.url)).unwrap_or(&no_text),
-        })
-        .collect();
-    support(&pages, true, None)
+    evidence_support(&backing, site_types, copies, true, None)
+}
+
+/// Every page that `item` records.
+fn recorded(item: &TrackItem) -> impl Iterator<Item = &Evidence> {
+    let ending = item.ending.iter().map(|end| &end.evidence);
+    let evidence = item.evidence.iter().chain(item.details.values());
+    evidence.chain(ending)
 }
 
 /// Settle the type of every site that `snapshot` and `changes` cite and that has
@@ -182,13 +185,11 @@ pub(super) async fn sort_sites(
     changes: &Changes,
 ) -> Result<Option<String>, RecipeError> {
     let mut pages = SitePage::of_evidence(snapshot.items.iter().map(|item| {
-        let ending = item.ending.iter().map(|end| &end.evidence);
-        let recorded = item.evidence.iter().chain(item.details.values());
         // The newsletter cites the page of an earlier value too.
         let changed = changes.changed.iter();
         let changed = changed.filter(|change| change.item.id == item.id);
         let before = changed.flat_map(|change| change.details.iter().map(|d| &d.before));
-        recorded.chain(ending).chain(before).collect()
+        recorded(item).chain(before).collect()
     }));
     pages.retain(|page| !snapshot.site_types.contains_key(&page.site));
     let (types, note) = settled_site_types(Some(model), &pages).await;
@@ -197,33 +198,24 @@ pub(super) async fn sort_sites(
     Ok(note)
 }
 
-/// The wording of those of `pages` that `snapshot` cites, for [`item_support`].
-/// The first text of an address counts.
-pub(super) async fn cited_texts<'a>(
-    snapshot: &Snapshot,
-    pages: impl Iterator<Item = &'a Source>,
-) -> BTreeMap<String, TextPrint> {
-    let cited: HashSet<String> = snapshot
-        .items
-        .iter()
-        .flat_map(|item| {
-            let ending = item.ending.iter().map(|end| &end.evidence);
-            item.evidence
-                .iter()
-                .chain(item.details.values())
-                .chain(ending)
-        })
-        .map(|page| canonical_url(&page.url))
-        .collect();
-    let mut texts = BTreeMap::new();
-    for page in pages {
-        let url = canonical_url(page.path_or_url());
-        if cited.contains(&url) {
-            let body = || page.body().unwrap_or_default().to_string();
-            texts.entry(url).or_insert_with(body);
-        }
-    }
-    text_prints(texts).await
+/// Add to the copies of `snapshot` those that `pages` show, and drop the ones that
+/// no item has the pages of any more.
+///
+/// # Errors
+/// [`RecipeError::Cancelled`] when the run is stopped.
+pub(super) async fn add_copies(
+    model: &RecipeModel,
+    snapshot: &mut Snapshot,
+    pages: &[&Source],
+) -> Result<(), RecipeError> {
+    let items = snapshot.items.iter();
+    let items = items.map(|item| recorded(item).collect()).collect();
+    let found = find_copies(items, pages, &snapshot.copies);
+    let found = model.unless_cancelled(found).await?;
+    snapshot.copies.add(found);
+    let used = snapshot.items.iter().flat_map(recorded);
+    snapshot.copies.keep_only(used);
+    Ok(())
 }
 
 /// The report that became a tracker's first edition. The file can be edited by

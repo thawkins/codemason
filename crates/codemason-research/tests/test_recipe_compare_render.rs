@@ -111,7 +111,7 @@ fn sample() -> Comparison {
         notes: vec!["You asked for 20 options.".into()],
         window: Some("Sources published from 2026-06-23 to 2026-12-23 (`--age 6m`).".into()),
         site_types: std::collections::BTreeMap::new(),
-        copies: Vec::new(),
+        copies: codemason_research::Copies::default(),
     }
 }
 
