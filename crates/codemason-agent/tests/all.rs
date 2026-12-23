@@ -530,6 +530,9 @@ mod test_scheduled_engine;
 #[path = "test_scheduled_notify.rs"]
 mod test_scheduled_notify;
 
+#[path = "test_scheduled_tick.rs"]
+mod test_scheduled_tick;
+
 #[path = "test_security_analyzer.rs"]
 mod test_security_analyzer;
 

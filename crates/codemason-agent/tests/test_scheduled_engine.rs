@@ -7,199 +7,27 @@
 // `std::env::set_var` is unsafe in Rust 2024.
 #![allow(unsafe_code)]
 
-#[path = "support/processor_fixture.rs"]
-mod processor_fixture;
+#[path = "support/scheduled_fixture.rs"]
+mod scheduled_fixture;
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::Result;
 use chrono::Utc;
-use codemason_agent::event::EventBus;
-use codemason_agent::llm::{ChatRequest, LlmClient, LlmFinishReason, StreamEvent};
-use codemason_agent::permission::PermissionChecker;
-use codemason_agent::provider::{ModelInfo, Provider, ProviderRegistry};
+use codemason_agent::llm::LlmFinishReason;
 use codemason_agent::scheduled::backend::session_backend_override;
-use codemason_agent::scheduled::{ConfigSource, EngineTiming, Job, JobEngine, StartError};
-use codemason_agent::session::SessionManager;
-use codemason_agent::session::processor::SessionProcessor;
+use codemason_agent::scheduled::{ConfigSource, Job, JobEngine, StartError};
 use codemason_agent::storage::Storage;
 use codemason_agent::task::{AgentManager, TaskEntry, TaskStatus};
-use codemason_agent::tool;
-use codemason_config::{
-    AutomationConfig, AutomationDefinition, AutomationTriggerKind, Capabilities, Config, Cost,
-    DispatchTarget,
-};
+use codemason_config::{AutomationConfig, DispatchTarget};
 use codemason_storage::{RunOwner, SessionKind};
 use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
-use futures::stream;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
 
-// ---------------------------------------------------------------------------
-// The scripted provider
-// ---------------------------------------------------------------------------
-
-/// What the provider does with a request.
-#[derive(Clone)]
-struct Script {
-    /// The text of the reply.
-    reply: String,
-    /// The finish reason of the reply.
-    finish: LlmFinishReason,
-    /// Holds every reply until permits are added.
-    gate: Option<Arc<Semaphore>>,
-    /// Answer the first request with a tool call, so the agent takes a second
-    /// step. It notices a cancel only between steps.
-    two_steps: bool,
-    /// Panic instead of replying.
-    panics: bool,
-    /// The messages of the requests received, as text.
-    requests: Arc<Mutex<Vec<String>>>,
-}
-
-impl Script {
-    fn replying() -> Self {
-        Self {
-            reply: "automation done".to_string(),
-            finish: LlmFinishReason::Stop,
-            gate: None,
-            two_steps: false,
-            panics: false,
-            requests: Arc::default(),
-        }
-    }
-
-    fn gated() -> Self {
-        Self {
-            gate: Some(Arc::new(Semaphore::new(0))),
-            ..Self::replying()
-        }
-    }
-
-    fn gated_two_steps() -> Self {
-        Self {
-            two_steps: true,
-            ..Self::gated()
-        }
-    }
-
-    /// Lets every reply through from now on.
-    fn open_gate(&self) {
-        let gate = self.gate.as_ref().expect("a gated script");
-        gate.add_permits(1000);
-    }
-
-    fn requests(&self) -> Vec<String> {
-        self.requests.lock().expect("requests").clone()
-    }
-
-    /// Waits until the provider has received `count` requests.
-    async fn wait_for_requests(&self, count: usize) {
-        wait_until("the provider is asked", || self.requests().len() >= count).await;
-    }
-}
-
-struct Scripted(Script);
-
-#[async_trait::async_trait]
-impl LlmClient for Scripted {
-    async fn chat(
-        &self,
-        request: ChatRequest,
-    ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        let text = format!("{:?}", request.messages);
-        let first = {
-            let mut requests = self.0.requests.lock().expect("requests");
-            requests.push(text);
-            requests.len() == 1
-        };
-        assert!(!self.0.panics, "scripted provider panic");
-        if let Some(gate) = &self.0.gate {
-            let _permit = gate.acquire().await.expect("gate");
-        }
-        let events = if first && self.0.two_steps {
-            let id = "call-1".to_string();
-            vec![
-                StreamEvent::ToolCallStart {
-                    id: id.clone(),
-                    name: "think".to_string(),
-                },
-                StreamEvent::ToolCallDelta {
-                    id: id.clone(),
-                    args_json: r#"{"thought":"next"}"#.to_string(),
-                },
-                StreamEvent::ToolCallEnd { id },
-                StreamEvent::Finish {
-                    reason: LlmFinishReason::ToolUse,
-                },
-            ]
-        } else {
-            vec![
-                StreamEvent::TextDelta {
-                    text: self.0.reply.clone(),
-                },
-                StreamEvent::Finish {
-                    reason: self.0.finish.clone(),
-                },
-            ]
-        };
-        Ok(Box::pin(stream::iter(events)))
-    }
-}
-
-#[async_trait::async_trait]
-impl Provider for Scripted {
-    fn id(&self) -> &'static str {
-        "ollama"
-    }
-
-    fn name(&self) -> &'static str {
-        "Scripted Mock Ollama"
-    }
-
-    fn default_models(&self) -> Vec<ModelInfo> {
-        vec![ModelInfo {
-            id: "qwen3:latest".to_string(),
-            provider_id: "ollama".to_string(),
-            name: "Qwen3".to_string(),
-            cost: Cost {
-                input: 0.0,
-                output: 0.0,
-            },
-            capabilities: Capabilities {
-                vision: false,
-                tool_use: true,
-                thinking_levels: vec![],
-                reasoning: false,
-                streaming: true,
-            },
-            context_window: 128_000,
-            max_output: Some(8_192),
-            request_multiplier: None,
-            thinking_config: None,
-            max_context_window: None,
-        }]
-    }
-
-    fn as_any_static(&self) -> &(dyn std::any::Any + 'static) {
-        self
-    }
-
-    async fn create_client(
-        &self,
-        _api_key: &str,
-        _base_url: Option<&str>,
-        _options: &HashMap<String, serde_json::Value>,
-    ) -> Result<Box<dyn LlmClient>> {
-        Ok(Box::new(Self(self.0.clone())))
-    }
-}
+use scheduled_fixture::{Script, config_with, definition, process, wait_until};
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -221,41 +49,18 @@ fn fixture(config: AutomationConfig, script: Option<&Script>) -> Fixture {
 
 /// [`fixture`] with `process_config` as the JSON config of the process.
 fn fixture_in(config: AutomationConfig, script: Option<&Script>, process_config: &str) -> Fixture {
-    let mut registry = ProviderRegistry::new();
-    if let Some(script) = script {
-        registry.register(Box::new(Scripted(script.clone())));
-    }
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
-    let event_bus = Arc::new(EventBus::new(64));
-    let session_manager = Arc::new(SessionManager::new(
-        Arc::clone(&storage),
-        Arc::clone(&event_bus),
-    ));
-    let pinned: Config = serde_json::from_str(process_config).expect("config JSON");
-    let processor: Arc<SessionProcessor> = Arc::new(processor_fixture::processor(
-        session_manager,
-        Arc::new(registry),
-        Arc::new(tool::create_default_registry()),
-        Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
-        Arc::clone(&event_bus),
-        Some(pinned),
-    ));
-    let manager = Arc::new(AgentManager::new(event_bus, Arc::clone(&processor), 4, 300));
-    assert!(processor.agent_manager.set(Arc::clone(&manager)).is_ok());
     let folder = crate::test_temp_dir().expect("tempdir");
-    let engine = JobEngine::with_timing(
-        processor,
+    let process = process(
+        Arc::clone(&storage),
         ConfigSource::Fixed(config),
-        folder.path().to_path_buf(),
-        EngineTiming {
-            heartbeat: Duration::from_millis(50),
-            stale: Duration::from_millis(400),
-            poll: Duration::from_millis(10),
-        },
+        folder.path(),
+        script,
+        serde_json::from_str(process_config).expect("config JSON"),
     );
     Fixture {
-        engine,
-        manager,
+        engine: process.engine,
+        manager: process.manager,
         storage,
         folder,
     }
@@ -300,38 +105,6 @@ impl Fixture {
     fn output_file(&self, run_id: &str) -> PathBuf {
         let name = format!("{run_id}.md");
         self.path().join("log").join("automation").join(name)
-    }
-}
-
-async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..1000 {
-        if done() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("timed out waiting until {what}");
-}
-
-fn definition(id: &str) -> AutomationDefinition {
-    AutomationDefinition {
-        id: id.to_string(),
-        name: None,
-        agent: None,
-        prompt: "run {{payload}}".to_string(),
-        trigger: AutomationTriggerKind::Webhook,
-        backend: None,
-        dispatch: Vec::new(),
-        enabled: true,
-        webhook_secret_env: None,
-        directory: None,
-    }
-}
-
-fn config_with(definitions: Vec<AutomationDefinition>) -> AutomationConfig {
-    AutomationConfig {
-        automations: definitions,
-        ..AutomationConfig::default()
     }
 }
 

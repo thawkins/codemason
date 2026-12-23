@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use codemason_config::{AutomationConfig, AutomationDefinition, DispatchTarget};
 use codemason_types::JobSource;
-use codemason_types::cron::parse_schedule;
+use codemason_types::cron::{CronSchedule, parse_schedule};
 
 /// Where an engine reads the jobs of the user config from.
 #[derive(Debug, Clone)]
@@ -57,6 +57,16 @@ impl Job {
             backend: def.backend_label().to_string(),
             notify: def.dispatch.clone(),
         }
+    }
+}
+
+/// The folder the timer of `job` is stored under. A one-shot has a single timer,
+/// stored under no folder, so that it runs once whoever starts it.
+pub(super) fn timer_folder(schedule: &CronSchedule, job: &Job) -> String {
+    if schedule.is_one_shot() {
+        String::new()
+    } else {
+        job.directory.display().to_string()
     }
 }
 

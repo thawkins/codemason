@@ -1,0 +1,611 @@
+//! When the `JobEngine` (`codemason_agent::scheduled`) starts the jobs of the
+//! config: its tick, on one or several engines that share a database.
+//!
+//! The tests call `tick` with times of their own choice. A tick returns after
+//! it has recorded the runs it starts, so a missing run needs no waiting.
+
+#[path = "support/scheduled_fixture.rs"]
+mod scheduled_fixture;
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use codemason_agent::scheduled::{ConfigSource, JobStatus};
+use codemason_agent::session::processor::CachedConfig;
+use codemason_agent::storage::Storage;
+use codemason_config::{AutomationConfig, AutomationDefinition, AutomationTriggerKind, Config};
+use codemason_storage::{ClaimOutcome, RunOwner, ScheduledTimer, TimerClaim};
+use codemason_types::{JobSource, RunOutcome, RunTrigger, ScheduledRun};
+
+use scheduled_fixture::{Process, Script, config_with, definition, process, wait_until};
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+/// The job `id` on `schedule`, whose prompt is its id.
+fn job(id: &str, schedule: &str) -> AutomationDefinition {
+    AutomationDefinition {
+        prompt: format!("prompt of {id}"),
+        trigger: AutomationTriggerKind::Schedule {
+            schedule: schedule.to_string(),
+        },
+        ..definition(id)
+    }
+}
+
+/// The schedule of a job that is due once, at `at`.
+fn once(at: DateTime<Utc>) -> String {
+    format!("at {}", at.to_rfc3339())
+}
+
+fn hours(count: i64) -> TimeDelta {
+    TimeDelta::hours(count)
+}
+
+/// A database, and two folders to launch processes in.
+struct World {
+    storage: Arc<Storage>,
+    script: Script,
+    a: tempfile::TempDir,
+    b: tempfile::TempDir,
+    start: DateTime<Utc>,
+}
+
+impl World {
+    fn new() -> Self {
+        Self::with_script(Script::replying())
+    }
+
+    fn with_script(script: Script) -> Self {
+        Self {
+            storage: Arc::new(Storage::open_in_memory().expect("in-memory storage")),
+            script,
+            a: crate::test_temp_dir().expect("tempdir"),
+            b: crate::test_temp_dir().expect("tempdir"),
+            start: Utc::now(),
+        }
+    }
+
+    /// A new process in `folder` that keeps `config`.
+    fn fixed(&self, folder: &Path, config: AutomationConfig) -> Process {
+        self.process(folder, ConfigSource::Fixed(config), Config::default())
+    }
+
+    /// A new process in `folder` that reads its config again at every tick.
+    fn live(&self, folder: &Path, config: AutomationConfig) -> Process {
+        self.process(folder, ConfigSource::Live, process_config(config))
+    }
+
+    fn process(&self, folder: &Path, source: ConfigSource, config: Config) -> Process {
+        let storage = Arc::clone(&self.storage);
+        process(storage, source, folder, Some(&self.script), config)
+    }
+
+    /// The runs of job `id`, oldest first.
+    fn runs(&self, id: &str) -> Vec<ScheduledRun> {
+        let runs = self.storage.list_scheduled_runs(JobSource::Config, id, 100);
+        let mut runs = runs.expect("list runs");
+        runs.reverse();
+        runs
+    }
+
+    /// Waits until every run of job `id` has ended, and returns them.
+    async fn ended(&self, id: &str) -> Vec<ScheduledRun> {
+        wait_until("the runs end", || {
+            self.runs(id).iter().all(ScheduledRun::is_terminal)
+        })
+        .await;
+        self.runs(id)
+    }
+
+    fn timer(&self, id: &str, folder: &str) -> ScheduledTimer {
+        let timer = self.storage.scheduled_timer(id, folder);
+        timer.expect("read timer").expect("timer exists")
+    }
+}
+
+fn process_config(config: AutomationConfig) -> Config {
+    let mut process_config = Config::default();
+    process_config.automation = Some(config);
+    process_config
+}
+
+/// Replaces the config of a live process, as an edit of the file does.
+fn edit_config(process: &Process, config: AutomationConfig) {
+    *process.processor.cached_config.lock() = Some(CachedConfig {
+        config: Arc::new(process_config(config)),
+        file_mtimes: Vec::new(),
+        env_overrides_present: false,
+    });
+}
+
+/// The name a folder is stored under.
+fn stored(folder: &Path) -> String {
+    let folder = folder.canonicalize().expect("canonical");
+    folder.display().to_string()
+}
+
+fn started_at(runs: &[ScheduledRun]) -> Vec<DateTime<Utc>> {
+    runs.iter().map(|run| run.started_at).collect()
+}
+
+async fn status(process: &Process, id: &str) -> JobStatus {
+    let jobs = process.engine.jobs().await.expect("jobs");
+    let found = jobs.into_iter().find(|job| job.definition.id == id);
+    found.expect("the job is listed")
+}
+
+/// Collects the warnings logged in the thread it is set for.
+#[derive(Clone, Default)]
+struct Warnings(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Warnings {
+    fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log").write(text)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Warnings {
+    fn collect(&self) -> tracing::subscriber::DefaultGuard {
+        let log = self.clone();
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::WARN)
+                .with_ansi(false)
+                .with_writer(move || log.clone())
+                .finish(),
+        )
+    }
+
+    /// How many lines contain `text`.
+    fn count(&self, text: &str) -> usize {
+        let log = String::from_utf8(self.0.lock().expect("log").clone()).expect("UTF-8");
+        log.lines().filter(|line| line.contains(text)).count()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Each due time once
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_engines_start_a_due_job_once() {
+    let mut world = World::new();
+    let database = world.b.path().join("jobs.db");
+    let config = config_with(vec![job("report", "every 1h")]);
+    let mut open = || {
+        world.storage = Arc::new(Storage::open(&database).expect("open"));
+        world.fixed(world.a.path(), config.clone())
+    };
+    let (first, second) = (open(), open());
+    first.engine.tick(world.start).await;
+    second.engine.tick(world.start).await;
+
+    // Several due times, because one could be started once by luck.
+    let mut due = Vec::new();
+    for hour in 1..=8 {
+        due.push(world.start + hours(hour));
+        let now = world.start + hours(hour);
+        tokio::join!(first.engine.tick(now), second.engine.tick(now));
+        let runs = world.ended("report").await;
+        assert_eq!(started_at(&runs), due);
+    }
+    let runs = world.runs("report");
+    assert!(
+        runs.iter()
+            .all(|run| run.outcome == Some(RunOutcome::Success)),
+        "{runs:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_repeating_job_keeps_its_time_across_a_restart() {
+    let world = World::new();
+    let config = config_with(vec![job("daily", "every 24h")]);
+    let before = world.fixed(world.a.path(), config.clone());
+    before.engine.tick(world.start).await;
+
+    let after = world.fixed(world.a.path(), config);
+    after.engine.tick(world.start + hours(23)).await;
+    assert_eq!(world.runs("daily"), []);
+    let due = world.start + hours(24);
+    assert_eq!(status(&after, "daily").await.next_due, Some(due));
+    after.engine.tick(due).await;
+
+    let runs = world.ended("daily").await;
+    assert_eq!(started_at(&runs), [due]);
+    assert_eq!(runs[0].trigger, RunTrigger::Schedule);
+    assert_eq!(runs[0].outcome, Some(RunOutcome::Success));
+}
+
+#[tokio::test]
+async fn a_missed_time_runs_once() {
+    let world = World::new();
+    let config = config_with(vec![job("report", "every 1h")]);
+    let before = world.fixed(world.a.path(), config.clone());
+    before.engine.tick(world.start).await;
+
+    // Due at 1 h, 2 h, 3 h and 4 h.
+    let now = world.start + hours(4) + TimeDelta::minutes(10);
+    let after = world.fixed(world.a.path(), config);
+    after.engine.tick(now).await;
+    assert_eq!(world.ended("report").await.len(), 1);
+    after.engine.tick(now).await;
+
+    assert_eq!(started_at(&world.runs("report")), [now]);
+    assert_eq!(
+        status(&after, "report").await.next_due,
+        Some(world.start + hours(5))
+    );
+}
+
+#[tokio::test]
+async fn a_one_shot_runs_once_across_restarts_and_folders() {
+    let world = World::new();
+    let due = world.start + hours(1);
+    let mut elsewhere = job("elsewhere", &once(due));
+    elsewhere.directory = Some(world.b.path().to_path_buf());
+    // Its time passed while no process was open.
+    let missed = job("missed", &once(world.start - hours(48)));
+    let config = config_with(vec![job("launch", &once(due)), elsewhere, missed]);
+
+    let first = world.fixed(world.a.path(), config.clone());
+    first.engine.tick(world.start).await;
+    assert_eq!(world.runs("launch"), []);
+    assert_eq!(status(&first, "launch").await.next_due, Some(due));
+    assert_eq!(world.ended("missed").await.len(), 1);
+    first.engine.tick(due).await;
+    for id in ["launch", "elsewhere"] {
+        assert_eq!(world.ended(id).await.len(), 1, "{id}");
+    }
+
+    for folder in [world.a.path(), world.b.path()] {
+        let next = world.fixed(folder, config.clone());
+        next.engine.tick(due + hours(1)).await;
+        next.engine.tick(due + hours(2)).await;
+        assert_eq!(status(&next, "launch").await.next_due, None);
+    }
+    for (id, folder) in [
+        ("launch", world.a.path()),
+        ("elsewhere", world.b.path()),
+        ("missed", world.a.path()),
+    ] {
+        let runs = world.ended(id).await;
+        assert_eq!(runs.len(), 1, "{id}");
+        assert_eq!(runs[0].directory, stored(folder), "{id}");
+        assert!(world.timer(id, "").done, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn a_one_shot_waits_for_the_live_run() {
+    let world = World::with_script(Script::gated());
+    let due = world.start + hours(1);
+    let config = config_with(vec![job("launch", &once(due))]);
+    let process = world.fixed(world.a.path(), config);
+    let manual = process.engine.run_manual("launch", world.a.path()).await;
+    let manual = manual.expect("run");
+
+    process.engine.tick(due).await;
+    process.engine.tick(due + TimeDelta::minutes(1)).await;
+    let runs = world.runs("launch");
+    assert_eq!(runs.len(), 2, "one skipped row: {runs:?}");
+    assert_eq!(runs[1].outcome, Some(RunOutcome::Skipped));
+    assert_eq!(runs[1].started_at, due);
+
+    world.script.open_gate();
+    world.ended("launch").await;
+    let now = due + TimeDelta::minutes(2);
+    process.engine.tick(now).await;
+    let runs = world.ended("launch").await;
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0].id, manual.id);
+    assert_eq!(runs[2].started_at, now);
+    assert_eq!(runs[2].outcome, Some(RunOutcome::Success));
+}
+
+#[tokio::test]
+async fn a_stopped_owner_is_closed_and_not_repeated() {
+    let world = World::new();
+    let folder = stored(world.a.path());
+    let due = world.start;
+    let next = due + hours(1);
+    let timer = world
+        .storage
+        .set_scheduled_timer("report", &folder, "every 1h", due);
+    timer.expect("timer");
+    let dead = ScheduledRun {
+        started_at: due,
+        ..ScheduledRun::start(
+            "dead-run".to_string(),
+            JobSource::Config,
+            "report".to_string(),
+            folder.clone(),
+            RunTrigger::Schedule,
+            "local".to_string(),
+        )
+    };
+    let claimed = world.storage.claim_scheduled_timer(
+        &TimerClaim {
+            run: &dead,
+            timer_directory: &folder,
+            schedule: "every 1h",
+            expected_due: due,
+            next_due: Some(next),
+        },
+        RunOwner {
+            token: "dead-owner",
+            now_ms: Utc::now().timestamp_millis() - 10_000,
+            stale_before_ms: 0,
+        },
+    );
+    assert_eq!(claimed.expect("claim"), ClaimOutcome::Started);
+
+    let process = world.fixed(world.a.path(), config_with(vec![job("report", "every 1h")]));
+    process.engine.tick(due + TimeDelta::minutes(1)).await;
+
+    let runs = world.runs("report");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].outcome, Some(RunOutcome::Error));
+    let detail = runs[0].detail.as_deref().unwrap_or_default();
+    assert!(detail.contains("interrupted"), "detail: {detail}");
+    process.engine.tick(next).await;
+    assert_eq!(started_at(&world.ended("report").await), [due, next]);
+}
+
+// ---------------------------------------------------------------------------
+// Folders
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_repeating_job_has_a_timer_per_launch_folder() {
+    let world = World::new();
+    let config = config_with(vec![job("report", "every 1h")]);
+    let processes = [world.a.path(), world.b.path()].map(|f| world.fixed(f, config.clone()));
+    for now in [world.start, world.start + hours(1)] {
+        for process in &processes {
+            process.engine.tick(now).await;
+        }
+    }
+
+    let runs = world.ended("report").await;
+    let folders: Vec<_> = runs.iter().map(|run| run.directory.clone()).collect();
+    assert_eq!(folders, [stored(world.a.path()), stored(world.b.path())]);
+}
+
+#[tokio::test]
+async fn a_job_with_a_directory_runs_there_once() {
+    let world = World::new();
+    let own = crate::test_temp_dir().expect("tempdir");
+    let mut report = job("report", "every 1h");
+    report.directory = Some(own.path().to_path_buf());
+    let config = config_with(vec![report]);
+    let processes = [world.a.path(), world.b.path()].map(|f| world.fixed(f, config.clone()));
+    for now in [world.start, world.start + hours(1)] {
+        for process in &processes {
+            process.engine.tick(now).await;
+        }
+    }
+
+    let runs = world.ended("report").await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].directory, stored(own.path()));
+    let output = PathBuf::from(runs[0].output_ref.as_deref().expect("output"));
+    assert!(output.starts_with(own.path().canonicalize().expect("canonical")));
+}
+
+// ---------------------------------------------------------------------------
+// What the config says
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_paused_job_moves_on_without_a_run() {
+    let on = |world: &World| {
+        vec![
+            job("report", "every 1h"),
+            job("launch", &once(world.start + hours(1))),
+        ]
+    };
+    for service_off in [false, true] {
+        let world = World::new();
+        let mut paused = config_with(on(&world));
+        if service_off {
+            paused.enabled = false;
+        } else {
+            for def in &mut paused.automations {
+                def.enabled = false;
+            }
+        }
+        let process = world.live(world.a.path(), paused);
+        process.engine.tick(world.start).await;
+        process.engine.tick(world.start + hours(1)).await;
+
+        edit_config(&process, config_with(on(&world)));
+        process
+            .engine
+            .tick(world.start + TimeDelta::minutes(90))
+            .await;
+        assert_eq!(world.runs("report"), []);
+        process.engine.tick(world.start + hours(2)).await;
+
+        let runs = world.ended("report").await;
+        assert_eq!(started_at(&runs), [world.start + hours(2)]);
+        assert_eq!(world.runs("launch"), []);
+        assert!(world.timer("launch", "").done, "its only time has passed");
+    }
+}
+
+#[tokio::test]
+async fn a_config_change_applies_at_the_next_tick() {
+    let world = World::new();
+    let process = world.live(world.a.path(), config_with(Vec::new()));
+    process.engine.tick(world.start).await;
+
+    let new = job("new", &once(world.start));
+    edit_config(&process, config_with(vec![new, job("report", "every 5h")]));
+    process.engine.tick(world.start + hours(1)).await;
+    assert_eq!(world.ended("new").await.len(), 1);
+
+    // There and back: the first schedule counts from when it came back.
+    edit_config(&process, config_with(vec![job("report", "every 1h")]));
+    process.engine.tick(world.start + hours(2)).await;
+    process.engine.tick(world.start + hours(3)).await;
+    assert_eq!(world.ended("report").await.len(), 1);
+    edit_config(&process, config_with(vec![job("report", "every 5h")]));
+    process.engine.tick(world.start + hours(4)).await;
+    assert_eq!(world.runs("report").len(), 1);
+    assert_eq!(
+        status(&process, "report").await.next_due,
+        Some(world.start + hours(9))
+    );
+}
+
+#[tokio::test]
+async fn an_old_server_config_does_not_reset_the_timer() {
+    let world = World::new();
+    let mut old = job("report", "every 24h");
+    old.prompt = "old prompt".to_string();
+    let server = world.fixed(world.a.path(), config_with(vec![old]));
+    let app = world.fixed(world.a.path(), config_with(vec![job("report", "every 1h")]));
+    let warnings = Warnings::default();
+    let logged = warnings.collect();
+
+    for half_hours in 0..=6 {
+        let now = world.start + TimeDelta::minutes(30 * half_hours);
+        server.engine.tick(now).await;
+        app.engine.tick(now).await;
+        world.ended("report").await;
+    }
+    drop(logged);
+
+    let due = [1, 2, 3].map(|hour| world.start + hours(hour));
+    assert_eq!(started_at(&world.runs("report")), due);
+    let timer = world.timer("report", &stored(world.a.path()));
+    assert_eq!(timer.schedule, "every 1h");
+    let requests = world.script.requests();
+    assert!(requests.iter().all(|text| !text.contains("old prompt")));
+    assert_eq!(warnings.count("every 24h"), 1);
+    assert_eq!(status(&server, "report").await.next_due, None);
+    assert_eq!(
+        status(&app, "report").await.next_due,
+        Some(world.start + hours(4))
+    );
+}
+
+#[tokio::test]
+async fn a_repeated_id_uses_the_first_job() {
+    let world = World::new();
+    let config = config_with(vec![
+        job("nightly", "every 1h"),
+        job("Nightly", "every 1h"),
+        // The first job of this id has no schedule, and still counts.
+        definition("hook"),
+        job("HOOK", "every 1h"),
+    ]);
+    let process = world.fixed(world.a.path(), config);
+    let warnings = Warnings::default();
+    let logged = warnings.collect();
+
+    for hour in 0..=2 {
+        process.engine.tick(world.start + hours(hour)).await;
+        world.ended("nightly").await;
+    }
+    drop(logged);
+
+    assert_eq!(world.runs("nightly").len(), 2);
+    for id in ["Nightly", "hook", "HOOK"] {
+        assert_eq!(world.runs(id), [], "{id}");
+    }
+    let requests = world.script.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|r| r.contains("prompt of nightly")));
+    assert_eq!(warnings.count("Nightly"), 1);
+    assert_eq!(warnings.count("HOOK"), 1);
+    assert_eq!(status(&process, "Nightly").await.next_due, None);
+}
+
+#[tokio::test]
+async fn an_invalid_schedule_does_not_stop_other_jobs() {
+    let world = World::new();
+    let config = config_with(vec![job("typo", "evry 2m"), job("report", "every 1h")]);
+    let process = world.fixed(world.a.path(), config);
+    let warnings = Warnings::default();
+    let logged = warnings.collect();
+
+    for hour in 0..=2 {
+        process.engine.tick(world.start + hours(hour)).await;
+        world.ended("report").await;
+    }
+    drop(logged);
+
+    assert_eq!(world.runs("typo"), []);
+    assert_eq!(world.runs("report").len(), 2);
+    assert_eq!(status(&process, "typo").await.next_due, None);
+    assert_eq!(warnings.count("evry 2m"), 1);
+}
+
+#[tokio::test]
+async fn a_job_is_running_during_a_scheduled_or_manual_run() {
+    let world = World::with_script(Script::gated());
+    let config = config_with(vec![job("report", "every 1h"), definition("hook")]);
+    let process = world.fixed(world.a.path(), config);
+    let folder = world.a.path();
+    process.engine.tick(world.start).await;
+    let webhook = process.engine.run_webhook("hook", folder, "").await;
+    webhook.expect("run");
+    assert!(!status(&process, "report").await.running);
+    assert!(!status(&process, "hook").await.running);
+
+    process.engine.tick(world.start + hours(1)).await;
+    let manual = process.engine.run_manual("hook", folder).await;
+    manual.expect("run");
+
+    for id in ["report", "hook"] {
+        let status = status(&process, id).await;
+        assert!(status.running, "{id}");
+        assert_eq!(status.directory, stored(folder));
+    }
+    world.script.open_gate();
+    for id in ["report", "hook"] {
+        world.ended(id).await;
+        assert!(!status(&process, id).await.running, "{id}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The loop
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_loop_stops_with_its_handle() {
+    let world = World::new();
+    let due_job = |id: &str| {
+        let mut config = config_with(vec![job(id, &once(world.start))]);
+        config.scheduler_tick_secs = 1;
+        config
+    };
+    let process = world.live(world.a.path(), due_job("first"));
+
+    let handle = process.engine.start();
+    wait_until("the loop ticks at once", || !world.runs("first").is_empty()).await;
+    edit_config(&process, due_job("second"));
+    wait_until("the loop goes on", || !world.runs("second").is_empty()).await;
+    handle.stop();
+    edit_config(&process, due_job("third"));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(world.runs("third"), [], "stopped by `stop`");
+
+    let handle = process.engine.start();
+    wait_until("it starts again", || !world.runs("third").is_empty()).await;
+    drop(handle);
+    edit_config(&process, due_job("fourth"));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(world.runs("fourth"), [], "stopped by dropping the handle");
+}
