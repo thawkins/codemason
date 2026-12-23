@@ -103,8 +103,11 @@ impl AgeSpan {
         if trimmed.is_empty() {
             return Err(AgeSpanError::Empty);
         }
-        let (digits, suffix) = trimmed.split_at(trimmed.len() - 1);
-        let unit = match suffix.chars().next() {
+        // By character, not by byte: the last one can be wider than a byte.
+        let mut chars = trimmed.chars();
+        let last = chars.next_back();
+        let digits = chars.as_str();
+        let unit = match last {
             Some('d' | 'D') => AgeUnit::Days,
             Some('m' | 'M') => AgeUnit::Months,
             Some('y' | 'Y') => AgeUnit::Years,
@@ -114,8 +117,7 @@ impl AgeSpan {
                     value: trimmed.to_string(),
                 });
             }
-            // `split_at` cannot land past the end of a non-empty string, and
-            // `trimmed` is non-empty, so the suffix always has one char.
+            // `trimmed` is not empty, so it always has a last character.
             None => return Err(AgeSpanError::Empty),
         };
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {

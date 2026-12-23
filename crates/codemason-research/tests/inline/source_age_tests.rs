@@ -27,6 +27,16 @@ fn parses_days_months_and_years() {
 }
 
 #[test]
+fn a_span_that_ends_in_a_wide_character_is_refused() {
+    for value in ["6\u{e9}", "\u{1f600}", "30\u{6708}"] {
+        assert!(
+            matches!(AgeSpan::parse(value), Err(AgeSpanError::UnknownUnit { .. })),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn unit_suffix_is_case_insensitive_and_whitespace_is_trimmed() {
     assert_eq!(AgeSpan::parse(" 7D ").expect("valid").days(), 7);
     assert_eq!(
