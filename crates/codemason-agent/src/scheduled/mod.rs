@@ -11,6 +11,10 @@
 //! is another one. If it wrote whenever the two differ, two engines would reset
 //! each other's timer for ever and the job would never run.
 //!
+//! The job may also be switched off in one config and on in another. So an
+//! engine that has it off leaves a due time to the others for a while before it
+//! moves the timer on, and never uses up the only time of a one-shot.
+//!
 //! A run is recorded in the database before its agent starts and is owned by
 //! the engine that recorded it. While the agent works the engine reports that
 //! it is alive; an engine that stopped doing so loses the run to the next one
@@ -40,6 +44,13 @@ use tokio::sync::watch;
 use crate::session::processor::SessionProcessor;
 
 pub use job::{ConfigSource, Job};
+
+/// A due time passes without a run once an engine that has the job switched off
+/// has seen it overdue in this many ticks, and for at least [`PAUSED_GRACE`].
+const PAUSED_TICKS: u32 = 3;
+
+/// See [`PAUSED_TICKS`].
+const PAUSED_GRACE: Duration = Duration::from_secs(60);
 
 /// How often an engine looks after its runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +130,18 @@ impl EngineHandle {
     }
 }
 
+/// Names a timer: the job id and the timer's folder.
+type TimerKey = (String, String);
+
+/// A due time that was overdue while the job was switched off.
+struct PausedDue {
+    due: DateTime<Utc>,
+    /// The time of the first tick that saw it.
+    since: DateTime<Utc>,
+    /// How many ticks saw it.
+    ticks: u32,
+}
+
 /// Runs the scheduled jobs of one process.
 pub struct JobEngine {
     processor: Arc<SessionProcessor>,
@@ -127,9 +150,10 @@ pub struct JobEngine {
     timing: EngineTiming,
     /// Names this engine as the owner of its runs.
     token: String,
-    /// The schedule this engine last read for each timer, by job id and timer
-    /// folder.
-    schedules: Mutex<HashMap<(String, String), String>>,
+    /// The schedule this engine last read for each timer.
+    schedules: Mutex<HashMap<TimerKey, String>>,
+    /// The due times this engine saw overdue while the job was switched off.
+    paused: Mutex<HashMap<TimerKey, PausedDue>>,
     /// The warnings already logged, so that a tick does not repeat them.
     warned: Mutex<HashSet<String>>,
 }
@@ -189,6 +213,7 @@ impl JobEngine {
             timing,
             token: uuid::Uuid::new_v4().to_string(),
             schedules: Mutex::default(),
+            paused: Mutex::default(),
             warned: Mutex::default(),
         })
     }
@@ -475,9 +500,10 @@ impl JobEngine {
                 .await?;
             self.schedules.lock().insert(key.clone(), text.to_string());
         }
+        let (id, timer_folder) = key.clone();
         let timer = self
             .processor
-            .storage_op(move |s| s.scheduled_timer(&key.0, &key.1))
+            .storage_op(move |s| s.scheduled_timer(&id, &timer_folder))
             .await?;
         let Some(timer) = timer else {
             return Ok(());
@@ -491,14 +517,29 @@ impl JobEngine {
             return Ok(());
         }
         if timer.done || timer.next_due > now {
+            self.paused.lock().remove(&key);
             return Ok(());
         }
         let due = timer.next_due;
         let next_due = parsed.schedule.advance_next_due(due, now);
-        if !(config.is_enabled() && def.enabled) {
+        let switched_on = config.is_enabled() && def.enabled;
+        let pass = if switched_on {
+            // Switching a job on must not start it for a time it was off.
+            let paused = self.paused.lock();
+            paused.get(&key).is_some_and(|seen| seen.due == due)
+        } else {
+            // Another engine may have the job on. A one-shot has no other time,
+            // and may be waiting there for a live run to end.
+            self.paused_long_enough(&key, due, now) && !parsed.schedule.is_one_shot()
+        };
+        if pass {
             self.processor
                 .storage_op(move |s| s.pass_scheduled_timer(&timer.id, &folder, due, next_due))
                 .await?;
+            self.paused.lock().remove(&key);
+            return Ok(());
+        }
+        if !switched_on {
             return Ok(());
         }
         let mut started = StartedRun::new(config.clone(), job, RunTrigger::Schedule, "");
@@ -526,6 +567,32 @@ impl JobEngine {
             ClaimOutcome::Skipped | ClaimOutcome::NotClaimed => {}
         }
         Ok(())
+    }
+
+    /// Notes that the timer `key` is overdue since `due` at a tick at `now`,
+    /// while the job is switched off. Returns whether an engine that has it
+    /// switched on has had time to start it.
+    fn paused_long_enough(&self, key: &TimerKey, due: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+        let mut paused = self.paused.lock();
+        // Counted from the first tick, not from the due time: after the computer
+        // slept, that is old before any engine could start the job.
+        let first = PausedDue {
+            due,
+            since: now,
+            ticks: 0,
+        };
+        let seen = match paused.remove(key) {
+            Some(seen) if seen.due == due => seen,
+            Some(_) | None => first,
+        };
+        let seen = PausedDue {
+            ticks: seen.ticks.saturating_add(1),
+            ..seen
+        };
+        let waited = (now - seen.since).to_std().unwrap_or_default();
+        let enough = seen.ticks >= PAUSED_TICKS && waited >= PAUSED_GRACE;
+        paused.insert(key.clone(), seen);
+        enough
     }
 
     /// Logs `message` as a warning, unless this engine has done so before.

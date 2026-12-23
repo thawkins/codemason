@@ -442,6 +442,155 @@ async fn a_paused_job_moves_on_without_a_run() {
     }
 }
 
+/// Two processes in one folder that differ only in the switch of the jobs.
+struct OffAndOn {
+    off: Process,
+    on: Process,
+}
+
+impl OffAndOn {
+    fn new(world: &World, jobs: Vec<AutomationDefinition>) -> Self {
+        let on = config_with(jobs);
+        let off = AutomationConfig {
+            enabled: false,
+            ..on.clone()
+        };
+        Self {
+            off: world.fixed(world.a.path(), off),
+            on: world.fixed(world.a.path(), on),
+        }
+    }
+
+    /// Ticks both, the one that has the jobs switched off first.
+    async fn tick(&self, now: DateTime<Utc>) {
+        self.off.engine.tick(now).await;
+        self.on.engine.tick(now).await;
+    }
+}
+
+/// The times of `count` ticks, 30 s apart, from `first` on.
+fn ticks(first: DateTime<Utc>, count: i32) -> impl Iterator<Item = DateTime<Utc>> {
+    (0..count).map(move |tick| first + TimeDelta::seconds(30) * tick)
+}
+
+#[tokio::test]
+async fn a_paused_engine_leaves_a_repeating_job_to_an_active_one() {
+    let world = World::new();
+    let both = OffAndOn::new(&world, vec![job("report", "every 1h")]);
+    both.tick(world.start).await;
+
+    let due = [1, 2].map(|hour| world.start + hours(hour));
+    for first in due {
+        for now in ticks(first, 5) {
+            both.tick(now).await;
+            world.ended("report").await;
+        }
+    }
+
+    assert_eq!(started_at(&world.runs("report")), due);
+}
+
+#[tokio::test]
+async fn a_paused_engine_leaves_a_one_shot_to_an_active_one() {
+    let world = World::new();
+    let due = world.start + hours(1);
+    let both = OffAndOn::new(&world, vec![job("launch", &once(due))]);
+    both.tick(world.start).await;
+
+    for now in ticks(due, 5) {
+        both.tick(now).await;
+    }
+
+    assert_eq!(started_at(&world.ended("launch").await), [due]);
+}
+
+#[tokio::test]
+async fn a_paused_engine_leaves_a_waiting_one_shot_alone() {
+    let world = World::with_script(Script::gated());
+    let due = world.start + hours(1);
+    let both = OffAndOn::new(&world, vec![job("launch", &once(due))]);
+    let manual = both.on.engine.run_manual("launch", world.a.path()).await;
+    manual.expect("run");
+
+    // The live run lasts for 5 min, much longer than the grace.
+    for now in ticks(due, 10) {
+        both.tick(now).await;
+    }
+    world.script.open_gate();
+    world.ended("launch").await;
+    let now = due + TimeDelta::minutes(5);
+    both.tick(now).await;
+
+    let runs = world.ended("launch").await;
+    assert_eq!(runs.len(), 3, "manual, skipped, scheduled: {runs:?}");
+    assert_eq!(runs[2].started_at, now);
+    assert_eq!(runs[2].outcome, Some(RunOutcome::Success));
+}
+
+#[tokio::test]
+async fn a_paused_engine_leaves_an_old_due_time_to_an_active_one() {
+    let world = World::new();
+    let old = world.start - hours(5);
+    let folder = stored(world.a.path());
+    let launch = once(old);
+    for (id, folder, schedule) in [
+        ("report", folder.as_str(), "every 24h"),
+        ("launch", "", launch.as_str()),
+    ] {
+        let timer = world.storage.set_scheduled_timer(id, folder, schedule, old);
+        timer.expect("timer");
+    }
+    let jobs = vec![job("report", "every 24h"), job("launch", &launch)];
+    let both = OffAndOn::new(&world, jobs);
+
+    for now in ticks(world.start, 5) {
+        both.tick(now).await;
+    }
+
+    for id in ["report", "launch"] {
+        assert_eq!(started_at(&world.ended(id).await), [world.start], "{id}");
+    }
+}
+
+#[tokio::test]
+async fn a_paused_repeating_job_moves_on_after_the_grace() {
+    let world = World::new();
+    let due = world.start + hours(1);
+    let config = AutomationConfig {
+        enabled: false,
+        ..config_with(vec![job("report", "every 1h"), job("launch", &once(due))])
+    };
+    let folder = stored(world.a.path());
+    let paused = world.fixed(world.a.path(), config);
+    paused.engine.tick(world.start).await;
+
+    // Enough ticks, but not enough time.
+    for seconds in [0, 10, 20, 30, 59] {
+        paused.engine.tick(due + TimeDelta::seconds(seconds)).await;
+        assert_eq!(world.timer("report", &folder).next_due, due, "{seconds} s");
+    }
+    paused.engine.tick(due + TimeDelta::seconds(60)).await;
+    let second = due + hours(1);
+    assert_eq!(world.timer("report", &folder).next_due, second);
+
+    // Enough time, but not enough ticks.
+    for seconds in [0, 90] {
+        let now = second + TimeDelta::seconds(seconds);
+        paused.engine.tick(now).await;
+        let next_due = world.timer("report", &folder).next_due;
+        assert_eq!(next_due, second, "{seconds} s");
+    }
+    paused.engine.tick(second + TimeDelta::seconds(91)).await;
+    assert_eq!(world.timer("report", &folder).next_due, second + hours(1));
+
+    let launch = world.timer("launch", "");
+    assert!(!launch.done, "a one-shot is left as it is");
+    assert_eq!(launch.next_due, due);
+    for id in ["report", "launch"] {
+        assert_eq!(world.runs(id), [], "{id}");
+    }
+}
+
 #[tokio::test]
 async fn a_config_change_applies_at_the_next_tick() {
     let world = World::new();
