@@ -484,11 +484,47 @@ impl Document {
     ///
     /// As [`Self::edit`].
     pub fn move_step(&mut self, id: &str, to: [f64; 2]) -> Result<(), EditError> {
+        let positions = self.positions_with(id, to);
+        self.edit(&Edit::MoveSteps(positions), None)
+    }
+
+    /// Move a step's card by a key, from where it is drawn.
+    ///
+    /// Everything that one held key does is one undo step.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - the step. Without such a step nothing happens.
+    /// * `by` - how far to move it, in points.
+    /// * `is_repeat` - whether the key was already held, so that this goes on
+    ///   with the move before it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::edit`].
+    pub fn nudge_step(&mut self, id: &str, by: [f64; 2], is_repeat: bool) -> Result<(), EditError> {
+        let Some([x, y]) = self.graph.positions.get(id).copied() else {
+            return Ok(());
+        };
+        if !is_repeat {
+            self.end_typing();
+        }
+        // A held key goes on like the typing in one field.
+        let held = Field {
+            owner: Owner::Step(id.to_string()),
+            name: "position".to_string(),
+        };
+        let positions = self.positions_with(id, [x + by[0], y + by[1]]);
+        self.edit(&Edit::MoveSteps(positions), Some(&held))
+    }
+
+    /// Every position to store when the step `id` moves to `to`.
+    fn positions_with(&self, id: &str, to: [f64; 2]) -> BTreeMap<String, [f64; 2]> {
         // A stored position that is not drawn is unusable, so it counts as none.
         let mut positions = self.graph.positions.clone();
         positions.retain(|id, at| self.workflow.layout.get(id) != Some(at));
         positions.insert(id.to_string(), to);
-        self.edit(&Edit::MoveSteps(positions), None)
+        positions
     }
 
     /// Record that a field holds something that cannot be stored, or no longer.

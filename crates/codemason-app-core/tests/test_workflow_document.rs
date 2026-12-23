@@ -500,6 +500,33 @@ fn first_move_pins_every_step() {
 }
 
 #[test]
+fn a_held_key_moves_a_step_in_one_undo_step() {
+    let mut document = open(PLAIN);
+    let start = document.graph().positions["a"];
+    let right = [20.0, 0.0];
+    for is_repeat in [false, true, true, true] {
+        document.nudge_step("a", right, is_repeat).unwrap();
+    }
+    let held = document.graph().positions["a"];
+    assert_eq!(held, [start[0] + 80.0, start[1]]);
+    // A fresh press is a step of its own, also in the other direction.
+    document.nudge_step("a", [-20.0, 0.0], false).unwrap();
+    document.nudge_step("a", [-20.0, 0.0], true).unwrap();
+    assert!(document.undo());
+    assert_eq!(document.graph().positions["a"], held);
+    // Going on to hold a key after an undo does not change what it undid.
+    document.nudge_step("a", right, true).unwrap();
+    assert!(document.undo());
+    assert_eq!(document.graph().positions["a"], held);
+    assert!(document.undo());
+    assert_eq!(document.text(), PLAIN);
+    assert!(!document.can_undo());
+
+    document.nudge_step("ghost", right, false).unwrap();
+    assert_eq!(document.text(), PLAIN);
+}
+
+#[test]
 fn a_later_move_leaves_other_positions_as_written() {
     let text = PLAIN.replace(
         "\"links\"",

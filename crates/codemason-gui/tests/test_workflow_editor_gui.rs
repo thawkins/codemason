@@ -83,7 +83,9 @@ fn rig() -> Rig {
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
     let shell = Shell::new(app)
         .with_keymap(default_keymap(Platform::Linux))
-        .with_sources(events, logs, runtime.handle().clone());
+        .with_sources(events, logs, runtime.handle().clone())
+        // It writes into the prompt, if it is ever started.
+        .with_external_editor("sed -i s/^/edited/".to_string(), dir.path().to_path_buf());
     let harness = Harness::builder()
         .with_size(WINDOW)
         .allow_missing_glyphs()
@@ -257,6 +259,80 @@ impl Rig {
         self.harness
             .get_by_role_and_label(Role::ListBox, STEPS_LABEL)
             .is_focused()
+    }
+
+    /// Clicks the row of `build` in the step list, which selects it.
+    fn select_build(&mut self) {
+        let row = self.node_rect(Role::ListBoxOption, "build, command, ready");
+        self.press_at(row.center());
+        assert_eq!(self.selected(), &Selection::Step("build".to_string()));
+        assert!(self.list_has_focus());
+    }
+
+    /// Puts all these presses in one frame.
+    fn press_at_once(&mut self, keys: &[(Modifiers, Key)]) {
+        for (modifiers, key) in keys {
+            for pressed in [true, false] {
+                self.harness.input_mut().events.push(Event::Key {
+                    key: *key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: *modifiers,
+                });
+            }
+        }
+        self.harness.run_steps(4);
+    }
+
+    /// Checks that the prompt has the keyboard: it takes what is typed, and
+    /// Backspace, and the document stays as it is.
+    fn assert_typing_reaches_the_prompt(&mut self, after: &str) {
+        let before = self.app().session.input.clone();
+        let text = self.document().text().to_string();
+        self.type_text("hello");
+        self.press(Key::Backspace);
+        assert_eq!(
+            self.app().session.input,
+            format!("{before}hell"),
+            "after {after}"
+        );
+        assert_eq!(self.document().text(), text, "after {after}");
+    }
+
+    /// Checks that the editor has the keyboard, with the focus on its list.
+    fn assert_editor_has_the_keyboard(&mut self, after: &str) {
+        let before = self.app().session.input.clone();
+        self.type_text("hello");
+        assert_eq!(self.app().session.input, before, "after {after}");
+        assert!(self.list_has_focus(), "after {after}");
+    }
+
+    /// Shows the sessions sidebar with two sessions.
+    fn show_sessions(&mut self) {
+        for command in ["/session list", "/session new"] {
+            let app = self.harness.state_mut().app_mut();
+            self.runtime.block_on(app.execute_slash_command(command));
+        }
+        self.app_mut().sidebar.visible = true;
+        self.harness.run_steps(5);
+        let tab = self.node_rect(Role::Tab, "Sessions (2)");
+        self.press_at(tab.center());
+        self.harness.run_steps(5);
+    }
+
+    /// Opens the command palette, looks for `query` and runs the first entry
+    /// that is `wanted`.
+    fn run_in_palette(&mut self, query: &str, wanted: impl Fn(&str) -> bool) {
+        self.press_with(CTRL, Key::P);
+        self.type_text(query);
+        let entries = self.app().palette_results();
+        let at = entries.iter().position(|entry| wanted(&entry.id));
+        for _ in 0..at.unwrap_or_else(|| panic!("nothing for {query}")) {
+            self.press(Key::ArrowDown);
+        }
+        self.press(Key::Enter);
+        assert!(self.app().palette.is_none(), "the palette closes");
     }
 
     fn is_unsaved(&self) -> bool {
@@ -490,6 +566,18 @@ fn undo_and_redo_keys_and_buttons() {
     rig.harness.run_steps(5);
     assert_eq!(rig.document().text(), added);
     assert!(rig.is_unsaved());
+
+    // There they still take back and bring back what was typed.
+    for redo in [(shift, Key::Z), (CTRL, Key::Y)] {
+        rig.app_mut().session.input.clear();
+        rig.harness.run_steps(2);
+        rig.type_text("typed");
+        rig.press_with(CTRL, Key::Z);
+        assert_ne!(rig.app().session.input, "typed");
+        rig.press_with(redo.0, redo.1);
+        assert_eq!(rig.app().session.input, "typed", "{redo:?}");
+        assert_eq!(rig.document().text(), added);
+    }
 }
 
 #[test]
@@ -522,7 +610,7 @@ fn problems_show_on_the_step_and_in_the_count() {
         drop(rig);
         open_with(&wrong_name)
     };
-    let row = "flow, workflow, 1 error";
+    let row = "Workflow flow, 1 error";
     rig.harness.get_by_role_and_label(Role::ListBoxOption, row);
     drop(rig);
     let rig = open();
@@ -578,6 +666,43 @@ fn a_key_moves_the_card_and_keeps_it_in_view() {
     assert!(card.right() < settings.left(), "{card} {settings}");
 }
 
+#[test]
+fn a_held_key_moves_the_card_in_one_undo_step() {
+    let mut rig = open();
+    rig.select_build();
+    let text = rig.document().text().to_string();
+    let before = rig.at("build");
+    for repeat in [false, true, true, true, true] {
+        rig.harness.event(Event::Key {
+            key: Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: Modifiers::ALT,
+        });
+        rig.harness.run_steps(2);
+    }
+    assert_eq!(rig.at("build"), [before[0] + 100.0, before[1]]);
+    rig.press_with(Modifiers::ALT, Key::ArrowDown);
+    rig.press_with(CTRL, Key::Z);
+    assert_eq!(rig.at("build"), [before[0] + 100.0, before[1]]);
+    rig.press_with(CTRL, Key::Z);
+    assert_eq!(rig.document().text(), text);
+}
+
+#[test]
+fn the_row_of_the_workflow_is_not_a_step() {
+    let rig = open();
+    let row = |label| rig.node_rect(Role::ListBoxOption, label);
+    let workflow = row("Workflow flow, ready");
+    let (first, second) = (row("accept, approval, ready"), row("build, command, ready"));
+    let between = first.top() - workflow.bottom();
+    assert!(between > second.top() - first.bottom(), "{between}");
+    // The list has room for the line as well, so that no row is cut.
+    let list = rig.node_rect(Role::ListBox, STEPS_LABEL);
+    assert!(list.contains_rect(second), "{list} {second}");
+}
+
 // ----------------------------------------------------------------- the screens
 
 #[test]
@@ -617,6 +742,34 @@ fn start_screen_lists_workflows_and_makes_a_new_one() {
         "nothing is written before Save"
     );
     assert!(rig.list_has_focus());
+}
+
+#[test]
+fn the_name_field_has_its_own_undo() {
+    let mut rig = rig();
+    rig.act(App::open_workflow_editor);
+    rig.settle();
+    rig.tab_to(Role::TextInput, NAME_LABEL);
+    let name = |rig: &Rig| {
+        let field = rig
+            .harness
+            .get_by_role_and_label(Role::TextInput, NAME_LABEL);
+        assert!(field.is_focused());
+        field.value().unwrap_or_default()
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..CTRL
+    };
+    for redo in [(shift, Key::Z), (CTRL, Key::Y)] {
+        rig.press_with(CTRL, Key::A);
+        rig.press(Key::Delete);
+        rig.type_text("fresh");
+        rig.press_with(CTRL, Key::Z);
+        assert_ne!(name(&rig), "fresh", "{redo:?}");
+        rig.press_with(redo.0, redo.1);
+        assert_eq!(name(&rig), "fresh", "{redo:?}");
+    }
 }
 
 #[test]
@@ -759,6 +912,411 @@ fn leaving_the_pane_gives_the_keyboard_up() {
 }
 
 #[test]
+fn a_click_elsewhere_gives_the_keyboard_up() {
+    let transcript = |rig: &Rig| rig.node_rect(Role::Log, "Messages").center();
+    let other_tab = |rig: &Rig| rig.node_rect(Role::Tab, "Log").center();
+    let session = |rig: &Rig| {
+        let mut buttons = rig.harness.query_all_by_role(Role::Button);
+        let row = buttons.rfind(|button| {
+            let label = button.accesskit_node().label().unwrap_or_default();
+            label.starts_with("untitled")
+        });
+        row.expect("a session").rect().center()
+    };
+    // Between the title and the buttons of the window.
+    let empty = |_: &Rig| Pos2::new(1000.0, 30.0);
+    // Its tab is not in the pane.
+    let own_tab = |rig: &Rig| rig.node_rect(Role::Tab, "Editor").center();
+    let places: [(&str, &dyn Fn(&Rig) -> Pos2); 5] = [
+        ("the transcript", &transcript),
+        ("another tab", &other_tab),
+        ("a session", &session),
+        ("an empty place", &empty),
+        ("the tab of the pane", &own_tab),
+    ];
+    for (what, place) in places {
+        let mut rig = open();
+        rig.show_sessions();
+        for from_card in [false, true] {
+            rig.select_build();
+            if from_card {
+                rig.tab_to(Role::Button, "build, command, ready");
+            }
+            let at = place(&rig);
+            rig.press_at(at);
+            rig.assert_typing_reaches_the_prompt(what);
+            rig.app_mut().session.input.clear();
+        }
+    }
+}
+
+#[test]
+fn a_key_typed_right_after_a_click_elsewhere_goes_to_the_prompt() {
+    let mut rig = open();
+    rig.select_build();
+    let at = rig.node_rect(Role::Log, "Messages").center();
+    rig.harness.hover_at(at);
+    rig.harness.drag_at(at);
+    // The button is still down.
+    rig.harness.run_steps(2);
+    rig.press(Key::Backspace);
+    rig.type_text("a");
+    rig.harness.drop_at(at);
+    rig.harness.run_steps(3);
+    assert_eq!(rig.steps(), ["accept", "build"]);
+    assert_eq!(rig.app().session.input, "a");
+}
+
+#[test]
+fn tab_out_of_the_pane_gives_the_keyboard_up() {
+    for shift in [false, true] {
+        let mut rig = open();
+        rig.select_build();
+        let modifiers = Modifiers {
+            shift,
+            ..Modifiers::NONE
+        };
+        let pane = Rect::everything_right_of(rig.node_rect(Role::Tab, "Editor").left());
+        let is_outside = |rig: &Rig| {
+            let focused = rig.harness.ctx.memory(|m| m.focused());
+            let widget = focused.and_then(|id| rig.harness.ctx.read_response(id));
+            // The cards have a layer of their own.
+            widget.is_some_and(|widget| {
+                widget.layer_id == egui::LayerId::background()
+                    && (!pane.contains_rect(widget.rect) || widget.rect.top() < 180.0)
+            })
+        };
+        for _ in 0..40 {
+            if is_outside(&rig) {
+                break;
+            }
+            rig.press_with(modifiers, Key::Tab);
+        }
+        assert!(is_outside(&rig), "Tab leaves the pane, shift: {shift}");
+        rig.assert_typing_reaches_the_prompt("Tab");
+    }
+}
+
+#[test]
+fn the_sessions_sidebar_gives_the_keyboard_to_the_prompt() {
+    for leave in ["row", "Escape"] {
+        let mut rig = open();
+        rig.show_sessions();
+        rig.select_build();
+        rig.press_with(Modifiers::ALT, Key::S);
+        assert!(rig.app().sidebar.focused, "Alt+S goes to the sidebar");
+        let steps = rig.document().text().to_string();
+        rig.press(Key::Delete);
+        assert_eq!(rig.document().text(), steps, "it has the keyboard");
+        if leave == "Escape" {
+            rig.press(Key::Escape);
+        } else {
+            // Past New session, Search, Pinned and the name of the project.
+            for _ in 0..4 {
+                rig.press(Key::ArrowDown);
+            }
+            rig.press(Key::Enter);
+        }
+        assert!(!rig.app().sidebar.focused, "{leave}");
+        assert!(!rig.list_has_focus(), "{leave}");
+        rig.assert_typing_reaches_the_prompt(leave);
+    }
+}
+
+#[test]
+fn a_command_that_fills_the_prompt_gets_the_keyboard() {
+    let mut rig = open();
+    rig.select_build();
+    rig.run_in_palette("/theme", |id| id == "slash:theme");
+    assert_eq!(rig.app().session.input, "/theme ");
+    rig.assert_typing_reaches_the_prompt("a command with arguments");
+    assert_eq!(rig.app().session.input, "/theme hell");
+}
+
+#[test]
+fn a_dialog_that_focuses_the_prompt_as_it_closes_gives_it_the_keyboard() {
+    let prompt = codemason_gui::panels::prompt::prompt_id();
+    let palette = palette("document-light");
+    let mut app = open_document();
+    app.workflow_editor.shown = true;
+    // The window's prompt cannot be used while a dialog is open, and egui drops
+    // a focus that such a field gets, so this one stands in for it.
+    let mut harness = Harness::builder()
+        .with_size(vec2(600.0, 800.0))
+        .build_ui_state(
+            move |ui, app: &mut App| {
+                let label = ui.label("Prompt");
+                ui.add(egui::TextEdit::singleline(&mut String::new()).id(prompt))
+                    .labelled_by(label.id);
+                workflow_editor_ui(ui, app, &palette);
+            },
+            app,
+        );
+    let focused = |harness: &Harness<'_, App>| harness.ctx.memory(|m| m.focused());
+    harness.run_steps(3);
+    for leads_to_prompt in [false, true] {
+        let list = harness.get_by_role_and_label(Role::ListBox, STEPS_LABEL);
+        list.focus();
+        harness.run_steps(3);
+        let of_list = focused(&harness);
+        assert!(of_list.is_some() && of_list != Some(prompt));
+        harness.state_mut().quit_confirm_open = true;
+        harness.run_steps(3);
+        harness.state_mut().quit_confirm_open = false;
+        if leads_to_prompt {
+            harness.ctx.memory_mut(|m| m.request_focus(prompt));
+        }
+        harness.run_steps(3);
+        let expected = if leads_to_prompt {
+            Some(prompt)
+        } else {
+            of_list
+        };
+        assert_eq!(focused(&harness), expected, "{leads_to_prompt}");
+    }
+}
+
+#[test]
+fn going_to_another_session_gives_the_keyboard_up() {
+    let mut rig = open();
+    rig.show_sessions();
+    rig.select_build();
+    let here = rig.app().session.session_id.clone();
+    rig.run_in_palette("Session:", |id| {
+        let session = id.strip_prefix("session:");
+        session.is_some() && session != here.as_deref()
+    });
+    assert_ne!(rig.app().session.session_id, here);
+    rig.assert_typing_reaches_the_prompt("another session");
+}
+
+#[test]
+fn a_dialog_that_changes_nothing_gives_the_keyboard_back() {
+    let mut rig = open();
+    rig.app_mut().session.input = "a draft".to_string();
+    for from in ["list", "button", "card"] {
+        rig.select_build();
+        match from {
+            "list" => {}
+            "button" => rig.tab_to(Role::Button, FIT),
+            _ => rig.tab_to(Role::Button, "accept, approval, ready"),
+        }
+        let text = rig.document().text().to_string();
+        rig.press_with(CTRL, Key::P);
+        assert!(rig.app().palette.is_some());
+        rig.type_text("mod");
+        rig.press(Key::Delete);
+        rig.press(Key::Escape);
+        assert!(rig.app().palette.is_none());
+        rig.assert_editor_has_the_keyboard("the palette");
+
+        rig.app_mut().quit_confirm_open = true;
+        rig.harness.run_steps(3);
+        rig.press(Key::Escape);
+        assert!(!rig.app().quit_confirm_open);
+        rig.assert_editor_has_the_keyboard("the quit question");
+
+        dialogs::about::open(&rig.harness.ctx);
+        rig.harness.run_steps(3);
+        rig.press(Key::Escape);
+        assert!(!dialogs::about::is_open(&rig.harness.ctx));
+        rig.assert_editor_has_the_keyboard("an overlay");
+        assert_eq!(rig.document().text(), text);
+    }
+    assert_eq!(rig.app().session.input, "a draft");
+}
+
+#[test]
+fn a_dialog_opened_by_a_click_gives_the_keyboard_to_the_prompt() {
+    let mut rig = open();
+    rig.select_build();
+    // A press outside the pane is what opens it.
+    let at = rig.node_rect(Role::Button, "Details").center();
+    rig.press_at(at);
+    rig.press(Key::Escape);
+    rig.assert_typing_reaches_the_prompt("the details of the status bar");
+}
+
+/// What the window asked the desktop to paste in the last frame.
+fn asks_to_paste(rig: &Rig) -> bool {
+    let output = &rig.harness.output().viewport_output;
+    let mut commands = output.values().flat_map(|output| &output.commands);
+    commands.any(|command| matches!(command, egui::ViewportCommand::RequestPaste))
+}
+
+/// One of the places in the pane that can have the keyboard.
+fn go_to(rig: &mut Rig, place: &str) {
+    match place {
+        "list" => rig.select_build(),
+        "button" => rig.tab_to(Role::Button, FIT),
+        "card" => rig.tab_to(Role::Button, "build, command, ready"),
+        _ => {
+            rig.tab_to(Role::TextInput, NAME_LABEL);
+            // Enter does not open a workflow of this name.
+            rig.type_text("Not Valid");
+        }
+    }
+}
+
+#[test]
+fn no_chord_edits_the_prompt_or_its_attachments() {
+    let shift = Modifiers::SHIFT;
+    let ctrl_alt = Modifiers { alt: true, ..CTRL };
+    let keys = [Key::Enter, Key::Backspace, Key::Delete, Key::ArrowUp];
+    let letters = [Key::V, Key::X, Key::W, Key::K, Key::U, Key::H, Key::J];
+    let mut presses = Vec::new();
+    for key in keys.into_iter().chain(letters) {
+        for modifiers in [Modifiers::NONE, Modifiers::ALT, shift, CTRL, ctrl_alt] {
+            presses.push((modifiers, key));
+        }
+    }
+    for place in ["list", "button", "card", "field"] {
+        let mut rig = if place == "field" { rig() } else { open() };
+        rig.act(App::open_workflow_editor);
+        rig.settle();
+        let app = rig.app_mut();
+        app.input_history = vec!["earlier".to_string()];
+        app.session.input = "a draft".to_string();
+        app.session.input_cursor = 7;
+        app.session.kb_select_anchor = Some(2);
+        // What Alt+V would attach.
+        let _clipboard =
+            codemason_app_core::clipboard::ClipboardTestOverrideGuard::with_image("text", 2, 2);
+        let check = |rig: &mut Rig, what: &str| {
+            assert!(!asks_to_paste(rig), "{what} from the {place}");
+            rig.harness.run_steps(2);
+            let session = &rig.app().session;
+            assert_eq!(session.input, "a draft", "{what} from the {place}");
+            assert!(
+                session.pending_attachments.is_empty(),
+                "{what} from the {place}"
+            );
+            assert!(session.messages.is_empty(), "{what} from the {place}");
+        };
+        for (modifiers, key) in &presses {
+            // The step may be gone, or the text field left with Enter.
+            if place != "field" && rig.steps().len() < 2 {
+                rig.press_with(CTRL, Key::Z);
+            }
+            go_to(&mut rig, place);
+            rig.harness.key_press_modifiers(*modifiers, *key);
+            rig.harness.step();
+            check(&mut rig, &format!("{modifiers:?} {key:?}"));
+        }
+        // The window gets Ctrl+X as an event of its own.
+        go_to(&mut rig, place);
+        rig.harness.event_modifiers(Event::Cut, CTRL);
+        rig.harness.step();
+        check(&mut rig, "Cut");
+        // An action without a key, after the leader.
+        go_to(&mut rig, place);
+        rig.press_with(CTRL, Key::G);
+        rig.harness.key_press(Key::E);
+        rig.harness.step();
+        assert!(!rig.app().is_input_locked(), "the external editor");
+        std::thread::sleep(Duration::from_millis(100));
+        check(&mut rig, "the external editor");
+    }
+}
+
+#[test]
+fn the_shortcuts_of_the_window_work_in_the_pane() {
+    let mut rig = open();
+    for place in ["list", "button", "card"] {
+        go_to(&mut rig, place);
+        let shown = rig.app().show_log;
+        rig.press_with(Modifiers::ALT, Key::L);
+        assert_eq!(rig.app().show_log, !shown, "Alt+L from the {place}");
+        rig.press_with(Modifiers::ALT, Key::L);
+        rig.press_with(CTRL, Key::P);
+        assert!(rig.app().palette.is_some(), "Ctrl+P from the {place}");
+        rig.press(Key::Escape);
+    }
+    // Ctrl+X stops a turn, which is no edit.
+    let stopped = Arc::new(AtomicBool::new(false));
+    let app = rig.app_mut();
+    app.session.is_processing = true;
+    app.session.cancel_flag = Some(Arc::clone(&stopped));
+    go_to(&mut rig, "list");
+    rig.harness.event_modifiers(Event::Cut, CTRL);
+    rig.harness.run_steps(2);
+    assert!(stopped.load(Ordering::Relaxed));
+}
+
+#[test]
+fn a_card_that_gets_the_focus_is_the_selected_step() {
+    let mut rig = open();
+    rig.select_build();
+    rig.tab_to(Role::Button, "accept, approval, ready");
+    assert_eq!(rig.selected(), &Selection::Step("accept".to_string()));
+    let (build, accept) = (rig.at("build"), rig.at("accept"));
+    rig.press_with(Modifiers::ALT, Key::ArrowDown);
+    assert_eq!(rig.at("build"), build);
+    assert_eq!(rig.at("accept"), [accept[0], accept[1] + 20.0]);
+    rig.press(Key::Delete);
+    assert_eq!(rig.steps(), ["build"]);
+}
+
+#[test]
+fn keys_of_one_frame_act_in_their_order() {
+    const NONE: Modifiers = Modifiers::NONE;
+    let nudge = (Modifiers::ALT, Key::ArrowRight);
+    let (up, down, tab, delete) = (
+        (NONE, Key::ArrowUp),
+        (NONE, Key::ArrowDown),
+        (NONE, Key::Tab),
+        (NONE, Key::Delete),
+    );
+    // Where the list is, what is pressed at once there, and what is left and
+    // selected then. `build` is the row below `accept`.
+    let step = |id: &str| Selection::Step(id.to_string());
+    let both = vec!["accept", "build"];
+    let cases = [
+        (
+            "accept",
+            vec![down, delete],
+            vec!["accept"],
+            Selection::Workflow,
+        ),
+        // The workflow is selected in between, and nothing is above that.
+        (
+            "build",
+            vec![delete, up],
+            vec!["accept"],
+            Selection::Workflow,
+        ),
+        (
+            "accept",
+            vec![nudge, down, nudge, nudge],
+            both,
+            step("build"),
+        ),
+    ];
+    for (start, keys, left, selected) in cases {
+        let mut rig = open();
+        rig.select_build();
+        if start == "accept" {
+            rig.press(Key::ArrowUp);
+        }
+        assert_eq!(rig.selected(), &step(start));
+        let before = [rig.at("accept"), rig.at("build")];
+        rig.press_at_once(&keys);
+        assert_eq!(rig.steps(), left, "{keys:?}");
+        assert_eq!(rig.selected(), &selected, "{keys:?}");
+        if left.len() == 2 {
+            assert_eq!(rig.at("accept"), [before[0][0] + 20.0, before[0][1]]);
+            assert_eq!(rig.at("build"), [before[1][0] + 40.0, before[1][1]]);
+        }
+    }
+
+    // Tab from the card of one step to that of the other.
+    let mut rig = open();
+    rig.tab_to(Role::Button, "accept, approval, ready");
+    rig.press_at_once(&[tab, delete]);
+    assert_eq!(rig.steps(), ["accept"]);
+}
+
+#[test]
 fn escape_ends_a_drag_and_not_the_turn() {
     let mut rig = open();
     let stopped = Arc::new(AtomicBool::new(false));
@@ -836,6 +1394,48 @@ fn narrow_pane_keeps_every_control_reachable() {
             "{label}: {rect}"
         );
     }
+}
+
+#[test]
+fn errors_stay_in_sight_in_a_narrow_pane() {
+    let mut app = open_document();
+    app.workflow_editor.shown = true;
+    let palette = palette("document-light");
+    let size = vec2(280.0, 500.0);
+    let mut harness = Harness::builder().with_size(size).build_ui_state(
+        move |ui, app: &mut App| workflow_editor_ui(ui, app, &palette),
+        app,
+    );
+    harness.run_steps(3);
+    // Down to the graph.
+    let card = "accept, approval, ready";
+    for _ in 0..60 {
+        let is_reached = harness
+            .query_all_by_role_and_label(Role::Button, card)
+            .any(|card| card.is_focused());
+        if is_reached {
+            break;
+        }
+        harness.key_press(Key::Tab);
+        harness.run_steps(6);
+    }
+    let pane = Rect::from_min_size(Pos2::ZERO, size);
+    let long = "It cannot be read. ".repeat(40);
+    harness.state_mut().workflow_editor.error = Some(long.clone());
+    harness.state_mut().workflow_editor.refused = Some("There is such a link.".to_string());
+    harness.state_mut().quit_confirm_open = true;
+    harness.run_steps(6);
+    let shown: String = format!("{}...", long.chars().take(600).collect::<String>());
+    let error = harness.get_by_role_and_label(Role::Alert, &shown).rect();
+    assert!(pane.contains(error.left_top()), "{error}");
+    let needed = harness.get_by_label(ANSWER_NEEDED).rect();
+    assert!(pane.contains_rect(needed), "{needed}");
+
+    harness.state_mut().workflow_editor.error = None;
+    harness.state_mut().quit_confirm_open = false;
+    harness.run_steps(6);
+    let refused = harness.get_by_role_and_label(Role::Alert, "There is such a link.");
+    assert!(pane.contains_rect(refused.rect()), "{}", refused.rect());
 }
 
 /// An App with [`flow`] open, without a window or files.

@@ -1698,6 +1698,10 @@ impl Shell {
             .with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.has_selection())
             .unwrap_or(false);
         self.keys.set_label_selection(label_selection);
+        // A pane that has the keyboard to itself: no key may change the draft,
+        // which the person does not look at.
+        let keeps_draft = matches!(focus, Focus::Widget { .. })
+            && crate::panels::keyboard_owner::holds_all_keys(ctx);
         let keys = ctx.input_mut(|input| self.keys.route(input, focus));
         // egui chose where Tab or an arrow moves its focus when the frame
         // began, before the router took the press for the App; with the
@@ -1714,7 +1718,9 @@ impl Shell {
         self.app.esc_stops_turn = matches!(focus, Focus::Prompt { .. })
             || ctx.memory(|m| m.had_focus_last_frame(crate::panels::prompt::prompt_id()));
         for key in keys {
-            sources.runtime.block_on(self.app.handle_key(key));
+            if !(keeps_draft && self.app.key_edits_prompt(key)) {
+                sources.runtime.block_on(self.app.handle_key(key));
+            }
         }
         // A modal dialog (or a locked prompt) keeps the keyboard: a keyless
         // action such as the palette must not open over it. Keyed actions
@@ -1722,7 +1728,9 @@ impl Shell {
         let actions = self.keys.take_actions();
         if dialogs::active(&self.app).is_none() && !self.app.is_input_locked() {
             for action in actions {
-                self.run_action(ctx, &action);
+                if !(keeps_draft && self.app.action_edits_prompt(&action)) {
+                    self.run_action(ctx, &action);
+                }
             }
         }
         // An action a palette row handed to the frontend.

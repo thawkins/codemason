@@ -27,11 +27,11 @@ use codemason_app_core::workflow_editor::{Document, Edit, Issue, Selection, Seve
 use codemason_app_core::workflow_pane::Link;
 use egui::{Id, Key, Response, ScrollArea, Sense, Vec2};
 
-pub(crate) use keyboard::take_pane_keys;
 use keyboard::{list_id, name_id, pane_id, takes_keyboard};
+pub(crate) use keyboard::{take_pane_keys, waits_for_keyboard};
 
 use super::item_card::empty_state;
-use super::workflow::StepList;
+use super::workflow::{APART_HEIGHT, StepList};
 use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
@@ -126,6 +126,9 @@ const GRAPH_HEIGHT: egui::Rangef = egui::Rangef {
     max: 420.0,
 };
 
+/// The most of the pane's height that the [`notices`] take; more of them scroll.
+const MAX_NOTICES: f32 = 0.5;
+
 /// The most characters of an error on screen.
 const ERROR_CHARS: usize = 600;
 
@@ -141,8 +144,11 @@ enum Command {
     Add(StepKind),
     /// Delete the selected step or link.
     Delete,
-    /// Move the selected card by this much.
-    Nudge([f64; 2]),
+    /// Move the selected card by this much. A key that is held repeats it.
+    Nudge {
+        by: [f64; 2],
+        is_repeat: bool,
+    },
     Select(Selection),
     /// Select a step and put its card there.
     Move(String, [f64; 2]),
@@ -183,6 +189,7 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         let pane = ui.interact(ui.max_rect(), pane_id(), Sense::click());
         takes_keyboard(ui, &pane);
     }
+    notices(ui, app, palette);
     let mut commands = Vec::new();
     ScrollArea::vertical()
         .id_salt("workflow_editor_pane")
@@ -244,15 +251,12 @@ fn perform(app: &mut App, command: Command, view: &mut View) {
                 document.edit(&delete, None)
             });
         }
-        Command::Nudge(by) => {
+        Command::Nudge { by, is_repeat } => {
             view.reveal |= app.change_workflow(|document| {
                 let Selection::Step(id) = document.selection().clone() else {
                     return Ok(());
                 };
-                let Some([x, y]) = document.graph().positions.get(&id).copied() else {
-                    return Ok(());
-                };
-                document.move_step(&id, [x + by[0], y + by[1]])
+                document.nudge_step(&id, by, is_repeat)
             });
         }
         Command::Select(selection) => {
@@ -276,17 +280,39 @@ fn perform(app: &mut App, command: Command, view: &mut View) {
     }
 }
 
-/// The pane from top to bottom.
-fn pane_body(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec<Command>) {
+/// What a person must see, wherever the pane is scrolled to: that an answer is
+/// needed, and what went wrong.
+fn notices(ui: &mut egui::Ui, app: &App, palette: &Palette) {
     let editor = &app.workflow_editor;
     let blocked = app.workflow_editor_blocked();
-    if blocked {
-        icon_line(ui, palette, Icon::Info, ANSWER_NEEDED, Weight::Strong);
+    if !blocked && editor.error.is_none() && editor.refused.is_none() {
+        return;
     }
-    for error in [&editor.error, &editor.refused].into_iter().flatten() {
-        banner(ui, palette, error);
-    }
-    ui.add_enabled_ui(!blocked, |ui| {
+    ScrollArea::vertical()
+        .id_salt("workflow_editor_notices")
+        .auto_shrink([false, true])
+        .max_height(ui.available_height() * MAX_NOTICES)
+        .show(ui, |ui| {
+            let margin = egui::Margin {
+                bottom: 0,
+                ..egui::Margin::same(space::SM as i8)
+            };
+            egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
+                if blocked {
+                    icon_line(ui, palette, Icon::Info, ANSWER_NEEDED, Weight::Strong);
+                }
+                for error in [&editor.error, &editor.refused].into_iter().flatten() {
+                    banner(ui, palette, error);
+                }
+            });
+        });
+}
+
+/// The pane from top to bottom, below the [`notices`].
+fn pane_body(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec<Command>) {
+    let editor = &app.workflow_editor;
+    ui.add_enabled_ui(!app.workflow_editor_blocked(), |ui| {
         if let Some(document) = &editor.document {
             ui.data_mut(|d| d.remove::<String>(name_id()));
             // What is scrolled or focused belongs to one file.
@@ -525,7 +551,7 @@ fn regions(ui: &mut egui::Ui, document: &Document, palette: &Palette, commands: 
             document,
             &states,
             palette,
-            ROW_HEIGHT * rows as f32,
+            ROW_HEIGHT.mul_add(rows as f32, APART_HEIGHT),
             commands,
         );
         let width = ui.available_width();
@@ -638,8 +664,9 @@ fn step_list(
         Selection::Step(id) => steps.keys().position(|step| step == id).map(|at| at + 1),
         Selection::Link(_) => None,
     };
-    let itself = (document.file().name.as_str(), "workflow");
-    let titles = std::iter::once(itself).chain(steps.iter().map(|(id, s)| (id.as_str(), s.kind())));
+    let itself = format!("Workflow {}", document.file().name);
+    let titles = std::iter::once((itself.as_str(), ""))
+        .chain(steps.iter().map(|(id, s)| (id.as_str(), s.kind())));
     let shown = document.file().path.display().to_string();
     let list = StepList {
         id: list_id(),
@@ -651,6 +678,7 @@ fn step_list(
             .map(|(row, ((title, kind), state))| card_of(title, kind, state, at == Some(row)))
             .collect(),
         at,
+        first_is_apart: true,
         height,
     };
     let (response, to) = list.show(ui, palette);

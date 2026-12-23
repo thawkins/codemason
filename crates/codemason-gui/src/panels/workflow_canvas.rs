@@ -436,6 +436,10 @@ impl Content<'_> {
             }
             if response.gained_focus() {
                 shown.focused = Some(self.with_ports(id, *place));
+                // Keys act on the selected step, which must then be this one.
+                if self.canvas.exits.is_some() && shown.event.is_none() {
+                    shown.event = Some(CanvasEvent::Select((*id).to_string()));
+                }
             }
             let grab = |pressed| Held::Card {
                 id: (*id).to_string(),

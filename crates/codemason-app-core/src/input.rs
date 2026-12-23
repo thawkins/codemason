@@ -1529,6 +1529,69 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
     }
 }
 
+impl App {
+    /// Whether [`App::handle_key`] would change the prompt or its attachments
+    /// for `key`, when nothing else has the keyboard.
+    ///
+    /// A frontend asks this for a pane that has the keyboard to itself, so that
+    /// the draft is not changed unseen. It says what `prompt_key` does; a test
+    /// presses every key to keep the two in step.
+    ///
+    /// # Arguments
+    /// * `key` - the key press.
+    ///
+    /// # Returns
+    /// `true` for a key that types, deletes, cuts, pastes, attaches, sends or
+    /// brings back an earlier message. Moving the caret changes nothing.
+    #[must_use]
+    pub fn key_edits_prompt(&self, key: KeyInput) -> bool {
+        let Modifiers {
+            ctrl, alt, shift, ..
+        } = key.mods;
+        match key.key {
+            Key::Enter | Key::Backspace | Key::Delete => true,
+            // The history of messages.
+            Key::Up | Key::Down => !ctrl && !alt && !shift,
+            // An image becomes an attachment, a text is pasted.
+            Key::Char('v') => true,
+            // It cancels a running turn, and cuts without one.
+            Key::Char('x') if ctrl => !self.session.is_processing,
+            // Selecting, moving, copying, quitting and a new session, which has
+            // a prompt of its own.
+            Key::Char('a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'n') if ctrl => false,
+            // Alt alone types nothing; Ctrl+Alt is AltGr, which does.
+            Key::Char(_) => ctrl || !alt,
+            Key::Esc
+            | Key::Tab
+            | Key::BackTab
+            | Key::Left
+            | Key::Right
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::F(_)
+            | Key::Other => false,
+        }
+    }
+
+    /// [`App::key_edits_prompt`] for the action `id` of the catalog.
+    ///
+    /// # Arguments
+    /// * `id` - the action's id, e.g. `attach.image`.
+    ///
+    /// # Returns
+    /// `true` when the action changes the prompt or its attachments.
+    #[must_use]
+    pub fn action_edits_prompt(&self, id: &str) -> bool {
+        // The frontend runs this one, without a key.
+        id == "prompt.editor"
+            || crate::shortcuts::action(id)
+                .and_then(|action| action.key)
+                .is_some_and(|key| self.key_edits_prompt(key))
+    }
+}
+
 /// Handle key events inside the provider setup dialog.
 ///
 /// Every list-bearing setup selector (provider, model, router model, Azure

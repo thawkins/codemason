@@ -435,10 +435,15 @@ pub fn show(ctx: &egui::Context, app: &mut App) -> bool {
         m.focused()
             .is_none_or(|id| id == model_picker::filter_field_id())
     });
-    if dialog.is_none() && was_open && unfocused {
+    if dialog.is_none()
+        && was_open
+        && unfocused
+        && !crate::panels::workflow_editor::waits_for_keyboard(ctx)
+    {
         // A closed dialog gives the keyboard back to the prompt, where the
         // TUI's keyboard always is. (The prompt lost it when the modal took
-        // the input and the prompt stopped being editable.)
+        // the input and the prompt stopped being editable.) The workflow
+        // editor takes it back itself, if it had it before.
         ctx.memory_mut(|m| m.request_focus(prompt_id()));
     }
     ctx.data_mut(|d| d.insert_temp(open_id(), dialog.is_some()));

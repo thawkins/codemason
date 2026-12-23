@@ -212,11 +212,16 @@ pub fn step_card(
 ///
 /// # Returns
 ///
-/// The row's response, a list box option named `title, kind, state`.
+/// The row's response, a list box option named `title, kind, state`, without a
+/// kind that is empty.
 pub fn step_row(ui: &mut egui::Ui, palette: &Palette, card: &StepCard<'_>) -> Response {
     let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
-    let name = format!("{}, {}, {}", card.title, card.kind, card.state);
+    let name = if card.kind.is_empty() {
+        format!("{}, {}", card.title, card.state)
+    } else {
+        format!("{}, {}, {}", card.title, card.kind, card.state)
+    };
     response.widget_info(|| {
         WidgetInfo::selected(Role::ListBoxOption, ui.is_enabled(), card.selected, &name)
     });

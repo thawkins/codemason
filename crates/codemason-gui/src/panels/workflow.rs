@@ -37,7 +37,7 @@ use super::workflow_canvas::{self, Canvas, CanvasEvent, canvas};
 use crate::dialogs::workflow_cancel;
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
-use crate::material::feedback::error_banner;
+use crate::material::feedback::{card_divider, error_banner};
 use crate::material::select::select;
 use crate::material::step_card::{ROW_HEIGHT, StepCard, StepTone, step_row};
 use crate::material::strip::{Weight, line, paragraph};
@@ -596,6 +596,7 @@ fn step_list(
             .map(|(index, step)| card_of(step, at == Some(index)))
             .collect(),
         at,
+        first_is_apart: false,
         height: ROW_HEIGHT * run.steps.len().min(LIST_ROWS) as f32,
     };
     let (response, to) = list.show(ui, palette);
@@ -604,6 +605,9 @@ fn step_list(
         *request = Some(Request::SelectStep(run.steps[to].id.clone()));
     }
 }
+
+/// The height of the line under a first row that is set apart, with its margins.
+pub(super) const APART_HEIGHT: f32 = space::XS + 1.0 + space::XS;
 
 /// A list box of steps: one Tab stop, in which the arrow keys move the
 /// selection. The workflow editor draws its list with it as well.
@@ -617,6 +621,8 @@ pub(super) struct StepList<'a> {
     pub rows: Vec<StepCard<'a>>,
     /// The selected row.
     pub at: Option<usize>,
+    /// Whether the first row is no step: a line sets it apart from the steps.
+    pub first_is_apart: bool,
     /// Its height in points; more rows scroll.
     pub height: f32,
 }
@@ -651,6 +657,11 @@ impl StepList<'_> {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for (index, card) in self.rows.iter().enumerate() {
                     let row = ui.push_id(index, |ui| step_row(ui, palette, card)).inner;
+                    if self.first_is_apart && index == 0 {
+                        ui.add_space(space::XS);
+                        card_divider(ui, palette);
+                        ui.add_space(space::XS);
+                    }
                     if row.clicked() {
                         list.request_focus();
                         to = Some(index);

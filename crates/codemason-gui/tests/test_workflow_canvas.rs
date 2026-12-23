@@ -820,15 +820,17 @@ fn two_panes_do_not_share_view_or_drag() {
 #[test]
 fn cards_are_pressed_by_keyboard_and_stay_focused() {
     let mut harness = show(editor(three()));
+    let select = CanvasEvent::Select("test".to_string());
     harness.get_by_label("test, agent, ready").focus();
     harness.step();
+    // Keys act on the selected step, which is the one with the focus.
+    assert_eq!(events(&mut harness), std::slice::from_ref(&select));
     let graph = &mut harness.state_mut().graph;
     graph.positions.insert("added".to_string(), [0.0, 200.0]);
     harness.run_steps(2);
     assert!(harness.get_by_label("test, agent, ready").is_focused());
     harness.key_press(Key::Enter);
     harness.run_steps(2);
-    let select = CanvasEvent::Select("test".to_string());
     assert_eq!(events(&mut harness), [select]);
     assert_eq!(
         harness
