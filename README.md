@@ -984,7 +984,8 @@ per-project state lives in `.codemason/`. Start with
   schedule-triggered automations (same grammar as `/cron`); every terminal run
   is recorded with its automation id, trigger, times, outcome, backend, and
   output reference, and can notify Slack/GitHub/Linear/Notion/a generic webhook.
-  A run executes only in its configured backend. Managed through
+  A run executes only in its configured backend; an unknown backend fails the
+  run instead of using the host. Managed through
   `/automation [list]`, `/automation runs <id>`, `/automation run <id>`,
   `/automation help` in the GUI, `cdmn automation list|runs <id>|run <id>` on
   the CLI, and `GET /automation`, `GET /automation/runs/{id}`,

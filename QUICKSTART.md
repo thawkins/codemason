@@ -3078,6 +3078,10 @@ set `automation`):
 The service is on when the block is present, unless it sets `enabled: false`; an
 absent block leaves it inert.
 
+`backend` is a kind (`local`, `docker`, `podman`, `remote`) or the `id` of an entry
+in `backends`. Any other value fails the run before a tool runs; it never moves to
+the host. The reason is in `log/automation/<run-id>.md`.
+
 ### GUI and CLI
 
 ```
