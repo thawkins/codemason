@@ -334,21 +334,55 @@ fn find_main(types: &str) -> Result<Main> {
 
 /// The part that `target` names, seen from the part `from`.
 fn resolve(from: &str, target: &str) -> String {
-    let mut path: Vec<&str> = Vec::new();
-    if !target.starts_with('/') {
-        path.extend(from.split('/'));
-        path.pop();
+    let folder = Folder::of(from);
+    folder.name(&folder.find(target))
+}
+
+/// The folder of a part, split once: its name can be long, and many links can be
+/// seen from it.
+struct Folder<'a>(Vec<&'a str>);
+
+/// A part seen from a [`Folder`]: how many of its steps lead there, and the rest of
+/// the name. There is one for each part, whatever way a link takes to it.
+type Found = (usize, String);
+
+impl<'a> Folder<'a> {
+    fn of(part: &'a str) -> Self {
+        let mut steps: Vec<&str> = part.split('/').collect();
+        steps.pop();
+        Self(steps)
     }
-    for step in target.split('/') {
-        match step {
-            "" | "." => {}
-            ".." => {
-                path.pop();
+
+    /// The part that `target` names. It takes no longer than `target` is.
+    fn find(&self, target: &str) -> Found {
+        let mut shared = if target.starts_with('/') {
+            0
+        } else {
+            self.0.len()
+        };
+        let mut rest: Vec<&str> = Vec::new();
+        for step in target.split('/') {
+            match step {
+                "" | "." => {}
+                ".." => {
+                    if rest.pop().is_none() {
+                        shared = shared.saturating_sub(1);
+                    }
+                }
+                step if rest.is_empty() && self.0.get(shared) == Some(&step) => shared += 1,
+                step => rest.push(step),
             }
-            step => path.push(step),
         }
+        (shared, rest.join("/"))
     }
-    path.join("/")
+
+    fn name(&self, (shared, rest): &Found) -> String {
+        let mut steps = self.0[..*shared].to_vec();
+        if !rest.is_empty() {
+            steps.push(rest);
+        }
+        steps.join("/")
+    }
 }
 
 /// A link from one part to another in the same file.
@@ -668,6 +702,7 @@ fn read_slides(mut package: Package<'_>, main: &Main) -> Result<OfficeText> {
         .map(|link| (link.id, link.target))
         .collect();
     let styles = Styles::default();
+    let folder = Folder::of(&main.part);
     let mut read = HashSet::new();
     let mut title = None;
     let mut markdown = String::new();
@@ -675,11 +710,13 @@ fn read_slides(mut package: Package<'_>, main: &Main) -> Result<OfficeText> {
         let Some(id) = id else {
             continue;
         };
-        let part = &resolve(&main.part, links.get(id).ok_or(OfficeError::Damaged)?);
-        // Two ids can lead to one slide.
-        if !read.insert(part.clone()) {
+        let found = folder.find(links.get(id).ok_or(OfficeError::Damaged)?);
+        // Two ids can lead to one slide. Only one that is read gets its name.
+        if read.contains(&found) {
             continue;
         }
+        let part = &folder.name(&found);
+        read.insert(found);
         let slide = package.part(part)?.ok_or(OfficeError::Damaged)?;
         let mut text = TextReader::new(Shapes::Slide, &styles);
         read_xml(&slide, &mut |node| text.visit(node))?;

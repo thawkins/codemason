@@ -454,6 +454,44 @@ fn test_a_long_part_name_does_not_repeat_for_each_slide() {
     assert_eq!(text.markdown, "## Slide 1\n\nText.");
 }
 
+/// Links that take many ways to one slide, from a folder with a long name.
+#[test]
+fn test_links_from_a_long_folder_lead_to_the_slide_once() {
+    let folder = format!("{}ppt", "a/".repeat(30_000));
+    let ways = [
+        "slides/slide1.xml",
+        "./slides//slide1.xml",
+        "../ppt/slides/slide1.xml",
+        "x/../../../a/ppt/slides/slide1.xml",
+    ];
+    let mut parts = pptx_parts(&[(&shape("", "Text."), "")]);
+    for (part, content) in &mut parts {
+        *part = part.replacen("ppt/", &format!("{folder}/"), 1);
+        *content = content.replace("/ppt/", &format!("/{folder}/"));
+        let (id, link) = ("r:id=\"rId0\"", "slides/slide1.xml");
+        if let Some((start, rest)) = content.split_once("<p:sldId ") {
+            let (_, end) = rest.split_once("/>").unwrap();
+            let ids = (0..9_999).map(|n| format!("<p:sldId {}/>", id.replace('0', &n.to_string())));
+            *content = format!("{start}{}{end}", ids.collect::<String>());
+        } else if let Some(at) = content.find("<Relationship Id=\"rId0\"") {
+            let (start, link_and_end) = content.split_at(at);
+            let (one, end) = link_and_end.split_once("/>").unwrap();
+            let all = (0..9_999).map(|n| {
+                let one = one.replace("rId0", &format!("rId{n}"));
+                one.replace(link, ways[n % ways.len()]) + "/>"
+            });
+            *content = format!("{start}{}{end}", all.collect::<String>());
+        }
+    }
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(n, c)| (n.as_str(), c.as_str()))
+        .collect();
+    let file = package(&parts);
+    let text = in_time(move || pptx_text(&file)).unwrap();
+    assert_eq!(text.markdown, "## Slide 1\n\nText.");
+}
+
 /// A file with the `parts`, and with parts of these names that are all the same
 /// bytes of the file: `stream`, which unpacks to nothing.
 fn overlapping(parts: &[(&str, &str)], names: &[String], stream: &[u8]) -> Vec<u8> {
