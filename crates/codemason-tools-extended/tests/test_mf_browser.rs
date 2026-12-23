@@ -10,19 +10,22 @@
 #![allow(unsafe_code)] // reason: env vars for the loopback bypass (Rust 2024)
 
 use std::collections::{BTreeSet, HashMap};
+use std::io::{BufRead as _, Write as _};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use codemason_tools_extended::masterfetch::browser::{
-    BrowserError, PageBrowser, PageLimits, RenderedPage,
+    BrowserError, MAX_CONNECTIONS, MAX_SITES_PER_PAGE, PageBrowser, PageLimits, RenderedPage,
 };
 use codemason_tools_extended::masterfetch::fetch_slots::FetchSlot;
 use codemason_tools_extended::masterfetch::http::USER_AGENT;
 use codemason_tools_extended::masterfetch::site_rules::{
     RuleReader, RuleText, SiteRules, SiteVisit,
 };
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use url::Url;
 
@@ -234,21 +237,14 @@ fn skip(why: &str) {
 
 /// The installed browser, when it starts here.
 async fn real_browser(limits: PageLimits) -> Option<PageBrowser> {
-    let program = match std::env::var_os("CODEMASON_TEST_BROWSER") {
-        Some(program) => Some(PathBuf::from(program)),
-        None => {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            ["google-chrome", "chromium", "microsoft-edge"]
-                .iter()
-                .flat_map(|name| std::env::split_paths(&path).map(move |dir| dir.join(name)))
-                .find(|program| program.is_file())
-        }
+    let browser = match std::env::var_os("CODEMASON_TEST_BROWSER") {
+        Some(program) => Some(PageBrowser::with_program(program.into(), limits)),
+        None => PageBrowser::find_with(limits),
     };
-    let Some(program) = program else {
+    let Some(browser) = browser else {
         skip("no browser is installed");
         return None;
     };
-    let browser = PageBrowser::with_program(program, limits);
     let probe = Stub::page("<p>probe</p>", &[]).await;
     match browser.read(&probe.url("/"), &free_visit()).await {
         Ok(_) => Some(browser),
@@ -627,6 +623,7 @@ async fn real_browser_a_page_that_leads_on_is_checked_again() {
         "/other-site" => Some(html(
             "<script>location.href = `http://localhost:${location.port}/next`</script>",
         )),
+        "/blank" => Some(html("<script>location.href = 'about:blank'</script>")),
         "/closed-refresh" => Some(html("<meta http-equiv=refresh content='0;url=/closed/a'>")),
         "/pushed" => Some(html(
             "<p>text</p><script>history.pushState(0, '', '/closed/b')</script>",
@@ -673,6 +670,8 @@ async fn real_browser_a_page_that_leads_on_is_checked_again() {
         format!("http://localhost:{}/next", server.port)
     );
     assert!(elsewhere.html.contains("the next page"));
+    let blank = read("/blank").await;
+    assert_eq!(blank, Err(BrowserError::NoPage("the page left the web")));
     for path in ["/closed-refresh", "/pushed"] {
         let refused = read(path).await;
         assert!(
@@ -739,6 +738,85 @@ async fn real_browser_limits_of_a_page_hold() {
     assert!((1..5).contains(&many), "{many}");
 }
 
+/// Statuses that no standard names still reach the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn real_browser_unusual_statuses_reach_the_page() {
+    let _env = loopback_allowed();
+    let Some(browser) = real_browser(wide()).await else {
+        return;
+    };
+    let page = "<p id=out>-</p><script>for (const s of [299, 430, 520, 599, 999])
+         fetch('/' + s).then(r => out.textContent += ` got-${r.status}`)</script>";
+    let server = Stub::serve(move |path| {
+        let status = path.strip_prefix('/').and_then(|s| s.parse().ok());
+        let head = "content-type: text/html\r\n".to_string();
+        Some(Reply(status.unwrap_or(299), head, page.into()))
+    })
+    .await;
+    let page = browser.read(&server.url("/"), &free_visit()).await.unwrap();
+    assert_eq!(page.status, 299);
+    for status in [299, 430, 520, 599, 999] {
+        let got = format!(" got-{status}");
+        assert!(page.html.contains(&got), "{got}: {}", page.html);
+    }
+}
+
+/// Counts the sites whose rules are read, and how many files are read at once.
+#[derive(Default)]
+struct CountedRules {
+    now: AtomicUsize,
+    most: AtomicUsize,
+    sites: Mutex<BTreeSet<String>>,
+}
+
+#[async_trait::async_trait]
+impl RuleReader for CountedRules {
+    async fn read(&self, url: &Url) -> RuleText {
+        let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        let site = url.origin().ascii_serialization();
+        self.sites.lock().unwrap().insert(site);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        self.now.fetch_sub(1, Ordering::SeqCst);
+        RuleText::Missing
+    }
+}
+
+/// A page that asks many sites reaches some of them, and their rule files count
+/// as requests under way.
+#[tokio::test(flavor = "multi_thread")]
+async fn real_browser_a_page_reaches_a_limited_number_of_sites() {
+    let _env = loopback_allowed();
+    let Some(browser) = real_browser(wide()).await else {
+        return;
+    };
+    let mut others = Vec::new();
+    for _ in 0..40 {
+        others.push(Stub::serve(|_| None).await);
+    }
+    let ports: Vec<u16> = others.iter().map(|other| other.port).collect();
+    let server = Stub::page(
+        format!(
+            "<p id=out>text</p><script>Promise.allSettled({ports:?}.map(p =>
+               fetch(`http://127.0.0.1:${{p}}/x`))).then(() => fetch('/own'))
+               .then(() => out.textContent += ' done')</script>"
+        ),
+        &[],
+    )
+    .await;
+    let rules = Arc::new(CountedRules::default());
+    let visit = Arc::new(SiteRules::with_reader(rules.clone())).visit(false, FetchSlot::alone());
+    let page = browser.read(&server.url("/"), &visit).await.unwrap();
+    assert!(page.html.contains("done"), "{}", page.html);
+    let reached = others.iter().filter(|other| !other.seen().is_empty());
+    // The page's own site is one of them, and stays open to it.
+    assert_eq!(reached.count(), MAX_SITES_PER_PAGE - 1);
+    server.saw_only(&["/", "/own"]);
+    assert_eq!(rules.sites.lock().unwrap().len(), MAX_SITES_PER_PAGE);
+    let most = rules.most.load(Ordering::SeqCst);
+    assert!(most <= MAX_CONNECTIONS, "{most} rule files at once");
+}
+
 /// The processes that descend from `root`, and those of its group.
 fn processes_of(root: u32) -> BTreeSet<u32> {
     let mut parents = Vec::new();
@@ -791,6 +869,16 @@ fn assert_all_end(pids: &BTreeSet<u32>) {
     let end = std::time::Instant::now() + Duration::from_secs(20);
     while pids.iter().any(|pid| is_alive(*pid)) {
         assert!(std::time::Instant::now() < end, "still there: {pids:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Wait until `is_true`, long enough for a busy computer.
+#[track_caller]
+fn eventually(what: &str, is_true: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while !is_true() {
+        assert!(std::time::Instant::now() < end, "{what}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -871,7 +959,7 @@ async fn real_browser_no_process_and_no_profile_remains() {
             }
         }
         assert_all_end(&all);
-        assert!(!profile.exists(), "{way}");
+        eventually(way, || !profile.exists());
     }
 }
 
@@ -1013,7 +1101,7 @@ async fn test_profile_is_new_and_deleted() {
         assert!(home.contains(temp.path().to_str().unwrap()), "{home}");
         seen.insert(home.split(' ').next_back().unwrap().to_string());
         browser.end();
-        assert_eq!(profiles(temp.path()), 0);
+        eventually("the profile is deleted", || profiles(temp.path()) == 0);
     }
     assert_eq!(seen.len(), 2);
 }
@@ -1086,4 +1174,296 @@ async fn real_browser_a_short_crawl_delay_is_waited_for() {
     browser.read(&url, &rules).await.unwrap();
     assert!(start.elapsed() >= Duration::from_millis(1900));
     server.saw_only(&["/", "/a", "/b"]);
+}
+
+/// Files on `PATH` that are no program are passed over, and so is a `PATH` element
+/// that means another directory for every working directory.
+#[test]
+fn test_only_a_program_on_an_absolute_path_is_found() {
+    let _env = crate::global_env_lock();
+    let temp = crate::test_temp_dir().unwrap();
+    let dir = |name: &str| temp.path().join(name);
+    let file = |name: &str, mode: u32| {
+        std::fs::create_dir_all(dir(name)).unwrap();
+        let program = dir(name).join("google-chrome");
+        std::fs::write(&program, "").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(mode)).unwrap();
+        program
+    };
+    file("relative", 0o755);
+    file("not-executable", 0o644);
+    std::fs::create_dir_all(dir("directory").join("google-chrome")).unwrap();
+    let good = file("good", 0o755);
+
+    // Up from the working directory to the root, then down again.
+    let up = std::env::current_dir().unwrap();
+    let up: PathBuf = up.components().skip(1).map(|_| "..").collect();
+    let relative = up.join(dir("relative").strip_prefix("/").unwrap());
+    assert!(relative.join("google-chrome").is_file());
+    let path = [
+        relative,
+        dir("not-executable"),
+        dir("directory"),
+        dir("good"),
+    ];
+    // SAFETY: the binary-wide env lock is held.
+    unsafe { std::env::set_var("PATH", std::env::join_paths(&path).unwrap()) };
+    let found = PageBrowser::find().unwrap();
+    assert_eq!(found.program(), good);
+}
+
+/// A profile that cannot be deleted at once does not hold up the runtime.
+#[tokio::test]
+async fn test_the_end_does_not_block_the_runtime() {
+    let _env = crate::global_env_lock();
+    let temp = own_temp();
+    let dir = crate::test_temp_dir().unwrap();
+    let locks = "mkdir \"$HOME/a\"; echo x > \"$HOME/a/f\"; chmod 500 \"$HOME/a\"; \
+                 echo > \"$here/locked\"; exec sleep 300";
+    let browser = PageBrowser::with_program(stand_in(dir.path(), locks), wide());
+    let visit = free_visit();
+    let locked = async {
+        while !dir.path().join("locked").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::select! {
+        read = browser.read(URL, &visit) => panic!("{read:?}"),
+        () = locked => {}
+    }
+    let child: u32 = read_text(&dir.path().join("child")).trim().parse().unwrap();
+    browser.end();
+    // The deletion is tried for two seconds, so it was not waited for.
+    let home = std::fs::read_dir(temp.path()).unwrap().next();
+    let home = home.expect("the end waited").unwrap().path();
+    assert!(browser.process_id().is_none());
+    std::fs::set_permissions(home.join("a"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_all_end(&BTreeSet::from([child]));
+    eventually("the profile is deleted", || profiles(temp.path()) == 0);
+}
+
+/// Without a runtime, or with one that ends right away, the profile is deleted
+/// before the browser is gone.
+#[test]
+fn test_the_profile_is_deleted_without_a_runtime() {
+    let _env = crate::global_env_lock();
+    let temp = own_temp();
+    let dir = crate::test_temp_dir().unwrap();
+    let program = stand_in(dir.path(), "exec sleep 300");
+    for ends_inside in [false, true] {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let browser = PageBrowser::with_program(program.clone(), wide());
+        let visit = free_visit();
+        runtime.block_on(async {
+            let read = browser.read(URL, &visit);
+            let cut = tokio::time::timeout(Duration::from_secs(1), read).await;
+            assert!(cut.is_err());
+            if ends_inside {
+                browser.end();
+            }
+        });
+        assert!(ends_inside || profiles(temp.path()) == 1);
+        drop(runtime);
+        drop(browser);
+        assert_eq!(profiles(temp.path()), 0, "{ends_inside}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// With a stand-in that speaks the browser's protocol
+// ---------------------------------------------------------------------------
+
+/// A program in `dir` that acts as a browser: this test binary, in
+/// [`helper_acts_as_a_browser`].
+fn protocol_stand_in(dir: &Path, way: &str) -> PathBuf {
+    let program = dir.join("browser");
+    let me = std::env::current_exe().unwrap();
+    let text = format!(
+        "#!/bin/sh\nexport CODEMASON_TEST_ACT_IN='{}' CODEMASON_TEST_ACT='{way}'\n\
+         exec '{}' --exact test_mf_browser::helper_acts_as_a_browser\n",
+        dir.display(),
+        me.display()
+    );
+    std::fs::write(&program, text).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+/// Opens pages without running anything in them, and logs its commands.
+#[test]
+fn helper_acts_as_a_browser() {
+    let Some(dir) = std::env::var_os("CODEMASON_TEST_ACT_IN").map(PathBuf::from) else {
+        return;
+    };
+    let way = std::env::var("CODEMASON_TEST_ACT").unwrap();
+    let input = std::fs::File::open("/dev/fd/3").unwrap();
+    let output = std::fs::File::options().write(true).open("/dev/fd/4");
+    let mut output = output.unwrap();
+    let mut log = std::fs::File::create(dir.join("log")).unwrap();
+    let mut send = |message: Value| write!(output, "{message}\0").unwrap();
+    let asks = |session: &str, id: &str, kind: &str, frame: &str, url: &str| {
+        json!({ "method": "Fetch.requestPaused", "sessionId": session, "params": {
+            "requestId": id, "resourceType": kind, "frameId": frame,
+            "request": { "url": url, "method": "GET", "headers": {} } } })
+    };
+    let mut page = 0;
+    let mut url = String::new();
+    for message in std::io::BufReader::new(input).split(0) {
+        let message: Value = serde_json::from_slice(&message.unwrap()).unwrap();
+        writeln!(log, "{message}").unwrap();
+        let params = &message["params"];
+        let answer = |result: Value| json!({ "id": message["id"], "result": result });
+        let session = format!("S{page}");
+        let target = format!("T{page}");
+        match message["method"].as_str().unwrap() {
+            "Target.createBrowserContext" => {
+                page += 1;
+                send(answer(json!({ "browserContextId": format!("C{page}") })));
+            }
+            "Target.createTarget" => {
+                send(json!({ "method": "Target.attachedToTarget", "params": {
+                    "sessionId": session, "targetInfo": { "targetId": target, "type": "page",
+                    "browserContextId": params["browserContextId"] } } }));
+                send(answer(json!({ "targetId": target })));
+            }
+            "Page.navigate" => {
+                url = params["url"].as_str().unwrap().to_string();
+                if way == "late" && page == 2 {
+                    for n in 0..5 {
+                        let late = format!("{url}late");
+                        send(asks("S1", &format!("late{n}"), "XHR", "T1", &late));
+                    }
+                }
+                send(asks(&session, "page", "Document", &target, &url));
+                send(answer(json!({})));
+            }
+            "Fetch.fulfillRequest" => {
+                let id = params["requestId"].as_str().unwrap();
+                if way == format!("refuses {id}") {
+                    let error = json!({ "code": -32602, "message": "Invalid" });
+                    send(json!({ "id": message["id"], "error": error }));
+                    continue;
+                }
+                send(answer(json!({})));
+                if id == "page" {
+                    if way == "refuses part" {
+                        send(asks(
+                            &session,
+                            "part",
+                            "XHR",
+                            &target,
+                            &format!("{url}part"),
+                        ));
+                    }
+                    send(
+                        json!({ "method": "Page.loadEventFired", "sessionId": session,
+                        "params": {} }),
+                    );
+                }
+            }
+            "Page.createIsolatedWorld" => send(answer(json!({ "executionContextId": 1 }))),
+            "Runtime.evaluate" => {
+                let value = json!([url, "<p>text</p>"]);
+                send(answer(json!({ "result": { "value": value } })));
+            }
+            _ => send(answer(json!({}))),
+        }
+    }
+}
+
+/// The requests that the stand-in in `dir` was told to fail.
+fn failed(dir: &Path) -> Vec<String> {
+    let log = read_text(&dir.join("log"));
+    let commands = log
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap());
+    commands
+        .filter(|command| command["method"] == "Fetch.failRequest")
+        .map(|command| command["params"]["requestId"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_run_opens_no_more_pages_than_it_may() {
+    let _env = loopback_allowed();
+    let dir = crate::test_temp_dir().unwrap();
+    let server = Stub::page("", &[]).await;
+    let program = protocol_stand_in(dir.path(), "plain");
+    let browser = PageBrowser::with_program(program, PageLimits { pages: 1, ..wide() });
+    let read = browser.read(&server.url("/"), &free_visit()).await;
+    assert_eq!(read.unwrap().html, "<p>text</p>");
+    let read = browser.read(&server.url("/"), &free_visit()).await;
+    assert_eq!(read, Err(BrowserError::PagesUsed(1)));
+    assert_eq!(server.seen().len(), 1);
+}
+
+/// An answer that the browser does not take leaves no request held.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_refused_answer_fails_its_request() {
+    let _env = loopback_allowed();
+    let server = Stub::page("", &[]).await;
+    let limits = PageLimits {
+        settle: Duration::from_secs(5),
+        ..wide()
+    };
+    for id in ["part", "page"] {
+        let dir = crate::test_temp_dir().unwrap();
+        let program = protocol_stand_in(dir.path(), &format!("refuses {id}"));
+        let browser = PageBrowser::with_program(program, limits);
+        let read = browser.read(&server.url("/"), &free_visit()).await;
+        if id == "part" {
+            assert_eq!(read.unwrap().html, "<p>text</p>");
+        } else {
+            assert!(matches!(read, Err(BrowserError::NoPage(_))), "{read:?}");
+        }
+        eventually("the request failed", || failed(dir.path()) == [id]);
+    }
+}
+
+/// What is left of the page before is not checked with the next page's visit and
+/// does not count for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_requests_of_the_page_before_are_not_made() {
+    let _env = loopback_allowed();
+    let dir = crate::test_temp_dir().unwrap();
+    let server = Stub::page("", &[]).await;
+    let limits = PageLimits {
+        requests: 3,
+        ..wide()
+    };
+    let browser = PageBrowser::with_program(protocol_stand_in(dir.path(), "late"), limits);
+    for _ in 0..2 {
+        let read = browser.read(&server.url("/"), &free_visit()).await;
+        assert_eq!(read.unwrap().html, "<p>text</p>");
+    }
+    server.saw_only(&["/"]);
+    assert_eq!(failed(dir.path()).len(), 5);
+}
+
+/// While one site's turn is waited for, pages of other sites use the browser.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_waiting_page_does_not_hold_the_browser() {
+    let _env = loopback_allowed();
+    let dir = crate::test_temp_dir().unwrap();
+    let slow = Stub::page("", &[]).await;
+    let other = Stub::page("", &[]).await;
+    let program = protocol_stand_in(dir.path(), "plain");
+    let browser = PageBrowser::with_program(program, wide());
+    let visit = visit_with(&[(&slow.site(), "User-agent: *\nCrawl-delay: 6")]);
+    let slow = slow.url("/");
+    visit.admit(&slow, false).await.unwrap();
+    let start = std::time::Instant::now();
+    let waiting = browser.read(&slow, &visit);
+    tokio::pin!(waiting);
+    let quick = async {
+        // Comes second.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        browser.read(&other.url("/"), &free_visit()).await
+    };
+    tokio::select! {
+        read = &mut waiting => panic!("the other page had to wait: {read:?}"),
+        read = quick => { read.unwrap(); }
+    }
+    waiting.await.unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(5900));
 }

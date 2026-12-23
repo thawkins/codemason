@@ -85,8 +85,9 @@
   has no access to the network: codemason makes each request in its place, after the
   address checks and the site's rules. Up to 10 pages a run, one at a time, 20 seconds
   each. Pages with a login, a paywall or a check for robots are not opened. Without a
-  browser, and on Windows, such pages are skipped as before, and the report's notes say
-  so once. `mf_fetch` works as before when the agent calls it.
+  browser that starts, and on Windows, such pages are skipped as before, and the report's
+  notes say so once. Tried with Chrome and Edge on Linux; Chromium was not tried, and one
+  installed as a snap may not work. `mf_fetch` works as before when the agent calls it.
 
 ### Changed
 

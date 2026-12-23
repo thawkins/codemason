@@ -27,6 +27,7 @@
 
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))] // reason: only `launch` on Unix uses them
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -36,8 +37,8 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use reqwest::Method;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -68,10 +69,17 @@ pub const START_TIME_LIMIT: Duration = Duration::from_secs(10);
 /// How many requests of one page are sent. Later ones are blocked.
 pub const MAX_REQUESTS_PER_PAGE: usize = 200;
 
+/// How many sites one page may ask for something. A site that is new costs up to
+/// three rule files before the request itself, so a page that names hundreds would
+/// have this program knock on every one. The text of a page comes from a few.
+/// Requests to further sites are blocked.
+pub const MAX_SITES_PER_PAGE: usize = 20;
+
 /// How many bytes the answers to one page may have in all, unpacked.
 pub const MAX_BYTES_PER_PAGE: usize = 32 * 1024 * 1024;
 
-/// How many requests of a page are under way at once.
+/// How many requests of a page are under way at once, with the reading of the rule
+/// files that each may need first.
 pub const MAX_CONNECTIONS: usize = 6;
 
 /// The most characters of the finished HTML that are taken over.
@@ -194,6 +202,8 @@ pub struct PageLimits {
     pub pages: usize,
     /// See [`MAX_REQUESTS_PER_PAGE`].
     pub requests: usize,
+    /// See [`MAX_SITES_PER_PAGE`].
+    pub sites: usize,
     /// See [`MAX_BYTES_PER_PAGE`].
     pub bytes: usize,
 }
@@ -206,6 +216,7 @@ impl Default for PageLimits {
             settle: SETTLE_LIMIT,
             pages: MAX_PAGES_PER_RUN,
             requests: MAX_REQUESTS_PER_PAGE,
+            sites: MAX_SITES_PER_PAGE,
             bytes: MAX_BYTES_PER_PAGE,
         }
     }
@@ -246,17 +257,26 @@ impl PageBrowser {
     /// passed to the browser there.
     #[must_use]
     pub fn find() -> Option<Self> {
+        Self::find_with(PageLimits::default())
+    }
+
+    /// [`Self::find`] with other limits, for tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn find_with(limits: PageLimits) -> Option<Self> {
         if !cfg!(unix) {
             return None;
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
         let named = BROWSER_PROGRAMS
             .iter()
-            .flat_map(|name| std::env::split_paths(&path).map(move |dir| dir.join(name)));
+            .flat_map(|name| std::env::split_paths(&path).map(move |dir| dir.join(name)))
+            // The others mean another file in every working directory.
+            .filter(|program| program.is_absolute());
         let apps = BROWSER_APPS.iter().map(PathBuf::from);
         let apps = apps.filter(|_| cfg!(target_os = "macos"));
-        let program = named.chain(apps).find(|program| program.is_file())?;
-        Some(Self::with_program(program, PageLimits::default()))
+        let program = named.chain(apps).find(|program| is_program(program))?;
+        Some(Self::with_program(program, limits))
     }
 
     /// A browser that is the file `program`, for tests.
@@ -271,11 +291,20 @@ impl PageBrowser {
         }
     }
 
+    /// The file that is started.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
     /// The process id of the browser while it runs, which is that of its group.
     #[doc(hidden)]
     #[must_use]
     pub fn process_id(&self) -> Option<u32> {
-        lock(&self.run).process.as_ref().map(|p| p.child.id())
+        let run = lock(&self.run);
+        let running = run.process.as_ref()?.running.as_ref()?;
+        Some(running.child.id())
     }
 
     /// How many connections the browser tried to open by itself in this run. All
@@ -295,10 +324,18 @@ impl PageBrowser {
     /// # Errors
     /// The [`BrowserError`] that kept the page from being read.
     pub async fn read(&self, url: &str, visit: &SiteVisit) -> Result<RenderedPage, BrowserError> {
-        let mut link = self.link.lock().await;
-        self.may_open()?;
-        // The page's turn at its site comes before its time starts.
-        visit.admit_again(url, false).await?;
+        // The page's turn at its site comes before its time starts. It is waited for
+        // without the browser, which other sites' pages use meanwhile, and taken
+        // with it, so that no page takes its turn and then waits for the browser.
+        let mut link = loop {
+            let link = self.link.lock().await;
+            self.may_open()?;
+            let Some(wait) = visit.try_admit_again(url, false).await? else {
+                break link;
+            };
+            drop(link);
+            tokio::time::sleep(wait).await;
+        };
         let running = lock(&self.run).process.is_some();
         let mut started = match link.take().filter(|_| running) {
             Some(link) => link,
@@ -377,6 +414,18 @@ impl PageRenderer for PageBrowser {
     fn end(&self) {
         Self::end(self);
     }
+}
+
+/// Whether `path` is a file that can be started.
+fn is_program(path: &Path) -> bool {
+    let Ok(file) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    let is_executable = std::os::unix::fs::PermissionsExt::mode(&file.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let is_executable = true;
+    file.is_file() && is_executable
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -482,20 +531,40 @@ impl Sink {
     }
 }
 
-/// The running browser. Dropping it ends the browser with its process group and
-/// deletes the profile.
+/// The running browser. Dropping it kills the browser with its process group at
+/// once. Then the profile is deleted, in a runtime on a thread for blocking work.
 struct Process {
-    child: std::process::Child,
-    _profile: Profile,
+    /// `None` only while this is dropped.
+    running: Option<Running>,
     /// The tasks that read, write and refuse. They end with this.
     tasks: JoinSet<()>,
 }
 
+struct Running {
+    child: std::process::Child,
+    _profile: Profile,
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
+        let Some(mut running) = self.running.take() else {
+            return;
+        };
         // The browser is not waited for before this, so its process id, which is
         // the id of the group, is still its own.
-        codemason_tools_core::bash::kill_std_child_tree(&mut self.child);
+        codemason_tools_core::bash::kill_std_child_tree(&mut running.child);
+        // A runtime that ends drops what it has not begun, which deletes the
+        // profile too, and waits for what it has.
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn_blocking(move || running.clear_up())),
+            Err(_) => running.clear_up(),
+        }
+    }
+}
+
+impl Running {
+    /// Wait for the killed browser, then delete its profile.
+    fn clear_up(mut self) {
         let end = std::time::Instant::now() + END_TIME_LIMIT;
         while matches!(self.child.try_wait(), Ok(None)) && std::time::Instant::now() < end {
             std::thread::sleep(Duration::from_millis(5));
@@ -580,16 +649,18 @@ async fn launch(
             command.env(name, value);
         }
     }
-    let child = command.spawn()?;
+    let mut child = command.spawn()?;
+    let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let mut process = Process {
-        child,
-        _profile: profile,
+        running: Some(Running {
+            child,
+            _profile: profile,
+        }),
         tasks: JoinSet::new(),
     };
-    let missing = || std::io::Error::other("the browser has no pipe");
-    let input = process.child.stdin.take().ok_or_else(missing)?;
-    let output = process.child.stdout.take().ok_or_else(missing)?;
-    let errors = process.child.stderr.take().ok_or_else(missing)?;
+    let (Some(input), Some(output), Some(errors)) = pipes else {
+        return Err(std::io::Error::other("the browser has no pipe"));
+    };
     let mut input = tokio::process::ChildStdin::from_std(input)?;
     let output = tokio::process::ChildStdout::from_std(output)?;
     let errors = tokio::process::ChildStderr::from_std(errors)?;
@@ -724,6 +795,13 @@ struct OpenPage<'a> {
     /// How many bytes the answers had so far.
     bytes_read: Arc<AtomicUsize>,
     requests: usize,
+    /// The sites that the page asked for something.
+    sites: HashSet<String>,
+    /// The sessions of the page, its frames and its workers. Those of a page that
+    /// was open before can still send something.
+    sessions: HashSet<String>,
+    /// The answers that the browser has not taken yet, by the id of the command.
+    given: HashMap<u64, Held>,
     navigations: usize,
     loaded: bool,
     status: Option<u16>,
@@ -739,6 +817,8 @@ struct Held {
     id: String,
     /// The page itself, not a part of it.
     is_page: bool,
+    /// How many pages had been asked for with this one, when it is one.
+    navigation: usize,
 }
 
 /// What became of a [`Held`] request.
@@ -785,6 +865,9 @@ impl<'a> OpenPage<'a> {
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             bytes_read: Arc::default(),
             requests: 0,
+            sites: HashSet::new(),
+            sessions: HashSet::new(),
+            given: HashMap::new(),
             navigations: 0,
             loaded: false,
             status: None,
@@ -806,6 +889,9 @@ impl<'a> OpenPage<'a> {
         self.settle(settle_end).await?;
         let status = self.status.ok_or(BrowserError::Broken)?;
         let (url, html) = self.html(session).await?;
+        if !is_web(&url) {
+            return Err(BrowserError::NoPage(LEFT_THE_WEB));
+        }
         // A script can change the address without a request.
         self.visit.check(&url).await?;
         Ok(RenderedPage { url, status, html })
@@ -837,6 +923,7 @@ impl<'a> OpenPage<'a> {
         };
         self.target = Some(target);
         self.session = Some(session.clone());
+        self.sessions.insert(session.clone());
         for (other, _) in std::mem::take(&mut self.reported) {
             self.close(&other);
         }
@@ -855,7 +942,7 @@ impl<'a> OpenPage<'a> {
     /// Wait until the page has loaded and is quiet, or until `end`.
     async fn settle(&mut self, end: Instant) -> Result<(), BrowserError> {
         loop {
-            let is_idle = self.loaded && self.answers.is_empty();
+            let is_idle = self.loaded && self.answers.is_empty() && self.given.is_empty();
             let quiet = self.active + QUIET_TIME;
             let until = if is_idle { quiet.min(end) } else { end };
             if Instant::now() >= until {
@@ -931,8 +1018,13 @@ impl<'a> OpenPage<'a> {
             }
             message = self.link.receiver.recv() => {
                 let message = message.ok_or(BrowserError::Broken)?;
-                if message.get("id").is_some() {
-                    return Ok(Some(message));
+                if let Some(id) = message.get("id") {
+                    let given = id.as_u64().and_then(|id| self.given.remove(&id));
+                    let Some(held) = given else {
+                        return Ok(Some(message));
+                    };
+                    self.on_given(&held, &message)?;
+                    return Ok(None);
                 }
                 self.on_event(&message)?;
                 Ok(None)
@@ -945,7 +1037,7 @@ impl<'a> OpenPage<'a> {
         let session = message["sessionId"].as_str();
         let is_ours = session.is_some() && session == self.session.as_deref();
         match message["method"].as_str().unwrap_or_default() {
-            "Target.attachedToTarget" => self.on_attached(params),
+            "Target.attachedToTarget" => self.on_attached(session, params),
             "Fetch.requestPaused" => {
                 if let Some(session) = session {
                     return self.on_request(session, params);
@@ -957,9 +1049,9 @@ impl<'a> OpenPage<'a> {
             }
             "Page.frameNavigated" if is_ours && params["frame"]["parentId"].is_null() => {
                 let url = params["frame"]["url"].as_str().unwrap_or_default();
-                let is_web = url.starts_with("http://") || url.starts_with("https://");
-                if !is_web && url != "about:blank" {
-                    return Err(BrowserError::NoPage("the page left the web"));
+                // The empty page that every page starts from is none of its own.
+                if !is_web(url) && url != "about:blank" {
+                    return Err(BrowserError::NoPage(LEFT_THE_WEB));
                 }
             }
             "Page.javascriptDialogOpening" => {
@@ -974,19 +1066,31 @@ impl<'a> OpenPage<'a> {
 
     /// A page, frame or worker exists and is stopped. Frames and workers of the
     /// page go on, held like the page; whatever else there is goes away.
-    fn on_attached(&mut self, params: &Value) {
+    ///
+    /// # Arguments
+    /// * `parent` - the session of the page, frame or worker that it is in.
+    fn on_attached(&mut self, parent: Option<&str>, params: &Value) {
         let info = &params["targetInfo"];
         let (Some(session), Some(target)) =
             (params["sessionId"].as_str(), info["targetId"].as_str())
         else {
             return;
         };
+        let is_ours = match parent {
+            Some(parent) => self.sessions.contains(parent),
+            // The browser itself reports a shared worker.
+            None => {
+                self.context.is_some()
+                    && info["browserContextId"].as_str() == self.context.as_deref()
+            }
+        };
         match info["type"].as_str().unwrap_or_default() {
             "page" if self.target.is_none() => {
                 self.reported
                     .push((target.to_string(), session.to_string()));
             }
-            "iframe" | "worker" | "shared_worker" => {
+            "iframe" | "worker" | "shared_worker" if is_ours => {
+                self.sessions.insert(session.to_string());
                 let session = Some(session);
                 // Not every worker knows these commands: the requests of some are
                 // held by their page. One that nobody holds ends in the sink.
@@ -999,7 +1103,8 @@ impl<'a> OpenPage<'a> {
                 let go = "Runtime.runIfWaitingForDebugger";
                 self.link.send(session, go, json!({}));
             }
-            // A window that the page opened, a service worker, a page loaded ahead.
+            // A window that the page opened, a service worker, a page loaded ahead,
+            // or something of the page before.
             _ => self.close(target),
         }
     }
@@ -1014,7 +1119,6 @@ impl<'a> OpenPage<'a> {
         let Some(id) = params["requestId"].as_str() else {
             return Ok(());
         };
-        self.active = Instant::now();
         let kind = params["resourceType"].as_str().unwrap_or_default();
         let is_page = kind == "Document"
             && self.session.as_deref() == Some(session)
@@ -1023,10 +1127,19 @@ impl<'a> OpenPage<'a> {
             session: session.to_string(),
             id: id.to_string(),
             is_page,
+            navigation: self.navigations + 1,
         };
+        if !self.sessions.contains(session) {
+            self.block(&held);
+            return Ok(());
+        }
+        self.active = Instant::now();
         self.requests += 1;
         let request = Request::read(kind, &params["request"]);
-        let Some(request) = request.filter(|_| self.requests <= self.limits.requests) else {
+        let request = request.filter(|request| {
+            self.requests <= self.limits.requests && self.may_ask(&request.url, is_page)
+        });
+        let Some(request) = request else {
             self.block(&held);
             return if is_page {
                 Err(BrowserError::NoPage("the page cannot be requested"))
@@ -1050,6 +1163,10 @@ impl<'a> OpenPage<'a> {
         let bytes_limit = self.limits.bytes;
         self.answers.spawn(async move {
             let answer = async {
+                // Before the rules, which can take requests too. A page that waits
+                // for its site's turn keeps its place, and nothing that ends such a
+                // wait needs one. The semaphore is never closed.
+                let _place = connections.acquire().await;
                 match (is_page, hop) {
                     // The page has had its turn.
                     (true, 0) => visit.check(&request.url).await?,
@@ -1057,14 +1174,26 @@ impl<'a> OpenPage<'a> {
                     (false, _) if visit.allows(&request.url).await => {}
                     (false, _) => return Err(BrowserError::NoPage("not allowed")),
                 }
-                // The semaphore is never closed.
-                let _place = connections.acquire().await;
                 request.send(&bytes_read, bytes_limit).await
             };
             let answer = answer.await;
             Answered { held, answer }
         });
         Ok(())
+    }
+
+    /// Whether the page may ask the site of `url`: one that it asked before, or one
+    /// more. A page itself always may, as [`MAX_NAVIGATIONS`] limits those.
+    fn may_ask(&mut self, url: &str, is_page: bool) -> bool {
+        let Ok(url) = url::Url::parse(url) else {
+            return false;
+        };
+        let site = url.origin().ascii_serialization();
+        if !is_page && self.sites.len() >= self.limits.sites && !self.sites.contains(&site) {
+            return false;
+        }
+        self.sites.insert(site);
+        true
     }
 
     /// Give the browser the answer to a request.
@@ -1086,27 +1215,53 @@ impl<'a> OpenPage<'a> {
             let kind = answer.headers.iter().find(|(n, _)| n == "content-type");
             if !kind.is_some_and(|(_, kind)| is_html(kind)) {
                 self.block(&held);
-                // An open page stays when its script starts a download.
-                self.status = self.status_before;
-                self.loaded = self.status.is_some();
-                return match self.status {
-                    Some(_) => Ok(()),
-                    None => Err(BrowserError::NoPage("the page leads to a file")),
-                };
+                return self.stay("the page leads to a file");
             }
             self.status = Some(answer.status);
         }
+        let phrase = StatusCode::from_u16(answer.status).ok();
+        let phrase = phrase.and_then(|status| status.canonical_reason());
         let headers = answer.headers.iter();
         let headers = headers.map(|(name, value)| json!({ "name": name, "value": value }));
         let params = json!({
             "requestId": held.id,
             "responseCode": answer.status,
+            // The browser takes a status without a name of its own only with one.
+            "responsePhrase": phrase.unwrap_or("Unknown"),
             "responseHeaders": headers.collect::<Vec<_>>(),
             "body": BASE64.encode(&answer.body),
         });
         let session = Some(held.session.as_str());
-        self.link.send(session, "Fetch.fulfillRequest", params);
+        let id = self.link.send(session, "Fetch.fulfillRequest", params);
+        self.given.insert(id, held);
         Ok(())
+    }
+
+    /// The browser took an answer, or refused it. A refused one would leave its
+    /// request held for ever, and the page would look finished.
+    fn on_given(&mut self, held: &Held, reply: &Value) -> Result<(), BrowserError> {
+        let Some(error) = reply.get("error") else {
+            return Ok(());
+        };
+        tracing::debug!(error = %error, "the browser refused an answer");
+        self.active = Instant::now();
+        self.block(held);
+        // A page that another one has replaced since has no request any more.
+        if held.is_page && held.navigation == self.navigations {
+            return self.stay("the browser did not take the page");
+        }
+        Ok(())
+    }
+
+    /// The page that was asked for does not come. The open one stays, if there is
+    /// one, as when its script starts a download.
+    fn stay(&mut self, why: &'static str) -> Result<(), BrowserError> {
+        self.status = self.status_before;
+        self.loaded = self.status.is_some();
+        match self.status {
+            Some(_) => Ok(()),
+            None => Err(BrowserError::NoPage(why)),
+        }
     }
 
     fn block(&mut self, held: &Held) {
@@ -1114,6 +1269,12 @@ impl<'a> OpenPage<'a> {
         let session = Some(held.session.as_str());
         self.link.send(session, "Fetch.failRequest", params);
     }
+}
+
+const LEFT_THE_WEB: &str = "the page left the web";
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
 }
 
 fn text_of(value: &Value) -> Result<String, BrowserError> {
@@ -1197,7 +1358,7 @@ impl Request {
             return None;
         }
         let url = held["url"].as_str()?;
-        if !url.starts_with("http://") && !url.starts_with("https://") {
+        if !is_web(url) {
             return None;
         }
         let method = match held["method"].as_str()? {

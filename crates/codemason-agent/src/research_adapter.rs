@@ -12,8 +12,7 @@
 //! silently dropped.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -717,8 +716,9 @@ fn parse_mf_search_metadata(metadata: &serde_json::Value, tool_name: &str) -> Ve
 /// The browser that a run opens pages built by JavaScript in, if there is one.
 struct RunBrowser {
     renderer: Option<Arc<dyn PageRenderer>>,
-    /// The run met such a page without a browser.
-    missed: AtomicBool,
+    /// Why the run could not open such a page, when there is no browser or it does
+    /// not start: the first reason, which does not change in a run.
+    missed: Mutex<Option<String>>,
 }
 
 impl RunBrowser {
@@ -730,21 +730,37 @@ impl RunBrowser {
     fn with(renderer: Option<Arc<dyn PageRenderer>>) -> Self {
         Self {
             renderer,
-            missed: AtomicBool::new(false),
+            missed: Mutex::default(),
         }
+    }
+
+    /// Keep the first reason why pages were not opened.
+    fn note(&self, why: &str) {
+        let mut missed = self.missed.lock().unwrap_or_else(PoisonError::into_inner);
+        missed.get_or_insert_with(|| why.to_string());
     }
 
     /// Open the page at `url`, which came back as an empty shell, and read it as
     /// `mf_fetch` reads a page.
     async fn open(&self, url: &str, visit: &SiteVisit) -> Result<ToolOutput, FetchFailure> {
         let Some(renderer) = &self.renderer else {
-            self.missed.store(true, Ordering::Relaxed);
+            self.note(if cfg!(windows) {
+                "codemason cannot open them in a browser on Windows"
+            } else {
+                "no browser was found to open them in. Install Google Chrome, Chromium or \
+                 Microsoft Edge to have such pages read"
+            });
             let why = "the page is built by JavaScript, and there is no browser to open it in";
             return Err(FetchFailure::new(FetchFailureKind::JsShell, why));
         };
         // Other pages go on while this one waits for the browser.
         let page = visit.without_place(renderer.render(url, visit)).await;
-        let page = page.map_err(|error| browser_failure(&error))?;
+        let page = page.map_err(|error| {
+            if let BrowserError::CannotStart(why) = &error {
+                self.note(why);
+            }
+            browser_failure(&error)
+        })?;
         let output = rendered_page_output(&page);
         let metadata = output.metadata.as_ref();
         let length = metadata.and_then(|m| m["total_extracted_chars"].as_u64());
@@ -857,7 +873,8 @@ impl WebFetchTool for AgentWebFetchTool {
     }
 
     fn start_run(&self) {
-        self.browser.missed.store(false, Ordering::Relaxed);
+        let missed = &self.browser.missed;
+        *missed.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     fn end_run(&self) {
@@ -867,16 +884,10 @@ impl WebFetchTool for AgentWebFetchTool {
     }
 
     fn run_notes(&self) -> Vec<String> {
-        if !self.browser.missed.load(Ordering::Relaxed) {
-            return Vec::new();
-        }
-        let why = if cfg!(windows) {
-            "CodeMason cannot open them in a browser on Windows."
-        } else {
-            "no browser was found to open them in. Install Google Chrome, Chromium or \
-             Microsoft Edge to have such pages read."
-        };
-        vec![format!("Pages built by JavaScript were not read: {why}")]
+        let missed = &self.browser.missed;
+        let missed = missed.lock().unwrap_or_else(PoisonError::into_inner);
+        let note = |why| format!("Pages built by JavaScript were not read: {why}.");
+        missed.iter().map(note).collect()
     }
 }
 

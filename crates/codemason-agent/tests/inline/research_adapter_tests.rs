@@ -1920,6 +1920,8 @@ async fn test_the_legacy_tool_takes_no_pdf() {
 
 // -- Pages built by JavaScript --------------------------------------------
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// Gives a page without a browser, and counts what it is asked for.
 struct FakeRenderer {
     answer: std::result::Result<String, BrowserError>,
@@ -2106,6 +2108,24 @@ async fn test_without_a_browser_one_note_is_given() {
     assert_eq!(fetcher.run_notes(), Vec::<String>::new());
 }
 
+/// A browser that is there but does not start is noted once, with the reason.
+#[tokio::test]
+#[serial_test::serial]
+async fn test_a_browser_that_does_not_start_is_noted_once() {
+    let why = "the browser cannot start with its sandbox on this computer";
+    let renderer = FakeRenderer::new(Err(BrowserError::CannotStart(why)));
+    let (fetcher, _dir) = fetcher_with(Some(renderer));
+    let site = site_with(200, scripted(SHELL)).await;
+    for page in ["a", "b"] {
+        assert!(fetcher.fetch(&format!("{site}/{page}")).await.is_err());
+    }
+    let notes = fetcher.run_notes();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains(why), "{notes:?}");
+    fetcher.start_run();
+    assert_eq!(fetcher.run_notes(), Vec::<String>::new());
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn test_the_reason_of_the_browser_is_given() {
@@ -2130,9 +2150,21 @@ async fn test_the_reason_of_the_browser_is_given() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
 async fn real_browser_a_shell_becomes_a_source() {
-    let Some(browser) = PageBrowser::find() else {
-        eprintln!("SKIPPED, nothing was tested: no browser is installed");
-        return;
+    // As in `test_mf_browser.rs` of codemason-tools-extended.
+    let skip = |why: &str| {
+        let required = std::env::var_os("CODEMASON_TEST_BROWSER_REQUIRED");
+        assert!(required.is_none(), "a browser is required: {why}");
+        eprintln!("SKIPPED, nothing was tested: {why}");
+    };
+    let browser = match std::env::var_os("CODEMASON_TEST_BROWSER") {
+        Some(program) => Some(PageBrowser::with_program(
+            program.into(),
+            Default::default(),
+        )),
+        None => PageBrowser::find(),
+    };
+    let Some(browser) = browser else {
+        return skip("no browser is installed");
     };
     let words = "The text that the script wrote, with a number of words. ".repeat(20);
     let page = scripted(&format!(
@@ -2141,13 +2173,12 @@ async fn real_browser_a_shell_becomes_a_source() {
     ));
     let site = site_with(200, page).await;
     let (fetcher, _dir) = fetcher_with(Some(Arc::new(browser)));
-    let page = match fetcher.fetch(&format!("{site}/app")).await {
-        Err(error) if error.to_string().contains("start") => {
-            eprintln!("SKIPPED, nothing was tested: {error}");
-            return;
-        }
-        page => page.unwrap(),
-    };
+    let page = fetcher.fetch(&format!("{site}/app")).await;
+    // Only a browser that does not start leaves a note here.
+    if let Some(note) = fetcher.run_notes().first() {
+        return skip(note);
+    }
+    let page = page.unwrap();
     assert_eq!(page.title, "The app");
     assert!(page.body.contains("The text that the script wrote"));
     fetcher.end_run();

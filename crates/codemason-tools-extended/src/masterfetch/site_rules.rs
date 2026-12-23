@@ -554,10 +554,26 @@ impl SiteVisit {
     /// # Errors
     /// The [`Refusal`] when the rules do not allow the request.
     pub(crate) async fn admit_again(&self, url: &str, redirected: bool) -> Result<(), Refusal> {
+        while let Some(wait) = self.try_admit_again(url, redirected).await? {
+            tokio::time::sleep(wait).await;
+        }
+        Ok(())
+    }
+
+    /// [`Self::admit_again`] for a caller that waits by itself.
+    ///
+    /// # Returns
+    /// `None` when the page may be requested now, else how long to wait before
+    /// asking again.
+    pub(crate) async fn try_admit_again(
+        &self,
+        url: &str,
+        redirected: bool,
+    ) -> Result<Option<Duration>, Refusal> {
         self.check_hop(url, redirected).await?;
         let rules = &self.0.rules;
         let Some(delay) = rules.delay(url).await else {
-            return Ok(());
+            return Ok(None);
         };
         if delay > MAX_CRAWL_DELAY {
             return Err(self.refused(Cause::Delay, redirected));
@@ -565,10 +581,7 @@ impl SiteVisit {
         let Some((site, _)) = rules.site(url) else {
             return Err(self.refused(Cause::Unavailable(RuleFile::Robots), redirected));
         };
-        while let Some(wait) = site.take_turn(delay) {
-            tokio::time::sleep(wait).await;
-        }
-        Ok(())
+        Ok(site.take_turn(delay))
     }
 
     /// Whether the rules allow a request that a page makes by itself. A `false`

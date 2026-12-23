@@ -1755,14 +1755,19 @@ is installed, and then reads it as any other page. There is nothing to set.
   windows are blocked.
 - It says that it is codemason, as for other pages.
 - One page is opened at a time, for up to 20 seconds, and up to 10 pages in a run. A
+  page can ask up to 20 sites for its parts; requests to further ones are blocked. A
   page is read once it has loaded and has asked for nothing for half a second, or as
   it is after 15 seconds. The time counts as web time.
 - A site with a `Crawl-delay` of more than 10 seconds has had its one page with the
   first request, so its pages are not opened.
 - Stopping the run or closing codemason ends the browser.
 
-Without a browser, and on Windows, these pages are skipped, and the notes of the
-report say so once.
+Without a browser, with one that does not start, and on Windows, these pages are
+skipped, and the notes of the report say so once, with the reason.
+
+This was tried with Google Chrome 159 and Microsoft Edge 148 on Linux. Chromium and
+macOS were not tried. A Chromium that is installed as a snap may not work, because a
+snap may not see the profile directory that codemason makes for it.
 
 ---
 
@@ -2213,7 +2218,7 @@ Web search engine keys are top-level in `codemason.json`:
 | No scholarly sources | Scholarly engines are excluded by default | Pass `--papers` to include them; check `/websearch test` for OpenAlex status |
 | OA recovery not working | Not enabled or `contact_email` missing | Pass `--oa-enable`, or set `research.open_access_recovery: true` (plus `contact_email`) in `codemason.json` |
 | A PDF, Word or PowerPoint file was skipped | It is in the old `.doc` or `.ppt` format, has a password, is damaged or too large, or has no text (a scan) | The progress log gives the reason. Save a copy as `.pdf`, `.docx` or text, and pass a PDF or text file with `--from-file` |
-| "Pages built by JavaScript were not read" | No Google Chrome, Chromium or Microsoft Edge was found on `PATH` (or in `/Applications` on macOS) | Install one and run the research again. See section 13B |
+| "Pages built by JavaScript were not read" | No Google Chrome, Chromium or Microsoft Edge was found on `PATH` (or in `/Applications` on macOS), or the one that was found does not start. The note gives the reason | Install Google Chrome or Microsoft Edge and run the research again. A Chromium snap may not work. See section 13B |
 | Pages "not allowed by the site", or "site rules not readable" | `robots.txt` or `agents.txt` closes them, or one of the two could not be read | See `CORPA-<date>.md` for the file. Save the page yourself and pass it with `--from-file` if you may use it |
 | Sources not reused on re-run | Vault threshold not met | The vault needs 3/8/15 sources (light/full/dissertation) before skipping web search |
 
