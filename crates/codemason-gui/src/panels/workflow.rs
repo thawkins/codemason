@@ -1,7 +1,7 @@
-//! The Workflow pane ([`crate::dock::PaneId::Workflow`]): one workflow run,
-//! live.
+//! The `Run` side of the Workflow tab ([`super::workflow_tab`]): one workflow
+//! run, live.
 //!
-//! From top to bottom: the run picker with the run's status and what can be
+//! From top to bottom, below the tab's own header: the run picker with the run's status and what can be
 //! done with the run, the graph ([`workflow_canvas`]), the list of steps, and the details
 //! of the selected step with the decision an approval waits for. The list shows
 //! what the graph shows and is the way to a step by keyboard: it is one Tab
@@ -31,9 +31,10 @@ use codemason_app_core::workflow_pane::{
 use codemason_storage::WorkflowStepRow;
 use egui::{EventFilter, Id, Key, Modifiers, Response, Role, ScrollArea, Sense, Vec2, WidgetInfo};
 
-use super::item_card::empty_state;
 use super::keyboard_owner;
-use super::workflow_canvas::{self, Canvas, CanvasEvent, canvas};
+use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use super::workflow_tab::keyboard::{self, Home, pane_id, takes_keyboard};
+use super::workflow_tab::{header, no_active_workflow};
 use crate::dialogs::workflow_cancel;
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
@@ -76,14 +77,8 @@ pub const RUN_LABEL: &str = "Workflow run";
 /// Label of the note that goes with a decision.
 pub const NOTE_LABEL: &str = "Note (optional)";
 
-/// Shown when there is no run to show.
-pub const NO_RUNS: &str = "No workflow run in this folder yet";
-
-/// The line under [`NO_RUNS`].
-const NO_RUNS_HINT: &str = "A run that you start with /workflow run can be watched here.";
-
 /// Shown until the first read of a run has landed.
-const READING: &str = "Reading the run...";
+pub const READING: &str = "Reading the run...";
 
 /// Shown over a run that could not be read again.
 pub const STALE: &str = "The run could not be read again. What is shown can be out of date.";
@@ -132,7 +127,18 @@ enum Request {
     OpenSession(String),
 }
 
-/// Draw the Workflow pane, filling `ui`, and do what was asked for in it.
+/// The place of the pane in the window, as if nothing was scrolled.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    /// The height of the whole pane, so that a message that comes and goes does
+    /// not resize the graph.
+    height: f32,
+    /// Where its contents begin, and where the middle of the tab is.
+    top: f32,
+    middle: f32,
+}
+
+/// Draw the `Run` side of the Workflow tab, filling `ui`, and do what was asked for in it.
 ///
 /// # Arguments
 ///
@@ -140,11 +146,27 @@ enum Request {
 /// * `app` - the App whose `workflow_pane` is shown.
 /// * `palette` - the colours.
 pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
-    forget_keyboard_while_hidden(ui.ctx());
+    let pane = &app.workflow_pane;
+    let is_reading = pane.run.is_none()
+        && pane.is_reading()
+        && (pane.selected_run.is_some() || !pane.has_looked());
+    if is_reading {
+        // Nothing else may have the keyboard yet, and it must not go to the prompt.
+        let whole = ui.interact(ui.max_rect(), pane_id(), Sense::click());
+        takes_keyboard(ui, &whole);
+    }
+    let middle = ui.max_rect().center().y;
+    let run = pane.run.as_ref().map(|run| &run.report.run);
+    let title = run.map_or_else(String::new, |run| one_line(&run.name));
+    let header = header(ui, app, palette, &title);
     let blocked = app.workflow_actions_blocked();
     let pane = &mut app.workflow_pane;
     let mut request = None;
-    let height = ui.available_height();
+    let place = Place {
+        height: ui.available_height(),
+        top: ui.cursor().top() + space::SM,
+        middle,
+    };
     ScrollArea::vertical()
         .id_salt("workflow_pane")
         .auto_shrink(false)
@@ -153,11 +175,29 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 .inner_margin(egui::Margin::same(space::SM as i8))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
-                    pane_body(ui, pane, palette, height, blocked, &mut request);
+                    pane_body(ui, pane, palette, place, is_reading, blocked, &mut request);
                 });
         });
-    keep_keyboard(ui.ctx());
+    let picker = ui.data(|d| d.get_temp::<Id>(picker_slot()));
+    let drawn = |id| keyboard_owner::registered_now(ui.ctx(), id);
+    let first = [Some(list_id()), picker]
+        .into_iter()
+        .flatten()
+        .find(|id| drawn(*id));
+    let nothing = if is_reading {
+        pane_id()
+    } else {
+        header.segment
+    };
+    let home = Home {
+        control: first.unwrap_or(nothing),
+        is_ready: !is_reading,
+    };
+    keyboard::keep(ui, app, home);
 
+    if let Some(pressed) = header.pressed {
+        pressed.perform(ui.ctx(), app);
+    }
     let Some(request) = request else {
         return;
     };
@@ -172,13 +212,13 @@ pub fn workflow_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     ui.ctx().request_repaint();
 }
 
-/// The pane from top to bottom. `height` is the height of the whole pane, so
-/// that a message that comes and goes does not resize the graph.
+/// The pane from top to bottom, below the header.
 fn pane_body(
     ui: &mut egui::Ui,
     pane: &mut WorkflowPane,
     palette: &Palette,
-    height: f32,
+    place: Place,
+    is_reading: bool,
     blocked: bool,
     request: &mut Option<Request>,
 ) {
@@ -199,13 +239,8 @@ fn pane_body(
         error_line(ui, palette, "The last action failed.", error);
     }
 
-    // Reads go on while there is no run, so only the first one is announced.
-    let looked = Id::unique("codemason_workflow_looked");
     let Some(run) = &pane.run else {
-        let reading = pane.is_reading();
-        let first =
-            pane.selected_run.is_some() || !ui.data(|d| d.get_temp(looked).unwrap_or(false));
-        if reading && first {
+        if is_reading {
             paragraph(
                 ui,
                 READING,
@@ -213,9 +248,8 @@ fn pane_body(
                 rgb(palette.m3.on_surface_variant),
             );
         } else if pane.error.is_none() {
-            empty_state(ui, palette, NO_RUNS, NO_RUNS_HINT);
+            no_active_workflow(ui, palette, place.top, place.middle);
         }
-        ui.data_mut(|d| d.insert_temp(looked, !reading || !first));
         return;
     };
 
@@ -224,7 +258,7 @@ fn pane_body(
     match &run.graph {
         Ok(graph) => {
             let width = ui.available_width();
-            let share = (height * GRAPH_SHARE).min(width * GRAPH_ASPECT);
+            let share = (place.height * GRAPH_SHARE).min(width * GRAPH_ASPECT);
             let size = Vec2::new(width, share.max(GRAPH_MIN_HEIGHT));
             let selected = pane.selected_step();
             let cards = run.steps.iter().map(|step| {
@@ -248,9 +282,6 @@ fn pane_body(
                     canvas(ui, palette, &shown)
                 })
                 .inner;
-            if let Some(card) = workflow_canvas::focused_card(ui.ctx(), CANVAS) {
-                ui.data_mut(|d| d.insert_temp(keyboard_slot(), card));
-            }
             match event {
                 Some(CanvasEvent::Select(step)) => *request = Some(Request::SelectStep(step)),
                 // A view-only canvas reports nothing else.
@@ -284,101 +315,6 @@ fn pane_body(
 fn error_line(ui: &mut egui::Ui, palette: &Palette, what: &str, error: &str) {
     let error: String = error.chars().take(ERROR_CHARS).collect();
     error_banner(ui, palette, &format!("{what}\n{error}"), |_| ());
-}
-
-/// The egui memory slot of the pane's control that has the keyboard.
-fn keyboard_slot() -> Id {
-    Id::unique("codemason_workflow_keyboard")
-}
-
-/// The egui memory slot that says that [`take_keyboard`] was called.
-fn taken_slot() -> Id {
-    Id::unique("codemason_workflow_keyboard_taken")
-}
-
-/// Forget which control had the keyboard when the pane was not drawn in the
-/// frame before this one, for example behind another tab. The person has left
-/// it, so [`keep_keyboard`] must not claim the keyboard when it is shown again.
-/// Call it before the pane is drawn.
-fn forget_keyboard_while_hidden(ctx: &egui::Context) {
-    let frame = ctx.cumulative_frame_nr();
-    let slot = Id::unique("codemason_workflow_drawn");
-    ctx.data_mut(|d| {
-        let drawn: Option<u64> = d.get_temp(slot);
-        // A frame can have more than one pass.
-        if !drawn.is_some_and(|drawn| drawn == frame || drawn + 1 == frame) {
-            d.remove::<Id>(keyboard_slot());
-            d.remove::<bool>(taken_slot());
-        }
-        d.insert_temp(slot, frame);
-    });
-}
-
-/// Give the keyboard to the step list, or to what the pane has instead of it
-/// ([`keep_keyboard`]).
-///
-/// # Arguments
-///
-/// * `ctx` - the window's context.
-pub(crate) fn take_keyboard(ctx: &egui::Context) {
-    ctx.memory_mut(|m| m.request_focus(list_id()));
-    ctx.data_mut(|d| {
-        d.insert_temp(keyboard_slot(), list_id());
-        d.insert_temp(taken_slot(), true);
-    });
-}
-
-/// Pass the keyboard on when the control that had it was disabled or is gone.
-///
-/// Nothing in the window would have the focus then, and the next `Enter` would
-/// send the prompt's draft. The step list takes it; without a list, the run
-/// picker. Call it when the pane is drawn.
-fn keep_keyboard(ctx: &egui::Context) {
-    let Some(owner) = ctx.data(|d| d.get_temp::<Id>(keyboard_slot())) else {
-        return;
-    };
-    let focused = ctx.memory(|m| m.focused());
-    let elsewhere = focused.is_some_and(|id| id != owner);
-    // For one more frame after a dialog closes, egui takes the focus from
-    // everything that was behind it.
-    let taken = ctx.data_mut(|d| d.remove_temp::<bool>(taken_slot()).is_some());
-    let refused = taken && focused.is_none();
-    if !elsewhere && (refused || !keyboard_owner::registered_now(ctx, owner)) {
-        let picker = ctx.data(|d| d.get_temp::<Id>(picker_slot()));
-        let next = [Some(list_id()), picker]
-            .into_iter()
-            .flatten()
-            .find(|id| keyboard_owner::registered_now(ctx, *id));
-        if let Some(next) = next {
-            ctx.memory_mut(|m| m.request_focus(next));
-            ctx.data_mut(|d| d.insert_temp(keyboard_slot(), next));
-            return;
-        }
-    }
-    // It moved on, or a person gave it up with Esc or a click.
-    if focused != Some(owner) {
-        ctx.data_mut(|d| d.remove::<Id>(keyboard_slot()));
-    }
-}
-
-/// Let `control` keep the keyboard while it has the focus.
-fn owns_keys(ui: &egui::Ui, control: &Response) {
-    if !control.enabled() {
-        return;
-    }
-    keyboard_owner::register(ui.ctx(), control.id);
-    if control.has_focus() {
-        ui.data_mut(|d| d.insert_temp(keyboard_slot(), control.id));
-    }
-}
-
-/// Let `control` keep the keyboard while it has the focus, and bring it into
-/// view when it gets the focus: Tab also reaches what is scrolled away.
-fn takes_keyboard(ui: &egui::Ui, control: &Response) {
-    owns_keys(ui, control);
-    if control.gained_focus() {
-        control.scroll_to_me(None);
-    }
 }
 
 /// A button of the pane.
@@ -433,8 +369,8 @@ fn run_picker(
     ui.add_space(space::XS);
     let id = Id::unique("codemason_workflow_run_picker");
     let response = select(ui, palette, id, RUN_LABEL, &labels, &mut chosen);
-    takes_keyboard(ui, &response);
     ui.data_mut(|d| d.insert_temp(picker_slot(), response.id));
+    takes_keyboard(ui, &response);
     if response.changed()
         && let Some((id, _)) = runs.get(chosen)
     {

@@ -13,7 +13,9 @@
 
 use egui::{CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Vec2, WidgetInfo};
 
-use super::{content_colour, icon_galley, label_large, paint_state_layer, text_galley};
+use super::{
+    content_colour, icon_galley, label_large, paint_focus_ring, paint_state_layer, text_galley,
+};
 use crate::icons::Icon;
 use crate::palette::{Palette, rgb};
 
@@ -42,6 +44,22 @@ pub enum SegmentMark {
     /// Filled with `primary` and labelled in `on_primary`, with no check
     /// icon, so the selection reads from the highlight alone.
     Highlight,
+}
+
+/// The id of a segment of the [`segmented_buttons`] that are drawn directly in
+/// `ui`, for a caller that looks after the keyboard.
+///
+/// # Arguments
+///
+/// * `ui` - the ui they are drawn in, which holds no other segmented buttons.
+/// * `index` - the segment, from the left.
+///
+/// # Returns
+///
+/// The egui id of the segment.
+#[must_use]
+pub fn segment_id(ui: &egui::Ui, index: usize) -> egui::Id {
+    ui.scope_id().with(("segment", index))
 }
 
 /// Draw a single-select row of segmented buttons, the selected one marked
@@ -112,12 +130,13 @@ pub fn segmented_buttons_with(
     let total = Vec2::new(widths.iter().sum(), HEIGHT);
     let (outer, mut union) = ui.allocate_exact_size(total, Sense::hover());
     let radius = CornerRadius::same((HEIGHT / 2.0) as u8);
+    let mut focused = None;
     let mut x = outer.left();
     let last = options.len().saturating_sub(1);
     for (index, (label, width)) in options.iter().zip(&widths).enumerate() {
         let rect = Rect::from_min_size(egui::pos2(x, outer.top()), Vec2::new(*width, HEIGHT));
         x += width;
-        let response = ui.interact(rect, ui.scope_id().with(("segment", index)), Sense::click());
+        let response = ui.interact(rect, segment_id(ui, index), Sense::click());
         if response.clicked() && *selected != index {
             *selected = index;
             union.mark_changed();
@@ -159,6 +178,9 @@ pub fn segmented_buttons_with(
         }
         let y = rect.center().y - text.size().y / 2.0;
         ui.painter().galley(egui::pos2(cx, y), text, content);
+        if response.has_focus() {
+            focused = Some((response.clone(), segment_radius));
+        }
         union = union.union(response);
     }
     ui.painter().rect_stroke(
@@ -167,6 +189,10 @@ pub fn segmented_buttons_with(
         Stroke::new(1.0, rgb(m3.outline)),
         StrokeKind::Inside,
     );
+    // Over the next segment and the outline.
+    if let Some((segment, corners)) = focused {
+        paint_focus_ring(ui, &segment, corners, palette);
+    }
     union
 }
 

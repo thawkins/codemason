@@ -2540,6 +2540,7 @@ key press that runs it, if any). The actions and their default keys
 `Cmd+Shift+G`), `attach.image` (`Alt+V` | `Cmd+Shift+V`), `session.new`
 (`Ctrl+N` | `Cmd+N`), `teammate.next` (`Alt+Down` | `Cmd+Alt+Down`),
 `teammate.prev` (`Alt+Up` | `Cmd+Alt+Up`), `app.quit` (`Ctrl+D` | `Cmd+Q`),
+`view.transcript` (`Alt+1` | `Cmd+1`), `view.workflow` (`Alt+2` | `Cmd+2`),
 `palette.show` (`Ctrl+P` | `Cmd+P`), `model.cycle_recent` (`F2`),
 `picker.model`, `picker.agent`, `picker.session`, `session.undo`,
 `session.redo`, `prompt.editor` and `help.shortcuts` (no default chord; all
@@ -2778,14 +2779,14 @@ one, cancelling a running agent.
 
 ### 6.1 GUI Layout
 
-The GUI is a set of dockable panes (Messages, Prompt, Sessions, Log,
+The GUI is a set of dockable panes (Transcript, Workflow, Prompt, Sessions, Log,
 Tasks, Memory, Context, Auto-fix, Queue, Diff): drag a tab to move or
 float a pane; the layout persists. The panels below are those panes and the
 modal dialogs:
 
 | Panel | Purpose |
 |-------|---------|
-| Messages | Conversation stream rendered as Markdown (headings, lists, tables, block quotes, links, inline images) with syntax-highlighted code. Slash-command output is stored as **Markdown source** and laid out by the viewer, so a report written as a `|`-table draws as a real table (`App::prepare_transcript_text` keeps a `From: /` reply verbatim instead of running it through the html2text pass, which would bake the columns into fixed-width padding before any viewer saw them). A session with no messages shows an empty state instead: the product name, the version, three starter actions that fill the prompt, and one tip (`panels/empty_state.rs`) |
+| Transcript (`Alt+1`) | A tab beside Workflow (19H.7), above the prompt; it cannot be closed or moved. While it is covered and an agent waits for an answer in it, its title says `(answer needed)`. Conversation stream rendered as Markdown (headings, lists, tables, block quotes, links, inline images) with syntax-highlighted code. Slash-command output is stored as **Markdown source** and laid out by the viewer, so a report written as a `|`-table draws as a real table (`App::prepare_transcript_text` keeps a `From: /` reply verbatim instead of running it through the html2text pass, which would bake the columns into fixed-width padding before any viewer saw them). A session with no messages shows an empty state instead: the product name, the version, three starter actions that fill the prompt, and one tip (`panels/empty_state.rs`) |
 | Log | Step-numbered tool calls with pretty-printed JSON |
 | Context (`Alt+C`) | A pinned tab in the sessions sidebar's tab group (not closable, floatable or movable; `App::show_context_panel` tracks whether it is in front, and `Alt+C` or a click on the tab brings it there without hiding other panes; it is shown while the sidebar is, or while `Alt+C` has it in front, so hiding the sidebar still collapses the left column). What the next request sends to the model: a header with the share of the window used and `used / window`, one stacked bar with a segment per partition, the tokens sent on the last turn, one row per non-overlapping partition (history with its message count, system prompt, skills, memory, instruction files, built-in tools, MCP tools, tool metadata) with its colour, token estimate and share of the window, the free space and the bytes streamed to and from the model. The history partition is the stored history the agent loads (not the
 frontend's in-memory transcript, which keeps what a compaction replaced), costed
@@ -7856,7 +7857,7 @@ because all steps share one working folder.
 | `reject <run> [step] [note]` | Rejects |
 | `cancel <run>` | Stops a run |
 | `resume <run>` | Continues an interrupted run |
-| `view [run]` | Shows a run in the Workflow pane (19H.7), by default the latest one of this folder. In the app only |
+| `view [run]` | Shows a run in the Workflow tab (19H.7), by default the latest one of this folder. In the app only |
 
 A run can be named by a unique prefix of its id. Put `--` before a note that
 starts with `-`.
@@ -7927,9 +7928,24 @@ limit on Windows: programs that Git for Windows started through `exec` (such as
 
 ### 19H.7 Live view
 
-The Workflow pane shows one run while it happens. It never changes a workflow
-file and starts no run. `/workflow view [run]` or `Show Workflow Run` in the
-command palette opens it; starting a run does not.
+The live view is the `Run` side of the Workflow tab, which stands beside the
+Transcript tab above the prompt (`PaneId::Workflow` and `PaneId::Messages`). It
+shows one run while it happens. It never changes a workflow file and starts no
+run. `/workflow view [run]`, `Show Workflow Run` in the command palette and
+starting a run bring it to the front.
+
+`Alt+1` goes to the transcript and `Alt+2` to the workflow (`Cmd+1` and `Cmd+2`
+on macOS; `view.transcript` and `view.workflow` in the action catalog), as a
+click on the tab does. Going to a tab also gives it the keyboard: the prompt, or
+the first control of the side in front. A press on the prompt gives the prompt
+the keyboard and leaves the workflow in front. The Workflow tab cannot be closed.
+It can be moved to another place or window; `Alt+2` brings it to the front there.
+A layout from an older version gets the tab beside the transcript once.
+
+The transcript is in front at start, unless the saved layout has the workflow in
+front. The title of a tab says when something in it waits: `Workflow (approval
+waiting)`, `Transcript (answer needed)`. Without a run in progress, and until a
+person opens one, the side says `No active workflow`; the run picker stays usable.
 
 From top to bottom:
 
@@ -7959,7 +7975,7 @@ has been asked again since. A decision on an interrupted run is stored, and the
 run goes on only after `Resume`. Only a click or key press of a person decides;
 no tool can.
 
-The pane follows the events of runs in this process. While it is visible it also
+The view follows the events of runs in this process. While it is visible it also
 reads the stored run every 3 seconds, which is how it follows a run that
 `cdmn workflow` advances in another process.
 

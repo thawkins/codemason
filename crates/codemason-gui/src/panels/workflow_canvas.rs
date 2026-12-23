@@ -197,20 +197,6 @@ fn last_drawn(ctx: &egui::Context, slot: &'static str) -> Drawn {
         .unwrap_or_default()
 }
 
-/// The card that had the keyboard when a canvas was last drawn.
-///
-/// # Arguments
-///
-/// * `ctx` - the window's context.
-/// * `slot` - the canvas's [`Canvas::slot`].
-///
-/// # Returns
-///
-/// The egui id of the card, or `None` when no card had the keyboard.
-pub fn focused_card(ctx: &egui::Context, slot: &'static str) -> Option<Id> {
-    last_drawn(ctx, slot).focused
-}
-
 /// Whether a widget is a card, and is known to be selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CardFocus {
@@ -558,11 +544,7 @@ impl Content<'_> {
                 response = response.interact(Sense::DRAG);
             }
             if response.enabled() {
-                if self.canvas.exits.is_some() {
-                    keyboard_owner::register_all_keys(ui.ctx(), response.id);
-                } else {
-                    keyboard_owner::register(ui.ctx(), response.id);
-                }
+                keyboard_owner::register_all_keys(ui.ctx(), response.id);
                 shown.cards.cards.push(((*id).to_string(), response.id));
                 if response.has_focus() {
                     shown.cards.focused = Some(response.id);

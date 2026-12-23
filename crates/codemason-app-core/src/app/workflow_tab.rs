@@ -1,0 +1,85 @@
+//! The Workflow tab: which side of it is shown, who asked for it, and what its
+//! title says while something in it waits.
+//!
+//! The two sides are the workflow editor ([`super::workflow_editor`]) and the
+//! live view of a run ([`crate::workflow_pane`]). A frontend asks
+//! [`App::take_workflow_tab_request`] whether to bring the tab to the front, and
+//! tells [`App::note_workflow_tab_front`] whether it is there: a side that
+//! nobody sees reads nothing.
+//!
+//! Dependencies: the state of the two sides.
+
+use super::App;
+use crate::workflow_pane::WorkflowSide;
+
+/// That the Workflow tab is to come to the front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkflowTabRequest {
+    /// Whether it gets the keyboard, because a person has just asked for it.
+    /// They can be busy elsewhere when something comes up by itself.
+    pub gets_keyboard: bool,
+}
+
+impl App {
+    /// Take the request to bring the Workflow tab to the front, if there is one,
+    /// and choose the side that it is about.
+    ///
+    /// # Returns
+    ///
+    /// The request, once.
+    pub fn take_workflow_tab_request(&mut self) -> Option<WorkflowTabRequest> {
+        let (editor, pane) = (&mut self.workflow_editor, &mut self.workflow_pane);
+        let edit = std::mem::take(&mut editor.raise);
+        let run = std::mem::take(&mut pane.raise);
+        let asked_to_edit = std::mem::take(&mut editor.asked_for);
+        let asked_to_run = std::mem::take(&mut pane.asked_for);
+        // Opening a run clears a request of the editor, so with both of them the
+        // editor's is the later one.
+        let (side, gets_keyboard) = if edit {
+            (WorkflowSide::Edit, asked_to_edit)
+        } else if run {
+            (WorkflowSide::Run, asked_to_run)
+        } else {
+            return None;
+        };
+        self.workflow_side = side;
+        Some(WorkflowTabRequest { gets_keyboard })
+    }
+
+    /// Say whether the Workflow tab can be seen. Call it in every frame, after
+    /// the side was chosen. What has just come into view is read.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_front` - whether the tab is in front, wherever it is.
+    pub fn note_workflow_tab_front(&mut self, is_front: bool) {
+        let (shows_editor, shows_run) = match self.workflow_side {
+            WorkflowSide::Edit => (is_front, false),
+            WorkflowSide::Run => (false, is_front),
+        };
+        if std::mem::replace(&mut self.workflow_pane.shown, shows_run) != shows_run && shows_run {
+            self.refresh_workflow_pane();
+        }
+        self.note_workflow_editor_shown(shows_editor);
+    }
+
+    /// What the title of the Workflow tab says in addition, because something in
+    /// it waits for a person who may not see it.
+    ///
+    /// # Returns
+    ///
+    /// A few words, or `None` when nothing waits.
+    #[must_use]
+    pub fn workflow_tab_notice(&self) -> Option<&'static str> {
+        let editor = &self.workflow_editor;
+        if editor.question.is_some() && !editor.shown {
+            Some("answer needed")
+        } else if !self.workflow_approvals.is_empty() {
+            Some("approval waiting")
+        } else if editor.error.is_some() && !editor.shown {
+            Some("error")
+        } else {
+            None
+        }
+    }
+}

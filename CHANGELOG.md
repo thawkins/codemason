@@ -20,7 +20,11 @@
   Ctrl+C a run can be resumed at once; after a crash, a killed process or closing the app, about a minute later. A run
   is continued only from the folder it started in. See SPEC.md
   section 19H and the Workflows section of QUICKSTART.md.
-- Workflow pane: watch a workflow run as a graph while it happens. Open it with
+- Transcript and Workflow are two tabs above the prompt. `Alt+1` and `Alt+2`
+  (`Cmd+1` and `Cmd+2` on macOS) go to one and give it the keyboard. The live view
+  of a run is now in the Workflow tab, and starting a run shows it. The tab can be
+  moved but not closed, and a saved layout gets it beside the transcript once.
+- Workflow tab: watch a workflow run as a graph while it happens. Open it with
   `/workflow view [run]` (also while the model is answering) or `Show Workflow
   Run` in the command palette. It shows each step's state, question, reason,
   output and earlier attempts, opens a step's session, and has buttons to

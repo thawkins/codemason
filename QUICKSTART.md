@@ -2948,6 +2948,7 @@ Notes:
 | `Shift+Tab` | Cycle agents |
 | `PageUp/PageDown` | Scroll messages |
 | `Ctrl+PageUp/Down` | Scroll log panel |
+| `Alt+1` / `Alt+2` (macOS `Cmd+1` / `Cmd+2`) | Go to the Transcript / Workflow tab |
 | `Alt+L` (macOS `Cmd+Shift+L`) | Toggle the Log pane |
 | `Alt+I` (macOS `Cmd+Shift+I`) | Toggle the TASKS pane |
 | `Alt+M` (macOS `Cmd+Shift+M`) | Toggle the Memory pane |
@@ -3210,7 +3211,10 @@ cdmn workflow resume <run>        # after a crash or Ctrl+C
 ```
 
 `Show Workflow Run` in the command palette does the same as the first one.
-Starting a run does not open the pane. From top to bottom it has:
+Both show the `Run` side of the Workflow tab, beside the Transcript tab. Starting a
+run does so too. `Alt+1` goes back to the transcript and `Alt+2` to the workflow
+(`Cmd+1` and `Cmd+2` on macOS). When an approval waits, the tab says so. From top to
+bottom it has:
 
 - **Workflow run:** choose one of the 20 newest runs, of any folder.
 - **Status and buttons:** `Fit` shows the whole graph, `Resume` continues an
@@ -3223,13 +3227,13 @@ Starting a run does not open the pane. From top to bottom it has:
   attempts. `Open session` shows what the step did. When an approval waits,
   type a note if you want one and choose `Approve` or `Reject`.
 
-The pane also follows a run started with `cdmn workflow` in a shell; it reads it
+The view also follows a run started with `cdmn workflow` in a shell; it reads it
 again every 3 seconds. Two limits:
 
 - If the run is interrupted, your decision is kept, but the run goes on only after
   `Resume`.
-- A run of another folder can only be viewed. The pane names the folder; open a
-  session there to approve, resume or cancel it in the pane.
+- A run of another folder can only be viewed. The tab names the folder; open a
+  session there to approve, resume or cancel it in the tab.
 
 Read this before you start:
 

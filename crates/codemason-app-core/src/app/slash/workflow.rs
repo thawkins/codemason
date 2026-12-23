@@ -167,7 +167,10 @@ impl App {
             "Started run `{run}`. Its progress is shown here. See `{COMMAND} status {run}`, or \
              stop it with `{COMMAND} cancel {run}`."
         ));
+        let id = handle.run_id.clone();
         self.follow_workflow_run(service, handle).await;
+        self.open_workflow_pane(Some(id));
+        self.workflow_pane.asked_for = true;
         Ok((text, "workflow: started"))
     }
 
@@ -175,10 +178,10 @@ impl App {
     fn workflow_edit(&mut self, name: &str) -> Reply {
         let text = if name.is_empty() {
             self.open_workflow_editor();
-            "See the workflow editor.".to_string()
+            "See the Workflow tab.".to_string()
         } else {
             self.edit_workflow(name.to_string());
-            format!("See {} in the workflow editor.", render::code(name))
+            format!("See {} in the Workflow tab.", render::code(name))
         };
         (text, "workflow: edit")
     }
@@ -189,7 +192,7 @@ impl App {
         }
         self.new_workflow(name.to_string());
         let text = format!(
-            "See {} in the workflow editor. Nothing is written until you save it.",
+            "See {} in the Workflow tab. Nothing is written until you save it.",
             render::code(name)
         );
         (text, "workflow: new")
@@ -206,20 +209,22 @@ impl App {
         Ok((render::status(&report, COMMAND), "workflow: status"))
     }
 
-    /// Open the workflow pane. Without a run the pane itself finds the newest
+    /// Show a run in the Workflow tab. Without a run the tab itself finds the newest
     /// one of this folder, and says so when there is none.
     async fn workflow_view(&mut self, run: &str) -> Result<Reply, WorkflowError> {
         if run.is_empty() {
             self.open_workflow_pane(None);
-            let text = "The workflow pane shows the latest run of this folder.";
+            self.workflow_pane.asked_for = true;
+            let text = "The Workflow tab shows the latest run of this folder.";
             return Ok((text.to_string(), "workflow: view"));
         }
         let id = self.workflow_service().status(Some(run)).await?.run.id;
         let text = format!(
-            "The workflow pane shows run `{}`.",
+            "The Workflow tab shows run `{}`.",
             render::short_run_id(&id)
         );
         self.open_workflow_pane(Some(id));
+        self.workflow_pane.asked_for = true;
         Ok((text, "workflow: view"))
     }
 
@@ -444,6 +449,8 @@ impl App {
     /// Drop what routes the prompts of the run in `run_session` to a session.
     pub(in crate::app) fn forget_workflow_run(&mut self, run_session: &str) {
         self.workflow_runs.remove(run_session);
+        self.workflow_approvals
+            .retain(|(run, _)| run != run_session);
         self.forget_workflow_steps(run_session);
         self.withdraw_ended_workflow_prompts();
     }
@@ -510,6 +517,14 @@ impl App {
         self.workflow_pane.read_again = true;
         let viewer = self.workflow_viewer(run_session, session_id).to_string();
         let run = render::short_run_id(run_id);
+        if let Some(step) = step {
+            let approval = (run_session.to_string(), step.to_string());
+            if status == DisplayStatus::Waiting.as_str() {
+                self.workflow_approvals.insert(approval);
+            } else {
+                self.workflow_approvals.remove(&approval);
+            }
+        }
         match (step, step_session) {
             // Only the report of a lost run has a message.
             (None, _) if status == RUNNING && message.is_some() => {

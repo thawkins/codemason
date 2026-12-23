@@ -8,14 +8,14 @@ mod support;
 
 use std::path::PathBuf;
 
-use craft_ui::docking::PanelState;
+use craft_ui::docking::{Layout, PanelState};
 
 use codemason_gui::dock::{
     HiddenPanes, PaneId, default_layout, fit_prompt, load_layout, pin_left_tabs, save_layout,
     sync_visibility, toggle_pane,
 };
 use craft_ui::docking::Node;
-use craft_ui::layout::{SplitAxis, SplitSize};
+use craft_ui::layout::SplitSize;
 
 /// The size of the split whose second child is the prompt pane.
 fn prompt_split_size(node: &Node<PaneId>) -> Option<SplitSize> {
@@ -203,7 +203,7 @@ fn test_dock_log_and_tasks_leave_the_right_column() {
     let root = layout.root.as_ref().expect("root");
     assert_eq!(
         group_of(root, PaneId::Queue),
-        Some(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow])
+        Some(vec![PaneId::Queue, PaneId::Diff])
     );
     for pane in [PaneId::Log, PaneId::Tasks] {
         assert_eq!(
@@ -280,7 +280,7 @@ fn test_dock_pin_left_tabs_moves_a_stranded_log_and_tasks() {
     );
     assert_eq!(
         group_of(root, PaneId::Queue),
-        Some(vec![PaneId::Queue, PaneId::Diff, PaneId::Workflow]),
+        Some(vec![PaneId::Queue, PaneId::Diff]),
         "the right column keeps only its own panes"
     );
     assert_eq!(
@@ -341,7 +341,7 @@ fn test_dock_layout_saved_with_removed_panes_still_loads() {
     // agents and Teams panes in the right column (Teams in front) and
     // hidden.
     let current = serde_json::to_string(&default_layout()).expect("encode layout");
-    let right = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":0}}"#;
+    let right = r#"{"Tabs":{"panels":["Queue","Diff"],"active":0}}"#;
     assert!(current.contains(right), "right column: {current}");
     let old = current.replace(
         right,
@@ -358,232 +358,202 @@ fn test_dock_layout_saved_with_removed_panes_still_loads() {
     assert_eq!(layout.panel_state(&PaneId::Diff), PanelState::Front);
 }
 
-/// A layout file from before the Workflow pane existed: the default layout
-/// without it, with the queue hidden.
-fn layout_without_workflow(name: &str) -> PathBuf {
+/// The panes of the group that `pane` is a tab of, wherever that is.
+fn tabs_beside(layout: &Layout<PaneId>, pane: PaneId) -> Option<Vec<PaneId>> {
+    let docked = layout.root.iter();
+    let mut roots = docked.chain(layout.floating.iter().map(|window| &window.root));
+    roots.find_map(|root| group_of(root, pane))
+}
+
+const CHAT_TABS: [PaneId; 2] = [PaneId::Messages, PaneId::Workflow];
+
+/// Writes `layout` as an older version did, with `hidden` as JSON.
+fn write_older(name: &str, layout: &serde_json::Value, hidden: &str) -> PathBuf {
     let path = scratch_dir(name).join("gui-layout.json");
-    let current = serde_json::to_string(&default_layout()).expect("encode layout");
-    let right = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":0}}"#;
-    assert!(current.contains(right), "right column: {current}");
-    let old = current.replace(right, r#"{"Tabs":{"panels":["Diff"],"active":0}}"#);
-    let hidden = r#"{"Queue":{"floating":null,"anchor":"Diff",
-        "placement":{"Tab":{"before":"Diff"}},"size":null,"stack":null}}"#;
-    std::fs::write(&path, format!(r#"{{"layout":{old},"hidden":{hidden}}}"#))
-        .expect("write layout");
+    let file = format!(r#"{{"layout":{layout},"hidden":{hidden}}}"#);
+    std::fs::write(&path, file).expect("write layout");
     path
 }
 
-#[test]
-fn workflow_pane_opens_beside_diff() {
-    let mut layout = default_layout();
-    let mut hidden = HiddenPanes::new();
-    // As at startup: neither the queue nor a run is shown.
-    let start = |pane| !matches!(pane, PaneId::Queue | PaneId::Workflow);
-    sync_visibility(&mut layout, &mut hidden, start).expect("hide");
-    assert!(!layout.contains(&PaneId::Workflow));
-
-    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Queue).expect("open");
-    let root = layout.root.as_ref().expect("root");
-    assert_eq!(
-        group_of(root, PaneId::Diff),
-        Some(vec![PaneId::Diff, PaneId::Workflow])
-    );
-    assert_eq!(layout.panel_state(&PaneId::Workflow), PanelState::Front);
-    let permissions = PaneId::Workflow.permissions();
-    assert!(permissions.closable && permissions.movable && permissions.floatable);
-}
-
-#[test]
-fn workflow_pane_reopens_where_it_was() {
-    let mut layout = default_layout();
-    layout
-        .apply(craft_ui::docking::Action::Move {
-            panel: PaneId::Workflow,
-            anchor: PaneId::Messages,
-            placement: craft_ui::docking::Placement::Split(craft_ui::docking::Zone::Bottom),
-        })
-        .expect("move below the transcript");
-    let before = layout.location(&PaneId::Workflow).expect("docked");
-    let mut hidden = HiddenPanes::new();
-    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Workflow).expect("hide");
-
-    // Also after a restart.
-    let path = scratch_dir("workflow_reopens").join("gui-layout.json");
-    codemason_gui::dock::save_dock(&path, &layout, &hidden).expect("save");
-    let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
-    sync_visibility(&mut layout, &mut hidden, |_| true).expect("show");
-    assert_eq!(layout.location(&PaneId::Workflow).expect("docked"), before);
-}
-
-#[test]
-fn older_layout_without_the_workflow_pane_loads() {
-    let (mut layout, mut hidden) =
-        codemason_gui::dock::load_dock(&layout_without_workflow("before_workflow"));
-    assert!(!layout.contains(&PaneId::Workflow));
+/// The default layout as JSON, with the group of the transcript and that of the
+/// right column replaced by these nodes.
+fn older_layout(chat: &str, right: &str) -> serde_json::Value {
+    let current = serde_json::to_string(&default_layout()).expect("encode layout");
+    let tabs = |panels: &str| format!(r#"{{"Tabs":{{"panels":[{panels}],"active":0}}}}"#);
+    let (now_chat, now_right) = (tabs(r#""Messages","Workflow""#), tabs(r#""Queue","Diff""#));
     assert!(
-        hidden.contains_key(&PaneId::Queue),
-        "the file was read, not replaced by the default"
+        current.contains(&now_chat) && current.contains(&now_right),
+        "{current}"
     );
-    sync_visibility(&mut layout, &mut hidden, |pane| pane != PaneId::Queue).expect("open");
-    let root = layout.root.as_ref().expect("root");
-    assert_eq!(
-        group_of(root, PaneId::Diff),
-        Some(vec![PaneId::Diff, PaneId::Workflow])
-    );
+    let old = current.replace(&now_chat, chat).replace(&now_right, right);
+    serde_json::from_str(&old).expect("decode layout")
 }
 
-/// The split that holds `first` and `second` as its two children.
-fn split_of(node: &Node<PaneId>, first: PaneId, second: PaneId) -> Option<SplitAxis> {
-    let Node::Split {
-        axis,
-        first: left,
-        second: right,
-        ..
-    } = node
-    else {
-        return None;
-    };
-    let is =
-        |node: &Node<PaneId>, pane| matches!(node, Node::Tabs { panels, .. } if panels == &[pane]);
-    if is(left, first) && is(right, second) {
-        return Some(*axis);
-    }
-    split_of(left, first, second).or_else(|| split_of(right, first, second))
+/// The place of a hidden pane as an older version saved it.
+fn place(pane: &str, anchor: &str, before: &str) -> String {
+    format!(
+        r#""{pane}":{{"floating":null,"anchor":"{anchor}",
+        "placement":{{"Tab":{{"before":{before}}}}},"size":null,"stack":null}}"#
+    )
 }
 
 #[test]
-fn editor_opens_right_of_the_chat_with_the_chat_visible() {
-    let mut layout = default_layout();
-    let mut hidden = HiddenPanes::new();
-    // As at startup: no workflow is edited.
-    sync_visibility(&mut layout, &mut hidden, |pane| {
-        pane != PaneId::WorkflowEditor
-    })
-    .expect("hide");
-    assert!(!layout.contains(&PaneId::WorkflowEditor));
-
-    sync_visibility(&mut layout, &mut hidden, |_| true).expect("open");
-    let root = layout.root.as_ref().expect("root");
+fn the_workflow_is_a_tab_beside_the_transcript() {
+    let layout = default_layout();
     assert_eq!(
-        split_of(root, PaneId::Messages, PaneId::WorkflowEditor),
-        Some(SplitAxis::Horizontal)
+        tabs_beside(&layout, PaneId::Messages),
+        Some(CHAT_TABS.to_vec())
     );
-    for pane in [PaneId::Messages, PaneId::WorkflowEditor, PaneId::Prompt] {
-        assert_eq!(layout.panel_state(&pane), PanelState::Front, "{pane:?}");
+    assert_eq!(layout.panel_state(&PaneId::Messages), PanelState::Front);
+    assert_eq!(PaneId::Messages.label(), "Transcript");
+    assert_eq!(
+        serde_json::to_string(&PaneId::Messages).expect("encode"),
+        r#""Messages""#,
+        "the stored name stays"
+    );
+    let transcript = PaneId::Messages.permissions();
+    assert!(transcript.accepts_tabs);
+    assert!(!transcript.closable && !transcript.movable && !transcript.floatable);
+    let workflow = PaneId::Workflow.permissions();
+    assert!(!workflow.closable && workflow.movable && workflow.floatable);
+    assert!(workflow.accepts_tabs);
+
+    // Nothing closes or hides either.
+    let mut app = support::make_app();
+    for pane in CHAT_TABS {
+        assert!(codemason_gui::dock::pane_wanted(&app, pane), "{pane:?}");
+        assert_eq!(codemason_gui::dock::close_in_app(&mut app, pane), None);
+        assert!(codemason_gui::dock::pane_wanted(&app, pane), "{pane:?}");
     }
-    let permissions = PaneId::WorkflowEditor.permissions();
-    assert!(permissions.closable && permissions.movable && permissions.floatable);
-    assert_eq!(PaneId::WorkflowEditor.label(), "Editor");
 }
 
 #[test]
-fn editor_can_be_moved_out_and_back() {
+fn older_layouts_get_the_tab_beside_the_transcript_once() {
+    let chat = r#"{"Tabs":{"panels":["Messages"],"active":0}}"#;
+    let with_editor = r#"{"Split":{"axis":"Horizontal","size":{"Ratio":0.4},
+        "first":{"Tabs":{"panels":["Messages"],"active":0}},
+        "second":{"Tabs":{"panels":["WorkflowEditor"],"active":0}}}}"#;
+    let shown = r#"{"Tabs":{"panels":["Queue","Diff","Workflow"],"active":2}}"#;
+    let not_shown = r#"{"Tabs":{"panels":["Queue","Diff"],"active":0}}"#;
+    let hidden = format!("{{{}}}", place("Workflow", "Diff", "null"));
+    let both_hidden = format!(
+        "{{{},{}}}",
+        place("Workflow", "Diff", "null"),
+        place("WorkflowEditor", "Messages", "null")
+    );
+    for (name, layout, hidden) in [
+        ("shown", older_layout(chat, shown), "{}"),
+        ("hidden", older_layout(chat, not_shown), &*hidden),
+        ("unknown", older_layout(chat, not_shown), "{}"),
+        ("editor_shown", older_layout(with_editor, shown), "{}"),
+        ("editor_hidden", older_layout(chat, not_shown), &both_hidden),
+    ] {
+        let path = write_older(&format!("older_{name}"), &layout, hidden);
+        let (loaded, places) = codemason_gui::dock::load_dock(&path);
+        assert_eq!(loaded.validate(), Ok(()), "{name}");
+        assert_eq!(
+            tabs_beside(&loaded, PaneId::Messages),
+            Some(CHAT_TABS.to_vec()),
+            "{name}"
+        );
+        assert_eq!(
+            loaded.panel_state(&PaneId::Messages),
+            PanelState::Front,
+            "{name}: the transcript stays in front"
+        );
+        assert_eq!(
+            tabs_beside(&loaded, PaneId::Diff),
+            Some(vec![PaneId::Queue, PaneId::Diff]),
+            "{name}: the file was read"
+        );
+        assert!(!places.contains_key(&PaneId::Workflow), "{name}");
+    }
+
+    // Written by this version, then by an older one, which has the workflow
+    // elsewhere and does not know what else the file says.
+    let path = write_older("older_again", &older_layout(chat, shown), "{}");
+    let (loaded, places) = codemason_gui::dock::load_dock(&path);
+    codemason_gui::dock::save_dock(&path, &loaded, &places).expect("save");
+    let text = std::fs::read_to_string(&path).expect("read");
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("decode");
+    let file = value.as_object_mut().expect("a file");
+    file.retain(|key, _| key == "layout" || key == "hidden");
+    file.insert("layout".to_string(), older_layout(chat, shown));
+    std::fs::write(&path, value.to_string()).expect("write");
+    let (loaded, _) = codemason_gui::dock::load_dock(&path);
+    assert_eq!(
+        tabs_beside(&loaded, PaneId::Messages),
+        Some(CHAT_TABS.to_vec())
+    );
+}
+
+#[test]
+fn a_hidden_pane_does_not_come_back_beside_the_moved_workflow() {
+    let chat = r#"{"Tabs":{"panels":["Messages"],"active":0}}"#;
+    let right = r#"{"Tabs":{"panels":["Diff","Workflow"],"active":0}}"#;
+    let queue = format!("{{{}}}", place("Queue", "Workflow", r#""Workflow""#));
+    let path = write_older("older_queue", &older_layout(chat, right), &queue);
+    let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
+    sync_visibility(&mut layout, &mut hidden, |_| true).expect("show the queue");
+    let beside = tabs_beside(&layout, PaneId::Queue).expect("shown");
+    assert!(!beside.contains(&PaneId::Messages), "{beside:?}");
+}
+
+#[test]
+fn a_window_that_held_only_the_editor_is_gone() {
     let mut layout = default_layout();
-    let before = layout.clone();
-    let editor = PaneId::WorkflowEditor;
-    let home = layout.location(&editor).expect("docked");
     layout
         .apply(craft_ui::docking::Action::Float {
-            panel: editor,
+            panel: PaneId::Workflow,
             rect: [50.0, 50.0, 600.0, 400.0],
         })
         .expect("move out");
-    assert_eq!(layout.validate(), Ok(()));
-    assert!(layout.contains(&editor));
-    let root = layout.root.as_ref().expect("root");
-    assert_eq!(group_of(root, editor), None, "it floats");
-    layout
-        .apply(craft_ui::docking::Action::Move {
-            panel: editor,
-            anchor: PaneId::Messages,
-            placement: craft_ui::docking::Placement::Split(craft_ui::docking::Zone::Right),
-        })
-        .expect("move back");
+    let text = serde_json::to_string(&layout).expect("encode");
+    let text = text.replace(r#"["Workflow"]"#, r#"["WorkflowEditor"]"#);
+    let value = serde_json::from_str(&text).expect("decode");
+    let path = write_older("editor_window", &value, "{}");
+    let (loaded, _) = codemason_gui::dock::load_dock(&path);
+    assert_eq!(loaded.floating.len(), 0);
     assert_eq!(
-        layout.location(&editor).expect("docked").anchor,
-        home.anchor
+        tabs_beside(&loaded, PaneId::Messages),
+        Some(CHAT_TABS.to_vec())
     );
-    let root = layout.root.as_ref().expect("root");
     assert_eq!(
-        split_of(root, PaneId::Messages, editor),
-        split_of(
-            before.root.as_ref().expect("root"),
-            PaneId::Messages,
-            editor
-        )
+        tabs_beside(&loaded, PaneId::Diff),
+        Some(vec![PaneId::Queue, PaneId::Diff])
     );
 }
 
 #[test]
-fn older_layout_without_the_editor_loads() {
-    // As the version before saved it: the transcript alone above the prompt.
-    let mut saved = default_layout();
-    sync_visibility(&mut saved, &mut HiddenPanes::new(), |pane| {
-        pane != PaneId::Queue
-    })
-    .expect("hide the queue");
-    let mut value = serde_json::to_value(saved).expect("encode layout");
-    assert!(remove_editor(&mut value["root"]), "{value}");
-    let path = scratch_dir("before_editor").join("gui-layout.json");
-    assert!(!value.to_string().contains("WorkflowEditor"));
-    let queue = r#"{"Queue":{"floating":null,"anchor":"Diff",
-        "placement":{"Tab":{"before":"Diff"}},"size":null,"stack":null}}"#;
-    std::fs::write(&path, format!(r#"{{"layout":{value},"hidden":{queue}}}"#)).expect("write");
-    let (mut layout, mut hidden) = codemason_gui::dock::load_dock(&path);
-    assert!(!layout.contains(&PaneId::WorkflowEditor));
-    assert!(
-        hidden.contains_key(&PaneId::Queue),
-        "the file was read, not replaced by the default"
-    );
-    sync_visibility(&mut layout, &mut hidden, |_| true).expect("open");
-    let root = layout.root.as_ref().expect("root");
-    assert_eq!(
-        split_of(root, PaneId::Messages, PaneId::WorkflowEditor),
-        Some(SplitAxis::Horizontal)
-    );
-    assert_eq!(layout.panel_state(&PaneId::Messages), PanelState::Front);
-}
-
-/// Replaces the split of the transcript and the editor with the transcript.
-fn remove_editor(node: &mut serde_json::Value) -> bool {
-    let Some(split) = node.get_mut("Split") else {
-        return false;
-    };
-    let second = &split["second"]["Tabs"]["panels"];
-    if second == &serde_json::json!(["WorkflowEditor"]) {
-        *node = split["first"].take();
-        return true;
+fn the_place_that_a_person_gave_the_workflow_is_kept() {
+    use craft_ui::docking::{Action, Placement, Zone};
+    let (panel, anchor) = (PaneId::Workflow, PaneId::Messages);
+    let rect = [50.0, 50.0, 600.0, 400.0];
+    let placement = Placement::Split(Zone::Right);
+    for (name, action) in [
+        ("front", Action::Activate { panel }),
+        (
+            "beside",
+            Action::Move {
+                panel,
+                anchor,
+                placement,
+            },
+        ),
+        ("window", Action::Float { panel, rect }),
+    ] {
+        let path = scratch_dir(&format!("workflow_{name}")).join("gui-layout.json");
+        let mut layout = default_layout();
+        layout.apply(action).expect("move");
+        for _ in 0..2 {
+            codemason_gui::dock::save_dock(&path, &layout, &HiddenPanes::new()).expect("save");
+            let (loaded, _) = codemason_gui::dock::load_dock(&path);
+            assert_eq!(loaded, layout, "{name}");
+            assert_eq!(
+                loaded.panel_state(&panel),
+                PanelState::Front,
+                "{name}: also what is in front"
+            );
+        }
     }
-    remove_editor(&mut split["first"]) || remove_editor(&mut split["second"])
-}
-
-#[test]
-fn closing_with_unsaved_changes_keeps_the_pane() {
-    use codemason_app_core::app::workflow_editor::{Answer, Question};
-    use codemason_app_core::workflow_editor::{Document, StepKind};
-    use codemason_gui::dock::{close_in_app, pane_wanted};
-
-    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let _enter = runtime.enter();
-    let mut app = support::make_app();
-    let file = codemason_agent::workflow::WorkflowFile {
-        name: "flow".to_string(),
-        path: PathBuf::from("/project/.codemason/workflows/flow.json"),
-        scope: codemason_agent::workflow::Scope::Project,
-    };
-    app.workflow_editor.document = Some(Document::create(file, Vec::new()));
-    let editor = PaneId::WorkflowEditor;
-    assert!(!pane_wanted(&app, editor));
-    app.workflow_editor.shown = true;
-    assert!(pane_wanted(&app, editor));
-    assert!(app.change_workflow(|document| document.add_step(StepKind::Command)));
-
-    assert_eq!(close_in_app(&mut app, editor), None);
-    assert!(pane_wanted(&app, editor), "it asks first");
-    assert!(matches!(
-        app.workflow_editor.question,
-        Some(Question::Unsaved(_))
-    ));
-    app.answer_workflow_question(Answer::Discard);
-    assert!(!pane_wanted(&app, editor));
 }

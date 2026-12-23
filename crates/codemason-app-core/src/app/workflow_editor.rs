@@ -54,18 +54,23 @@ const STOPPED_BY_QUIT: &str = "Asking to quit stopped this. Open or run the work
 /// The state of the workflow editor.
 #[derive(Debug, Default)]
 pub struct WorkflowEditor {
-    /// Whether the pane is open.
-    pub shown: bool,
-    /// Set to bring the pane to the front; the frontend clears it.
+    /// Whether the editor is on screen: the Workflow tab is in front and shows
+    /// it. A hidden editor looks nothing up by itself.
+    pub(super) shown: bool,
+    /// Set to bring the editor to the front. Taken with
+    /// [`App::take_workflow_tab_request`].
     pub raise: bool,
-    /// Set as well when a person has just asked for what the pane shows, so that
-    /// it gets the keyboard; the frontend clears it. It is not set for what
-    /// comes up later, when they can be busy elsewhere.
+    /// Set as well when a person has just asked for what the editor shows, so
+    /// that it gets the keyboard. It is not set for what comes up later, when
+    /// they can be busy elsewhere.
     pub asked_for: bool,
-    /// The open workflow. Without one the pane is a start screen.
+    /// The open workflow. Without one the editor is a start screen.
     pub document: Option<Document>,
     /// The workflows that the start screen offers.
     pub found: Vec<WorkflowInfo>,
+    /// Whether [`Self::found`] was read before, so that it can be used while it
+    /// is read again.
+    is_listed: bool,
     /// One line for each file that the start screen cannot offer.
     pub unreadable: Vec<String>,
     /// What the person is asked. Answer it with
@@ -124,7 +129,7 @@ pub enum Question {
 /// What leaves the open document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
-    /// Close the editor.
+    /// Close the open file.
     Close,
     /// Open the workflow of this name.
     Open(String),
@@ -249,7 +254,7 @@ impl WorkflowEditor {
         self.is_committed() || (self.has_unsaved_changes() && self.discarded != contents)
     }
 
-    /// Bring the pane to the front, open or not.
+    /// Bring the editor to the front.
     const fn show(&mut self) {
         self.shown = true;
         self.raise = true;
@@ -265,15 +270,10 @@ impl WorkflowEditor {
         matches!(self.working(), Some(WorkKind::Save | WorkKind::Start))
     }
 
-    /// Show why something did not happen.
-    fn complain(&mut self, why: String) {
-        self.show();
-        self.error = Some(why);
-    }
-
-    /// Show why something did not happen, which also ends what was to follow.
+    /// Say why something did not happen, which also ends what was to follow. It
+    /// does not bring the editor to the front: only a question does.
     fn refuse(&mut self, why: String) {
-        self.complain(why);
+        self.error = Some(why);
         self.next = None;
     }
 
@@ -338,7 +338,8 @@ impl App {
         self.ask_to_leave_workflow(Next::New(name));
     }
 
-    /// Close the workflow editor, after asking about unsaved changes.
+    /// Close the open workflow, after asking about unsaved changes. The start
+    /// screen takes its place.
     pub fn close_workflow_editor(&mut self) {
         self.ask_to_leave_workflow(Next::Close);
     }
@@ -421,7 +422,7 @@ impl App {
         }
         if let Err(why) = self.edited_workflow_can_run() {
             // What waits for a save still does.
-            self.workflow_editor.complain(why);
+            self.workflow_editor.error = Some(why);
             return;
         }
         let Some(document) = self.workflow_editor.document.as_ref() else {
@@ -467,6 +468,18 @@ impl App {
     pub fn workflow_editor_busy(&self) -> bool {
         match self.workflow_editor.working() {
             Some(WorkKind::List | WorkKind::Read | WorkKind::Save | WorkKind::Start) => true,
+            Some(WorkKind::Lookup) | None => false,
+        }
+    }
+
+    /// Whether what the editor shows is still being read. While the start screen
+    /// reads its workflows again, those that it knows can be used.
+    #[must_use]
+    pub fn workflow_editor_reading(&self) -> bool {
+        let is_listed = self.workflow_editor.is_listed;
+        match self.workflow_editor.working() {
+            Some(WorkKind::List) => !is_listed,
+            Some(WorkKind::Read | WorkKind::Save | WorkKind::Start) => true,
             Some(WorkKind::Lookup) | None => false,
         }
     }
@@ -527,7 +540,7 @@ impl App {
     /// [`Self::leave_workflow`], because a person has just asked for `next`.
     pub(super) fn ask_to_leave_workflow(&mut self, next: Next) {
         self.leave_workflow(next);
-        // Not when the pane is closed, or has nothing to say.
+        // Not when the file is closed, or there is nothing to say.
         self.workflow_editor.asked_for = self.workflow_editor.raise;
     }
 
@@ -588,6 +601,23 @@ impl App {
             }
         }
         self.open_quit_confirmation();
+    }
+
+    /// Say whether the editor is on screen. Files can have come or gone while it
+    /// was not, so what it shows about them is then read again.
+    pub(super) fn note_workflow_editor_shown(&mut self, is_shown: bool) {
+        let was_shown = std::mem::replace(&mut self.workflow_editor.shown, is_shown);
+        if was_shown || !is_shown {
+            return;
+        }
+        self.workflow_editor.lookup_again = true;
+        // A window that is only drawn has no runtime, and nothing to read with.
+        if self.workflow_editor.document.is_none()
+            && !self.workflow_editor_busy()
+            && tokio::runtime::Handle::try_current().is_ok()
+        {
+            self.list_editable_workflows();
+        }
     }
 
     /// Read which workflows the start screen offers.
@@ -711,7 +741,8 @@ impl App {
     fn workflow_lookup_due(&self) -> bool {
         let editor = &self.workflow_editor;
         let on_disk = editor.document.as_ref().and_then(Document::saved_text);
-        on_disk.is_some()
+        editor.shown
+            && on_disk.is_some()
             && editor.work.is_none()
             && (editor.lookup_again
                 || editor
@@ -773,6 +804,7 @@ impl App {
             }
             Done::Listed(found, unreadable) => {
                 editor.found = found;
+                editor.is_listed = true;
                 editor.unreadable = unreadable;
             }
             Done::Opened(Ok(document)) => editor.document = Some(*document),

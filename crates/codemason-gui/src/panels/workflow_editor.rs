@@ -1,8 +1,8 @@
-//! The Editor pane ([`crate::dock::PaneId::WorkflowEditor`]): change a workflow
-//! file without writing JSON.
+//! The `Edit` side of the Workflow tab ([`super::workflow_tab`]): change a
+//! workflow file without writing JSON.
 //!
-//! From top to bottom: the workflow's name with what is to know about it, the
-//! buttons for the whole document, and then the palette that adds steps, the
+//! From top to bottom, below the tab's own header: what is to know about the
+//! workflow, the buttons for the whole document, and then the palette that adds steps, the
 //! list of steps, the graph ([`super::workflow_canvas`]) and the settings of what is
 //! selected. In a wide pane these four are side by side; else they are stacked
 //! and scroll. Without a document the pane is a start screen.
@@ -27,12 +27,14 @@ use codemason_app_core::workflow_editor::{Document, Edit, Issue, Selection, Seve
 use codemason_app_core::workflow_pane::Link;
 use egui::{Id, Key, Response, ScrollArea, Sense, Vec2};
 
-use keyboard::{list_id, name_id, pane_id, takes_keyboard};
-pub(crate) use keyboard::{request as request_keyboard, take_pane_keys, waits_for_keyboard};
+pub(crate) use keyboard::take_pane_keys;
+use keyboard::{list_id, name_id};
 
 use super::item_card::empty_state;
 use super::workflow::{APART_HEIGHT, StepList};
 use super::workflow_canvas::{Canvas, CanvasEvent, canvas};
+use super::workflow_tab::keyboard::{keep, pane_id, takes_keyboard};
+use super::workflow_tab::{header as tab_header, no_active_workflow};
 use crate::icons::{Icon, icon_label};
 use crate::material::button::{ButtonKind, HEIGHT, button};
 use crate::material::feedback::error_banner;
@@ -175,7 +177,7 @@ impl View {
     }
 }
 
-/// Draw the Editor pane, filling `ui`, and do what was asked for in it.
+/// Draw the `Edit` side of the Workflow tab, filling `ui`, and do what was asked for in it.
 ///
 /// # Arguments
 ///
@@ -184,13 +186,18 @@ impl View {
 /// * `palette` - the colours.
 pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
     let home = keyboard::home(app);
-    if home == pane_id() {
+    if home.control == pane_id() {
         // Nothing else can have the keyboard, and it must not go to the prompt.
         let pane = ui.interact(ui.max_rect(), pane_id(), Sense::click());
         takes_keyboard(ui, &pane);
     }
+    let middle = ui.max_rect().center().y;
+    let document = app.workflow_editor.document.as_ref();
+    let name = document.map_or("", |document| &document.file().name);
+    let header = tab_header(ui, app, palette, name);
     notices(ui, app, palette);
     let mut commands = Vec::new();
+    let top = ui.cursor().top() + space::SM;
     ScrollArea::vertical()
         .id_salt("workflow_editor_pane")
         .auto_shrink(false)
@@ -199,11 +206,14 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
                 .inner_margin(egui::Margin::same(space::SM as i8))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(space::SM);
-                    pane_body(ui, app, palette, &mut commands);
+                    pane_body(ui, app, palette, (top, middle), &mut commands);
                 });
         });
-    keyboard::keep(ui, app, home);
+    keep(ui, app, home);
 
+    if let Some(pressed) = header.pressed {
+        pressed.perform(ui.ctx(), app);
+    }
     let mut done = keyboard::pressed_commands(ui.ctx());
     done.append(&mut commands);
     if done.is_empty() || app.workflow_editor_blocked() {
@@ -309,8 +319,15 @@ fn notices(ui: &mut egui::Ui, app: &App, palette: &Palette) {
         });
 }
 
-/// The pane from top to bottom, below the [`notices`].
-fn pane_body(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec<Command>) {
+/// The pane from top to bottom, below the [`notices`]. `place` is where it begins
+/// and where the middle of the tab is, for [`no_active_workflow`].
+fn pane_body(
+    ui: &mut egui::Ui,
+    app: &App,
+    palette: &Palette,
+    place: (f32, f32),
+    commands: &mut Vec<Command>,
+) {
     let editor = &app.workflow_editor;
     ui.add_enabled_ui(!app.workflow_editor_blocked(), |ui| {
         if let Some(document) = &editor.document {
@@ -320,7 +337,7 @@ fn pane_body(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec
                 header(ui, app, document, palette, commands);
                 regions(ui, document, palette, commands);
             });
-        } else if app.workflow_editor_busy() {
+        } else if app.workflow_editor_reading() {
             paragraph(
                 ui,
                 READING,
@@ -328,6 +345,8 @@ fn pane_body(ui: &mut egui::Ui, app: &App, palette: &Palette, commands: &mut Vec
                 rgb(palette.m3.on_surface_variant),
             );
         } else {
+            let (top, middle) = place;
+            no_active_workflow(ui, palette, top, middle);
             start_screen(ui, app, palette, commands);
         }
     });
@@ -466,7 +485,7 @@ const fn severity_icon(severity: Severity) -> Icon {
     }
 }
 
-/// What is open and how it stands, and the buttons for all of it.
+/// How the workflow stands, and the buttons for all of it.
 fn header(
     ui: &mut egui::Ui,
     app: &App,
@@ -474,15 +493,6 @@ fn header(
     palette: &Palette,
     commands: &mut Vec<Command>,
 ) {
-    let ink = rgb(palette.m3.on_surface);
-    line(
-        ui,
-        palette,
-        &document.file().name,
-        text_size::LARGE,
-        ink,
-        Weight::Strong,
-    );
     let facts = |ui: &mut egui::Ui| {
         let (icon, text) = count(document.issues().iter()).map_or_else(
             || (Icon::Check, NO_PROBLEMS.to_string()),

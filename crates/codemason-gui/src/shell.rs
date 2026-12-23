@@ -77,6 +77,7 @@ use crate::panels::queue::queue_ui;
 use crate::panels::sessions::SessionsView;
 use crate::panels::status_bar::status_bar_ui;
 use crate::panels::tasks::tasks_ui;
+use crate::panels::workflow_tab;
 use crate::platform::clipboard;
 use crate::platform::files::{self, FileDialogs};
 use crate::platform::menu::{self, MenuAction};
@@ -120,6 +121,9 @@ pub struct Shell {
     /// tab, so a panel app-core turned on (`Alt+L`, `/log`, ...) is told from
     /// a tab the user picked.
     left_tab_shown: Option<PaneId>,
+    /// The pane whose window, if it was moved to one, comes to the front of the
+    /// others when the dock is drawn next.
+    raised: Option<PaneId>,
     /// Toggle chords that close panes closed from the dock's chrome, run
     /// through `App::handle_key` after drawing.
     close_keys: Vec<KeyInput>,
@@ -203,6 +207,7 @@ impl Shell {
             layout_dirty: false,
             key_panes: BTreeSet::new(),
             left_tab_shown: None,
+            raised: None,
             close_keys: Vec::new(),
             left_tab_keys: Vec::new(),
             theme: ThemeApplier::default(),
@@ -839,27 +844,21 @@ impl Shell {
             Ok(false) => {}
             Err(err) => tracing::warn!(%err, "dock visibility sync failed"),
         }
-        // Asked for again while another tab of its group covers it.
-        let raised = [
-            (&mut self.app.workflow_pane.raise, PaneId::Workflow),
-            (&mut self.app.workflow_editor.raise, PaneId::WorkflowEditor),
-        ];
-        for (raise, pane) in raised {
-            if !std::mem::take(raise) {
-                continue;
-            }
-            match dock::bring_to_front(&mut self.layout, pane) {
-                Ok(true) => {
-                    self.layout_dirty = true;
-                    ctx.request_repaint();
-                }
-                Ok(false) => {}
-                Err(err) => tracing::debug!(?pane, %err, "pane not brought to front"),
+        if let Some(request) = self.app.take_workflow_tab_request() {
+            self.bring_to_front(ctx, PaneId::Workflow);
+            if request.gets_keyboard {
+                workflow_tab::keyboard::request(ctx, &mut self.app);
             }
         }
-        if std::mem::take(&mut self.app.workflow_editor.asked_for) {
-            crate::panels::workflow_editor::request_keyboard(ctx, &mut self.app);
+        // Jump to the end, and the research chip.
+        if crate::panels::messages::is_scroll_requested(ctx) {
+            self.bring_to_front(ctx, PaneId::Messages);
         }
+        let is_front = |pane| self.layout.panel_state(&pane) == PanelState::Front;
+        if !is_front(PaneId::Messages) {
+            dialogs::context_menu::clear_transcript_area(ctx);
+        }
+        self.app.note_workflow_tab_front(is_front(PaneId::Workflow));
         // A layout loaded with the sidebar hidden kept the fixed tabs where
         // they were; pin them as soon as the sidebar is back.
         match dock::pin_left_tabs(&mut self.layout, &mut self.hidden) {
@@ -872,6 +871,32 @@ impl Shell {
         }
         self.front_key_panes(ctx);
         self.sync_pinned_tabs(ctx);
+    }
+
+    /// Bring `pane` to the front of its tab group, and its window, if it was
+    /// moved to one, before the others.
+    fn bring_to_front(&mut self, ctx: &egui::Context, pane: PaneId) {
+        match dock::bring_to_front(&mut self.layout, pane) {
+            Ok(true) => {
+                self.layout_dirty = true;
+                ctx.request_repaint();
+            }
+            Ok(false) => {}
+            Err(err) => tracing::debug!(?pane, %err, "pane not brought to front"),
+        }
+        self.raised = Some(pane);
+    }
+
+    /// Go to the transcript or to the workflow: its tab comes to the front, and
+    /// what is typed goes to the prompt or to the workflow.
+    fn go_to_tab(&mut self, ctx: &egui::Context, tab: PaneId) {
+        self.bring_to_front(ctx, tab);
+        if tab == PaneId::Workflow {
+            workflow_tab::keyboard::take(ctx, &mut self.app);
+        } else {
+            workflow_tab::keyboard::give_up(ctx, &mut self.app);
+        }
+        ctx.request_repaint();
     }
 
     /// Keep the left column's front tab in step with the App's panel flags.
@@ -1233,6 +1258,8 @@ impl Shell {
         // recorded again below, from whichever of its panes draws a body.
         crate::dock_tabs::install(ui.ctx());
         crate::dock_tabs::clear_strip(ui.ctx());
+        let raised = self.raised.take();
+        let mut go_to = None;
         let Self {
             app,
             messages,
@@ -1250,12 +1277,25 @@ impl Shell {
         let autofix_tab = crate::panels::autofix::tab_title(app);
         let tasks_tab = crate::panels::tasks::tab_title(app);
         let memory_tab = crate::panels::memory::tab_title(app);
+        // What waits for a person is said in the title of its tab, which can be
+        // covered by the other one.
+        let with_notice = |pane: PaneId, notice: Option<&str>| match notice {
+            Some(notice) => format!("{} ({notice})", pane.label()),
+            None => pane.label().to_string(),
+        };
+        let is_covered = layout.panel_state(&PaneId::Messages) != PanelState::Front;
+        let asks = !app.session.questions.is_empty() || app.session.plan_approval_pending.is_some();
+        let answer = (is_covered && asks).then_some("answer needed");
+        let transcript_title = with_notice(PaneId::Messages, answer);
+        let workflow_title = with_notice(PaneId::Workflow, app.workflow_tab_notice());
         let title = |pane: &PaneId| match pane {
             PaneId::Sessions => sessions_tab.clone(),
             PaneId::Context => context_tab.clone(),
             PaneId::Autofix => autofix_tab.clone(),
             PaneId::Tasks => tasks_tab.clone(),
             PaneId::Memory => memory_tab.clone(),
+            PaneId::Messages => transcript_title.clone(),
+            PaneId::Workflow => workflow_title.clone(),
             other => other.label().to_string(),
         };
         let mut content =
@@ -1309,15 +1349,14 @@ impl Shell {
                     PaneId::Autofix => autofix_ui(ui, app, palette),
                     PaneId::Queue => placeholder(ui, *pane),
                     PaneId::Diff => crate::panels::diff::diff_pane_ui(ui, app, palette),
-                    PaneId::Workflow => {
-                        crate::panels::workflow::workflow_ui(ui, app, palette);
-                    }
-                    PaneId::WorkflowEditor => {
-                        crate::panels::workflow_editor::workflow_editor_ui(ui, app, palette);
-                    }
+                    PaneId::Workflow => workflow_tab::workflow_tab_ui(ui, app, palette),
                 }
             });
-        let output = DockArea::new(egui::Id::unique("codemason_dock")).show_customized(
+        let mut area = DockArea::new(egui::Id::unique("codemason_dock"));
+        if let Some(pane) = raised {
+            area = area.raise_panel(pane);
+        }
+        let output = area.show_customized(
             ui,
             layout,
             &style,
@@ -1348,7 +1387,10 @@ impl Shell {
                     ui.ctx().request_repaint();
                 }
                 other => {
-                    let activating = matches!(other, Action::Activate { .. });
+                    let activated = match other {
+                        Action::Activate { panel } => Some(panel),
+                        _ => None,
+                    };
                     match self.layout.apply(other) {
                         Ok(_) => self.layout_dirty = true,
                         Err(err) => tracing::debug!(%err, "dock action rejected"),
@@ -1358,12 +1400,18 @@ impl Shell {
                     // frame, so the panel the user is looking at is the one the
                     // flags say. See `sync_pinned_tabs` for the hide side
                     // effects the toggle chords carry.
-                    if activating {
+                    if let Some(PaneId::Messages | PaneId::Workflow) = activated {
+                        go_to = activated;
+                    }
+                    if activated.is_some() {
                         self.left_tab_keys
                             .push(tab_click_keys(&self.layout, &self.app));
                     }
                 }
             }
+        }
+        if let Some(tab) = go_to {
+            self.go_to_tab(ui.ctx(), tab);
         }
         sessions_rect
     }
@@ -1753,6 +1801,8 @@ impl Shell {
             return;
         }
         match id {
+            "view.transcript" => self.go_to_tab(ctx, PaneId::Messages),
+            "view.workflow" => self.go_to_tab(ctx, PaneId::Workflow),
             "prompt.editor" => self.external_edit.start(ctx, &mut self.app),
             _ => tracing::debug!(action = id, "no handler for the action"),
         }

@@ -6631,6 +6631,7 @@ impl App {
             }
             "workflow.view" => {
                 self.open_workflow_pane(None);
+                self.workflow_pane.asked_for = true;
                 true
             }
             "model.cycle_recent" => {

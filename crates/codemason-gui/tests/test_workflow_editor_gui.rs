@@ -18,6 +18,7 @@ use codemason_app_core::app::workflow_editor::{Answer, Question};
 use codemason_app_core::workflow_editor::{Document, Selection};
 use codemason_gui::Shell;
 use codemason_gui::dialogs;
+use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
 use codemason_gui::panels::workflow_editor::{
@@ -26,6 +27,7 @@ use codemason_gui::panels::workflow_editor::{
     workflow_editor_ui,
 };
 use craft_keymap::Platform;
+use craft_ui::docking::{Action, Layout, PanelState, Placement, Zone};
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 use egui_kittest::Harness;
@@ -69,6 +71,24 @@ fn rig() -> Rig {
 
 /// [`rig`] with a runtime of the test's own.
 fn rig_on(runtime: tokio::runtime::Runtime) -> Rig {
+    rig_in(runtime, &default_layout())
+}
+
+/// [`rig_on`] with the Workflow tab moved to the right of the transcript, so that
+/// both are in sight.
+fn rig_beside(runtime: tokio::runtime::Runtime) -> Rig {
+    let mut layout = default_layout();
+    let beside = Action::Move {
+        panel: PaneId::Workflow,
+        anchor: PaneId::Messages,
+        placement: Placement::Split(Zone::Right),
+    };
+    layout.apply(beside).expect("move");
+    rig_in(runtime, &layout)
+}
+
+/// [`rig_on`] with this layout of the window.
+fn rig_in(runtime: tokio::runtime::Runtime, layout: &Layout<PaneId>) -> Rig {
     let config = support::scratch_global_config("{}");
     let dir = crate::scratch_tempdir("workflow-editor-");
     // Without it the folder of the checkout around `target/temp` is found.
@@ -85,7 +105,10 @@ fn rig_on(runtime: tokio::runtime::Runtime) -> Rig {
     };
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
+    let layout_file = dir.path().join("gui-layout.json");
+    save_dock(&layout_file, layout, &HiddenPanes::new()).expect("save layout");
     let shell = Shell::new(app)
+        .with_layout_file(layout_file)
         .with_keymap(default_keymap(Platform::Linux))
         .with_sources(events, logs, runtime.handle().clone())
         // It writes into the prompt, if it is ever started.
@@ -110,9 +133,21 @@ fn open() -> Rig {
     open_with(&flow())
 }
 
+/// [`rig_beside`] with the workflow [`flow`] open.
+fn open_beside() -> Rig {
+    open_in(
+        rig_beside(tokio::runtime::Runtime::new().expect("tokio runtime")),
+        &flow(),
+    )
+}
+
 /// [`rig`] with `workflow` open, which is called `flow`.
 fn open_with(workflow: &Value) -> Rig {
-    let mut rig = rig();
+    open_in(rig(), workflow)
+}
+
+/// `rig` with `workflow` open, which is called `flow`.
+fn open_in(mut rig: Rig, workflow: &Value) -> Rig {
     rig.write("flow", &workflow.to_string());
     rig.act(|app| app.edit_workflow("flow".to_string()));
     rig.settle();
@@ -373,7 +408,7 @@ fn build_a_workflow_by_keyboard() {
     rig.type_text("/workflow new demo");
     // The first Enter can belong to the completion of the command.
     for _ in 0..2 {
-        if !rig.app().workflow_editor.shown {
+        if !rig.app().session.input.is_empty() {
             rig.press(Key::Enter);
         }
     }
@@ -921,13 +956,15 @@ fn leaving_the_pane_gives_the_keyboard_up() {
     rig.type_text("hello");
     assert_eq!(rig.app().session.input, "hello");
 
-    // A pane that is hidden and shown again does not claim it.
+    // A tab that was covered and comes back by itself does not claim it.
     rig.click(ADD_AGENT);
     assert!(rig.list_has_focus());
-    rig.app_mut().workflow_editor.shown = false;
+    rig.press_with(Modifiers::ALT, Key::Num1);
     rig.harness.run_steps(20);
-    rig.app_mut().workflow_editor.shown = true;
+    assert!(!rig.is_shown(STEPS_LABEL));
+    rig.app_mut().workflow_editor.raise = true;
     rig.harness.run_steps(20);
+    assert!(rig.is_shown(STEPS_LABEL));
     rig.type_text(" again");
     assert!(rig.app().session.input.contains("again"));
 }
@@ -946,17 +983,14 @@ fn a_click_elsewhere_gives_the_keyboard_up() {
     };
     // Between the title and the buttons of the window.
     let empty = |_: &Rig| Pos2::new(1000.0, 30.0);
-    // Its tab is not in the pane.
-    let own_tab = |rig: &Rig| rig.node_rect(Role::Tab, "Editor").center();
-    let places: [(&str, &dyn Fn(&Rig) -> Pos2); 5] = [
+    let places: [(&str, &dyn Fn(&Rig) -> Pos2); 4] = [
         ("the transcript", &transcript),
         ("another tab", &other_tab),
         ("a session", &session),
         ("an empty place", &empty),
-        ("the tab of the pane", &own_tab),
     ];
     for (what, place) in places {
-        let mut rig = open();
+        let mut rig = open_beside();
         rig.show_sessions();
         for from_card in [false, true] {
             rig.select_build();
@@ -973,7 +1007,7 @@ fn a_click_elsewhere_gives_the_keyboard_up() {
 
 #[test]
 fn a_key_typed_right_after_a_click_elsewhere_goes_to_the_prompt() {
-    let mut rig = open();
+    let mut rig = open_beside();
     rig.select_build();
     let at = rig.node_rect(Role::Log, "Messages").center();
     rig.harness.hover_at(at);
@@ -991,13 +1025,13 @@ fn a_key_typed_right_after_a_click_elsewhere_goes_to_the_prompt() {
 #[test]
 fn tab_out_of_the_pane_gives_the_keyboard_up() {
     for shift in [false, true] {
-        let mut rig = open();
+        let mut rig = open_beside();
         rig.select_build();
         let modifiers = Modifiers {
             shift,
             ..Modifiers::NONE
         };
-        let pane = Rect::everything_right_of(rig.node_rect(Role::Tab, "Editor").left());
+        let pane = Rect::everything_right_of(rig.node_rect(Role::Tab, "Workflow").left());
         let is_outside = |rig: &Rig| {
             let focused = rig.harness.ctx.memory(|m| m.focused());
             let widget = focused.and_then(|id| rig.harness.ctx.read_response(id));
@@ -1058,8 +1092,7 @@ fn a_command_that_fills_the_prompt_gets_the_keyboard() {
 fn a_dialog_that_focuses_the_prompt_as_it_closes_gives_it_the_keyboard() {
     let prompt = codemason_gui::panels::prompt::prompt_id();
     let palette = palette("document-light");
-    let mut app = open_document();
-    app.workflow_editor.shown = true;
+    let app = open_document();
     // The window's prompt cannot be used while a dialog is open, and egui drops
     // a focus that such a field gets, so this one stands in for it.
     let mut harness = Harness::builder()
@@ -1484,7 +1517,7 @@ fn keys_right_after_the_focus_moved_act_on_the_new_card() {
 
 #[test]
 fn keys_that_wait_do_not_follow_the_keyboard_out_of_the_pane() {
-    let mut rig = open();
+    let mut rig = open_beside();
     rig.app_mut().session.input = "draft".to_string();
     rig.app_mut().session.input_cursor = 5;
     rig.select_build();
@@ -1563,7 +1596,7 @@ fn opening_the_editor_gives_it_the_keyboard() {
     rig.act(App::close_workflow_editor);
     rig.act(|app| app.answer_workflow_question(Answer::Discard));
     rig.harness.run_steps(20);
-    assert!(!rig.app().workflow_editor.shown);
+    assert!(rig.app().workflow_editor.document.is_none());
     rig.run_in_palette("Edit Workflow", |id| id.ends_with("workflow.edit"));
     rig.settle();
     assert!(rig.name_has_focus(), "the start screen");
@@ -1608,7 +1641,7 @@ fn opening_does_not_take_the_keyboard_from_someone_who_went_on() {
             .enable_all()
             .max_blocking_threads(1)
             .build();
-        let mut rig = rig_on(runtime.expect("tokio runtime"));
+        let mut rig = rig_beside(runtime.expect("tokio runtime"));
         rig.show_sessions();
         rig.harness
             .get_by_role_and_label(Role::Button, "Collapse all expanded blocks")
@@ -1680,7 +1713,7 @@ fn an_opened_editor_gets_the_keyboard_after_a_dialog_and_from_the_sidebar() {
 
 #[test]
 fn a_question_takes_the_keyboard_only_from_someone_who_asked() {
-    let mut rig = open();
+    let mut rig = open_beside();
     rig.click(ADD_AGENT);
     rig.run_command("/quit");
     rig.harness.run_steps(3);
@@ -1751,8 +1784,7 @@ fn escape_ends_a_drag_and_not_the_turn() {
 
 #[test]
 fn narrow_pane_keeps_every_control_reachable() {
-    let mut app = open_document();
-    app.workflow_editor.shown = true;
+    let app = open_document();
     let palette = palette("document-light");
     let size = vec2(280.0, 500.0);
     let mut harness = Harness::builder()
@@ -1801,8 +1833,7 @@ fn narrow_pane_keeps_every_control_reachable() {
 
 #[test]
 fn errors_stay_in_sight_in_a_narrow_pane() {
-    let mut app = open_document();
-    app.workflow_editor.shown = true;
+    let app = open_document();
     let palette = palette("document-light");
     let size = vec2(280.0, 500.0);
     let mut harness = Harness::builder().with_size(size).build_ui_state(
@@ -1871,7 +1902,7 @@ fn long_and_odd_text_is_literal_and_whole_on_hover() {
         "**bold** [link](http://example.com) {}",
         "long ".repeat(200)
     );
-    rig.app_mut().workflow_editor.shown = true;
+    rig.app_mut().workflow_editor.raise = true;
     rig.app_mut().workflow_editor.error = Some(long.clone());
     rig.harness.run_steps(20);
     let shown: String = format!("{}...", long.chars().take(600).collect::<String>());
@@ -1908,27 +1939,9 @@ fn an_image_pasted_in_the_pane_is_not_attached_to_the_chat() {
 
 #[test]
 fn opening_again_brings_a_covered_pane_to_the_front() {
-    use codemason_gui::dock::{PaneId, default_layout, save_layout};
-    use craft_ui::docking::{Action, PanelState, Placement};
-
-    let dir = crate::scratch_tempdir("workflow-editor-layout-");
-    let path = dir.path().join("gui-layout.json");
-    let mut layout = default_layout();
-    let beside_chat = Action::Move {
-        panel: PaneId::WorkflowEditor,
-        anchor: PaneId::Messages,
-        placement: Placement::Tab { before: None },
-    };
-    layout.apply(beside_chat).expect("move");
-    let chat = PaneId::Messages;
-    layout
-        .apply(Action::Activate { panel: chat })
-        .expect("cover");
-    save_layout(&path, &layout).expect("save");
     let mut app = open_document();
-    app.workflow_editor.shown = true;
     app.sidebar.visible = false;
-    let shell = Shell::new(app).with_layout_file(path);
+    let shell = Shell::new(app);
     let mut harness = Harness::builder()
         .with_size(WINDOW)
         .allow_missing_glyphs()
@@ -1936,7 +1949,7 @@ fn opening_again_brings_a_covered_pane_to_the_front() {
     harness.run_steps(3);
     let state = |harness: &Harness<'_, Shell>| {
         let layout = harness.state().layout();
-        layout.panel_state(&PaneId::WorkflowEditor)
+        layout.panel_state(&PaneId::Workflow)
     };
     assert_eq!(state(&harness), PanelState::Open, "covered");
     harness.state_mut().app_mut().workflow_editor.raise = true;

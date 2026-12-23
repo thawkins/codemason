@@ -867,5 +867,7 @@ mod test_workflow_document;
 mod test_workflow_editor;
 #[path = "test_workflow_pane.rs"]
 mod test_workflow_pane;
+#[path = "test_workflow_tab.rs"]
+mod test_workflow_tab;
 #[path = "test_wrap_it.rs"]
 mod test_wrap_it;

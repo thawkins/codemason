@@ -419,6 +419,8 @@ mod test_workflow_canvas;
 mod test_workflow_editor_gui;
 #[path = "test_workflow_panel_gui.rs"]
 mod test_workflow_panel_gui;
+#[path = "test_workflow_tabs_gui.rs"]
+mod test_workflow_tabs_gui;
 #[path = "test_wrap_it_confirmation_gui.rs"]
 mod test_wrap_it_confirmation_gui;
 

@@ -166,6 +166,7 @@ pub mod undo;
 mod windows;
 pub mod workflow_editor;
 mod workflow_pane;
+mod workflow_tab;
 
 /// Test hook: drive one pass of the shared sub-agent launch poll
 /// (`tests/test_slash_commands.rs`, `tests/test_misc_modules_deep.rs`) without

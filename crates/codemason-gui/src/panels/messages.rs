@@ -2839,6 +2839,23 @@ fn take_scroll_to_bottom(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the transcript was asked to go somewhere and has not been drawn since.
+///
+/// # Arguments
+///
+/// * `ctx` - the context whose memory holds the request.
+///
+/// # Returns
+///
+/// `true` until the next [`MessagesView::show_messages`].
+#[must_use]
+pub fn is_scroll_requested(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<bool>(scroll_to_bottom_id()).is_some()
+            || d.get_temp::<String>(scroll_to_research_id()).is_some()
+    })
+}
+
 /// egui id of the collapse epoch: a counter [`collapse_all`] bumps, which
 /// closes every disclosure row that has not been opened since.
 fn collapse_epoch_id() -> egui::Id {

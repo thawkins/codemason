@@ -15,18 +15,20 @@ use codemason_app_core::app::App;
 use codemason_app_core::workflow_pane::{RunView, WorkflowPaneAction};
 use codemason_gui::Shell;
 use codemason_gui::dialogs::workflow_cancel::{self, CONFIRM_CANCEL_RUN, KEEP_RUN};
-use codemason_gui::dock::PaneId;
+use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::material::step_card;
 use codemason_gui::panels::workflow::{
-    ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, LIST_STALE, NO_RUNS,
-    NOTE_LABEL, OPEN_SESSION, REJECT, RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
+    ALREADY_DECIDED, APPROVE, CANCEL_RUN, DECISION_NEEDS_RESUME, FIT, LIST_STALE, NOTE_LABEL,
+    OPEN_SESSION, REJECT, RESUME, RUN_LABEL, STALE, STEPS_LABEL, workflow_ui,
 };
+use codemason_gui::panels::workflow_tab::NO_ACTIVE_WORKFLOW;
 use codemason_storage::{
     DecideOutcome, NewWorkflowRun, WorkflowRunRow, WorkflowRunStatus, WorkflowStepRow,
     WorkflowStepStatus,
 };
 use craft_keymap::Platform;
+use craft_ui::docking::{Action, Layout, Placement, Zone};
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
@@ -154,6 +156,24 @@ fn rig() -> Rig {
 
 /// [`rig`], with this heartbeat for the owner of both runs.
 fn rig_with(heartbeat: i64) -> Rig {
+    rig_in(heartbeat, &default_layout())
+}
+
+/// [`rig`], with the Workflow tab moved to the right of the transcript, where a
+/// divider follows it.
+fn rig_beside() -> Rig {
+    let mut layout = default_layout();
+    let beside = Action::Move {
+        panel: PaneId::Workflow,
+        anchor: PaneId::Messages,
+        placement: Placement::Split(Zone::Right),
+    };
+    layout.apply(beside).expect("move");
+    rig_in(ALIVE, &layout)
+}
+
+/// [`rig_with`] this layout of the window.
+fn rig_in(heartbeat: i64, layout: &Layout<PaneId>) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
     let dir = crate::scratch_tempdir("workflow-pane-");
     let app = {
@@ -171,7 +191,10 @@ fn rig_with(heartbeat: i64) -> Rig {
     };
     let (_events_tx, events) = tokio::sync::mpsc::unbounded_channel();
     let (_logs_tx, logs) = codemason_app_core::log_channel::tui_log_channel(64);
+    let layout_file = dir.path().join("gui-layout.json");
+    save_dock(&layout_file, layout, &HiddenPanes::new()).expect("save layout");
     let shell = Shell::new(app)
+        .with_layout_file(layout_file)
         .with_keymap(default_keymap(Platform::Linux))
         .with_sources(events, logs, runtime.handle().clone());
     let harness = Harness::builder()
@@ -438,7 +461,7 @@ fn on_a_divider(rig: &Rig) -> bool {
 fn enter_on_the_divider_after_the_pane_does_not_send_the_draft() {
     // From the last button, and from the note field of a decided approval.
     for decided in [false, true] {
-        let mut rig = rig();
+        let mut rig = rig_beside();
         rig.type_draft();
         if decided {
             rig.tab_to(Role::MultilineTextInput, NOTE_LABEL);
@@ -456,7 +479,7 @@ fn enter_on_the_divider_after_the_pane_does_not_send_the_draft() {
 
 #[test]
 fn a_divider_keeps_its_arrows_and_leaves_typing_to_the_prompt() {
-    let mut rig = rig();
+    let mut rig = rig_beside();
     rig.type_draft();
     rig.tab_to(Role::Button, REJECT);
     rig.press(Key::Tab);
@@ -657,10 +680,8 @@ fn cancel_question_closes_when_another_run_is_shown() {
 #[test]
 fn open_session_focuses_the_step_session() {
     let mut rig = rig();
-    rig.harness
-        .get_by_role_and_label(Role::ListBoxOption, "build, agent, done")
-        .click();
-    rig.harness.run_steps(3);
+    rig.tab_to(Role::ListBox, STEPS_LABEL);
+    rig.press(Key::Home);
     assert_eq!(rig.selected(), Some("build"));
     rig.click(OPEN_SESSION);
     let app = rig.app();
@@ -687,7 +708,8 @@ fn another_run_is_chosen_in_the_picker() {
 #[test]
 fn opening_the_pane_again_brings_it_to_the_front() {
     let mut rig = rig();
-    rig.harness.state_mut().app_mut().diff_pane.shown = true;
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::ALT, Key::Num1);
     rig.harness.run_steps(3);
     let front = |rig: &Rig| rig.harness.state().layout().panel_state(&PaneId::Workflow);
     assert_eq!(front(&rig), craft_ui::docking::PanelState::Open, "covered");
@@ -704,29 +726,21 @@ fn a_pane_shown_again_does_not_take_the_keyboard() {
     let mut rig = rig();
     rig.type_draft();
     rig.tab_to(Role::Button, APPROVE);
-    // Another pane covers it, and its button goes away meanwhile.
-    rig.harness.state_mut().app_mut().diff_pane.shown = true;
+    // The transcript covers it, and its button goes away meanwhile.
+    rig.harness
+        .key_press_modifiers(egui::Modifiers::ALT, Key::Num1);
     rig.harness.run_steps(3);
     let front = |rig: &Rig| rig.harness.state().layout().panel_state(&PaneId::Workflow);
     assert_eq!(front(&rig), craft_ui::docking::PanelState::Open, "covered");
-    rig.approve_elsewhere("accept");
+    let prompt = Some(codemason_gui::panels::prompt::prompt_id());
     let focused = |rig: &Rig| rig.harness.ctx.memory(|m| m.focused());
-    assert_eq!(focused(&rig), None);
+    assert_eq!(focused(&rig), prompt);
 
     rig.harness.state_mut().app_mut().workflow_pane.raise = true;
+    rig.approve_elsewhere("accept");
     rig.harness.run_steps(3);
     assert_eq!(front(&rig), craft_ui::docking::PanelState::Front);
-    assert_eq!(focused(&rig), None, "nobody gave it the keyboard");
-}
-
-#[test]
-fn closing_the_pane_clears_its_flag() {
-    let mut app = support::make_app();
-    app.workflow_pane.shown = true;
-    assert!(codemason_gui::dock::pane_wanted(&app, PaneId::Workflow));
-    assert!(codemason_gui::dock::close_in_app(&mut app, PaneId::Workflow).is_none());
-    assert!(!app.workflow_pane.shown);
-    assert!(!codemason_gui::dock::pane_wanted(&app, PaneId::Workflow));
+    assert_eq!(focused(&rig), prompt, "nobody gave it the keyboard");
 }
 
 // ------------------------------------------------------------ the pane alone
@@ -1027,7 +1041,7 @@ fn earlier_attempts_open_and_close() {
 #[test]
 fn empty_and_error_states() {
     let harness = pane(WIDE, |_| {});
-    harness.get_by_label(NO_RUNS);
+    harness.get_by_label(NO_ACTIVE_WORKFLOW);
 
     let harness = pane(WIDE, |app| {
         let steps = vec![attempt("build", 1, WorkflowStepStatus::Running, None)];

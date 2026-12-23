@@ -30,7 +30,7 @@ use crate::workflow_pane::{
 const LISTED_RUNS: usize = 20;
 
 impl App {
-    /// Show the workflow pane.
+    /// Show a run in the Workflow tab, which comes to the front.
     ///
     /// # Arguments
     ///
@@ -39,6 +39,9 @@ impl App {
     pub fn open_workflow_pane(&mut self, run: Option<String>) {
         self.workflow_pane.shown = true;
         self.workflow_pane.raise = true;
+        // What was asked for last is what is shown.
+        self.workflow_editor.raise = false;
+        self.workflow_editor.asked_for = false;
         self.workflow_pane.select(run);
         self.refresh_workflow_pane();
     }
@@ -90,9 +93,10 @@ impl App {
         }
         let service = self.workflow_service();
         let asked = self.workflow_pane.selected_run.clone();
+        let is_opened = self.workflow_pane.is_opened;
         let slot = Arc::clone(&self.workflow_pane.slot);
         runtime.spawn(async move {
-            let read = read_pane(service, asked, folder).await;
+            let read = read_pane(service, asked, is_opened, folder).await;
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(read);
         });
     }
@@ -337,8 +341,14 @@ pub(super) async fn continued(service: &WorkflowService, handle: RunHandle) -> A
     }
 }
 
-/// Read the list of runs and the run `asked` for, and build its view.
-async fn read_pane(service: WorkflowService, asked: Option<String>, folder: PathBuf) -> PaneRead {
+/// Read the list of runs and the run `asked` for, and build its view. Unless a
+/// run `is_opened`, only one in progress is chosen from the list.
+async fn read_pane(
+    service: WorkflowService,
+    asked: Option<String>,
+    is_opened: bool,
+    folder: PathBuf,
+) -> PaneRead {
     let service = Arc::new(service);
     let runs = service.run_heads(LISTED_RUNS).await;
     let runs = runs.map_err(|e| e.to_string());
@@ -348,12 +358,13 @@ async fn read_pane(service: WorkflowService, asked: Option<String>, folder: Path
         // One damaged run in the list must not hide the run asked for.
         (Ok(_) | Err(_), _) => {
             let listed = runs.as_deref().unwrap_or_default();
-            let run = read_run(&service, asked.as_deref(), listed).await;
+            let run = read_run(&service, asked.as_deref(), is_opened, listed).await;
             run.map_err(|e| e.to_string())
         }
     };
     PaneRead {
         asked,
+        is_opened,
         folder,
         runs,
         run,
@@ -361,10 +372,12 @@ async fn read_pane(service: WorkflowService, asked: Option<String>, folder: Path
 }
 
 /// Read the run `asked` for, or without one the newest run of the service's
-/// folder. `Ok(None)` when that folder has no run.
+/// folder, which must be in progress unless a run `is_opened`. `Ok(None)` when
+/// that folder has none.
 async fn read_run(
     service: &Arc<WorkflowService>,
     asked: Option<&str>,
+    is_opened: bool,
     runs: &[RunHead],
 ) -> Result<Option<RunView>, WorkflowError> {
     let report = match asked {
@@ -372,6 +385,10 @@ async fn read_run(
         None => {
             // `status(None)` compares the folder as stored, so a run stored
             // with another spelling of it is found only among the newest.
+            let runs: Vec<&RunHead> = runs
+                .iter()
+                .filter(|run| is_opened || is_in_progress(run.status))
+                .collect();
             let folders: Vec<String> = runs.iter().map(|run| run.working_dir.clone()).collect();
             let newest = blocking(service, move |service| {
                 folders
@@ -380,6 +397,9 @@ async fn read_run(
             })
             .await?;
             let newest = newest.and_then(|at| runs.get(at));
+            if newest.is_none() && !is_opened {
+                return Ok(None);
+            }
             match service.status(newest.map(|run| run.id.as_str())).await {
                 Ok(report) => report,
                 // Without a run named, this only says that there is none.
@@ -393,6 +413,17 @@ async fn read_run(
         RunView::new(report, own_folder)
     });
     Ok(Some(view.await?))
+}
+
+/// Whether a run that stands like this goes on, or waits for a decision to.
+const fn is_in_progress(status: DisplayStatus) -> bool {
+    match status {
+        DisplayStatus::Running | DisplayStatus::Waiting => true,
+        DisplayStatus::Interrupted
+        | DisplayStatus::Completed
+        | DisplayStatus::Failed
+        | DisplayStatus::Cancelled => false,
+    }
 }
 
 /// Run `work`, which resolves paths or arranges a graph, where it may block.

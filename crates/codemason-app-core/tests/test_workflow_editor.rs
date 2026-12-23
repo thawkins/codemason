@@ -156,7 +156,7 @@ async fn edit_command_opens_the_file() {
     f.save(&approvals(&["accept"]));
     let before = f.on_disk("flow");
     f.run("/workflow edit flow").await;
-    assert!(f.app.workflow_editor.shown && f.app.workflow_editor.raise);
+    assert!(f.app.workflow_editor.raise);
     assert!(f.app.workflow_editor_busy(), "read in the background");
     assert!(f.app.has_pending_work(), "a pass adopts what was read");
     f.finish().await;
@@ -177,7 +177,7 @@ async fn edit_without_a_name_offers_the_workflows_found() {
     f.run("/workflow edit").await;
     f.finish().await;
     let editor = &f.app.workflow_editor;
-    assert!(editor.shown && editor.document.is_none());
+    assert!(editor.raise && editor.document.is_none());
     let names: Vec<_> = editor.found.iter().map(|w| w.name.as_str()).collect();
     assert_eq!(names, ["flow"]);
     assert_eq!(editor.unreadable.len(), 1, "{:?}", editor.unreadable);
@@ -272,8 +272,7 @@ async fn opening_another_asks_about_unsaved_changes() {
     assert_eq!(f.asks_to_leave_for(), Some(&Next::Close));
     f.answer(Answer::Save);
     f.finish().await;
-    assert_eq!(f.name(), None);
-    assert!(!f.app.workflow_editor.shown);
+    assert_eq!(f.name(), None, "the file is closed");
     assert_eq!(f.on_disk("flow"), mine);
 }
 
@@ -287,7 +286,7 @@ async fn failed_save_does_not_go_on() {
     f.answer(Answer::Save);
     f.finish().await;
     assert!(f.error().contains("not a regular file"), "{}", f.error());
-    assert!(f.app.workflow_editor.shown);
+    assert_eq!(f.name(), Some("flow"), "it stays open");
     assert!(f.document().is_unsaved());
 
     // What did not happen then does not happen after a later save either.
@@ -297,7 +296,7 @@ async fn failed_save_does_not_go_on() {
     f.answer(Answer::Overwrite);
     f.finish().await;
     assert!(!f.document().is_unsaved());
-    assert!(f.app.workflow_editor.shown);
+    assert_eq!(f.name(), Some("flow"), "it stays open");
 }
 
 #[tokio::test]
@@ -373,7 +372,7 @@ async fn unfinished_field_refuses_saving() {
     f.finish().await;
     assert_eq!(f.error(), "");
     assert!(!f.document().is_unsaved());
-    assert!(f.app.workflow_editor.shown, "closing was given up");
+    assert_eq!(f.name(), Some("flow"), "closing was given up");
 }
 
 #[tokio::test]
@@ -575,8 +574,7 @@ async fn stale_result_does_not_change_the_present_document() {
     f.app.close_workflow_editor();
     f.finish().await;
     f.finish().await;
-    assert_eq!(f.name(), None);
-    assert!(!f.app.workflow_editor.shown);
+    assert_eq!(f.name(), None, "the file is closed");
 
     // Edited, or left with a question, while a run is prepared.
     f.open_flow().await;
@@ -1161,7 +1159,7 @@ async fn broken_file_shows_its_error() {
     f.run("/workflow edit flow").await;
     f.finish().await;
     assert_eq!(f.name(), None);
-    assert!(f.app.workflow_editor.shown);
+    assert!(f.app.workflow_editor.raise, "the error must be seen");
     assert!(
         f.error().contains(".codemason/workflows/flow.json"),
         "{}",

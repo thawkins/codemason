@@ -4224,6 +4224,11 @@ pub struct App {
     /// The workflow editor, kept current by the housekeeping pass. Boxed for
     /// the same reason.
     pub workflow_editor: Box<super::workflow_editor::WorkflowEditor>,
+    /// Which of the two the Workflow tab shows.
+    pub workflow_side: crate::workflow_pane::WorkflowSide,
+    /// The approvals that runs followed here wait for: the session of the run
+    /// and the id of the step.
+    pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,
     /// Log entries displayed in the log panel.
     pub log_entries: Vec<LogEntry>,
     /// Per-entry line cache for the log panel, mirroring

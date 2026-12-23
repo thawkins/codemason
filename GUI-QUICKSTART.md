@@ -226,7 +226,7 @@ back on the next run; for `LAZY` it runs `/tools lazy on|off`). The `AUTO` chip 
 off with one click, and the `YOLO` chip left of the zoom slider is always
 there, so YOLO mode can be turned on or off from the bar (as `Alt+Y` does).
 
-A new session starts with an empty Messages pane that shows three starter
+A new session starts with an empty Transcript tab that shows three starter
 actions; clicking one fills the prompt.
 
 Replies render as Markdown: headings, lists, tables, links (open in your
@@ -1478,10 +1478,11 @@ project's), with the token in `GH_ENTERPRISE_TOKEN`:
 
 ## Panes and layout
 
-Every panel is a dockable pane: Messages, Prompt, Sessions, Log,
-Tasks, Memory, Context, Queue and Diff. The Messages and Prompt panes are
-the window's canvas: they cannot be closed or tabbed, but other panes can be
-split beside them.
+Every panel is a dockable pane: Transcript, Workflow, Prompt, Sessions, Log,
+Tasks, Memory, Context, Queue and Diff. The Transcript and Prompt panes are
+the window's canvas: they cannot be closed or moved, but other panes can be
+split beside them. Workflow is a tab beside the transcript; it can be moved, but
+not closed.
 
 - **Drag a tab** to move a pane: next to another pane, into another pane's tab
   group, or out of the window frame to float it.
@@ -1494,6 +1495,8 @@ The panes and their shortcuts:
 
 | Linux/Windows | macOS         | Pane      | Purpose                                           |
 | ------------- | ------------- | --------- | ------------------------------------------------- |
+| `Alt+1`       | `Cmd+1`       | Transcript | The conversation; typing goes to the prompt      |
+| `Alt+2`       | `Cmd+2`       | Workflow  | Workflow editor and live view of runs             |
 | `Alt+L`       | `Cmd+Shift+L` | Log       | Runtime events, tool calls, warnings, errors      |
 | `Alt+I`       | `Cmd+Shift+I` | TASKS     | Session tasks and status                          |
 | `Alt+M`       | `Cmd+Shift+M` | Memory    | Project/user memory and structured-memory summary |
@@ -1531,6 +1534,7 @@ reopens maximized.
 | `Esc`                           | `Esc`                 | Cancel current agent operation              |
 | `Ctrl+D`                        | `Cmd+Q`               | Ask to quit codemason (confirms first)      |
 | `Ctrl+C`                        | `Cmd+C`               | Copy kb selection / arm quit                 |
+| `Alt+1` / `Alt+2`               | `Cmd+1` / `Cmd+2`     | Go to the Transcript / Workflow tab         |
 | `Alt+L`                         | `Cmd+Shift+L`         | Toggle Log pane                             |
 | `Alt+I`                         | `Cmd+Shift+I`         | Toggle TASKS pane                           |
 | `Alt+M`                         | `Cmd+Shift+M`         | Toggle Memory pane                          |
