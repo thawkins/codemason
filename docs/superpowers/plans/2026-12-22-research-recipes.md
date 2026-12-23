@@ -18,7 +18,7 @@ Each stage leaves `main` working and can be its own pull request.
 |---|---|---|
 | A. Base | 1-5 | Depth is real for Report; types parse and are recorded |
 | B. Comparison | 6-9 | `/research create ... --type compare` end to end |
-| C. Tracker | 10-12d | `--type track`, newsletters, schedules, a report turned into a tracker; source support in all three types |
+| C. Tracker | 10-12d | `--type track`, newsletters, schedules, a report turned into a tracker; source support in all three types; robots.txt and agents.txt |
 | D. Screens | 13-18 | Create, review, card, viewer, list |
 | E. Finish | 19-20 | HTTP, docs, live check |
 
@@ -668,6 +668,27 @@ Added on 2026-12-23 at the user's request. Spec section 6.1.
 - [ ] **Step 3: Implement**
 - [ ] **Step 4: Run to pass**
 - [ ] **Step 5: Commit** - `feat(research): source support in comparisons and trackers`
+
+### Task 12e: Keep to each site's rules
+
+Added on 2026-12-23 at the user's request. Spec section 5, "Site rules".
+
+**Files:**
+- Create: tools-extended `src/masterfetch/site_rules.rs`
+- Modify: tools-extended `src/masterfetch/robots.rs`, `src/masterfetch/tools/fetch.rs`; agent `src/research_adapter.rs`; research `web_gatherer.rs`, `open_access.rs`, `recipe/web.rs`
+- Test: tools-extended `tests/test_mf_robots.rs`, `tests/test_mf_site_rules.rs`; agent `tests/` file of the research adapter; research `tests/test_site_rules.rs`
+
+**Interfaces:**
+- Produces:
+  - `pub enum RuleFile { Robots, ContentUsage, Agents }`; `pub enum Verdict { Allowed, Refused(RuleFile), Unavailable }`
+  - `SiteRules::check(&self, url: &str, user_named: bool) -> Verdict`; `SiteRules::delay(&self, url: &str) -> Option<Duration>`; one `SiteRules` for each run
+  - `FetchFailureKind::SiteRules`, with its own skip reason and tally
+
+- [ ] **Step 1: Write the failing tests** (local stub server, no real web): `test_a_disallowed_page_is_never_requested` (the server log has no such request); `test_a_codemason_group_wins_over_the_star_group`; `test_a_redirect_to_a_disallowed_page_is_not_followed`; `test_metadata_and_open_access_requests_are_checked_too`; `test_robots_4xx_allows_and_5xx_refuses`; `test_ai_use_n_refuses_and_train_ai_n_does_not`; `test_ai_use_n_does_not_apply_to_a_named_page`; `test_agents_txt_in_both_forms`; `test_well_known_wins_over_the_root_file`; `test_agents_txt_never_lifts_a_robots_rule`; `test_an_unreadable_agents_txt_restricts_nothing`; `test_an_html_page_is_not_a_rule_file`; `test_rules_are_read_once_a_site`; `test_ports_and_schemes_have_their_own_rules`; `test_crawl_delay_is_kept_and_a_long_one_limits_the_site_to_one_page`; `test_refused_pages_are_counted_and_listed`; `test_a_refused_tracker_page_is_not_confirmed_never_removed`; `test_mf_fetch_keeps_its_default`
+- [ ] **Step 2: Run to fail**
+- [ ] **Step 3: Implement.** Reuse the parser and cache in `robots.rs`. The `mf_fetch` tool's own default for the agent stays as it is.
+- [ ] **Step 4: Run to pass**, then the whole research crate once
+- [ ] **Step 5: Commit** - `feat(research): keep to robots.txt and agents.txt`
 
 ---
 

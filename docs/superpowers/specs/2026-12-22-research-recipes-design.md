@@ -178,6 +178,37 @@ searched." The span is not widened.
 - Tracker, later runs: this is a quiet period, not a failure. Re-checks run, and the
   edition is written.
 
+### Site rules (robots.txt and agents.txt)
+
+Added on 2026-12-23 at the user's request. Until now research ignored robots.txt: the
+fetch tool has a checker (`masterfetch/robots.rs`) that is off unless asked for.
+
+Before research reads a page of a site, it reads that site's rules and keeps to them. This
+holds for all three types, at every depth, and for every page request of a run: search
+hits, a tracker's own pages, pages named with `--from-url`, metadata requests, open-access
+copies and each redirect. There is no option to turn it off.
+
+| File | What is honoured |
+|---|---|
+| `/robots.txt` (RFC 9309) | `Allow` and `Disallow` for `codemason`, or `*` when no group names it; `Crawl-delay` |
+| `Content-Usage` in robots.txt (IETF AIPREF drafts) | `ai-use=n`: the page is not given to a model, so it is not read. A page the user named with `--from-url` is exempt, as the draft says. `train-ai` and `search` do not apply |
+| `/.well-known/agents.txt`, else `/agents.txt` | `Disallow` and `Allow` for `codemason` or `*`, in both draft forms: `Disallow: /admin/*` and `/admin DISALLOW` |
+
+- agents.txt is not a standard: there are competing individual drafts, one of them
+  expired. It can therefore only add restrictions. It never allows what robots.txt
+  disallows, and a file that cannot be understood restricts nothing.
+- A missing robots.txt (4xx) means no limits. When it cannot be fetched (5xx, timeout), the
+  site is not read in this run, as RFC 9309 says.
+- A web page sent in place of either file (`text/html`) counts as no file.
+- Rules are read once for each site and run, count as part of the web time, and go through
+  the same address checks as pages.
+- `Crawl-delay` of up to 10 seconds is kept between two pages of a site. With a longer one,
+  one page of that site is read in a run.
+- The card counts "not allowed by the site", and CORPA lists each such page with the file
+  that said no. A page named with `--from-url` is reported by name in the run's notes.
+- Requests to search engines and to the open-access lookup service are not page reads and
+  are not covered.
+
 ## 6. Report
 
 The pipeline does not change. A report run is today's tiered run with its tier,
