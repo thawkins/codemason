@@ -9,7 +9,8 @@ Decided by the user on 2026-12-23:
 - One interface. What only the automation commands offer moves into it.
 - The name is "Scheduled", because "cron" is too technical a term.
 - No backward compatibility, and no old interface names kept.
-- Existing cron jobs are dropped, not moved. One user has one job.
+- Existing cron jobs are dropped, not moved, and their sessions are deleted. One user
+  has one job.
 
 ## Intent
 
@@ -52,7 +53,7 @@ lets a trigger start a workflow later (`docs/plans/VISUALWORKFLOW.md` 6.4, 4a).
 - An agent, or a project's config, gaining the power to add a webhook, a
   notification target or a token name.
 - A job running twice because two processes were open.
-- Deleting conversations. Only the old jobs and their run history are dropped.
+- The upgrade deleting any session other than those of old cron and automation runs.
 
 ## Approaches considered
 
@@ -93,8 +94,8 @@ would only break them.
 
 **Three effects to state clearly in the changelog:**
 
-- Existing cron jobs are gone and must be created again, including scheduled research
-  updates.
+- Existing cron jobs, their run history and the sessions of old cron and automation runs
+  are deleted. Jobs must be created again, including scheduled research updates.
 - A saved permission rule for `cron:write` or `cron_add` no longer matches. A user who
   **denied** it must add the rule again under the new name.
 - An `automation` block in the config is ignored until it is renamed. The project
@@ -149,9 +150,10 @@ Loop state is stored inside the job's folder.
 | `scheduled_runs` | Runs of both: job source and id, folder, trigger, start, end, outcome, backend, output, session, `detail` (why it failed or was skipped), `owner`, `heartbeat_ms`, `suspended` |
 
 **Old data.** The upgrade drops `cron_events` and `automation_runs` with their
-contents. Sessions are kept: a `cron` session becomes an ordinary one, so it can be
-read or deleted in the Sessions pane, and an `automation` session becomes
-`scheduled_run`. Log and loop-state files on disk are left alone.
+contents. It deletes every session of kind `cron` or `automation`, archived ones
+included, with its messages and the sub-agent sessions under it, by the same rules as
+deleting a session by hand. No other session is touched. Log and loop-state files on
+disk are left alone.
 
 The two new kinds stay separate on purpose. An app job has one session, which belongs
 in the Sessions pane. A config job gets a new one per run, which would flood it.
@@ -312,7 +314,7 @@ Three pull requests, each complete and releasable:
    automations run on the engine in the app, the server and the routes. Cron keeps its
    own loop.
 2. **App jobs.** `scheduled_jobs`, with creating, Run now and research updates on the
-   engine, and app jobs under `cdmn serve`. `cron_events` is dropped. The old loop, its
+   engine, and app jobs under `cdmn serve`. `cron_events` and its sessions are deleted. The old loop, its
    completion monitor and the JSONL log are deleted.
 3. **Names and interface.** Everything in "Names" and "The interface". The old commands,
    routes, tools and config block are deleted.
@@ -328,7 +330,8 @@ third replaces `cron.md` and `automation.md` in `docs/howtos/slashcommands/` wit
 
 - Two engines on one database and one due job: exactly one run.
 - A repeating config job keeps its due time across a restart; a one-shot runs once.
-- A database with the old tables opens, has no old jobs, and still has every session.
+- A database with the old tables opens, has no old jobs and no session of an old run,
+  and still has every other session with its messages.
 - Runs of a config job do not appear in the Sessions pane; an app job appears once.
 - A job of project A runs in A, with A's agent and model, while the app is open in B.
 - Each cell of the overlap table.
