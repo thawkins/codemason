@@ -30,7 +30,7 @@ use codemason_app_core::workflow_editor::{
 use codemason_app_core::workflow_pane::Link;
 use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2};
 
-pub(crate) use keyboard::{has_waiting_input, take_pane_keys};
+pub(crate) use keyboard::{drop_waiting_input, has_waiting_input, take_pane_keys};
 use keyboard::{list_id, name_id};
 use settings::{Change, settings_ui};
 

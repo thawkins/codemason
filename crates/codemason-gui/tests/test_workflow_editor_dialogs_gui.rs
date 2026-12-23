@@ -723,6 +723,46 @@ fn nothing_in_the_start_question_is_hidden() {
     assert_eq!(rig.typed_inputs()[0], ("goal", &*sly("calm")));
 }
 
+/// The first and the last of each range with characters that may be drawn as
+/// nothing: all marks, format characters and controls of Unicode 17, the skin
+/// tones, the fillers that [`visible`] writes out, and what lies between them.
+///
+/// Of all others up to U+1FFFF none was drawn as nothing when this was written.
+/// They are left out because egui takes more than a minute to draw them.
+const MAYBE_NOTHING: &[u32] = &[
+    0x0, 0x1f, 0x7f, 0xad, 0x300, 0x36f, 0x483, 0x489, 0x591, 0x5c7, 0x600, 0x61c, 0x64b, 0x65f,
+    0x670, 0x670, 0x6d6, 0x6ed, 0x70f, 0x711, 0x730, 0x74a, 0x7a6, 0x7b0, 0x7eb, 0x7fd, 0x816,
+    0x82d, 0x859, 0x85b, 0x890, 0x89f, 0x8ca, 0x903, 0x93a, 0x963, 0x981, 0x983, 0x9bc, 0x9e3,
+    0x9fe, 0xa03, 0xa3c, 0xa51, 0xa70, 0xa83, 0xabc, 0xacd, 0xae2, 0xae3, 0xafa, 0xb03, 0xb3c,
+    0xb63, 0xb82, 0xb82, 0xbbe, 0xbd7, 0xc00, 0xc04, 0xc3c, 0xc63, 0xc81, 0xc83, 0xcbc, 0xd03,
+    0xd3b, 0xd63, 0xd81, 0xd83, 0xdca, 0xddf, 0xdf2, 0xdf3, 0xe31, 0xe4e, 0xeb1, 0xece, 0xf18,
+    0xf19, 0xf35, 0xf3f, 0xf71, 0xfc6, 0x102b, 0x103e, 0x1056, 0x109d, 0x115f, 0x1160, 0x135d,
+    0x135f, 0x1712, 0x1715, 0x1732, 0x1734, 0x1752, 0x1753, 0x1772, 0x1773, 0x17b4, 0x17dd, 0x180b,
+    0x180f, 0x1885, 0x1886, 0x18a9, 0x18a9, 0x1920, 0x193b, 0x1a17, 0x1a1b, 0x1a55, 0x1a7f, 0x1ab0,
+    0x1aeb, 0x1b00, 0x1b04, 0x1b34, 0x1b44, 0x1b6b, 0x1b82, 0x1ba1, 0x1bad, 0x1be6, 0x1bf3, 0x1c24,
+    0x1c37, 0x1cd0, 0x1cf9, 0x1dc0, 0x1dff, 0x200b, 0x200f, 0x2028, 0x202e, 0x2060, 0x206f, 0x20d0,
+    0x20f0, 0x2800, 0x2800, 0x2cef, 0x2cf1, 0x2d7f, 0x2d7f, 0x2de0, 0x2dff, 0x302a, 0x302f, 0x3099,
+    0x309a, 0x3164, 0x3164, 0xa66f, 0xa67d, 0xa69e, 0xa69f, 0xa6f0, 0xa6f1, 0xa802, 0xa80b, 0xa823,
+    0xa82c, 0xa880, 0xa881, 0xa8b4, 0xa8c5, 0xa8e0, 0xa8ff, 0xa926, 0xa92d, 0xa947, 0xa953, 0xa980,
+    0xa983, 0xa9b3, 0xa9c0, 0xa9e5, 0xa9e5, 0xaa29, 0xaa4d, 0xaa7b, 0xaa7d, 0xaab0, 0xaac1, 0xaaeb,
+    0xaaf6, 0xabe3, 0xabed, 0xfb1e, 0xfb1e, 0xfe00, 0xfe0f, 0xfe20, 0xfe2f, 0xfeff, 0xfeff, 0xff9e,
+    0xffa0, 0xfff0, 0xfffb, 0x101fd, 0x101fd, 0x102e0, 0x102e0, 0x10376, 0x1037a, 0x10a01, 0x10a0f,
+    0x10a38, 0x10a3f, 0x10ae5, 0x10ae6, 0x10d24, 0x10d27, 0x10d69, 0x10d6d, 0x10eab, 0x10eac,
+    0x10efa, 0x10eff, 0x10f46, 0x10f50, 0x10f82, 0x10f85, 0x11000, 0x11002, 0x11038, 0x11046,
+    0x11070, 0x11082, 0x110b0, 0x110cd, 0x11100, 0x11102, 0x11127, 0x11134, 0x11145, 0x11146,
+    0x11173, 0x11182, 0x111b3, 0x111cf, 0x1122c, 0x11241, 0x112df, 0x112ea, 0x11300, 0x11303,
+    0x1133b, 0x11374, 0x113b8, 0x113e2, 0x11435, 0x11446, 0x1145e, 0x1145e, 0x114b0, 0x114c3,
+    0x115af, 0x115c0, 0x115dc, 0x115dd, 0x11630, 0x11640, 0x116ab, 0x116b7, 0x1171d, 0x1172b,
+    0x1182c, 0x1183a, 0x11930, 0x11943, 0x119d1, 0x119e4, 0x11a01, 0x11a0a, 0x11a33, 0x11a5b,
+    0x11a8a, 0x11a99, 0x11b60, 0x11b67, 0x11c2f, 0x11c3f, 0x11c92, 0x11cb6, 0x11d31, 0x11d47,
+    0x11d8a, 0x11d97, 0x11ef3, 0x11f03, 0x11f34, 0x11f42, 0x11f5a, 0x11f5a, 0x13430, 0x13455,
+    0x1611e, 0x1612f, 0x16af0, 0x16af4, 0x16b30, 0x16b36, 0x16f4f, 0x16f92, 0x16fe4, 0x16ff1,
+    0x1bc9d, 0x1bca3, 0x1cf00, 0x1cf46, 0x1d165, 0x1d18b, 0x1d1aa, 0x1d1ad, 0x1d242, 0x1d244,
+    0x1da00, 0x1da84, 0x1da9b, 0x1daaf, 0x1e000, 0x1e02a, 0x1e08f, 0x1e08f, 0x1e130, 0x1e136,
+    0x1e2ae, 0x1e2ae, 0x1e2ec, 0x1e2ef, 0x1e4ec, 0x1e4ef, 0x1e5ee, 0x1e5ef, 0x1e6e3, 0x1e6f5,
+    0x1e8d0, 0x1e8d6, 0x1e944, 0x1e94a, 0x1f3fb, 0x1f3ff, 0xe0000, 0xe0fff,
+];
+
 /// No character is left alone that egui draws as nothing after a letter. Blanks
 /// are not meant: they are as wide as they look.
 #[test]
@@ -732,47 +772,42 @@ fn no_character_is_drawn_as_nothing() {
     ctx.run_ui(egui::RawInput::default(), |_| {})
         .textures_delta
         .clear();
-    // The rest was looked at once; it takes minutes. It has marks too, but no
-    // other character that is not drawn.
-    let ranges = [
-        '\u{0}'..='\u{33ff}',
-        '\u{fb00}'..='\u{ffff}',
-        '\u{1bc00}'..='\u{1bcff}',
-        '\u{1d100}'..='\u{1d1ff}',
-        '\u{e0000}'..='\u{e01ff}',
-    ];
-    let mut hidden = Vec::new();
-    let mut marks = 0;
+    let ranges = MAYBE_NOTHING.chunks(2).flat_map(|it| it[0]..=it[1]);
+    let (left_alone, written): (Vec<char>, Vec<char>) = ranges
+        .filter_map(char::from_u32)
+        .partition(|c| visible(&c.to_string()) == c.to_string());
+    let left_alone: Vec<char> = left_alone
+        .into_iter()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     for font in [
         egui::FontId::monospace(14.0),
         egui::FontId::proportional(14.0),
     ] {
-        let glyphs = |text: String| {
-            let galley = ctx
-                .fonts_mut(|fonts| fonts.layout_no_wrap(text, font.clone(), egui::Color32::WHITE));
-            let glyphs = galley.rows.iter().flat_map(|row| row.glyphs.clone());
-            let drawn = glyphs.filter(|glyph| !glyph.uv_rect.is_nothing());
-            drawn.map(|glyph| glyph.uv_rect).collect::<Vec<_>>()
-        };
-        let alone = glyphs("r".to_string());
-        for c in ranges.clone().into_iter().flatten() {
-            let text = format!("r{c}");
-            if c.is_whitespace() && visible(&text) == text {
-                continue;
-            }
-            let shown = written_out(&ctx, &font, &text);
-            if shown == text {
-                if glyphs(text) == alone {
-                    hidden.push(c.escape_unicode().to_string());
-                }
-            } else {
-                assert_eq!(shown, format!("r{}", c.escape_unicode()));
-                marks += usize::from(visible(&text) == text);
-            }
+        let mut hidden = Vec::new();
+        for some in left_alone.chunks(100) {
+            // Each has a line of its own: a glyph looks different at another
+            // place in the line.
+            let lines: String = some.iter().map(|c| format!("\nr{c}")).collect();
+            let galley = ctx.fonts_mut(|fonts| {
+                fonts.layout_no_wrap(format!("r{lines}"), font.clone(), egui::Color32::WHITE)
+            });
+            assert_eq!(galley.rows.len(), some.len() + 1, "a row for each");
+            let mut rows = galley.rows.iter().map(|row| {
+                let drawn = row.glyphs.iter().map(|glyph| glyph.uv_rect);
+                drawn.filter(|uv| !uv.is_nothing()).collect::<Vec<_>>()
+            });
+            let alone = rows.next().expect("the letter alone");
+            let nothing = some.iter().zip(rows).filter(|(_, row)| *row == alone);
+            hidden.extend(nothing.map(|(c, _)| *c));
+        }
+        let marks = hidden.len();
+        assert!(marks > 100, "only {marks} marks depend on the font");
+        for c in hidden.iter().chain(&written) {
+            let shown = written_out(&ctx, &font, &format!("r{c}"));
+            assert_eq!(shown, format!("r{}", c.escape_unicode()));
         }
     }
-    assert_eq!(hidden, [""; 0]);
-    assert!(marks > 100, "only {marks} marks depend on the font");
 }
 
 #[test]
@@ -979,6 +1014,186 @@ fn the_start_question_waits_for_the_quit_question() {
     assert_eq!(rig.on(), "goal");
     rig.give(START);
     assert_eq!(rig.run_count(), 1);
+}
+
+/// Keys of one frame that hold each other back for later frames. The last Enter
+/// would answer a question that comes up meanwhile.
+fn held_back() -> [Vec<Event>; 6] {
+    let key = |key, modifiers| {
+        [true, false].map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        })
+    };
+    let plain = |it| key(it, Modifiers::NONE);
+    let late = [&[Event::Text("z".into())][..], &plain(Key::Enter)].concat();
+    let tab_key = key(Key::Num2, Modifiers::ALT);
+    [
+        // The prompt holds back what follows its own keys.
+        [&plain(Key::Tab)[..], &late].concat(),
+        [&plain(Key::Tab)[..], &plain(Key::ArrowRight), &late].concat(),
+        // The window holds back what follows a key of the tabs.
+        [&tab_key[..], &late].concat(),
+        [&tab_key[..], &plain(Key::ArrowRight), &late].concat(),
+        [&tab_key[..], &plain(Key::Tab), &late].concat(),
+        // Both do, so that some of it waits for two frames.
+        [&plain(Key::Tab)[..], &tab_key, &late].concat(),
+    ]
+}
+
+impl Rig {
+    /// Types into the prompt, which has the keyboard then.
+    fn type_into_prompt(&mut self, text: &str) {
+        self.press_with(Modifiers::ALT, Key::Num1);
+        self.harness
+            .get_by_role_and_label(Role::MultilineTextInput, PROMPT_LABEL)
+            .focus();
+        self.harness.run_steps(2);
+        self.type_text(text);
+        assert_eq!(self.app().session.input, text);
+    }
+
+    /// Adds Enter and then `events` to the next frame.
+    fn push_enter_and(&mut self, events: &[Event]) {
+        self.push(&[(Modifiers::NONE, Key::Enter)]);
+        self.harness.input_mut().events.extend_from_slice(events);
+    }
+}
+
+/// The question was not on the screen when they were pressed.
+#[test]
+fn keys_that_were_held_back_do_not_quit() {
+    let mut wrong = Vec::new();
+    for (at, events) in held_back().into_iter().enumerate() {
+        let mut rig = open_with(&quiet());
+        // With the blank no completion is open that would take the Enter.
+        rig.type_into_prompt("/quit ");
+        rig.push_enter_and(&events);
+        rig.harness.run_steps(8);
+        if !rig.app().is_running {
+            wrong.push(format!("{at}: ended the app"));
+            continue;
+        }
+        if !rig.is_asked(QUIT_CONFIRM_TITLE) || rig.app().quit_confirm_is_quit() {
+            wrong.push(format!("{at}: reached the question"));
+            continue;
+        }
+        rig.give(QUIT_CANCEL);
+        rig.harness.run_steps(5);
+        assert!(!rig.app().quit_confirm_open, "{at}");
+        assert_eq!(rig.app().session.input, "", "{at}: nothing comes back");
+        // A new press counts.
+        rig.act(|app| app.request_quit());
+        rig.harness.run_steps(2);
+        rig.press(Key::ArrowRight);
+        rig.press(Key::Enter);
+        assert!(!rig.app().is_running, "{at}");
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
+/// The pane of the editor holds keys back as well.
+#[test]
+fn keys_that_the_editor_held_back_do_not_quit() {
+    let mut rig = open_with(&quiet());
+    rig.press_with(Modifiers::ALT, Key::Num2);
+    rig.harness.event_modifiers(Event::Copy, CTRL);
+    rig.harness.run_steps(3);
+    rig.push(&[
+        (CTRL, Key::D),
+        (Modifiers::NONE, Key::Delete),
+        (Modifiers::NONE, Key::ArrowRight),
+        (Modifiers::NONE, Key::Enter),
+    ]);
+    rig.harness.run_steps(8);
+    assert!(rig.app().is_running);
+    assert!(rig.is_asked(QUIT_CONFIRM_TITLE));
+    assert!(!rig.app().quit_confirm_is_quit());
+}
+
+#[test]
+fn keys_that_were_held_back_do_not_answer_about_unsaved_changes() {
+    let mut wrong = Vec::new();
+    for (at, events) in held_back().into_iter().enumerate() {
+        let mut rig = open_with(&quiet());
+        rig.describe("mine");
+        let on_disk = rig.on_disk();
+        // The first time, a second pass over the same frame measures the dialog,
+        // and that would use the keys up.
+        rig.act(|app| app.request_quit());
+        rig.harness.run_steps(3);
+        rig.give(CANCEL);
+        rig.type_into_prompt("/quit ");
+        rig.push_enter_and(&events);
+        rig.harness.run_steps(8);
+        rig.settle();
+        if !rig.is_asked(UNSAVED_TITLE) {
+            let is_saved = rig.on_disk() != on_disk;
+            wrong.push(format!("{at}: answered, saved: {is_saved}"));
+            continue;
+        }
+        assert!(rig.is_unsaved(), "{at}");
+        rig.give(CANCEL);
+        rig.harness.run_steps(5);
+        assert_eq!(rig.app().session.input, "", "{at}: nothing comes back");
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
+/// Holds keys back while `workflow` is open, lets the question that `ask` brings
+/// up come up in the next frame, as it does when a task has ended, and checks
+/// that it is not answered.
+fn assert_held_back_keys_do_not_answer(title: &str, workflow: &Value, ask: fn(&mut Rig)) {
+    let mut wrong = Vec::new();
+    let mut rig = open_with(workflow);
+    for (at, events) in held_back().into_iter().enumerate() {
+        rig.app_mut().session.input.clear();
+        ask(&mut rig);
+        let question = rig.app_mut().workflow_editor.question.take();
+        let on_disk = rig.on_disk();
+        rig.harness.run_steps(3);
+        rig.type_into_prompt("a");
+        rig.harness.input_mut().events.push(Event::Text("b".into()));
+        rig.harness.input_mut().events.extend(events);
+        rig.harness.step();
+        let typed = rig.app().session.input.clone();
+        rig.act(|app| app.workflow_editor.question = question);
+        rig.harness.run_steps(8);
+        rig.settle();
+        if !rig.is_asked(title) {
+            wrong.push(format!("{at}: answered"));
+            continue;
+        }
+        assert_eq!(rig.on_disk(), on_disk, "{at}");
+        assert_eq!(rig.run_count(), 0, "{at}");
+        if title == START_TITLE && rig.typed_inputs().iter().any(|(_, it)| it.contains('z')) {
+            wrong.push(format!("{at}: typed into an input"));
+        }
+        rig.give(CANCEL);
+        rig.harness.run_steps(5);
+        if rig.app().session.input != typed {
+            wrong.push(format!("{at}: typed into the prompt"));
+        }
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
+#[test]
+fn keys_that_were_held_back_do_not_start_a_workflow() {
+    assert_held_back_keys_do_not_answer(START_TITLE, &quiet(), Rig::ask_to_start);
+}
+
+#[test]
+fn keys_that_were_held_back_do_not_reach_the_inputs_of_a_start() {
+    assert_held_back_keys_do_not_answer(START_TITLE, &with_inputs(), Rig::ask_to_start);
+}
+
+#[test]
+fn keys_that_were_held_back_do_not_answer_about_a_changed_file() {
+    assert_held_back_keys_do_not_answer(CHANGED_TITLE, &quiet(), Rig::ask_about_the_file);
 }
 
 #[test]

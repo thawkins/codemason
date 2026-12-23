@@ -1615,6 +1615,10 @@ impl Shell {
         // opens a session); they run inside the runtime context too.
         let runtime = self.runtime();
         let _context = runtime.as_ref().map(Handle::enter);
+        // Before anything puts input of an earlier frame back.
+        if self.app.quit_confirm_open || dialogs::workflow_editor::is_in_front(&self.app) {
+            self.drop_waiting_input(ui.ctx());
+        }
         // A context-menu item chosen last frame acts on the prompt editor
         // before the prompt reads this frame's input.
         dialogs::context_menu::apply_pending(ui.ctx());
@@ -1771,6 +1775,16 @@ impl Shell {
         if let Some(due) = self.app.next_timer_due() {
             ctx.request_repaint_after(due);
         }
+    }
+
+    /// Forget the input that earlier frames held back, for a question about
+    /// quitting or about a workflow. Nothing is held back under a dialog, so all
+    /// of it was sent before the question was on the screen: it must not answer
+    /// it, nor go anywhere else later.
+    fn drop_waiting_input(&mut self, ctx: &egui::Context) {
+        self.waiting_for_tab.clear();
+        self.prompt.drop_deferred();
+        crate::panels::workflow_editor::drop_waiting_input(ctx);
     }
 
     /// Give each frame only what was typed up to a key of the tabs (`Alt+1`,

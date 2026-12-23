@@ -349,6 +349,12 @@ impl PromptInput {
         !self.deferred.is_empty()
     }
 
+    /// Forget the input of the last frame that waits for the next
+    /// [`PromptInput::prepare`].
+    pub(crate) fn drop_deferred(&mut self) {
+        self.deferred.clear();
+    }
+
     /// Prepare this frame's input for the prompt and tell the router where
     /// the keyboard is (see the module docs, "Before routing").
     ///

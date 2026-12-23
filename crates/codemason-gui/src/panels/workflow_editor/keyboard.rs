@@ -64,6 +64,15 @@ pub fn has_waiting_input(ctx: &egui::Context) -> bool {
         .is_some()
 }
 
+/// Forget the input that waits for the next [`take_pane_keys`].
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+pub fn drop_waiting_input(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Waiting>(waiting_slot()));
+}
+
 /// The id of the step list, the home of an open workflow.
 pub(super) fn list_id() -> Id {
     Id::unique("codemason_workflow_editor_steps")
