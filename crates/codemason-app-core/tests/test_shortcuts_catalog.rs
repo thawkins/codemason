@@ -182,6 +182,62 @@ async fn test_ctrl_and_a_character_types_only_as_altgr() {
     assert_eq!(app.session.input, "@\u{20ac}z");
 }
 
+/// The completion menus edit the draft themselves, by the same rule.
+#[tokio::test]
+async fn test_ctrl_or_alt_and_a_character_types_nothing_in_a_completion_menu() {
+    let _config = crate::scratch_config_target();
+    let alt_gr = Modifiers::CTRL | Modifiers::ALT;
+    for menu in ["/", "@"] {
+        let mut typed = Vec::new();
+        for mods in [Modifiers::CTRL, Modifiers::ALT, Modifiers::CMD, alt_gr] {
+            let mut app = support::make_app();
+            let mut draft = String::new();
+            for c in menu.chars() {
+                let mods = Modifiers::NONE;
+                let key = Key::Char(c);
+                app.handle_key(KeyInput { key, mods }).await;
+                draft.push(c);
+            }
+            assert_eq!(app.slash_menu.is_some(), menu == "/");
+            assert_eq!(app.file_menu.is_some(), menu == "@");
+            for c in ['z', '1', '\u{fc}'] {
+                let key = Key::Char(c);
+                app.handle_key(KeyInput { key, mods }).await;
+            }
+            typed.push(app.session.input.replacen(&draft, "", 1));
+        }
+        assert_eq!(typed, ["", "", "", "z1\u{fc}"], "{menu}");
+    }
+}
+
+/// macOS reports Cmd as a modifier of its own. A character with it is a command,
+/// bound or not, and never text.
+#[tokio::test]
+async fn test_cmd_and_a_character_types_nothing() {
+    let _config = crate::scratch_config_target();
+    let mut wrong = Vec::new();
+    for shift in [Modifiers::NONE, Modifiers::SHIFT, Modifiers::ALT] {
+        let mods = Modifiers::CMD | shift;
+        for c in ('a'..='z').chain(['1', '/', ' ', '\u{fc}']) {
+            // Alt+V attaches an image, with Cmd as well.
+            if c == 'v' && mods.alt {
+                continue;
+            }
+            let key = KeyInput {
+                key: Key::Char(c),
+                mods,
+            };
+            let mut app = support::make_app();
+            let says = app.key_edits_prompt(key);
+            app.handle_key(key).await;
+            if says || !app.session.input.is_empty() {
+                wrong.push((c, mods, says, app.session.input.clone()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn test_cancelling_a_turn_does_not_edit_the_prompt() {
     let mut app = app_with_draft();

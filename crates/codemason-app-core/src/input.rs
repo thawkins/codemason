@@ -1124,7 +1124,8 @@ fn slash_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
             app.set_cursor_char_index_clamped(app.input_len_chars());
             None
         }
-        Key::Char(c) => {
+        // As in `prompt_key`, an unbound chord types nothing.
+        Key::Char(c) if key.mods.types_text() => {
             app.insert_char_at_cursor(c);
             None
         }
@@ -1223,7 +1224,8 @@ fn file_menu_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         Key::Home => Some(InputAction::MoveCursorHome),
         Key::End => Some(InputAction::MoveCursorEnd),
         Key::Delete => Some(InputAction::Delete),
-        Key::Char(c) => {
+        // As in `prompt_key`, an unbound chord types nothing.
+        Key::Char(c) if key.mods.types_text() => {
             app.insert_char_at_cursor(c);
             None
         }
@@ -1448,11 +1450,11 @@ fn prompt_key(app: &mut App, key: KeyInput) -> Option<InputAction> {
         // into the input buffer (FR-022, FR-031). ALT was otherwise unbound for
         // `q`, so no other key behaviour changes (NFR-009).
         Key::Char('q') if key.mods.contains(Modifiers::ALT) => Some(InputAction::OpenQueueMenu),
-        // An Alt+character or Ctrl+character the arms above do not bind (e.g.
-        // Alt+Z, Ctrl+Z) is ignored, never typed into the input buffer
-        // (NFR-002). Ctrl+Alt is left alone, since some terminals report AltGr
-        // characters that way.
-        Key::Char(_) if key.mods.ctrl != key.mods.alt => None,
+        // An Alt+character, Ctrl+character or Cmd+character the arms above do
+        // not bind (e.g. Alt+Z, Ctrl+Z) is ignored, never typed into the input
+        // buffer (NFR-002). Ctrl+Alt is left alone, since some terminals report
+        // AltGr characters that way.
+        Key::Char(_) if !key.mods.types_text() => None,
         Key::Char(c) => {
             if app.is_input_locked() {
                 app.status = "busy - wait for the current turn to finish".to_string();
@@ -1550,7 +1552,7 @@ impl App {
             // The history of messages.
             Key::Up | Key::Down => !ctrl && !alt && !shift,
             // An image becomes an attachment, a text is pasted.
-            Key::Char('v') => true,
+            Key::Char('v') if ctrl || alt => true,
             // It cancels a running turn, and cuts without one.
             Key::Char('x') if ctrl => !self.session.is_processing,
             // Selecting, moving, copying, quitting and a new session, which has
@@ -1558,8 +1560,7 @@ impl App {
             Key::Char('a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'n') if ctrl => false,
             // Deleting a word, to the end of the line, or the line.
             Key::Char('w' | 'k' | 'u') if ctrl => true,
-            // Ctrl or Alt alone types nothing; Ctrl+Alt is AltGr, which does.
-            Key::Char(_) => ctrl == alt,
+            Key::Char(_) => key.mods.types_text(),
             Key::Esc
             | Key::Tab
             | Key::BackTab

@@ -85,6 +85,15 @@ impl Modifiers {
         ..Self::NONE
     };
 
+    /// Whether a character pressed with these modifiers is text.
+    ///
+    /// With Ctrl, Alt or Cmd it is a command, also when nothing is bound to it.
+    /// Ctrl and Alt together are how some systems report AltGr, which types.
+    #[must_use]
+    pub const fn types_text(self) -> bool {
+        !self.cmd && self.ctrl == self.alt
+    }
+
     /// Whether every modifier held in `other` is also held in `self`.
     ///
     /// # Arguments
