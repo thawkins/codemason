@@ -143,6 +143,8 @@
 - Chips are inside the field they belong to, under its label. They go on to the
   next row at the end of one, stand level, and are cut when they are longer than
   a row, instead of widening the dialog.
+- The text in outlined fields and text areas is level with its box, with the chips
+  before it and with a dropdown beside it.
 - Research: a page served as HTML at an address ending in `.pdf` is read as the page it
   is, and a page whose type is written unusually, such as `text/html charset=utf-8`,
   keeps its date.

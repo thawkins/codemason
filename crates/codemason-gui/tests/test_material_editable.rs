@@ -307,3 +307,26 @@ fn test_material_editable_lines_keeps_an_emptied_row_until_it_is_left() {
         "leaving the empty row removes it"
     );
 }
+
+/// What is being typed is on one line with the texts of the chips before it.
+#[test]
+fn test_material_chip_input_text_is_level_with_its_chips() {
+    let mut harness = chip_harness(vec!["rust".to_string()]);
+    harness.run();
+    let field = harness.get_by_role_and_label(Role::TextInput, "Tags");
+    field.focus();
+    field.type_text("gui");
+    harness.run();
+    let middle = |wanted: &str| {
+        harness.output().shapes.iter().find_map(|clipped| {
+            let egui::Shape::Text(shape) = &clipped.shape else {
+                return None;
+            };
+            let rect = shape.galley.rect.translate(shape.pos.to_vec2());
+            (shape.galley.text() == wanted).then(|| rect.center().y)
+        })
+    };
+    let (chip, typed) = (middle("rust"), middle("gui"));
+    let offset = typed.expect("the text") - chip.expect("the chip");
+    assert!(offset.abs() <= 0.75, "{offset}");
+}

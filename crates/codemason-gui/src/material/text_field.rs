@@ -725,7 +725,11 @@ pub fn outlined_text_area(
     // The border is drawn once the edit's focus is known; reserve its place
     // under the edit now.
     let border_slot = ui.painter().add(Shape::Noop);
-    let input = area_rect(rect);
+    let line = line_height(ui);
+    let input = area_rect(rect, line);
+    // The editor covers the area, so that a click below the text still places
+    // the caret, and no more than it, so that a short text does not scroll.
+    let rows = (input.height() / line + 0.01).floor().max(1.0) as usize;
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
     save_state_before_right_press(ui.ctx(), id, input);
     let response = ui
@@ -743,7 +747,7 @@ pub fn outlined_text_area(
                             .font(egui::FontId::proportional(INPUT_SIZE))
                             .text_color(on_surface)
                             .desired_width(ui.available_width())
-                            .desired_rows(2),
+                            .desired_rows(rows),
                     );
                     editor_context_menu(palette, &edit, id, text, false);
                     edit
@@ -935,6 +939,7 @@ fn bound_text(
         .frame(Frame::NONE)
         .font(egui::FontId::proportional(INPUT_SIZE))
         .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(input.width());
     if char_limit > 0 {
         edit = edit.char_limit(char_limit);
@@ -1032,7 +1037,7 @@ pub fn outlined_dense_field(
         rect.center(),
         Vec2::new(
             DENSE_PADDING.mul_add(-2.0, rect.width()).max(0.0),
-            (font.size + 4.0).min(DENSE_HEIGHT),
+            DENSE_HEIGHT,
         ),
     );
     let on_surface = content_colour(ui, palette, rgb(m3.on_surface));
@@ -1041,6 +1046,7 @@ pub fn outlined_dense_field(
         .frame(Frame::NONE)
         .font(font)
         .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(input.width());
     save_state_before_right_press(ui.ctx(), id, input);
     let response = ui.place(input, edit);
@@ -1208,6 +1214,7 @@ fn field_with_placeholder(
         .font(egui::FontId::proportional(INPUT_SIZE))
         .password(password && !revealed)
         .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(edit_area.width());
     if focused && let Some(placeholder) = placeholder {
         edit = edit.hint_text(egui::RichText::new(placeholder).color(rgb(m3.on_surface_variant)));
@@ -1282,6 +1289,7 @@ pub(super) fn outlined_field_holding(
         .frame(Frame::NONE)
         .font(egui::FontId::proportional(INPUT_SIZE))
         .text_color(on_surface)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(editor.width());
     save_state_before_right_press(ui.ctx(), id, editor);
     let response = ui.place(editor, edit);
@@ -1924,13 +1932,40 @@ fn input_rect(rect: Rect) -> Rect {
     )
 }
 
-/// The inner editing rect of a text area: the field inset by [`PADDING`] on
-/// its sides and its bottom, with a floating label's room at the top.
-fn area_rect(rect: Rect) -> Rect {
-    Rect::from_min_max(
-        egui::pos2(rect.left() + PADDING, rect.top() + PADDING + SMALL_SIZE),
-        egui::pos2(rect.right() - PADDING, rect.bottom() - PADDING),
-    )
+/// The height an [`outlined_text_area`] over the available width needs to show
+/// `text`, up to `max_lines` lines; [`HEIGHT`] with one line.
+///
+/// # Arguments
+///
+/// * `ui` - the ui the area is drawn in.
+/// * `text` - the area's text.
+/// * `max_lines` - the most lines to make room for; a longer text scrolls.
+///
+/// # Returns
+///
+/// The height, in points.
+#[must_use]
+pub fn text_area_height(ui: &egui::Ui, text: &str, max_lines: usize) -> f32 {
+    let width = PADDING.mul_add(-2.0, ui.available_width()).max(1.0);
+    let font = egui::FontId::proportional(INPUT_SIZE);
+    let laid_out = ui
+        .painter()
+        .layout(text.to_string(), font, Color32::TRANSPARENT, width);
+    let more = laid_out.rows.len().clamp(1, max_lines.max(1)) - 1;
+    line_height(ui).mul_add(more as f32, HEIGHT)
+}
+
+/// The height of one line of a field's text.
+fn line_height(ui: &egui::Ui) -> f32 {
+    ui.ctx()
+        .fonts_mut(|fonts| fonts.row_height(&egui::FontId::proportional(INPUT_SIZE)))
+}
+
+/// The inner editing rect of a text area whose lines are `line` points high:
+/// its first line sits where the text of a single-line field does, so an area
+/// of [`HEIGHT`] with one line looks like such a field.
+fn area_rect(rect: Rect, line: f32) -> Rect {
+    rect.shrink2(Vec2::new(PADDING, (HEIGHT - line) / 2.0))
 }
 
 /// The state a field is drawn in.

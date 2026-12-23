@@ -244,8 +244,6 @@ pub struct OptionSpec {
     /// The supporting text under the field: what the option does, and the
     /// values it takes when it is not free text.
     pub hint: &'static str,
-    /// The heading the dialog draws it under.
-    pub group: &'static str,
     /// How the value is written and checked.
     pub kind: Kind,
 }
@@ -291,17 +289,6 @@ impl OptionSpec {
     }
 }
 
-/// The heading of the options that shape the run itself.
-pub const GROUP_RUN: &str = "Run";
-/// The heading of the options that choose where sources come from.
-pub const GROUP_SOURCES: &str = "Sources";
-/// The heading of the options that name the models a run uses.
-pub const GROUP_MODELS: &str = "Models";
-/// The heading of the options that bound a run's work.
-pub const GROUP_LIMITS: &str = "Limits";
-/// The heading of the options that switch a behaviour on.
-pub const GROUP_OPTIONS: &str = "Options";
-
 /// Every option `/research create` takes, in the order the dialog draws them.
 ///
 /// The list is the help block's "Common create flags" in the same order, so a
@@ -314,7 +301,6 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Depth",
         hint: "shallow: 1 pass, 2 sources a question, quickest; standard: 3 passes, 3 \
                sources; deep: 5 passes, 5 sources, slowest",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Depth),
     },
     OptionSpec {
@@ -322,14 +308,12 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Tier",
         hint: "light: quick draft and polish; full: all 16 pipeline steps; dissertation: \
                full plus a search pass per chapter",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Tier),
     },
     OptionSpec {
         flag: "--chapter-count",
         label: "Chapter count",
         hint: "Chapters a dissertation run searches (default 5, max 12)",
-        group: GROUP_RUN,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
@@ -337,7 +321,6 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Mode",
         hint: "tiered: one adversarial pipeline; supervisor: parallel sub-topic \
                researchers; competitive: compares a set of entities",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Mode),
     },
     OptionSpec {
@@ -345,21 +328,18 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Format",
         hint: "The shape of the written result: a full report, a short executive summary, \
                a comparison table, a bibliography, an IMRaD paper or a newsletter",
-        group: GROUP_RUN,
         kind: Kind::Choice(Choice::Format),
     },
     OptionSpec {
         flag: "--iterations",
         label: "Iterations",
         hint: "Gather-loop iteration budget",
-        group: GROUP_RUN,
         kind: Kind::Integer(Integer::U32),
     },
     OptionSpec {
         flag: "--brief",
         label: "Brief",
         hint: "Explicit research brief (skips clarification)",
-        group: GROUP_RUN,
         kind: Kind::Text,
     },
     OptionSpec {
@@ -367,105 +347,90 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Collection",
         hint: "Create the item in this collection: its instructions, pinned sources and \
                defaults apply",
-        group: GROUP_RUN,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--tag",
         label: "Tags",
         hint: "Labels for the item; separate several with commas",
-        group: GROUP_RUN,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--from-url",
         label: "From URLs",
         hint: "Seed the run from these pages; separate several with commas, and write \\, for a comma inside one",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--from-file",
         label: "From files",
         hint: "Seed the run from these documents; separate several with commas, and write \\, for a comma inside one",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--sources-dir",
         label: "Sources directory",
         hint: "Extra local sources directory",
-        group: GROUP_SOURCES,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--template",
         label: "Template",
         hint: "Output template override",
-        group: GROUP_SOURCES,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--age",
         label: "Maximum source age",
         hint: "Reject web sources older than this span (30d, 6m, 2y)",
-        group: GROUP_SOURCES,
         kind: Kind::Age,
     },
     OptionSpec {
         flag: "--site",
         label: "Only these sites",
         hint: "Keep web sources from these sites only (example.com, docs.rs); separate several with commas",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--exclude-site",
         label: "Never these sites",
         hint: "Drop web sources from these sites; separate several with commas",
-        group: GROUP_SOURCES,
         kind: Kind::Lines,
     },
     OptionSpec {
         flag: "--prefer-sites",
         label: "Prefer instead of restrict",
         hint: "Favour the sites above instead of keeping only them",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--use-local",
         label: "Use local sources",
         hint: "Include local file sources",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--use-specs",
         label: "Use specs",
         hint: "Include spec documents as sources",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--use-low-relevance",
         label: "Use low-relevance sources",
         hint: "Keep web hits that would be filtered out",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--papers",
         label: "Papers",
         hint: "Include scholarly-paper engines (excluded by default)",
-        group: GROUP_SOURCES,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--oa-enable",
         label: "Open-access recovery",
         hint: "Leave it to the configuration, or force it on or off for this run",
-        group: GROUP_SOURCES,
         kind: Kind::TriSwitch {
             on: "--oa-enable",
             off: "--no-oa",
@@ -475,133 +440,114 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         flag: "--summarization-model",
         label: "Summarisation model",
         hint: "Per-page webpage summariser (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--research-model",
         label: "Research model",
         hint: "Sub-topic researcher model (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--compression-model",
         label: "Compression model",
         hint: "Intermediate-compression model (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--final-report-model",
         label: "Final-report model",
         hint: "Final-report writer model (<provider:model>)",
-        group: GROUP_MODELS,
         kind: Kind::Text,
     },
     OptionSpec {
         flag: "--max-concurrent-research-units",
         label: "Concurrent research units",
         hint: "Parallel researcher cap (default 5)",
-        group: GROUP_MODELS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--fetch-concurrency",
         label: "Fetch concurrency",
         hint: "Parallel page fetch cap (default 10)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--local-concurrently",
         label: "Local concurrency",
         hint: "Parallel local reads (default 8)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--fetch-timeout-secs",
         label: "Fetch timeout (secs)",
         hint: "Per-fetch timeout (default 30)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--web-phase-timeout-secs",
         label: "Web phase timeout (secs)",
         hint: "Web-gathering wall-clock budget",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--local-phase-timeout-secs",
         label: "Local phase timeout (secs)",
         hint: "Local-gathering wall-clock budget",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--search-max-retries",
         label: "Search retries",
         hint: "Retries for a failed sub-query search (default 2)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U32),
     },
     OptionSpec {
         flag: "--search-retry-base-delay-ms",
         label: "Search retry backoff (ms)",
         hint: "Base delay for the first retry (default 200)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::U64),
     },
     OptionSpec {
         flag: "--max-web-results",
         label: "Maximum web results",
         hint: "Web result cap",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-search-calls",
         label: "Maximum search calls",
         hint: "Total web-search call cap",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-queries",
         label: "Maximum queries",
         hint: "Decomposed query cap (default 20; 0 = unbounded)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-local-sources",
         label: "Maximum local sources",
         hint: "Local source cap",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-synthesis-sources",
         label: "Maximum synthesis sources",
         hint: "Sources admitted into synthesis",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-concepts",
         label: "Maximum concepts",
         hint: "Concept cap (default 5; 0 = unbounded)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
         flag: "--max-findings",
         label: "Maximum findings",
         hint: "Finding cap (default 20; 0 = unbounded)",
-        group: GROUP_LIMITS,
         kind: Kind::Integer(Integer::Usize),
     },
     OptionSpec {
@@ -609,7 +555,6 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         label: "Clarify first",
         hint: "Leave it to the configuration (research.clarify, off by default), or force \
                a clarifying question on or off for this run",
-        group: GROUP_OPTIONS,
         // Three answers, so an explicit Off can override `research.clarify`
         // (PR 244 review).
         kind: Kind::TriSwitch {
@@ -621,21 +566,18 @@ pub const CREATE_OPTIONS: &[OptionSpec] = &[
         flag: "--review-plan",
         label: "Review the plan before searching",
         hint: "Show the search queries for editing and approval before any web search",
-        group: GROUP_OPTIONS,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--evaluate",
         label: "Evaluate",
         hint: "Append the self-evaluation scorecard",
-        group: GROUP_OPTIONS,
         kind: Kind::Switch,
     },
     OptionSpec {
         flag: "--url-cloak",
         label: "Cloak URLs",
         hint: "Emit source URLs as defanged plain text",
-        group: GROUP_OPTIONS,
         kind: Kind::Switch,
     },
 ];

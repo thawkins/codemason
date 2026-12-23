@@ -645,3 +645,31 @@ fn test_fields_and_start_share_the_right_edge() {
         );
     }
 }
+
+/// The chosen card's focus ring is drawn whole: nothing cuts its top.
+#[test]
+fn test_the_focus_ring_of_a_card_is_not_cut() {
+    let (mut harness, _) = dialog(CreateContext::default());
+    harness
+        .get_by_role_and_label(Role::RadioButton, "Report")
+        .focus();
+    harness.run();
+    let card = harness
+        .get_by_role_and_label(Role::RadioButton, "Report")
+        .rect();
+    let rings: Vec<(egui::Rect, egui::Rect)> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape)
+                if shape.stroke.width > 2.5 && shape.rect.contains_rect(card) =>
+            {
+                Some((shape.rect.expand(1.5), clipped.clip_rect))
+            }
+            _ => None,
+        })
+        .collect();
+    let (ring, clip) = rings.first().expect("the ring is drawn");
+    assert!(clip.contains_rect(*ring), "{ring:?} in {clip:?}");
+}

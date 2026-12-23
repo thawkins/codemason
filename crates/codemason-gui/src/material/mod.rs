@@ -84,6 +84,10 @@ const FOCUS_RING_WIDTH: f32 = 3.0;
 /// Gap between a component and its focus ring, in points.
 const FOCUS_RING_GAP: f32 = 2.0;
 
+/// The room a component's focus ring takes around it, in points: what a
+/// scrolling body keeps free above its first component.
+pub const FOCUS_RING_ROOM: f32 = FOCUS_RING_GAP + FOCUS_RING_WIDTH;
+
 /// The opacity of the state layer for `response`'s interaction state.
 ///
 /// # Returns

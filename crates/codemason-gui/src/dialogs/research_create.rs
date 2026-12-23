@@ -47,6 +47,7 @@ use codemason_app_core::app::research_menu::{
 use egui::{Align, Id, Layout, Vec2};
 
 use crate::dialogs::material_modal_framed;
+use crate::material::FOCUS_RING_ROOM;
 use crate::material::button::{self, ButtonKind, button, focusable_small_button};
 use crate::material::checkbox::checkbox;
 use crate::material::choice_card::choice_cards;
@@ -57,6 +58,7 @@ use crate::material::segmented::segmented_field;
 use crate::material::select::select_sized;
 use crate::material::text_field::{
     self, outlined_text_area, outlined_text_field_placeholder, outlined_text_field_with_id,
+    text_area_height,
 };
 use crate::metrics::{space, text_size};
 use crate::palette::{Palette, rgb};
@@ -165,12 +167,6 @@ const WIDTH: f32 = 720.0;
 
 /// Height of a window that is too low for the cards' texts, in points.
 const LOW_WINDOW: f32 = 560.0;
-
-/// Height of the topic area with one line of text, in points.
-const TOPIC_HEIGHT: f32 = 64.0;
-
-/// Size of the topic's text, in points: that of the text area.
-const TOPIC_TEXT: f32 = 16.0;
 
 /// The most lines the topic area grows to; longer text scrolls inside it.
 const TOPIC_LINES: usize = 3;
@@ -454,7 +450,7 @@ fn body(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc
     // A supporting line belongs to the field right above it.
     ui.spacing_mut().item_spacing.y = space::XS;
     // The focus ring of a card is drawn outside it.
-    ui.add_space(space::XS);
+    ui.add_space(FOCUS_RING_ROOM);
     let mut chosen = TYPE_CARDS
         .iter()
         .position(|(kind, ..)| *kind == form.create.kind)
@@ -466,7 +462,7 @@ fn body(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc
     form.create.kind = TYPE_CARDS[chosen].0;
     ui.add_space(space::MD);
 
-    let height = topic_height(ui, &form.create.topic);
+    let height = text_area_height(ui, &form.create.topic, TOPIC_LINES);
     let topic = outlined_text_area(
         ui,
         palette,
@@ -501,20 +497,6 @@ fn body(ui: &mut egui::Ui, palette: &Palette, form: &mut Form, now: DateTime<Utc
         ui.add_space(space::XS);
         options(ui, palette, form);
     }
-}
-
-/// The height of the topic area for `topic`: a line more for each line of text,
-/// up to [`TOPIC_LINES`].
-fn topic_height(ui: &egui::Ui, topic: &str) -> f32 {
-    let font = egui::FontId::proportional(TOPIC_TEXT);
-    let width = (ui.available_width() - SUPPORTING_INDENT - SUPPORTING_INDENT).max(1.0);
-    let colour = egui::Color32::TRANSPARENT;
-    let text = ui
-        .painter()
-        .layout(topic.to_string(), font.clone(), colour, width);
-    let more = text.rows.len().clamp(1, TOPIC_LINES) - 1;
-    let line = ui.painter().layout_no_wrap("x".to_string(), font, colour);
-    line.size().y.mul_add(more as f32, TOPIC_HEIGHT)
 }
 
 /// Give `drawn`, the editor of `field`, the keyboard and bring it into view

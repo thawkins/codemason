@@ -6,9 +6,9 @@
 mod support_material;
 
 use codemason_gui::material::text_field::{
-    DENSE_HEIGHT, HEIGHT, ValuePress, label_floats, outlined_dense_field, outlined_editable_value,
-    outlined_revealable_secret_field_with_id, outlined_text_area, outlined_text_field,
-    outlined_value,
+    DENSE_HEIGHT, HEIGHT, ValuePress, label_floats, outlined_bound_field, outlined_dense_field,
+    outlined_editable_value, outlined_revealable_secret_field_with_id, outlined_text_area,
+    outlined_text_field, outlined_value,
 };
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -1045,4 +1045,69 @@ fn test_material_secret_field_menu_refuses_cut_and_copy() {
             .is_disabled(),
         "Paste stays available in a masked field"
     );
+}
+
+/// Draw `field` with the text "level" in it and say how far the middle of its
+/// line is below the middle of its outline, in points.
+fn text_offset(field: impl FnMut(&mut egui::Ui, &mut String) + 'static) -> f32 {
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(400.0, 160.0))
+        .build_ui_state(field, "level".to_string());
+    harness.run();
+    let (mut text, mut outline) = (None, egui::Rect::NOTHING);
+    for clipped in &harness.output().shapes {
+        match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text() == "level" => {
+                text = Some(shape.galley.rect.translate(shape.pos.to_vec2()));
+            }
+            egui::Shape::Rect(shape) if shape.stroke.width > 0.0 => outline = shape.rect,
+            _ => {}
+        }
+    }
+    text.expect("the text is drawn").center().y - outline.center().y
+}
+
+/// The text of every kind of outlined field sits in the middle of its box, and
+/// so on one line with the text of a field or a dropdown beside it.
+#[test]
+fn test_material_text_field_text_is_level_with_its_box() {
+    let palette = support_material::palette();
+    let id = || egui::Id::unique("field");
+    let offsets = [
+        (
+            "plain",
+            text_offset(move |ui, text| {
+                outlined_text_field(ui, &palette, "Name", text, None, false);
+            }),
+        ),
+        (
+            "area of one line",
+            text_offset(move |ui, text| {
+                outlined_text_area(ui, &palette, id(), "Name", text, HEIGHT, None, false);
+            }),
+        ),
+        (
+            "value",
+            text_offset(move |ui, text| {
+                outlined_value(ui, &palette, "Name", text, false, None, false, None);
+            }),
+        ),
+        (
+            "bound",
+            text_offset(move |ui, text| {
+                let mut field = codemason_app_core::input_field::InputField::default();
+                field.set_text(text.as_str(), 0);
+                outlined_bound_field(ui, &palette, "Name", &mut field, None, false, 0);
+            }),
+        ),
+        (
+            "dense",
+            text_offset(move |ui, text| {
+                outlined_dense_field(ui, &palette, id(), "Name", text, 120.0, false);
+            }),
+        ),
+    ];
+    for (kind, offset) in offsets {
+        assert!(offset.abs() <= 0.75, "{kind}: {offsets:?}");
+    }
 }

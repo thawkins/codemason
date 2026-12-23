@@ -4873,8 +4873,9 @@ Material dialog of one short screen (`dialogs::research_create`), top to bottom:
   (`CreateContext::cost_line`). `cost_line` reads the `SessionConfig` that
   `build_session_config` makes for the run, so it follows `research.limits`,
   `research.max_queries` and the depth table. For a report it adds the most
-  follow-up searches of the gap-fill pass (`corpus_critic::MAX_GAP_QUERIES`, 5),
-  or states the rounds of a deep one. For a comparison it names the number of
+  follow-up searches of the gap-fill pass (`corpus_critic::MAX_GAP_QUERIES`, 5);
+  for a deep one it states the rounds as well ("Up to 5 rounds of searches and 5
+  follow-up searches"). For a comparison it names the number of
   alternatives it is for ("For 5 alternatives: up to 23 searches and 52 pages.")
   from the rule the run uses (`ComparePlan::options_wanted`): the number the
   topic states ("top 5"), else the depth's, never fewer than are given by hand,
