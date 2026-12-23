@@ -45,6 +45,9 @@ impl Fixture {
     /// The app that `app` makes once the project is entered.
     pub fn with_app(app: impl FnOnce() -> App) -> Self {
         let (lock, env, temp) = enter_project(r#"{ "defaultAgent": "general" }"#);
+        // The nearest such folder above is used, which would else be that of the
+        // checkout around `target/temp`, with whatever workflows it has.
+        std::fs::create_dir_all(temp.path().join(".codemason/workflows")).expect("folder");
         let app = app();
         Self {
             events: app.event_bus.subscribe(),
