@@ -144,6 +144,9 @@ async fn work(
     let Some(manager) = processor.agent_manager.get() else {
         return Ending::Failed("sub-agents are not available".to_string());
     };
+    if !wait_for_mcp(engine, &run.id).await {
+        return Ending::Lost;
+    }
     let session = match open_session(engine, job, &run.id).await {
         Ok(Some(session)) => session,
         Ok(None) => return Ending::Lost,
@@ -191,6 +194,38 @@ async fn work(
         | TaskStatus::Running
         | TaskStatus::Suspended
         | TaskStatus::Terminating => Ending::Failed(failure_reason(&entry)),
+    }
+}
+
+/// Waits until the MCP servers of the launch config are connected or given up,
+/// but no longer than [`EngineTiming::mcp_wait`](super::EngineTiming::mcp_wait),
+/// reporting the run as alive. An agent gets its tools when it starts, and a
+/// missed job starts together with the process. Returns `false` when the run was
+/// lost.
+async fn wait_for_mcp(engine: &JobEngine, run_id: &str) -> bool {
+    let settled = engine.processor.mcp_launch.settled();
+    let limit = tokio::time::sleep(engine.timing.mcp_wait);
+    tokio::pin!(settled, limit);
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut settled => return true,
+            () = &mut limit => {
+                tracing::warn!(
+                    run = %run_id,
+                    "scheduled run: starting without the MCP servers that are still connecting"
+                );
+                return true;
+            }
+            () = tokio::time::sleep(engine.timing.heartbeat) => {}
+        }
+        match beat(engine, run_id, false).await {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(e) => {
+                tracing::warn!(run = %run_id, error = %e, "scheduled run: heartbeat failed");
+            }
+        }
     }
 }
 

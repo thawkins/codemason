@@ -6956,8 +6956,17 @@ The connect loop publishes this client-derived status (`connected`, else
 `failed: <reason>`) on its per-server `McpStatusChanged` event, so `/mcp` shows the
 reason as well.
 
-The GUI reconciles the session tool registry against the live client whenever a
-connect settles or a server is enabled/disabled: a registered MCP tool whose
+The loop registers the tools of each server as soon as it is connected
+(`SessionProcessor::connect_launch_mcp_servers`), so they are also offered where no
+GUI runs: `cdmn serve`, `cdmn automation run`, `cdmn run`. A turn fixes its tools when
+it begins, and only a run of a scheduled job waits for the loop (19F.3), by
+`SessionProcessor::mcp_launch`, which is settled once every server is connected, has
+failed or is disabled.
+
+`SessionProcessor::register_mcp_tools` reconciles the tool registry against the live
+client. The loop calls it after each server; the GUI calls the non-blocking
+`try_register_mcp_tools` whenever a connect settles or a server is enabled/disabled.
+A registered MCP tool whose
 `mcp_<sanitized-server>_` name prefix no longer matches any Connected server is
 removed (`ToolRegistry::remove_all`), so a multi-segment id like
 `mongodb.mongodb` (`mcp_mongodb_mongodb_*`) is recognised by prefix match
@@ -7703,6 +7712,12 @@ the job's folder, or that of the process when the folder has no
 limit of background agents (`experimental.background_agent_timeout`) applies. A run
 takes no place of their number limit (`experimental.max_background_agents`), but the
 sub-agents it starts do.
+
+**MCP tools.** Before its agent starts, a run waits until the launch connect loop has
+settled (19.4.2), since a missed job starts together with the process. It waits at most
+30 seconds (`EngineTiming::mcp_wait`) and reports its heartbeat meanwhile; then it
+starts without the missing tools and logs a warning. This holds for every trigger. The
+tick and the answer to a request do not wait.
 
 **Backend (FR-033).** `backend` names a kind or the id of a `backends` entry and is
 looked up as `execution_backend` is (19D.6), except that a value that names nothing

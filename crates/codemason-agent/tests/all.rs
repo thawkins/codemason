@@ -351,6 +351,9 @@ mod test_mcp_http;
 #[path = "test_mcp_http_transport.rs"]
 mod test_mcp_http_transport;
 
+#[path = "test_mcp_launch.rs"]
+mod test_mcp_launch;
+
 #[path = "test_mcp_notification.rs"]
 mod test_mcp_notification;
 

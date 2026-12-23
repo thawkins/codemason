@@ -803,7 +803,7 @@ async fn model_download_finished_error_surfaces_status_and_message() {
 #[tokio::test]
 async fn mcp_status_changed_empty_initialized_runs_the_settle_path() {
     // The empty-id `initialized` sentinel triggers the one-shot reconciliation
-    // (`register_mcp_tools` + `report_mcp_startup`) rather than a per-server
+    // (`try_register_mcp_tools` + `report_mcp_startup`) rather than a per-server
     // status update.
     let mut app = app_with_session("s1");
     app.handle_event(Event::McpStatusChanged {

@@ -167,8 +167,8 @@ pub struct BridgedServerTools {
 /// Bridges one MCP server's advertised tools into codemason wrappers, refusing any
 /// tool whose surfaced name breaks FR-032 and reporting each refusal once.
 ///
-/// This is the single MCP registration path: [`set_mcp_client`] and the TUI's
-/// `register_mcp_tools` both call it, so a connector's servers - which reach the
+/// This is the single MCP registration path: [`set_mcp_client`] and
+/// [`register_mcp_tools`] both call it, so a connector's servers - which reach the
 /// registry as the bridged `<connector-id>.<server-id>` and therefore arrive here
 /// under a dotted id - are covered by the same rule.
 ///
@@ -177,6 +177,7 @@ pub struct BridgedServerTools {
 /// them and silently afterwards.
 ///
 /// [`set_mcp_client`]: crate::session::processor::SessionProcessor::set_mcp_client
+/// [`register_mcp_tools`]: crate::session::processor::SessionProcessor::register_mcp_tools
 pub fn bridge_server_tools(
     server_id: &str,
     tools: &[McpToolDef],

@@ -122,6 +122,14 @@ job that is off never starts, not by hand or by webhook either.
   skipped and the job does not run. If you close the app first and switch the job on
   before the next start, it runs once then, as a missed time.
 
+## MCP tools
+
+A run can use the tools of the MCP servers that the app or server connects when it
+starts. A run that begins while they are still connecting waits for them, up to 30
+seconds. Then it starts without the tools of the servers that are not ready, and the
+log has a warning. The run can still end as `success`, so tell the agent in the prompt
+to stop when a tool it needs is missing.
+
 ## How a run ends
 
 | Outcome | Meaning |

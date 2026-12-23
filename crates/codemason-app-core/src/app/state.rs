@@ -5566,7 +5566,7 @@ impl App {
             };
             match outcome {
                 Ok(()) => {
-                    self.register_mcp_tools().await;
+                    self.session_processor.try_register_mcp_tools();
                     format!("From: /mcp\n\n[ok] `{server_id}` is connected.")
                 }
                 Err(e) => format!("From: /mcp\n\n[err] `{server_id}` could not connect: {e}"),
@@ -5576,7 +5576,7 @@ impl App {
                 let mut guard = client.write().await;
                 guard.disconnect(server_id).await
             };
-            self.register_mcp_tools().await;
+            self.session_processor.try_register_mcp_tools();
             match outcome {
                 Ok(()) => format!(
                     "From: /mcp\n\n[ok] `{server_id}` is disabled and disconnected. \
@@ -5588,77 +5588,6 @@ impl App {
                 ),
             }
         }
-    }
-
-    /// Reconcile the session tool registry with the live MCP client state.
-    ///
-    /// Called from `set_mcp_server_enabled` (after a live enable/disable) and
-    /// from the housekeeping pass once the startup connect loop reports its
-    /// servers settled. Startup `set_mcp_client` runs before any server is
-    /// Connected, so without this the registry would stay empty of MCP tools and
-    /// `/tools` (and the model's own tool surface) would never list them.
-    ///
-    /// Disconnect works by removal, not just re-registration: dropping the
-    /// connection without dropping the tools would leave dead
-    /// `mcp_<server>_*` wrappers in the registry that can only fail when the
-    /// model calls them, so every registered MCP tool whose server is no
-    /// longer Connected is removed first. The registry is keyed by name, so
-    /// re-registering a live server's tools is idempotent.
-    pub(crate) async fn register_mcp_tools(&self) {
-        let Some(client) = self.session_processor.mcp_client.get() else {
-            return;
-        };
-        let (live_ids, per_server) = {
-            // Non-blocking: this is reached from the event loop (a connect
-            // loop event and the housekeeping pass), which must not stall behind
-            // the connect loop's write lock. A miss leaves the registry stale for
-            // the next reconnect trigger to repair.
-            let Ok(guard) = client.try_read() else {
-                return;
-            };
-            // `live_ids` holds the registered-name prefix of each Connected
-            // server (`mcp_<sanitized-server>_`), so the stale scan below can
-            // prefix-match without re-deriving the sanitization.
-            let mut live_ids = std::collections::HashSet::new();
-            let mut per_server = Vec::new();
-            for server in guard.servers() {
-                if server.status == codemason_agent::mcp::McpStatus::Connected {
-                    live_ids.insert(codemason_agent::tool::McpToolWrapper::codemason_prefix_for(
-                        &server.id,
-                    ));
-                    per_server.push((server.id.clone(), server.tools.clone()));
-                }
-            }
-            (live_ids, per_server)
-        };
-        let registry = &self.session_processor.tool_registry;
-        // A registered MCP tool is stale when its `mcp_<sanitized-server>_`
-        // prefix no longer belongs to any Connected server. Comparing prefixes
-        // (not the first `_`-segment) is what keeps multi-segment ids like
-        // `mongodb.mongodb` (`mcp_mongodb_mongodb_*`) alive.
-        let stale: Vec<String> = registry
-            .list()
-            .into_iter()
-            .filter(|name| name.starts_with("mcp_"))
-            .filter(|name| !live_ids.iter().any(|prefix| name.starts_with(prefix)))
-            .collect();
-        registry.remove_all(&stale);
-        for (server_id, tools) in per_server {
-            // The one MCP bridge, so FR-032's namespacing rule is applied by the
-            // same implementation the startup path uses; a refused tool is
-            // reported once and simply does not appear in `wrappers`.
-            let bridged = codemason_agent::tool::mcp_tool::bridge_server_tools(
-                &server_id,
-                &tools,
-                std::sync::Arc::clone(&client),
-            );
-            for wrapper in bridged.wrappers {
-                self.session_processor
-                    .tool_registry
-                    .register(std::sync::Arc::new(wrapper));
-            }
-        }
-        self.session_processor.invalidate_tool_cache();
     }
 
     /// The live connector lifecycle session session-start published, when one

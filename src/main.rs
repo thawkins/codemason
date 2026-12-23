@@ -669,7 +669,7 @@ async fn async_main(gui_launcher: codemason_gui::GuiLauncher) -> Result<()> {
     // `scan_connector_bridge` is the read-only half (store scan + collision
     // refusal, no connection); the connect loop applies the durable per-server
     // enable ledger to the bridged ids exactly as it does for configured servers.
-    connect_mcp_servers(&config, &session_processor, &event_bus).await;
+    connect_mcp_servers(&config, &session_processor).await;
 
     init_spec_manager(&session_processor, &mut startup);
     if cli.dry_run {
@@ -1922,6 +1922,7 @@ fn build_session_processor(
                 .collect(),
         ),
         mcp_notifications: Default::default(),
+        mcp_launch: Default::default(),
         bg_service: std::sync::OnceLock::new(),
         active_spec: tokio::sync::RwLock::new(None),
         spec_manager: std::sync::OnceLock::new(),
@@ -1992,7 +1993,6 @@ fn wire_agent_services(
 async fn connect_mcp_servers(
     config: &Arc<tokio::sync::RwLock<Config>>,
     session_processor: &Arc<SessionProcessor>,
-    event_bus: &Arc<EventBus>,
 ) {
     let (mcp_configs, connector_session) = {
         let working_dir = crate::working_dir();
@@ -2009,7 +2009,6 @@ async fn connect_mcp_servers(
         );
 
         let sp = Arc::clone(&session_processor);
-        let bus = event_bus.clone();
         // Publish the client *before* connecting any server: `/mcp`, the startup
         // report and the tool registry all read it, and the first server's
         // connect can block for seconds. The client is shared, so connecting
@@ -2033,59 +2032,7 @@ async fn connect_mcp_servers(
                 .await;
             sp.set_connector_session(session).await;
         }
-        tokio::spawn(async move {
-            let ledger = codemason_agent::mcp::McpEnableLedger::load();
-            let mut mcp_connected = 0u32;
-            for (id, cfg) in mcp_configs {
-                // A server switched off in the ledger (or in codemason.json) is
-                // registered as disabled so `/mcp` can still list it and offer
-                // to re-enable it, but no child process is spawned.
-                if !codemason_agent::mcp::is_server_enabled(&cfg, &ledger, &id) {
-                    shared_client.write().await.register_disabled(&id, cfg);
-                    bus.publish(codemason_agent::event::Event::McpServerEnabledChanged {
-                        server_id: id,
-                        enabled: false,
-                    });
-                    continue;
-                }
-                let mut mcp_client = shared_client.write().await;
-                let connected = mcp_client.connect(&id, cfg).await.is_ok();
-                if connected {
-                    mcp_connected += 1;
-                }
-                // Read the status back from the client so the published string
-                // is the single source of truth: `connected` on success, else
-                // `failed: <reason>` (the client records every failure path),
-                // matching what `/mcp` and the startup report display.
-                let status = mcp_client
-                    .servers()
-                    .iter()
-                    .find(|server| server.id == id)
-                    .map_or_else(|| "failed".to_string(), |server| server.status.to_string());
-                drop(mcp_client);
-                // Publish per-server status so the TUI (`/mcp`) reflects the
-                // real connection state instead of assuming `disabled`.
-                bus.publish(codemason_agent::event::Event::McpStatusChanged {
-                    server_id: id,
-                    status,
-                });
-            }
-            tracing::info!(
-                connected = mcp_connected,
-                total = mcp_server_count,
-                "MCP servers initialized (background)"
-            );
-            // Completion sentinel: the loop has settled every server. The TUI
-            // uses this empty-id `initialized` event to reconcile the tool
-            // registry against the shared client and to print the one-shot
-            // per-server startup report, once the write lock (which the loop held
-            // across every connect) is free. It does not wake `adopt_mcp_client_state`
-            // for its own sake, but the next housekeeping pass runs it too.
-            bus.publish(codemason_agent::event::Event::McpStatusChanged {
-                server_id: String::new(),
-                status: "initialized".to_string(),
-            });
-        });
+        sp.connect_launch_mcp_servers(shared_client, mcp_configs);
     }
 }
 

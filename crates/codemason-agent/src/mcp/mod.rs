@@ -15,6 +15,7 @@ pub mod deck_sink;
 pub mod discovery;
 pub mod enable_state;
 pub mod http;
+pub mod launch;
 pub mod notify;
 pub mod npx_cache;
 /// Shared isolated probe helper for the `/connectors test` harness (T-309).

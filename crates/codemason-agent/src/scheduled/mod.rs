@@ -64,6 +64,10 @@ pub struct EngineTiming {
     pub stale: Duration,
     /// How often a run's agent is checked for having ended.
     pub poll: Duration,
+    /// How long a run waits at most for the MCP servers of the launch config,
+    /// whose tools its agent would otherwise lack. It is reported as alive
+    /// meanwhile.
+    pub mcp_wait: Duration,
 }
 
 impl Default for EngineTiming {
@@ -72,6 +76,7 @@ impl Default for EngineTiming {
             heartbeat: Duration::from_secs(10),
             stale: Duration::from_secs(60),
             poll: Duration::from_millis(250),
+            mcp_wait: Duration::from_secs(30),
         }
     }
 }

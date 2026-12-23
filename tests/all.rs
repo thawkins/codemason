@@ -55,6 +55,9 @@ mod test_plugins_cli_command;
 #[path = "test_serve_job_engine.rs"]
 mod test_serve_job_engine;
 
+#[path = "test_serve_job_mcp.rs"]
+mod test_serve_job_mcp;
+
 #[path = "test_serve_openai_gate.rs"]
 mod test_serve_openai_gate;
 

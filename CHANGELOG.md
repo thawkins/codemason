@@ -125,6 +125,11 @@
 
 ### Fixed
 
+- The tools of your MCP servers are available without the app too: in `cdmn serve`,
+  `cdmn automation run` and `cdmn run`. They were never offered there.
+- An automation that starts together with the app or server waits up to 30 seconds
+  for your MCP servers to connect, and then starts without the missing ones. It used
+  to run without their tools and could still be listed as `success`.
 - When two processes opened an older database at the same time, one could fail at
   once with "database is locked". It now waits for the other to finish the upgrade.
 - `cdmn serve` opens its port before it starts automations. With the port taken, a

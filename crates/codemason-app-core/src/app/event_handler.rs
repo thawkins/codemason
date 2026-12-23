@@ -3246,7 +3246,7 @@ impl App {
         // now that every server has settled; `report_mcp_startup` latches
         // its own one-shot.
         if server_id.is_empty() && status == "initialized" {
-            self.register_mcp_tools().await;
+            self.session_processor.try_register_mcp_tools();
             self.report_mcp_startup().await;
             return;
         }
@@ -3260,14 +3260,10 @@ impl App {
         if let Some(server) = self.mcp_servers.iter_mut().find(|s| s.id == *server_id) {
             server.status = mapped;
         }
-        // Re-register the live MCP tools into the registry: startup
-        // `set_mcp_client` runs before any server is Connected, so the
-        // registry would otherwise never see this server's tools and
-        // `/tools` (and the model's own tool surface) would stay empty.
-        // The registry is keyed by name, so a repeat registration is
-        // idempotent.
+        // The connect loop has usually registered the tools by now. The registry
+        // is keyed by name, so doing it again is idempotent.
         if status == "connected" {
-            self.register_mcp_tools().await;
+            self.session_processor.try_register_mcp_tools();
         }
     }
 
@@ -3281,7 +3277,7 @@ impl App {
                 codemason_agent::mcp::McpStatus::Disabled
             };
         }
-        self.register_mcp_tools().await;
+        self.session_processor.try_register_mcp_tools();
     }
 
     /// Dispatch a background-shell cancellation through the background task

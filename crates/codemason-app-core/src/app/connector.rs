@@ -163,7 +163,7 @@ async fn dispatch_connectors_command(app: &mut crate::app::App, args: &str) -> S
     let mut env = TuiConnectorEnv::build(app).await;
     if let Some(report) = run_connector_subcommand_env(&mut env, sub, rest).await {
         if matches!(sub, "enable" | "connect" | "disable" | "disconnect") {
-            app.register_mcp_tools().await;
+            app.session_processor.try_register_mcp_tools();
             app.refresh_connector_statuses().await;
         }
         return report;

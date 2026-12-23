@@ -53,6 +53,8 @@ pub struct Script {
     pub panics: bool,
     /// The messages of the requests received, as text.
     pub requests: Arc<Mutex<Vec<String>>>,
+    /// The names of the tools each request offered.
+    pub tools: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl Script {
@@ -64,6 +66,7 @@ impl Script {
             two_steps: false,
             panics: false,
             requests: Arc::default(),
+            tools: Arc::default(),
         }
     }
 
@@ -106,6 +109,8 @@ impl LlmClient for Scripted {
         request: ChatRequest,
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
         let text = format!("{:?}", request.messages);
+        let tools = request.tools.iter().map(|tool| tool.name.clone());
+        self.0.tools.lock().expect("tools").push(tools.collect());
         let first = {
             let mut requests = self.0.requests.lock().expect("requests");
             requests.push(text);
@@ -238,6 +243,7 @@ pub fn process(
             heartbeat: Duration::from_millis(50),
             stale: Duration::from_millis(400),
             poll: Duration::from_millis(10),
+            mcp_wait: Duration::from_secs(20),
         },
     );
     Process {
