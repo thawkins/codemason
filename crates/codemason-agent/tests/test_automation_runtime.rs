@@ -55,13 +55,16 @@ fn bare_processor() -> Arc<SessionProcessor> {
     ))
 }
 
-/// A minimal provider whose client streams one text reply then `Stop`.
+/// A minimal provider whose client streams one text reply then `Stop`, after a
+/// first reply that calls `Bash` with `bash_command` when one is set.
 struct ScriptedProvider {
     calls: Arc<AtomicU32>,
+    bash_command: Option<String>,
 }
 
 struct ScriptedClient {
     calls: Arc<AtomicU32>,
+    bash_command: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -70,7 +73,24 @@ impl LlmClient for ScriptedClient {
         &self,
         _request: ChatRequest,
     ) -> Result<Pin<Box<dyn futures::Stream<Item = StreamEvent> + Send>>> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(command) = self.bash_command.as_ref().filter(|_| call == 0) {
+            let id = "call_1".to_string();
+            return Ok(Box::pin(stream::iter([
+                StreamEvent::ToolCallStart {
+                    id: id.clone(),
+                    name: "Bash".to_string(),
+                },
+                StreamEvent::ToolCallDelta {
+                    id: id.clone(),
+                    args_json: serde_json::json!({ "command": command }).to_string(),
+                },
+                StreamEvent::ToolCallEnd { id },
+                StreamEvent::Finish {
+                    reason: LlmFinishReason::ToolUse,
+                },
+            ])));
+        }
         let events: [StreamEvent; 3] = [
             StreamEvent::TextDelta {
                 text: "automation done".to_string(),
@@ -133,6 +153,7 @@ impl Provider for ScriptedProvider {
     ) -> Result<Box<dyn LlmClient>> {
         Ok(Box::new(ScriptedClient {
             calls: Arc::clone(&self.calls),
+            bash_command: self.bash_command.clone(),
         }))
     }
 }
@@ -140,23 +161,35 @@ impl Provider for ScriptedProvider {
 /// A processor whose provider streams a successful single-text reply, so the
 /// run's turn succeeds and its output file is written.
 fn scripted_processor() -> Arc<SessionProcessor> {
+    scripted_processor_with("{}", None)
+}
+
+/// [`scripted_processor`] with a config and an optional first `Bash` call,
+/// which runs without a permission prompt.
+fn scripted_processor_with(
+    config_json: &str,
+    bash_command: Option<String>,
+) -> Arc<SessionProcessor> {
     let mut registry = ProviderRegistry::new();
     registry.register(Box::new(ScriptedProvider {
         calls: Arc::new(AtomicU32::new(0)),
+        bash_command,
     }));
 
     let storage = Arc::new(Storage::open_in_memory().expect("in-memory storage"));
     let event_bus = Arc::new(EventBus::new(64));
     let session_manager = Arc::new(SessionManager::new(storage, event_bus.clone()));
-    let config: Config = serde_json::from_str("{}").expect("default config JSON");
-    Arc::new(processor_fixture::processor(
+    let config: Config = serde_json::from_str(config_json).expect("config JSON");
+    let mut processor = processor_fixture::processor(
         session_manager,
         Arc::new(registry),
         Arc::new(tool::create_default_registry()),
         Arc::new(parking_lot::RwLock::new(PermissionChecker::new(vec![]))),
         event_bus,
         Some(config),
-    ))
+    );
+    processor.auto_approve = true;
+    Arc::new(processor)
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +408,131 @@ async fn write_output_failure_leaves_no_output_ref() {
         terminal.output_ref.is_none(),
         "a failed write must not record an output reference"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Backend confinement (FR-031, FR-033)
+// ---------------------------------------------------------------------------
+
+/// A service whose only automation, `confined`, names `backend` and whose model
+/// calls `Bash` to create the returned marker file. The marker exists only if a
+/// tool ran on the host.
+fn confined_service(
+    dir: &std::path::Path,
+    config_json: &str,
+    backend: &str,
+    trigger: AutomationTriggerKind,
+) -> (Arc<AutomationService>, std::path::PathBuf) {
+    let marker = dir.join("ran-on-host");
+    let processor =
+        scripted_processor_with(config_json, Some(format!("touch '{}'", marker.display())));
+    let mut def = definition("confined", trigger, true);
+    def.backend = Some(backend.to_string());
+    let service = AutomationService::new(processor, config_with(vec![def]), dir.to_path_buf());
+    (Arc::new(service), marker)
+}
+
+/// Assert that `run` failed before any tool ran and that its output says why.
+fn assert_refused_backend(run: &AutomationRun, backend: &str, marker: &std::path::Path) {
+    assert!(!marker.exists(), "a tool ran on the host");
+    assert_eq!(run.outcome, Some(RunOutcome::Error));
+    let output = run.output_ref.as_deref().expect("output reference");
+    let text = std::fs::read_to_string(output).expect("the output file explains the failure");
+    assert!(text.contains(&format!("`{backend}`")), "output: {text}");
+}
+
+#[tokio::test]
+async fn a_local_run_uses_its_tools_on_the_host() {
+    // The control for the tests below: the scripted `Bash` call does run.
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    let (service, marker) =
+        confined_service(tmp.path(), "{}", "local", AutomationTriggerKind::Webhook);
+
+    let run = service.run_now("confined").await.expect("run_now ok");
+    let terminal = wait_terminal(&service, &run.id).await;
+
+    assert_eq!(terminal.outcome, Some(RunOutcome::Success));
+    assert!(marker.exists());
+}
+
+#[tokio::test]
+async fn an_unknown_backend_fails_the_run_before_any_tool() {
+    // A `backends` entry whose own kind is a typo is as unusable as no entry.
+    let config = r#"{ "backends": [ { "id": "box", "kind": "dokcer" } ] }"#;
+    for backend in ["dokcer", "box", ""] {
+        let tmp = crate::test_temp_dir().expect("tempdir");
+        let (service, marker) =
+            confined_service(tmp.path(), config, backend, AutomationTriggerKind::Webhook);
+
+        let run = service
+            .enqueue("confined", AutomationTrigger::Webhook, "go")
+            .await
+            .expect("enqueue");
+        let terminal = wait_terminal(&service, &run.id).await;
+
+        assert_refused_backend(&terminal, backend, &marker);
+        assert!(!service.is_running("confined"));
+    }
+}
+
+#[tokio::test]
+async fn a_scheduled_run_with_an_unknown_backend_fails_before_any_tool() {
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    let trigger = AutomationTriggerKind::Schedule {
+        schedule: "at 2020-01-01T00:00:00Z".to_string(),
+    };
+    let (service, marker) = confined_service(tmp.path(), "{}", "dokcer", trigger);
+
+    let handle = service.spawn_scheduler();
+    let mut fired = None;
+    for _ in 0..200 {
+        fired = service.list_runs("confined", 10).await.expect("list").pop();
+        if fired.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    handle.stop();
+    let run = fired.expect("the scheduler starts the due run");
+    let terminal = wait_terminal(&service, &run.id).await;
+
+    assert_refused_backend(&terminal, "dokcer", &marker);
+}
+
+#[tokio::test]
+async fn a_backend_id_routes_the_run_to_that_entry() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    // The first `remote` entry is a decoy: the id must win over the order.
+    let config = serde_json::json!({
+        "backends": [
+            { "id": "other", "kind": "remote", "url": "http://127.0.0.1:1", "api_key": "k" },
+            { "id": "studio", "kind": "remote", "url": url, "api_key": "k" }
+        ]
+    });
+    let tmp = crate::test_temp_dir().expect("tempdir");
+    let (service, marker) = confined_service(
+        tmp.path(),
+        &config.to_string(),
+        "studio",
+        AutomationTriggerKind::Webhook,
+    );
+
+    let run = service.run_now("confined").await.expect("run_now ok");
+    let connection = tokio::time::timeout(Duration::from_secs(20), listener.accept()).await;
+    assert!(
+        matches!(connection, Ok(Ok(_))),
+        "the run never contacted `studio`"
+    );
+    // Closing the server fails the relay, which must not fall back to the host.
+    drop(connection);
+    drop(listener);
+    let terminal = wait_terminal(&service, &run.id).await;
+
+    assert_eq!(terminal.outcome, Some(RunOutcome::Error));
+    assert!(!marker.exists(), "a tool ran on the host");
 }
 
 // ---------------------------------------------------------------------------

@@ -123,7 +123,8 @@ pub struct AutomationDefinition {
     pub prompt: String,
     /// How the run is triggered.
     pub trigger: AutomationTriggerKind,
-    /// The execution backend the run is confined to (FR-033). `None` resolves
+    /// The execution backend the run is confined to (FR-033): a kind label or
+    /// the id of a `backends` entry. Any other value fails the run. `None` resolves
     /// to the session's configured backend (which defaults to `local`,
     /// FR-019).
     #[serde(default, skip_serializing_if = "Option::is_none")]

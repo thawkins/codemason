@@ -71,7 +71,7 @@ fn session_backend_override_is_applied_then_cleared() {
     let config = Config::default();
     assert_eq!(config.effective_execution_backend().as_str(), "local");
 
-    let descriptor = backend_descriptor(&config, "podman");
+    let descriptor = backend_descriptor(&config, "podman").expect("resolves");
     register_session_backend("auto-child-1", descriptor);
     assert!(session_backend_override("auto-child-1").is_some());
 
@@ -96,11 +96,11 @@ fn backend_descriptor_reuses_a_registered_entry() {
         }"#,
     )
     .expect("parse");
-    let descriptor = backend_descriptor(&cfg, "remote");
+    let descriptor = backend_descriptor(&cfg, "remote").expect("resolves");
     assert_eq!(descriptor.id, "studio");
     assert_eq!(descriptor.url.as_deref(), Some("http://127.0.0.1:9100"));
     // An unregistered label synthesises a kind-only descriptor.
-    let synthetic = backend_descriptor(&Config::default(), "docker");
+    let synthetic = backend_descriptor(&Config::default(), "docker").expect("resolves");
     assert_eq!(synthetic.kind, "docker");
     assert!(synthetic.url.is_none());
 }

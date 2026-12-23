@@ -7644,7 +7644,14 @@ dispatch targets:
 
 ### 19F.3 Backend confinement (FR-033)
 
-A run executes only in its configured execution backend. `AutomationService`
+A run executes only in its configured execution backend. `backend_descriptor`
+resolves the automation's `backend`: a kind label takes the first `backends` entry
+of that kind (or a bare descriptor of the kind), any other value the entry with that
+id. A value that matches neither, or an entry whose own `kind` is unknown, ends the
+run before it has a session: the outcome is `error`, the output file holds the
+reason, and nothing runs on the host (FR-031). The interactive `execution_backend`
+key falls back to `local` instead (FR-019); an unattended run must not.
+`AutomationService`
 installs the selected descriptor as a per-session override
 (`register_session_backend`) before the run's first turn; the session loop
 applies it (`apply_session_backend_override` in

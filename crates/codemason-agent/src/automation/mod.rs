@@ -100,27 +100,41 @@ pub fn apply_session_backend_override(config: &Arc<Config>, session_id: &str) ->
 
 /// Resolve the descriptor for a backend label from the main config (FR-033).
 ///
-/// A label that matches a registered `backends` entry by kind reuses that entry
-/// (so a `remote` run gets the URL/key and a container run gets its
-/// image/workspace). An unregistered label synthesises a descriptor that names
-/// only the kind, which a non-local run then fails to provision rather than
-/// falling back to the host (FR-031).
-#[must_use]
-pub fn backend_descriptor(config: &Config, label: &str) -> BackendConfig {
+/// A kind label (`local`, `docker`, `podman`, `remote`) reuses the first
+/// `backends` entry of that kind, so a `remote` run gets the URL/key and a
+/// container run gets its image/workspace. With no such entry it synthesises a
+/// descriptor that names only the kind, which a non-local run then fails to
+/// provision rather than falling back to the host (FR-031). Any other label
+/// selects the `backends` entry with that id, ignoring case and surrounding
+/// spaces.
+///
+/// # Errors
+///
+/// Returns [`AutomationError::UnknownBackend`] when the label is neither a kind
+/// nor the id of an entry with a known kind. Such a descriptor must never reach
+/// [`Config::effective_execution_backend`]: that falls back to `local` (FR-019),
+/// which would run an unattended automation on the host.
+pub fn backend_descriptor(config: &Config, label: &str) -> Result<BackendConfig, AutomationError> {
     if let Some(kind) = ExecutionBackendKind::from_label(label) {
-        if let Some(entry) = config
+        return Ok(config
             .backends
             .iter()
-            .find(|b| b.kind_parsed() == Some(kind))
-        {
-            return entry.clone();
-        }
+            .find(|entry| entry.kind_parsed() == Some(kind))
+            .cloned()
+            .unwrap_or_else(|| BackendConfig {
+                id: label.to_string(),
+                kind: label.to_string(),
+                ..BackendConfig::default()
+            }));
     }
-    BackendConfig {
-        id: label.to_string(),
-        kind: label.to_string(),
-        ..BackendConfig::default()
-    }
+    let id = label.trim();
+    config
+        .backends
+        .iter()
+        .find(|entry| !id.is_empty() && entry.id.trim().eq_ignore_ascii_case(id))
+        .filter(|entry| entry.kind_parsed().is_some())
+        .cloned()
+        .ok_or_else(|| AutomationError::UnknownBackend(label.to_string()))
 }
 
 /// Render an automation prompt with the trigger payload substituted (FR-013).
@@ -142,12 +156,18 @@ pub fn compute_next_due(expr: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>>
     parse_schedule(expr, now).ok().map(|parsed| parsed.next_due)
 }
 
-/// How an [`AutomationService`] reports a run it could not enqueue.
+/// Why an [`AutomationService`] could not enqueue or start a run.
 #[derive(Debug, thiserror::Error)]
 pub enum AutomationError {
     /// No automation (or no enabled automation) matches the id.
     #[error("no enabled automation matches `{0}`")]
     UnknownAutomation(String),
+    /// The automation's `backend` selects no usable execution backend.
+    #[error(
+        "backend `{0}` is not local, docker, podman, remote or the id of a usable `backends` \
+         entry; the run was not started"
+    )]
+    UnknownBackend(String),
 }
 
 /// The automation service: owns the configured automations and enqueues runs
@@ -267,7 +287,8 @@ impl AutomationService {
 
     /// Execute one enqueued run to completion: install the backend override,
     /// run the agent turn, finalise the record, dispatch, and prune (FR-018,
-    /// FR-033).
+    /// FR-033). A run whose backend cannot be resolved is finalised as an error
+    /// without a turn (FR-031).
     async fn execute_run(
         self: Arc<Self>,
         run: AutomationRun,
@@ -275,7 +296,18 @@ impl AutomationService {
         prompt: String,
     ) {
         let config = self.processor.load_config_cached();
-        let descriptor = backend_descriptor(&config, &run.backend);
+        // An unusable backend ends the run here, before it has a session: the
+        // run is unattended, so it must not fall back to the host (FR-031).
+        let descriptor = match backend_descriptor(&config, &run.backend) {
+            Ok(descriptor) => descriptor,
+            Err(e) => {
+                tracing::warn!(automation = %run.automation_id, run = %run.id, error = %e, "automation run failed");
+                self.running.lock().remove(&run.automation_id);
+                let output_ref = self.write_output(&run.id, &format!("Automation run failed: {e}"));
+                self.finalise(&run, RunOutcome::Error, output_ref).await;
+                return;
+            }
+        };
 
         // Create the run's child session and confine its turn to the selected
         // backend before the first tool call is dispatched (FR-033).

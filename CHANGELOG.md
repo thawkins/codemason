@@ -88,6 +88,10 @@
 
 ### Fixed
 
+- An automation whose `backend` was a typo or the id of a `backends` entry ran
+  its tools on the host instead of in a sandbox. An id now selects that entry. A
+  value that matches nothing fails the run before any tool runs, and the run's
+  output file says why.
 - `/backend` can switch between two `backends` entries of the same kind. Picking
   the second one used to select the first, or report that it was already active,
   and the panel marked both as active. The entry's id is now saved when the kind
