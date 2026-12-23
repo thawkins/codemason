@@ -96,6 +96,106 @@ fn test_material_select_opens_on_enter_and_esc_closes_only_the_menu() {
     assert_eq!(*harness.state(), 0, "closing the menu chooses nothing");
 }
 
+/// Which menu item has the focus.
+fn focused_item<S>(harness: &Harness<'_, S>) -> Option<String> {
+    let items = harness.query_all_by_role(Role::MenuItem);
+    items
+        .filter(|item| item.is_focused())
+        .find_map(|item| item.accesskit_node().label())
+}
+
+#[test]
+fn test_material_select_is_used_with_the_keyboard_alone() {
+    let mut harness = rig(1);
+    let field = |harness: &Harness<'static, usize>| {
+        harness
+            .get_by_role_and_label(Role::ComboBox, LABEL)
+            .is_focused()
+    };
+    harness.get_by_role_and_label(Role::ComboBox, LABEL).focus();
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(focused_item(&harness).as_deref(), Some("build"), "chosen");
+    for (key, expected) in [
+        (egui::Key::ArrowDown, "plan"),
+        (egui::Key::ArrowDown, "plan"),
+        (egui::Key::ArrowUp, "build"),
+        (egui::Key::ArrowUp, "general"),
+        (egui::Key::ArrowUp, "general"),
+    ] {
+        harness.key_press(key);
+        harness.run();
+        assert_eq!(focused_item(&harness).as_deref(), Some(expected));
+    }
+    // Tab goes round, and does not reach what the menu covers.
+    let (none, shift) = (egui::Modifiers::NONE, egui::Modifiers::SHIFT);
+    for (modifiers, expected) in [
+        (none, "build"),
+        (none, "plan"),
+        (none, "general"),
+        (shift, "plan"),
+        (shift, "build"),
+    ] {
+        harness.key_press_modifiers(modifiers, egui::Key::Tab);
+        harness.run();
+        assert_eq!(focused_item(&harness).as_deref(), Some(expected));
+    }
+    // To leave the menu leads back to the field, and changes nothing.
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert_eq!(focused_item(&harness), None, "Escape closes the menu");
+    assert!(field(&harness));
+    assert_eq!(*harness.state(), 1);
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*harness.state(), 2);
+    assert!(field(&harness), "a choice leads back too");
+}
+
+#[test]
+fn test_material_select_scrolls_a_long_menu() {
+    let palette = support_material::palette();
+    let options: Vec<String> = (0..60).map(|n| format!("agent-{n}")).collect();
+    let mut harness = support_material::builder()
+        .with_size(egui::vec2(320.0, 400.0))
+        .build_ui_state(
+            move |ui, selected: &mut usize| {
+                let options: Vec<&str> = options.iter().map(String::as_str).collect();
+                let id = egui::Id::unique("long_select");
+                select(ui, &palette, id, LABEL, &options, selected);
+            },
+            40,
+        );
+    harness.run();
+    harness.get_by_role_and_label(Role::ComboBox, LABEL).focus();
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(30);
+    let in_sight = |harness: &Harness<'_, usize>, label: &str| {
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 400.0));
+        let item = harness.get_by_role_and_label(Role::MenuItem, label);
+        assert!(
+            window.contains_rect(item.rect()),
+            "{label}: {:?}",
+            item.rect()
+        );
+    };
+    in_sight(&harness, "agent-40");
+    for _ in 0..19 {
+        harness.key_press(egui::Key::ArrowDown);
+        harness.run_steps(30);
+    }
+    in_sight(&harness, "agent-59");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(*harness.state(), 59);
+}
+
 #[test]
 fn test_material_select_cuts_a_long_value_before_the_chevron() {
     let palette = support_material::palette();

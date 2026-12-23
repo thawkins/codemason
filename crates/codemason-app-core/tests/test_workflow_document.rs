@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use codemason_agent::workflow::{Scope, WorkflowFile};
 use codemason_app_core::workflow_editor::{
-    Document, Field, Owner, Selection, StepKind, Unfinished,
+    Document, Field, Named, Owner, Selection, StepKind, Unfinished,
 };
 use codemason_workflow::{
     COLUMN, Edit, EditError, Exit, Issue, Link, ROW, Role, Severity, Step, Workflow, new_text,
@@ -680,6 +680,140 @@ fn typing_a_step_id_is_one_step() {
     assert!(document.undo());
     assert_eq!(document.text(), PLAIN);
     assert!(!document.undo());
+}
+
+/// A workflow with an input and two roles, which its steps use.
+const NAMES: &str = r#"{ "version": 1, "name": "flow",
+  "inputs": { "goal": { "required": true } },
+  "roles": { "coder": { "agent": "general" }, "tester": { "agent": "general" } },
+  "steps": { "make": { "type": "agent", "role": "coder", "prompt": "Do {{inputs.goal}}" } } }
+"#;
+
+#[test]
+fn a_typed_name_is_used_only_when_it_is_finished() {
+    let named = [
+        (Named::Step("make".to_string()), "\"build\": {"),
+        (Named::Input("goal".to_string()), "{{inputs.build}}"),
+        (Named::Role("coder".to_string()), "\"role\": \"build\""),
+    ];
+    for (named, expected) in named {
+        let mut document = open(NAMES);
+        assert_eq!(document.finish_name().unwrap(), None);
+        for text in ["buil", "build"] {
+            document.type_name(named.clone(), text.to_string());
+            assert_eq!(document.typed_name(), Some((&named, text)));
+        }
+        assert_eq!(document.text(), NAMES);
+        assert!(document.is_unsaved(), "it would be lost without a question");
+        let used = document.finish_name().unwrap();
+        assert_eq!(used, Some(named.renamed("build")));
+        assert!(document.text().contains(expected), "{}", document.text());
+        assert_eq!(document.typed_name(), None);
+        assert!(document.undo());
+        assert_eq!(document.text(), NAMES, "one step");
+        assert!(!document.can_undo());
+
+        // To undo while typing drops only what was typed.
+        document.edit(&describe("d"), None).unwrap();
+        document.type_name(named.clone(), "x".to_string());
+        assert!(document.undo());
+        assert_eq!(document.typed_name(), None);
+        assert_eq!(document.workflow().description, "d");
+
+        // The present name is nothing new.
+        document.type_name(named.clone(), "x".to_string());
+        document.type_name(named.clone(), named.name().to_string());
+        assert_eq!(document.typed_name(), None);
+    }
+}
+
+#[test]
+fn a_name_that_cannot_be_used_stays_in_its_field() {
+    let coder = Named::Role("coder".to_string());
+    for (text, why) in [
+        ("", "it cannot be empty"),
+        (
+            "Big One",
+            "`Big One` must be lowercase letters, digits, - or _",
+        ),
+        ("tester", "`tester` is already used"),
+    ] {
+        let mut document = open(NAMES);
+        document.type_name(coder.clone(), text.to_string());
+        assert_eq!(document.finish_name().unwrap(), None);
+        assert_eq!(document.text(), NAMES);
+        let left = document.unfinished_in(&coder.field()).expect("unfinished");
+        assert_eq!((left.text.as_str(), left.why.as_str()), (text, why));
+        assert_eq!(
+            document.can_save().unwrap_err(),
+            format!("Finish `Name of role coder` first: {why}")
+        );
+        // Typing on takes the place of the old text.
+        document.type_name(coder.clone(), "build".to_string());
+        assert_eq!(document.unfinished(), None);
+        assert!(document.finish_name().unwrap().is_some());
+        assert!(document.can_save().is_ok());
+    }
+}
+
+#[test]
+fn deleting_a_role_or_an_input_drops_its_unfinished_name() {
+    let (coder, goal) = ("coder".to_string(), "goal".to_string());
+    for (named, delete, rename) in [
+        (
+            Named::Role(coder.clone()),
+            Edit::DeleteRole {
+                name: coder.clone(),
+            },
+            Edit::RenameRole {
+                from: coder,
+                to: "other".to_string(),
+            },
+        ),
+        (
+            Named::Input(goal.clone()),
+            Edit::DeleteInput { name: goal.clone() },
+            Edit::RenameInput {
+                from: goal,
+                to: "other".to_string(),
+            },
+        ),
+    ] {
+        for edit in [delete.clone(), rename] {
+            let mut document = open(NAMES);
+            let minutes = of_workflow("Minutes");
+            document.set_unfinished(&minutes, Some(not_a_number("9y")));
+            document.type_name(named.clone(), "No good".to_string());
+            document.finish_name().unwrap();
+            assert!(document.unfinished_in(&named.field()).is_some());
+            document.edit(&edit, None).unwrap();
+            assert_eq!(document.unfinished_in(&named.field()), None);
+            assert!(document.unfinished_in(&minutes).is_some(), "it is there");
+        }
+        // Nor is a name used for something that is gone.
+        let mut document = open(NAMES);
+        document.type_name(named.clone(), "other".to_string());
+        document.edit(&delete, None).unwrap();
+        assert_eq!(document.typed_name(), None);
+    }
+}
+
+#[test]
+fn a_rename_refused_for_the_file_gives_the_old_name_back() {
+    let twice = PLAIN.replace(
+        "\"links\"",
+        "\"layout\": {\"a\":[0,0], \"a\":[1,1]},\n  \"links\"",
+    );
+    let mut document = open(&twice);
+    let named = Named::Step("a".to_string());
+    document.type_name(named.clone(), "first".to_string());
+    let refused = document.finish_name().unwrap_err();
+    assert!(document.explain(&refused).contains("`Arrange` repairs it"));
+    // `Arrange` would not take back a reason that stays in the field.
+    assert_eq!((document.typed_name(), document.unfinished()), (None, None));
+    document.edit(&Edit::Arrange, None).unwrap();
+    document.type_name(named, "first".to_string());
+    assert!(document.finish_name().unwrap().is_some());
 }
 
 #[test]

@@ -62,6 +62,18 @@ pub fn segment_id(ui: &egui::Ui, index: usize) -> egui::Id {
     ui.scope_id().with(("segment", index))
 }
 
+/// [`segment_id`] for a [`segmented_field`] with this `label`, drawn directly in
+/// `ui`.
+#[must_use]
+pub fn field_segment_id(ui: &egui::Ui, label: &str, index: usize) -> egui::Id {
+    field_group_id(ui, label).with(("segment", index))
+}
+
+/// The id of the radio group of a [`segmented_field`].
+fn field_group_id(ui: &egui::Ui, label: &str) -> egui::Id {
+    ui.scope_id().with(("segments", label))
+}
+
 /// Draw a single-select row of segmented buttons, the selected one marked
 /// with a check ([`SegmentMark::Check`]).
 ///
@@ -230,6 +242,7 @@ pub fn segmented_field(
     supporting: Option<&str>,
 ) -> Response {
     let m3 = &palette.m3;
+    let group = egui::UiBuilder::new().scope_id(field_group_id(ui, label));
     ui.vertical(|ui| {
         let font = super::label_font(ui.ctx(), FIELD_LABEL_SIZE);
         let colour = content_colour(ui, palette, rgb(m3.on_surface_variant));
@@ -237,7 +250,9 @@ pub fn segmented_field(
         // The segments are one radio group named by the label, so assistive
         // technology says which setting "On" and "Off" belong to.
         let enabled = ui.is_enabled();
-        let inner = ui.scope(|ui| segmented_buttons(ui, palette, options, selected));
+        let inner = ui.scope_builder(group, |ui| {
+            segmented_buttons(ui, palette, options, selected)
+        });
         let mut response = inner.response;
         response.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, enabled, label));
         if inner.inner.changed() {

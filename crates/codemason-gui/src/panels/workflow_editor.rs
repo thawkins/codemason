@@ -20,15 +20,19 @@
 //! [`crate::material`].
 
 mod keyboard;
+pub mod settings;
 
 use codemason_agent::workflow::Scope;
 use codemason_app_core::app::App;
-use codemason_app_core::workflow_editor::{Document, Edit, Issue, Selection, Severity, StepKind};
+use codemason_app_core::workflow_editor::{
+    Document, Edit, EditError, Field, Issue, Named, Selection, Severity, StepKind, Unfinished,
+};
 use codemason_app_core::workflow_pane::Link;
-use egui::{Id, Key, Response, ScrollArea, Sense, Vec2};
+use egui::{Id, Key, Rect, Response, ScrollArea, Sense, Vec2};
 
 pub(crate) use keyboard::{has_waiting_input, take_pane_keys};
 use keyboard::{list_id, name_id};
+use settings::{Change, settings_ui};
 
 use super::item_card::empty_state;
 use super::workflow::{APART_HEIGHT, StepList};
@@ -113,7 +117,7 @@ const WIDE: f32 = 760.0;
 /// The width of the palette and the step list, and of the settings, beside the
 /// graph.
 const LIST_WIDTH: f32 = 200.0;
-const SETTINGS_WIDTH: f32 = 240.0;
+const SETTINGS_WIDTH: f32 = 280.0;
 
 /// The least height of the regions that are side by side.
 const MIN_HEIGHT: f32 = 320.0;
@@ -159,6 +163,31 @@ enum Command {
     Open(String),
     /// Make a workflow of this name.
     New(String),
+    /// Something was typed in a field: the change it makes, or what cannot be
+    /// stored and why.
+    Type(Field, Result<Change, Unfinished>),
+    /// A setting was changed with one press.
+    Set(Change),
+    /// A name was typed, which is not used yet.
+    TypeName(Named, String),
+    /// The typed name is complete. After Enter the field of `stay` keeps the
+    /// keyboard.
+    UseName {
+        stay: Option<Named>,
+    },
+    /// Have a check made by an agent, or else by a command.
+    SwitchCheck {
+        id: String,
+        by_agent: bool,
+    },
+    /// Remove a link that is not selected.
+    Unlink(Link),
+    /// Delete an input or a role.
+    Remove(Edit),
+    AddInput,
+    AddRole,
+    /// Give the workflow the name of its file.
+    UseFileName,
 }
 
 /// What the graph does once, in the next frame.
@@ -220,16 +249,51 @@ pub fn workflow_editor_ui(ui: &mut egui::Ui, app: &mut App, palette: &Palette) {
         return;
     }
     let mut view = View::default();
+    // A typed name is complete when the person does something else.
+    let goes_on = done
+        .iter()
+        .any(|it| !matches!(it, Command::TypeName(..) | Command::Undo | Command::Redo));
     for command in done {
-        perform(app, command, &mut view);
+        perform(ui.ctx(), app, command, &mut view);
+    }
+    if goes_on {
+        use_name(ui.ctx(), app);
     }
     ui.data_mut(|d| d.insert_temp(View::slot(), view));
     // Parts of the window that show what has changed are already drawn.
     ui.ctx().request_repaint();
 }
 
+/// Give what a name was typed for that name. False when that was refused for
+/// another reason than the name.
+fn use_name(ctx: &egui::Context, app: &mut App) -> bool {
+    let document = app.workflow_editor.document.as_ref();
+    let typed = document.and_then(Document::typed_name);
+    let Some(from) = typed.map(|(named, _)| named.clone()) else {
+        return true;
+    };
+    app.change_workflow(|document| {
+        if let Some(to) = document.finish_name()? {
+            settings::renamed(ctx, &from, &to);
+        }
+        Ok(())
+    })
+}
+
+/// Store a changed setting. `field` is the one it was typed in, if any.
+fn set(document: &mut Document, change: Change, field: Option<&Field>) -> Result<(), EditError> {
+    let gone = change.field_that_goes();
+    if let Some(edit) = change.edit(document.workflow()) {
+        document.edit(&edit, field)?;
+    }
+    for field in field.into_iter().chain(&gone) {
+        document.set_unfinished(field, None);
+    }
+    Ok(())
+}
+
 /// Do what was asked for.
-fn perform(app: &mut App, command: Command, view: &mut View) {
+fn perform(ctx: &egui::Context, app: &mut App, command: Command, view: &mut View) {
     match command {
         Command::Undo | Command::Redo => {
             app.change_workflow(|document| {
@@ -246,7 +310,11 @@ fn perform(app: &mut App, command: Command, view: &mut View) {
             view.fit |= app.change_workflow(|document| document.edit(&Edit::Arrange, None));
         }
         Command::Fit => view.fit = true,
-        Command::Save => app.save_workflow(),
+        Command::Save => {
+            if use_name(ctx, app) {
+                app.save_workflow();
+            }
+        }
         Command::Run => app.run_edited_workflow(),
         Command::Add(kind) => {
             app.change_workflow(|document| document.add_step(kind));
@@ -287,6 +355,67 @@ fn perform(app: &mut App, command: Command, view: &mut View) {
         }
         Command::Open(name) => app.edit_workflow(name),
         Command::New(name) => app.new_workflow(name),
+        Command::Type(field, typed) => {
+            app.change_workflow(|document| match typed {
+                Ok(change) => set(document, change, Some(&field)),
+                Err(unfinished) => {
+                    document.set_unfinished(&field, Some(unfinished));
+                    Ok(())
+                }
+            });
+        }
+        Command::Set(change) => {
+            app.change_workflow(|document| set(document, change, None));
+        }
+        Command::TypeName(named, text) => {
+            app.change_workflow(|document| {
+                document.type_name(named, text);
+                Ok(())
+            });
+        }
+        Command::UseName { stay } => {
+            let stay = stay.map(|named| settings::name_field_id(ctx, &named));
+            use_name(ctx, app);
+            if let Some(field) = stay {
+                ctx.memory_mut(|m| m.request_focus(field));
+            }
+        }
+        Command::SwitchCheck { id, by_agent } => {
+            app.change_workflow(|document| {
+                if let Some(edit) = settings::switch_check(document.workflow(), &id, by_agent) {
+                    document.edit(&edit, None)?;
+                }
+                for label in [settings::PROMPT, settings::COMMAND] {
+                    document.set_unfinished(&settings::step_field(&id, label), None);
+                }
+                Ok(())
+            });
+        }
+        Command::Unlink(link) => {
+            app.change_workflow(|document| document.edit(&Edit::DeleteLink(link), None));
+        }
+        Command::Remove(edit) => {
+            app.change_workflow(|document| {
+                // Also drops its unfinished name.
+                document.edit(&edit, None)
+            });
+        }
+        // Its name field gets the focus when it is drawn.
+        Command::AddInput | Command::AddRole => {
+            let is_role = command == Command::AddRole;
+            app.change_workflow(|document| {
+                let (named, edit) = settings::new_entry(document, is_role);
+                document.edit(&edit, None)?;
+                settings::go_to_name(ctx, &named);
+                Ok(())
+            });
+        }
+        Command::UseFileName => {
+            app.change_workflow(|document| {
+                let name = document.file().name.clone();
+                document.edit(&Edit::SetName(name), None)
+            });
+        }
     }
 }
 
@@ -550,6 +679,10 @@ fn header(
 }
 
 /// The palette, the step list, the graph and the settings.
+///
+/// Tab goes from the list to the settings before the graph, which is therefore
+/// drawn last: a card that gets the focus is selected, and what was chosen in the
+/// list would no longer be when Tab reached its settings.
 fn regions(ui: &mut egui::Ui, document: &Document, palette: &Palette, commands: &mut Vec<Command>) {
     let states = states(document);
     let steps = document.workflow().steps.len();
@@ -566,8 +699,9 @@ fn regions(ui: &mut egui::Ui, document: &Document, palette: &Palette, commands: 
         );
         let width = ui.available_width();
         let size = Vec2::new(width, GRAPH_HEIGHT.clamp(width * GRAPH_ASPECT));
-        graph(ui, document, &states, palette, size, commands);
-        settings(ui, document, palette);
+        let (_, place) = ui.allocate_space(size);
+        settings_ui(ui, document, palette, commands);
+        graph(ui, document, &states, palette, place, commands);
         return;
     }
     let bottom = ui.clip_rect().bottom() - space::SM;
@@ -589,18 +723,21 @@ fn regions(ui: &mut egui::Ui, document: &Document, palette: &Palette, commands: 
             );
         });
         let width = ui.available_width() - SETTINGS_WIDTH - space::SM;
-        graph(
-            ui,
-            document,
-            &states,
-            palette,
-            Vec2::new(width, height),
-            commands,
-        );
+        let (_, place) = ui.allocate_space(Vec2::new(width, height));
         ui.allocate_ui_with_layout(Vec2::new(SETTINGS_WIDTH, height), column, |ui| {
             ui.set_width(SETTINGS_WIDTH);
-            settings(ui, document, palette);
+            ScrollArea::vertical()
+                // Each selection begins at its top.
+                .id_salt(settings::scroll_id(ui.ctx(), document.selection()))
+                .auto_shrink(false)
+                .max_height(height)
+                .show(ui, |ui| {
+                    // For the bar, and the focus ring at the edge.
+                    ui.set_max_width(ui.available_width() - space::SM);
+                    settings_ui(ui, document, palette, commands);
+                });
         });
+        graph(ui, document, &states, palette, place, commands);
     });
 }
 
@@ -700,13 +837,13 @@ fn step_list(
     }
 }
 
-/// The graph, which can be changed with the mouse.
+/// The graph in `place`, which can be changed with the mouse.
 fn graph(
     ui: &mut egui::Ui,
     document: &Document,
     states: &[State],
     palette: &Palette,
-    size: Vec2,
+    place: Rect,
     commands: &mut Vec<Command>,
 ) {
     let view: View = ui
@@ -739,12 +876,9 @@ fn graph(
         reveal: view.reveal,
         exits: Some(exits),
     };
-    let event = ui
-        .allocate_ui(size, |ui| {
-            ui.set_min_size(size);
-            canvas(ui, palette, &canvas_shown)
-        })
-        .inner;
+    let mut own = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    own.set_min_size(place.size());
+    let event = canvas(&mut own, palette, &canvas_shown);
     commands.extend(event.map(|event| match event {
         CanvasEvent::Select(id) => Command::Select(Selection::Step(id)),
         CanvasEvent::SelectLink(link) => Command::Select(Selection::Link(link)),
@@ -752,37 +886,4 @@ fn graph(
         CanvasEvent::Move { id, to } => Command::Move(id, to),
         CanvasEvent::Connect { from, on, to } => Command::Connect(Link { from, on, to }),
     }));
-}
-
-/// The settings of what is selected.
-fn settings(ui: &mut egui::Ui, document: &Document, palette: &Palette) {
-    let m3 = &palette.m3;
-    let ink = rgb(m3.on_surface);
-    line(
-        ui,
-        palette,
-        SETTINGS_LABEL,
-        text_size::BODY,
-        ink,
-        Weight::Strong,
-    );
-    let selected = match document.selection() {
-        Selection::Workflow => "The workflow is selected".to_string(),
-        Selection::Step(id) => format!("Step {id}"),
-        Selection::Link(link) => format!(
-            "Link from {}, {}, to {}",
-            link.from,
-            link.on.as_str(),
-            link.to
-        ),
-    };
-    let supporting = rgb(m3.on_surface_variant);
-    line(
-        ui,
-        palette,
-        &selected,
-        text_size::BODY,
-        supporting,
-        Weight::Regular,
-    );
 }

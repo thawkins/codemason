@@ -21,6 +21,7 @@ use codemason_gui::dialogs;
 use codemason_gui::dock::{HiddenPanes, PaneId, default_layout, save_dock};
 use codemason_gui::keys::default_keymap;
 use codemason_gui::panels::prompt::PROMPT_LABEL;
+use codemason_gui::panels::workflow_editor::settings::{ADD_LINK, COMMAND};
 use codemason_gui::panels::workflow_editor::{
     ADD_AGENT, ADD_APPROVAL, ADD_CHECK, ADD_COMMAND, ANSWER_NEEDED, ARRANGE, CREATE, FIT,
     NAME_LABEL, NO_PROBLEMS, REDO, RUN, SAVE, SETTINGS_LABEL, STEPS_LABEL, UNDO, UNSAVED,
@@ -37,7 +38,7 @@ use serde_json::{Value, json};
 const WINDOW: egui::Vec2 = vec2(1600.0, 1000.0);
 
 /// `Ctrl` as the window reports it on Linux.
-const CTRL: Modifiers = Modifiers {
+pub const CTRL: Modifiers = Modifiers {
     ctrl: true,
     command: true,
     ..Modifiers::NONE
@@ -57,9 +58,9 @@ fn flow() -> Value {
 }
 
 /// A running window over a project folder of its own.
-struct Rig {
+pub struct Rig {
     runtime: tokio::runtime::Runtime,
-    harness: Harness<'static, Shell>,
+    pub(crate) harness: Harness<'static, Shell>,
     dir: tempfile::TempDir,
     _config: support::ScratchGlobalConfig,
 }
@@ -142,7 +143,7 @@ fn open_beside() -> Rig {
 }
 
 /// [`rig`] with `workflow` open, which is called `flow`.
-fn open_with(workflow: &Value) -> Rig {
+pub fn open_with(workflow: &Value) -> Rig {
     open_in(rig(), workflow)
 }
 
@@ -157,31 +158,31 @@ fn open_in(mut rig: Rig, workflow: &Value) -> Rig {
 }
 
 impl Rig {
-    fn app(&self) -> &App {
+    pub(crate) fn app(&self) -> &App {
         self.harness.state().app()
     }
 
     /// Does with the App what a command would do. Its tasks need the runtime.
-    fn act(&mut self, act: impl FnOnce(&mut App)) {
+    pub(crate) fn act(&mut self, act: impl FnOnce(&mut App)) {
         let _enter = self.runtime.enter();
         act(self.harness.state_mut().app_mut());
     }
 
-    fn app_mut(&mut self) -> &mut App {
+    pub(crate) fn app_mut(&mut self) -> &mut App {
         self.harness.state_mut().app_mut()
     }
 
-    fn document(&self) -> &Document {
+    pub(crate) fn document(&self) -> &Document {
         let document = self.app().workflow_editor.document.as_ref();
         document.expect("a document is open")
     }
 
-    fn selected(&self) -> &Selection {
+    pub(crate) fn selected(&self) -> &Selection {
         self.document().selection()
     }
 
     /// The ids of the steps.
-    fn steps(&self) -> Vec<&str> {
+    pub(crate) fn steps(&self) -> Vec<&str> {
         let steps = self.document().workflow().steps.keys();
         steps.map(String::as_str).collect()
     }
@@ -190,12 +191,12 @@ impl Rig {
         self.document().graph().positions[step]
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         let folder = self.dir.path().join(".codemason/workflows");
         folder.join(format!("{name}.json"))
     }
 
-    fn write(&self, name: &str, text: &str) {
+    pub(crate) fn write(&self, name: &str, text: &str) {
         std::fs::write(self.path(name), text).expect("write");
     }
 
@@ -211,7 +212,7 @@ impl Rig {
     }
 
     /// Draws frames until the editor has nothing left to do and is still.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         self.harness.run_steps(2);
         self.step_until("the editor is done", |app| {
             let looks_up = app
@@ -223,26 +224,26 @@ impl Rig {
         self.harness.run_steps(20);
     }
 
-    fn press(&mut self, key: Key) {
+    pub(crate) fn press(&mut self, key: Key) {
         self.press_with(Modifiers::NONE, key);
     }
 
-    fn press_with(&mut self, modifiers: Modifiers, key: Key) {
+    pub(crate) fn press_with(&mut self, modifiers: Modifiers, key: Key) {
         self.harness.key_press_modifiers(modifiers, key);
         self.harness.run_steps(3);
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub(crate) fn type_text(&mut self, text: &str) {
         self.harness.event(Event::Text(text.into()));
         self.harness.run_steps(3);
     }
 
-    fn node_rect(&self, role: Role, label: &str) -> Rect {
+    pub(crate) fn node_rect(&self, role: Role, label: &str) -> Rect {
         self.harness.get_by_role_and_label(role, label).rect()
     }
 
     /// Presses Tab until the control with this role and label has the focus.
-    fn tab_to(&mut self, role: Role, label: &str) {
+    pub(crate) fn tab_to(&mut self, role: Role, label: &str) {
         for _ in 0..80 {
             let is_reached = self
                 .harness
@@ -256,7 +257,7 @@ impl Rig {
         panic!("Tab never reached {label}");
     }
 
-    fn press_at(&mut self, at: Pos2) {
+    pub(crate) fn press_at(&mut self, at: Pos2) {
         self.harness.hover_at(at);
         self.harness.drag_at(at);
         self.harness.drop_at(at);
@@ -264,7 +265,7 @@ impl Rig {
     }
 
     /// Clicks the button with this label.
-    fn click(&mut self, label: &str) {
+    pub(crate) fn click(&mut self, label: &str) {
         let at = self.node_rect(Role::Button, label).center();
         self.press_at(at);
     }
@@ -284,11 +285,11 @@ impl Rig {
         self.harness.run_steps(2);
     }
 
-    fn is_shown(&self, label: &str) -> bool {
+    pub(crate) fn is_shown(&self, label: &str) -> bool {
         self.harness.query_all_by_label(label).next().is_some()
     }
 
-    fn is_disabled(&self, label: &str) -> bool {
+    pub(crate) fn is_disabled(&self, label: &str) -> bool {
         let button = self.harness.get_by_role_and_label(Role::Button, label);
         button.accesskit_node().is_disabled()
     }
@@ -393,7 +394,7 @@ impl Rig {
         assert!(self.app().palette.is_none(), "the palette closes");
     }
 
-    fn is_unsaved(&self) -> bool {
+    pub(crate) fn is_unsaved(&self) -> bool {
         self.app().workflow_editor.has_unsaved_changes()
     }
 }
@@ -437,6 +438,25 @@ fn build_a_workflow_by_keyboard() {
     assert_eq!(rig.at("command-1"), [before[0] + 20.0, before[1] + 20.0]);
     assert!(rig.list_has_focus(), "the arrows did not move the focus");
 
+    // Everything about the step: its command, a link and its id.
+    rig.tab_to(Role::MultilineTextInput, COMMAND);
+    rig.type_text("cargo test");
+    rig.tab_to(Role::Button, ADD_LINK);
+    rig.press(Key::Enter);
+    let links = &rig.document().workflow().links;
+    assert_eq!(links.len(), 1);
+    assert_eq!(
+        (&*links[0].from, &*links[0].to),
+        ("command-1", "approval-1")
+    );
+    // `Add link` is not available any more: there is no other step.
+    assert!(rig.list_has_focus());
+    rig.tab_to(Role::TextInput, "Id");
+    rig.press_with(CTRL, Key::A);
+    rig.type_text("command-1-test");
+    rig.press(Key::Enter);
+    assert_eq!(rig.steps(), ["approval-1", "command-1-test"]);
+
     assert!(rig.is_shown(UNSAVED));
     rig.press_with(CTRL, Key::S);
     rig.settle();
@@ -445,6 +465,11 @@ fn build_a_workflow_by_keyboard() {
     let saved = std::fs::read_to_string(rig.path("demo")).expect("saved");
     assert_eq!(saved, rig.document().text());
     assert!(saved.contains("command-1"));
+    let saved: Value = serde_json::from_str(&saved).expect("JSON");
+    let test = json!({ "type": "command", "run": "cargo test" });
+    assert_eq!(saved["steps"]["command-1-test"], test);
+    let link = json!([{ "from": "command-1-test", "on": "done", "to": "approval-1" }]);
+    assert_eq!(saved["links"], link);
 }
 
 #[test]

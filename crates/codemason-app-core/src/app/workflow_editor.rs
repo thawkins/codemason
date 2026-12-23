@@ -29,7 +29,7 @@ use super::App;
 use super::workflow_pane::{blocking, continued};
 use crate::app::state::LogLevel;
 use crate::diff_view::{FileDiff, file_diff};
-use crate::workflow_editor::{Document, Field, Unfinished};
+use crate::workflow_editor::{Contents, Document};
 use crate::workflow_pane::ActionResult;
 
 /// Why Run is refused while the document is saved.
@@ -90,7 +90,7 @@ pub struct WorkflowEditor {
     /// different, or a save failed. The document can be the only copy.
     maybe_only_copy: bool,
     /// What the person agreed to lose by quitting.
-    discarded: Option<(String, BTreeMap<Field, Unfinished>)>,
+    discarded: Option<Contents>,
     /// Which file a run would use, as last looked up.
     lookup: Option<Lookup>,
     /// Look that up again. The last answer counts until then.
@@ -639,6 +639,12 @@ impl App {
         let Some(document) = self.workflow_editor.document.as_mut() else {
             return;
         };
+        // Also when the keys to save were pressed in its field.
+        if let Err(e) = document.finish_name() {
+            let why = document.explain(&e);
+            self.workflow_editor.refuse(why);
+            return;
+        }
         if let Err(why) = document.can_save() {
             self.workflow_editor.refuse(why);
             return;

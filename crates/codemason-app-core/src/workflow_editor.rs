@@ -11,11 +11,11 @@
 use std::collections::BTreeMap;
 
 use codemason_agent::workflow::{WorkflowFile, WorkflowService, check};
-use codemason_workflow::{
-    COLUMN, Edited, Limits, Link, ParseError, ROW, Role, SpliceError, Step, Workflow, apply,
-    free_id, new_text,
+use codemason_workflow::{COLUMN, Edited, Link, ParseError, ROW, SpliceError, apply, new_text};
+pub use codemason_workflow::{
+    Edit, EditError, Input, Issue, Limits, Repeat, Role, Severity, Step, Workflow, free_id,
+    is_valid_id,
 };
-pub use codemason_workflow::{Edit, EditError, Issue, Severity};
 
 use crate::workflow_pane::Graph;
 
@@ -107,6 +107,70 @@ impl Field {
     }
 }
 
+/// Something with a name that the settings can change. Its name is used only when
+/// it is complete ([`Document::finish_name`]): links, templates and steps refer to
+/// it, and half a name could be that of something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Named {
+    /// The step with this id.
+    Step(String),
+    /// The input of this name.
+    Input(String),
+    /// The role of this name.
+    Role(String),
+}
+
+impl Named {
+    /// Its present name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Step(name) | Self::Input(name) | Self::Role(name) => name,
+        }
+    }
+
+    /// The same thing under another name.
+    #[must_use]
+    pub fn renamed(&self, to: &str) -> Self {
+        let to = to.to_string();
+        match self {
+            Self::Step(_) => Self::Step(to),
+            Self::Input(_) => Self::Input(to),
+            Self::Role(_) => Self::Role(to),
+        }
+    }
+
+    /// The field that its name is typed in.
+    #[must_use]
+    pub fn field(&self) -> Field {
+        let (owner, name) = match self {
+            Self::Step(id) => (Owner::Step(id.clone()), "Id".to_string()),
+            Self::Input(name) => (Owner::Workflow, format!("Name of input {name}")),
+            Self::Role(name) => (Owner::Workflow, format!("Name of role {name}")),
+        };
+        Field { owner, name }
+    }
+
+    /// The edit that gives it the name `to`.
+    fn rename(&self, to: &str) -> Edit {
+        let (from, to) = (self.name().to_string(), to.to_string());
+        match self {
+            Self::Step(_) => Edit::RenameStep { from, to },
+            Self::Input(_) => Edit::RenameInput { from, to },
+            Self::Role(_) => Edit::RenameRole { from, to },
+        }
+    }
+
+    /// Whether `workflow` has it.
+    fn exists_in(&self, workflow: &Workflow) -> bool {
+        match self {
+            Self::Step(id) => workflow.steps.contains_key(id),
+            Self::Input(name) => workflow.inputs.contains_key(name),
+            Self::Role(name) => workflow.roles.contains_key(name),
+        }
+    }
+}
+
 /// What a field holds that the file cannot store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unfinished {
@@ -114,6 +178,14 @@ pub struct Unfinished {
     pub text: String,
     /// Why it cannot be stored, for a person.
     pub why: String,
+}
+
+/// What closing a document would lose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Contents {
+    text: String,
+    unfinished: BTreeMap<Field, Unfinished>,
+    naming: Option<(Named, String)>,
 }
 
 /// One workflow open in the editor.
@@ -137,6 +209,8 @@ pub struct Document {
     typing: Option<Field>,
     selection: Selection,
     unfinished: BTreeMap<Field, Unfinished>,
+    /// The name that is being typed, and for what.
+    naming: Option<(Named, String)>,
 }
 
 impl Document {
@@ -203,6 +277,7 @@ impl Document {
             typing: None,
             selection: Selection::Workflow,
             unfinished: BTreeMap::new(),
+            naming: None,
         }
     }
 
@@ -228,6 +303,12 @@ impl Document {
     #[must_use]
     pub const fn graph(&self) -> &Graph {
         &self.graph
+    }
+
+    /// The names that a role can use as its agent.
+    #[must_use]
+    pub fn agents(&self) -> &[String] {
+        &self.agents
     }
 
     /// Everything that is wrong with the workflow, as a run would find it.
@@ -301,8 +382,81 @@ impl Document {
                 })
                 .collect();
         }
+        // Their name fields are gone, or are other fields now.
+        match edit {
+            Edit::RenameInput { from: name, .. } | Edit::DeleteInput { name } => {
+                self.unfinished.remove(&Named::Input(name.clone()).field());
+            }
+            Edit::RenameRole { from: name, .. } | Edit::DeleteRole { name } => {
+                self.unfinished.remove(&Named::Role(name.clone()).field());
+            }
+            Edit::AddStep { .. }
+            | Edit::DeleteStep { .. }
+            | Edit::RenameStep { .. }
+            | Edit::SetStep { .. }
+            | Edit::AddLink(_)
+            | Edit::DeleteLink(_)
+            | Edit::MoveSteps(_)
+            | Edit::Arrange
+            | Edit::SetName(_)
+            | Edit::SetDescription(_)
+            | Edit::SetLimits(_)
+            | Edit::SetInput { .. }
+            | Edit::SetRole { .. } => {}
+        }
         self.show(text, workflow);
         Ok(())
+    }
+
+    /// Record what was typed as the name of `named`, without using it yet.
+    ///
+    /// Until [`Self::finish_name`] it counts as unsaved.
+    ///
+    /// # Arguments
+    ///
+    /// * `named` - what gets the name.
+    /// * `text` - the text in its field. Its present name ends the typing.
+    pub fn type_name(&mut self, named: Named, text: String) {
+        self.end_typing();
+        self.set_unfinished(&named.field(), None);
+        let is_other = named.name() != text && named.exists_in(&self.workflow);
+        self.naming = is_other.then_some((named, text));
+    }
+
+    /// The name that is being typed, and for what.
+    #[must_use]
+    pub fn typed_name(&self) -> Option<(&Named, &str)> {
+        let (named, text) = self.naming.as_ref()?;
+        Some((named, text))
+    }
+
+    /// Use the name that is being typed, if there is one, as one undo step. One
+    /// that cannot be used stays in its field, which is unfinished then.
+    ///
+    /// # Returns
+    ///
+    /// What was renamed, under its new name.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError`] when the reason is not the name. The old one is back then.
+    pub fn finish_name(&mut self) -> Result<Option<Named>, EditError> {
+        let Some((named, text)) = self.naming.take() else {
+            return Ok(None);
+        };
+        match self.edit(&named.rename(&text), None) {
+            Ok(()) => Ok(Some(named.renamed(&text))),
+            Err(e @ (EditError::InvalidId(_) | EditError::Taken(_))) => {
+                let why = if text.is_empty() {
+                    "it cannot be empty".to_string()
+                } else {
+                    e.to_string()
+                };
+                self.set_unfinished(&named.field(), Some(Unfinished { text, why }));
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// A sentence for a person about an edit that this document refused.
@@ -334,7 +488,7 @@ impl Document {
     /// Whether there is a step to go back.
     #[must_use]
     pub const fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.undo.is_empty() || self.naming.is_some()
     }
 
     /// Whether there is an undone step to go forward.
@@ -343,11 +497,15 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    /// Go back one step; false when there is none.
+    /// Go back one step; false when there is none. A name that is being typed is
+    /// the latest step.
     ///
     /// Drops unfinished fields, which belonged to the text before.
     pub fn undo(&mut self) -> bool {
         self.end_typing();
+        if self.naming.take().is_some() {
+            return true;
+        }
         let Some((text, workflow)) = latest(&self.undo) else {
             return false;
         };
@@ -379,15 +537,21 @@ impl Document {
     }
 
     /// Whether closing would lose something: the text differs from the saved
-    /// text, or a field is unfinished.
+    /// text, a field is unfinished, or a name is being typed.
     #[must_use]
     pub fn is_unsaved(&self) -> bool {
-        self.saved.as_ref() != Some(&self.text) || !self.unfinished.is_empty()
+        self.saved.as_ref() != Some(&self.text)
+            || !self.unfinished.is_empty()
+            || self.naming.is_some()
     }
 
     /// What closing would lose, to tell later whether more was typed.
-    pub(crate) fn contents(&self) -> (String, BTreeMap<Field, Unfinished>) {
-        (self.text.clone(), self.unfinished.clone())
+    pub(crate) fn contents(&self) -> Contents {
+        Contents {
+            text: self.text.clone(),
+            unfinished: self.unfinished.clone(),
+            naming: self.naming.clone(),
+        }
     }
 
     /// Record that the file holds `text`.
@@ -411,6 +575,7 @@ impl Document {
         let workflow = Workflow::parse(&text)?;
         self.end_typing();
         self.unfinished.clear();
+        self.naming = None;
         if text != self.text {
             self.push_undo();
             self.redo.clear();
@@ -606,6 +771,7 @@ impl Document {
     /// Show a text from undo or redo.
     fn restore(&mut self, text: String, workflow: Workflow) {
         self.unfinished.clear();
+        self.naming = None;
         self.show(text, workflow);
     }
 
@@ -628,6 +794,8 @@ impl Document {
         }
         self.unfinished
             .retain(|field, _| field.owner.exists_in(&self.workflow));
+        let naming = self.naming.take();
+        self.naming = naming.filter(|(named, _)| named.exists_in(&self.workflow));
     }
 
     /// A free id for a new step, that nothing left from a deleted step names:

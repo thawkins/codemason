@@ -18,7 +18,7 @@ use codemason_app_core::app::slash_runs_mid_turn;
 use codemason_app_core::app::workflow_editor::{Answer, Next, Question};
 use codemason_app_core::diff_view::DiffLineKind;
 use codemason_app_core::shortcuts::action;
-use codemason_app_core::workflow_editor::{Document, Field, Owner, StepKind, Unfinished};
+use codemason_app_core::workflow_editor::{Document, Field, Named, Owner, StepKind, Unfinished};
 use codemason_workflow::Edit;
 use serde_json::{Value, json};
 
@@ -508,6 +508,35 @@ async fn quit_asks_first() {
     assert!(f.app.quit_confirm_open);
     f.app.quit_confirm_accept();
     assert!(!f.app.is_running);
+}
+
+#[tokio::test]
+async fn saving_uses_the_name_that_is_being_typed() {
+    let mut f = Fixture::new();
+    f.open_flow().await;
+    let accept = Named::Step("accept".to_string());
+    f.document().type_name(accept, "agree".to_string());
+    f.app.save_workflow();
+    f.finish().await;
+    assert_eq!(f.error(), "");
+    assert!(f.on_disk("flow").contains("agree"));
+    assert!(!f.document().is_unsaved());
+
+    let agree = Named::Step("agree".to_string());
+    f.document().type_name(agree.clone(), "No good".to_string());
+    f.app.save_workflow();
+    f.finish().await;
+    assert!(f.error().contains("finish `Id` first"), "{}", f.error());
+
+    // One that is typed after `Discard` was chosen is asked about again.
+    f.document().type_name(agree.clone(), "one".to_string());
+    f.app.request_quit();
+    f.answer(Answer::Discard);
+    assert!(f.app.quit_confirm_open);
+    f.document().type_name(agree, "two".to_string());
+    f.app.quit_confirm_accept();
+    assert!(f.app.is_running);
+    assert_eq!(f.asks_to_leave_for(), Some(&Next::Quit));
 }
 
 #[tokio::test]
