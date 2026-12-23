@@ -475,8 +475,12 @@ Added on 2026-12-23 at the user's request.
 a tracker, in the same item.
 
 1. **Agree what to watch**, as on any first run, with the pause for your check.
-2. **Read the report's own pages.** Items are extracted from the page texts saved in
-   `sources/`, with the usual quotes. Nothing is searched or fetched for this step. The
+2. **Read the report's own pages.** Items are extracted from the page texts kept in the
+   project's source vault, with the usual quotes. The vault keeps a page for 30 days. A
+   vault copy counts only if it is the one the report was made from: a copy captured
+   again later would hold later news. For any other page the text saved in `sources/` is
+   used. That text can be a model's summary, so the first newsletter then says that some
+   quotes may be a summary's words. Nothing is searched or fetched for this step. The
    result is a snapshot dated the day of the report.
 3. **Run as a second edition.** Search, re-check, compare and write as usual, so this run
    already writes a newsletter. It says "Compared with the report of 1 December 2026."
