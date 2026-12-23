@@ -603,6 +603,7 @@ impl Shell {
         egui::CentralPanel::default().show(ui, |ui| {
             sessions_rect = self.show_dock(ui, &palette);
         });
+        workflow_tab::keyboard::hold(ui, &self.app);
         if self.app.palette.is_some() {
             dialogs::palette::set_action_keys(ui.ctx(), self.keys.action_keys());
         }
@@ -850,11 +851,17 @@ impl Shell {
         }
         // Before the request for the workflow: a run that starts in a session
         // that has just been opened is shown.
-        if self.app.take_transcript_request() {
+        if let Some(request) = self.app.take_transcript_request() {
             self.bring_to_front(ctx, PaneId::Messages);
             // A person who goes through the sessions in the sidebar stays there.
             if !(self.app.sidebar.focused && self.app.sidebar.visible) {
-                workflow_tab::keyboard::give_up(ctx, &mut self.app);
+                if request.gets_keyboard {
+                    workflow_tab::keyboard::give_up(ctx, &mut self.app);
+                } else {
+                    let workflow = self.layout.panel_state(&PaneId::Workflow);
+                    let is_covered = workflow != PanelState::Front;
+                    workflow_tab::keyboard::give_up_unless_typing(ctx, &mut self.app, is_covered);
+                }
             }
         }
         if let Some(request) = self.app.take_workflow_tab_request() {

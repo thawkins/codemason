@@ -4229,9 +4229,9 @@ pub struct App {
     /// The approvals that runs followed here wait for: the session of the run
     /// and the id of the step.
     pub(crate) workflow_approvals: std::collections::BTreeSet<(String, String)>,
-    /// Whether a person has opened or selected a session since the last
+    /// Set when a person has opened or selected a session since the last
     /// [`App::take_transcript_request`].
-    pub(crate) transcript_asked_for: bool,
+    pub(crate) transcript_request: Option<super::workflow_tab::TranscriptRequest>,
     /// Log entries displayed in the log panel.
     pub log_entries: Vec<LogEntry>,
     /// Per-entry line cache for the log panel, mirroring

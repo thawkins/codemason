@@ -10,8 +10,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use codemason_app_core::app::App;
 use codemason_app_core::app::workflow_editor::Answer;
+use codemason_app_core::app::{App, TranscriptRequest};
 use codemason_app_core::workflow_pane::WorkflowSide;
 use codemason_storage::{NewWorkflowRun, WorkflowRunStatus};
 
@@ -308,33 +308,46 @@ async fn the_title_says_that_an_answer_is_needed() {
     assert_eq!(f.app.workflow_tab_notice(), Some("answer needed"));
 }
 
+/// What a person leaves who opens a session that is there at once.
+const JUST_ASKED: Option<TranscriptRequest> = Some(TranscriptRequest {
+    gets_keyboard: true,
+});
+
 #[tokio::test]
 async fn opening_a_session_asks_for_the_transcript() {
     let mut f = Fixture::new();
     let first = f.app.session.session_id.clone().expect("a session");
-    assert!(!f.app.take_transcript_request());
+    assert!(f.app.take_transcript_request().is_none());
 
     f.app.open_new_session().expect("a new session");
-    assert!(f.app.take_transcript_request(), "a new session");
-    assert!(!f.app.take_transcript_request(), "once");
+    assert_eq!(f.app.take_transcript_request(), JUST_ASKED, "a new session");
+    assert!(f.app.take_transcript_request().is_none(), "once");
     f.app.switch_to_session(&first).expect("an open session");
-    assert!(f.app.take_transcript_request(), "an open session");
+    assert_eq!(
+        f.app.take_transcript_request(),
+        JUST_ASKED,
+        "an open session"
+    );
     f.app.switch_to_session(&first).expect("the same session");
-    assert!(f.app.take_transcript_request(), "the session that is shown");
+    assert_eq!(
+        f.app.take_transcript_request(),
+        JUST_ASKED,
+        "the session that is shown"
+    );
     assert!(f.app.switch_to_session("missing").is_err());
-    assert!(!f.app.take_transcript_request(), "a failure");
+    assert!(f.app.take_transcript_request().is_none(), "a failure");
 
     for command in ["/session new", "/session fork"] {
         f.run(command).await;
-        assert!(f.app.take_transcript_request(), "{command}");
+        assert_eq!(f.app.take_transcript_request(), JUST_ASKED, "{command}");
     }
     for command in ["/session list", "/help", "/session switch missing"] {
         f.run(command).await;
-        assert!(!f.app.take_transcript_request(), "{command}");
+        assert!(f.app.take_transcript_request().is_none(), "{command}");
     }
 
     // What the app opens by itself.
     f.app.persist_open_sessions();
     assert!(f.app.restore_open_sessions() > 0);
-    assert!(!f.app.take_transcript_request(), "at start");
+    assert!(f.app.take_transcript_request().is_none(), "at start");
 }

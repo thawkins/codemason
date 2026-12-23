@@ -28,6 +28,7 @@ use super::project_services::root_of;
 use super::session_ops::recover_poisoned;
 use super::session_view::{Attention, SessionView};
 use super::state::App;
+use super::workflow_tab::TranscriptRequest;
 
 /// Agent a leader whose task was never seen (after a restart) resumes as.
 const DEFAULT_LEADER_AGENT: &str = "team-leader";
@@ -1286,7 +1287,9 @@ impl App {
         self.park_session(previous);
         self.after_focus_change();
         self.announce_session_startup();
-        self.transcript_asked_for = true;
+        self.transcript_request = Some(TranscriptRequest {
+            gets_keyboard: true,
+        });
         Ok(())
     }
 
@@ -1306,7 +1309,9 @@ impl App {
     /// Returns a message when the session does not exist or cannot be loaded.
     pub fn switch_to_session(&mut self, session_id: &str) -> Result<(), String> {
         self.focus_session(session_id)?;
-        self.transcript_asked_for = true;
+        self.transcript_request = Some(TranscriptRequest {
+            gets_keyboard: true,
+        });
         Ok(())
     }
 

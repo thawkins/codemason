@@ -13,6 +13,17 @@
 use super::App;
 use crate::workflow_pane::WorkflowSide;
 
+/// That the transcript is to come to the front, because a person has opened or
+/// selected a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TranscriptRequest {
+    /// Whether the prompt gets the keyboard in any case, because the person has
+    /// just asked for the session. One that is made in the background can be
+    /// ready when they already type in the workflow, and the rest of a word and
+    /// Enter must not become a prompt.
+    pub gets_keyboard: bool,
+}
+
 /// That the Workflow tab is to come to the front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkflowTabRequest {
@@ -27,9 +38,9 @@ impl App {
     ///
     /// # Returns
     ///
-    /// Whether there was one. It is there once.
-    pub fn take_transcript_request(&mut self) -> bool {
-        std::mem::take(&mut self.transcript_asked_for)
+    /// The request, once.
+    pub fn take_transcript_request(&mut self) -> Option<TranscriptRequest> {
+        self.transcript_request.take()
     }
 
     /// Take the request to bring the Workflow tab to the front, if there is one,

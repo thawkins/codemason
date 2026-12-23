@@ -15,6 +15,9 @@
 //! of the tab gives the keyboard back, unless what was done in it leads to the
 //! prompt.
 //!
+//! When something that the person did not do just now covers the tab, what they
+//! go on typing is dropped ([`hold`]) until they choose where to go.
+//!
 //! Dependencies: `egui`, `codemason-app-core` for the prompt and the sidebar,
 //! and the record of [`keyboard_owner`].
 
@@ -77,6 +80,29 @@ fn request_slot() -> Id {
     Id::unique("codemason_workflow_tab_request")
 }
 
+/// What is typed goes nowhere, because the tab was covered while the person typed
+/// in it.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    /// The state of the prompt ([`prompt_state`]) when that began.
+    prompt: Id,
+    /// Whether [`held_id`] has the focus. It gets it once no dialog is open.
+    has_focus: bool,
+}
+
+/// The egui memory slot of [`Held`].
+fn held_slot() -> Id {
+    Id::unique("codemason_workflow_tab_held")
+}
+
+/// The id of what has the focus meanwhile.
+fn held_id() -> Id {
+    Id::unique("codemason_workflow_tab_held_keyboard")
+}
+
+/// Said to a screen reader while what is typed goes nowhere.
+pub const HELD: &str = "The transcript is in front. Go to the prompt or back to the workflow.";
+
 /// The id of the whole tab, the home while nothing in it can be used.
 pub(in crate::panels) fn pane_id() -> Id {
     Id::unique("codemason_workflow_tab_pane")
@@ -128,8 +154,81 @@ pub fn give_up(ctx: &egui::Context, app: &mut App) {
     ctx.data_mut(|d| {
         d.remove::<Owner>(owner_slot());
         d.remove::<Request>(request_slot());
+        d.remove::<Held>(held_slot());
     });
     ctx.memory_mut(|m| m.request_focus(prompt_id()));
+}
+
+/// The transcript has come to the front some time after the person asked for it.
+/// Give the keyboard to the prompt, as [`give_up`], unless they type in the tab by
+/// now. If the tab `is_covered` by the transcript, that is held back from then on.
+///
+/// # Arguments
+///
+/// * `ctx` - the frame's context.
+/// * `app` - the App with the prompt.
+/// * `is_covered` - whether the tab can no longer be seen.
+pub fn give_up_unless_typing(ctx: &egui::Context, app: &mut App, is_covered: bool) {
+    let is_held = ctx.data(|d| d.get_temp::<Held>(held_slot())).is_some();
+    if !is_held && last_owner(ctx).is_none() {
+        give_up(ctx, app);
+    } else if is_covered {
+        let held = Held {
+            prompt: prompt_state(app),
+            has_focus: false,
+        };
+        ctx.data_mut(|d| d.insert_temp(held_slot(), held));
+    }
+}
+
+/// Keep what is typed from the prompt after [`give_up_unless_typing`], until the
+/// person presses something, leaves with Tab or Escape, or goes to a tab. Call it
+/// in every frame, after the tabs are drawn.
+///
+/// # Arguments
+///
+/// * `ui` - the ui of the window.
+/// * `app` - the App with the prompt.
+pub fn hold(ui: &egui::Ui, app: &App) {
+    let ctx = ui.ctx();
+    let Some(mut held) = ctx.data(|d| d.get_temp::<Held>(held_slot())) else {
+        return;
+    };
+    let id = held_id();
+    let focused = ctx.memory(|m| m.focused());
+    let is_covered = is_covered(ctx, app);
+    let has_left = if is_covered {
+        false
+    } else if held.has_focus {
+        focused != Some(id)
+    } else {
+        // What was done in a dialog leads to the prompt.
+        focused == Some(prompt_id()) || held.prompt != prompt_state(app)
+    };
+    if has_left || in_sidebar(app) || (!is_covered && pressed_at(ctx).is_some()) {
+        ctx.data_mut(|d| d.remove::<Held>(held_slot()));
+        ctx.memory_mut(|m| m.surrender_focus(id));
+        return;
+    }
+    if !is_covered && !held.has_focus {
+        ctx.memory_mut(|m| m.request_focus(id));
+        ctx.request_repaint();
+    }
+    held.has_focus = !is_covered;
+    ctx.data_mut(|d| d.insert_temp(held_slot(), held));
+    if held.has_focus {
+        let place = egui::Rect::from_min_size(ui.max_rect().min, egui::Vec2::ZERO);
+        let holder = ui.interact(place, id, egui::Sense::focusable_noninteractive());
+        holder.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, HELD));
+        keyboard_owner::register_all_keys(ctx, id);
+    }
+}
+
+/// The [`Owner`], if the tab was drawn in this frame or in the last one.
+fn last_owner(ctx: &egui::Context) -> Option<Owner> {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<Owner>(owner_slot()))
+        .filter(|owner| owner.frame + 1 >= frame)
 }
 
 /// Leave a [`Request`].
@@ -147,7 +246,10 @@ fn ask(ctx: &egui::Context, app: &mut App, at_once: bool) {
         was_covered: is_covered(ctx, app),
         at_once,
     };
-    ctx.data_mut(|d| d.insert_temp(request_slot(), request));
+    ctx.data_mut(|d| {
+        d.insert_temp(request_slot(), request);
+        d.remove::<Held>(held_slot());
+    });
 }
 
 /// The [`Request`] that is still open.
@@ -242,9 +344,7 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
     let ctx = ui.ctx();
     let frame = ctx.cumulative_frame_nr();
     let slot = owner_slot();
-    let last = ctx
-        .data(|d| d.get_temp::<Owner>(slot))
-        .filter(|owner| owner.frame + 1 >= frame);
+    let last = last_owner(ctx);
     let owner = last.map(|owner| owner.control);
     let was_covered = last.and_then(|owner| owner.covered);
     let focused = ctx.memory(|m| m.focused());
@@ -321,9 +421,8 @@ pub(in crate::panels) fn keep(ui: &egui::Ui, app: &App, home: Home) {
 /// * `ctx` - the frame's context.
 #[must_use]
 pub fn waits_for_keyboard(ctx: &egui::Context) -> bool {
-    let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<Owner>(owner_slot()))
-        .is_some_and(|owner| owner.covered.is_some() && owner.frame + 1 >= frame)
+    let is_held = ctx.data(|d| d.get_temp::<Held>(held_slot())).is_some();
+    is_held || last_owner(ctx).is_some_and(|owner| owner.covered.is_some())
 }
 
 /// What changes when something is put in the prompt, or another one is shown.

@@ -103,6 +103,31 @@ fn rig_with(size: Vec2, platform: Platform, layout: Option<&Layout<PaneId>>) -> 
     rig_over(dir, size, platform)
 }
 
+/// The default layout with the workflow to the right of the transcript.
+fn beside() -> Layout<PaneId> {
+    layout_after(Action::Move {
+        panel: PaneId::Workflow,
+        anchor: PaneId::Messages,
+        placement: Placement::Split(Zone::Right),
+    })
+}
+
+/// Runs git in `dir`, without the settings of the person who runs the tests.
+fn git(dir: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
 /// The file with the layout of the window over the project in `dir`.
 fn layout_file(dir: &Path) -> PathBuf {
     dir.join("gui-layout.json")
@@ -110,7 +135,9 @@ fn layout_file(dir: &Path) -> PathBuf {
 
 fn rig_over(dir: tempfile::TempDir, size: Vec2, platform: Platform) -> Rig {
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    let config = support::scratch_global_config("{}");
+    // A project in it can have sessions on branches.
+    let config = json!({ "dirs": { "allowed_roots": [dir.path()] } });
+    let config = support::scratch_global_config(&config.to_string());
     let workflows = dir.path().join(".codemason/workflows");
     std::fs::create_dir_all(&workflows).expect("folder");
     std::fs::write(workflows.join("flow.json"), flow()).expect("write");
@@ -237,6 +264,35 @@ impl Rig {
         self.app_mut().sidebar.dirty = true;
         self.harness.run_steps(5);
         id
+    }
+
+    /// Asks for a session on a new branch, which is made in the background, and
+    /// waits until it is there. The next frame hears about it.
+    fn make_branch_session(&mut self, branch: &str) {
+        let repo = self.dir.path().join("repo");
+        if !repo.exists() {
+            std::fs::create_dir(&repo).expect("folder");
+            git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+            let commit = ["commit", "--quiet", "--allow-empty", "-m", "initial"];
+            git(&repo, &commit);
+        }
+        let trees = self.dir.path().join("trees");
+        self.act(|app| {
+            app.worktree_root = Some(trees);
+            let project = app.project_manager_for_test().resolve_for_dir(&repo);
+            let project = project.expect("project");
+            app.open_new_session_in_project(&project, Some(branch), Some(branch))
+                .expect("it is being made");
+        });
+    }
+
+    /// Draws frames until the session on `branch` is the one that is open.
+    fn wait_for_branch_session(&mut self, branch: &str) {
+        let before = self.app().session.session_id.clone();
+        self.make_branch_session(branch);
+        self.step_until("the session is there", |app| {
+            app.session.session_id != before
+        });
     }
 
     /// The row of a session in the sidebar. The window's title has its name too.
@@ -797,6 +853,89 @@ fn opening_a_session_brings_the_transcript_to_the_front() {
 }
 
 #[test]
+fn a_session_that_is_ready_later_does_not_take_the_keys_of_the_workflow() {
+    for from in ["the step list", "the name field", "a note"] {
+        let (mut rig, ..) = rig_from(from, Platform::Linux);
+        rig.type_text("a");
+        rig.wait_for_branch_session("one");
+        assert_eq!(rig.front(), PaneId::Messages, "from {from}");
+        // The rest of the word, and what would send it or change the draft.
+        let messages = rig.app().session.messages.len();
+        rig.type_text("bc");
+        assert_eq!(rig.app().session.input, "", "from {from}");
+        rig.press(Key::Space);
+        rig.press(Key::Backspace);
+        rig.press(Key::Enter);
+        rig.press_with(CTRL, Key::Z);
+        assert_eq!(rig.app().session.input, "", "from {from}");
+        assert_eq!(rig.app().session.messages.len(), messages, "from {from}");
+
+        // Another one changes nothing about that.
+        rig.wait_for_branch_session("two");
+        rig.type_text("d");
+        assert_eq!(rig.app().session.input, "", "from {from}, again");
+
+        // The person decides where to go on.
+        match from {
+            "the step list" => rig.click(Role::MultilineTextInput, PROMPT_LABEL),
+            "the name field" => rig.alt_1(),
+            _ => rig.press(Key::Escape),
+        }
+        rig.assert_prompt_has_the_keyboard(from);
+    }
+}
+
+#[test]
+fn from_a_session_that_is_ready_later_alt_2_leads_back() {
+    let (mut rig, role, label) = rig_from("the step list", Platform::Linux);
+    rig.wait_for_branch_session("one");
+    rig.alt_2();
+    assert_eq!(rig.front(), PaneId::Workflow);
+    rig.assert_has_the_keyboard(role, label, "Alt+2");
+}
+
+#[test]
+fn a_session_that_is_ready_later_gives_the_prompt_the_keyboard_otherwise() {
+    for from in ["the prompt", "nothing"] {
+        let mut rig = rig();
+        rig.open_flow();
+        rig.alt_2();
+        if from == "the prompt" {
+            rig.click(Role::MultilineTextInput, PROMPT_LABEL);
+        } else {
+            rig.press(Key::Escape);
+        }
+        rig.wait_for_branch_session("one");
+        assert_eq!(rig.front(), PaneId::Messages, "from {from}");
+        rig.assert_prompt_has_the_keyboard(from);
+    }
+}
+
+#[test]
+fn a_session_that_is_ready_later_leaves_a_moved_workflow_the_keyboard() {
+    let mut rig = rig_with(WINDOW, Platform::Linux, Some(&beside()));
+    rig.open_flow();
+    rig.alt_2();
+    rig.wait_for_branch_session("one");
+    rig.assert_has_the_keyboard(Role::ListBox, EDIT_STEPS_LABEL, "the session");
+}
+
+#[test]
+fn a_dialog_over_a_session_that_is_ready_later_keeps_the_keyboard() {
+    let (mut rig, ..) = rig_from("the step list", Platform::Linux);
+    rig.press_with(CTRL, Key::P);
+    assert!(rig.app().palette.is_some());
+    rig.wait_for_branch_session("one");
+    rig.type_text("fit");
+    let typed = rig.app().palette.as_ref().map(|it| it.query.clone());
+    assert_eq!(typed.as_deref(), Some("fit"));
+    rig.press(Key::Escape);
+    assert!(rig.app().palette.is_none());
+    rig.type_text("x");
+    assert_eq!(rig.app().session.input, "", "after the dialog");
+}
+
+#[test]
 fn nothing_else_brings_the_transcript_to_the_front() {
     let mut rig = rig();
     rig.app_mut().sidebar.visible = true;
@@ -838,12 +977,7 @@ fn nothing_else_brings_the_transcript_to_the_front() {
 
 #[test]
 fn a_session_opens_beside_a_moved_workflow() {
-    let layout = layout_after(Action::Move {
-        panel: PaneId::Workflow,
-        anchor: PaneId::Messages,
-        placement: Placement::Split(Zone::Right),
-    });
-    let mut rig = rig_with(WINDOW, Platform::Linux, Some(&layout));
+    let mut rig = rig_with(WINDOW, Platform::Linux, Some(&beside()));
     rig.alt_2();
     let before = rig.harness.state().layout().clone();
     rig.press_with(CTRL, Key::N);
